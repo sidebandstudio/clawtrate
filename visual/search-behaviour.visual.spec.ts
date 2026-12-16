@@ -5,7 +5,7 @@
 // the palette is checked against a real engine in e2e-engine/search.spec.ts.
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { contextFor, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const DRAWER = SIZES.find((size) => size.name === "1100")!;
@@ -139,11 +139,14 @@ test("F-033: Cmd/Ctrl+K opens the palette from anywhere, the rail's Search butto
   // A click on the scrim closes it too.
   await page.mouse.click(20, 880);
   await expect(palette(page)).toHaveCount(0);
-  // Not while another dialog is open.
+  // From Settings too, which is a page, not a dialog: Escape closes the palette and leaves Settings.
   await page.keyboard.press("ControlOrMeta+,");
-  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await expect(settingsPage(page).first()).toBeVisible();
   await page.keyboard.press("ControlOrMeta+K");
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.press("Escape");
   await expect(palette(page)).toHaveCount(0);
+  await expect(settingsPage(page).first()).toBeVisible();
 });
 
 test("F-033: one query searches bots, tasks, messages, files, links, routines and settings, and only the groups that found something are drawn", async ({
@@ -388,19 +391,19 @@ test("F-033: Enter opens a bot, a task, a routine and a setting where it lives, 
   await expect(page.getByTestId("routines-view")).toContainText("Inbox tidy-up");
 
   await page.keyboard.press("ControlOrMeta+K");
-  await page.keyboard.type("machines");
+  await page.keyboard.type("quiet hours");
   await page.keyboard.press("Enter");
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await expect(settings.locator("#b-section-title")).toHaveText("Computer");
+  const settings = settingsPage(page);
+  await expect(settings.locator("#b-section-title")).toHaveText("General");
 });
 
 test("F-033: a message opens in its conversation, scrolled into view and ringed, and the announcer says where", async ({
   page,
 }) => {
   await search(page, "clear the transcode", `scene=main&bot=pip&task=agent:pip:week&search=on`);
-  const user = options(page, "messages").filter({ hasText: "· User" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toHaveAccessibleName(
-    /^Message in Disk almost full on the media box, from a user, Nov 16: Yes, clear the transcode cache\.$/,
+    /^Message in Disk almost full on the media box, from you to Otto, Nov 16: Yes, clear the transcode cache\.$/,
   );
   await user.click();
   await expect(palette(page)).toHaveCount(0);
@@ -418,12 +421,40 @@ test("F-033: a message opens in its conversation, scrolled into view and ringed,
   );
 });
 
+test("F-033: from Settings, a message in the task under it and a routine while Routines is under it close Settings", async ({
+  page,
+}) => {
+  await openFixture(page, BASE, "light");
+  await expect(page.locator(".title-pill-task")).toHaveText("Disk almost full on the media box");
+  await page.keyboard.press("ControlOrMeta+,");
+  await expect(settingsPage(page).first()).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+K");
+  await page.keyboard.type("clear the transcode");
+  await options(page, "messages").filter({ hasText: "· You to Otto" }).click();
+  await expect(palette(page)).toHaveCount(0);
+  await expect(settingsPage(page)).toHaveCount(0);
+  const turn = page.locator(".turn[data-search-focus]");
+  await expect(turn).toBeFocused();
+  await expect(turn).toContainText("Yes, clear the transcode cache.");
+
+  await page.locator(".rail-routines").getByRole("button", { name: "Routines" }).click();
+  await expect(page.getByTestId("routines-view")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+,");
+  await expect(settingsPage(page).first()).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+K");
+  await page.keyboard.type("tidy");
+  await options(page, "routines").first().click();
+  await expect(palette(page)).toHaveCount(0);
+  await expect(settingsPage(page)).toHaveCount(0);
+  await expect(page.getByTestId("routines-view")).toContainText("Inbox tidy-up");
+});
+
 test("F-033: a message whose conversation is replaced while its history loads stays in search and says so", async ({
   page,
 }) => {
   const key = "agent:otto:disk-space";
   await search(page, "clear the transcode", `scene=main&bot=pip&task=agent:pip:week&search=on`);
-  const user = options(page, "messages").filter({ hasText: "· User" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toBeVisible();
   await unload(page, key);
   await user.click();
@@ -455,7 +486,7 @@ test("F-033: a message whose history comes as the connection's access changes do
   page,
 }) => {
   await search(page, "clear the transcode", `scene=main&bot=pip&task=agent:pip:week&search=on`);
-  const user = options(page, "messages").filter({ hasText: "· User" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toBeVisible();
   await unload(page, "agent:otto:disk-space");
   await user.click();
@@ -486,7 +517,7 @@ test("F-033: a message whose history comes as the connection's access changes do
 test("F-033: Try again opens a result whose first open was refused", async ({ page }) => {
   const key = "agent:otto:disk-space";
   await search(page, "clear the transcode", "scene=main&bot=pip&task=agent:pip:week&search=on");
-  const user = options(page, "messages").filter({ hasText: "· User" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toBeVisible();
   await unload(page, key);
   await page.evaluate((key) => {
@@ -523,7 +554,7 @@ test("F-033: a result only previewed and left is never the window's open task", 
 }) => {
   const key = "agent:otto:disk-space";
   await search(page, "clear the transcode", "scene=main&bot=pip&task=agent:pip:week&search=on");
-  const user = options(page, "messages").filter({ hasText: "· User" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toBeVisible();
   await unload(page, key);
   await user.click();
@@ -542,7 +573,7 @@ test("F-033: Try again on a history that failed opens the message once the histo
   page,
 }) => {
   await search(page, "clear the transcode", `scene=main&bot=pip&task=agent:pip:week&search=on`);
-  const user = options(page, "messages").filter({ hasText: "· User" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toBeVisible();
   await fail(page, "agent:otto:disk-space");
   await user.click();
@@ -591,7 +622,7 @@ test("F-033: Try again in a view the host no longer counts opens the message onc
 }) => {
   const key = "agent:otto:disk-space";
   await search(page, "clear the transcode", `scene=main&${OTTO_DISK}&search=on`);
-  const user = options(page, "messages").filter({ hasText: "· User" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toBeVisible();
   await fail(page, key);
   await user.click();
@@ -631,7 +662,7 @@ test("F-033: a refusal of Try again that comes after search closed opens nothing
 }) => {
   const key = "agent:otto:disk-space";
   await search(page, "clear the transcode", `scene=main&${OTTO_DISK}&search=on`);
-  const user = options(page, "messages").filter({ hasText: "· User" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toBeVisible();
   await fail(page, key);
   await user.click();
@@ -654,7 +685,7 @@ test("F-033: Try again on the selected task's failed history leaves that task op
 }) => {
   const key = "agent:otto:disk-space";
   await search(page, "clear the transcode", `scene=main&${OTTO_DISK}&search=on`);
-  const user = options(page, "messages").filter({ hasText: "· User" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toBeVisible();
   await fail(page, key);
   await user.click();
@@ -711,7 +742,7 @@ test("F-033: a retry of the selected task's history doesn't reopen it once the s
 }) => {
   const key = "agent:otto:disk-space";
   await search(page, "clear the transcode", `scene=main&${OTTO_DISK}&search=on`);
-  const user = options(page, "messages").filter({ hasText: "· User" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toBeVisible();
   await fail(page, key);
   await user.click();
@@ -852,7 +883,7 @@ test.describe("at drawer width", () => {
     await page.keyboard.press("ControlOrMeta+K");
     await expect(field(page)).toBeFocused();
     await page.keyboard.type("clear the transcode");
-    const user = options(page, "messages").filter({ hasText: "· User" });
+    const user = options(page, "messages").filter({ hasText: "· You to Otto" });
     await user.click();
     await expect(palette(page)).toHaveCount(0);
     await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");

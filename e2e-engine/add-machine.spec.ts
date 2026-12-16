@@ -28,6 +28,7 @@ import {
 } from "../apps/desktop/src/main/other-computer-commands.ts";
 import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
 import { lookingAgents, madeUpBox, PKG } from "./machine-box.ts";
+import { settingsPage } from "./settings-page.ts";
 
 /**
  * The desktop app's host on this computer's engine, with the machines runtime over a made-up box,
@@ -70,7 +71,12 @@ async function openHost(page: Page, dir: string, stops: (() => Promise<unknown>)
           isOtherComputerCommand(command)
             ? answerOtherComputerCommand(command, machines, () => true)
             : isMachineCommand(command)
-              ? answerMachineCommand(command, machines, () => true)
+              ? answerMachineCommand(
+                  command,
+                  machines,
+                  () => true,
+                  async () => {},
+                )
               : session.apply(command),
         openTasks: () => session.openTasks(),
         computerViewer: () => session.computerViewer(),
@@ -166,8 +172,8 @@ test("F-227: Cmd/Ctrl+, opens Settings with Machines; Remove from its page: remo
 
     // Settings › Machines: box, where the bots live; its page; Remove.
     await page.keyboard.press("ControlOrMeta+,");
-    const settings = page.getByRole("dialog", { name: "Settings" });
-    await expect(settings).toBeVisible();
+    const settings = settingsPage(page);
+    await expect(settings.first()).toBeVisible();
     await settings
       .getByRole("button", { name: /^Machines/ })
       .first()
@@ -248,8 +254,8 @@ test("#2627: a setup code that connects from Settings › Add a machine closes b
     await page.keyboard.press("Escape");
     await expect(where).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+,");
-    const settings = page.getByRole("dialog", { name: "Settings" });
-    await expect(settings).toBeVisible();
+    const settings = settingsPage(page);
+    await expect(settings.first()).toBeVisible();
     await settings
       .getByRole("button", { name: /^Machines/ })
       .first()

@@ -1,12 +1,13 @@
 // View models the interface renders. Gateway payloads are mapped into these in
 // mapping.ts and runs.ts; nothing outside core needs to know the wire shapes.
 
+import type { ReplyQuote } from "./quotes.ts";
 import type { HelpState } from "./diagnostics.ts";
 import type { NewBotLine } from "./bot-requests.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OpenClawUpdateState } from "./openclaw-update.ts";
 import type { DeviceRequestsState } from "./device-approval.ts";
-import { initialAccountsState, type AccountsState } from "./accounts.ts";
+import { initialAccountsState, type AccountsState, type CatalogModel } from "./accounts.ts";
 import { initialRoutinesState, type RoutinesState } from "./routines.ts";
 import type { ApprovalCard } from "./approvals.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
@@ -127,6 +128,7 @@ export type ConnectionState = {
   requestedScopes: string[];
   /** True while the connection holds `operator.write`, so sending and stopping work. */
   canWrite: boolean;
+  replyQuotes?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */
@@ -175,6 +177,8 @@ export type ConnectionState = {
   sendLimits: SendLimits | null;
   /** The connection is to Clawtrate's own engine rather than a gateway. Present and true only then. */
   engine?: true;
+  /** The host started this engine from its own build. A separately installed service has no mark. */
+  bundledEngine?: true;
   /**
    * On the engine, the computer its bots run on, as the app says it: "this Mac" or "this PC" to
    * the engine's owner, the computer's name to a paired app, "this computer" when not told.
@@ -208,7 +212,37 @@ export type MachineWait = {
   failed: number;
   /** Try now could not start a fresh connection (saved details gone, or refused for good). */
   stopped?: true;
+  /**
+   * The host stopped trying by itself: after `GIVE_UP_MS` of failed tries, from when it tries only
+   * quietly (`QUIET_RETRY_MS`), or at once on a failure that trying again can't fix. Try now starts
+   * a new wait.
+   */
+  gaveUp?: WaitGaveUp;
 };
+
+/**
+ * Why the host stopped trying another machine: it didn't answer (`unreachable`), or, over SSH, the
+ * host isn't a known one yet (`runOnce`: the line to run once), its key can't be checked, or it
+ * refused the sign-in.
+ */
+export type WaitGaveUp =
+  | { why: "unreachable" }
+  | { why: "host-unknown"; runOnce: string }
+  | { why: "key-not-kept" }
+  | { why: "sign-in-failed" };
+
+/**
+ * How long the host keeps trying an engine whose tries fail before it gives up and says it can't
+ * reach it: past a short drop, which comes back by itself. A clock alone never does on another
+ * machine: it gives up only on a failed try past this.
+ */
+export const GIVE_UP_MS = 5 * 60_000;
+
+/**
+ * Once it gave up on a machine that didn't answer, how often the host still tries it, quietly:
+ * the card stays until a try gets in, and then goes by itself.
+ */
+export const QUIET_RETRY_MS = 30_000;
 
 /** A kept view of another machine's engine, shown until its live one (`ConnectionState.saved`). */
 export type SavedMark = {
@@ -281,6 +315,8 @@ export type SendLimits = {
 };
 
 export type Bot = {
+  /** Where its folder should be on the engine's machine, only while the folder is missing. */
+  missingFolder?: string;
   id: string;
   name: string;
   emoji: string | null;
@@ -303,6 +339,9 @@ export type Bot = {
   renameId?: string;
   /** On the engine, whether the bot asks before it changes anything ("ask") or never ("full"). */
   permissions?: "full" | "ask";
+  canUseMac?: boolean;
+  /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
+  archivedTasks?: number;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };
@@ -512,6 +551,8 @@ export type ChatPicture = {
  */
 export type ChatFile = {
   artifactId: string | null;
+  /** The earlier file this one updates, when the engine names it. */
+  updates?: string;
   name: string;
   mimeType: string | null;
   sizeBytes: number | null;
@@ -578,6 +619,7 @@ export type TranscriptItem = {
    * with its preview of it. A bot's turn carries none here: each of its bubbles has its own.
    */
   replyTo?: ReplyReference;
+  quotes?: ReplyQuote[];
   /**
    * The key the gateway stored this user row under (`__openclaw.idempotencyKey`): what ties it to a
    * message this client sent (`namesOutgoing`).
@@ -673,16 +715,29 @@ export type TranscriptItem = {
    * places them. Absent when no call came first, or where the message began is not known.
    */
   followsCall?: string;
+  /**
+   * On the engine, the person's answer to a bot's question: that question, whose card the answer
+   * takes the place of. The item's words are the answer alone, as the engine kept it.
+   */
+  answers?: AnsweredQuestion;
 };
 
-/** An agent a bot can run on, as the engine names it: one this app offers. */
-export type EngineAgentKind = "claude" | "codex";
+/** The question a person's answer answers: its card's id and its words. */
+export type AnsweredQuestion = {
+  /** The question card's id (`QuestionCard.id`). */
+  id: string;
+  question: string;
+};
 
 /**
- * Every agent kind the engine knows, offered or not yet. One known and not offered is never
- * listed, offered or run here; a record that names it shows its bot as unavailable.
+ * An agent a bot can run on, as the engine names it: every kind the engine knows. Only the ones
+ * the engine offers are listed, offered or run; a record that names another shows its bot as
+ * unavailable.
  */
-export type KnownEngineAgentKind = EngineAgentKind | "opencode";
+export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro" | "copilot";
+
+/** Every agent kind the engine knows, offered or not yet: the same kinds. */
+export type KnownEngineAgentKind = EngineAgentKind;
 
 /**
  * An agent's program on the engine's computer, as the engine last looked at it: `looking` until a
@@ -694,10 +749,20 @@ export type EngineAgent = {
   state: "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
   /** Why the last look didn't finish, while it is the last; it says nothing of the sign-in. */
   checkFailed?: "timed-out" | "failed" | "could-not-look";
+  /**
+   * False for an agent that can't be held to ask first: a bot on it shows no asks-first setting.
+   * Absent from an engine from before it.
+   */
+  canAskFirst?: boolean;
   canInstall: boolean;
   canSignIn: boolean;
   /** The one line an install runs, as text to show. */
   installCommand: string | null;
+  /**
+   * The command a person runs to sign in, as text to show, only where the engine starts no
+   * sign-in for it: the person runs it in a terminal of their own.
+   */
+  signInCommand?: string;
   installing: boolean;
   /** An install started earlier that never finished: the person runs `installCommand`. */
   installUnfinished: boolean;
@@ -713,6 +778,11 @@ export type EngineAgent = {
    * `lastSignIn` is of. Null before one has ended; absent from an engine that gives no marks.
    */
   lastSignInId?: string | null;
+  /**
+   * When the engine's last look at it ended, by the engine's clock; null before the first, absent
+   * from an engine that gives none. A failed turn's card trusts only a look after the turn ended.
+   */
+  lookedAt?: number | null;
 };
 
 /** Where bots are brought over from. */
@@ -766,8 +836,9 @@ export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] }
 
 /**
  * How an import ended (`import.result`), each bot with what came and what stayed, `paused`: how
- * many of its routines are paused because they came over (`pausedReason: "imported"`), and for a
- * bot already here, `added`: how many chats the run made for it, which its Undo removes.
+ * many of its routines are paused because they came over (`pausedReason: "imported"`), left out
+ * when it wasn't read (a run still running, or one that brought no routine over), and for a bot
+ * already here, `added`: how many chats the run made for it, which its Undo removes.
  */
 export type ImportResult = {
   id: string;
@@ -777,10 +848,15 @@ export type ImportResult = {
     botId: string | null;
     came: ImportCounts;
     left: ImportCounts;
-    paused: number;
+    /** What stayed behind, item by item, as the engine lists it; absent from an older engine. */
+    items?: ImportLeftItem[];
+    paused?: number;
     added?: number;
   }[];
 };
+
+/** One thing that stayed behind: its code in `left`, where it was, and how many it counts for. */
+export type ImportLeftItem = { code: string; where: string; count?: number };
 
 /** How `installAgent` ended: the engine's own answer. */
 export type AgentInstallEnd =
@@ -797,6 +873,51 @@ export type AgentInstallEnd =
         | "download-failed"
         | "cannot-start";
     };
+
+/** The longest question `askAgent` takes, as the engine bounds it. */
+export const ASK_AGENT_PROMPT_MAX_CHARS = 32_000;
+/** The longest answer shape `askAgent` takes, as JSON. */
+export const ASK_AGENT_SCHEMA_MAX_CHARS = 16_000;
+
+/** The subscriptions that can answer questions, with any lists specific to them from the shell. */
+export type AskableSubscriptions = {
+  subscriptions: string[];
+  ownModels?: Record<string, CatalogModel[]>;
+};
+
+/** A reason the engine can give alongside its sentence when a question has no answer. */
+export type AskEndKind =
+  | "stopped"
+  | "busy"
+  | "engine-busy"
+  | "closing"
+  | "timed-out"
+  | "timed-out-first-reply"
+  | "answer-too-long"
+  | "wrong-shape"
+  | "declined"
+  | "incomplete"
+  | "program-limit"
+  | "no-answer"
+  | "failed"
+  | "signed-out"
+  | "usage-limit"
+  | "model-not-offered"
+  | "effort-not-offered"
+  | "unsupported"
+  | "no-models"
+  | "no-subscription"
+  | "cannot-answer"
+  | "home-changed"
+  | "question-too-long"
+  | "bad-request";
+
+/**
+ * How `askAgent` ended: the agent's one answer (text, or with a shape asked for, the JSON value
+ * that fits it), which is data to show or check and never an instruction; or the engine's plain
+ * words for why there is none.
+ */
+export type AgentAskEnd = { answer: unknown } | { refused: string; kind?: AskEndKind };
 
 /**
  * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's

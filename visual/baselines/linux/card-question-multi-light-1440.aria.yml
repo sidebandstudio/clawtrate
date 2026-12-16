@@ -1,5 +1,5 @@
 - 'region "Otto asks: Which machines should the weekly check cover?"':
-  - heading "Which machines should the weekly check cover?" [level=3]
+  - heading "Which machines should the weekly check cover?" [level=2]
   - button "Dismiss Otto's question"
   - paragraph: Choose all that apply.
   - group "Which machines should the weekly check cover?":
@@ -9,7 +9,6 @@
       - checkbox "garage-pi"
     - listitem:
       - checkbox "attic-nas"
-  - text: Type your own answer
   - textbox "Type your own answer"
   - button "Send answer" [disabled]
   - text: Nothing chosen yet

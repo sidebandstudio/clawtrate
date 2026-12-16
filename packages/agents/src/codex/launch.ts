@@ -1,7 +1,8 @@
 // How Codex is started. Nothing else in the adapter decides it.
 
 import { win32 } from "node:path";
-import type { NameTaskInput, OpenSessionInput } from "../adapter.ts";
+import type { AskOnceInput, NameTaskInput, OpenSessionInput } from "../adapter.ts";
+import { askPrompt } from "../ask.ts";
 import {
   isAt,
   isPackage,
@@ -359,15 +360,18 @@ const NO_PLUGINS = [
   "features.apps=false",
 ];
 
+/** Where a one-call program runs, and with what. */
+type CallPlace = Pick<NameTaskInput, "env" | "home" | "cwd">;
+
 /**
- * The `codex` a task's name calls start, from the person's PATH (or `codexPath`, on Windows a path
+ * The `codex` a question or task name starts, from the person's PATH (or `codexPath`, on Windows a path
  * naming its drive or share), as this host starts it. On Windows the program `windowsFind` finds,
  * with the launcher that led to it, never a bare name, which Windows would look for in the bot's
  * folder first; none found throws `ProgramNotFoundError`. Looked for once, so the list and the
- * name start the very same program, with the same environment.
+ * one-call program start the very same program, with the same environment.
  */
 export function codexNameProgram(
-  input: NameTaskInput,
+  input: NameTaskInput | AskOnceInput,
   codexPath?: string,
   host: LaunchHost = THIS_HOST,
 ): FoundProgram {
@@ -386,7 +390,7 @@ export function codexNameProgram(
  */
 function codexCall(
   args: readonly string[],
-  input: NameTaskInput,
+  input: CallPlace,
   stdin: string,
   codex: FoundProgram,
 ): ProgramCall {
@@ -394,7 +398,7 @@ function codexCall(
 }
 
 /** `codex mcp list --json`: the tool servers the person has set up, read before a name call. */
-export function codexToolServerList(input: NameTaskInput, codex: FoundProgram): ProgramCall {
+export function codexToolServerList(input: CallPlace, codex: FoundProgram): ProgramCall {
   return codexCall([...NO_PLUGINS, "mcp", "list", "--json"], input, "", codex);
 }
 
@@ -430,9 +434,53 @@ export function codexNameCall(
   codex: FoundProgram,
   toolServers: readonly string[] = [],
 ): ProgramCall {
+  const args = codexExecArgs(toolServers, codexNameModel(input), []);
+  return codexCall(args, input, namePrompt(input.text), codex);
+}
+
+/**
+ * Codex's own tools, each turned off by its setting for a question: its shell (both kinds), its
+ * freeform patch tool, image viewing, web search, its other agents and its code runner. The
+ * read-only sandbox holds what is left: nothing is written. Only settings a released Codex loads
+ * are here: it refuses the whole call for one it rejects (`include_apply_patch_tool`,
+ * `features.view_image_tool` and `tools.view_image`, as a signed-in Codex showed), and a question
+ * must never run without them.
+ */
+export const CODEX_NO_TOOLS: readonly string[] = [
+  "features.shell_tool=false",
+  "features.unified_exec=false",
+  "features.apply_patch_freeform=false",
+  "features.view_image=false",
+  'web_search="disabled"',
+  "tools.web_search=false",
+  "features.web_search_request=false",
+  "features.multi_agent=false",
+  "features.collab=false",
+  "features.js_repl=false",
+].flatMap((setting) => ["-c", setting]);
+
+/**
+ * One `codex exec` that answers a question, as `codexNameCall` asks for a name, on the model the
+ * person chose at the requested effort or its own default. Each tool is off (`CODEX_NO_TOOLS`)
+ * on top of the read-only sandbox: it answers from the prompt alone.
+ */
+export function codexAskCall(
+  input: AskOnceInput,
+  codex: FoundProgram,
+  toolServers: readonly string[] = [],
+): ProgramCall {
+  const args = codexExecArgs(toolServers, input, ["--json", ...CODEX_NO_TOOLS]);
+  return codexCall(args, input, askPrompt(input.prompt, input.schema), codex);
+}
+
+/** `codex exec`'s arguments for one call, with `extra` settings ahead of the prompt's `-`. */
+function codexExecArgs(
+  toolServers: readonly string[],
+  { model, effort }: { model?: string; effort?: string },
+  extra: readonly string[],
+): string[] {
   const table = toolServers.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",");
-  const { model, effort } = codexNameModel(input);
-  const args = [
+  return [
     "exec",
     ...(toolServers.length === 0 ? [] : ["-c", `mcp_servers={${table}}`]),
     ...NO_PLUGINS,
@@ -452,9 +500,9 @@ export function codexNameCall(
     "features.codex_hooks=false",
     "-c",
     "features.hooks=false",
+    ...extra,
     "-",
   ];
-  return codexCall(args, input, namePrompt(input.text), codex);
 }
 
 /** Refuses a NUL byte, which the program could not be given, naming where it is but never it. */

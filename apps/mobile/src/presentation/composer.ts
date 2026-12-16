@@ -44,7 +44,7 @@ export const COMPOSER_WORDS = {
 
 /** What a new task's empty chat says, as the design's "A new task with no messages". */
 export function newTaskBody(bot: string): string {
-  return `Say what you need, and ${bot} will take it from there.`;
+  return `Your first message starts a new task with ${bot}.`;
 }
 
 /** The composer during a run, with the iPhone's placeholder; `chosen`, the mode the menu set. */
@@ -132,4 +132,18 @@ export function fieldMaxHeight(
 ): number {
   const line = Math.round(TOUCH.bodyText * 1.4) * fontScale;
   return Math.max(line, Math.min(line * lines, windowHeight * FIELD_SHARE));
+}
+
+/**
+ * The field's most height while the chat needs room back from it (`jumpShortfall`): what it is now
+ * less the shortfall, or more by the room to spare, within its own most and one line.
+ */
+export function yieldingFieldHeight(
+  most: number,
+  oneLine: number,
+  field: number,
+  shortfall: number | undefined,
+): number {
+  if (shortfall === undefined || field === 0) return most;
+  return Math.min(most, Math.max(Math.min(oneLine, most), field - shortfall));
 }

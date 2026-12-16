@@ -8,6 +8,9 @@ import { ACP_ERRORS } from "./protocol.ts";
 
 export type RpcId = string | number;
 
+/** JSON-RPC's own code for a request that is not a valid one. */
+const INVALID_REQUEST = -32600;
+
 export class AcpRpcError extends Error {
   readonly code: number;
   readonly data: unknown;
@@ -29,6 +32,7 @@ export const ACP_DEADLINES_MS: Readonly<Record<string, number>> = {
   "session/resume": 60_000,
   "session/set_config_option": 30_000,
   "session/set_model": 30_000,
+  "session/delete": 10_000,
 };
 
 /** The agent did not answer `step` within its deadline. */
@@ -145,6 +149,12 @@ export class AcpRpc {
     const { id, method, params, result, error } = frame as Record<string, unknown>;
     const hasId = typeof id === "string" || typeof id === "number";
     if (typeof method === "string") {
+      // A second request under the id of one still open would be one entry with it, and only
+      // one would ever be answered. It is refused at once, and the open one is left as it was.
+      if (hasId && this.#asked.has(id)) {
+        const message = `request ${JSON.stringify(id)} is still open: an id is used once until it is answered`;
+        return this.#send({ jsonrpc: "2.0", id, error: { code: INVALID_REQUEST, message } });
+      }
       // Nothing the agent sends may throw out of here: a request that cannot be handled is
       // answered with an error, so the agent does not wait for ever.
       if (hasId) this.#asked.add(id);

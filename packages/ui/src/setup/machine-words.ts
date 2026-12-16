@@ -10,7 +10,7 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 export const MACHINE_WORDS = {
   welcome: "Welcome to Clawtrate",
-  lead: "Your bots work around the clock on a machine you choose, with the Claude Code or Codex you already have.",
+  lead: "Your bots work around the clock on a machine you choose, with the agent you already have.",
   part: "Where your bots live",
   more: "You can add more later.",
   choose: (name: string) => `Use ${name}`,
@@ -31,7 +31,7 @@ export const MACHINE_WORDS = {
   gatewayTitle: "Clawtrate now runs your bots itself",
   gatewayLead: "Bring your bots over with their chats. Your OpenClaw stays as it is.",
   gatewayInfo: (version: string, until: string) =>
-    `Clawtrate no longer connects to an OpenClaw gateway. It runs your bots itself, with the Claude Code or Codex you have. Bringing bots over only reads OpenClaw, so your gateway and its bots keep running there until you stop them. Clawtrate ${version} still connects to an OpenClaw gateway, and stays available until ${until}.`,
+    `Clawtrate no longer connects to an OpenClaw gateway. It runs your bots itself, with the agent you have. Bringing bots over only reads OpenClaw, so your gateway and its bots keep running there until you stop them. Clawtrate ${version} still connects to an OpenClaw gateway, and stays available until ${until}.`,
   gatewayDownload: (version: string) => `Download ${version}`,
   /** The row of the machine the gateway ran on, first. */
   gatewayHere: "Your OpenClaw gateway is here. Ready now.",
@@ -314,6 +314,16 @@ export const MACHINES_WORDS = {
   details: "Details",
   endedLine: "It was removed there, or went unused for 30 days.",
   connectAgain: "Connect again",
+  /** Tailscale holds the connection for a check in the browser; the check ended unanswered. */
+  checkTitle: (name: string) => `Verify access to ${name}`,
+  checkLine: "Tailscale needs you to verify access to this machine.",
+  checkWaiting: (name: string) => `Tailscale needs you to verify access to ${name}.`,
+  verify: "Verify with Tailscale",
+  verifyShow: "Verify",
+  later: "Later",
+  checkEnded: (name: string) => `Tailscale's check for ${name} ended`,
+  checkEndedLine: "Try again to get a new one.",
+  checkAgain: "Try again",
   // Removing a machine added over SSH.
   removeSsh: (name: string) => `Remove Clawtrate from ${name}…`,
   removeSshTitle: (name: string) => `Remove Clawtrate from ${name}?`,

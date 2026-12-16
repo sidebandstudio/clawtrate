@@ -1,7 +1,9 @@
 import type {
+  ConnectionState,
   DesktopUpdates,
   DesktopUpdateSnapshot,
   DesktopUpdateReply,
+  HostInfo,
   UpdateTrack,
 } from "@clawtrate/core";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
@@ -215,12 +217,50 @@ export class UpdateReading {
     );
 }
 
-export function useDesktopUpdateSnapshot(host: DesktopUpdates) {
+// The three release numbers accepted by the desktop updater (main/update/version.ts).
+const release = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
+
+export function engineBehind(
+  connection: ConnectionState,
+  snapshot: DesktopUpdateSnapshot | null,
+  info: HostInfo,
+) {
+  const { computer, serverVersion: version } = connection;
+  if (
+    !connection.engine ||
+    connection.status !== "connected" ||
+    connection.saved ||
+    connection.bundledEngine ||
+    !computer ||
+    !version ||
+    !snapshot
+  )
+    return null;
+  const { state } = snapshot;
+  if (state.kind === "failed" && state.reason === "development-build") return null;
+  const app =
+    info.kind === "web" && state.kind === "failed" && state.reason === "no-updater"
+      ? info.version
+      : snapshot.runningVersion;
+  if (!app || !release.test(app) || !release.test(version)) return null;
+  const current = app.split(".").map(Number);
+  const engine = version.split(".").map(Number);
+  const first = engine.findIndex((part, i) => part !== current[i]);
+  return first !== -1 && engine[first]! < current[first]! ? { computer, version, app } : null;
+}
+
+export function useDesktopUpdateSnapshot(
+  host: DesktopUpdates,
+  connection: ConnectionState,
+  info: HostInfo,
+) {
   const store = useMemo(() => new UpdateReading(host), [host]);
   const reading = useSyncExternalStore(store.subscribe, store.get, store.get);
   useEffect(() => store.connect(), [store]);
+  const engine = engineBehind(connection, reading.snapshot, info);
   return {
     ...reading,
+    ...(engine && { engine }),
     pending: reading.snapshot?.pendingTrack ?? reading.localChoice,
     retryRead: store.retryRead,
     check: store.check,

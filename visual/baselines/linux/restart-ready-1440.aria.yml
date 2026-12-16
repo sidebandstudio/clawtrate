@@ -1,28 +1,17 @@
-- dialog "Settings":
-  - navigation "Settings":
-    - heading "Settings" [level=2]
-    - button "Accounts"
-    - button "General"
-    - button "Computer"
-    - button "Usage"
-    - button "Gateway"
-    - button "Updates"
-    - paragraph: Clawtrate 0.1.0
-  - region "Updates":
-    - button "Close settings"
-    - heading "Updates" [level=3]
-    - heading "Clawtrate on this device" [level=4]
-    - group "Update status":
-      - text: Clawtrate 0.1.0 Clawtrate 0.2.0 is downloaded and checked. Ready to install.
-      - button "Restart to Update"
-    - text: Update track
-    - radiogroup "Update track":
-      - radio "Stable" [checked]
-      - text: Stable
-      - radio "Beta"
-      - text: Beta
-    - text: Download updates in the background
-    - switch "Download updates in the background"
-    - group: Build details
-    - button "Credits and licenses"
-    - status: Clawtrate 0.2.0 is downloaded and checked. Ready to install.
+- region "Updates":
+  - heading "Updates" [level=3]
+  - heading "Clawtrate on this device" [level=4]
+  - group "Update status":
+    - text: Clawtrate 0.1.0 Clawtrate 0.2.0 is downloaded and checked. Ready to install.
+    - button "Restart to Update"
+  - text: Update track
+  - radiogroup "Update track":
+    - radio "Stable" [checked]
+    - text: Stable
+    - radio "Beta"
+    - text: Beta
+  - text: Download updates in the background Downloads each newer build as soon as it's found.
+  - switch "Download updates in the background"
+  - group: Build details
+  - button "Credits and licenses"
+  - status: Clawtrate 0.2.0 is downloaded and checked. Ready to install.

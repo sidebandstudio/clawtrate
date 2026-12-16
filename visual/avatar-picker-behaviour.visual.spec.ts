@@ -961,6 +961,28 @@ for (const size of [WIDE, PHONE])
   for (const theme of ["dark", "light"] as const)
     test.describe(`${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
+      test("F-037: Edit picture centres the claws and keeps the upload button above Save", async ({
+        page,
+      }) => {
+        await openFixture(page, `${ADMIN}&panel=open`, theme);
+        await page.getByRole("button", { name: "Change Otto's picture" }).click();
+        const dialog = page.getByTestId("edit-picture");
+        const upload = dialog.getByRole("button", { name: "Use your own picture" });
+        await expect(dialog.getByRole("button", { name: "Save" })).toHaveAttribute(
+          "data-variant",
+          "primary",
+        );
+        await expect(upload).not.toHaveAttribute("data-variant", "quiet");
+        if (!size.phone) await expect(upload).toBeInViewport({ ratio: 1 });
+        const middle = (await dialog
+          .getByRole("radiogroup", { name: "Claws" })
+          .getByRole("radio")
+          .nth(1)
+          .boundingBox())!;
+        expect(middle.x + middle.width / 2).toBeCloseTo(size.width / 2, 0);
+        await picture(dialog, `edit-picture-${theme}-${size.name}.png`);
+      });
+
       test("F-035: New bot offers fourteen colours, the first eight first, in two rows of seven", async ({
         page,
       }) => {

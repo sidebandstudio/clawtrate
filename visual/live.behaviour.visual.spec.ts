@@ -6,7 +6,7 @@
 import type { OutgoingMessage, Run } from "../packages/core/src/runs.ts";
 import type { ClawtrateState } from "../packages/core/src/types.ts";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, openFixture, OTTO_DISK, settingsPage, settle, SIZES } from "./fixture.ts";
 
 const open = (page: Page, scene: string, extra = "") =>
   openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed${extra}`, "light");
@@ -613,12 +613,16 @@ test.describe("the status line", () => {
       }),
     );
     expect(still.flat().every((name) => name === "none")).toBe(true);
-    // The working state still shows: the arc is held in place.
+    // The working state still shows: the creature holds still at its open laptop.
+    const presence = page.locator(".status-line .presence");
     expect(
-      await page
-        .locator(".status-line .presence")
-        .evaluate((el) => getComputedStyle(el, "::before").opacity),
-    ).toBe("1");
+      await presence
+        .locator("svg.creature *")
+        .evaluateAll((all) => all.filter((el) => getComputedStyle(el).animationName !== "none")),
+    ).toHaveLength(0);
+    const desk = presence.locator('[data-part="desk"]');
+    expect(await desk.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+    expect(await desk.evaluate((el) => getComputedStyle(el).scale)).toBe("none");
     // A reply that arrives whole takes the dots' place at once: no fade.
     await open(page, "run-streaming", "&motion=reduce");
     await expect(page.getByTestId("reply-writing")).toBeVisible();
@@ -634,7 +638,7 @@ test.describe("the status line", () => {
     const phrase = page.getByTestId("status-phrase");
     await expect(phrase).toHaveText("Waiting for you");
     await expect(page.locator(".status-line .presence")).toHaveAttribute("data-state", "waiting");
-    await expect(page.getByTestId("needs-you")).toContainText("Otto needs your approval");
+    await expect(page.getByTestId("needs-you")).toContainText("Otto wants to run a command");
     await setRun(page, {
       state: "running",
       pendingCards: [],
@@ -945,7 +949,7 @@ test.describe("the status line", () => {
     await expect(page.getByTestId("status-line")).toHaveCount(0);
     // No message that only says it is done.
     await expect(page.locator(".transcript")).not.toContainText(/Otto is done|finished\./);
-    await expect(announcer(page)).toHaveText("Otto finished");
+    await expect(announcer(page)).toHaveText("Otto: Half of the reply.");
   });
 
   test("F-089: a run whose ending nothing established is not announced as finished or stopped", async ({
@@ -1045,7 +1049,7 @@ test.describe("Stop", () => {
     await expect(announcer(page)).toHaveText("Stopped");
   });
 
-  test("F-097: Escape in the message field stops; an open / menu takes Escape first", async ({
+  test("F-097: Escape in an empty message field stops; an open / menu takes Escape first, and a draft keeps the run", async ({
     page,
   }) => {
     await open(page, "run-working");
@@ -1057,6 +1061,11 @@ test.describe("Stop", () => {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("listbox")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Stop Otto" })).toBeVisible();
+    // The "/" is still typed: a draft, and the run goes on.
+    await page.keyboard.press("Escape");
+    expect(await stopsSent(page)).toBe(0);
+    await expect(field).toHaveValue("/");
+    await page.keyboard.press("Backspace");
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("status-phrase")).toHaveText("Stopping…");
     await expect(page.getByRole("button", { name: "Stop Otto" })).toHaveCount(0);
@@ -1078,6 +1087,7 @@ test.describe("Stop", () => {
     await page.keyboard.down("Escape");
     await page.keyboard.up("Escape");
     expect(await stopsSent(page)).toBe(0);
+    await page.keyboard.press("Backspace");
     await page.keyboard.press("Escape");
     await expect.poll(() => stopsSent(page)).toBe(1);
   });
@@ -1097,6 +1107,11 @@ test.describe("Stop", () => {
     await expect(menu).toHaveCount(0);
     expect(await stopsSent(page)).toBe(0);
     await expect(field(page)).toBeFocused();
+    // The words are a draft: Escape leaves them and the run alone, and stops once they're gone.
+    await page.keyboard.press("Escape");
+    expect(await stopsSent(page)).toBe(0);
+    await expect(field(page)).toHaveValue("Then send me a summary");
+    await field(page).fill("");
     await page.keyboard.press("Escape");
     await expect.poll(() => stopsSent(page)).toBe(1);
   });
@@ -1250,7 +1265,7 @@ test.describe("Stop", () => {
 });
 
 test.describe("steering, queueing and holding", () => {
-  test("F-096: a message sent while the run works is a steer, captioned Steer", async ({
+  test("F-096: a message sent while the run works is a steer, captioned until the run took it in, then with no caption", async ({
     page,
   }) => {
     await open(page, "run-working");
@@ -1259,22 +1274,26 @@ test.describe("steering, queueing and holding", () => {
     await page.keyboard.press("Enter");
     const steer = page.getByTestId("outgoing").filter({ hasText: "Skip the photos folder" });
     await expect(steer.locator(".msg-caption")).toHaveText("Steer requested");
-    // Captioned Steer once the gateway's record says the run took it in.
+    // No caption once the gateway's record says the run took it in.
     await setOutbox(page, (message) =>
       message.text === "Skip the photos folder" ? { ...message, steer: "joined" } : message,
     );
-    await expect(steer.locator(".msg-caption")).toHaveText("Steer");
-    // A row history places inside a run that began before it is captioned Steer there too.
-    await page.evaluate(() => {
+    await expect(steer).toHaveCount(1);
+    await expect(steer.locator(".msg-caption")).toHaveCount(0);
+    // A row history places inside a run that began before it has none either.
+    const words = await page.evaluate(() => {
       const fixture = (
         window as unknown as {
           clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
         }
       ).clawtrateFixture;
+      let steered = "";
       fixture.setState((state) => {
         const key = "agent:otto:disk-space";
         const transcript = state.transcripts[key]!;
         const last = transcript.items.findLast((item) => item.role === "user")!;
+        const block = last.blocks.find((each) => each.kind === "text");
+        steered = block?.kind === "text" ? block.text : "";
         return {
           ...state,
           transcripts: {
@@ -1288,13 +1307,11 @@ test.describe("steering, queueing and holding", () => {
           },
         };
       });
+      return steered;
     });
-    await expect(
-      page
-        .getByTestId("transcript-turn")
-        .locator(".msg-caption")
-        .filter({ hasText: /^Steer$/ }),
-    ).toHaveCount(1);
+    expect(words).not.toBe("");
+    await expect(page.getByTestId("transcript-turn").filter({ hasText: words })).toHaveCount(1);
+    await expect(page.getByTestId("transcript-turn").locator(".msg-caption")).toHaveCount(0);
   });
 
   test("F-097 F-468: Stop withdraws a steer the gateway still holds: it is Not sent, Send sends it again, and the note says nothing may still run", async ({
@@ -2308,11 +2325,11 @@ test.describe("the phone", () => {
     await open(page, "composer");
     await field(page).fill("Not while Settings is open");
     await page.keyboard.press("ControlOrMeta+,");
-    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+    await expect(settingsPage(page).first()).toBeVisible();
     await page.keyboard.press("ControlOrMeta+Enter");
     await page.waitForTimeout(200);
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+    await expect(settingsPage(page)).toHaveCount(0);
     await expect(page.getByTestId("outgoing")).toHaveCount(0);
     await expect(field(page)).toHaveValue("Not while Settings is open");
   });

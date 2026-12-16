@@ -26,15 +26,18 @@ import {
 } from "./import/work.ts";
 import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan.ts";
 import { EngineRecord } from "./record.ts";
+import { COMPUTER_USE, type ComputerHost } from "./computer.ts";
 import { ENGINE_RULES } from "./rules.ts";
 import { createSituation, type Computer } from "./situation.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
 import { subscriptionEffectHandlers } from "./subscriptions/home.ts";
 import { subscriptionDeciders } from "./subscriptions/record.ts";
 import { checkMainTasks } from "./tasks/main.ts";
+import { createAsker, type Asker } from "./tasks/asking.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
 import { TOOLS_RULES } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
+import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
@@ -82,6 +85,8 @@ export interface StartEngineOptions {
   clock?: TurnClock;
   /** The computer the engine runs on, which each bot is told; left out when unknown. */
   computer?: Computer;
+  /** The app's private channel to this Mac. */
+  computerHost?: ComputerHost;
   /**
    * The person's Trash, where a bot deleted for good goes. Without it, or where it has no Trash,
    * the bot's folder is deleted.
@@ -246,6 +251,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let record: EngineHomeRecord | undefined;
   let runner: TurnRunner | undefined;
   let namer: Namer | undefined;
+  let asker: Asker | undefined;
   let worker: Worker | undefined;
   let server: EngineServer | undefined;
   let tools: ToolEndpoint | undefined;
@@ -264,6 +270,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       const controlClosed = control?.close();
       // Name calls end first and at once: none is waited on, and none touches the record after.
       namer?.close();
+      // So do questions asked of an agent outside a task.
+      asker?.close();
       // Looks and sign-ins end with the engine; an install runs on to its end.
       const programsClosed = programs?.close();
       // All begin at once, so nothing new starts once the close has begun.
@@ -301,16 +309,28 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...subscriptionDeciders({ engineHome: folder }),
       ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
     };
-    record = new EngineHomeRecord(openHomeRecord(folder, recordPath), { deciders });
+    record = new EngineHomeRecord(openHomeRecord(folder, recordPath), { deciders, botsRoot });
     const live = new Live();
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
     const resolveBot = createBotResolver({ record, botsRoot, rules });
     namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
+    asker = createAsker({ record, agents, env: { ...env }, now: clock.now });
     // The agents' tools, on the socket's listener; handed-over files and a person's are kept in
     // one store in the home. A file a sweep can't remove is told to `log`, or with none on standard
     // error, never thrown from the record's listener or an upload's end.
     const files = createFileStore(folder, { log: log ?? fileNotRemovedToStderr });
-    tools = createToolEndpoint({ record, botsRoot, home: folder, files, clock });
+    tools = createToolEndpoint({
+      record,
+      botsRoot,
+      home: folder,
+      files,
+      clock,
+      ...(options.computerHost
+        ? { computerHost: options.computerHost }
+        : COMPUTER_USE && options.control?.platform === "darwin"
+          ? { computerHost: null }
+          : {}),
+    });
     const held = record;
     uploads = createUploads({
       record,
@@ -386,8 +406,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       },
       callers: {
         ...botCallers({ record, botsRoot }),
+        ...tools.computer,
         ...uploads.callers,
         ...namer.callers,
+        ...asker.callers,
         ...programs.callers,
         ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),
         ...(lan?.callers ?? LAN_UNAVAILABLE_CALLERS),
@@ -438,6 +460,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       situation,
       tools,
       files: (taskFiles = createTaskFiles(folder, record, files)),
+      replyFiles: createReplyFiles({
+        record,
+        botsRoot,
+        files,
+        sweep: () => sweepUnused(held, files),
+      }),
       skills: { link: (botId) => linkBotSkills(botsRoot, botId) },
     });
     const turns = runner;
@@ -448,7 +476,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...retryEffectHandlers(record),
         ...botEffectHandlers(record, botsRoot, (botId) => turns.closeBot(botId), options.trash),
         ...subscriptionEffectHandlers(folder, {
-          endSignIn: (id) => programs?.endSignInOf(id) ?? Promise.resolve(),
+          endSignIn: (id) => programs?.endSignInOf(id) ?? Promise.resolve(true),
         }),
         ...(importFrom === undefined
           ? {}

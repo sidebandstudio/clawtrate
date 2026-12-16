@@ -8,6 +8,7 @@ import {
   type EngineServerOptions,
   type ServerClock,
 } from "../src/index.ts";
+import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 
 export const SECRET = "owner-secret-4f1c-0b7e-49d2-a3c8-5e6f";
 
@@ -65,13 +66,26 @@ export async function connect(
 export type Peer = Awaited<ReturnType<typeof connect>>;
 
 /** A client that said hello with the owner's secret. */
-export async function owner(port: number) {
+/**
+ * The owner, connected and welcomed. It names the agent kinds it reads, every one this engine
+ * knows, as an app of this build does; `null` names none, as every app released before it.
+ */
+export async function owner(port: number, kinds: readonly string[] | null = KNOWN_AGENTS) {
   const peer = await connect(port);
   peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
   expect(await peer.next()).toMatchObject({
     t: "welcome",
     scopes: ["read", "operate", "manage", "owner"],
   });
+  if (kinds !== null) {
+    peer.send({
+      t: "call",
+      id: "kinds-named",
+      kind: "connection.understands",
+      payload: { agents: [...kinds] },
+    });
+    expect(await peer.next()).toMatchObject({ t: "answer", id: "kinds-named", ok: true });
+  }
   return peer;
 }
 

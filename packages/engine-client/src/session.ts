@@ -16,6 +16,7 @@ import {
 import type { EngineClient } from "./client.ts";
 import { ACCOUNT_COMMANDS } from "./commands/accounts.ts";
 import { AGENT_COMMANDS } from "./commands/agents.ts";
+import { ASK_COMMANDS } from "./commands/ask.ts";
 import { BOT_ADMIN_COMMANDS } from "./commands/bot-admin.ts";
 import { BOT_COPY_COMMANDS } from "./commands/bot-copy.ts";
 import { BOT_COMMANDS } from "./commands/bots.ts";
@@ -35,6 +36,7 @@ import { USAGE_COMMANDS } from "./commands/usage.ts";
 import { WORK_FILE_COMMANDS } from "./commands/work-files.ts";
 import { SYSTEM_CLOCK, type EngineClock } from "./clock.ts";
 import { NotAvailable } from "./errors.ts";
+import type { StartRecovery } from "./start-recovery.ts";
 
 const BUSY = "Too many requests are waiting; try again when they finish.";
 
@@ -67,6 +69,11 @@ export interface Viewer {
   signal: AbortSignal;
   /** What times this viewer's waits. */
   clock: EngineClock;
+  /**
+   * The starts of bringing bots over whose answer never came, as the host keeps them for this
+   * viewer's window; none where the host keeps none.
+   */
+  recovery?: StartRecovery;
 }
 
 export type Handlers = {
@@ -90,6 +97,7 @@ export const ANSWERED: Handlers = {
   ...LINE_COMMANDS,
   ...ACCOUNT_COMMANDS,
   ...AGENT_COMMANDS,
+  ...ASK_COMMANDS,
   ...IMPORT_COMMANDS,
   ...MODEL_COMMANDS,
   ...MENU_COMMANDS,
@@ -101,6 +109,8 @@ export function createEngineSession(
   policy: BridgePolicy = {},
   /** What times this viewer's waits (a search's turn and its answer); the system's by default. */
   clock: EngineClock = SYSTEM_CLOCK,
+  /** The host's starts for this viewer's window, kept across the sessions the window is given. */
+  recovery?: StartRecovery,
 ): BridgeSession {
   const opened = new Set<string>();
   const limit = Math.min(policy.maxOpenTasks ?? MAX_VIEWER_OPEN_TASKS, MAX_VIEWER_OPEN_TASKS);
@@ -152,6 +162,7 @@ export function createEngineSession(
     transfers: new FileTransfers(() => Date.now()),
     pages: { stamp: null, marks: new Map() },
     signal: gone.signal,
+    ...(recovery === undefined ? {} : { recovery }),
   };
 
   return {

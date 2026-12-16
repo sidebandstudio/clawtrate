@@ -116,7 +116,16 @@ describe("chat on the engine", () => {
       const transcript = state.transcripts[key];
       return transcript?.runs[0]?.state === "completed" && transcript;
     });
-    expect(done.questions[0]?.answers).toEqual({ answer: ["North"] });
+    // Answered, the card is settled, and the answer is the person's message, under its question.
+    expect(done.questions.map((card) => [card.status, card.answers])).toEqual([
+      ["answered", { answer: ["North"] }],
+    ]);
+    const answered = done.items.find((item) => item.answers !== undefined);
+    expect(answered).toMatchObject({
+      role: "user",
+      blocks: [{ kind: "text", text: "North" }],
+      answers: { id: question.id, question: "Which bed?" },
+    });
     expect([done.approvals[0]?.status, done.approvals[0]?.decision]).toEqual(["denied", "deny"]);
     expect(reply(done, "Watered.")).toHaveLength(1);
 

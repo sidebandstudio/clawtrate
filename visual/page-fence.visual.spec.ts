@@ -206,7 +206,9 @@ test.describe("a bot's page in the app", () => {
       };
     });
     expect(fixture).toEqual({ sent: false, storage: null, document: [] });
-    // The title its scripts would have given it, had they run.
+    // The title its scripts would have given it, had they run. The clicks above may have scrolled
+    // it off screen, where its frame rests.
+    await page.getByTestId("handed-page").nth(2).scrollIntoViewIfNeeded();
     const reads = await page.getByTitle("Page: reads.html").elementHandle();
     expect(await (await reads!.contentFrame())!.title()).toBe("");
   });

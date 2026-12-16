@@ -10,10 +10,10 @@ describe("Settings' sections", () => {
   it("are six, Accounts first, named as the iPhone app names Gateway and Usage", () => {
     expect(SETTINGS_SECTIONS.map(([id, name]) => [id, name])).toEqual([
       ["accounts", "Accounts"],
-      ["general", "General"],
-      ["computer", "Computer"],
       ["usage", "Usage"],
       ["gateway", "Gateway"],
+      ["general", "General"],
+      ["appearance", "Appearance"],
       ["updates", "Updates"],
     ]);
   });
@@ -33,8 +33,9 @@ describe("Settings' sections", () => {
     expect(found("model")).toContain("accounts");
     expect(found("openclaw")).toContain("updates");
     expect(found("thinking")).toEqual(["general"]);
-    expect(found("machines")).toEqual(["computer"]);
     expect(found("quiet")).toEqual(["general"]);
+    expect(found("theme")).toEqual(["appearance"]);
+    expect(found("dark")).toEqual(["appearance"]);
     expect(found("device access")).toEqual(["gateway"]);
   });
 

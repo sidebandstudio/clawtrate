@@ -1830,6 +1830,14 @@ describe("the environment Codex starts with on Windows, with the platform passed
       { command: program, env: expected },
       { command: program, env: expected },
     ]);
+    // A question also lists and starts with a single lookup, including the wrapper's environment.
+    await once(() =>
+      adapter.askOnce({ prompt: "Pick a color.", model: "test", env: given, home: HOME, cwd }),
+    );
+    expect(calls.slice(2).map(({ command, env }) => ({ command, env }))).toEqual([
+      { command: program, env: expected },
+      { command: program, env: expected },
+    ]);
     // The engine's own look before a sign-in's start finds the same.
     expect(await sessionStart("codex", { ...given, CODEX_HOME: HOME }, host)).toEqual({
       command: program,

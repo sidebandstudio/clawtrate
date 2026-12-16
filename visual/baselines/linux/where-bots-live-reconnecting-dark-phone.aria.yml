@@ -1,8 +1,7 @@
 - status
 - region "Conversation":
-  - status "Reconnecting… · showing saved messages":
-    - strong: Reconnecting…
-    - text: · showing saved messages
+  - status "Connecting to this Mac…":
+    - strong: Connecting to this Mac…
     - button "Retry now"
   - button "Back to bots"
   - button "main, no task selected. Show details.": main
@@ -14,7 +13,7 @@
   - status: Reconnecting
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots work around the clock on a machine you choose, with the Claude Code or Codex you already have.
+  - paragraph: Your bots work around the clock on a machine you choose, with the agent you already have.
   - heading "Where your bots live" [level=3]
   - text: You can add more later.
   - list:

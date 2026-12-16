@@ -29,21 +29,25 @@ import type {
 import { UNHEARD_NOTICES } from "../adapter.ts";
 import { Secrets } from "../codex/scrub.ts";
 import { agentCommands, KEPT_OWN_COMMANDS, type OfferedCommand } from "../commands.ts";
-import { turnText } from "../context.ts";
+import { forConversation, turnText } from "../context.ts";
 import { isPicture } from "../files.ts";
 import { OpenWork } from "../settle.ts";
 import { cleanText } from "../text.ts";
 import { Asks } from "./asks.ts";
 import { engineServer } from "../engine-tools.ts";
 import { failureOf, limitWindow, stampOf, Translator } from "./events.ts";
-import { queryOptions, TOOL_SERVER_NAME, type QueryLike, type RunQuery } from "./launch.ts";
+import {
+  queryOptions,
+  refusedOption,
+  TOOL_SERVER_NAME,
+  type QueryLike,
+  type RunQuery,
+} from "./launch.ts";
 import { AsyncQueue } from "./queue.ts";
 import type { Clock } from "../clock.ts";
 
 /** What Claude Code writes to standard error when a conversation to resume is gone. */
 const NOT_FOUND = "No conversation found with session ID:";
-/** What Claude Code writes to standard error when it refuses the model or effort it was started with. */
-const REFUSED_OPTION = /option '--(model|effort)\b/;
 /** How long Claude Code has to take a change of model, effort or speed before a turn. */
 export const CHANGE_DEADLINE_MS = 30_000;
 /**
@@ -95,6 +99,11 @@ interface Turn {
   stopping: boolean;
   /** Claude Code is being told the turn's model, effort or speed; nothing is sent yet. */
   choosing: boolean;
+  /**
+   * The turn's input and its message's uuid, when it went to a resumed conversation without the
+   * conversation so far: should that conversation be gone, it is pushed again with it.
+   */
+  given?: { readonly uuid: string; readonly input: TurnInput } | undefined;
   readonly ended: Promise<void>;
   readonly end: () => void;
 }
@@ -132,6 +141,8 @@ export class ClaudeSession implements AgentSession {
   /** Opened on a stored conversation that Claude Code has not yet confirmed. */
   #resuming: boolean;
   #missing = false;
+  /** Opened on a stored conversation that has not turned out gone: it holds what was said. */
+  #resumed: boolean;
   /** The model, effort and speed Claude Code was last told; a new start is given them. */
   #inForce: TurnChoice;
   /** What Claude Code said it offers, as it said it; see `#offered`. */
@@ -159,6 +170,7 @@ export class ClaudeSession implements AgentSession {
     );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;
+    this.#resumed = resumed !== undefined;
     this.#inForce = {
       ...(input.model === undefined ? {} : { model: input.model }),
       ...(input.effort === undefined ? {} : { effort: input.effort }),
@@ -217,7 +229,9 @@ export class ClaudeSession implements AgentSession {
         });
       }
     }
-    this.#push(turn, this.#message(input));
+    const message = this.#message(forConversation(input, this.#resumed));
+    if (this.#resumed && input.history !== undefined) turn.given = { uuid: message.uuid!, input };
+    this.#push(turn, message);
   }
 
   /**
@@ -549,20 +563,31 @@ export class ClaudeSession implements AgentSession {
     if (this.#missing || (this.#resuming && this.#stderr.includes(NOT_FOUND))) {
       this.#missing = false;
       this.#resuming = false;
+      this.#resumed = false;
       this.#emit({ type: "session", status: "ready", conversationGone: true });
       this.#prompts.end();
       this.#start(undefined);
       if (turn) {
         turn.begun = false;
         turn.outstanding = [];
-        const messages = turn.messages.splice(0);
+        // The turn's own message, now with the conversation so far, which the new one holds none
+        // of; still under its uuid, as it was never answered.
+        const { given } = turn;
+        turn.given = undefined;
+        const messages = turn.messages
+          .splice(0)
+          .map((each) =>
+            given !== undefined && each.uuid === given.uuid
+              ? { ...this.#message(given.input), uuid: each.uuid }
+              : each,
+          );
         for (const message of messages) this.#push(turn, message);
       }
       return;
     }
     this.#prompts.end();
     if (turn) {
-      const kind = REFUSED_OPTION.test(this.#stderr) ? "model_refused" : "process_ended";
+      const kind = refusedOption(this.#stderr) ? "model_refused" : "process_ended";
       this.#endTurn(
         turn,
         turn.stopping ? { outcome: "stopped" } : { outcome: "failed", failure: { kind } },
@@ -578,7 +603,7 @@ export class ClaudeSession implements AgentSession {
    * "/" but are not one of the commands kept are sent with `client_composed`, which Claude Code
    * delivers as written, with no command run (nor an `@path` expanded) for that message.
    */
-  #message(input: SteerInput & Pick<TurnInput, "context" | "command">): SDKUserMessage {
+  #message(input: SteerInput & Pick<TurnInput, "context" | "history" | "command">): SDKUserMessage {
     const pictures: PictureBlock[] = [];
     const others: TurnFile[] = [];
     for (const file of input.files ?? []) {

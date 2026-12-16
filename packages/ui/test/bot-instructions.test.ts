@@ -25,6 +25,16 @@ describe("F-040: the words of a bot's instructions", () => {
       "How it works, 5 lines · Personality, 1 line",
     );
     expect(linesWord(read("SOUL.md", 0, true))).toBe("none");
+    expect(instructionsSummary([read("AGENTS.md", 3), read("SOUL.md", 0)])).toBe(
+      "How it works, 3 lines · Personality, none",
+    );
+  });
+
+  it("F-040: a row with nothing written says so, not 0 lines", () => {
+    expect(instructionsSummary([read("AGENTS.md", 0), read("SOUL.md", 0)])).toBe("Not written yet");
+    expect(instructionsSummary([read("AGENTS.md", 0), read("SOUL.md", 0, true)])).toBe(
+      "Not written yet",
+    );
   });
 
   it("F-040: the page names the two files and says, behind its i, that memory is apart", () => {

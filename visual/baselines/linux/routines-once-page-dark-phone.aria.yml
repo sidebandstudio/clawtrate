@@ -1,0 +1,22 @@
+- status
+- main "Routines":
+  - button "Back to routines"
+  - heading "Send the draft to Sam" [level=1]
+  - paragraph: Marlow
+  - button "Run now"
+  - button "More"
+  - status: Runs once.
+  - heading "Instruction" [level=3]
+  - paragraph: Send Sam the final draft of the newsletter intro.
+  - heading "When to run" [level=3]
+  - term: Schedule
+  - definition: Once, Nov 18, 2026 at 9:00 AM
+  - term: Time zone
+  - definition: New York
+  - term: Next run
+  - definition: Wed Nov 18, 9:00 AM
+  - region "Runs":
+    - heading "Runs" [level=3]
+    - paragraph: No runs yet. The first is due Wed 9:00 AM.
+  - status
+- status

@@ -11,6 +11,7 @@ import type {
 import { turnText } from "../context.ts";
 import { startedTaskOf } from "../engine-tools.ts";
 import { isPicture } from "../files.ts";
+import { resultText } from "../text.ts";
 import type { FileUpdateChange } from "./protocol/v2/FileUpdateChange.ts";
 import type { ThreadItem } from "./protocol/v2/ThreadItem.ts";
 import type { UserInput } from "./protocol/v2/UserInput.ts";
@@ -20,11 +21,14 @@ export function textInput(text: string): UserInput {
 }
 
 /**
- * A turn's or a steer's input: the note first, then any other file named by its path in a marked
- * line, then the tasks the person linked in another marked line, then the person's words (a
- * command's words first, those lines after); each picture goes as a picture Codex reads itself.
+ * A turn's or a steer's input: the conversation so far, when given, and the note first, then any
+ * other file named by its path in a marked line, then the tasks the person linked in another marked
+ * line, then the person's words (a command's words first, those lines after); each picture goes as
+ * a picture Codex reads itself.
  */
-export function turnInput(input: SteerInput & Pick<TurnInput, "context" | "command">): UserInput[] {
+export function turnInput(
+  input: SteerInput & Pick<TurnInput, "context" | "history" | "command">,
+): UserInput[] {
   const pictures: TurnFile[] = [];
   const others: TurnFile[] = [];
   for (const file of input.files ?? []) (isPicture(file) ? pictures : others).push(file);
@@ -105,6 +109,10 @@ export function workItem(
         title: `${item.server}: ${item.tool}`,
         input: item.arguments,
       } as const;
+      if (shown.status === "failed") {
+        const why = item.error?.message || resultText(item.result?.content);
+        return why ? { ...shown, detail: hide(why) } : shown;
+      }
       // Only the engine's own server names a task it started, on that call's own result.
       const ours = shown.status === "completed" && item.server === engineServer;
       const started = ours ? startedTaskOf(item.result?.content) : undefined;

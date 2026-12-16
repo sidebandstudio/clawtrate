@@ -1,24 +1,13 @@
-- dialog "Settings":
-  - navigation "Settings":
-    - heading "Settings" [level=2]
-    - button "Accounts"
-    - button "General"
-    - button "Computer"
-    - button "Usage"
-    - button "Gateway"
-    - button "Updates"
-    - paragraph: Clawtrate 0.1.0
-  - region "Updates":
-    - button "Close settings"
-    - heading "Updates" [level=3]
-    - heading "Clawtrate on this device" [level=4]
-    - group "Update status": Clawtrate 0.1.0 Clawtrate couldn't confirm that the macOS updater accepted the update. macOS may still install it when Clawtrate quits. After reopening, Clawtrate reports the version that is running.
-    - text: Update track
-    - radiogroup "Update track":
-      - radio "Stable" [checked] [disabled]
-      - text: Stable
-      - radio "Beta" [disabled]
-      - text: Beta
-    - group: Build details
-    - button "Credits and licenses"
-    - status: Clawtrate couldn't confirm that the macOS updater accepted the update. macOS may still install it when Clawtrate quits. After reopening, Clawtrate reports the version that is running.
+- region "Updates":
+  - heading "Updates" [level=3]
+  - heading "Clawtrate on this device" [level=4]
+  - group "Update status": Clawtrate 0.1.0 Clawtrate couldn't confirm that the macOS updater accepted the update. macOS may still install it when Clawtrate quits. After reopening, Clawtrate reports the version that is running.
+  - text: Update track
+  - radiogroup "Update track":
+    - radio "Stable" [checked] [disabled]
+    - text: Stable
+    - radio "Beta" [disabled]
+    - text: Beta
+  - group: Build details
+  - button "Credits and licenses"
+  - status: Clawtrate couldn't confirm that the macOS updater accepted the update. macOS may still install it when Clawtrate quits. After reopening, Clawtrate reports the version that is running.

@@ -103,18 +103,20 @@ export function confirmLabel(target: ConfirmTarget): string {
 }
 
 /**
- * Said by the Delete button: what doesn't come back, true to the choice as it is. The gateway
- * moves folders it removes to its Trash; the bot and its tasks don't return.
+ * Said by the Delete button: what doesn't come back, true to the choice as it is. The lead under
+ * the title already says it can't be undone, so this line doesn't say it again. The gateway moves
+ * folders it removes to its Trash; the bot and its tasks don't return.
  */
 export const finalLine = (name: string, removeFolder: boolean, on?: string): string =>
   // On the engine nothing goes to a Trash: the line says only what doesn't come back.
   removeFolder && on === undefined
-    ? `This can't be undone. ${name} and its tasks won't come back; folders the gateway removes go to the Trash on its machine.`
-    : `This can't be undone. ${name} and its tasks won't come back.`;
+    ? `${name} and its tasks won't come back; folders the gateway removes go to the Trash on its machine.`
+    : `${name} and its tasks won't come back.`;
 
 /**
- * On the engine, beside what doesn't come back: what happens to the bot's work when it is deleted
- * (F-050). Said ahead of time only: the dialog counts no work and says nothing of what runs now.
+ * On the engine, under what doesn't come back and in the dialog's grey, not red: what happens to the
+ * bot's work when it is deleted (F-050). Said ahead of time only: the dialog counts no work and
+ * says nothing of what runs now.
  */
 export const STOPS_WORK =
   "Clawtrate will cancel this bot's queued work and ask it to stop any work in progress. Other bots can keep working.";
@@ -127,14 +129,40 @@ export const removesHeading = (on?: string) =>
 export const keepsHeading = (on?: string) =>
   on === undefined ? KEEPS_HEADING : `Clawtrate asks ${on} to keep`;
 
+/** On the engine, the bot's one folder: what the engine's `BOT_OWN_FILES` and `BOT_OWN_FOLDERS` name. */
+const ENGINE_FOLDER_LINE = "Its folder, with its job, instructions, memory, skills and files";
+
+/** The folder box's label: on the engine, the one folder the list names. */
+export const folderLabel = (on?: string) =>
+  on === undefined ? FOLDER_OPTION : "Also remove this bot's folder";
+
 /** What the gateway removes and what it is asked to keep, for the box as it is. */
 export function deleteLines(
   name: string,
   read: Pick<BotDeleteRead, "workspace" | "folder" | "createdAt" | "sharedWith" | "sharedOmitted">,
   removeFolder: boolean,
+  /** On the engine, the machine the bot lives on. */
+  on?: string,
 ): { goes: string[]; stays: string[] } {
-  const shared = read.folder === "shared";
+  const said = `What ${name} said in other bots' tasks`;
   const folder = removeFolder && canRemoveFolder(read);
+  const shared = read.folder === "shared" ? sharedLine(read) : null;
+  // The engine keeps no channel routes and no approvals saved for a command; a bot's folder is
+  // its own. Only the purge deletes its tasks and routines: `bot.remove` alone hides them and
+  // pauses its routines (packages/engine/src/bots/record.ts, "bot.purged").
+  if (on !== undefined) {
+    const bot = `${name}, with its settings and its place in your sidebar`;
+    return folder
+      ? { goes: [bot, "Its tasks", "Its routines", ENGINE_FOLDER_LINE], stays: [said] }
+      : {
+          goes: [bot],
+          stays: [
+            "Its tasks and routines stay on this computer's disk; the app can't bring them back",
+            shared ? `${ENGINE_FOLDER_LINE}. ${shared}.` : ENGINE_FOLDER_LINE,
+            said,
+          ],
+        };
+  }
   const goes = [
     `${name}, with its settings and its place in your sidebar`,
     "Its tasks",
@@ -149,15 +177,14 @@ export function deleteLines(
       "Its own folder, which may hold its sign-ins, and its tasks' transcripts, if no other bot uses them",
     );
   else {
-    const line = sharedLine(read);
     stays.push(
-      shared && line
-        ? `Its workspace folder, with its files and memory. ${line}.`
+      shared
+        ? `Its workspace folder, with its files and memory. ${shared}.`
         : "Its workspace folder, with its files and memory",
       "Its own folder and its tasks' transcripts",
     );
   }
-  stays.push(`What ${name} said in other bots' tasks`);
+  stays.push(said);
   return { goes, stays };
 }
 

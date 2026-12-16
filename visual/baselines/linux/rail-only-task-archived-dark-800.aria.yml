@@ -1,0 +1,53 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+        - listitem:
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+        - listitem:
+          - button "Marlow, editing": Marlow editing
+        - listitem:
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+    - listitem:
+      - heading "Tasks" [level=2]
+      - button "New task"
+      - list "Marlow's tasks":
+        - listitem:
+          - button "Main"
+        - listitem:
+          - button "Settled"
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Marlow. Show details.": Marlow
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Marlow" [level=1]
+    - text: Today 4:56 PM
+    - group "You":
+      - paragraph: Can you tighten the intro of the newsletter draft?
+    - group "Marlow":
+      - paragraph: Tightened the intro and cut about 80 words.
+    - status
+  - button "Attach files"
+  - textbox "Message Marlow"
+  - button "Send" [disabled]
+  - status
+- status

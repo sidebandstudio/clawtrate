@@ -407,9 +407,15 @@ export type FileRead =
       hash: string;
       transfer: FileTransferStart;
     }
-  | { status: "cannot-show"; facts: FileFacts; limit: FileLimit }
+  | {
+      status: "cannot-show";
+      facts: FileFacts;
+      limit: FileLimit;
+      /** The whole file, where the reader sent it but nothing here draws it: for Save. */
+      file?: { bytes: number; transfer: FileTransferStart };
+    }
   | { status: "missing"; facts: FileFacts | null }
-  | { status: "failed"; message: string };
+  | { status: "failed"; message: string; retryable?: boolean };
 
 /** The checkout's comparison for one file (`sessions.diff`). */
 export type CheckoutDiff =

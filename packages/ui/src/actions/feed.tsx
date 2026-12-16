@@ -64,7 +64,7 @@ import {
 import { WithDrafts } from "../cards/DraftCard.tsx";
 import { fullDate } from "../format.ts";
 import { Markdown } from "../Markdown.tsx";
-import { MessageUnit } from "../Messages.tsx";
+import { MessageUnit, useMessageEnv } from "../Messages.tsx";
 import { ChevronIcon } from "../icons.tsx";
 import { CutMarkdown, CutNotice, cutOf, type CutRef } from "../whole-text.tsx";
 import { BotFiles } from "../BotFiles.tsx";
@@ -708,7 +708,11 @@ export function ActionScope({
   const feeds = useMemo(() => {
     const index = stepIndex(transcript.runs);
     const t3 = codingCalls(selected);
-    const taken = new Set<string>();
+    // On the engine a card goes where it arrived among the rows (`placeCards`), one a call names
+    // too: its call doesn't draw it again.
+    const taken = new Set<string>(
+      onEngine ? [...placement.afterItem.values()].flatMap((refs) => refs.map(refKey)) : [],
+    );
     const cards: CardsFor = {
       taken,
       arrivedAt: (ref) =>
@@ -831,8 +835,12 @@ export function ActionScope({
       built.push({ id: item.id, entries, revision: run?.reasoningRevision ?? 0, placed });
     }
     const builtRuns: Array<{ id: string; entries: FeedEntry<FeedRef>[]; revision: number }> = [];
+    // On the engine, a run's card that no call names and that waits for no one goes where it
+    // arrived among the conversation's rows (`placeCards`), not at the end of the run's record.
+    const waiting = new Set(placement.trailing.map(refKey));
     for (const run of engineRuns) {
-      const rest = placement.byRun.get(run.id) ?? [];
+      const all = placement.byRun.get(run.id) ?? [];
+      const rest = onEngine ? all.filter((ref) => waiting.has(refKey(ref))) : all;
       builtRuns.push({
         id: run.id,
         entries: runEntries(run, cards, rest, tally),
@@ -1047,8 +1055,9 @@ function Bubble({
   live?: boolean;
   title?: string | undefined;
 }) {
+  const botName = useMessageEnv()?.botName;
   return (
-    <div className="msg" data-role="assistant">
+    <div className="msg" data-role="assistant" role="group" aria-label={botName} tabIndex={-1}>
       <div
         className="bubble"
         title={title}
@@ -1351,10 +1360,11 @@ export function RunLine({
  * a card was found.
  */
 export function showAction(callId: string, root: ParentNode = document): boolean {
-  // An action card or row, else the Messaged or T3 Code card the call is drawn as.
+  // An action card or row, else the Messaged line or T3 Code card the call is drawn as.
+  const call = CSS.escape(callId);
   const element =
     root.querySelector<HTMLElement>(`#${CSS.escape(actionDomId(callId))}`) ??
-    root.querySelector<HTMLElement>(`.card.messaged[data-call="${CSS.escape(callId)}"]`);
+    root.querySelector<HTMLElement>(`:is(.card.messaged, .peer-line)[data-call="${call}"]`);
   if (!element) return false;
   const fold = element.closest<HTMLDetailsElement>(".action[data-fold]");
   const line = fold && !fold.open ? fold : element;

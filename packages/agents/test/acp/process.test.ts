@@ -12,11 +12,17 @@ import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { acpLaunch, findAcpProgram } from "../../src/acp/launch.ts";
 import { OPENCODE } from "../../src/acp/opencode.ts";
 import { AcpRpc, AcpRpcError } from "../../src/acp/rpc.ts";
+import { programStarter } from "../../src/name.ts";
 import { spawnCodex } from "../../src/codex/transport.ts";
 import type { LaunchHost } from "../../src/find.ts";
 import { Heard, ManualClock } from "./scripted.ts";
 
 const FAKE = fileURLToPath(new URL("./fake-acp.mjs", import.meta.url));
+// Windows cannot run the fixture's shebang. Give Node the same script and ACP arguments.
+const fakeProgram =
+  process.platform === "win32"
+    ? { agent: { ...OPENCODE, args: [FAKE, ...OPENCODE.args] }, programPath: process.execPath }
+    : { agent: OPENCODE, programPath: FAKE };
 const HERE = realpathSync(fileURLToPath(new URL(".", import.meta.url)));
 const env = { PATH: process.env.PATH ?? "" };
 
@@ -34,9 +40,8 @@ async function openFake() {
   chmodSync(FAKE, 0o755);
   let pid = 0;
   const adapter = new AcpAdapter({
-    agent: OPENCODE,
+    ...fakeProgram,
     version: "1",
-    programPath: FAKE,
     clock: new ManualClock(),
     start: (launch) =>
       spawnCodex(launch, ((...args: Parameters<typeof spawn>) => {
@@ -57,7 +62,7 @@ async function openFake() {
 describe("an ACP agent's program over a real child process", () => {
   it("is found on the path given, started in the session's folder, and answers a turn", async () => {
     chmodSync(FAKE, 0o755);
-    const adapter = new AcpAdapter({ agent: OPENCODE, version: "1", programPath: FAKE });
+    const adapter = new AcpAdapter({ ...fakeProgram, version: "1" });
     const session = await adapter.openSession({
       cwd: HERE,
       instructions: "",
@@ -184,6 +189,10 @@ describe("starting an ACP agent on Windows", () => {
     }) as unknown as typeof spawn;
     expect(() => spawnCodex(launch, start)).toThrow("not started");
     expect(given).toMatchObject({ windowsVerbatimArguments: true });
+    // A short sign-in or model look uses the same shim through the one-call starter.
+    given = undefined;
+    expect(() => programStarter(start)({ ...launch, stdin: "" })).toThrow("not started");
+    expect(given).toMatchObject({ windowsVerbatimArguments: true });
   });
 
   it.runIf(process.platform === "win32")(
@@ -292,6 +301,41 @@ describe("requests and answers", () => {
       { jsonrpc: "2.0", id: "abc", result: "yes" },
       { jsonrpc: "2.0", id: 5, error: { code: -32603, message: "could not handle breaks" } },
     ]);
+  });
+
+  it("refuse at once a request under the id of one still open, and leave that one as it was", () => {
+    const { transport, sent, deliver } = pipe();
+    const asked: unknown[] = [];
+    const rpc = new AcpRpc(
+      "Agent",
+      transport,
+      { notification() {}, request: (id, method) => void asked.push([id, method]), exit() {} },
+      new ManualClock(),
+    );
+    deliver({ jsonrpc: "2.0", id: 7, method: "session/request_permission", params: {} });
+    deliver({ jsonrpc: "2.0", id: 7, method: "elicitation/create", params: {} });
+    expect(asked).toEqual([[7, "session/request_permission"]]);
+    expect(sent).toEqual([
+      {
+        jsonrpc: "2.0",
+        id: 7,
+        error: {
+          code: -32600,
+          message: "request 7 is still open: an id is used once until it is answered",
+        },
+      },
+    ]);
+    rpc.respond(7, "allowed");
+    expect(sent.at(-1)).toEqual({ jsonrpc: "2.0", id: 7, result: "allowed" });
+    // Answered, the id may be used again.
+    deliver({ jsonrpc: "2.0", id: 7, method: "elicitation/create", params: {} });
+    expect(asked).toEqual([
+      [7, "session/request_permission"],
+      [7, "elicitation/create"],
+    ]);
+    rpc.respond(7, "said");
+    expect(sent.at(-1)).toEqual({ jsonrpc: "2.0", id: 7, result: "said" });
+    expect(sent).toHaveLength(3);
   });
 
   it("fail a request the agent leaves unanswered past its deadline", async () => {

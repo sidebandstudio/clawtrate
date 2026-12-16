@@ -137,14 +137,19 @@ function lookAtNamed(client: EngineClient): Promise<void> {
 }
 
 export const ACCOUNT_COMMANDS = {
-  // A person's Check again names one agent: its default subscription is looked at now, even one
-  // looked at a moment ago, and nothing else is, named or not. Without it, the engine answers a look
-  // a few seconds old as it was. With a stamp, it goes to that engine alone, again or not. Either
-  // goes on the connection open now or not at all, as every call does.
-  async refreshAccounts({ again, named, stamp }, { client }) {
-    if (stamp !== undefined) heldTo(client, stamp);
-    if (again !== undefined) await client.call("agents.look", { subscription: again, again: true });
-    else await Promise.all([client.call("agents.look", {}), named ? lookAtNamed(client) : null]);
+  async refreshAccounts(command, { client }) {
+    if (command.stamp !== undefined) heldTo(client, command.stamp);
+    if (command.again !== undefined) {
+      // Engines that predate the targeted Check again also know to skip their cache.
+      await client.call("agents.look", { subscription: command.again, again: true, fresh: true });
+      return;
+    }
+    // A press looks afresh; the app's own reads may be answered with a look from a moment ago.
+    const look = command.fresh ? { fresh: true } : {};
+    await Promise.all([
+      client.call("agents.look", look),
+      command.named ? lookAtNamed(client) : null,
+    ]);
   },
   async findAccounts(_command, { client }) {
     await client.call("agents.look", {});

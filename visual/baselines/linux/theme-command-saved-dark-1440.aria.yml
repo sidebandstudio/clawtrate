@@ -1,0 +1,6 @@
+- status: Saved Midnight Gold
+- 'button "Undo: saved Midnight Gold"': Undo
+- button "Dismiss"
+- button "Attach files"
+- textbox "Message Otto"
+- button "Send" [disabled]

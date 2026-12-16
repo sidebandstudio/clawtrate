@@ -15,7 +15,7 @@ import type {
   TurnStatus,
   WorkItem,
 } from "../types.ts";
-import type { TaskChange } from "../wire/frames.ts";
+import type { RequestAction, TaskChange } from "../wire/frames.ts";
 
 type Row = Record<string, unknown>;
 
@@ -121,6 +121,8 @@ const toHandoff = (row: Row): Handoff => ({
   botId: String(row.bot_id),
   turnId: orNull(row.turn_id, String),
   stop: orNull(row.stop, String) as HandoffStop | null,
+  replyBack: row.reply_back === 1,
+  replyLate: row.reply_back === 2,
 });
 
 function destination(row: Row): Partial<WorkItem> {
@@ -161,6 +163,10 @@ export const toRequest = (row: Row): AgentRequest => ({
   status: String(row.status),
   answer: orNull(row.answer_json, (json) => JSON.parse(String(json)) as unknown),
   createdAt: Number(row.created_at),
+  ...(row.action_json == null
+    ? {}
+    : { action: JSON.parse(String(row.action_json)) as RequestAction }),
+  ...(row.answered_at == null ? {} : { answeredAt: Number(row.answered_at) }),
 });
 
 export const turnsOf = (db: DatabaseSync, taskId: string): Turn[] =>
@@ -352,7 +358,16 @@ export function queueTurn(
 /** Each changes its rows, then the task's status. */
 const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void> = {
   "turn.queued"(db, event) {
-    queueTurn(db, event, value(event, "turnId"), value(event, "messageId"));
+    const messageId = value(event, "messageId");
+    const { forwardedAnswer, ordinal } = event.payload;
+    if (typeof forwardedAnswer === "string") {
+      // The earlier turn never took the answer. Only the new turn can mark it handed.
+      db.prepare(
+        `UPDATE messages SET text = ?, ordinal = ?, turn_id = NULL, calls_before = NULL,
+           handed_at = NULL WHERE id = ?`,
+      ).run(forwardedAnswer, Number(ordinal), messageId);
+    }
+    queueTurn(db, event, value(event, "turnId"), messageId);
   },
   "turn.began"(db, event) {
     // The subscription it runs on, kept whatever the bot runs on later, and, for a named one, the
@@ -400,6 +415,14 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     db.prepare(
       "UPDATE messages SET handed_at = ? WHERE id = (SELECT message_id FROM turns WHERE id = ?)",
     ).run(event.occurredAt, value(event, "turnId"));
+    // The replies that came back late, given with the turn.
+    const replies = Array.isArray(event.payload.replies) ? event.payload.replies : [];
+    for (const id of replies) {
+      db.prepare("UPDATE messages SET handed_at = ? WHERE id = ?").run(
+        event.occurredAt,
+        String(id),
+      );
+    }
   },
   /** With `reason` when the engine asked, not a person. */
   "turn.stopping"(db, event) {
@@ -442,6 +465,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     // The folder it began in goes with it.
     db.prepare("DELETE FROM turn_homes WHERE turn_id = ?").run(value(event, "turnId"));
     db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "turnId"));
+    // An answer the agent never had: its question is open again, as before it was answered.
+    db.prepare(
+      `UPDATE requests SET status = 'open', answer_json = NULL, answered_at = NULL
+       WHERE status = 'answered' AND (turn_id, id) =
+         (SELECT json_extract(answers_json, '$.turnId'), json_extract(answers_json, '$.requestId')
+          FROM messages WHERE id = ?)`,
+    ).run(messageId);
     db.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
     // Its files go with it.
     db.prepare("DELETE FROM files WHERE message_id = ?").run(messageId);
@@ -575,8 +605,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   "request.changed"(db, event) {
     const key = [value(event, "turnId"), value(event, "requestId")];
     db.prepare(
-      `INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'open', ?) ON CONFLICT (turn_id, id) DO NOTHING`,
+      `INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, created_at,
+         action_json)
+       VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?) ON CONFLICT (turn_id, id) DO NOTHING`,
     ).run(
       ...key,
       event.taskId,
@@ -584,6 +615,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       value(event, "prompt"),
       JSON.stringify(event.payload.options ?? []),
       event.occurredAt,
+      event.payload.action === undefined ? null : JSON.stringify(event.payload.action),
     );
     // The agent stopped waiting: an approval is closed, a question stays open (it never expires).
     const status = value(event, "status");
@@ -596,8 +628,14 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   "request.answered"(db, event) {
     db.prepare(
-      "UPDATE requests SET status = 'answered', answer_json = ? WHERE turn_id = ? AND id = ?",
-    ).run(JSON.stringify(event.payload.answer), value(event, "turnId"), value(event, "requestId"));
+      `UPDATE requests SET status = 'answered', answer_json = ?, answered_at = ?
+       WHERE turn_id = ? AND id = ?`,
+    ).run(
+      JSON.stringify(event.payload.answer),
+      event.occurredAt,
+      value(event, "turnId"),
+      value(event, "requestId"),
+    );
   },
   "request.closed"(db, event) {
     db.prepare(

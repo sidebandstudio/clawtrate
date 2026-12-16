@@ -28,7 +28,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=computer`);
       await onEngine(page);
       const pane = page.getByTestId("work-panel");
-      await expect(pane.getByRole("tab")).toHaveText(["Details", "Files", "Settings"]);
+      await expect(pane.getByRole("tab")).toHaveText(["Library", "Instructions", "Details"]);
       await expect(pane.getByRole("tab", { name: "Details" })).toHaveAttribute(
         "aria-selected",
         "true",
@@ -42,7 +42,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, `${FILES}&files=loaded&access=admin`);
       await onEngine(page);
       await listed(page);
-      await expect(filesPanel(page).locator(".file-row").last()).toContainText("Otto's workspace");
+      await expect(filesPanel(page).locator(".file-row").last()).toHaveAccessibleName(
+        "Otto's workspace, all files, by folder",
+      );
       await expect(filesPanel(page)).not.toContainText("available yet");
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-files-dark-${size.name}.png`);
@@ -52,7 +54,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, `${FILES}&files=loaded&access=admin`);
       await onEngine(page);
       await listed(page);
-      await filesPanel(page).locator(".file-row", { hasText: "Otto's workspace" }).click();
+      await filesPanel(page)
+        .getByRole("button", { name: "Otto's workspace, all files, by folder" })
+        .click();
       await expect(page.getByRole("heading", { name: "Otto's workspace" })).toBeVisible();
       await expect(filesPanel(page).locator(".file-list .file-name")).toHaveText([
         "charts",

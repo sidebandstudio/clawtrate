@@ -7,14 +7,8 @@ import {
 import { LIST_WORDS, listNote } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { useCallback, useContext, useState } from "react";
-import {
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  useWindowDimensions,
-  View,
-  type FlatListProps,
-} from "react-native";
+import { Pressable, StyleSheet, useWindowDimensions, View, type FlatListProps } from "react-native";
+import { useHomeRefresh } from "../components/HomeRefresh.tsx";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import type { FirstBotFlow } from "../presentation/first-bot.ts";
 import { FirstBot } from "./FirstBot.tsx";
@@ -44,7 +38,7 @@ import { BotTaskHost, HostedList, type TaskActions } from "./ConversationList.ts
 import { homeModel, newTaskBots, type homeWork, type WorkRow, type BotRow } from "../lists.ts";
 import { BOT_ACTION_WORDS, hiddenToggleWords, movesAt } from "../presentation/bot-actions.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
 
 type BotItem = { row: BotRow; onOpen: () => void; held: HeldBot; animate: boolean };
@@ -318,6 +312,7 @@ function WorkItem({
   const badge = row.badge === "Draft" ? null : row.badge;
   const when = badge ?? rowTime(row.at || null, now);
   const preview = redactExcerpt(row.draft ?? row.preview);
+  const call = row.call === undefined ? null : redactExcerpt(row.call);
   const titleText = (
     <Txt
       weight="strong"
@@ -358,6 +353,7 @@ function WorkItem({
         row.unread ? "Unread" : null,
         row.draft !== undefined ? "Draft" : null,
         preview,
+        call,
       ]
         .filter(Boolean)
         .join(", ")}
@@ -425,6 +421,17 @@ function WorkItem({
             {preview}
           </Txt>
         )}
+        {call && (
+          <Txt
+            testID={`${group}-call-${redact(row.key)}`}
+            size={S["text-sm"]}
+            color="text-muted"
+            numberOfLines={stack ? 2 : 1}
+            style={{ fontFamily: FONTS.mono }}
+          >
+            {call}
+          </Txt>
+        )}
         {stack && status}
       </View>
     </Pressable>
@@ -490,10 +497,10 @@ export function Home({
   /** The round button at the top right: Search, pushed over Home. */
   onSearch: () => void;
 }) {
-  const { send, redact, sample, drafts } = useRuntime();
+  const { redact, sample, drafts } = useRuntime();
   const [hosts] = useState(() => createStore<ReadonlyMap<string, TaskActions>>(new Map()));
   const { c } = useTheme();
-  const [refreshing, setRefreshing] = useState(false);
+  const refresh = useHomeRefresh<Entry>(active);
   const actions = useBotActions({ state, kept, onNewTask, onProfile, onOpenBot, active });
   const vertical = useVerticalBar();
   const settingsValue = settingsButtonValue(state);
@@ -572,17 +579,6 @@ export function Home({
         {drawn()}
       </SwipeRow>
     );
-  };
-  const refresh = async () => {
-    setRefreshing(true);
-    try {
-      // Connected, this reloads the bots and tasks; otherwise it reconnects now.
-      await send({ type: "retry" });
-    } catch {
-      // The strip says what went wrong.
-    } finally {
-      setRefreshing(false);
-    }
   };
   // No bots: loading, a failed read (never "No bots" then), or a gateway that has none.
   const note = listNote(state.bots.length, state.discovery, engineMachine(state.connection));
@@ -883,7 +879,7 @@ export function Home({
           setSwiped(null);
         }}
         contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
+        {...refresh}
         renderRow={({ item, index }, taskActions) => {
           const animate = active && visible.has(item.id);
           switch (item.kind) {
@@ -892,6 +888,7 @@ export function Home({
                 <View
                   style={{
                     flexDirection: "row",
+                    flexWrap: "wrap",
                     alignItems: "center",
                     paddingHorizontal: S["space-3"],
                     marginTop: index ? S["space-6"] : 0,
@@ -904,7 +901,7 @@ export function Home({
                     testID={`home-${item.id}`}
                     weight="strong"
                     size={S["text-lg"]}
-                    style={{ flex: 1 }}
+                    style={{ flexGrow: 1 }}
                   >
                     {item.name}
                   </Txt>

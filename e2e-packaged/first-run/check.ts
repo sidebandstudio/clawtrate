@@ -910,7 +910,7 @@ try {
     if (gatewayVersion.expected !== null && gatewayVersion.reported !== gatewayVersion.expected) {
       throw new Stop("version-mismatch", "The gateway runs another OpenClaw version.");
     }
-    await press("Close settings", "inspection");
+    await press("Back to chats", "inspection");
     await waitFor("conversation-after-inspection", () => composerLabel(latest) === conversation);
     return "replied";
   });

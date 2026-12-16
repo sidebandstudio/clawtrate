@@ -11,6 +11,7 @@ import {
   hold,
   openFixture,
   release,
+  settingsPage,
   settle,
   showList,
   SIZES,
@@ -92,7 +93,7 @@ const sheetOf = (page: Page) =>
 
 async function openGatewaySettings(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
-  const dialog = page.getByRole("dialog", { name: "Settings" });
+  const dialog = settingsPage(page);
   await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
   await expect(dialog.getByRole("heading", { name: "Devices asking" })).toBeVisible();
   return dialog;
@@ -120,9 +121,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
 
       test("F-550: requests waiting in Settings, Gateway", async ({ page }) => {
         await openFixture(page, "scene=devices-asking", theme);
-        const dialog = await openGatewaySettings(page);
+        await openGatewaySettings(page);
         await settle(page);
-        await expect(dialog).toHaveScreenshot(`devices-asking-settings-${theme}-${size.name}.png`);
+        await expect(page).toHaveScreenshot(`devices-asking-settings-${theme}-${size.name}.png`);
       });
     });
   }
@@ -137,7 +138,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     test("F-550: Review opens Settings, Gateway on the waiting requests", async ({ page }) => {
       await openFixture(page, "scene=devices-asking", "dark");
       await review(page);
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       await expect(settings.getByRole("heading", { name: "Gateway", level: 3 })).toBeVisible();
       await expect(settings.getByRole("heading", { name: "Devices asking" })).toBeVisible();
       await expect(settings.getByRole("button", { name: /\(reported\)/ })).toHaveCount(3);
@@ -150,7 +151,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     }) => {
       await openFixture(page, "scene=devices-asking", "dark");
       await review(page);
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       await expect(settings.getByRole("heading", { name: "Devices asking" })).toBeVisible();
       await noneWaiting(page);
       await expect(settings.getByRole("heading", { name: "Gateway", level: 3 })).toBeVisible();
@@ -158,7 +159,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(settings.getByTestId("device-requests-empty")).toHaveText(NONE);
       await expect(page.getByTestId("devices-asking")).toHaveCount(0);
       await settle(page);
-      await expect(settings).toHaveScreenshot(`devices-review-empty-dark-${size.name}.png`);
+      await expect(page).toHaveScreenshot(`devices-review-empty-dark-${size.name}.png`);
     });
 
     test("F-550: the last request decided from Settings, Gateway keeps its sheet to the outcome, then the pane says none is asking, with focus in it", async ({
@@ -169,7 +170,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await page.keyboard.press("Escape");
       await setRequests(page, { prompt: null });
       await review(page);
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       await settings.getByRole("button", { name: /^Clawtrate Desktop \(reported\)/ }).click();
       const sheet = sheetOf(page);
       await sheet.getByRole("button", { name: "Code K 7 Q F, 2 M X A", exact: true }).click();
@@ -192,7 +193,7 @@ test("F-550: before a list read on this connection, Settings, Gateway says only 
   await openFixture(page, "scene=devices-asking", "dark");
   await noneWaiting(page);
   await setRequests(page, { listedOn: 0 });
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await page.keyboard.press("ControlOrMeta+,");
   await settings.getByRole("button", { name: "Gateway", exact: true }).click();
   await expect(settings.getByTestId("device-requests-empty")).toHaveText(EMPTY);
@@ -277,12 +278,12 @@ test("F-550: more than one waiting request is one quiet line, and each opens the
   const line = page.getByTestId("devices-asking");
   await expect(line).toContainText("3 devices are asking to use this gateway.");
   await line.getByRole("button", { name: "Review" }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: /^Work laptop \(reported\)/ }).click();
   await expect(sheetOf(page).getByText("Work laptop (reported)")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(sheetOf(page)).toHaveCount(0);
-  await expect(settings).toBeVisible();
+  await expect(settings.first()).toBeVisible();
 });
 
 test("F-550: a connection without admin shows only where to approve", async ({ page }) => {
@@ -434,7 +435,7 @@ for (const [answer, words] of [
   ["undone", "Clawtrate removed that pairing at once. Nothing stays approved."],
   [
     "undo-failed",
-    "Clawtrate couldn't remove it: The gateway is busy. Remove it in Settings, Computer, Paired devices.",
+    "Clawtrate couldn't remove it: The gateway is busy. It stays paired until an admin connection to the gateway removes it.",
   ],
 ] as const) {
   test(`F-550: an approval that ends ${answer} says so, and never "Approved"`, async ({ page }) => {
@@ -459,7 +460,7 @@ test("F-550: a request kept from opening by itself is still in the rail and Sett
   const line = page.getByTestId("devices-asking");
   await expect(line).toHaveText(/A device is asking to use this gateway\./);
   await line.getByRole("button", { name: "Review" }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: /^Clawtrate Desktop \(reported\)/ }).click();
   await expect(sheetOf(page).locator(".device-code")).toHaveCount(4);
 });
@@ -504,7 +505,7 @@ for (const [answer, pick, words, check] of [
   [
     "undo-unknown",
     "Code K 7 Q F, 2 M X A",
-    "Clawtrate asked to remove that pairing but couldn't confirm it is gone.",
+    "Clawtrate asked to remove that pairing but couldn't confirm it is gone. If it isn't, it stays paired until an admin connection to the gateway removes it.",
     false,
   ],
 ] as const) {
@@ -518,7 +519,7 @@ for (const [answer, pick, words, check] of [
     if (check) {
       // Not known: the list is read again, and the sheet says when it was.
       await expect(sheet.getByTestId("device-check")).toHaveText(
-        "Clawtrate read the waiting devices again: Settings, Gateway and Settings, Computer, Paired devices show what the gateway holds now.",
+        "Clawtrate read the waiting devices again: Settings, Gateway shows the ones still waiting.",
       );
       expect((await decisions(page)).at(-1)).toEqual({ type: "readDeviceRequests" });
     } else await expect(sheet.getByTestId("device-check")).toHaveCount(0);
@@ -598,12 +599,12 @@ test("F-550: a sheet taken while nothing was busy doesn't open if Settings opene
   await openFixture(page, "scene=device-request&hold", "dark");
   await expect.poll(() => takes(page)).toBe(1);
   await page.keyboard.press("ControlOrMeta+,");
-  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await expect(settingsPage(page).first()).toBeVisible();
   await release(page);
   await settle(page);
   await expect(sheetOf(page)).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+  await expect(settingsPage(page)).toHaveCount(0);
   // Taken here, it isn't opened later by itself: it waits in the rail line.
   await settle(page);
   await expect(sheetOf(page)).toHaveCount(0);
@@ -644,7 +645,7 @@ test("F-550: focus returns to the list when the row that opened the sheet is gon
 }) => {
   await openFixture(page, "scene=devices-asking", "dark");
   await review(page);
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: /^Work laptop \(reported\)/ }).click();
   const sheet = sheetOf(page);
   await sheet.getByRole("button", { name: "I didn't start this" }).click();
@@ -743,7 +744,7 @@ test("F-550: no sheet opens by itself over Delete bot, and nothing of the shell'
   await settle(page);
   await expect(page.getByRole("dialog", { name: /search/i })).toHaveCount(0);
   await expect(page.getByTestId("new-bot")).toHaveCount(0);
-  await expect(dialog).toBeVisible();
+  await expect(dialog.first()).toBeVisible();
 });
 
 for (const [key, opened] of [
@@ -769,8 +770,8 @@ test("F-550: from Settings with Work as a drawer, the sheet keeps Tab, and Escap
   const drawer = page.getByTestId("work-panel");
   await expect(drawer).toBeVisible();
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await expect(settings).toBeVisible();
+  const settings = settingsPage(page);
+  await expect(settings.first()).toBeVisible();
   const row = settings.getByRole("button", { name: /^Work laptop \(reported\)/ });
   if (!(await row.isVisible())) await settings.getByRole("button", { name: /^Gateway/ }).click();
   await row.click();
@@ -784,11 +785,12 @@ test("F-550: from Settings with Work as a drawer, the sheet keeps Tab, and Escap
   await expect(sheet.getByRole("button", { name: "None of these match" })).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(sheet.getByRole("button", { name: "I didn't start this" })).toBeFocused();
-  // Escape: the sheet, then Settings; the drawer underneath stays.
+  // Escape: the sheet, then Settings. Settings takes the drawer's place while it is shown, and the
+  // drawer is back after.
   await page.keyboard.press("Escape");
   await expect(sheet).toHaveCount(0);
-  await expect(settings).toBeVisible();
-  await expect(drawer).toBeVisible();
+  await expect(settings.first()).toBeVisible();
+  await expect(drawer).toBeHidden();
   await page.keyboard.press("Escape");
   await expect(settings).toHaveCount(0);
   await expect(drawer).toBeVisible();

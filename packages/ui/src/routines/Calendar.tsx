@@ -1,16 +1,16 @@
-// The calendar (automation.md section 4, F-197): a column per day in the
-// viewer's own time, the runs the gateway recorded on those days and the
-// scheduled times from the gateway's next run on, which the gateway does not
-// list and are computed from each schedule. A routine that runs more than four
-// times a day is one band on each coming day it runs; its recorded runs still
-// show as chips.
+// The Calendar tab (automation.md section 4, F-197): a day, three days or a week, in the viewer's
+// own time. A strip of the week's days, each with a dot for what it holds, then each day's list:
+// the runs the engine recorded that day and the times to come from each routine's next run on,
+// computed from its schedule. A routine that runs more than four times a day is one row on each
+// coming day it runs; its recorded runs are still listed. A day from today on can start a routine
+// that runs once on it.
 
 import type { Bot, Routine } from "@clawtrate/core";
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { Note } from "../bots/parts.tsx";
-import { BackIcon, ChevronIcon } from "../icons.tsx";
+import { BackIcon, ChevronIcon, PlusIcon } from "../icons.tsx";
 import { useKeyedRead } from "./read.ts";
 import {
   frequent,
@@ -21,10 +21,9 @@ import {
   scheduleWords,
   viewerZone,
   wallMinutes,
-  zoneCity,
 } from "./schedule.ts";
 
-const HOUR_PX = 28;
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 type Chip = {
   key: string;
@@ -47,10 +46,32 @@ function addDays(ms: number, days: number): number {
   return date.getTime();
 }
 
+/** "Today", else the day's whole name. */
 const dayName = (ms: number, now: number) =>
-  startOfDay(ms) === startOfDay(now)
-    ? "Today"
-    : new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(ms);
+  startOfDay(ms) === startOfDay(now) ? "Today" : DAY_NAMES[new Date(ms).getDay()]!;
+const fullDate = (ms: number) =>
+  new Intl.DateTimeFormat("en-US", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  }).format(ms);
+/** "December 2026", or "Dec – Jan 2027" for dates across two months. */
+function monthsOf(from: number, last: number): string {
+  const month = (ms: number) =>
+    new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(ms);
+  const a = new Date(from);
+  const b = new Date(last);
+  if (a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear()) return month(from);
+  const short = (ms: number, year: boolean) =>
+    new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      ...(year ? { year: "numeric" } : {}),
+    }).format(ms);
+  return `${a.getFullYear() === b.getFullYear() ? short(from, false) : month(from)} – ${short(last, true)}`;
+}
+/** Monday of the week `ms` is in. */
+const weekOf = (ms: number) => addDays(startOfDay(ms), -((new Date(ms).getDay() + 6) % 7));
 const dateName = (ms: number) =>
   new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(ms);
 /** "Thu Nov 19": a day's list and every chip and band in it are named by it. */
@@ -65,30 +86,93 @@ const timeName = (ms: number) =>
 const mayStagger = (routine: Routine) =>
   routine.schedule.kind === "cron" && /^0\s/u.test(routine.schedule.expr ?? "");
 
+export type CalendarDays = 1 | 3 | 7;
+
+const SPANS: Array<[CalendarDays, string]> = [
+  [1, "Day"],
+  [3, "3 days"],
+  [7, "Week"],
+];
+
+/** Day, 3 days and Week: one radio group with one tab stop, as the arrows move and choose. */
+function SpanSwitch({
+  days,
+  onDays,
+}: {
+  days: CalendarDays;
+  onDays: (days: CalendarDays) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const onKey = (event: KeyboardEvent) => {
+    const at = SPANS.findIndex(([each]) => each === days);
+    const step =
+      event.key === "ArrowRight" || event.key === "ArrowDown"
+        ? 1
+        : event.key === "ArrowLeft" || event.key === "ArrowUp"
+          ? -1
+          : 0;
+    if (!step) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onDays(SPANS[(at + step + SPANS.length) % SPANS.length]![0]);
+    requestAnimationFrame(() =>
+      ref.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus(),
+    );
+  };
+  return (
+    <div className="r-seg" role="radiogroup" aria-label="Show" ref={ref} onKeyDown={onKey}>
+      {SPANS.map(([each, label]) => (
+        <button
+          key={each}
+          type="button"
+          role="radio"
+          aria-checked={each === days}
+          tabIndex={each === days ? 0 : -1}
+          onClick={() => onDays(each)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Calendar({
   gateway,
   routines,
   bots,
   days,
+  onDays,
   now,
   onOpen,
+  onAdd,
 }: {
-  /** The gateway the routines are from: a read for another is never shown. */
+  /** The engine the routines are from: a read for another is never shown. */
   gateway: string;
   routines: Routine[];
   bots: Bot[];
-  days: number;
+  days: CalendarDays;
+  onDays: (days: CalendarDays) => void;
   now: number;
   onOpen: (id: string) => void;
+  /** With admin access: a new routine that runs once on the day, from today on. */
+  onAdd: ((day: number) => void) | null;
 }) {
-  const [start, setStart] = useState(() => startOfDay(now));
+  // The day the view is about: the first of three, or the one day, or any day of its week.
+  const [cursor, setCursor] = useState(() => startOfDay(now));
+  const start = days === 7 ? weekOf(cursor) : cursor;
   const columns = Array.from({ length: days }, (_, index) => addDays(start, index));
   const end = addDays(start, days);
+  // The strip: three days' own, else the week of the day.
+  const strip =
+    days === 3 ? columns : Array.from({ length: 7 }, (_, index) => addDays(weekOf(cursor), index));
+  const from = strip[0]!;
+  const to = addDays(strip.at(-1)!, 1);
   const revision = routines.map((each) => `${each.id}:${each.lastRunAt}`).join(",");
   const bridge = useBridge();
-  // Read again for other dates, another gateway's routines, or as routines run.
-  const [recorded, retry] = useKeyedRead(`${gateway}:${start}:${end}:${revision}`, () =>
-    bridge.invoke({ type: "readCalendarRuns", from: start, to: end }),
+  // Read again for other dates, another engine's routines, or as routines run.
+  const [recorded, retry] = useKeyedRead(`${gateway}:${from}:${to}:${revision}`, () =>
+    bridge.invoke({ type: "readCalendarRuns", from, to }),
   );
   const byId = useMemo(() => new Map(routines.map((each) => [each.id, each])), [routines]);
   const viewer = viewerZone();
@@ -108,7 +192,7 @@ export function Calendar({
     });
   }
   for (const routine of routines) {
-    if (routine.runningAt !== null && routine.runningAt >= start && routine.runningAt < end)
+    if (routine.runningAt !== null && routine.runningAt >= from && routine.runningAt < to)
       chips.push({
         key: runKey(routine.id, null, routine.runningAt),
         routine,
@@ -118,8 +202,7 @@ export function Calendar({
         running: true,
       });
     if (frequent(routine)) continue;
-    const ahead = occurrences(routine, Math.max(start, now), end);
-    for (const at of ahead)
+    for (const at of occurrences(routine, Math.max(from, now), to))
       chips.push({
         key: `next:${routine.id}:${at}`,
         routine,
@@ -130,19 +213,20 @@ export function Calendar({
       });
   }
   chips.sort((a, b) => a.at - b.at || a.routine.name.localeCompare(b.routine.name));
-  // A band only on a day it still runs: from now on, and on the gateway's next run for what is not computed.
-  const bands = columns.map((day) =>
+  const chipsOn = (day: number) =>
+    chips.filter((chip) => chip.at >= day && chip.at < addDays(day, 1));
+  // A band only on a day it still runs: from now on, and on the engine's next run for what is not computed.
+  const bandsOn = (day: number) =>
     routines.filter(
       (each) =>
         frequent(each) &&
         addDays(day, 1) > now &&
         hasOccurrence(each, Math.max(day, now), addDays(day, 1)),
-    ),
-  );
+    );
   const headId = useId();
 
-  const move = (by: number) => setStart((current) => addDays(current, by));
-  // Left and Right: the chip closest in time on the nearest earlier or later day that has one.
+  const move = (by: number) => setCursor((current) => addDays(current, by));
+  // Left and Right: the row closest in time on the nearest earlier or later day that has one.
   const onKey = (event: KeyboardEvent) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     const chip = (event.target as HTMLElement).closest<HTMLElement>("[data-minute]");
@@ -165,43 +249,37 @@ export function Calendar({
       return;
     }
   };
-  const range =
-    days === 1
-      ? `${dayName(start, now)} ${dateName(start)}`
-      : `${dayName(start, now)} ${dateName(start)} to ${dayLabel(addDays(end, -1))}`;
-  const top = (at: number) => (wallMinutes(at, viewer) / 60) * HOUR_PX;
+  const step = days === 1 ? "day" : `${days} days`;
+  const today = startOfDay(now);
 
   return (
     <div className="r-calendar" data-testid="calendar" data-days={days}>
-      <div className="r-cal-bar">
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={days === 1 ? "Previous day" : `Previous ${days} days`}
-          onClick={() => move(-days)}
-        >
-          <BackIcon />
-        </button>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={days === 1 ? "Next day" : `Next ${days} days`}
-          onClick={() => move(days)}
-        >
-          <ChevronIcon />
-        </button>
-        <button
-          type="button"
-          className="button"
-          data-variant="quiet"
-          onClick={() => setStart(startOfDay(now))}
-        >
-          Today
-        </button>
-        <span className="r-cal-range" role="status" data-testid="calendar-range">
-          {range}
-        </span>
-        <span className="r-zone">Your time, {zoneCity(viewer)}</span>
+      <div className="r-period">
+        <h2 className="r-cal-range" role="status" data-testid="calendar-range">
+          {monthsOf(start, addDays(end, -1))}
+        </h2>
+        <SpanSwitch days={days} onDays={onDays} />
+        <div className="r-step">
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={days === 1 ? "Previous day" : `Previous ${step}`}
+            onClick={() => move(-days)}
+          >
+            <BackIcon />
+          </button>
+          <button type="button" className="button r-today" onClick={() => setCursor(today)}>
+            Today
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={days === 1 ? "Next day" : `Next ${step}`}
+            onClick={() => move(days)}
+          >
+            <ChevronIcon />
+          </button>
+        </div>
       </div>
       {recorded.status === "error" ? (
         <Note tone="warn" testId="calendar-error">
@@ -217,110 +295,101 @@ export function Calendar({
         recorded.value.partial && (
           <Note testId="calendar-partial">
             <p>
-              <strong>Some runs on these days aren&apos;t shown.</strong> The gateway recorded more
-              runs since then than Clawtrate reads at once.
+              <strong>Some runs on these days aren&apos;t shown.</strong> More ran then than
+              Clawtrate reads at once.
             </p>
           </Note>
         )
       )}
-      <div className="r-cal-scroll">
-        <div
-          ref={gridRef}
-          className="r-cal"
-          role="group"
-          aria-label="Routines by day"
-          style={{ ["--days" as string]: days, ["--hour" as string]: `${HOUR_PX}px` }}
-          onKeyDown={onKey}
-        >
-          <div className="r-cal-corner" aria-hidden="true" />
-          {columns.map((day, index) => (
-            <div
-              key={`head:${day}`}
-              id={`${headId}-${index}`}
-              className="r-cal-dayhead"
-              data-today={day === startOfDay(now) || undefined}
+      <div className="r-week" data-trio={days === 3 || undefined}>
+        {strip.map((day) => {
+          const count = chipsOn(day).length + bandsOn(day).length;
+          return (
+            <button
+              type="button"
+              key={day}
+              aria-current={day === today ? "date" : undefined}
+              aria-pressed={days === 1 && day === cursor}
+              aria-label={`${fullDate(day)}, ${count} ${count === 1 ? "routine" : "routines"}`}
+              onClick={() => {
+                setCursor(day);
+                onDays(1);
+              }}
             >
-              {dayName(day, now)} <small>{dateName(day)}</small>
-            </div>
-          ))}
-          {bands.some((each) => each.length > 0) && (
-            <>
-              <div className="r-cal-corner" aria-hidden="true" />
-              {columns.map((day, index) => (
-                <div key={`bands:${day}`} className="r-cal-bands">
-                  {bands[index]!.map((routine) => {
-                    const words = `${scheduleWords(routine.schedule).text} · ${routine.name}`;
-                    return (
-                      <button
-                        key={routine.id}
-                        type="button"
-                        className="r-cal-band"
-                        aria-label={`${words}, ${dayLabel(day)}`}
-                        title={words}
-                        onClick={() => onOpen(routine.id)}
-                      >
-                        {words}
-                      </button>
-                    );
-                  })}
-                </div>
-              ))}
-            </>
-          )}
-          <div className="r-cal-hours" aria-hidden="true">
-            {Array.from({ length: 12 }, (_, index) => index * 2)
-              .slice(1)
-              .map((hour) => (
-                <span key={hour} style={{ top: hour * HOUR_PX }}>
-                  {timeName(new Date(2000, 0, 1, hour).getTime()).replace(":00", "")}
-                </span>
-              ))}
-          </div>
-          {columns.map((day, dayIndex) => {
-            const mine = chips.filter((chip) => chip.at >= day && chip.at < addDays(day, 1));
-            const label = dayLabel(day);
-            const empty = mine.length === 0 && bands[dayIndex]!.length === 0;
-            // Chips that start less than an hour apart share the row side by side, in time order:
-            // each takes the first column with no chip in the hour before it.
-            const place = new Map<string, { index: number; of: number }>();
-            let columns: number[] = [];
-            let cluster: Array<{ key: string; index: number }> = [];
-            const close = () => {
-              for (const each of cluster) place.set(each.key, { ...each, of: columns.length });
-            };
-            for (const chip of mine) {
-              const minute = wallMinutes(chip.at, viewer);
-              const free = (last: number) => Math.abs(minute - last) >= 60;
-              if (columns.every(free)) {
-                close();
-                columns = [];
-                cluster = [];
-              }
-              let index = columns.findIndex(free);
-              if (index < 0) index = columns.push(minute) - 1;
-              else columns[index] = minute;
-              cluster.push({ key: chip.key, index });
-            }
-            close();
-            return (
+              <span>{DAY_NAMES[new Date(day).getDay()]!.slice(0, 3)}</span>
+              <strong>{new Date(day).getDate()}</strong>
+              <small aria-hidden="true">
+                {Array.from({ length: Math.min(4, count) }, (_, index) => (
+                  <i key={index} />
+                ))}
+              </small>
+            </button>
+          );
+        })}
+      </div>
+      <div
+        ref={gridRef}
+        className="r-cal"
+        role="group"
+        aria-label="Routines by day"
+        onKeyDown={onKey}
+      >
+        {columns.map((day, dayIndex) => {
+          const mine = chipsOn(day);
+          const bands = bandsOn(day);
+          const label = dayLabel(day);
+          const empty = mine.length === 0 && bands.length === 0;
+          return (
+            <section key={day} className="r-agenda-day">
+              <div className="r-dayhead">
+                <h3 id={`${headId}-${dayIndex}`} className="r-cal-dayhead">
+                  {dayName(day, now)} <span>{dateName(day)}</span>
+                </h3>
+                {onAdd && day >= today && (
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={`New routine on ${fullDate(day)}`}
+                    title="New routine on this day"
+                    onClick={() => onAdd(day)}
+                  >
+                    <PlusIcon />
+                  </button>
+                )}
+              </div>
               <ul
-                key={`day:${day}`}
                 className="r-cal-day"
                 aria-labelledby={`${headId}-${dayIndex}`}
-                aria-describedby={empty ? `${headId}-${dayIndex}-empty` : undefined}
                 data-testid="calendar-day"
               >
-                {empty && (
-                  <li id={`${headId}-${dayIndex}-empty`} hidden>
-                    Nothing scheduled
-                  </li>
-                )}
-                {startOfDay(now) === day && (
-                  <li className="r-now" aria-hidden="true" style={{ top: top(now) }} />
-                )}
+                {empty && <li className="r-free">Nothing scheduled.</li>}
+                {bands.map((routine) => {
+                  const bot = ownerOf(bots, routine.botId);
+                  const words = `${scheduleWords(routine.schedule).text} · ${routine.name}`;
+                  return (
+                    <li key={`band:${routine.id}`}>
+                      <button
+                        type="button"
+                        className="r-event r-cal-band"
+                        aria-label={`${words}, ${label}`}
+                        onClick={() => onOpen(routine.id)}
+                      >
+                        <span className="r-event-time" aria-hidden="true" />
+                        <Avatar bot={bot} />
+                        {/* No time of its own: how often it runs, under its name. */}
+                        <span className="r-event-text">
+                          <strong>{routine.name}</strong>
+                          <small>
+                            {scheduleWords(routine.schedule).text} · {bot.name}
+                          </small>
+                        </span>
+                        <ChevronIcon />
+                      </button>
+                    </li>
+                  );
+                })}
                 {mine.map((chip) => {
                   const bot = ownerOf(bots, chip.routine.botId);
-                  const { index, of } = place.get(chip.key)!;
                   const outcome = chip.running
                     ? ", running"
                     : chip.past
@@ -333,18 +402,10 @@ export function Calendar({
                       ? ", may start up to 5 minutes later"
                       : "";
                   return (
-                    <li
-                      key={chip.key}
-                      className="r-occ-slot"
-                      style={{
-                        top: top(chip.at),
-                        left: `${(index / of) * 100}%`,
-                        right: `${((of - 1 - index) / of) * 100}%`,
-                      }}
-                    >
+                    <li key={chip.key}>
                       <button
                         type="button"
-                        className="r-occ"
+                        className="r-event r-occ"
                         data-testid="occurrence"
                         data-past={chip.past || undefined}
                         data-outcome={chip.failed ? "failed" : undefined}
@@ -353,19 +414,32 @@ export function Calendar({
                         title={`${timeName(chip.at)}${later}`}
                         onClick={() => onOpen(chip.routine.id)}
                       >
-                        {chip.running && (
-                          <span className="glyph" data-state="working" aria-hidden="true" />
-                        )}
+                        <time className="r-event-time" dateTime={new Date(chip.at).toISOString()}>
+                          {chip.running && (
+                            <span className="glyph" data-state="working" aria-hidden="true" />
+                          )}
+                          {timeName(chip.at)}
+                        </time>
                         <Avatar bot={bot} />
-                        <span>{chip.routine.name}</span>
+                        <strong>{chip.routine.name}</strong>
+                        <small>
+                          {chip.failed ? (
+                            <span data-tone="danger">Failed</span>
+                          ) : chip.past ? (
+                            "Ran"
+                          ) : (
+                            bot.name
+                          )}
+                        </small>
+                        <ChevronIcon />
                       </button>
                     </li>
                   );
                 })}
               </ul>
-            );
-          })}
-        </div>
+            </section>
+          );
+        })}
       </div>
     </div>
   );

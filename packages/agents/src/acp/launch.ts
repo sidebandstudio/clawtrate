@@ -1,10 +1,11 @@
 // How an ACP agent's program is found and started. What differs between agents is in its
 // `AcpAgent`; the rest is the same for every one.
 
-import type { OpenSessionInput, ProgramLaunch } from "../adapter.ts";
+import type { AgentModel, OpenSessionInput, PermissionMode, ProgramLaunch } from "../adapter.ts";
 import { isProgram, programOnPath, THIS_HOST, type LaunchHost } from "../find.ts";
 import type { QuestionForm } from "./asks.ts";
 import { resolveOnWindows, windowsCommand } from "./windows.ts";
+import type { SettingName } from "./config.ts";
 
 /** One agent that speaks ACP: its program and what it does differently. */
 export interface AcpAgent {
@@ -30,7 +31,40 @@ export interface AcpAgent {
    * The environment that binds every model call of the program to `model`, for this process only;
    * undefined when `model` cannot be bound. An agent without one is not bound.
    */
-  readonly bind?: (model: string) => Readonly<Record<string, string>> | undefined;
+  readonly bind?: (
+    model: string,
+    permissionMode?: PermissionMode,
+  ) => Readonly<Record<string, string>> | undefined;
+  /**
+   * The permission modes the binding holds the program to: given one, every call asks as it says,
+   * whatever the person's settings or the folder's. None: the program asks as its own settings
+   * say, and a session given a mode is refused.
+   */
+  readonly permissionModes?: readonly PermissionMode[];
+  /**
+   * For an agent held to a permission mode by how it starts rather than by a binding: for each mode
+   * it offers, the arguments after `args` and the variables over the session's that start it so.
+   */
+  readonly modeLaunch?: Partial<
+    Record<
+      PermissionMode,
+      { readonly args: readonly string[]; readonly env: Readonly<Record<string, string>> }
+    >
+  >;
+  /**
+   * For a program that runs one of its own commands from a prompt whose text starts with "/" and
+   * the command's name, whatever its case and the space before it, where one can change what it
+   * does without asking: the commands a turn may run so, in lower case. A turn whose text starts
+   * with any other is not sent, so a command a later version adds is refused until it is named
+   * here. Not given: a turn goes as written.
+   */
+  readonly commandsInText?: readonly string[];
+  /**
+   * How a look reads the sign-in of a program with no command for it: by loading a conversation
+   * that can't exist (`NO_CONVERSATION`). Refused with the protocol's auth-required code, it is
+   * signed out; not found, signed in. Nothing is opened or kept.
+   */
+  readonly signInByLoad?: boolean;
   /**
    * A setup of the program's own, outside the person's settings, that it reads after the binding
    * and that can change where a call goes: its path, found by its name alone and never read; or
@@ -48,6 +82,72 @@ export interface AcpAgent {
   readonly majors?: readonly number[];
   /** The agent's own form of a question, read into questions; undefined for any other form. */
   readonly questionForm?: (request: unknown) => QuestionForm | undefined;
+  /**
+   * How a look reads whether the program is signed in: the arguments of one short run of it, and
+   * what its standard output says. Not given: a look says nothing of its sign-in.
+   */
+  readonly signInList?: {
+    readonly args: readonly string[];
+    /** Whether it lists any sign-in; undefined when its output can't be read as such a list. */
+    readonly read: (stdout: string) => boolean | undefined;
+  };
+  /**
+   * How a look lists the models the program can run: the arguments of one short run of it, and
+   * what its standard output says, read; undefined when it says nothing usable. Not given: a look
+   * only finds the program.
+   */
+  /**
+   * The arguments of one short run of the program that removes the conversation `id`, which a
+   * look opened only to learn its default model; undefined for an id it won't pass on.
+   */
+  readonly removeConversation?: (id: string) => readonly string[] | undefined;
+  readonly modelList?: {
+    readonly args: readonly string[];
+    readonly read: (stdout: string) => readonly AgentModel[] | undefined;
+  };
+  /**
+   * For an agent with no `modelList`: how a look reads its models from a session it opens with no
+   * model, from what its model setting lists and names as current; undefined when that is nothing
+   * usable. The same session tells a sign-in it needs: it is refused with the protocol's own code.
+   */
+  readonly sessionModels?: (
+    values: readonly string[],
+    current: string | undefined,
+  ) => readonly AgentModel[] | undefined;
+  /**
+   * How long a session that opened with no model setting waits for one in a later
+   * `config_option_update`: an agent that can answer before its model list has loaded. Not given:
+   * a session opens with the settings its answer gives.
+   */
+  readonly modelSettingWaitMs?: number;
+  /**
+   * The ids the agent gives its settings by, read when it gives one with no category. Not given:
+   * only a category names a setting.
+   */
+  readonly settingIds?: Partial<Record<SettingName, string>>;
+  /**
+   * The kinds of a permission request's options shown to the person; the agent's other options
+   * are left out, never answered. Not given: every option it gives.
+   */
+  readonly permissionKinds?: readonly string[];
+  /**
+   * How the program is started for one question (`askOnce`) so it has no tools at all: no files,
+   * commands, network, tool servers, plugins or hooks, whatever the person's own settings say. Set
+   * only where its own settings are shown to hold it so; "asks first" is never a stand-in. Not
+   * given: the agent can't be asked a question. Whatever it says, the question's session offers no
+   * tool server or client capability, and ends at the first tool call or request the agent makes.
+   */
+  readonly ask?: {
+    /** The arguments after `args`. */
+    readonly args: readonly string[];
+    /** The variables over the question's environment. */
+    readonly env: Readonly<Record<string, string>>;
+    /**
+     * For a program held to a model by its environment: the variables that hold every call of
+     * this process to `model` with no tools; undefined when it can't be held so.
+     */
+    readonly bind?: (model: string) => Readonly<Record<string, string>> | undefined;
+  };
 }
 
 /** The agent's program: `programPath`, or the first on the session's PATH; undefined when none. */

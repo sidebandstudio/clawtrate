@@ -5,6 +5,8 @@
 
 import {
   createStore,
+  GIVE_UP_MS,
+  QUIET_RETRY_MS,
   type ConnectionError,
   type BridgePolicy,
   type BridgeSession,
@@ -18,10 +20,12 @@ import {
   type ReadingPlace,
   type Store,
   type Transcript,
+  type WaitGaveUp,
 } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import {
   createEngineClient,
+  createStartRecovery,
   DEVICE_SESSION_ENDED,
   ENGINE_SEND_LIMITS,
   engineLink,
@@ -32,6 +36,7 @@ import {
   type EngineClient,
   type EngineSocket,
   type PairedDevice,
+  type StartRecovery,
 } from "@clawtrate/engine-client";
 import {
   connect,
@@ -54,6 +59,25 @@ import { throughSocket } from "./machine-socket.ts";
 import { keep as keepLatest } from "./phone-wifi.ts";
 import { JOIN_WAIT_MS, REVOKE_WAIT_MS, type OtherComputerRuntime } from "./other-computer.ts";
 import { pairingId, type Pairing, type SavedView, type SavedViews } from "./saved-view.ts";
+
+/**
+ * Why `ssh` can't get in, when trying again can't change it by itself: the host isn't known yet,
+ * its key can't be checked, or it refused the sign-in. Null for anything a later try may get past.
+ */
+export function lasting(reached: MachineResult): WaitGaveUp | null {
+  switch (reached.state) {
+    case "host-unknown": {
+      const runOnce = (reached as { runOnce?: unknown }).runOnce;
+      return typeof runOnce === "string" ? { why: "host-unknown", runOnce } : null;
+    }
+    case "key-not-kept":
+      return { why: "key-not-kept" };
+    case "sign-in-failed":
+      return { why: "sign-in-failed" };
+    default:
+      return null;
+  }
+}
 
 /** What the machine's cards read once its engine let this device go, whichever client saw it. */
 const SESSION_ENDED: ConnectionError = {
@@ -162,6 +186,10 @@ export type MachinesOptions = {
   revokeWaitMs?: number;
   /** The first wait before reconnecting by itself; each failed try doubles it, up to `RETRY_MAX_MS`. */
   retryFirstMs?: number;
+  /** How long it keeps reconnecting by itself while its tries fail; `GIVE_UP_MS` unless a test shortens it. */
+  giveUpMs?: number;
+  /** How often it tries quietly once it gave up; `QUIET_RETRY_MS` unless a test shortens it. */
+  quietRetryMs?: number;
   /** Where the last view of the machine or computer in use is kept, to reopen on it at once. */
   views?: SavedViews;
 };
@@ -187,6 +215,11 @@ export type MachinesRuntime = OtherComputerRuntime & {
   readonly closed: boolean;
   /** Ends what runs on a machine and closes its forward, for good: before the app quits. */
   close(): Promise<void>;
+  /**
+   * The page of the Tailscale check the try under way waits on, for the main process to check and
+   * open when the person asks; null when none waits. Never shown, kept or logged.
+   */
+  checkLink(): string | null;
 };
 
 /**
@@ -273,6 +306,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const joinWaitMs = options.joinWaitMs ?? JOIN_WAIT_MS;
   const revokeWaitMs = options.revokeWaitMs ?? REVOKE_WAIT_MS;
   const retryFirstMs = options.retryFirstMs ?? RETRY_FIRST_MS;
+  const giveUpMs = options.giveUpMs ?? GIVE_UP_MS;
+  const quietRetryMs = options.quietRetryMs ?? QUIET_RETRY_MS;
   let kept = await kept$.load();
   let run: MachineRun | null = null;
   /** The machine's client and the forward it dials through, while the app uses or removes it. */
@@ -299,6 +334,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   let dialing = false;
   /** When the wait for the machine in use began: it was chosen, the app started, or it dropped. */
   let waitSince = Date.now();
+  /** Why reconnecting by itself stopped in this wait, once it has; Try now starts a new wait. */
+  let gaveUp: WaitGaveUp | null = null;
   /**
    * The machine's bots, tasks, chats and their read from the client a reconnect replaced, shown
    * until the new client's own read of the same machine lands, as one client keeps them across a
@@ -309,6 +346,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   let mismatch: ConnectionError | null = null;
   /** Counts each stop of the reconnect, so a try waiting for the fence knows it was stopped. */
   let retryStops = 0;
+  /**
+   * Tailscale holds the try under way, on the machine `name`, for a check in the browser: its page,
+   * held here only for that try; or null once the try ended with it unanswered. `key` is when the
+   * windows' prompt opens by itself again. The next try, a switch or a quit retires it.
+   */
+  let check: { name: string; key: number; link: string | null } | null = null;
   /** The ids of the codes made here for a phone, and of the phones that joined with them. */
   const phoneCodes = new Set<string>();
   const phonesJoined = new Set<string>();
@@ -336,6 +379,15 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         : {
             kept: kept && { name: kept.name, current: kept.current, revoked, removal },
             run,
+            ...(check === null
+              ? {}
+              : {
+                  check: {
+                    state: check.link === null ? ("ended" as const) : ("waiting" as const),
+                    name: check.name,
+                    key: check.key,
+                  },
+                }),
           };
     if (!using()) {
       const state = savedOver(computers.client.state, false);
@@ -364,7 +416,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             : {
                 status: status === "idle" ? ("connecting" as const) : status,
                 retryAt,
-                wait: { since: waitSince, failed: attempt },
+                wait: {
+                  since: waitSince,
+                  failed: attempt,
+                  ...(gaveUp === null ? {} : { gaveUp }),
+                },
               };
     return {
       ...state,
@@ -477,10 +533,14 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   };
 
   /** Each window's session, moved on a switch. On the machine, Try now reconnects at once. */
-  const sessions = new Set<{ inner: BridgeSession; policy: BridgePolicy }>();
-  const sessionOf = (policy: BridgePolicy): BridgeSession => {
-    if (!using()) return computers.session(policy);
-    const session = windowSession(client!, policy, false);
+  const sessions = new Set<{
+    inner: BridgeSession;
+    policy: BridgePolicy;
+    recovery: StartRecovery;
+  }>();
+  const sessionOf = (policy: BridgePolicy, recovery: StartRecovery): BridgeSession => {
+    if (!using()) return computers.session(policy, recovery);
+    const session = windowSession(client!, policy, false, undefined, recovery);
     return {
       ...session,
       apply: (command) => {
@@ -495,7 +555,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     for (const held of sessions) {
       const open = reopen ? [...held.inner.openTasks()] : [];
       held.inner.dispose();
-      held.inner = sessionOf(held.policy);
+      held.inner = sessionOf(held.policy, held.recovery);
       for (const key of open) void held.inner.apply({ type: "openSession", key }).catch(() => {});
     }
     follow();
@@ -613,6 +673,33 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   };
 
   /**
+   * Tailscale SSH's check for one try's SSH calls: each page it asks at is shown under `key`, and
+   * null, a call that asked came back whole, clears it. `end` closes the try: a page still
+   * unanswered is said as ended, until the next try.
+   */
+  const watch = (name: string, key: number, signal: AbortSignal) => {
+    if (check !== null) {
+      check = null;
+      refresh();
+    }
+    // A link `ssh` prints after this try settled is never this try's.
+    let trying = true;
+    return {
+      onCheck: (page: string | null) => {
+        if (!trying || signal.aborted || (page === null && check === null)) return;
+        check = page === null ? null : { name, key, link: page };
+        refresh();
+      },
+      end: () => {
+        trying = false;
+        if (check === null) return;
+        check = signal.aborted ? null : { name, key, link: null };
+        refresh();
+      },
+    };
+  };
+
+  /**
    * Connects to the machine's engine over SSH, holds the forward, and lets a client in through it:
    * with this device's session there, else (or when that engine ended it, when adding or connecting
    * again by a press) with the code made for this connection, redeemed at once and then dropped.
@@ -623,9 +710,18 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     name: string,
     signal: AbortSignal,
     why: "add" | "again" | "auto" | "remove",
+    // The prompt opens by itself once a key: tries by themselves share their wait's, a press (Add,
+    // Connect again) has its own.
+    key = why === "auto" ? waitSince : Date.now(),
   ): Promise<MachineResult | null> => {
     if (closed) throw new Error("Closed.");
-    const made = await connect(transport, name, { signal });
+    const watching = watch(name, key, signal);
+    let made: ConnectResult;
+    try {
+      made = await connect(transport, name, { signal, onCheck: watching.onCheck });
+    } finally {
+      watching.end();
+    }
     if (made.state !== "connected") return made;
     // Nothing kept refers to `made`, which holds the code: only these.
     const { socketPath, engineId, ended } = made;
@@ -680,6 +776,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       forward = null;
       void held.close();
       waitSince = Date.now();
+      gaveUp = null;
       reconnect();
     };
     void ended.then(dropped, dropped);
@@ -720,10 +817,20 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /**
    * Reconnects the machine in use by itself, with this device's session only, waiting longer
    * after each failed try (`now`: at once, as Try now; nothing more while a try is under way).
-   * Never once that engine ended the session, after a switch away, or after a quit.
+   * Never once that engine ended the session, after a switch away, or after a quit. It gives up on
+   * a try that failed `giveUpMs` or more into the wait, and then still tries every `quietRetryMs`
+   * (`quiet`), the card staying until one gets in. It gives up for good, at once, when `ssh` says
+   * why it can't get in and trying again can't change that, or after Tailscale's check held a try
+   * unanswered. Try now starts a new wait.
    */
-  function reconnect(now = false) {
-    if (now && dialing) return;
+  function reconnect(now = false, quiet = false) {
+    // Try now after it gave up: a new wait, from the press; a quiet try under way is its first.
+    if (now && gaveUp !== null && kept?.current && !revoked && !closed) {
+      gaveUp = null;
+      attempt = 0;
+      waitSince = Date.now();
+    }
+    if (now && dialing) return refresh();
     stopRetry();
     if (kept === null || !kept.current || revoked || closed || removing !== null) return refresh();
     const go = async () => {
@@ -734,25 +841,44 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       while (busy) await running;
       const name = kept?.current ? kept.name : null;
       if (stops !== retryStops || name === null || revoked || removing !== null) return;
-      const tried = fenced((signal) => link(name, signal, "auto"));
+      const tried = fenced(async (signal) => {
+        const failed = await link(name, signal, "auto");
+        // `ssh` itself failed: why, when it is something no later try fixes by itself. Not after
+        // Tailscale's check held the try unanswered: asking again would only hold another.
+        const at = (failed as { at?: unknown } | null)?.at;
+        if (
+          failed?.state !== "connect-failed" ||
+          at !== "status" ||
+          signal.aborted ||
+          check !== null
+        )
+          return failed;
+        return lasting(await reach(transport, name, { signal })) ?? failed;
+      });
       if (tried === null) return;
       dialing = true;
       // A try that failed, or threw, is counted and tried again; one stopped meanwhile (a switch,
       // a removal, a quit) is neither.
-      const settle = (inside: boolean) => {
+      const settle = (failed: MachineResult | WaitGaveUp | null | undefined) => {
         dialing = false;
-        if (inside) attempt = 0;
-        else if (stops === retryStops) {
+        if (failed === null) {
+          attempt = 0;
+          gaveUp = null;
+        } else if (stops === retryStops) {
           attempt += 1;
-          reconnect();
+          if (failed !== undefined && "why" in failed) gaveUp = failed;
+          else if (gaveUp !== null || Date.now() - waitSince >= giveUpMs)
+            gaveUp = { why: "unreachable" };
+          if (gaveUp === null) reconnect();
+          // Only a machine that didn't answer may answer later; never a try a check would hold.
+          else if (gaveUp.why === "unreachable" && check === null) reconnect(false, true);
+          else refresh();
         }
       };
-      void tried.then(
-        (failed) => settle(failed === null),
-        () => settle(false),
-      );
+      void tried.then(settle, () => settle(undefined));
     };
     if (now) void go();
+    else if (quiet) retry = setTimeout(() => void go(), quietRetryMs);
     else {
       const wait = Math.min(retryFirstMs * 2 ** attempt, RETRY_MAX_MS);
       retryAt = Date.now() + wait;
@@ -790,23 +916,32 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
 
   const add = (name: string) =>
     void start(name, "connected", async (signal) => {
-      const reached = await reach(transport, name, { signal });
-      note("reach", reached);
-      if (reached.state !== "reached") return false;
-      const seen = await look(transport, name, { signal });
-      note("look", seen);
-      if (seen.state !== "ready-to-install" && seen.state !== "installed") return false;
-      moveTo("installing");
-      const installed = await install(transport, name, seen, pkg, { signal });
-      note("install", installed);
-      if (installed.state !== "installed") return false;
-      moveTo("keep-running");
-      const onBox = await keepRunning(transport, name, seen, { signal });
-      note("keepRunning", onBox);
-      // A Mac with nobody signed in starts it at the next sign-in: connecting says whether it runs.
-      if (onBox.state !== "running" && onBox.state !== "no-session") return false;
+      // Reaching a new machine is its first SSH call, the one Tailscale SSH holds for its check:
+      // the steps before connecting watch for it too, under the attempt's one key.
+      const key = Date.now();
+      const watching = watch(name, key, signal);
+      const { onCheck } = watching;
+      try {
+        const reached = await reach(transport, name, { signal, onCheck });
+        note("reach", reached);
+        if (reached.state !== "reached") return false;
+        const seen = await look(transport, name, { signal, onCheck });
+        note("look", seen);
+        if (seen.state !== "ready-to-install" && seen.state !== "installed") return false;
+        moveTo("installing");
+        const installed = await install(transport, name, seen, pkg, { signal, onCheck });
+        note("install", installed);
+        if (installed.state !== "installed") return false;
+        moveTo("keep-running");
+        const onBox = await keepRunning(transport, name, seen, { signal, onCheck });
+        note("keepRunning", onBox);
+        // A Mac with nobody signed in starts it at the next sign-in: connecting says whether it runs.
+        if (onBox.state !== "running" && onBox.state !== "no-session") return false;
+      } finally {
+        watching.end();
+      }
       moveTo("connect");
-      const failed = await link(name, signal, "add");
+      const failed = await link(name, signal, "add", key);
       if (failed !== null) note("connect", failed);
       return failed === null;
     });
@@ -875,7 +1010,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       forward = null;
       carried = null;
       mismatch = null;
+      check = null;
       attempt = 0;
+      gaveUp = null;
       if (kept?.current) await keep({ ...kept, current: false });
       was?.stop();
       switched();
@@ -892,6 +1029,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       client = null;
       forward = null;
       carried = null;
+      check = null;
       revoked = false;
       removal = null;
       run = null;
@@ -981,8 +1119,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     },
     info: computers.info,
     policy: computers.policy,
-    session(policy) {
-      const held = { inner: sessionOf(policy), policy };
+    session(policy, recovery = createStartRecovery()) {
+      const held = { inner: sessionOf(policy, recovery), policy, recovery };
       sessions.add(held);
       return {
         apply: (command) => {
@@ -1103,7 +1241,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         // A wait of its own, from now, before anything shows it.
         attempt = 0;
         waitSince = Date.now();
+        gaveUp = null;
         mismatch = null;
+        check = null;
         client = deviceClient(kept.device, "");
         switched();
         return true;
@@ -1115,6 +1255,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       return closed;
     },
     paired: () => computers.paired(),
+    checkLink: () => check?.link ?? null,
     devicesOn: () => (using() ? { client: client!, self: kept!.device.id } : computers.devicesOn()),
     async close() {
       closed = true;

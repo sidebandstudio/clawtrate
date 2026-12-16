@@ -1,12 +1,12 @@
 import { networkInterfaces, userInfo } from "node:os";
 import { describe, expect, it } from "vitest";
 import { ownEnvironment, realAgents, realEngineOptions } from "../src/real.ts";
-import { AGENTS } from "../src/wire/frames.ts";
+import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 
 describe("what a real engine is started with", () => {
-  it("has an adapter for every agent kind a bot can run on, and no other", () => {
+  it("has an adapter for every agent kind the engine knows, offered or not, and no other", () => {
     const agents = realAgents();
-    expect([...agents.keys()].toSorted()).toEqual([...AGENTS].toSorted());
+    expect([...agents.keys()].toSorted()).toEqual([...KNOWN_AGENTS].toSorted());
     for (const [kind, adapter] of agents) expect(adapter.kind).toBe(kind);
   });
 
@@ -29,7 +29,7 @@ describe("what a real engine is started with", () => {
       "importFrom",
       "trash",
     ]);
-    expect([...options.agents.keys()].toSorted()).toEqual([...AGENTS].toSorted());
+    expect([...options.agents.keys()].toSorted()).toEqual([...KNOWN_AGENTS].toSorted());
     for (const [kind, adapter] of options.agents) expect(adapter.kind).toBe(kind);
     // The installers' folders come after the PATH's own; nothing lets it install or sign in.
     expect(options.env).toEqual({
@@ -48,7 +48,8 @@ describe("what a real engine is started with", () => {
       env,
     });
     const again = realEngineOptions(env);
-    for (const kind of AGENTS) expect(again.agents.get(kind)).not.toBe(options.agents.get(kind));
+    for (const kind of KNOWN_AGENTS)
+      expect(again.agents.get(kind)).not.toBe(options.agents.get(kind));
   });
 
   it("tells the computer by its host, system and architecture: no account name, no address", () => {

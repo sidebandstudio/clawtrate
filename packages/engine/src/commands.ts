@@ -1,6 +1,6 @@
 import { BOT_COMMANDS_DECIDERS } from "./bots/agent-commands.ts";
 import { MAKE_DECIDERS } from "./bots/make.ts";
-import { BOT_DECIDERS } from "./bots/record.ts";
+import { BOT_DECIDERS, missingFolderLine } from "./bots/record.ts";
 import { CHECKIN_DECIDERS } from "./checkins/commands.ts";
 import { SETTINGS_DECIDERS } from "./settings.ts";
 import { subscriptionDeciders } from "./subscriptions/record.ts";
@@ -15,6 +15,7 @@ import {
   FIRST_MESSAGE_FILES,
   firstMessage,
   TURN_DECIDERS,
+  whyCommandRefused,
   whyNotRunnable,
 } from "./turns/commands.ts";
 import type { Command, Decider } from "./types.ts";
@@ -33,7 +34,9 @@ export const DECIDERS: Record<string, Decider> = {
   "task.create"(state, command, newId) {
     const botId = text(command, "botId");
     if (botId === undefined) return { refused: "A task needs a bot." };
-    if (state.bot(botId)?.status !== "ready") return { refused: "That bot is not ready." };
+    const bot = state.bot(botId);
+    if (bot?.status !== "ready")
+      return { refused: missingFolderLine(bot) ?? "That bot is not ready." };
     const { payload } = command;
     if (payload.files !== undefined) return { refused: FIRST_MESSAGE_FILES };
     const taskId = newId();
@@ -44,7 +47,9 @@ export const DECIDERS: Record<string, Decider> = {
     }
     // Its first message is refused as `message.send` refuses one, before anything is kept: a new
     // task has no model of its own.
-    const unsendable = whyNotRunnable(state, { botId, model: null });
+    const unsendable =
+      whyNotRunnable(state, { botId, model: null }) ??
+      whyCommandRefused(state, botId, payload.text);
     if (unsendable !== undefined) return { refused: unsendable };
     const sent = firstMessage(state, taskId, title, payload, newId);
     if ("refused" in sent) return sent;
@@ -58,8 +63,9 @@ export const DECIDERS: Record<string, Decider> = {
   "message.send"(state, command, newId) {
     const taskId = text(command, "taskId");
     const task = taskId === undefined ? undefined : state.task(taskId);
-    if (task !== undefined && state.bot(task.botId)?.status !== "ready") {
-      return { refused: "That bot is not ready." };
+    const bot = task && state.bot(task.botId);
+    if (task !== undefined && bot?.status !== "ready") {
+      return { refused: missingFolderLine(bot) ?? "That bot is not ready." };
     }
     return (TURN_DECIDERS["message.send"] as Decider)(state, command, newId);
   },

@@ -86,6 +86,8 @@ const SHOTS: Shot[] = [
   { name: "approval-messaged", scene: "approval-messaged", rows: APPROVAL },
   { name: "approval-readonly", scene: "approval-readonly", rows: APPROVAL },
   { name: "approval-plugin", scene: "approval-plugin", rows: APPROVAL },
+  { name: "approval-action", scene: "approval-action", rows: "F-721" },
+  { name: "approval-action-reason", scene: "approval-action-reason", rows: "F-721" },
   { name: "approval-allowed-once", scene: "approval-allowed-once", rows: RESOLVED },
   { name: "approval-always-allowlist", scene: "approval-always-allowlist", rows: "F-167" },
   { name: "approval-always-routine", scene: "approval-always-routine", rows: "F-167" },
@@ -131,7 +133,19 @@ const SHOTS: Shot[] = [
   { name: "messaged-recipient-waiting", scene: "messaged-recipient-waiting", rows: MESSAGED },
   { name: "messaged-no-reply", scene: "messaged-no-reply", rows: MESSAGED },
   { name: "messaged-no-reply-timeout", scene: "messaged-no-reply-timeout", rows: MESSAGED },
-  { name: "messaged-replied", scene: "messaged-replied", rows: MESSAGED },
+  {
+    name: "messaged-replied",
+    scene: "messaged-replied",
+    rows: MESSAGED,
+    prepare: async (page, card) => {
+      await open(page, card);
+      for (const label of ["Open in Marlow", "Show full exchange"]) {
+        const button = card.getByText(label, { exact: true });
+        await expect(button).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        await expect(button).toHaveCSS("border-radius", "999px");
+      }
+    },
+  },
   {
     name: "messaged-full-exchange",
     scene: "messaged-replied",
@@ -157,11 +171,40 @@ const SHOTS: Shot[] = [
   { name: "messaged-not-sent", scene: "messaged-not-sent", rows: MESSAGED },
   { name: "messaged-unknown", scene: "messaged-unknown", rows: MESSAGED },
   { name: "messaged-last-seen", scene: "messaged-last-seen", rows: MESSAGED },
+  // Each state's folded line, as it reads in the conversation without opening.
+  ...[
+    "started",
+    "approval",
+    "sent",
+    "recipient-waiting",
+    "no-reply",
+    "no-reply-timeout",
+    "replied",
+    "recipient-stopped",
+    "recipient-failed",
+    "failed",
+    "blocked",
+    "not-sent",
+    "unknown",
+    "last-seen",
+  ].map((state) => ({
+    name: `messaged-${state}-folded`,
+    scene: `messaged-${state}`,
+    rows: "F-119 F-122",
+    prepare: async () => undefined,
+  })),
   { name: "received-working", scene: "received-working", rows: "F-125" },
   { name: "received-waiting", scene: "received-waiting", rows: "F-125 F-469" },
   { name: "received-completed", scene: "received-completed", rows: "F-125 F-469" },
   { name: "received-failed", scene: "received-failed", rows: "F-125" },
   { name: "received-stopped", scene: "received-stopped", rows: "F-125" },
+  // Each receiving state's folded line.
+  ...["working", "waiting", "completed", "failed", "stopped"].map((state) => ({
+    name: `received-${state}-folded`,
+    scene: `received-${state}`,
+    rows: "F-125",
+    prepare: async () => undefined,
+  })),
   { name: "incoming-line", scene: "incoming-line", rows: "F-120" },
   {
     name: "t3-folded",
@@ -232,4 +275,40 @@ for (const size of [WIDE, PHONE]) {
       }
     });
   }
+}
+
+for (const size of [WIDE, PHONE, { name: "200%", width: 720, height: 450 }]) {
+  test.describe(`review ${size.name} dark`, () => {
+    test.use(contextFor(size));
+
+    for (const scene of ["approval-plugin", "question-single"]) {
+      test(`F-292: Review and ⌘J show the title and focus the first decision of ${scene}`, async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=${scene}&panel=closed&gatewayName=Home`);
+        const card = page.getByTestId(testIdOf(scene));
+        const control =
+          scene === "approval-plugin"
+            ? card.locator('.request-actions[data-row="main"] > button').first()
+            : card.getByRole("radio").first();
+        const header = page.locator(".conversation-header");
+        for (const key of ["Review", "ControlOrMeta+j"]) {
+          const transcript = page.getByTestId("transcript");
+          await transcript.focus();
+          await transcript.evaluate((el) => (el.scrollTop = el.scrollHeight));
+          await settle(page);
+          if (key === "Review")
+            await page.getByTestId("needs-you").getByRole("button", { name: key }).click();
+          else await page.keyboard.press(key);
+          await settle(page);
+          const top = await header.evaluate((el) => el.getBoundingClientRect().bottom);
+          expect((await card.boundingBox())!.y).toBeGreaterThanOrEqual(top);
+          await expect(control).toBeFocused();
+          await expect(control).toBeInViewport({ ratio: 1 });
+        }
+        if (size.name !== "200%")
+          await expect(page).toHaveScreenshot(`review-${scene}-dark-${size.name}.png`);
+      });
+    }
+  });
 }

@@ -295,7 +295,8 @@ test("F-003 F-104: a fresh process reopens the kept chat where it was read, held
       new MutationObserver(() => {
         if (document.querySelector('[data-testid="other-screen"]')) seen.add("loader");
         if (document.querySelector('[aria-label="Loading conversation"]')) seen.add("skeleton");
-        const strip = document.querySelector(".status-strip");
+        // The calm wait over the kept chat is no cover: a warning is.
+        const strip = document.querySelector(".status-strip:not([data-scene])");
         if (strip) seen.add(`strip: ${strip.textContent}`);
         if (document.body?.textContent?.includes("Loading your bots")) seen.add("loader");
       }).observe(document, { subtree: true, childList: true, characterData: true });
@@ -314,7 +315,10 @@ test("F-003 F-104: a fresh process reopens the kept chat where it was read, held
     const reopened = (await place(page, item))!;
     expect(reopened.inView).toBe(true);
     expect(Math.abs(reopened.offset - read.offset)).toBeLessThanOrEqual(2);
-    await expect(page.getByRole("button", { name: /^studio, syncing\./ })).toBeVisible();
+    // While the machine is held, the rail's foot says the strip's wait.
+    await expect(
+      page.getByRole("button", { name: /^studio, (still )?connecting to studio\./ }),
+    ).toBeVisible();
     await field.pressSequentially(DRAFT);
     await expect(page.getByTestId("send")).toBeDisabled();
 

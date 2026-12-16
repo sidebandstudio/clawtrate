@@ -10,12 +10,12 @@ import type { ApnsEnvironment, Store } from "./store.ts";
 export const PUSH_WORDS = { ...NOTICE_WORDS, routine: "Finished a routine." } as const;
 export type PushKind = keyof typeof PUSH_WORDS;
 
-/** The largest body either route reads. The engine's is at most 2,048 bytes. */
+/** The largest body either route reads. */
 export const MAX_BODY_BYTES = 4096;
 /** The longest id the engine's body may carry, for each of `engineId`, `botId` and `taskId`. */
 export const MAX_ID_CHARS = 256;
-/** The longest brief, sealed and base64url, the engine sends. Its own are under 800. */
-export const MAX_BRIEF_CHARS = 1024;
+// The fixed alert and three fully escaped ids take at most 1,712 of APNs' 4,096 bytes.
+export const MAX_BRIEF_CHARS = 2304;
 /** The longest address the engine keeps. */
 export const MAX_ADDRESS_CHARS = 512;
 /** An APNs device token, hex. Apple's are 64 characters today and may grow. */
@@ -98,7 +98,12 @@ export function apnsPayload(moment: {
 }): object {
   const { kind, engineId, botId, taskId, brief } = moment;
   return {
-    aps: { alert: { title: "Clawtrate", body: PUSH_WORDS[kind] }, sound: "default" },
+    aps: {
+      alert: { title: "Clawtrate", body: PUSH_WORDS[kind] },
+      sound: "default",
+      // Lets the phone's Notification Service Extension open the brief before iOS shows the alert.
+      ...(brief !== undefined && { "mutable-content": 1 }),
+    },
     engineId,
     botId,
     taskId,

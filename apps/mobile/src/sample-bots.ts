@@ -52,7 +52,6 @@ function sampleClient(store: Store<ClawtrateState>): PhoneClient {
     stop: () => {},
     connect: unavailableRead,
     savedSettings: async () => null,
-    disconnect: async () => {},
     refreshProfileBot: async () => {},
     readProfileSettings: async () => {
       const empty = { text: "", cut: false };
@@ -67,9 +66,6 @@ function sampleClient(store: Store<ClawtrateState>): PhoneClient {
     readUsage: unsupported,
     linkTasks: (keys) => linkedOn({ state: store.get() }, keys),
     peekTakeBack: unavailable,
-    requireNoPendingGatewayMessages: () => {},
-    eraseDevicePairing: unavailableRead,
-    eraseDesktopSignIn: unavailableRead,
   };
 }
 

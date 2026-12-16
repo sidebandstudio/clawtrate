@@ -22,7 +22,17 @@ export interface CallOptions {
   readonly signal?: StopSignal;
   /** The call's time limit in milliseconds. Past it, the process is ended and `timedOut` is true. */
   readonly timeoutMs: number;
+  /**
+   * Called with the link when `ssh` says Tailscale SSH holds the connection for a check in the
+   * browser, as the app's transport reads its banner. The first one moves the call's time limit to
+   * `CHECK_WAIT_MS` from then, once: a later link never moves it again. Such a call runs `ssh` with
+   * `SSH_CHECK_OPTIONS`. The link is the caller's to hold for that call only: never logged or kept.
+   */
+  readonly onCheck?: (link: string) => void;
 }
+
+/** How long a call Tailscale SSH holds for a check waits for the person, from when it asked. */
+export const CHECK_WAIT_MS = 10 * 60_000;
 
 export interface RunOptions extends CallOptions {
   /**
@@ -131,6 +141,14 @@ export const SSH_QUIET_OPTIONS = [
   "-o",
   "LogLevel=ERROR",
 ] as const;
+
+/**
+ * Not shown; first of all, on a call that passes `onCheck` only. `LogLevel=INFO`: the server's
+ * sign-in banner reaches `stderr` too, as Tailscale SSH asks for its check in it and `ssh` drops it
+ * below INFO. `ssh` takes the first value it is given for an option, so this comes before
+ * `SSH_QUIET_OPTIONS`.
+ */
+export const SSH_CHECK_OPTIONS = ["-o", "LogLevel=INFO"] as const;
 
 /**
  * Not shown; on `run` only. `ClearAllForwardings=yes`: no forward the settings name is opened. It

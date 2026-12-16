@@ -1,21 +1,31 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New"
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - button "main, primary bot": main
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "main, primary bot": main
+    - listitem:
+      - heading "Tasks" [level=2]
+      - button "New task"
+      - list "main's tasks":
+        - listitem:
+          - button "Main"
   - status
-  - button "This Mac, reconnecting."
+  - button "Routines"
+  - button "This Mac, connecting to this Mac."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
-  - status "Reconnecting… · showing saved messages":
-    - strong: Reconnecting…
-    - text: · showing saved messages
+  - status "Connecting to this Mac…":
+    - strong: Connecting to this Mac…
     - button "Retry now"
   - button "main, no task selected. Show details.": main
   - button "Show work panel"
@@ -26,7 +36,7 @@
   - status: Reconnecting
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots work around the clock on a machine you choose, with the Claude Code or Codex you already have.
+  - paragraph: Your bots work around the clock on a machine you choose, with the agent you already have.
   - heading "Where your bots live" [level=3]
   - text: You can add more later.
   - list:

@@ -33,7 +33,7 @@ import {
   deleteOffer,
   finalLine,
   STOPS_WORK,
-  FOLDER_OPTION,
+  folderLabel,
   folderOption,
   keepsHeading,
   mainBotLine,
@@ -42,6 +42,7 @@ import {
   resultView,
 } from "./delete-words.ts";
 import { Dialog } from "./Dialog.tsx";
+import { forgetInstructions } from "./Instructions.tsx";
 import { Note, Wait } from "./parts.tsx";
 
 type Phase =
@@ -267,6 +268,9 @@ export function DeleteBot({
             if (line) setSaid(line);
             return;
           }
+          // Gone from the gateway's settings: its unsaved instructions go with it.
+          if (outcome.kind === "answered" || outcome.kind === "unfinished")
+            forgetInstructions(facts.stamp.gatewayId, bot.id);
           setPhase({ at: "result", read: facts, outcome });
           const view = resultView(name, outcome, on);
           if (view) setSaid(view.title);
@@ -446,7 +450,7 @@ export function DeleteBot({
     const facts = phase.read;
     const option = folderOption(name, facts, on);
     const ticked = removeFolder && option.enabled;
-    const lines = deleteLines(name, facts, ticked);
+    const lines = deleteLines(name, facts, ticked, on);
     const blocked = facts.main || !facts.listed;
     // Typed exactly, case and all.
     const target = facts.confirm;
@@ -486,7 +490,7 @@ export function DeleteBot({
                   aria-describedby={option.line === null ? undefined : "b-delete-folder"}
                   onChange={(event) => setRemoveFolder(event.target.checked)}
                 />
-                <span>{FOLDER_OPTION}</span>
+                <span>{folderLabel(on)}</span>
               </label>
             )}
             {option.line !== null && (
@@ -523,7 +527,7 @@ export function DeleteBot({
               {finalLine(name, ticked, on)}
             </p>
             {stopsShown && (
-              <p className="b-delete-final" id="b-delete-stops" data-testid="delete-stops">
+              <p className="b-delete-lead" id="b-delete-stops" data-testid="delete-stops">
                 {STOPS_WORK}
               </p>
             )}

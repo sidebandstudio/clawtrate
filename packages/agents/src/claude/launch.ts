@@ -56,7 +56,14 @@ import type {
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { NameTaskInput, OpenSessionInput, PermissionMode } from "../adapter.ts";
+import type {
+  AskOnceAnswer,
+  AskOnceInput,
+  NameTaskInput,
+  OpenSessionInput,
+  PermissionMode,
+} from "../adapter.ts";
+import { askPrompt } from "../ask.ts";
 import {
   isProgram,
   isQualified,
@@ -331,14 +338,40 @@ export function claudeNameCall(
   executable: string,
   options: { readonly managedToolServers: boolean; readonly saveless: boolean },
 ): ProgramCall {
+  return claudePrintCall(input, executable, options, CLAUDE_NAME_MODEL, namePrompt(input.text));
+}
+
+/**
+ * One print-mode call of `executable` that answers a question, as `claudeNameCall` asks for a
+ * name, on the model the person chose: no tools (`--tools ""` takes every built-in one, files,
+ * commands and the web), no tool server, no hooks, no slash commands, nothing saved.
+ */
+export function claudeAskCall(
+  input: AskOnceInput,
+  executable: string,
+  options: { readonly managedToolServers: boolean; readonly saveless: boolean },
+): ProgramCall {
+  const stdin = askPrompt(input.prompt, input.schema);
+  return claudePrintCall(input, executable, options, input.model, stdin);
+}
+
+function claudePrintCall(
+  input: NameTaskInput | AskOnceInput,
+  executable: string,
+  options: { readonly managedToolServers: boolean; readonly saveless: boolean },
+  model: string,
+  stdin: string,
+): ProgramCall {
+  const question = "prompt" in input ? input : undefined;
   return {
     command: executable,
     args: [
       "-p",
       "--output-format",
-      "json",
+      ...(question ? ["stream-json", "--verbose", "--include-partial-messages"] : ["json"]),
       "--model",
-      CLAUDE_NAME_MODEL,
+      model,
+      ...(question?.effort === undefined ? [] : ["--effort", question.effort]),
       "--tools",
       "",
       "--settings",
@@ -351,9 +384,12 @@ export function claudeNameCall(
     ],
     cwd: input.cwd,
     env: claudeEnv(input.env, input.home),
-    stdin: namePrompt(input.text),
+    stdin,
   };
 }
+
+/** Which launch option Claude Code refused, when it names one on standard error. */
+export const refusedOption = (stderr: string) => /option '--(model|effort)\b/.exec(stderr)?.[1];
 
 /** The reply in a print-mode call's JSON: its result, or nothing when it failed or printed none. */
 export function claudeNameOf(stdout: string): string | undefined {
@@ -368,4 +404,39 @@ export function claudeNameOf(stdout: string): string | undefined {
   if (typeof result !== "object" || result === null) return undefined;
   const { type, is_error: failed, result: text } = result as Record<string, unknown>;
   return type === "result" && failed !== true && typeof text === "string" ? text : undefined;
+}
+
+/**
+ * The result event's stop_reason comes from the Messages API. An API error has its own
+ * status, even on subtype "success".
+ */
+export function claudeAskOf(fields: Record<string, unknown>): AskOnceAnswer {
+  const answer =
+    fields.is_error !== true && typeof fields.result === "string" ? fields.result : undefined;
+  if (answer === undefined && fields.api_error_status != null) {
+    switch (fields.api_error_status) {
+      case 429:
+        return { failure: { kind: "usage_limit" } };
+      case 401:
+        return { failure: { kind: "not_signed_in" } };
+      case 404:
+        return { failure: { kind: "model_refused" } };
+      default:
+        return { failure: { kind: "other" } };
+    }
+  }
+  switch (fields.subtype) {
+    case "error_max_turns":
+    case "error_max_budget_usd":
+    case "error_max_structured_output_retries":
+      return { failure: { kind: "program_limit" } };
+  }
+  if (fields.stop_reason === "refusal" || fields.stop_reason === "max_tokens") {
+    const kind = fields.stop_reason === "refusal" ? "declined" : "incomplete";
+    return {
+      failure: { kind, ...(answer === undefined ? {} : { answerChars: answer.trim().length }) },
+    };
+  }
+  if (answer !== undefined) return { answer };
+  return { failure: { kind: fields.is_error === true ? "incomplete" : "other" } };
 }

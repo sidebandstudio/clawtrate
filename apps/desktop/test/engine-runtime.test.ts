@@ -80,6 +80,7 @@ describe("startHostRuntime on the engine", () => {
       engine: true,
     });
     expect(runtime.client.state.connection.status).toBe("connected");
+    expect(runtime.client.state.connection.bundledEngine).toBe(true);
     const session = runtime.session({});
     const { gatewayId, target } = runtime.client.state.connection;
     const { botId } = await session.apply({

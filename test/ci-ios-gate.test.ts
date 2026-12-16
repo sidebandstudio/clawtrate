@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { JOBS, PR_CHECKS } from "../apps/mobile/simulator/jobs.ts";
+import { ENGINE_JOBS, JOBS, PR_CHECKS } from "../apps/mobile/simulator/jobs.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
@@ -205,7 +205,8 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
       "check: ${{ steps.check.outputs.check }}",
       "if: inputs.check",
       "CHECK: ${{ inputs.check }}",
-      `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '[1, 2, 3, 4, 5, 6, "duo"]')) }}`,
+      `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '["engine-1", "engine-2", "engine-3", "engine-4", "engine-5", "engine-6", "duo"]')) }}`,
+      "EXPO_PUBLIC_CLAWTRATE_BRIEFS: ${{ contains(needs.resolve.outputs.check, 'F-724') && '1' || '' }}",
       "if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)",
       "if: needs.resolve.outputs.check",
       "CHECK: ${{ needs.resolve.outputs.check }}",
@@ -215,7 +216,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     ]);
   });
 
-  it("runs one named check, the short set for a pull request, and six jobs and Duo otherwise", () => {
+  it("runs one named check, the short set for a pull request, and the engine's jobs and Duo otherwise", () => {
     const matrix =
       /^\$\{\{ fromJSON\(needs\.resolve\.outputs\.check && '([^']+)' \|\| \(github\.event_name == 'pull_request' && '([^']+)' \|\| '([^']+)'\)\) \}\}$/.exec(
         simulator.strategy.matrix.job,
@@ -223,21 +224,23 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     expect(matrix, "the matrix checks for a pull request before the full suite").not.toBeNull();
     const [, named, pullRequest, otherwise] = matrix!;
     const numbered = JOBS.map((_, i) => i + 1);
+    const engine = ENGINE_JOBS.map((_, i) => `engine-${i + 1}`);
     expect(JSON.parse(named!)).toEqual(["check"]);
     expect(JSON.parse(pullRequest!)).toEqual(["pr"]);
-    expect(JSON.parse(otherwise!)).toEqual([...numbered, "duo"]);
+    expect(JSON.parse(otherwise!)).toEqual([...numbered, ...engine, "duo"]);
     expect(PR_CHECKS.length).toBeGreaterThan(0);
     // The pull request's job within two hours; every other within three.
     expect(simulator["timeout-minutes"]).toBe("${{ matrix.job == 'pr' && 120 || 180 }}");
   });
 
-  it("installs no OpenClaw for a pull request, whose checks start no development gateway", () => {
+  it("installs no OpenClaw for a pull request or an engine job, whose checks start no development gateway", () => {
     expect(resolve.steps.find((step) => step.id === "resolve")!.if).toBe(
       "github.event_name != 'pull_request'",
     );
     const openclaw = steps.filter((step) => /openclaw|OPENCLAW/.test(step.run ?? ""));
     expect(openclaw).toHaveLength(2);
-    for (const step of openclaw) expect(step.if).toBe("matrix.job != 'pr'");
+    for (const step of openclaw)
+      expect(step.if).toBe("matrix.job != 'pr' && !startsWith(matrix.job, 'engine-')");
     for (const entry of PR_CHECKS) expect(entry.startsWith("on the engine:"), entry).toBe(true);
   });
 

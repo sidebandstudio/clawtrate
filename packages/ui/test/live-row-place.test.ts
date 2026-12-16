@@ -105,11 +105,12 @@ function drawn(
   shown: Transcript,
   options: { interactive?: boolean; leaving?: boolean } = {},
 ): string[] {
+  const interactive = options.interactive ?? true;
   const parts = buildLive(otto, { key: TASK, botId: "otto" } as Task, shown, {
     connected: true,
     current: true,
-    interactive: options.interactive ?? true,
-    may: { canApprove: true, canAnswer: true },
+    interactive,
+    may: { canApprove: interactive, canAnswer: interactive },
     onRequestAccess: null,
     onShowAction: () => false,
     onReview: () => {},

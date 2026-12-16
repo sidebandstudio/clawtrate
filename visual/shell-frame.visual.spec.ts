@@ -1,7 +1,7 @@
 // Parity rows for the shell's frame: the welcome screen, the title pill, the
 // rail's search and the keyboard shortcuts that move between bots.
 import { expect, test, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { contextFor, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -84,11 +84,12 @@ test.describe("bot search", () => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
     const rows = page.getByTestId("bot");
     await expect(rows).toHaveCount(5);
-    // The round search button sits at the top right of the rail.
+    // Search is the wide field at the top of the rail, from its left edge.
     const button = page.getByRole("button", { name: "Search", exact: true });
     const rail = await box(page, ".rail");
     const at = (await button.boundingBox())!;
-    expect(rail.x + rail.width - (at.x + at.width)).toBeLessThanOrEqual(12);
+    expect(at.x - rail.x).toBeLessThanOrEqual(12);
+    expect(at.width).toBeGreaterThan(rail.width / 2);
     expect(at.y - rail.y).toBeLessThan(56 - at.height);
 
     await page.getByRole("heading", { level: 1 }).click();
@@ -119,6 +120,20 @@ test.describe("bot search", () => {
     await expect(botRow(page, "Marlow")).toBeFocused();
     await expect(rows).toHaveCount(5);
   });
+
+  test("F-267: Cmd/Ctrl+Shift+F while Settings is shown closes Settings, so the bots it finds show", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(settingsPage(page).first()).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+Shift+F");
+    const field = page.getByRole("textbox", { name: "Search bots" });
+    await expect(field).toBeFocused();
+    await expect(settingsPage(page)).toHaveCount(0);
+    await field.fill("ott");
+    await expect(botRow(page, "Otto")).toBeVisible();
+  });
 });
 
 test.describe("moving between bots", () => {
@@ -128,10 +143,9 @@ test.describe("moving between bots", () => {
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
-    // Each opens the bot's main conversation: the header names the bot alone.
+    // Each opens the bot where it was left: the header names the bot.
     const opened = async (bot: string) => {
       await expect(page.locator(".title-pill-name")).toHaveText(bot);
-      await expect(page.locator(".title-pill-task")).toHaveCount(0);
     };
     await page.locator(".transcript").focus();
     // The rail's order is recent activity: Otto, Juniper, Marlow, Pip, Quartermaster.

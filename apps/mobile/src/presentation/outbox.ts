@@ -84,7 +84,6 @@ export const OUTBOX_WORDS = {
   answerElsewhere: "Answer it in Clawtrate on your computer.",
   /** A question this phone can answer is drawn above (`answersHere`). */
   answerAbove: "Answer the question above.",
-  steer: "Steer",
   steerAsked: "Steer requested",
   checkingTask: "No answer from the gateway yet. Checking whether the task was created…",
   unknownTask: "Not known whether the task was created",
@@ -132,7 +131,12 @@ export function outgoingRow(
       : message.status === "held"
         ? `${W.held}. ${answersHere ? W.answerAbove : W.answerElsewhere}`
         : (row.caption ?? W.sending),
-    actions: writes ? row.actions : row.actions.filter((a) => takesAway(a.command)),
+    // On its way, the engine has never seen its id: Edit and Cancel would fail.
+    actions: message.onItsWay
+      ? []
+      : writes
+        ? row.actions
+        : row.actions.filter((a) => takesAway(a.command)),
   };
 }
 
@@ -166,12 +170,15 @@ function drawnRow(
     };
   switch (message.status) {
     case "sent":
-      // "Steer" only once the gateway's record shows it joined the run.
-      return message.mode === "steer"
-        ? { ...row, caption: message.steer === "joined" ? W.steer : W.steerAsked }
+      // Until the gateway's record shows it joined the run; once it did, it is the person's message
+      // like any other, with no caption.
+      return message.mode === "steer" && message.steer !== "joined"
+        ? { ...row, caption: W.steerAsked }
         : row;
     case "awaiting-access":
     case "sending":
+      // Only one that waits for the connection: one the engine never answered is not sent again.
+      if (message.unanswered) return row;
       return { ...row, caption: connected ? W.sending : W.reconnect };
     case "checking":
       return { ...row, caption: W.checking };
@@ -387,7 +394,9 @@ export function withOutgoing(
       ]);
       continue;
     }
-    if (message.mode === "steer" && (owner === active?.id || live.has(owner))) {
+    // One on its way to wait behind the run: after it, beside its line, as the desktop's foot.
+    if (message.mode === "queue" && message.status === "sending" && active) last.push(row(message));
+    else if (message.mode === "steer" && (owner === active?.id || live.has(owner))) {
       const at = owner === active?.id ? undefined : live.get(owner);
       if (at === undefined || at >= end) last.push(row(message));
       else put(after, at, message);

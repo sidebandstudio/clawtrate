@@ -4,6 +4,7 @@
 // (docs/design/conversation.md, sections 4, 5, 15, 16 and 17).
 
 import {
+  newTaskMade,
   neverRan,
   neverStarted,
   notRunCause,
@@ -44,6 +45,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import type { HandoffStop } from "@clawtrate/core";
+import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
 import { machineName } from "./format.ts";
 
 /** The state avatar's states (section 4). */
@@ -55,8 +57,32 @@ export function currentRun(transcript: Transcript | undefined): Run | undefined 
   return transcript ? activeRun(transcript) : undefined;
 }
 
-/** Whether a question from this run is pending: it holds every outgoing message (the engine's rule). */
 export { questionPending };
+
+export type FolderWords = { title: string; reason: string };
+
+/** A missing folder's words, the same as the engine's refusals (`missingFolderWords` in its frames). */
+export function folderWords(
+  bot: Pick<Bot, "name" | "missingFolder"> | undefined,
+): FolderWords | undefined {
+  if (bot?.missingFolder === undefined) return undefined;
+  return {
+    title: `${bot.name}'s folder is missing.`,
+    reason: `Put it back at ${bot.missingFolder}, or remove ${bot.name}.`,
+  };
+}
+
+/**
+ * A refusal the bot's one missing-folder card already explains. In the desktop app it arrives after
+ * Electron's words and the host's error name ("Error invoking remote method '…': Error: …").
+ */
+export function folderExplains(words: FolderWords | undefined, message: string | null | undefined) {
+  return (
+    words !== undefined &&
+    message?.replace(/^Error invoking remote method '[^']*': (?:\w+: )?/, "") ===
+      `${words.title} ${words.reason}`
+  );
+}
 
 /**
  * The status line while the gateway retries the model request by itself (F-082). Only a rate
@@ -274,6 +300,25 @@ export function statusLineFor(
 }
 
 /**
+ * What a Start as new task whose answer never came says, once, in the conversation it was sent
+ * from, with no Try again: the message may be in a task already. Whether its task was made comes
+ * from the error's own field (`newTaskMade`), never from its words.
+ */
+export function unconfirmedNewTask(
+  error: unknown,
+  bot: string,
+): { title: string; reason: string; wrap: true } {
+  // Where to check is the point of it: it is said in full, never cut.
+  return {
+    title: "Couldn't confirm your message was sent.",
+    reason: newTaskMade(error)
+      ? "Check the new task before sending again."
+      : `Check ${bot}'s tasks before sending again.`,
+    wrap: true,
+  };
+}
+
+/**
  * The status line while a message of yours goes, connected, to a task where nothing runs:
  * "Sending", once however many go, until a run takes the line. Null for a message going into or
  * after a run, and for one the engine never answered, which is not going any more.
@@ -314,11 +359,12 @@ export function lifecycleWords(
   bot: Pick<Bot, "name">,
   run: Run | undefined,
   last: Run | undefined,
+  waitingTitle?: string,
 ): string | null {
   if (run) {
     if (run.state === "stopping") return "Stopping";
     if (run.state === "waiting" || run.pendingCards.length > 0)
-      return `${bot.name} is waiting for you`;
+      return waitingTitle || `${bot.name} is waiting for you`;
     return `${bot.name} is working`;
   }
   // An ending nothing established is not announced as one.
@@ -384,6 +430,7 @@ export function composerFor(
     bot: string;
     connected: boolean;
     chosen: "steer" | "queue" | null;
+    engine?: boolean;
     /** Send waits for the chat to sync (`holding`): offline, but nothing sends on reconnect. */
     holding?: boolean;
   },
@@ -392,8 +439,11 @@ export function composerFor(
   const offline = !options.connected;
   // Held, the words stay the chat's own: Send's reason says why it waits.
   const away = offline && options.holding !== true;
-  // A pending question holds every message, also when no run is shown as active.
-  const held = !!transcript && questionPending(transcript, run);
+  // The engine keeps a question answerable after its run ends. The gateway can still
+  // take an ordinary message as an answer even when no run is shown.
+  const held = options.engine
+    ? run?.pendingCards.some((card) => card.kind === "question")
+    : !!transcript && questionPending(transcript, run);
   if (!run || !transcript) {
     return {
       placeholder: away
@@ -995,8 +1045,24 @@ export type TurnErrorEnding = Exclude<
   { kind: "stopped" | "stop-unknown" | "finished-before-stop" }
 >;
 
-/** The summary a failed turn shows on both clients. The gateway's words are in Details. */
-function failedTurnReason(run: Run, reason: string): string {
+/** The summary a failed turn shows on both clients. The gateway's or program's words are in Details. */
+function failedTurnReason(run: Run, reason: string, connection?: EngineConnection): string {
+  const engine = connection?.engine === true;
+  // On the engine its record's kind says first; the program's words only where it says no more.
+  if (engine) {
+    switch (run.error?.kind) {
+      case "process-ended":
+        return "The agent program stopped before the turn finished.";
+      case "usage-limit":
+        return RUNS_ON_WORDS.turnUsageLimit;
+      case "not-found":
+        return `The agent program isn't on ${machineName(connection)}.`;
+      case "not-signed-in":
+        return `The agent program isn't signed in on ${machineName(connection)}.`;
+      case "auth-required":
+        return "This model needs a sign-in with its provider.";
+    }
+  }
   const known = run.error?.reason ?? reasonFromWords(reason);
   if (known) return ATTEMPT_FAILURE_WORDS[known];
   if (reason.startsWith("No answer was returned.")) return "No answer was returned.";
@@ -1004,6 +1070,8 @@ function failedTurnReason(run: Run, reason: string): string {
     return "The model provider is overloaded.";
   if (/^(?:The connection dropped\b|Connection error\b)/i.test(reason))
     return "The connection to the model's provider dropped.";
+  // A refusal is the gateway's own classification: the engine records none.
+  if (engine) return run.error?.message ? "The reason is under Details." : "No reason was given.";
   return "The model's provider refused the request.";
 }
 
@@ -1072,7 +1140,7 @@ export function turnErrorOf(
       : ending.kind === "gateway-timeout"
         ? "The gateway ended the turn so it would not hang. Send a message to pick up where it left off."
         : ending.kind === "failed"
-          ? failedTurnReason(run, ending.reason)
+          ? failedTurnReason(run, ending.reason, connection)
           : null;
   const details =
     cause?.words ?? (ending.kind === "failed" && run.error?.message ? run.error.message : null);
@@ -1164,4 +1232,21 @@ export function withoutSaidErrors(transcript: Transcript): Transcript {
     ...transcript,
     items: transcript.items.filter((item) => !said.has(item.id) && !resent.has(item.id)),
   };
+}
+
+/**
+ * The transcript as the conversation draws it on the engine: a bot's question is a card only while
+ * it is open. Answered, the person's answer stands in its place as their own message, under the
+ * question (`TranscriptItem.answers`); skipped or closed, it leaves nothing. An approval drawn as a
+ * question card keeps its card. The same transcript elsewhere, and on a gateway.
+ */
+export function withOpenQuestions(transcript: Transcript, engine: boolean): Transcript {
+  if (!engine) return transcript;
+  const questions = transcript.questions.filter(
+    (card) =>
+      card.status === "pending" || (card.raw as { kind?: unknown } | null)?.kind !== "question",
+  );
+  return questions.length === transcript.questions.length
+    ? transcript
+    : { ...transcript, questions };
 }

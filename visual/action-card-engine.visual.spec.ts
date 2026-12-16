@@ -4,10 +4,12 @@
 // command's arguments as Readable does. With commands hidden, the run line stays after the reply
 // and its list opens under it. The transcript is the engine client's fold of a made-up record
 // (packages/engine-client/src/fold/transcript.ts), and Raw's answer is the engine client's own read
-// of it (packages/engine-client/src/commands/extras.ts).
+// of it (packages/engine-client/src/commands/extras.ts). A Codex bot's failed tool call carries
+// the reason the Codex adapter keeps (packages/agents/test/codex/failed-tool.test.ts); a failed
+// make_bot outside Otto's main chat offers to open it (packages/core/src/main-conversation.ts).
 import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState, StepRead, Transcript } from "../packages/core/src/index.ts";
-import type { Message, Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
+import type { Message, RequestAction, Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
 import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts";
 import { withoutOwn, type TaskRecord } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
@@ -142,6 +144,24 @@ async function turnIs(page: Page, held: TaskRecord) {
   );
 }
 
+const REFUSED =
+  "Otto makes new bots only from its main chat. To get there, choose Otto in the sidebar, " +
+  "above its tasks, or Otto's row on Home on the iPhone, then ask there.";
+
+/** Otto's turn with one refused `make_bot` call, failed with the reason the adapter kept, if any. */
+function refused(detail: string | null): TaskRecord {
+  const held = record(true);
+  const item: WorkItem = {
+    ...held.items[0]!,
+    id: "make-bot",
+    kind: "tool_call",
+    status: "failed",
+    title: "clawtrate: make_bot",
+    detail,
+  };
+  return { ...held, items: [item] };
+}
+
 const transcript = (page: Page) => page.getByTestId("transcript");
 
 /** The command's card, opened where it is, on Readable. */
@@ -172,6 +192,110 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`An action card on the engine at ${size.name}`, () => {
     test.use(contextFor(size));
 
+    for (const [action, title] of [
+      [{ kind: "file_change", paths: ["notes/plan.md"] }, "Otto wants to change a file"],
+      [{ kind: "command", command: COMMAND }, "Otto wants to run a command"],
+      [undefined, "Otto asks for approval"],
+    ] satisfies [RequestAction | undefined, string][]) {
+      test(`F-721 the approval line above the composer for ${action?.kind ?? "an unknown action"}`, async ({
+        page,
+      }) => {
+        const held = record(false);
+        held.items = [];
+        held.messages = [message({ id: "asked", role: "person", text: "Update the plan." })];
+        held.requests = [
+          {
+            id: "approval",
+            taskId: TASK,
+            turnId: "turn-1",
+            kind: "approval",
+            status: "open",
+            createdAt: AT,
+            prompt: "Update the plan",
+            answer: null,
+            ...(action && { action }),
+            options: [
+              { id: "accept", label: "Allow" },
+              { id: "decline", label: "Deny" },
+            ],
+          },
+        ];
+        await openFixture(page, OPEN);
+        await onEngine(page);
+        await turnIs(page, held);
+        const card = transcript(page).getByTestId("approval-card");
+        await expect(card.getByRole("heading")).toHaveText(title);
+        await expect(page.getByTestId("needs-you").locator(".shelf-text")).toHaveText(
+          action ? title : "Otto needs your approval",
+        );
+      });
+    }
+
+    test("F-721 the Mac asks once in the chat and offers the missing permission", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Write a note in TextEdit." })];
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await turnIs(page, held);
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+        fixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, scopes: ["read", "manage", "operate", "owner"] },
+        }));
+      });
+      await settle(page);
+      await expect(transcript(page).getByTestId("approval-card")).toHaveCount(0);
+      for (const [computer, prompt] of [
+        ["consent", "Otto wants to use this Mac"],
+        ["accessibility", "Allow Accessibility for Clawtrate"],
+        ["recording", "Allow Screen Recording for Clawtrate"],
+      ] as const) {
+        const consent = computer === "consent";
+        held.requests = [
+          {
+            id: computer,
+            taskId: TASK,
+            turnId: "turn-1",
+            kind: "approval",
+            status: "open",
+            createdAt: AT,
+            prompt,
+            answer: null,
+            action: { kind: "access", computer },
+            options: consent
+              ? [
+                  { id: "allow_once", label: "Allow for this task" },
+                  { id: "always_allow", label: "Always allow" },
+                ]
+              : [{ id: "allow_once", label: "Open System Settings" }],
+          },
+        ];
+        await turnIs(page, held);
+        const card = transcript(page).getByTestId("approval-card");
+        await expect(card.getByRole("heading")).toHaveText(prompt);
+        await expect(card.getByRole("button")).toHaveText(
+          consent ? ["Allow for this task", "Always allow"] : ["Open System Settings"],
+        );
+        await expect(page.getByTestId("needs-you")).toHaveCount(0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`mac-${computer}-dark-${size.name}.png`);
+        await card.getByRole("button").first().press("Enter");
+        await expect
+          .poll(() =>
+            page.evaluate(() =>
+              (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent
+                .filter((command) => command.type === "resolveApproval")
+                .at(-1),
+            ),
+          )
+          .toMatchObject({ approvalId: `turn-1:${computer}`, decision: "allow-once" });
+      }
+    });
+
     test("opened while the turn runs, it stays above the reply, 8 px apart, as the turn ends", async ({
       page,
     }) => {
@@ -180,6 +304,21 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // The line says the command; Readable doesn't say it again (#2428).
       await expect(card.locator(":scope > summary .action-detail")).toHaveText("AGENTS.md");
       await expect(card.getByRole("tabpanel")).not.toContainText("Command");
+      if (size.phone) {
+        // F-430 #2811: at phone width the command is one line in one typeface, not "cat" beside
+        // the icon over "AGENTS.md".
+        const program = card.locator(":scope > summary .action-object");
+        const rest = card.locator(":scope > summary .action-detail .mono");
+        const [a, b] = [(await program.boundingBox())!, (await rest.boundingBox())!];
+        expect(Math.abs(a.y + a.height - (b.y + b.height))).toBeLessThanOrEqual(1);
+        expect(b.x).toBeGreaterThan(a.x + a.width);
+        const face = (locator: Locator) =>
+          locator.evaluate((node) => {
+            const style = getComputedStyle(node);
+            return `${style.fontFamily} ${style.fontSize}`;
+          });
+        expect(await face(program)).toBe(await face(rest));
+      }
       await settle(page);
       const running = await gapToReply(page, card);
       expect(running.start - running.end).toBe(8);
@@ -270,6 +409,47 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-action-card-hidden-dark-${size.name}.png`);
+    });
+
+    test("a Codex bot's failed tool call says why it failed, or that nothing was recorded", async ({
+      page,
+    }) => {
+      for (const [error, name] of [
+        [REFUSED, "reason"],
+        [null, "no-result"],
+      ] as const) {
+        await onTurn(page, refused(error));
+        const card = transcript(page).locator("details.card.action");
+        await card.locator(":scope > summary").click();
+        await expect(card).toContainText("Failed");
+        await expect(card.getByRole("tabpanel")).toContainText(
+          error ?? "No result was recorded for this action.",
+        );
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(
+          `engine-action-card-failed-${name}-dark-${size.name}.png`,
+        );
+      }
+    });
+
+    test("F-726: a make_bot call refused outside Otto's main chat offers to open it, and opens it", async ({
+      page,
+    }) => {
+      await onTurn(page, refused(REFUSED), "hide");
+      await transcript(page).getByTestId("run-line").locator(":scope > summary").click();
+      const card = transcript(page).locator('[data-testid="tool-call"][data-call="make-bot"]');
+      await card.locator(":scope > summary").click();
+      const open = card.getByRole("button", { name: "Open chat with Otto" });
+      await expect(open).toBeVisible();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-action-card-main-chat-dark-${size.name}.png`);
+      const current = page.locator('[data-testid="task"][aria-current="true"]');
+      await expect(current).toHaveCount(1);
+      await open.click();
+      await expect(current).toHaveCount(0);
+      await expect(page.getByTestId("open-main-chat")).toHaveCount(0);
     });
 
     test("its Raw names the command's arguments, as Readable does", async ({ page }) => {

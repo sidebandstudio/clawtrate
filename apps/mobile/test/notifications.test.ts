@@ -6,7 +6,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import type { ClawtrateState, KeyValueStore, WebSocketLike } from "@clawtrate/core";
+import type { ClawtrateState, WebSocketLike } from "@clawtrate/core";
 import { createEngineClient, type EngineClient, type EngineSocket } from "@clawtrate/engine-client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -14,10 +14,15 @@ import { ScriptedAgent } from "../../../packages/agents/src/index.ts";
 import { startEngine, type Engine } from "../../../packages/engine/src/index.ts";
 import { pairLink } from "../../../packages/engine/src/serve.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { createGatewayStore } from "../src/host/gateways.ts";
 import type { EngineSession } from "../src/host/engine-session.ts";
 import type { IosHost } from "../src/host/index.ts";
-import { pushSender, tapOf, type Permission, type PushHost } from "../src/host/push.ts";
+import {
+  apnsEnvironment,
+  pushSender,
+  tapOf,
+  type Permission,
+  type PushHost,
+} from "../src/host/push.ts";
 import { HOME, tappedRoute } from "../src/navigation.ts";
 import type { Runtime } from "../src/runtime.ts";
 
@@ -64,59 +69,45 @@ vi.mock("expo-image-picker", () => ({}));
 vi.mock("expo-secure-store", () => ({ WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1 }));
 vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {} } }));
 vi.mock("../src/host/index.ts", () => {
-  const storage: KeyValueStore = {
-    get: async () => null,
-    set: async () => {},
-    delete: async () => {},
-  };
-  const unused = () => {
-    throw new Error("not on a gateway");
-  };
   const iosHost: Partial<IosHost> = {
-    host: {
-      client: { displayName: "Clawtrate iPhone", version: "0.1.0", platform: "ios" },
-      storage,
-      createWebSocket: (url) => {
-        host.opened.push(url);
-        // Nothing listens on port 9 (discard).
-        const socket = new WebSocket(host.unreachable ? "ws://127.0.0.1:9/ws" : url);
-        const send = socket.send.bind(socket);
-        socket.send = ((data: string) => {
-          host.sent.push(data);
-          const frame = JSON.parse(data) as { kind?: string; id?: string };
-          if (host.holdFrom !== null && frame.kind === host.holdFrom) {
-            host.holdFrom = null;
-            host.holdId = frame.id ?? null;
-            host.held = [];
-          }
-          send(data);
-        }) as typeof socket.send;
-        // The app's handler gets what the engine sends late while `held` is set.
-        return new Proxy(socket, {
-          get: (target, name) => {
-            const value: unknown = Reflect.get(target, name, target);
-            return typeof value === "function" ? value.bind(target) : value;
-          },
-          set: (target, name, value: unknown) => {
-            if (name !== "onmessage" || typeof value !== "function")
-              return Reflect.set(target, name, value, target);
-            target.onmessage = (event) => {
-              const holds =
-                host.held !== null &&
-                (host.holdId === null || String(event.data).includes(`"${host.holdId}"`));
-              if (holds) host.held!.push(() => value(event));
-              else value(event);
-            };
-            return true;
-          },
-        }) as unknown as WebSocketLike;
-      },
-      signer: { loadIdentity: unused, sign: unused },
-      randomId: randomUUID,
+    createWebSocket: (url) => {
+      host.opened.push(url);
+      // Nothing listens on port 9 (discard).
+      const socket = new WebSocket(host.unreachable ? "ws://127.0.0.1:9/ws" : url);
+      const send = socket.send.bind(socket);
+      socket.send = ((data: string) => {
+        host.sent.push(data);
+        const frame = JSON.parse(data) as { kind?: string; id?: string };
+        if (host.holdFrom !== null && frame.kind === host.holdFrom) {
+          host.holdFrom = null;
+          host.holdId = frame.id ?? null;
+          host.held = [];
+        }
+        send(data);
+      }) as typeof socket.send;
+      // The app's handler gets what the engine sends late while `held` is set.
+      return new Proxy(socket, {
+        get: (target, name) => {
+          const value: unknown = Reflect.get(target, name, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+        set: (target, name, value: unknown) => {
+          if (name !== "onmessage" || typeof value !== "function")
+            return Reflect.set(target, name, value, target);
+          target.onmessage = (event) => {
+            const holds =
+              host.held !== null &&
+              (host.holdId === null || String(event.data).includes(`"${host.holdId}"`));
+            if (holds) host.held!.push(() => value(event));
+            else value(event);
+          };
+          return true;
+        },
+      }) as unknown as WebSocketLike;
     },
-    gateways: createGatewayStore(storage),
-    devGateway: null,
+    randomId: randomUUID,
     devEngine: null,
+    keychain: { get: async () => null, set: async () => {}, delete: async () => {} },
     engineSessions: {
       read: () => host.session,
       save: async (session) => {
@@ -133,8 +124,6 @@ vi.mock("../src/host/index.ts", () => {
       excerpt: (text) => text,
       learn: () => {},
     } as unknown as IosHost["secrets"],
-    installedBefore: false,
-    markInstalled: () => {},
   };
   return {
     createIosHost: () => ({ ...iosHost, push: host.push }),
@@ -324,7 +313,7 @@ afterAll(async () => {
 
 describe("F-011: notifications on the engine", () => {
   it("are asked for at the first message sent, never at pairing or launch, and the sender's address goes to device.push.set", async () => {
-    host.push = { sender: sender.url, system };
+    host.push = { sender: sender.url, system, briefs: null };
     const paired = await pair();
     await settle();
     expect(host.asks).toBe(0);
@@ -354,7 +343,7 @@ describe("F-011: notifications on the engine", () => {
   });
 
   it("clear the engine's address after a No, and nothing asks again", async () => {
-    host.push = { sender: sender.url, system };
+    host.push = { sender: sender.url, system, briefs: null };
     host.answer = "denied";
     const paired = await pair();
     const key = await botAndTask(paired);
@@ -379,7 +368,7 @@ describe("F-011: notifications on the engine", () => {
   });
 
   it("clear the engine's address once turned off in iOS, when the app comes back", async () => {
-    host.push = { sender: sender.url, system };
+    host.push = { sender: sender.url, system, briefs: null };
     host.permission = "granted";
     const runtime = await pair();
     await vi.waitFor(() =>
@@ -410,7 +399,7 @@ describe("F-011: notifications on the engine", () => {
 
     // The same phone, in a build that names one, asks at its next message.
     runtime.client.stop();
-    host.push = { sender: sender.url, system };
+    host.push = { sender: sender.url, system, briefs: null };
     const named = await launch();
     await connected(named);
     await named.send({ type: "openSession", key });
@@ -424,7 +413,7 @@ describe("F-011: notifications on the engine", () => {
 
 describe("F-206: what iOS says, read each time the app comes to the foreground", () => {
   it("clears the engine's address when turned off in iOS, and sets it again when turned back on, with the socket still open", async () => {
-    host.push = { sender: sender.url, system };
+    host.push = { sender: sender.url, system, briefs: null };
     host.permission = "granted";
     const runtime = await pair();
     await vi.waitFor(() =>
@@ -458,7 +447,7 @@ describe("F-206: what iOS says, read each time the app comes to the foreground",
   });
 
   it("leaves the address cleared when turned off in iOS while an Allow was still registering", async () => {
-    host.push = { sender: sender.url, system };
+    host.push = { sender: sender.url, system, briefs: null };
     let registered!: () => void;
     host.registering = new Promise((resolve) => (registered = resolve));
     const runtime = await pair();
@@ -476,7 +465,7 @@ describe("F-206: what iOS says, read each time the app comes to the foreground",
   });
 
   it("shows what iOS says on coming back even before the engine can be reached again, which then hears it", async () => {
-    host.push = { sender: sender.url, system };
+    host.push = { sender: sender.url, system, briefs: null };
     host.permission = "granted";
     const runtime = await pair();
     await vi.waitFor(() =>
@@ -503,7 +492,7 @@ describe("F-206: what iOS says, read each time the app comes to the foreground",
   });
 
   it("is known before anything is asked, and asking from Settings sets the address", async () => {
-    host.push = { sender: sender.url, system };
+    host.push = { sender: sender.url, system, briefs: null };
     const runtime = await pair();
     await vi.waitFor(() => expect(runtime.push!.permission.get()).toBe("undetermined"));
     expect(pushCalls()).toEqual([]);
@@ -519,7 +508,7 @@ describe("F-206: what iOS says, read each time the app comes to the foreground",
 
 describe("in the background", () => {
   it("the engine socket closes, so the engine notifies the sender, and it opens again on coming back", async () => {
-    host.push = { sender: sender.url, system };
+    host.push = { sender: sender.url, system, briefs: null };
     host.permission = "granted";
     const runtime = await pair();
     const key = await botAndTask(runtime);
@@ -581,7 +570,7 @@ describe("F-207: a tapped notification", () => {
   });
 
   it("opens a task made while the phone was away on the first route after reconnecting", async () => {
-    host.push = { sender: sender.url, system };
+    host.push = { sender: sender.url, system, briefs: null };
     host.permission = "granted";
     const runtime = await pair();
     const key = await botAndTask(runtime);
@@ -771,5 +760,16 @@ describe("the sender a build names", () => {
     expect(pushSender(undefined, device(false, "http://127.0.0.1:9"))).toBeNull();
     expect(pushSender(undefined, device(true, "http://127.0.0.1:9"))).toBe("http://127.0.0.1:9");
     expect(pushSender(undefined, device(true, "http://192.0.2.1:9"))).toBeNull();
+  });
+});
+
+describe("the APNs environment a token is for", () => {
+  const on = (simulator: boolean) => ({ isSimulator: () => simulator });
+
+  it("is the profile's, else production on a phone, as in a TestFlight build, and development in the Simulator", () => {
+    expect(apnsEnvironment("development", on(false))).toBe("development");
+    expect(apnsEnvironment("production", on(true))).toBe("production");
+    expect(apnsEnvironment(null, on(false))).toBe("production");
+    expect(apnsEnvironment(null, on(true))).toBe("development");
   });
 });

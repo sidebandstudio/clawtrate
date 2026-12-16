@@ -98,8 +98,10 @@ const idle: BringOver = {
   undo: async () => ({ kept: 0, changed: 0 }),
   clear: () => {},
   retry: () => {},
-  startUnsure: false,
-  dismissStartUnsure: () => {},
+  starts: [],
+  prevent: async () => {},
+  closeStart: () => {},
+  retryStart: () => {},
   checkAgain: () => {},
   dismissNotice: () => {},
 };
@@ -110,6 +112,7 @@ function sheet(options: {
   where?: string;
   choose?: boolean;
   left?: boolean;
+  every?: boolean;
   run?: BringRun;
   removed?: string;
   folder?: boolean;
@@ -130,7 +133,9 @@ function sheet(options: {
         ? { at: "choose", home: HOME }
         : options.left
           ? { at: "left" }
-          : { at: "sources", ...(options.removed ? { removed: options.removed } : {}) },
+          : options.every
+            ? { at: "items" }
+            : { at: "sources", ...(options.removed ? { removed: options.removed } : {}) },
       onAgain: () => {},
       ...(options.folder ? { onChooseFolder: async () => null } : {}),
       ...(options.typed ? { onTypeFolder: async () => null } : {}),
@@ -235,25 +240,21 @@ describe("what came over", () => {
     home: HOME,
     product: "openclaw",
     bots: [{ ...OTTO, agent: "codex" }],
-    queue: [],
-    imports: ["i1"],
     current: null,
     stopped: false,
-    results: [
-      {
-        id: "i1",
-        status: "done",
-        bots: [
-          {
-            source: OTTO.source,
-            botId: "otto",
-            came: { chats: 112, schedules, skills: 5 },
-            left: { messagePictures: 38, skillSecretFiles: 6, mystery: 1, filesKept: 2 },
-            paused,
-          },
-        ],
-      },
-    ],
+    result: {
+      id: "i1",
+      status: "done",
+      bots: [
+        {
+          source: OTTO.source,
+          botId: "otto",
+          came: { chats: 112, schedules, skills: 5 },
+          left: { messagePictures: 38, skillSecretFiles: 6, mystery: 1, filesKept: 2 },
+          paused,
+        },
+      ],
+    },
     undoing: false,
   });
 
@@ -268,6 +269,33 @@ describe("what came over", () => {
     const none = text(sheet({ run: run(0, 3) }));
     expect(none).toContain("\n112 chats · 3 routines · 5 skills\n");
     expect(none).not.toContain("are paused so nothing runs twice");
+  });
+
+  it("lists every item that stayed behind under its group, from Show every item", () => {
+    const listed = run(3, 3);
+    listed.result!.bots[0]!.items = [
+      { code: "skillSecretFiles", where: "workspace/skills/brew/.env" },
+      { code: "messagePictures", where: "Morning plans", count: 38 },
+      { code: "mystery", where: "agents/main/sessions/old.jsonl" },
+      { code: "filesKept", where: "workspace/MEMORY.md" },
+    ];
+    // An engine that lists no item gives only the groups.
+    expect(text(sheet({ run: run(3, 3), left: true }))).not.toContain("Show every item");
+    expect(text(sheet({ run: listed, left: true }))).toContain("\nShow every item\n");
+    const every = text(sheet({ run: listed, every: true }));
+    expect(every).toContain(
+      "\nEvery item\nSign-ins and keys\nworkspace/skills/brew/.env\nPictures and files inside messages\nMorning plans\n38\nCouldn't be read\nagents/main/sessions/old.jsonl\n",
+    );
+    // 45 counted, 40 of them listed; a person's own change kept here is neither.
+    expect(every).toContain("\n5 more aren't listed.\n");
+    expect(every).not.toContain("MEMORY.md");
+  });
+
+  it("opens Every item from a list whose items are all kept changes, to say what isn't listed", () => {
+    const kept = run(3, 3);
+    kept.result!.bots[0]!.items = [{ code: "filesKept", where: "workspace/MEMORY.md" }];
+    expect(text(sheet({ run: kept, left: true }))).toContain("\nShow every item\n");
+    expect(text(sheet({ run: kept, every: true }))).toContain("\n45 more aren't listed.\n");
   });
 
   it("counts what stayed behind in plain groups, a person's own changes left out", () => {
@@ -296,6 +324,112 @@ describe("what came over", () => {
   });
 });
 
+describe("bring-over rough spots (#2931)", () => {
+  const PIP = preview("Pip", { chats: 4 });
+  const result = (
+    source: string,
+    botId: string | null,
+    items: { code: string; where: string; count?: number }[],
+  ) => ({
+    source,
+    botId,
+    came: botId === null ? {} : { chats: 1 },
+    left: Object.fromEntries(items.map((item) => [item.code, item.count ?? 1])),
+    items,
+    paused: 0,
+  });
+  const run = (product: "openclaw" | "hermes", bots: ReturnType<typeof result>[]): BringRun => ({
+    home: HOME,
+    product,
+    bots: [
+      { ...OTTO, agent: "codex" },
+      { ...PIP, agent: "codex" },
+    ],
+    current: null,
+    stopped: false,
+    result: { id: "i1", status: "done", bots },
+    undoing: false,
+  });
+
+  it("names the source the person chose in messages not read this time", () => {
+    const line = (product: "openclaw" | "hermes") =>
+      leftGroups({ messagesNotReadYet: 2 }, product).groups[0]!.line;
+    expect(line("hermes")).toBe(
+      "Hermes was writing while they were read. Bring over again to fetch them.",
+    );
+    expect(line("openclaw")).toBe(
+      "OpenClaw was writing while they were read. Bring over again to fetch them.",
+    );
+    const hermes = run("hermes", [
+      result(OTTO.source, "otto", [{ code: "messagesNotReadYet", where: "Weekly review" }]),
+    ]);
+    const left = text(sheet({ run: hermes, left: true }));
+    expect(left).toContain("\nHermes was writing while they were read.");
+    expect(left).not.toContain("OpenClaw");
+  });
+
+  it("says no bots came over in a sentence, and what to do next, never 0 bots are here", () => {
+    const none = run("openclaw", [
+      result(OTTO.source, null, [{ code: "botNotOffered", where: "Otto" }]),
+      result(PIP.source, null, [{ code: "botNotOffered", where: "Pip" }]),
+    ]);
+    const html = text(sheet({ run: none }));
+    expect(html).toContain(
+      "\nNo bots came over\nOpen what stayed behind to see why, then bring them over again.\n2 things stayed behind\n",
+    );
+    expect(html).not.toContain("0 bots");
+    expect(noticeOf(none)?.text).toBe("No bots came over from OpenClaw. 2 things stayed behind.");
+    const nothing = run("openclaw", [result(OTTO.source, null, []), result(PIP.source, null, [])]);
+    expect(text(sheet({ run: nothing }))).toContain(
+      "\nNo bots came over\nBring them over again to try once more.\n",
+    );
+    expect(noticeOf(nothing)?.text).toBe("No bots came over from OpenClaw.");
+  });
+
+  it("makes each bot's row on Choose its checkbox's label, the checkbox keeping its own name", () => {
+    const html = sheet({ choose: true });
+    const rows = html.match(/<li class="bring-row"[^>]*data-testid="bring-bot">.*?<\/li>/g)!;
+    expect(rows).toHaveLength(4);
+    for (const row of rows) {
+      // One label holds the whole row, and the checkbox is the only control it labels.
+      expect(row).toMatch(/^<li[^>]*><label class="fr-row bring-toggle"><input type="checkbox"/);
+      expect(row).toMatch(/<\/label><\/li>$/);
+      expect(row.match(/<input/g)).toHaveLength(1);
+    }
+    expect(rows[0]).toContain('aria-label="Otto"');
+  });
+
+  it("opens what stayed behind and every item from chevron rows inside their cards", () => {
+    const listed = run("openclaw", [
+      result(OTTO.source, "otto", [{ code: "messagePictures", where: "Morning plans" }]),
+    ]);
+    const landed = sheet({ run: listed });
+    expect(landed).toMatch(
+      /<li class="bring-row"><button type="button" class="fr-row wbl-open"><span class="fr-grow"><span class="fr-name">1 thing stayed behind<\/span><\/span><svg[^>]*class="icon wbl-chev"[^]*?<\/button><\/li><\/ul>/,
+    );
+    expect(sheet({ run: listed, left: true })).toMatch(
+      /<span class="fr-name">Show every item<\/span><\/span><svg[^>]*class="icon wbl-chev"[^]*?<\/button><\/li><\/ul>/,
+    );
+  });
+
+  it("says which bot each item came from when more than one bot came over", () => {
+    const two = run("openclaw", [
+      result(OTTO.source, "otto", [{ code: "messagePictures", where: "Morning plans" }]),
+      result(PIP.source, "pip", [{ code: "messagePictures", where: "Garden notes", count: 3 }]),
+    ]);
+    expect(text(sheet({ run: two, every: true }))).toContain(
+      "\nPictures and files inside messages\nMorning plans\nOtto\nGarden notes\nPip\n3\n",
+    );
+    const one = run("openclaw", [
+      result(OTTO.source, "otto", [{ code: "messagePictures", where: "Morning plans" }]),
+    ]);
+    expect(text(sheet({ run: one, every: true }))).toContain(
+      "\nPictures and files inside messages\nMorning plans\n",
+    );
+    expect(text(sheet({ run: one, every: true }))).not.toContain("\nOtto\n");
+  });
+});
+
 describe("a bot's workspace folder that wasn't found", () => {
   // Otto and Wren, each with a folder that couldn't be found or read; `here` says which came.
   const missing = (here: { otto: boolean; wren: boolean }): BringRun => ({
@@ -305,24 +439,20 @@ describe("a bot's workspace folder that wasn't found", () => {
       { ...OTTO, agent: "codex" },
       { ...preview("Wren", { chats: 4 }), agent: "codex" },
     ],
-    queue: [],
-    imports: ["i1"],
     current: null,
     stopped: false,
-    results: [
-      {
-        id: "i1",
-        status: "done",
-        bots: (["otto", "wren"] as const).map((id) => ({
-          source: id === "otto" ? OTTO.source : preview("Wren").source,
-          botId: here[id] ? id : null,
-          came: here[id] ? { chats: id === "otto" ? 112 : 4 } : {},
-          // One that didn't come was a kind this version doesn't offer: nothing was written.
-          left: here[id] ? { workspacesNotFound: 1 } : { botNotOffered: 1, workspacesNotFound: 1 },
-          paused: 0,
-        })),
-      },
-    ],
+    result: {
+      id: "i1",
+      status: "done",
+      bots: (["otto", "wren"] as const).map((id) => ({
+        source: id === "otto" ? OTTO.source : preview("Wren").source,
+        botId: here[id] ? id : null,
+        came: here[id] ? { chats: id === "otto" ? 112 : 4 } : {},
+        // One that didn't come was a kind this version doesn't offer: nothing was written.
+        left: here[id] ? { workspacesNotFound: 1 } : { botNotOffered: 1, workspacesNotFound: 1 },
+        paused: 0,
+      })),
+    },
     undoing: false,
   });
   const shown = (here: { otto: boolean; wren: boolean }) =>
@@ -411,23 +541,19 @@ describe("the desk's round 2", () => {
     home: HOME,
     product: "openclaw",
     bots: FOUR.map((bot) => ({ ...bot, agent: "codex" as const })),
-    queue: [],
-    imports: ["i1"],
     current: null,
     stopped,
-    results: [
-      {
-        id: "i1",
-        status,
-        bots: FOUR.map((bot, at) => ({
-          source: bot.source,
-          botId: at < landed ? `bot-${at}` : null,
-          came: {},
-          left: at === 0 ? { messagePictures: 40, unreadableChats: 8 } : {},
-          paused: 0,
-        })),
-      },
-    ],
+    result: {
+      id: "i1",
+      status,
+      bots: FOUR.map((bot, at) => ({
+        source: bot.source,
+        botId: at < landed ? `bot-${at}` : null,
+        came: {},
+        left: at === 0 ? { messagePictures: 40, unreadableChats: 8 } : {},
+        paused: 0,
+      })),
+    },
     undoing: false,
   });
 
@@ -455,7 +581,7 @@ describe("the desk's round 2", () => {
       partway: false,
     });
     const clean = ended("done", 4);
-    clean.results[0]!.bots[0]!.left = {};
+    clean.result!.bots[0]!.left = {};
     expect(noticeOf(clean)?.text).toBe("4 bots are here from OpenClaw.");
     expect(noticeOf(ended("failed", 2))).toEqual({
       text: "Bringing bots over stopped partway. 2 of 4 are here.",
@@ -491,7 +617,7 @@ describe("the desk's round 2", () => {
       "\nEach bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. Sign-ins and keys stay behind.\n",
     );
     expect(html).toContain('aria-label="About Bring your bots over"');
-    expect(text(html)).toContain("bots here use the Claude Code or Codex signed in on this Mac.");
+    expect(text(html)).toContain("bots here use the agent signed in on this Mac.");
   });
 
   it("names two homes of one product apart", () => {
@@ -521,6 +647,7 @@ describe("the desk's round 2", () => {
       title: "Couldn't be read",
       line: "They stay as they are in Hermes.",
       count: 8,
+      has: expect.any(Function),
     });
   });
 
@@ -614,25 +741,21 @@ describe("the desk's round 3", () => {
       home: HOME,
       product: "openclaw",
       bots: [{ ...OTTO, agent: "codex" }],
-      queue: [],
-      imports: ["i1"],
       current: null,
       stopped: false,
-      results: [
-        {
-          id: "i1",
-          status: "done",
-          bots: [
-            {
-              source: OTTO.source,
-              botId: "otto",
-              came: {},
-              left: { storesFromNewer: 1 },
-              paused: 0,
-            },
-          ],
-        },
-      ],
+      result: {
+        id: "i1",
+        status: "done",
+        bots: [
+          {
+            source: OTTO.source,
+            botId: "otto",
+            came: {},
+            left: { storesFromNewer: 1 },
+            paused: 0,
+          },
+        ],
+      },
       undoing: false,
     };
     expect(text(sheet({ run, left: true, updates: true }))).toContain(
@@ -645,26 +768,22 @@ describe("the desk's round 3", () => {
       home: HOME,
       product: "openclaw",
       bots: [{ ...preview("Otto"), before: true, agent: "claude" }],
-      queue: [],
-      imports: ["i1"],
       current: null,
       stopped: false,
-      results: [
-        {
-          id: "i1",
-          status: "done",
-          bots: [
-            {
-              source: preview("Otto").source,
-              botId: "otto",
-              came: { chats: 2 },
-              left: {},
-              paused: 0,
-              ...(added === undefined ? {} : { added }),
-            },
-          ],
-        },
-      ],
+      result: {
+        id: "i1",
+        status: "done",
+        bots: [
+          {
+            source: preview("Otto").source,
+            botId: "otto",
+            came: { chats: 2 },
+            left: {},
+            paused: 0,
+            ...(added === undefined ? {} : { added }),
+          },
+        ],
+      },
       undoing: false,
     });
     expect(text(sheet({ run: filled(2) }))).toContain("\nUndo\n");
@@ -695,23 +814,19 @@ describe("the desk's round 3", () => {
         { ...preview("Otto"), agent: "claude" },
         { ...preview("Wren"), agent: "claude" },
       ],
-      queue: [],
-      imports: ["i1"],
       current: null,
       stopped: false,
-      results: [
-        {
-          id: "i1",
-          status: "done",
-          bots: ["Otto", "Wren"].map((name) => ({
-            source: preview(name).source,
-            botId: name.toLowerCase(),
-            came: {},
-            left: {},
-            paused: 0,
-          })),
-        },
-      ],
+      result: {
+        id: "i1",
+        status: "done",
+        bots: ["Otto", "Wren"].map((name) => ({
+          source: preview(name).source,
+          botId: name.toLowerCase(),
+          came: {},
+          left: {},
+          paused: 0,
+        })),
+      },
       undoing: false,
       ...(undone ? { undone } : {}),
     });
@@ -734,23 +849,19 @@ describe("the desk's round 3", () => {
         { ...preview("Otto"), agent: "claude" },
         { ...preview("Wren"), agent: "claude" },
       ],
-      queue: [],
-      imports: ["i1"],
       current: null,
       stopped: false,
-      results: [
-        {
-          id: "i1",
-          status: "done",
-          bots: ["Otto", "Wren"].map((name) => ({
-            source: preview(name).source,
-            botId: name.toLowerCase(),
-            came: {},
-            left: {},
-            paused: 0,
-          })),
-        },
-      ],
+      result: {
+        id: "i1",
+        status: "done",
+        bots: ["Otto", "Wren"].map((name) => ({
+          source: preview(name).source,
+          botId: name.toLowerCase(),
+          came: {},
+          left: {},
+          paused: 0,
+        })),
+      },
       undoing: false,
       ...more,
     });
@@ -787,11 +898,8 @@ describe("the desk's round 3", () => {
       home: HOME,
       product: "openclaw",
       bots: [{ ...preview("Otto"), agent: "claude" }],
-      queue: [],
-      imports: ["i1"],
       current: "i1",
       stopped: false,
-      results: [],
       undoing: false,
       stopNote,
     });
@@ -809,11 +917,8 @@ describe("the desk's round 3", () => {
       home: HOME,
       product: "openclaw",
       bots: [{ ...preview("Otto"), agent: "claude" }],
-      queue: [],
-      imports: ["i1"],
       current: null,
       stopped: false,
-      results: [],
       undoing: false,
       unsettled: "i1",
     };
@@ -846,31 +951,22 @@ describe("the desk's round 3", () => {
         { ...preview("Otto"), agent: "claude" },
         { ...preview("Wren"), agent: "codex" },
       ],
-      queue: [],
-      imports: ["i1", "i2"],
       current: null,
       stopped: false,
-      results: [
-        {
-          id: "i1",
-          status: "done",
-          bots: [{ source: preview("Otto").source, botId: "otto", came: {}, left: {}, paused: 0 }],
-        },
-      ],
       undoing: false,
-      unsettled: "i2",
+      unsettled: "i1",
     };
     const shown = text(sheet({ run }));
     expect(shown).toContain("\nImport status\n");
     expect(shown).toContain("\nOtto\n");
-    expect(shown).toContain("\nHere\n");
+    expect(shown).not.toContain("\nHere\n");
     expect(shown).toContain("\nWren\n");
     expect(shown).not.toMatch(/\bNext\b|carries on|bots are here|\bUndo\b|Try again/);
     expect(shown).toContain("\nCheck again\n");
     expect(shown).toContain("\nStop\n");
   });
 
-  it("an unconfirmed start says so in the open sheet at once, with earlier bots as information and nothing to press", () => {
+  it("an unconfirmed start says so in the open sheet at once, with no bots claimed or actions offered", () => {
     const run: BringRun = {
       home: HOME,
       product: "openclaw",
@@ -878,17 +974,8 @@ describe("the desk's round 3", () => {
         { ...preview("Otto"), agent: "claude" },
         { ...preview("Wren"), agent: "codex" },
       ],
-      queue: [],
-      imports: ["i1"],
       current: null,
       stopped: false,
-      results: [
-        {
-          id: "i1",
-          status: "done",
-          bots: [{ source: preview("Otto").source, botId: "otto", came: {}, left: {}, paused: 0 }],
-        },
-      ],
       undoing: false,
       unconfirmed: true,
     };
@@ -898,7 +985,7 @@ describe("the desk's round 3", () => {
     expect(shown).toContain(
       "\nWe couldn't confirm whether the import started on this Mac. It may still be running.\n",
     );
-    expect(shown).toContain("\nOtto\n");
+    expect(shown).not.toContain("\nOtto\n");
     expect(shown).not.toMatch(
       /bots are here|\bUndo\b|Try again|Check again|\bStop\b|\bOpen\b|\bDone\b/,
     );
@@ -910,23 +997,19 @@ describe("the desk's round 3", () => {
       home: HOME,
       product: "openclaw",
       bots: names.map((name) => ({ ...preview(name), agent: "claude" as const })),
-      queue: [],
-      imports: ["i1"],
       current: null,
       stopped: false,
-      results: [
-        {
-          id: "i1",
-          status: "done",
-          bots: names.map((name) => ({
-            source: preview(name).source,
-            botId: name.toLowerCase(),
-            came: { schedules: name === "Pip" || name === "Ivy" ? 0 : 2 },
-            left: name === "Otto" ? { skillSecretFiles: 3 } : {},
-            paused: name === "Pip" || name === "Ivy" ? 0 : 2,
-          })),
-        },
-      ],
+      result: {
+        id: "i1",
+        status: "done",
+        bots: names.map((name) => ({
+          source: preview(name).source,
+          botId: name.toLowerCase(),
+          came: { schedules: name === "Pip" || name === "Ivy" ? 0 : 2 },
+          left: name === "Otto" ? { skillSecretFiles: 3 } : {},
+          paused: name === "Pip" || name === "Ivy" ? 0 : 2,
+        })),
+      },
       undoing: false,
       went: [preview("Otto").source],
       unsure: [preview("Wren").source],
@@ -953,16 +1036,16 @@ describe("the desk's round 3", () => {
     const detail = sheet({
       run: {
         ...run,
-        results: run.results.map((each) => ({
-          ...each,
-          bots: each.bots.map((bot) =>
+        result: {
+          ...run.result!,
+          bots: run.result!.bots.map((bot) =>
             bot.botId === "pip"
               ? { ...bot, left: { workspacesNotFound: 2 } }
               : bot.botId === "ivy"
                 ? { ...bot, left: { linkedFiles: 4 } }
                 : bot,
           ),
-        })),
+        },
       },
       bots: both,
       left: true,
@@ -975,21 +1058,43 @@ describe("the desk's round 3", () => {
     );
   });
 
-  it("a start that wasn't confirmed has its own notice, with Close only", () => {
-    const html = renderToStaticMarkup(
-      createElement(BringNotice, {
-        run: null,
-        onShow: () => {},
-        onRetry: () => {},
-        onClose: () => {},
-        startUnsureOn: "homelab",
-      }),
+  it("F-782: a start that wasn't confirmed has its own notice, with only what it can do now", () => {
+    const notice = (state: "unknown" | "preventable" | "refused" | "settled", canRetry = false) =>
+      renderToStaticMarkup(
+        createElement(BringNotice, {
+          run: null,
+          onShow: () => {},
+          onRetry: () => {},
+          onClose: () => {},
+          where: "homelab",
+          starts: {
+            starts: [{ press: 1, state, canRetry }],
+            prevent: async () => {},
+            closeStart: () => {},
+            retryStart: () => {},
+          },
+        }),
+      );
+    const unsure =
+      "We couldn't confirm whether the import started on homelab. It may still be running.";
+    // Nothing known yet: its words and Close only.
+    expect(text(notice("unknown"))).toContain(unsure);
+    expect(text(notice("unknown"))).not.toMatch(/Try again|Prevent a late start/);
+    expect(notice("unknown")).toContain('aria-label="Close"');
+    // No start yet, read on this connection: the same words, and Prevent a late start.
+    expect(text(notice("preventable"))).toContain(unsure);
+    expect(text(notice("preventable"))).toContain("Prevent a late start");
+    expect(text(notice("preventable"))).not.toContain("Prevent a late start…");
+    expect(text(notice("preventable"))).not.toContain("Try again");
+    // Known: its own words, Try again only for the bringing over still held.
+    expect(text(notice("refused"))).toContain("This import didn't start on homelab.");
+    expect(text(notice("settled"))).toContain(
+      "This import didn't start on homelab and won't start later.",
     );
-    expect(text(html)).toContain(
-      "We couldn't confirm whether the import started on homelab. It may still be running.",
-    );
-    expect(text(html)).not.toContain("Try again");
-    expect(html).toContain('aria-label="Close"');
+    expect(text(notice("refused"))).not.toContain("Try again");
+    expect(text(notice("refused", true))).toContain("Try again");
+    expect(text(notice("settled", true))).toContain("Try again");
+    expect(text(notice("settled", true))).not.toContain("Prevent a late start");
   });
 
   it("Choose folder only where the app can choose one: under the sources, and on an empty OpenClaw", () => {
@@ -1002,17 +1107,17 @@ describe("the desk's round 3", () => {
     expect(text(firstRun({ found: found([]) }))).not.toContain("No bots found");
   });
 
-  it("a source in the way is a grey sentence and its button; a long one puts the button under it on a phone", () => {
+  it("a source in the way is a grey sentence and its button", () => {
     const home = (why?: "folder" | "settings"): Found => ({
       status: "ready",
       homes: [
         { id: HOME, product: "openclaw", name: ".openclaw", bots: null, ...(why ? { why } : {}) },
       ],
     });
+    // Whether the button goes under a long one on a phone is measured in the page (visual tests).
     for (const why of [undefined, "folder", "settings"] as const) {
-      const row = sheet({ found: home(why) }).split('data-testid="bring-source"')[0]!;
       expect(sheet({ found: home(why) })).not.toContain("bring-warn");
-      expect(row.includes("data-long-stop")).toBe(why !== undefined);
+      expect(text(sheet({ found: home(why) }))).toContain("\nTry again\n");
     }
   });
 
@@ -1082,25 +1187,21 @@ describe("a bot's creature", () => {
     home: HOME,
     product: "openclaw",
     bots: [{ ...OTTO, agent: "codex" }],
-    queue: [],
-    imports: ["i1"],
     current: null,
     stopped: false,
-    results: [
-      {
-        id: "i1",
-        status: "done",
-        bots: [
-          {
-            source: OTTO.source,
-            botId: bot.id,
-            came: { chats: 112 },
-            left,
-            paused: 0,
-          },
-        ],
-      },
-    ],
+    result: {
+      id: "i1",
+      status: "done",
+      bots: [
+        {
+          source: OTTO.source,
+          botId: bot.id,
+          came: { chats: 112 },
+          left,
+          paused: 0,
+        },
+      ],
+    },
     undoing: false,
   });
   /** The creature drawn, by its family and colour: none other is drawn in the sheet. */
@@ -1136,18 +1237,14 @@ describe("routines that can't run here yet", () => {
           home: HOME,
           product: "openclaw",
           bots: [{ ...OTTO, agent: "codex" }],
-          queue: [],
-          imports: ["i1"],
           current: null,
           stopped: false,
           undoing: false,
-          results: [
-            {
-              id: "i1",
-              status: "done",
-              bots: [{ source: OTTO.source, botId: "otto", came: {}, left, paused: 0 }],
-            },
-          ],
+          result: {
+            id: "i1",
+            status: "done",
+            bots: [{ source: OTTO.source, botId: "otto", came: {}, left, paused: 0 }],
+          },
         },
       }),
     );
@@ -1181,27 +1278,23 @@ describe("bots on an agent this version can't run", () => {
       home: HOME,
       product: "openclaw",
       bots: [{ ...OTTO, agent: "codex" }, ...others],
-      queue: [],
-      imports: ["i1"],
       current: null,
       stopped: false,
       undoing: false,
-      results: [
-        {
-          id: "i1",
-          status: "done",
-          bots: [
-            { source: OTTO.source, botId: "otto", came: { chats: 2 }, left, paused: 0 },
-            ...others.map((bot) => ({
-              source: bot.source,
-              botId: null,
-              came: {},
-              left: { botNotOffered: 1 },
-              paused: 0,
-            })),
-          ],
-        },
-      ],
+      result: {
+        id: "i1",
+        status: "done",
+        bots: [
+          { source: OTTO.source, botId: "otto", came: { chats: 2 }, left, paused: 0 },
+          ...others.map((bot) => ({
+            source: bot.source,
+            botId: null,
+            came: {},
+            left: { botNotOffered: 1 },
+            paused: 0,
+          })),
+        ],
+      },
       ...more,
     };
   };
@@ -1213,6 +1306,7 @@ describe("bots on an agent this version can't run", () => {
         title: "A bot that uses an unsupported agent",
         line: "This version of Clawtrate can't run its agent. Nothing changed for this bot.",
         count: 1,
+        has: expect.any(Function),
       },
     ]);
     expect(total).toBe(1);

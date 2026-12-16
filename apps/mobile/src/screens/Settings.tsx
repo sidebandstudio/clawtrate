@@ -51,6 +51,7 @@ import {
 } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
+import { FastModeRow } from "../components/FastModeRow.tsx";
 import MARK from "../../assets/logo-mark.png";
 import { Access } from "../components/Access.tsx";
 import { BackIcon, CheckIcon, CloseIcon, CopyIcon } from "../components/icons.tsx";
@@ -63,8 +64,7 @@ import {
   settingsRowStyle,
 } from "../components/SettingsRows.tsx";
 import { DESKTOP_LICENSES, FONT_LICENSES, THIRD_PARTY_LICENSES } from "../font-licenses.ts";
-import { GatewaysPage, useGatewayStatus } from "./Gateways.tsx";
-import { Cleartext, ForgetComputer, UseAnotherGateway } from "./Connect.tsx";
+import { Cleartext, ForgetComputer } from "./Connect.tsx";
 import {
   Button,
   Choice,
@@ -133,7 +133,10 @@ function NotificationsGroup({ push }: { push: Push }) {
   return (
     <SettingsGroup>
       {permission === "granted" ? (
-        <SettingsRow label={NOTIFICATIONS} value="On" testID="notifications" />
+        <>
+          <SettingsRow label={NOTIFICATIONS} value="On" testID="notifications" />
+          {push.showWords && <ShowWordsRow showWords={push.showWords} />}
+        </>
       ) : (
         <SettingsRow
           label={NOTIFICATIONS}
@@ -144,6 +147,25 @@ function NotificationsGroup({ push }: { push: Push }) {
         />
       )}
     </SettingsGroup>
+  );
+}
+
+function ShowWordsRow({ showWords }: { showWords: NonNullable<Push["showWords"]> }) {
+  const on = useSyncExternalStore(showWords.on.subscribe, showWords.on.get);
+  return (
+    <>
+      <SettingsDivider />
+      <View style={{ paddingHorizontal: S["space-4"], paddingVertical: 4 }}>
+        <FastModeRow
+          id="notifications-words"
+          label="Show what bots say"
+          on={on}
+          line="Shows replies, questions and approval requests. Only this phone can read them."
+          disabled={false}
+          onSwitch={showWords.set}
+        />
+      </View>
+    </>
   );
 }
 
@@ -256,17 +278,7 @@ function DeviceSwitchRow({ setting, shown }: { setting: DeviceSwitch; shown: boo
   );
 }
 
-function GatewayDetails({
-  connection,
-  onGateways,
-  onForget,
-  busy,
-}: {
-  connection: ConnectionState;
-  onGateways: () => void;
-  onForget: () => void;
-  busy: boolean;
-}) {
+function GatewayDetails({ connection }: { connection: ConnectionState }) {
   const { c } = useTheme();
   const { send, redact, engine, engineSession } = useRuntime();
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
@@ -284,20 +296,15 @@ function GatewayDetails({
 
   return (
     <ScrollView testID="gateway-details" contentContainerStyle={sheetBody}>
-      {(actions.reconnect || !engine) && (
+      {actions.reconnect && (
         <SettingsGroup>
-          {actions.reconnect && (
-            <SettingsRow
-              label={W.reconnect}
-              testID="reconnect"
-              onPress={() => void send({ type: "retry", stamp }).catch(() => {})}
-              disabled={busy}
-              navigates={false}
-              strong
-            />
-          )}
-          {actions.reconnect && !engine && <SettingsDivider />}
-          {!engine && <SettingsRow label="Gateways" testID="gateways-open" onPress={onGateways} />}
+          <SettingsRow
+            label={W.reconnect}
+            testID="reconnect"
+            onPress={() => void send({ type: "retry", stamp }).catch(() => {})}
+            navigates={false}
+            strong
+          />
         </SettingsGroup>
       )}
       {problem && (
@@ -422,24 +429,9 @@ function GatewayDetails({
         testID="settings-access"
         cleartextShown
         stamp={stamp}
-        disabled={busy}
         briefReadOnly
       />
-      {engineSession ? (
-        <ForgetComputer computer={machine!} destructive disabled={busy} />
-      ) : (
-        actions.forget && (
-          <UseAnotherGateway
-            gatewayUrl={connection.gatewayUrl}
-            label="Forget"
-            testID="gateway-forget"
-            onForgotten={onForget}
-            destructive
-            confirm={stamp}
-            disabled={busy}
-          />
-        )
-      )}
+      {engineSession && <ForgetComputer computer={machine!} destructive />}
     </ScrollView>
   );
 }
@@ -452,8 +444,6 @@ export function Settings({
   now,
   visible,
   onClose,
-  onForget,
-  onAddGateway,
   onOpenBot,
   layout,
   fullScreen = false,
@@ -468,15 +458,11 @@ export function Settings({
   fullScreen?: boolean;
   visible: boolean;
   onClose: () => void;
-  /** After Use another gateway: the address screen. */
-  onForget: () => void;
-  onAddGateway: () => void;
   /** A bot tapped on Providers: Settings closes on it. */
   onOpenBot: (botId: string) => void;
 }) {
   const { connection } = state;
-  const { busy } = useGatewayStatus();
-  const { send, redact, sample, engine, engineSession, push } = useRuntime();
+  const { redact, sample, engine, engineSession, push } = useRuntime();
   const { c } = useTheme();
   const { fontScale } = useWindowDimensions();
   const [page, setPage] = useState<Page | null>(null);
@@ -520,8 +506,9 @@ export function Settings({
   const split = layout?.kind === "split" && usage !== null ? layout : null;
   const leftCovered = usage !== null && !split;
   const settingsShown = page === null && !leftCovered;
-  // The page the Settings row opens, and on the engine the machine's page under it: VoiceOver goes
-  // to the page's heading, and back to the row on Back.
+  // The page the Settings row opens and, on the engine, a machine's page opened from Machines:
+  // VoiceOver goes to the shown page's heading when it opens, so Back from a machine goes to the
+  // Machines heading; Back from the page the row opened goes to that row in Settings.
   const headingShown =
     visible && !leftCovered && (page === "gateway" || (engine && page === "gateways"))
       ? page
@@ -554,16 +541,9 @@ export function Settings({
   };
   const leftPageUsesBar = indexUsesBar && !split;
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
-  const actions = gatewayActions(connection);
-  // Each page's parent: on the engine, Machines under a machine's page; on a gateway, Gateway.
+  // Each page's parent: on the engine, Machines under a machine's page.
   const machine = engine ? redact(phoneMachine(connection, engineSession)) : undefined;
-  const under: Page | null = engine
-    ? page === "gateway"
-      ? "gateways"
-      : null
-    : page === "gateways"
-      ? "gateway"
-      : null;
+  const under: Page | null = engine && page === "gateway" ? "gateways" : null;
   const header = (
     title: string,
     usesBar: boolean,
@@ -625,60 +605,24 @@ export function Settings({
             onPress={sample ? undefined : () => openPage(engine ? "gateways" : "gateway")}
             strong
           />
-          {(sample || (!engine && (actions.disconnect || actions.forget))) && (
+          {sample && (
             <View
               testID="settings-gateway-actions"
               style={{
-                flexDirection: sample || stacked(fontScale) ? "column" : "row",
+                flexDirection: "column",
                 alignItems: "stretch",
                 gap: S["space-2"],
                 paddingHorizontal: S["space-4"],
                 paddingBottom: S["space-3"],
               }}
             >
-              {sample ? (
-                <Button
-                  label="Connect to your computer"
-                  testID="settings-leave-sample-bots"
-                  onPress={sample.leave}
-                  variant="primary"
-                  style={{ alignSelf: "stretch" }}
-                />
-              ) : (
-                <>
-                  {actions.disconnect && (
-                    <Button
-                      label={W.disconnect}
-                      testID="disconnect"
-                      onPress={() =>
-                        void send({ type: "suspend", stamp: gatewayStamp(connection) }).catch(
-                          () => {},
-                        )
-                      }
-                      disabled={busy}
-                      small
-                      // As wide as its word beside "Use another gateway", which takes the rest of the row on one line;
-                      // its own height when that one grows an error line.
-                      style={
-                        stacked(fontScale)
-                          ? { alignSelf: "stretch" }
-                          : { alignSelf: "flex-start", ...(!actions.forget && { flexGrow: 1 }) }
-                      }
-                    />
-                  )}
-                  {actions.forget && (
-                    <UseAnotherGateway
-                      gatewayUrl={connection.gatewayUrl}
-                      label={W.useAnother}
-                      testID="forget"
-                      onForgotten={onForget}
-                      confirm={gatewayStamp(connection)}
-                      disabled={busy}
-                      pill
-                    />
-                  )}
-                </>
-              )}
+              <Button
+                label="Connect to your computer"
+                testID="settings-leave-sample-bots"
+                onPress={sample.leave}
+                variant="primary"
+                style={{ alignSelf: "stretch" }}
+              />
             </View>
           )}
         </SettingsGroup>
@@ -766,7 +710,7 @@ export function Settings({
     page &&
     {
       gateway: { title: machine ?? W.gateway, back: "gateway-details-back" },
-      gateways: { title: engine ? M.machines : "Gateways", back: "gateways-back" },
+      gateways: { title: M.machines, back: "gateways-back" },
       messages: { title: MESSAGES, back: "messages-settings-back" },
       conversation: { title: W.conversation, back: "conversation-settings-back" },
       licenses: { title: LICENSES_TITLE, back: "licenses-back" },
@@ -786,12 +730,7 @@ export function Settings({
         "gateway-details-heading",
         heading,
       )}
-      <GatewayDetails
-        connection={connection}
-        onGateways={() => openPage("gateways")}
-        onForget={onForget}
-        busy={busy}
-      />
+      <GatewayDetails connection={connection} />
     </ScreenFrame>
   );
   const machinesPage = (heading?: ReactNode) => (
@@ -816,9 +755,10 @@ export function Settings({
       </ScrollView>
     </ScreenFrame>
   );
-  const backLabel: Partial<Record<Page, string>> = engine
-    ? { gateway: M.backToMachines, gateways: M.backToSettings }
-    : { gateways: "Back to Gateway" };
+  const backLabel: Partial<Record<Page, string>> = {
+    gateway: M.backToMachines,
+    gateways: M.backToSettings,
+  };
   const backAction = usage
     ? barBack(usage.botId === null ? W.title : USAGE_TITLE, backFromUsage, "usage-back")
     : detail
@@ -834,17 +774,7 @@ export function Settings({
         <VerticalBar
           actions={[
             ...(backAction ? [backAction] : []),
-            ...(page !== "gateways" || engine || !leftPageUsesBar
-              ? [
-                  barAction(
-                    "settings-close",
-                    "xmark",
-                    W.close,
-                    backAction ? "pinned" : "leading",
-                    close,
-                  ),
-                ]
-              : []),
+            barAction("settings-close", "xmark", W.close, backAction ? "pinned" : "leading", close),
           ]}
         />
       )}
@@ -876,23 +806,12 @@ export function Settings({
             page={page}
             onBack={() => goBack(false)}
             onPreview={under ? undefined : setSettingsReveal}
-            preview={under ? () => (under === "gateway" ? gatewayPage() : machinesPage()) : null}
+            preview={under ? () => machinesPage() : null}
           >
-            {page === "gateways" && engine ? (
+            {page === "gateways" ? (
               machinesPage(
                 <SettingsHeading title={M.machines} testID="machines-title" ref={gatewayHeading} />,
               )
-            ) : page === "gateways" ? (
-              <GatewaysPage
-                connection={connection}
-                inSettings
-                fullScreen={fullScreen}
-                vertical={leftPageUsesBar}
-                settingsBackLabel="Back to Gateway"
-                onBack={() => goBack()}
-                onSwitch={close}
-                onAdd={onAddGateway}
-              />
             ) : page === "gateway" ? (
               gatewayPage(
                 <SettingsHeading

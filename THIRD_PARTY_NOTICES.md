@@ -6,7 +6,7 @@ Code and assets brought into this repository from other projects, and the notice
 
 ### OpenClaw
 
-Source: https://github.com/openclaw/openclaw, versions 2026.10.6 and 2026.11.13. Licence: MIT.
+Source: https://github.com/openclaw/openclaw, versions 2026.10.6, 2026.11.13 and 2026.12.2. Licence: MIT.
 
 | File in this repository                                            | Ported from                                                                                                                                                        |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -27,6 +27,11 @@ Source: https://github.com/openclaw/openclaw, versions 2026.10.6 and 2026.11.13.
 | `packages/import/test/openclaw-tables.ts`                          | `src/state/openclaw-state-schema.sql, src/state/openclaw-agent-schema.sql (table definitions, commit 82cdef4)`                                                     |
 | `packages/import/src/hermes/homes.ts`                              | `extensions/migrate-hermes/source.ts (where a Hermes home is, HERMES_HOME and the Windows folder, commit 82cdef4)`                                                 |
 | `packages/import/src/hermes/home.ts`                               | `extensions/migrate-hermes/source.ts (which profile is active, commit 82cdef4)`                                                                                    |
+| `packages/engine/src/tools/computer.ts`                            | `extensions/cua-computer/src/actions.ts (v2026.12.2)`                                                                                                              |
+| `apps/desktop/src/main/computer/driver.ts`                         | `CuaDriverHostCoordinator.swift and extensions/cua-computer/src/mcp-driver-client.ts (v2026.12.2)`                                                                 |
+| `apps/desktop/src/main/computer/mac.ts`                            | `extensions/cua-computer/src/commands.ts and mcp-driver-client.ts (v2026.12.2)`                                                                                    |
+| `apps/desktop/packaging/mac/console.m`                             | `MacDesktopAvailabilityPlatform.swift (v2026.12.2)`                                                                                                                |
+| `apps/desktop/packaging/computer.ts`                               | `scripts/stage-cua-driver-macos.sh (v2026.12.2)`                                                                                                                   |
 
 ```text
 MIT License
@@ -52,39 +57,76 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### Cua Driver
+
+Source: https://github.com/trycua/cua, 0.37.0. Licence: MIT.
+
+| File in this repository                | Ported from                                                                                     |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `apps/desktop/packaging/computer.ts`   | `cua-driver-rs-0.37.0-darwin-universal-binary.tar.gz`                                           |
+| `apps/desktop/packaging/mac/preview.m` | `libs/cua-driver/rust/crates/platform-macos/src/capture.rs (main display filtering and sizing)` |
+
+```text
+MIT License
+
+Copyright (c) 2025 Cua AI, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ### T3 Code
 
-Source: https://github.com/pingdotgg/t3code, commit 18d1c4db and thread title logic. Licence: MIT.
+Source: https://github.com/pingdotgg/t3code, commits 18d1c4db and c6ee9f78, and thread title logic. Licence: MIT.
 
-| File in this repository                                                                  | Ported from                                                                                                                                                                                                                                                       |
-| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/relay-protocol/src/register-proof.ts`                                          | `packages/shared/src/dpop.ts, infra/relay/src/auth/DpopProofs.ts (commit 18d1c4db)`                                                                                                                                                                               |
-| `packages/relay-protocol/test/register-proof.test.ts`                                    | `packages/shared/src/dpop.test.ts, infra/relay/src/auth/DpopProofs.verifyAndConsume.test.ts (commit 18d1c4db)`                                                                                                                                                    |
-| `apps/desktop/src/engine/login-path.ts`                                                  | `packages/shared/src/shell.ts, apps/server/src/os-jank.ts (reading PATH from the login shell, commit c1c461d0)`                                                                                                                                                   |
-| `packages/core/src/task-names.ts`                                                        | `ThreadTitleRegenerationService.ts, threadTitleContext.ts (Copyright 2025 T3 Tools Inc.)`                                                                                                                                                                         |
-| `packages/core/src/thread-link.ts`                                                       | `packages/shared/src/threadLinks.ts (a task's title as a link's text, commit e82da03f)`                                                                                                                                                                           |
-| `packages/ui/src/ThreadLink.tsx`                                                         | `apps/web/src/components/chat/MarkdownThreadLink.tsx, apps/web/src/components/ThreadContextChip.tsx (a task as a chip, commit e82da03f)`                                                                                                                          |
-| `packages/ui/src/Composer.tsx`                                                           | `apps/web/src/components/chat/threadContextDrag.ts, threadContextDrop.logic.ts (a task dropped on the composer, commit e82da03f)`                                                                                                                                 |
-| `packages/core/src/composer-menus.ts`                                                    | `apps/web/src/components/ThreadLinkPicker.tsx (tasks in the mention list, commit e82da03f)`                                                                                                                                                                       |
-| `packages/agents/src/claude/launch.ts`                                                   | `apps/server/src/provider/ClaudeAuth.ts (claudeSignInUrl, the sign-in address a sign-in prints, commit c1c461d0)`                                                                                                                                                 |
-| `packages/agents/src/acp/opencode.ts`                                                    | `packages/provider-acp-registry/src/server/opencodeAcp.ts (OpenCode's question form and the content its answer sends, commit c1c461d0)`                                                                                                                           |
-| `packages/agents/test/acp/asks.test.ts`                                                  | `packages/provider-acp-registry/src/server/opencodeAcp.test.ts (the question form's cases, commit c1c461d0)`                                                                                                                                                      |
-| `packages/agents/src/codex/account.ts`                                                   | `apps/server/src/provider/CodexCliAuth.ts (Codex's words when device code sign-in is off, commit c1c461d0)`                                                                                                                                                       |
-| `packages/engine/src/agents/installers.ts`                                               | `packages/shared/src/vendorCliInstall.ts, packages/provider-core/src/server/instanceEnvironment.ts (the installers' lines and folders, commit c1c461d0)`                                                                                                          |
-| `packages/agents/test/recordings/simple/codex_transcript.ndjson`                         | `apps/server/src/orchestration-v2/testkit/fixtures/simple/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                                                   |
-| `packages/agents/test/recordings/simple/claude_transcript.ndjson`                        | `apps/server/src/orchestration-v2/testkit/fixtures/simple/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                                              |
-| `packages/agents/test/recordings/tool_call_read_only_on_request/codex_transcript.ndjson` | `apps/server/src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                           |
-| `packages/agents/test/recordings/turn_interrupt/codex_transcript.ndjson`                 | `apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                                           |
-| `packages/agents/test/recordings/plan_questions/codex_transcript.ndjson`                 | `apps/server/src/orchestration-v2/testkit/fixtures/plan_questions/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                                           |
-| `packages/agents/test/recordings/provider_thread_resume/codex_transcript.ndjson`         | `apps/server/src/orchestration-v2/testkit/fixtures/provider_thread_resume/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders, its client name by this app's, and its one git origin, commit and branch cleared to null)`           |
-| `packages/agents/test/recordings/message_steering/codex_transcript.ndjson`               | `apps/server/src/orchestration-v2/testkit/fixtures/message_steering/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                                         |
-| `packages/agents/test/recordings/command_output_streaming/claude_transcript.ndjson`      | `apps/server/src/orchestration-v2/testkit/fixtures/command_output_streaming/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                            |
-| `packages/agents/test/recordings/tool_call_denied_write/claude_transcript.ndjson`        | `apps/server/src/orchestration-v2/testkit/fixtures/tool_call_denied_write/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                              |
-| `packages/agents/test/recordings/turn_interrupt_mid_tool/claude_transcript.ndjson`       | `apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                             |
-| `packages/agents/test/recordings/multi_turn_restart/claude_transcript.ndjson`            | `apps/server/src/orchestration-v2/testkit/fixtures/multi_turn_restart/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                                  |
-| `packages/agents/test/recordings/message_steering/claude_transcript.ndjson`              | `apps/server/src/orchestration-v2/testkit/fixtures/message_steering/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                                    |
-| `packages/agents/test/recordings/usage_limit/claude_transcript.ndjson`                   | `apps/server/src/orchestration-v2/testkit/fixtures/usage_limit/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped; the name of the proxy it was recorded through replaced by a placeholder, in two places)` |
-| `packages/agents/test/recordings/claude_result_is_error/claude_transcript.ndjson`        | `apps/server/src/orchestration-v2/testkit/fixtures/claude_result_is_error/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped; the id of the run it was transcribed from replaced by a placeholder)`         |
+| File in this repository                                                                  | Ported from                                                                                                                                                                                                                                                                                                       |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/relay-protocol/src/register-proof.ts`                                          | `packages/shared/src/dpop.ts, infra/relay/src/auth/DpopProofs.ts (commit 18d1c4db)`                                                                                                                                                                                                                               |
+| `packages/relay-protocol/test/register-proof.test.ts`                                    | `packages/shared/src/dpop.test.ts, infra/relay/src/auth/DpopProofs.verifyAndConsume.test.ts (commit 18d1c4db)`                                                                                                                                                                                                    |
+| `apps/desktop/src/engine/login-path.ts`                                                  | `packages/shared/src/shell.ts, apps/server/src/os-jank.ts (reading PATH from the login shell, commit c1c461d0)`                                                                                                                                                                                                   |
+| `packages/core/src/task-names.ts`                                                        | `ThreadTitleRegenerationService.ts, threadTitleContext.ts (Copyright 2025 T3 Tools Inc.)`                                                                                                                                                                                                                         |
+| `packages/core/src/thread-link.ts`                                                       | `packages/shared/src/threadLinks.ts (a task's title as a link's text, commit e82da03f)`                                                                                                                                                                                                                           |
+| `packages/ui/src/ThreadLink.tsx`                                                         | `apps/web/src/components/chat/MarkdownThreadLink.tsx, apps/web/src/components/ThreadContextChip.tsx (a task as a chip, commit e82da03f)`                                                                                                                                                                          |
+| `packages/ui/src/Composer.tsx`                                                           | `apps/web/src/components/chat/threadContextDrag.ts, threadContextDrop.logic.ts (a task dropped on the composer, commit e82da03f)`                                                                                                                                                                                 |
+| `packages/core/src/composer-menus.ts`                                                    | `apps/web/src/components/ThreadLinkPicker.tsx (tasks in the mention list, commit e82da03f)`                                                                                                                                                                                                                       |
+| `packages/agents/src/claude/launch.ts`                                                   | `apps/server/src/provider/ClaudeAuth.ts (claudeSignInUrl, the sign-in address a sign-in prints, commit c1c461d0)`                                                                                                                                                                                                 |
+| `packages/agents/src/acp/opencode.ts`                                                    | `packages/provider-acp-registry/src/server/opencodeAcp.ts (OpenCode's question form and the content its answer sends, commit c1c461d0)`                                                                                                                                                                           |
+| `packages/agents/test/acp/asks.test.ts`                                                  | `packages/provider-acp-registry/src/server/opencodeAcp.test.ts (the question form's cases, commit c1c461d0)`                                                                                                                                                                                                      |
+| `packages/agents/src/codex/account.ts`                                                   | `apps/server/src/provider/CodexCliAuth.ts (Codex's words when device code sign-in is off, commit c1c461d0)`                                                                                                                                                                                                       |
+| `packages/engine/src/agents/installers.ts`                                               | `packages/shared/src/vendorCliInstall.ts, packages/provider-core/src/server/instanceEnvironment.ts (the installers' lines and folders, commit c1c461d0)`                                                                                                                                                          |
+| `packages/engine/src/turns/handoff.ts`                                                   | `packages/provider-core/src/server/handoffBudget.ts, apps/server/src/orchestration-v2/ContextHandoffDelivery.ts (a context handoff's selection under a budget, the opening request kept, the count of what was left out with the tool that reads it, and its place ahead of the user's message, commit 9abb7287)` |
+| `packages/agents/test/recordings/simple/codex_transcript.ndjson`                         | `apps/server/src/orchestration-v2/testkit/fixtures/simple/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                                                                                                   |
+| `packages/agents/test/recordings/simple/claude_transcript.ndjson`                        | `apps/server/src/orchestration-v2/testkit/fixtures/simple/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                                                                                              |
+| `packages/agents/test/recordings/tool_call_read_only_on_request/codex_transcript.ndjson` | `apps/server/src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                                                                           |
+| `packages/agents/test/recordings/turn_interrupt/codex_transcript.ndjson`                 | `apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                                                                                           |
+| `packages/agents/test/recordings/plan_questions/codex_transcript.ndjson`                 | `apps/server/src/orchestration-v2/testkit/fixtures/plan_questions/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                                                                                           |
+| `packages/agents/test/recordings/provider_thread_resume/codex_transcript.ndjson`         | `apps/server/src/orchestration-v2/testkit/fixtures/provider_thread_resume/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders, its client name by this app's, and its one git origin, commit and branch cleared to null)`                                                           |
+| `packages/agents/test/recordings/message_steering/codex_transcript.ndjson`               | `apps/server/src/orchestration-v2/testkit/fixtures/message_steering/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                                                                                         |
+| `packages/agents/test/recordings/command_output_streaming/claude_transcript.ndjson`      | `apps/server/src/orchestration-v2/testkit/fixtures/command_output_streaming/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                                                                            |
+| `packages/agents/test/recordings/tool_call_denied_write/claude_transcript.ndjson`        | `apps/server/src/orchestration-v2/testkit/fixtures/tool_call_denied_write/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                                                                              |
+| `packages/agents/test/recordings/turn_interrupt_mid_tool/claude_transcript.ndjson`       | `apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                                                                             |
+| `packages/agents/test/recordings/multi_turn_restart/claude_transcript.ndjson`            | `apps/server/src/orchestration-v2/testkit/fixtures/multi_turn_restart/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                                                                                  |
+| `packages/agents/test/recordings/message_steering/claude_transcript.ndjson`              | `apps/server/src/orchestration-v2/testkit/fixtures/message_steering/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                                                                                    |
+| `packages/agents/test/recordings/usage_limit/claude_transcript.ndjson`                   | `apps/server/src/orchestration-v2/testkit/fixtures/usage_limit/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped; the name of the proxy it was recorded through replaced by a placeholder, in two places)`                                                 |
+| `packages/agents/test/recordings/claude_result_is_error/claude_transcript.ndjson`        | `apps/server/src/orchestration-v2/testkit/fixtures/claude_result_is_error/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped; the id of the run it was transcribed from replaced by a placeholder)`                                                         |
+| `packages/ui/src/appearance/colour.ts`                                                   | `themePalette.ts (sRGB and OKLCH conversion, gamut mapping, WCAG contrast, lightness solving and the palette made from a background and an accent, commit c6ee9f78)`                                                                                                                                              |
+| `packages/ui/src/appearance/themes.ts`                                                   | `packages/shared/src/themePalettes.ts (the Iris, Ocean, Grove and Ember palettes, and the one named Blossom here, commit c6ee9f78)`                                                                                                                                                                               |
+| `packages/ui/src/appearance/preview.ts`                                                  | `themePreview.ts and ThemePreviewCircles.tsx (a theme's preview circle, commit c6ee9f78)`                                                                                                                                                                                                                         |
 
 ```text
 MIT License
@@ -271,6 +313,9 @@ packages/ui/src/setup/machine-icons.tsx draws three of Rune Icons' outline icons
 | Hermes logo, from Rune Icons (https://github.com/Runeicons/runeicons)                  | Hermes                                                   | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
 | Tailscale logo, from Rune Icons (https://github.com/Runeicons/runeicons)               | Tailscale                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
 | Anthropic logo, from Rune Icons (https://github.com/Runeicons/runeicons)               | Anthropic                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
+| OpenCode logo, from Simple Icons (https://simpleicons.org)                             | OpenCode                                                 | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
+| Kiro logo, from Lobe Icons (https://github.com/lobehub/lobe-icons)                     | Kiro                                                     | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
+| GitHub Copilot logo, from Lobe Icons (https://github.com/lobehub/lobe-icons)           | GitHub Copilot                                           | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
 | OpenClaw logo (https://github.com/openclaw/openclaw)                                   | OpenClaw                                                 | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
 
 ### Klaviyo wordmark
@@ -410,6 +455,68 @@ Rune Icons lists this logo as published under CC0 1.0 (constants/brand-logos.ts)
 Source: https://github.com/Runeicons/runeicons (public/brand-logos/anthropic.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: CC0-1.0).
 
 Rune Icons lists this logo as published under CC0 1.0 (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.
+
+### OpenCode logo, from Simple Icons
+
+Source: https://simpleicons.org (simple-icons 16.38.1 (icons/opencode.svg), the same path Providers draws).
+
+Simple Icons distributes its icon paths under CC0 1.0. The mark remains its owner's, shown only to identify the program.
+
+### Kiro logo, from Lobe Icons
+
+Source: https://github.com/lobehub/lobe-icons (@lobehub/icons-static-svg 1.106.0 (icons/kiro.svg), its one path unchanged).
+
+```text
+MIT License
+
+Copyright (c) 2023-present LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### GitHub Copilot logo, from Lobe Icons
+
+Source: https://github.com/lobehub/lobe-icons (@lobehub/icons-static-svg 1.106.0 (icons/githubcopilot.svg), its one path unchanged).
+
+```text
+MIT License
+
+Copyright (c) 2023-present LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ### OpenClaw logo
 

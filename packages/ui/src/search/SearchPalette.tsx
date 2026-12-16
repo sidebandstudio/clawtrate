@@ -48,6 +48,7 @@ import {
   linkRefusedLine,
   linkRowName,
   messageRowName,
+  messageSender,
   messagesGroup as messagesGroupOf,
   newestFirst,
   openedSaid,
@@ -74,6 +75,7 @@ export type SearchTarget =
   | { kind: "task"; botId: string; key: string }
   | { kind: "message"; botId: string; key: string; messageId: string; said: string }
   | { kind: "routine"; botId: string; id: string }
+  | { kind: "file"; botId: string; path: string }
   | { kind: "setting"; section: SettingsSection };
 
 /** Bots whose files one batch searches. */
@@ -175,8 +177,6 @@ function middleCut(name: string, max = 48): string {
   return `${name.slice(0, max - tail.length - 1)}…${tail}`;
 }
 
-/** Hidden on the engine: the Computer section (its machines and device approval). */
-const ENGINE_HIDDEN: ReadonlySet<SettingsSection> = new Set(["computer"]);
 /**
  * Found by name alone on the engine, with no line: each line names something hidden there (the
  * default model, other chats, bot voice, the skill library, usage counts and budgets, OpenClaw's
@@ -185,6 +185,7 @@ const ENGINE_HIDDEN: ReadonlySet<SettingsSection> = new Set(["computer"]);
 const ENGINE_NAME_ONLY: ReadonlySet<SettingsSection> = new Set([
   "accounts",
   "general",
+  "appearance",
   "usage",
   "updates",
 ]);
@@ -197,15 +198,10 @@ export function settingEntries(
   engine: boolean,
 ): Array<[SettingsSection, string, string | null, (readonly string[])?]> {
   if (!engine) return SETTINGS_SECTIONS;
-  return SETTINGS_SECTIONS.filter(([section]) => !ENGINE_HIDDEN.has(section)).map(
-    ([section, name, line]) =>
-      section === "gateway"
-        ? [section, MACHINES_WORDS.name, MACHINES_WORDS.line, MACHINES_WORDS.foundBy]
-        : [
-            section,
-            sectionNameOn(true, section, name),
-            ENGINE_NAME_ONLY.has(section) ? null : line,
-          ],
+  return SETTINGS_SECTIONS.map(([section, name, line]) =>
+    section === "gateway"
+      ? [section, MACHINES_WORDS.name, MACHINES_WORDS.line, MACHINES_WORDS.foundBy]
+      : [section, sectionNameOn(true, section, name), ENGINE_NAME_ONLY.has(section) ? null : line],
   );
 }
 
@@ -1008,7 +1004,7 @@ export function SearchPalette({
       return newestFirst(hits).map((hit) => {
         const task = taskByKey.get(hit.sessionKey);
         const title = hitTitle(task, reply, hit.sessionKey);
-        const who = hit.role === "user" ? "User" : botName(hit.botId);
+        const who = messageSender(hit.role, botName(hit.botId));
         const when = rowTime(hit.timestamp);
         const snippet = snippetText(hit.snippet);
         const rowKey = `message:${hit.sessionKey}:${hit.messageId}`;
@@ -1019,8 +1015,12 @@ export function SearchPalette({
           lead: avatar(hit.botId),
           first: (
             <>
-              {title} · {who}
-              {when && <span className="s-time"> · {when}</span>}
+              <span className="s-title">{title}</span>
+              <span className="s-meta">
+                {" · "}
+                {who}
+                {when && <span className="s-time"> · {when}</span>}
+              </span>
             </>
           ),
           second: <span className="s-clamp">{snippet}</span>,
@@ -1118,17 +1118,16 @@ export function SearchPalette({
             ),
             first: middleCut(file),
             second: folder ? `${folder} · ${name}` : name,
-            hint: "Names only",
+            hint: where ? "Open" : "Names only",
             ...(fileNote === rowKey
               ? {
                   note: {
-                    text: where
-                      ? `Find it in ${name}'s Files to open it.`
-                      : "Opening a file from search is unavailable until the gateway can bind the read to the workspace searched.",
+                    text: "Opening a file from search is unavailable until the gateway can bind the read to the workspace searched.",
                   },
                 }
               : {}),
-            open: () => setFileNote(rowKey),
+            open: () =>
+              where ? onOpen({ kind: "file", botId: bot.botId, path }) : setFileNote(rowKey),
           });
         }
       }

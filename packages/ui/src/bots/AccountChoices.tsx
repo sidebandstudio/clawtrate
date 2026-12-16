@@ -192,7 +192,7 @@ export function AccountChoices({
     >
       {groups.map((group) => (
         <div key={group.title}>
-          <h4 className="b-group">{group.title}</h4>
+          {group.title !== label && <h4 className="b-group">{group.title}</h4>}
           <ul className="b-choices">
             {group.accounts.map((account) => {
               const line = accountLine(account, accounts, bots, now);
@@ -233,8 +233,9 @@ export function AccountChoices({
       ))}
       {accounts.labels && list.some((account) => !account.label) && (
         <p className="b-hint" data-testid="unlabelled-hint">
-          An account without a label is named by its id on the gateway. Settings → Accounts can
-          label it.
+          {engine
+            ? "A subscription without a label is named by its id."
+            : "An account without a label is named by its id on the gateway. Settings → Accounts can label it."}
         </p>
       )}
       {!engine && (
@@ -296,7 +297,7 @@ export function LookAgain({
         if (looking) return;
         setLooking(true);
         void bridge
-          .invoke({ type: "refreshAccounts" })
+          .invoke({ type: "refreshAccounts", fresh: true })
           .catch(() => {})
           .finally(() => setLooking(false));
       }}

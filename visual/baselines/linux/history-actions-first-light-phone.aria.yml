@@ -8,12 +8,14 @@
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - paragraph: Earlier messages aren't shown here.
     - group: Worked 5 actions
-    - paragraph: Anything closed?
-    - toolbar "Message actions":
-      - button "More"
-    - paragraph: Nothing is closed. Every trail I read is open.
-    - toolbar "Message actions":
-      - button "More"
+    - group "You":
+      - paragraph: Anything closed?
+    - toolbar "Actions for your message":
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Nothing is closed. Every trail I read is open.
+    - toolbar "Actions for Otto's message":
+      - button "More for Otto's message"
     - status
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.

@@ -133,7 +133,7 @@ describe("F-637: a workspace file opens with the same preview as a handed-over o
     const rows = Array.from({ length: 600 }, (_, row) => `${row},${row * 2}`).join("\n");
     const html = render("readings.csv", "text/csv", rows);
     expect(words(html)).toContain(
-      "This preview shows the first 499 of 599 rows, the most it shows; Download and Copy give the whole file.",
+      "This preview shows the first 499 of 599 rows, the most it shows; Save and Copy give the whole file.",
     );
   });
 

@@ -6,7 +6,7 @@ import {
   type ClawtrateState,
   type GatewayStamp,
 } from "@clawtrate/core";
-import { ENGINE_PROTOCOL } from "@clawtrate/engine/wire";
+import { ENGINE_PROTOCOL, KNOWN_AGENTS } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import {
   createEngineClient,
@@ -74,6 +74,44 @@ describe("the connection to the engine", () => {
       (item) => item.blocks[0]?.kind === "text" && item.blocks[0].text === "Third",
     );
     expect(thirds.map((item) => item.id)).toEqual([messageId]);
+  });
+
+  it("F-287: an approval answered while disconnected stays pending after reconnect", async () => {
+    const { address } = await engine([
+      [
+        {
+          type: "ask",
+          id: "a",
+          kind: "approval",
+          prompt: "Water it?",
+          options: [
+            { id: "approved", label: "Allow" },
+            { id: "denied", label: "Deny" },
+          ],
+        },
+      ],
+    ]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Water", label: null });
+    const approval = await until(me.client, (state) => state.transcripts[key]?.approvals[0]);
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    await expect(
+      me.apply({
+        type: "resolveApproval",
+        key,
+        approvalId: approval.id,
+        decision: "allow-once",
+        expiresInDays: null,
+      }),
+    ).rejects.toThrow(NOT_CONNECTED);
+
+    me.clock.advance(RETRY_FIRST_MS);
+    await connected(me.client);
+    await until(me.client, (state) => !state.transcripts[key]?.behind);
+    expect(me.client.state.transcripts[key]?.approvals[0]?.status).toBe("pending");
+    expect(me.sockets.at(-1)!.sent.some((frame) => frame.kind === "request.answer")).toBe(false);
   });
 
   it("starts again from nothing on another engine at the same address, and sends it nothing meant for the old one", async () => {
@@ -405,10 +443,8 @@ describe("a sign-in's start, stop and code, and Check again, while the link is d
     };
     return { client, session: createEngineSession(client), sockets, clock, ask };
   };
-  const signInCalls = (socket: HandSocket) =>
-    socket
-      .calls()
-      .filter(([kind, payload]) => kind !== "agents.look" || "again" in Object(payload));
+  // Every welcome tells the engine which agents this client understands.
+  const understands = ["connection.understands", { agents: [...KNOWN_AGENTS] }];
 
   it("are refused at once with no welcomed socket, and none goes when the host's next target welcomes the same engine", async () => {
     const { client, session, sockets, ask } = hand(false);
@@ -436,8 +472,7 @@ describe("a sign-in's start, stop and code, and Check again, while the link is d
     await settle();
 
     // Nothing asked while the link was down went on the second target's socket.
-    expect(signInCalls(sockets[1]!)).toEqual([]);
-    expect(sockets[1]!.calls()).toEqual([]);
+    expect(sockets[1]!.calls()).toEqual([understands]);
     expect(passive).toEqual([NOT_CONNECTED]);
     for (const refused of [offline, unopened, unwelcomed])
       expect(refused).toEqual(refused.map(() => NOT_CONNECTED));
@@ -472,15 +507,16 @@ describe("a sign-in's start, stop and code, and Check again, while the link is d
     const unwelcomed = await ask([...asks(here), ...asks()]);
     sockets[1]!.welcome(ENGINE);
     await settle();
-    expect(signInCalls(sockets[1]!)).toEqual([]);
+    expect(sockets[1]!.calls()).toEqual([understands]);
     for (const refused of [waiting, unopened, unwelcomed])
       expect(refused).toEqual(refused.map(() => NOT_CONNECTED));
     // The same engine on the same target: the page asks again, and it goes now.
     expect(gatewayStamp(client.state.connection)).toEqual(here);
     void session.apply({ type: "refreshAccounts", again: "claude", stamp: here }).catch(() => {});
     await settle();
-    expect(signInCalls(sockets[1]!)).toEqual([
-      ["agents.look", { subscription: "claude", again: true }],
+    expect(sockets[1]!.calls()).toEqual([
+      understands,
+      ["agents.look", { subscription: "claude", again: true, fresh: true }],
     ]);
   });
 
@@ -502,9 +538,10 @@ describe("a sign-in's start, stop and code, and Check again, while the link is d
     ];
     await settle();
     expect(sockets[0]!.calls()).toEqual([
+      understands,
       ["agent.sign-in.code", { agent: "claude", code: "made-up-code-9f" }],
       ["agents.look", {}],
-      ["agents.look", { subscription: "codex", again: true }],
+      ["agents.look", { subscription: "codex", again: true, fresh: true }],
     ]);
     sockets[0]!.drop();
     await expect(code).rejects.toBeInstanceOf(OutcomeUnknownError);
@@ -515,6 +552,6 @@ describe("a sign-in's start, stop and code, and Check again, while the link is d
     sockets[1]!.open();
     sockets[1]!.welcome(ENGINE);
     await settle();
-    expect(sockets[1]!.calls()).toEqual([]);
+    expect(sockets[1]!.calls()).toEqual([understands]);
   });
 });

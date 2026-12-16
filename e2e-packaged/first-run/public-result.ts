@@ -129,7 +129,7 @@ const PRESSES: readonly [string, RegExp][] = [
   ["settings", /^Settings$/],
   ["gateway", /^Gateway$/],
   ["details", /^Details$/],
-  ["close-settings", /^Close settings$/],
+  ["close-settings", /^Back to chats$/],
 ];
 export const FIXTURE_NOTES = [
   "provider-started",

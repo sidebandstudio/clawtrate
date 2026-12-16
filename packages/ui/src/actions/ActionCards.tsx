@@ -3,7 +3,7 @@
 // says is the engine's reading (`@clawtrate/core`, `actions.ts`); these
 // components only draw it and keep what the reader opened (`view-state.ts`).
 
-import { StepFileLinks } from "../work/links.tsx";
+import { StepFileLinks, WorkLinksContext } from "../work/links.tsx";
 import {
   actionsLineOf,
   actionWords,
@@ -11,6 +11,8 @@ import {
   foldLineOf,
   isOpenOutcome,
   lineOf,
+  makeBotMainChat,
+  openChatWith,
   readableOf,
   screenControlRefusal,
   tookOf,
@@ -45,8 +47,8 @@ import {
 } from "../cards/parts.tsx";
 import { RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
 import type { StepRawState } from "../cards/useCards.ts";
-import { useStepHandover } from "../cards/context.tsx";
-import { useEngineMachine } from "../bridge.tsx";
+import { OpenTaskContext, useStepHandover } from "../cards/context.tsx";
+import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
 import { GetHelpButton } from "../GetHelp.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
 import { useNow } from "../StatusLine.tsx";
@@ -153,6 +155,7 @@ function Detail({
   return (
     <span className="action-detail" data-tone={tone ?? undefined}>
       {text ? <span className={mono ? "mono" : undefined}>{text}</span> : null}
+      {text && exit ? " " : null}
       {exit ? <span className="action-exit">{exit}</span> : null}
     </span>
   );
@@ -192,14 +195,17 @@ function LineSummary({
 }) {
   return (
     <summary aria-label={spoken} title={title} onClick={keepWhenSelecting}>
-      <span className="action-sentence">
-        <span className="action-verb">{verb}</span>{" "}
-        <span className="action-what">
-          {working ? <Glyph state="working" /> : <KindIcon icon={icon} />}
-          {object ? <span className="action-object">{object}</span> : null}
-        </span>
+      {/* One run of text in a narrow command card, "Ran cat AGENTS.md"; elsewhere two cells. */}
+      <span className="action-line">
+        <span className="action-sentence">
+          <span className="action-verb">{verb}</span>{" "}
+          <span className="action-what">
+            {working ? <Glyph state="working" /> : <KindIcon icon={icon} />}
+            {object ? <span className="action-object">{object}</span> : null}
+          </span>
+        </span>{" "}
+        <Detail text={detail} mono={mono} {...(exit ? { exit } : {})} tone={detailTone ?? null} />
       </span>
-      <Detail text={detail} mono={mono} {...(exit ? { exit } : {})} tone={detailTone ?? null} />
       <span className="action-state" data-tone={stateTone}>
         {state}
       </span>
@@ -212,6 +218,7 @@ function LineSummary({
 
 function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
   const view = readableOf(call, env.ctx);
+  const links = useContext(WorkLinksContext);
   const truncated = env.stepOf(call.id)?.step.truncated ? "text" : undefined;
   // The line says the gateway can't control a screen (#1780); Help checks what it has that could.
   const refused = screenControlRefusal(call);
@@ -227,11 +234,11 @@ function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
         </p>
       )}
       <Fields
-        rows={view.rows.map((row) => ({
-          label: row.label,
-          value: row.value,
-          ...(row.mono ? { mono: true } : {}),
-        }))}
+        rows={view.rows.filter(
+          (row) =>
+            row.label !== actionWords.LABELS.file ||
+            !links?.pathsOf(call.id).paths.includes(row.value),
+        )}
       />
       {view.sentence && <p className="action-note">{view.sentence}</p>}
       {view.note && (
@@ -295,6 +302,27 @@ function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
   );
 }
 
+/** A `make_bot` call that failed outside its bot's main chat: the one way there, under the line. */
+function MainChatButton({ call, env }: { call: ActionCall; env: ActionEnv }) {
+  const openTask = useContext(OpenTaskContext);
+  const state = useBridgeIfAny()?.getState?.();
+  const mainChat = state ? makeBotMainChat(env.stepOf(call.id)?.step, env.taskKey, state) : null;
+  if (!mainChat || !openTask) return null;
+  return (
+    <p className="action-help">
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        data-testid="open-main-chat"
+        onClick={() => openTask(mainChat.bot.id, mainChat.key)}
+      >
+        {openChatWith(mainChat.bot.name)}
+      </button>
+    </p>
+  );
+}
+
 /** The Readable and Raw tabs of one call (8.6). One tab stop; the arrows move between them. */
 function ActionDetail({ call }: { call: ActionCall }) {
   const env = useActionEnv();
@@ -335,6 +363,7 @@ function ActionDetail({ call }: { call: ActionCall }) {
   if (env.ctx.quiet)
     return (
       <div className="step-body" data-view="readable">
+        <MainChatButton call={call} env={env} />
         <StepFileLinks callId={call.id} />
         <Readable call={call} env={env} />
       </div>
@@ -355,6 +384,7 @@ function ActionDetail({ call }: { call: ActionCall }) {
   );
   return (
     <div className="step-body">
+      <MainChatButton call={call} env={env} />
       <div className="step-tools">
         <div className="seg" role="tablist" aria-label={RAW_WORDS.views} onKeyDown={onKey}>
           {tab("readable", RAW_WORDS.readable)}
@@ -618,6 +648,7 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
         data-status={line.outcome}
         data-problem={line.problem ?? undefined}
         data-call={first}
+        data-command={line.command !== undefined ? "" : undefined}
         id={actionDomId(first)}
         data-testid="tool-call"
       >

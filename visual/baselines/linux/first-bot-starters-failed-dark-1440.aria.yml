@@ -1,16 +1,27 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New"
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - button "Juniper"
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
     - listitem:
-      - button "Keeper"
+      - list "Bot list":
+        - listitem:
+          - button "Juniper"
+        - listitem:
+          - button "Keeper"
+    - listitem:
+      - heading "Tasks" [level=2]
+      - button "New task"
+      - list "Juniper's tasks":
+        - listitem:
+          - button "Main"
   - status
+  - button "Routines"
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
@@ -19,7 +30,7 @@
   - button "Show work panel"
   - heading "Juniper" [level=1]
   - heading "Nothing here yet" [level=2]
-  - paragraph: Ask Juniper anything, or to put work in a task.
+  - paragraph: Ask Juniper anything. Bigger work can go in its own task.
   - region "What Juniper is for":
     - paragraph: Juniper has no job yet.
     - button "Set what it's for"

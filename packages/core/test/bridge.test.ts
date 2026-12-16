@@ -59,7 +59,7 @@ describe("parseBridgeCommand for reading the accounts again", () => {
     expect(parseBridgeCommand({ type: "refreshAccounts", subscription: "codex" })).toEqual({
       type: "refreshAccounts",
     });
-    for (const again of ["claude", "codex"] as const)
+    for (const again of ["claude", "codex", "opencode", "kiro", "copilot"] as const)
       expect(parseBridgeCommand({ type: "refreshAccounts", again })).toEqual({
         type: "refreshAccounts",
         again,
@@ -165,6 +165,20 @@ describe("parseBridgeCommand for routines", () => {
       to: 2,
     });
     expect(() => parseBridgeCommand({ type: "readCalendarRuns", from: -1, to: 2 })).toThrow();
+    expect(parseBridgeCommand({ type: "readRoutineHistory", botId: null, offset: 0 })).toEqual({
+      type: "readRoutineHistory",
+      botId: null,
+      offset: 0,
+    });
+    expect(
+      parseBridgeCommand({ type: "readRoutineHistory", botId: "otto", offset: 20, extra: 1 }),
+    ).toEqual({ type: "readRoutineHistory", botId: "otto", offset: 20 });
+    expect(() =>
+      parseBridgeCommand({ type: "readRoutineHistory", botId: null, offset: -1 }),
+    ).toThrow();
+    expect(() =>
+      parseBridgeCommand({ type: "readRoutineHistory", botId: "", offset: 0 }),
+    ).toThrow();
   });
 });
 

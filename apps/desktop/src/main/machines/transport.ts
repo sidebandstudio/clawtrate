@@ -10,9 +10,11 @@ import { isAbsolute, join } from "node:path";
 
 import {
   ANSWER_LIMIT_BYTES,
+  CHECK_WAIT_MS,
   FORWARD_HOST,
   isSocketPath,
   PEERS_LIMIT_BYTES,
+  SSH_CHECK_OPTIONS,
   SSH_FORWARD_OPTIONS,
   SSH_QUIET_OPTIONS,
   SSH_RUN_OPTIONS,
@@ -25,6 +27,7 @@ import {
   type StopSignal,
   type Transport,
 } from "@clawtrate/machines";
+import { tailscaleCheck } from "./tailscale-check.ts";
 
 export interface MachineTransportOptions {
   /** The environment the app was started with: its `PATH` finds the programs, and `ssh` gets all of it. */
@@ -38,6 +41,8 @@ export interface MachineTransportOptions {
   readonly localUser?: string;
   /** Tailscale's own command-line program, tried when `tailscale` is not on the `PATH` or fails. */
   readonly tailscaleApp?: string | null;
+  /** How long a call Tailscale holds for a check waits, from the first one; `CHECK_WAIT_MS` when not given. */
+  readonly checkWaitMs?: number;
 }
 
 /** Where the Mac app keeps its command-line program. */
@@ -56,6 +61,7 @@ const END_GRACE_MS = 2000;
 
 export function machineTransport(options: MachineTransportOptions): Transport {
   const { env, home } = options;
+  const checkWaitMs = options.checkWaitMs ?? CHECK_WAIT_MS;
   const tailscaleApp =
     options.tailscaleApp === undefined
       ? process.platform === "darwin"
@@ -72,6 +78,7 @@ export function machineTransport(options: MachineTransportOptions): Transport {
       throwIfAborted(call.signal);
       if (badName(name)) return notStarted();
       const args = [
+        ...(call.onCheck ? SSH_CHECK_OPTIONS : []),
         ...SSH_SAFE_OPTIONS,
         ...SSH_QUIET_OPTIONS,
         ...SSH_RUN_OPTIONS,
@@ -79,7 +86,9 @@ export function machineTransport(options: MachineTransportOptions): Transport {
         name,
         command,
       ];
-      return answerOf(await callProgram("ssh", args, env, call, call.input));
+      return answerOf(
+        await callProgram("ssh", args, env, call, call.input, ANSWER_LIMIT_BYTES, checkWaitMs),
+      );
     },
 
     async resolve(name, call) {
@@ -105,7 +114,7 @@ export function machineTransport(options: MachineTransportOptions): Transport {
       throwIfAborted(call.signal);
       if (badName(name) || !isPort(remotePort))
         return { state: "forward-failed", answer: notStarted() };
-      return holdForward(name, remotePort, env, call);
+      return holdForward(name, remotePort, env, call, checkWaitMs);
     },
 
     async settingsText(call) {
@@ -169,6 +178,8 @@ interface Started {
   readonly done: () => boolean;
   /** Ends this process only, by its own handle: TERM, then KILL. Resolves when it has ended. */
   end(why?: "timedOut" | "aborted"): Promise<void>;
+  /** From now on keeps nothing more it prints, so a long-lived process is never cut. */
+  drain(): void;
 }
 
 const badName = (name: string) => name.startsWith("-");
@@ -202,13 +213,17 @@ function throwIfAborted(signal: StopSignal | undefined): void {
   if (signal?.aborted) throw abortReason(signal);
 }
 
-/** Starts `file` with `args` as they are, no shell; keeps `limit` bytes of each stream. */
+/**
+ * Starts `file` with `args` as they are, no shell; keeps `limit` bytes of each stream. `onCheck`
+ * hears each new link Tailscale SSH's check banner gives on its `stderr`.
+ */
 function start(
   file: string,
   args: readonly string[],
   env: NodeJS.ProcessEnv,
   input: string | undefined,
   limit: number,
+  onCheck?: (link: string) => void,
 ): Started {
   let child: ChildProcess;
   try {
@@ -220,12 +235,13 @@ function start(
     });
   } catch {
     const failed = Promise.resolve(notStarted());
-    return { ended: failed, done: () => true, end: async () => {} };
+    return { ended: failed, done: () => true, end: async () => {}, drain: () => {} };
   }
   let closed = false;
   let timedOut = false;
   let cut = false;
   let aborted = false;
+  let draining = false;
   const end = async (why?: "timedOut" | "aborted") => {
     if (why === "timedOut") timedOut = true;
     if (why === "aborted") aborted = true;
@@ -235,11 +251,11 @@ function start(
     await ended;
     clearTimeout(hard);
   };
-  const kept = (stream: NodeJS.ReadableStream | null) => {
+  const kept = (stream: NodeJS.ReadableStream | null, heard?: () => void) => {
     const chunks: Buffer[] = [];
     let bytes = 0;
     stream?.on("data", (chunk: Buffer) => {
-      if (cut) return;
+      if (cut || draining) return;
       const room = limit - bytes;
       if (chunk.length > room) {
         chunks.push(chunk.subarray(0, room));
@@ -250,11 +266,22 @@ function start(
       }
       chunks.push(chunk);
       bytes += chunk.length;
+      heard?.();
     });
     return () => Buffer.concat(chunks).toString("utf8");
   };
+  let asked: string | null = null;
   const stdout = kept(child.stdout);
-  const stderr = kept(child.stderr);
+  const stderr = kept(
+    child.stderr,
+    onCheck &&
+      (() => {
+        const link = tailscaleCheck(stderr());
+        if (link === null || link === asked) return;
+        asked = link;
+        onCheck(link);
+      }),
+  );
   const ended = new Promise<Outcome>((resolve) => {
     child.once("error", (error: NodeJS.ErrnoException) => {
       // A program that never started may never close.
@@ -278,7 +305,7 @@ function start(
   });
   child.stdin?.on("error", () => {});
   child.stdin?.end(input ?? "");
-  return { ended, done: () => closed, end };
+  return { ended, done: () => closed, end, drain: () => void (draining = true) };
 }
 
 /** One call: started, ended at its time limit or abort, answered once it has exited. */
@@ -289,11 +316,26 @@ async function callProgram(
   call: CallOptions,
   input?: string,
   limit = ANSWER_LIMIT_BYTES,
+  checkWaitMs = CHECK_WAIT_MS,
 ): Promise<Outcome> {
-  const { signal } = call;
+  const { signal, onCheck } = call;
   throwIfAborted(signal);
-  const run = start(file, args, env, input, limit);
-  const timer = setTimeout(() => void run.end("timedOut"), call.timeoutMs);
+  const timedOut = () => void run.end("timedOut");
+  // The check's own wait, once, from the first check: a server that prints link after link never
+  // holds the call longer.
+  let extended = false;
+  const checked =
+    onCheck &&
+    ((link: string) => {
+      if (!extended) {
+        extended = true;
+        clearTimeout(timer);
+        timer = setTimeout(timedOut, checkWaitMs);
+      }
+      onCheck(link);
+    });
+  const run = start(file, args, env, input, limit, checked);
+  let timer = setTimeout(timedOut, call.timeoutMs);
   const abort = () => void run.end("aborted");
   signal?.addEventListener("abort", abort, { once: true });
   try {
@@ -319,9 +361,23 @@ async function holdForward(
   remotePort: number,
   env: NodeJS.ProcessEnv,
   call: CallOptions,
+  checkWaitMs: number,
 ): Promise<Forward | ForwardFailed> {
-  const { signal } = call;
-  const deadline = Date.now() + call.timeoutMs;
+  const { signal, onCheck } = call;
+  let deadline = Date.now() + call.timeoutMs;
+  let handed = false;
+  // As a call's: the check's wait once, from the first; and nothing heard once the forward is held.
+  let extended = false;
+  const checked =
+    onCheck &&
+    ((link: string) => {
+      if (handed) return;
+      if (!extended) {
+        extended = true;
+        deadline = Date.now() + checkWaitMs;
+      }
+      onCheck(link);
+    });
   const failed = (answer: Answer = notStarted()): ForwardFailed => ({
     state: "forward-failed",
     answer: answerOf(answer),
@@ -339,9 +395,9 @@ async function holdForward(
     return failed();
   }
   const socketPath = join(dir, SOCKET_NAME);
-  let handed = false;
   try {
     const args = [
+      ...(onCheck ? SSH_CHECK_OPTIONS : []),
       ...SSH_SAFE_OPTIONS,
       ...SSH_QUIET_OPTIONS,
       ...SSH_FORWARD_OPTIONS,
@@ -350,7 +406,7 @@ async function holdForward(
       "--",
       name,
     ];
-    const run = start("ssh", args, env, undefined, ANSWER_LIMIT_BYTES);
+    const run = start("ssh", args, env, undefined, ANSWER_LIMIT_BYTES, checked);
     for (;;) {
       if (signal?.aborted) {
         await run.end("aborted");
@@ -360,6 +416,8 @@ async function holdForward(
       if (run.done()) return failed(await run.ended);
       if ((await isOwnSocket(socketPath)) && !run.done()) {
         handed = true;
+        // What `ssh` prints over a long session, at INFO, never cuts a working forward.
+        run.drain();
         let closing = false;
         return {
           state: "forwarded",

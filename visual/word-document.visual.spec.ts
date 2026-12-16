@@ -78,7 +78,7 @@ for (const size of [WIDE, PHONE]) {
       await open(page);
       await show(page, "old-minutes.docx", "none");
       await expect(reader(page).getByTestId("artifact-cannot")).toContainText(
-        "This Word document can't be shown here. Download saves it as it is.",
+        "This Word document can't be shown here. Save gives the file as it is.",
       );
       await expect(page).toHaveScreenshot(`word-fallback-dark-${size.name}.png`);
     });

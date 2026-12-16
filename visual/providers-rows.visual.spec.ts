@@ -5,7 +5,17 @@
 // subscriptions are made up, as the engine's client folds them (packages/engine-client/src/fold).
 import { test, type Page } from "@playwright/test";
 import type { BotBinding, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
-import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  escapeSettings,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  SIZES,
+} from "./fixture.ts";
 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 const HOUR = 60 * 60_000;
@@ -100,7 +110,7 @@ async function openProviders(
   await providers(page, rows);
   await before?.();
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings
     .getByRole("button", { name: /^Providers/ })
     .first()
@@ -249,12 +259,11 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     test("closed before the connection is back, it asks nothing, then or after", async ({
       page,
     }) => {
-      const settings = await openProviders(page, {}, async () => {
+      await openProviders(page, {}, async () => {
         await keepCommands(page);
         await connection(page, "away");
       });
-      await page.keyboard.press("Escape");
-      await expect(settings).toHaveCount(0);
+      await escapeSettings(page);
       await connection(page, "welcomed");
       expect(await namedLooks(page)).toBe(0);
     });

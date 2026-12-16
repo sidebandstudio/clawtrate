@@ -47,6 +47,7 @@ import {
 import {
   createAgentWork,
   setUpStarter,
+  SIGN_IN_END_WAIT_MS,
   type SetUpChild,
   type SetUpEnd,
 } from "../src/agents/setup.ts";
@@ -367,9 +368,9 @@ function setUpWork(
     });
     return { id: receipt.made[0] as string, home };
   };
-  const lockFile = (agent: "claude" | "codex") => installLockFile(home, INSTALLERS[agent]);
+  const lockFile = (agent: "claude" | "codex") => installLockFile(home, INSTALLERS[agent]!);
   const records = (agent: "claude" | "codex") =>
-    startRecord(dirname(lockFile(agent)), INSTALLERS[agent].starts);
+    startRecord(dirname(lockFile(agent)), INSTALLERS[agent]!.starts);
   const attempts = () => {
     const root = join(cwd, "installs");
     return existsSync(root) ? readdirSync(root) : [];
@@ -1039,7 +1040,7 @@ describe("an install", () => {
       expect(await call("agent.install", { agent })).toEqual({
         value: { result: "failed", reason: "download-failed" },
       });
-      expect(fetcher.asked).toEqual([INSTALLERS[agent].url]);
+      expect(fetcher.asked).toEqual([INSTALLERS[agent]!.url]);
     }
     expect(stand.launches).toEqual([]);
   });
@@ -1186,7 +1187,7 @@ describe("an install", () => {
       cwd: `${root}/attempt-AbC123`,
       env: fixed("/people/someone"),
     };
-    const check = installCheck(INSTALLERS.claude, lock, root, "/people/someone");
+    const check = installCheck(INSTALLERS.claude!, lock, root, "/people/someone");
     expect(() => check(built)).not.toThrow();
     for (const changed of [
       { ...built, command: "/bin/sh" },
@@ -1205,7 +1206,7 @@ describe("an install", () => {
     ])
       expect(() => check(changed)).toThrow(/refusing/u);
     expect(() =>
-      installCheck(INSTALLERS.codex, lock, root, "/people/someone")({ ...built, env: built.env }),
+      installCheck(INSTALLERS.codex!, lock, root, "/people/someone")({ ...built, env: built.env }),
     ).toThrow(/refusing/u);
   });
 
@@ -1342,6 +1343,37 @@ describe("a sign-in", () => {
     await until(() => expect(entry("codex").signingIn).toBe(false));
     expect(entry("codex").lastSignIn).toBe("not-finished");
     expect(stand.children[2]!.ends).toBe(1);
+  });
+
+  it("ended for a removal, is waited for only so long: a program that won't end is said not to have", async () => {
+    const { folder, stand, clock, call, work, addSubscription } = setUpWork();
+    placeProgram(folder, "claude");
+    placeProgram(folder, "codex");
+    expect(await work.endSignInOf("none-running")).toBe(true);
+
+    // A program that ends when asked: the wait is over once it has.
+    const ends = addSubscription("codex");
+    await call("agent.sign-in", { subscription: ends.id });
+    expect(await work.endSignInOf(ends.id)).toBe(true);
+    expect(stand.children[0]!.ends).toBe(1);
+
+    // A program that won't end: the wait ends at its bound all the same, and says so.
+    const stuck = addSubscription("claude");
+    await call("agent.sign-in", { subscription: stuck.id });
+    const child = stand.children[1]!;
+    child.end = async () => void (child.ends += 1);
+    let answer: boolean | undefined;
+    const waiting = work.endSignInOf(stuck.id).then((ended) => (answer = ended));
+    await settle();
+    expect(child.ends).toBe(1);
+    clock.advance(SIGN_IN_END_WAIT_MS - 1);
+    await settle();
+    expect(answer).toBeUndefined();
+    clock.advance(1);
+    await waiting;
+    expect(answer).toBe(false);
+    // The sign-in is over for the engine, and nothing waits on it any more.
+    expect(await work.endSignInOf(stuck.id)).toBe(true);
   });
 });
 
@@ -1978,7 +2010,7 @@ describe("a sign-in's command", () => {
   });
 });
 
-describe("a sign-in on Windows", () => {
+describe("F-474: a sign-in on Windows", () => {
   /** Claude Code's adapter, found signed out, whose sign-in starts `command`. */
   class Starting extends ClaudeAdapter {
     readonly #command: string;
@@ -2561,5 +2593,19 @@ describe("agents.look asked again at once", () => {
     expect(claude.state.calls).toEqual([]);
     // A client that sends no again is answered as before.
     expect(await call("agents.look", {})).toMatchObject({ value: { agents: [{}, {}] } });
+  });
+
+  it("looks again when a person pressed for it, however recent the last look", async () => {
+    const { folder, claude, call, addSubscription } = setUpWork();
+    placeProgram(folder, "claude");
+    await call("agents.look");
+    const calls = claude.state.calls.length;
+    await call("agents.look", { fresh: true });
+    expect(claude.state.calls).toHaveLength(calls + 2);
+
+    const work = addSubscription("claude");
+    await call("agents.look", { subscription: work.id });
+    await call("agents.look", { subscription: work.id, fresh: true });
+    expect(claude.state.calls).toHaveLength(calls + 6);
   });
 });

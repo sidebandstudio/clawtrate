@@ -3,7 +3,9 @@ import { createStore, gatewayStamp, initialState, type Bot, type Task } from "@c
 import { createElement, useContext, useState, type ComponentProps } from "react";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { EngineSocket } from "@clawtrate/engine-client";
 import { createDrafts } from "../src/drafts.ts";
+import { engineCodes } from "../src/engine-join.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
 import { App } from "../src/App.tsx";
 import { SwipeBack } from "../src/components/SwipeBack.tsx";
@@ -29,9 +31,9 @@ const native = vi.hoisted(() => ({
   shape: null as WindowShape | null,
   reduce: true,
   read: vi.fn(),
-  gateways: [] as { url: string }[],
   appChanged: null as ((status: string) => void) | null,
-  cancelSetup: vi.fn(async () => {}),
+  /** The runtime's cancel: true when the code page stays to say the code went. */
+  cancelSetup: vi.fn(async (): Promise<boolean | void> => {}),
   /** The notification tap that launched the app, and the one listening for taps since. */
   launchTap: null as Tap | null,
   tapped: null as ((tap: Tap) => void) | null,
@@ -89,7 +91,6 @@ vi.mock("../src/runtime.ts", async () => ({
       }),
       setupCodes,
       taps,
-      gateways: { store: { entries: () => native.gateways, subscribe: () => () => {} } },
     });
   })(),
   useClawtrateState: () => client.store.get(),
@@ -99,10 +100,7 @@ vi.mock("../src/window-shape.tsx", () => ({
   useWindowShape: () => native.shape,
 }));
 vi.mock("../src/screens/Connect.tsx", () => ({
-  Address: "Address",
-  Pairing: "Pairing",
   Protocol: "Protocol",
-  Setup: "Setup",
   SetupCodeEntry: "SetupCodeEntry",
   Welcome: "Welcome",
 }));
@@ -111,11 +109,6 @@ vi.mock("../src/screens/NewBot.tsx", () => ({ NewBotSheet: "NewBotSheet" }));
 vi.mock("../src/components/BotCopy.tsx", async (load) => ({
   ...(await load<object>()),
   ImportSheet: "ImportSheet",
-}));
-vi.mock("../src/screens/Gateways.tsx", () => ({
-  GatewayFeedback: "GatewayFeedback",
-  GatewaysPage: "GatewaysPage",
-  useGatewayStatus: () => ({ loading: false, problem: null }),
 }));
 vi.mock("../src/components/ui.tsx", () => ({ Button: "Button" }));
 vi.mock("../src/components/icons.tsx", () => ({ ChevronIcon: "ChevronIcon" }));
@@ -187,15 +180,17 @@ vi.mock("../src/screens/BotProfile.tsx", () => ({
     onFiles,
     onRoutines,
     onUsage,
+    onDelete,
   }: ComponentProps<typeof BotProfile>) =>
     createElement(
       SwipeBack,
       { page: "profile", left, preview, onBack: visible ? onBack : undefined, children: null },
-      createElement("BotProfile", { onBack, onFiles, onRoutines, onUsage }),
+      createElement("BotProfile", { onBack, onFiles, onRoutines, onUsage, onDelete }),
     ),
   ProfileUsage: "ProfileUsage",
 }));
 vi.mock("../src/screens/TaskInfo.tsx", () => ({ TaskInfo: "TaskInfo" }));
+vi.mock("../src/components/DeleteBotSheet.tsx", () => ({ DeleteBotSheet: "DeleteBotSheet" }));
 vi.mock("../src/screens/Chat.tsx", () => ({
   Chat: ({
     task,
@@ -338,7 +333,6 @@ afterEach(async () => {
   native.shape = null;
   client.store.set(initialState);
   native.reduce = true;
-  native.gateways = [];
   native.cancelSetup.mockClear();
   native.launchTap = null;
 });
@@ -715,36 +709,11 @@ describe("F-618: the left-edge back gesture", () => {
     expect(host(root, "BotTasks")).toHaveLength(1);
   });
 
-  it("F-230 F-507: Back and the edge swipe return from Add gateway to Gateways", async () => {
-    const { root } = await shell();
-    await press(host(root, "Settings")[0]!, "onAddGateway");
-    const add = () => host(root, "Welcome")[0]!;
-    expect(add().props.onBack).toBeTypeOf("function");
-    await act(async () => add().props.onCode("paste"));
-    const code = host(root, "SetupCodeEntry")[0]!;
-    expect(code.props.source).toBe("paste");
-    await press(code, "onBack");
-    await goBack(swipeHandlers(root)[0]!);
-    expect(host(root, "GatewaysPage")).toHaveLength(1);
-
-    await press(host(root, "GatewaysPage")[0]!, "onAdd");
-    await press(add(), "onConnect");
-    const address = host(root, "Address")[0]!;
-    expect(address.props.adding).toBe(true);
-    await press(address, "onBack");
-    expect(host(root, "GatewaysPage")).toHaveLength(1);
-
-    await press(host(root, "GatewaysPage")[0]!, "onAdd");
-    await press(add(), "onBack");
-    await goBack(swipeHandlers(root)[0]!);
-    expect(host(root, "Home")).toHaveLength(1);
-  });
-
   it("F-507: background cancels an active code attempt and returns to Welcome", async () => {
     client.store.set(initialState);
     const { root } = await draw();
     await act(async () => host(root, "Welcome")[0]!.props.onCode("paste"));
-    await press(host(root, "SetupCodeEntry")[0]!, "onConnect");
+    expect(host(root, "SetupCodeEntry")).toHaveLength(1);
     await act(async () => native.appChanged?.("inactive"));
     expect(native.cancelSetup).not.toHaveBeenCalled();
     await act(async () => native.appChanged?.("background"));
@@ -752,50 +721,70 @@ describe("F-618: the left-edge back gesture", () => {
     expect(host(root, "Welcome")).toHaveLength(1);
   });
 
-  it("F-507: the pairing edge swipe cancels the active code attempt", async () => {
-    client.store.set(initialState);
-    const renderer = await draw();
-    const { root } = renderer;
-    await act(async () => host(root, "Welcome")[0]!.props.onCode("paste"));
-    await press(host(root, "SetupCodeEntry")[0]!, "onConnect");
-    client.store.set({
-      ...initialState,
-      connection: { ...initialState.connection, target: 1, status: "connecting" },
+  it("F-507: background cuts an active join short after its hello, once, and the code page stays to say the code went", async () => {
+    // A join under way, as the code page starts it: its socket opens, takes the hello and never
+    // answers. The runtime's cancel is the real one of these codes.
+    const code = "ABCDEFGHIJKLMNOPQRST";
+    const link = `clawtrate://pair?host=127.0.0.1:47123&code=${code}`;
+    let hellos = 0;
+    const socket: EngineSocket = {
+      readyState: 0,
+      send: () => void hellos++,
+      close: () => {},
+      onopen: null,
+      onmessage: null,
+      onclose: null,
+      onerror: null,
+    };
+    const codes = engineCodes({
+      open: () => {
+        // It opens once the client has taken it.
+        void Promise.resolve().then(() => {
+          (socket as { readyState: number }).readyState = 1;
+          socket.onopen?.({} as never);
+        });
+        return socket;
+      },
+      deviceModel: () => "iPhone18,3",
+      loopback: true,
+      joined: async () => {},
+      learn: () => {},
     });
-    await act(async () => renderer.update(createElement(App, {})));
-    expect(host(root, "Setup")).toHaveLength(1);
-    await goBack(swipeHandlers(root)[0]!);
-    expect(native.cancelSetup).toHaveBeenCalledOnce();
-    expect(host(root, "Setup")[0]!.props.onCodeBack).toBeUndefined();
-  });
+    native.cancelSetup.mockImplementation(() => codes.cancel());
+    try {
+      client.store.set(initialState);
+      const { root } = await draw();
+      await act(async () => host(root, "Welcome")[0]!.props.onCode("paste"));
+      const found = codes.inspect(link);
+      if (!("review" in found)) throw new Error(`not a review: ${found.problem}`);
+      const joining = found.review.redeem();
+      for (let wait = 0; hellos === 0 && wait < 50; wait++)
+        await new Promise<void>((resolve) => setTimeout(() => resolve(), 10));
+      expect(hellos).toBe(1);
 
-  it("F-507: the saved-pairing outcome goes to the gateway list", async () => {
-    client.store.set(initialState);
-    native.gateways = [{ url: "wss://gateway.example.test" }];
-    const { root } = await draw();
-    await act(async () => host(root, "Welcome")[0]!.props.onCode("paste"));
-    const entry = host(root, "SetupCodeEntry")[0]!;
-    await press(entry, "onConnect");
-    await act(async () => entry.props.onFailure("pairing-appeared"));
-    await press(host(root, "Setup")[0]!, "onSavedGateway");
-    expect(host(root, "GatewaysPage")).toHaveLength(1);
-  });
-
-  it("F-230 F-507: Connect keeps its Gateways link alongside the setup choices", async () => {
-    client.store.set({
-      ...initialState,
-      connection: { ...initialState.connection, status: "disconnected" },
-    });
-    native.gateways = [{ url: "wss://gateway.example.test" }];
-    const { root } = await draw();
-    const welcome = host(root, "Welcome")[0]!;
-    expect(welcome.props.onCode).toBeTypeOf("function");
-    const link = welcome.props.gatewayLink.props.children[1];
-    expect(link.props.testID).toBe("connect-gateways");
-    await act(async () => link.props.onPress({ nativeEvent: {} }));
-    expect(host(root, "GatewaysPage")).toHaveLength(1);
-    await goBack(swipeHandlers(root)[0]!);
-    expect(host(root, "Welcome")).toHaveLength(1);
+      await act(async () => native.appChanged?.("inactive"));
+      expect(native.cancelSetup).not.toHaveBeenCalled();
+      await act(async () => native.appChanged?.("background"));
+      expect(native.cancelSetup).toHaveBeenCalledOnce();
+      // The cancel says the page stays, and the join ends as dropped after its hello.
+      await expect(native.cancelSetup.mock.results[0]!.value).resolves.toBe(true);
+      await expect(joining).resolves.toBe("join-dropped");
+      expect(host(root, "SetupCodeEntry")).toHaveLength(1);
+      expect(host(root, "Welcome")).toHaveLength(0);
+      expect(hellos).toBe(1);
+      // Nothing of the code or its link is on the page.
+      const page = root
+        .findAll(() => true)
+        .flatMap((node) => [
+          ...Object.values(node.props).filter((value) => typeof value === "string"),
+          ...node.children.filter((child) => typeof child === "string"),
+        ])
+        .join("\n");
+      expect(page.includes(code)).toBe(false);
+      expect(page.includes("clawtrate://")).toBe(false);
+    } finally {
+      native.cancelSetup.mockImplementation(async () => {});
+    }
   });
 
   it("reveals the same covered chat and Search results, then returns to Home", async () => {
@@ -927,6 +916,23 @@ it("F-242: profile swipe returns to the header or the held bot's Home row", asyn
   expect(host(renderer.root, "BotProfile")).toHaveLength(1);
   await goBack(swipeHandlers(renderer.root)[0]!);
   expect(host(renderer.root, "BotTasks")).toHaveLength(1);
+});
+
+it("F-050: Delete bot…'s sheet outlives the profile when the engine drops the bot, until it is closed", async () => {
+  const renderer = await engineHome();
+  const { root } = renderer;
+  await press(host(root, "Home")[0]!, "onProfile");
+  await act(async () => host(root, "BotProfile")[0]!.props.onDelete("Spruce"));
+  const sheet = () => host(root, "DeleteBotSheet");
+  expect(sheet()[0]!.props).toMatchObject({ bot, name: "Spruce" });
+  // `bot.remove` answered and the engine lists the bot no more; the folder's purge is still out.
+  client.store.set({ ...client.store.get(), bots: [] });
+  await act(async () => renderer.update(createElement(App, {})));
+  expect(host(root, "BotProfile")).toHaveLength(0);
+  expect(host(root, "Home")).toHaveLength(1);
+  expect(sheet()[0]!.props).toMatchObject({ bot, name: "Spruce" });
+  await act(async () => sheet()[0]!.props.onClose());
+  expect(sheet()).toHaveLength(0);
 });
 
 describe("F-207: a tapped notification", () => {

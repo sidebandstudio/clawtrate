@@ -13,6 +13,12 @@ describe("a bringing over's start, stop and undo from a window", () => {
       bots: ["openclaw:home:pebble"],
       agent: "codex",
     },
+    {
+      type: "importStart",
+      home: "openclaw-0123456789abcdef",
+      bots: ["openclaw:home:pebble", "openclaw:home:scout"],
+      agent: { "openclaw:home:pebble": "claude", "openclaw:home:scout": "codex" },
+    },
     { type: "importStop", importId: "import-1" },
     { type: "importUndo", importId: "import-1", sources: ["openclaw:home:pebble"] },
   ])("keeps the connection $type was asked on, and goes without one", (command) => {
@@ -28,4 +34,33 @@ describe("a bringing over's start, stop and undo from a window", () => {
       ).toThrow();
     },
   );
+});
+
+describe("F-782: a start whose answer never came, read, settled or let go from a window", () => {
+  const ref = "0123456789abcdef0123456789abcdef";
+  const hello = { gatewayId: "engine-1", target: 2, hello: 4 };
+
+  it.each(["importStarted", "importSettle"] as const)(
+    "%s: only the host's reference and the connection it was asked on cross",
+    (type) => {
+      expect(parseBridgeCommand({ type, ref, stamp: hello, commandId: "x" })).toEqual({
+        type,
+        ref,
+        stamp: hello,
+      });
+      // Never without the very connection, and never an id in a reference's place.
+      expect(() => parseBridgeCommand({ type, ref })).toThrow();
+      expect(() => parseBridgeCommand({ type, ref, stamp: stamp })).toThrow();
+      for (const bad of [`import-start:${ref}`, ref.toUpperCase(), ref.slice(1), 7])
+        expect(() => parseBridgeCommand({ type, ref: bad, stamp: hello })).toThrow();
+    },
+  );
+
+  it("lets go of a reference by itself", () => {
+    expect(parseBridgeCommand({ type: "importRelease", ref, stamp: hello })).toEqual({
+      type: "importRelease",
+      ref,
+    });
+    expect(() => parseBridgeCommand({ type: "importRelease", ref: "x" })).toThrow();
+  });
 });

@@ -1,0 +1,107 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Accounts"
+    - button "Usage"
+    - button "Gateway"
+    - button "General"
+    - button "Appearance"
+    - button "Updates"
+    - paragraph: Clawtrate 0.1.0
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Appearance":
+  - heading "Appearance" [level=3]
+  - radiogroup "Appearance":
+    - radio "System"
+    - radio "Light"
+    - radio "Dark" [checked]
+  - region "Theme designer":
+    - heading "Theme designer" [level=4]
+    - textbox "Describe a theme":
+      - /placeholder: Describe a theme, like “midnight blue with soft gold accents”
+    - 'button "Choose theme model: Claude Code, Sonnet" [expanded]': Claude Code Sonnet
+    - menu "Choose theme model":
+      - text: Claude Code
+      - menuitemradio "Sonnet" [checked]
+      - text: Codex
+      - menuitemradio "Luna"
+    - text: Uses your plan, like any message.
+    - button "Surprise me"
+    - button "Apply and save theme" [disabled]
+  - heading "Themes" [level=4]
+  - button "Add theme"
+  - list "Themes":
+    - listitem:
+      - button "Clawtrate" [pressed]
+      - button "Clawtrate, light"
+      - button "Clawtrate, dark" [pressed]
+      - button "Options for Clawtrate"
+    - listitem:
+      - button "Iris"
+      - button "Iris, light"
+      - button "Iris, dark"
+      - button "Options for Iris"
+    - listitem:
+      - button "Ocean"
+      - button "Ocean, light"
+      - button "Ocean, dark"
+      - button "Options for Ocean"
+    - listitem:
+      - button "Grove"
+      - button "Grove, light"
+      - button "Grove, dark"
+      - button "Options for Grove"
+    - listitem:
+      - button "Ember"
+      - button "Ember, light"
+      - button "Ember, dark"
+      - button "Options for Ember"
+    - listitem:
+      - button "Blossom"
+      - button "Blossom, light"
+      - button "Blossom, dark"
+      - button "Options for Blossom"
+    - listitem:
+      - button "Moonrise"
+      - button "Moonrise, light"
+      - button "Moonrise, dark"
+      - button "Options for Moonrise"
+    - listitem:
+      - button "Lagoon"
+      - button "Lagoon, light"
+      - button "Lagoon, dark"
+      - button "Options for Lagoon"
+    - listitem:
+      - button "Solstice"
+      - button "Solstice, light"
+      - button "Solstice, dark"
+      - button "Options for Solstice"
+    - listitem:
+      - button "Graphite"
+      - button "Graphite, light"
+      - button "Graphite, dark"
+      - button "Options for Graphite"
+    - listitem:
+      - button "Orchid"
+      - button "Orchid, light"
+      - button "Orchid, dark"
+      - button "Options for Orchid"
+    - listitem:
+      - button "Afterglow"
+      - button "Afterglow, light"
+      - button "Afterglow, dark"
+      - button "Options for Afterglow"
+  - heading "Your messages" [level=4]
+  - radiogroup "Your messages":
+    - radio "Accent" [checked]
+    - radio "Neutral"
+  - status
+- status

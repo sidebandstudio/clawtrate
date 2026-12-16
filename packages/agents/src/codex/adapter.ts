@@ -5,6 +5,8 @@ import type {
   AgentCapabilities,
   AgentLook,
   AgentSession,
+  AskOnceAnswer,
+  AskOnceInput,
   DeviceSignInStart,
   LookInput,
   NameTaskInput,
@@ -12,10 +14,12 @@ import type {
   ProgramLaunch,
 } from "../adapter.ts";
 import { COULD_NOT_LOOK } from "../adapter.ts";
+import { ASK_DEADLINE_MS, fieldsOf, questionLines } from "../ask.ts";
 import type { Clock } from "../clock.ts";
-import type { LaunchHost } from "../find.ts";
+import type { FoundProgram, LaunchHost } from "../find.ts";
 import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
 import {
+  codexAskCall,
   codexLaunch,
   codexNameCall,
   codexNameProgram,
@@ -60,6 +64,7 @@ const CAPABILITIES: AgentCapabilities = {
 
 export class CodexAdapter implements AgentAdapter {
   readonly kind = "codex";
+  readonly reportsFirstOutput = true;
   readonly #options: CodexAdapterOptions;
 
   constructor(options: CodexAdapterOptions) {
@@ -174,22 +179,13 @@ export class CodexAdapter implements AgentAdapter {
    * Its last message on stdout is the name. The person's tool servers are listed first, so the
    * call can turn each off; when they cannot be listed, it runs without that list.
    */
-  async nameTask(input: NameTaskInput): Promise<string> {
+  async nameTask(input: NameTaskInput): Promise<string | undefined> {
     const program = "Codex";
     const start = this.#options.startProgram ?? spawnProgram;
     return withDeadline(program, input, async (signal) => {
       // Looked for once: a later look could find another program, an install landing between.
       const codex = codexNameProgram(input, this.#options.codexPath, this.#options.host);
-      const toolServers = await withDeadline(
-        program,
-        { deadlineMs: CODEX_TOOL_SERVER_LIST_MS, signal },
-        async (listing) => {
-          const call = codexToolServerList(input, codex);
-          refuseNul(call);
-          const listed = await runProgram(start, call, program, listing);
-          return listed.code === 0 ? enabledToolServers(listed.stdout) : [];
-        },
-      ).catch(() => []);
+      const toolServers = await this.#toolServers(input, codex, signal);
       const call = codexNameCall(input, codex, toolServers);
       refuseNul(call);
       return nameOf(
@@ -204,5 +200,84 @@ export class CodexAdapter implements AgentAdapter {
   /** The `codex` a session would start, with the launcher that led to it, looked for once. */
   #find(input: LookInput) {
     return findCodexProgram(input.env, this.#options.codexPath, this.#options.host);
+  }
+
+  /** Only a completed turn's last completed message is an answer. */
+  async askOnce(input: AskOnceInput): Promise<AskOnceAnswer> {
+    const program = "Codex";
+    const start = this.#options.startProgram ?? spawnProgram;
+    const limits = { deadlineMs: input.deadlineMs ?? ASK_DEADLINE_MS, signal: input.signal };
+    return withDeadline(program, limits, async (signal) => {
+      const codex = codexNameProgram(input, this.#options.codexPath, this.#options.host);
+      const toolServers = await this.#toolServers(input, codex, signal);
+      const call = codexAskCall(input, codex, toolServers);
+      refuseNul(call);
+      let first = input.onFirstOutput;
+      let answer: AskOnceAnswer | undefined;
+      let completed = false;
+      let failed = false;
+      const lines = questionLines(
+        signal,
+        (event) => {
+          if (completed || failed) return;
+          if (event.type === "turn.completed") completed = true;
+          if (event.type === "turn.failed") failed = true;
+          if (
+            event.type !== "item.started" &&
+            event.type !== "item.updated" &&
+            event.type !== "item.completed"
+          )
+            return;
+          const item = fieldsOf(event.item);
+          if (item.type !== "agent_message" && item.type !== "reasoning") return;
+          if (typeof item.text !== "string") return;
+          if (item.text) {
+            first?.();
+            first = undefined;
+          }
+          if (event.type === "item.completed" && item.type === "agent_message") {
+            // Older exec versions have no phase. A progress message alone is never a result.
+            answer =
+              item.phase === undefined || item.phase === "final_answer"
+                ? { answer: item.text }
+                : undefined;
+          }
+        },
+        () => {
+          if (!completed) answer = { failure: { kind: "answer_too_long" } };
+        },
+      );
+      const result = await runProgram(
+        start,
+        { ...call, onStdout: lines.onStdout },
+        program,
+        signal,
+        input.onProgramStart,
+      );
+      lines.finish();
+      if (result.code !== 0) throw new Error(`${program} ended with code ${String(result.code)}`);
+      if (failed) return { failure: { kind: "other" } };
+      if (!completed || !answer) return { failure: { kind: "incomplete" } };
+      return answer;
+    });
+  }
+
+  /** The person's enabled tool servers, so a one-call program can turn each off; none if unread. */
+  async #toolServers(
+    input: Pick<NameTaskInput, "env" | "home" | "cwd">,
+    codex: FoundProgram,
+    signal: AbortSignal,
+  ): Promise<string[]> {
+    const start = this.#options.startProgram ?? spawnProgram;
+    return withDeadline(
+      "Codex",
+      { deadlineMs: CODEX_TOOL_SERVER_LIST_MS, signal },
+      async (listing) => {
+        const call = codexToolServerList(input, codex);
+        refuseNul(call);
+        const listed = await runProgram(start, call, "Codex", listing);
+        return listed.code === 0 ? enabledToolServers(listed.stdout) : [];
+      },
+    ).catch(() => []);
   }
 }

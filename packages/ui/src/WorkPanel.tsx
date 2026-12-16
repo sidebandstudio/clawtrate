@@ -12,7 +12,15 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { TaskModel, taskModelRef } from "./TaskModel.tsx";
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { useMachineChange } from "./machine-change.ts";
 import { Avatar } from "./Avatar.tsx";
 import { EditPicture } from "./bots/EditPicture.tsx";
@@ -21,15 +29,19 @@ import { TaskNotificationsRow } from "./bots/NotificationsRow.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { botListStamp, editStamp, type ShownStamp } from "./stamp.ts";
 import { engineMachine, stampTime } from "./format.ts";
-import { CloseIcon } from "./icons.tsx";
+import { BackIcon, CloseIcon, GearIcon } from "./icons.tsx";
 import { taskIdentity, taskNotifyTarget } from "./notify.ts";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
+import { MacComputer } from "./work/MacComputer.tsx";
 import { ComputerTab } from "./work/ComputerTab.tsx";
 import type { ArtifactRequest } from "./work/ArtifactReader.tsx";
 import { FilesTab } from "./work/FilesTab.tsx";
+import { InstructionsTab } from "./work/InstructionsTab.tsx";
+import { useHasUnsaved } from "./bots/Instructions.tsx";
 import type { FileRequest } from "./work/links.tsx";
 import { TabBar } from "./work/TabBar.tsx";
 import "./work/files.css";
+import "./work/instructions.css";
 
 /** One opening of Edit picture, and what it is bound to. */
 type PictureSession = {
@@ -39,15 +51,18 @@ type PictureSession = {
   connectedAt: number | null;
 };
 
-/** The pane's tabs, in the order the designs give (work-pane.md §1, bots.md §8). */
+/**
+ * The pane's tabs, in order. The bot's settings are no tab: they open from the gear beside Close,
+ * and stand in the tabs' place until a tab is chosen again.
+ */
 export const WORK_TABS = [
+  { id: "files", label: "Library" },
+  { id: "instructions", label: "Instructions" },
   { id: "details", label: "Details" },
-  { id: "files", label: "Files" },
   { id: "computer", label: "Computer" },
-  { id: "settings", label: "Settings" },
 ] as const;
 
-export type WorkTab = (typeof WORK_TABS)[number]["id"];
+export type WorkTab = (typeof WORK_TABS)[number]["id"] | "settings";
 
 /**
  * The hero's name or label as a field (bots.md section 25): for one bot, on the connection it was
@@ -64,7 +79,7 @@ type HeroEdit = {
 };
 
 export function isWorkTab(value: string | null): value is WorkTab {
-  return WORK_TABS.some((tab) => tab.id === value);
+  return value === "settings" || WORK_TABS.some((tab) => tab.id === value);
 }
 
 /**
@@ -81,6 +96,7 @@ export function WorkPanel({
   panelRef,
   tab,
   onTab,
+  settingsBack = "files",
   online,
   connectedAt,
   fileRequest,
@@ -96,7 +112,6 @@ export function WorkPanel({
   onShowStep,
   onShowQuestion,
   onRequestAccess,
-  onOpenMachines,
   onDeleteBot,
   onDuplicateBot,
   onExportBot,
@@ -124,6 +139,8 @@ export function WorkPanel({
   /** The chosen tab belongs to the pane: the shell keeps it across tasks and bots. */
   tab: WorkTab;
   onTab: (tab: WorkTab) => void;
+  /** Where Back on the Settings page goes, kept by the shell with the pane. */
+  settingsBack?: Exclude<WorkTab, "settings">;
   online: boolean;
   connectedAt: number | null;
   fileRequest: FileRequest | null;
@@ -145,8 +162,6 @@ export function WorkPanel({
   onShowStep: (stepId: string) => void;
   onShowQuestion: (questionId?: string) => void;
   onRequestAccess: (() => void) | null;
-  /** Settings, on Machines: where a node's settings are. */
-  onOpenMachines?: (() => void) | undefined;
   /** Delete bot…, from the bot's settings. */
   onDeleteBot?: ((bot: Bot) => void) | undefined;
   /** Duplicate…, from the bot's settings. */
@@ -283,8 +298,45 @@ export function WorkPanel({
   );
   // The Computer tab's mark: a browser call is running in the task (F-139).
   const active = browserUse(transcript).active;
-  // The engine has no Computer tab: it shows the gateway's computer.
   const engine = connection.engine === true;
+  const mac = engine && bot?.canUseMac !== undefined && connection.scopes.includes("owner");
+  const unsavedInstructions = useHasUnsaved(connection.gatewayId, bot?.id);
+  // The instructions editor, widened: only while its tab shows.
+  const [editorWide, setEditorWide] = useState(false);
+  const widened = editorWide && tab === "instructions";
+  // "View personality" in the bot's Settings: the Instructions tab, on Personality's preview. Each
+  // press is one more; Back from there is the tab's own, to its list.
+  const [personality, setPersonality] = useState(0);
+  const viewPersonality = () => {
+    setPersonality((presses) => presses + 1);
+    onTab("instructions");
+  };
+  // The bot's settings: a page with Back, which returns to the tab its gear was pressed on
+  // (`settingsBack`). Focus goes to its title on the way in and to the gear on the way back, when
+  // the gear or Back was the way.
+  const onSettings = Boolean(bot) && tab === "settings";
+  const focusAfter = useRef<"title" | "gear" | null>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const gearRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const target = focusAfter.current;
+    focusAfter.current = null;
+    if (target === "title") titleRef.current?.focus({ preventScroll: true });
+    else if (target === "gear") gearRef.current?.focus({ preventScroll: true });
+  }, [onSettings]);
+  const close = (
+    <button
+      type="button"
+      className="icon-button work-close"
+      data-variant="quiet"
+      ref={closeRef}
+      onClick={onClose}
+      aria-label="Close work panel"
+      title="Close (Esc)"
+    >
+      <CloseIcon />
+    </button>
+  );
 
   return (
     <aside
@@ -293,23 +345,62 @@ export function WorkPanel({
       aria-label="Work"
       data-testid="work-panel"
       data-wide={wide || undefined}
+      data-editor-wide={widened || undefined}
       ref={panelRef}
       role={drawer ? "dialog" : undefined}
       aria-modal={drawer ? true : undefined}
     >
       {edge}
       {/* The reading view is the file alone: the pane's own chrome is put away while it shows. */}
-      <div className="work-chrome" hidden={wide} data-testid="work-chrome">
-        <button
-          type="button"
-          className="icon-button work-close"
-          ref={closeRef}
-          onClick={onClose}
-          aria-label="Close work panel"
-          title="Close (Esc)"
-        >
-          <CloseIcon />
-        </button>
+      <div
+        className="work-chrome"
+        hidden={wide}
+        data-testid="work-chrome"
+        data-page={onSettings ? "settings" : undefined}
+      >
+        {/* The bot's settings are a page of their own: Back to the tab it was opened from. */}
+        {onSettings ? (
+          <div className="work-top">
+            <button
+              type="button"
+              className="icon-button work-back"
+              data-variant="quiet"
+              aria-label="Back"
+              title="Back"
+              onClick={() => {
+                focusAfter.current = "gear";
+                onTab(settingsBack);
+              }}
+            >
+              <BackIcon />
+            </button>
+            <h2 ref={titleRef} tabIndex={-1}>
+              Settings
+            </h2>
+            {close}
+          </div>
+        ) : (
+          <>
+            {bot && (
+              <button
+                ref={gearRef}
+                type="button"
+                className="icon-button work-gear"
+                data-variant="quiet"
+                aria-label="Bot settings"
+                aria-controls="work-tabpanel-settings"
+                title="Bot settings"
+                onClick={() => {
+                  focusAfter.current = "title";
+                  onTab("settings");
+                }}
+              >
+                <GearIcon />
+              </button>
+            )}
+            {close}
+          </>
+        )}
         {bot && (
           <div className="work-hero" ref={heroRef}>
             {canEditPicture ? (
@@ -360,15 +451,22 @@ export function WorkPanel({
             />
           </div>
         )}
-        <TabBar
-          tabs={WORK_TABS.filter((each) => !(engine && each.id === "computer")).map((each) =>
-            each.id === "computer" && active ? { ...each, mark: "Computer, in use" } : each,
-          )}
-          selected={tab}
-          onSelect={onTab}
-          idPrefix="work-tab"
-          label="Work"
-        />
+        {!onSettings && (
+          <TabBar
+            tabs={WORK_TABS.filter((each) => !engine || mac || each.id !== "computer").map(
+              (each) =>
+                each.id === "computer" && active
+                  ? { ...each, mark: "Computer, in use" }
+                  : each.id === "instructions" && unsavedInstructions
+                    ? { ...each, mark: "Instructions, unsaved changes" }
+                    : each,
+            )}
+            selected={tab}
+            onSelect={onTab}
+            idPrefix="work-tab"
+            label="Work"
+          />
+        )}
       </div>
       <div className="work-sections">
         <div
@@ -448,7 +546,32 @@ export function WorkPanel({
             <p className="work-note">Pick one of {name}'s tasks to see its files.</p>
           )}
         </div>
-        {!engine && (
+        <div
+          role="tabpanel"
+          id="work-tabpanel-instructions"
+          aria-labelledby="work-tab-instructions"
+          tabIndex={-1}
+          hidden={tab !== "instructions"}
+        >
+          {bot ? (
+            <InstructionsTab
+              // Another bot or connection: another editor, and no answer of this one's lands on it.
+              key={`${bot.id}\n${connection.gatewayId ?? ""}\n${connection.target}`}
+              botId={bot.id}
+              name={name}
+              connection={connection}
+              info={info}
+              visible={tab === "instructions"}
+              announce={announce}
+              wide={widened}
+              onWide={setEditorWide}
+              personality={personality}
+            />
+          ) : (
+            <p className="work-note">Pick a bot to see its instructions.</p>
+          )}
+        </div>
+        {(!engine || mac) && (
           <div
             role="tabpanel"
             id="work-tabpanel-computer"
@@ -456,7 +579,28 @@ export function WorkPanel({
             tabIndex={0}
             hidden={tab !== "computer"}
           >
-            {task && bot ? (
+            {mac && task && online && connection.gatewayId ? (
+              tab === "computer" && (
+                <MacComputer
+                  key={`${connection.gatewayId}:${connection.hello}:${task.key}`}
+                  taskKey={task.key}
+                  stamp={{
+                    gatewayId: connection.gatewayId,
+                    target: connection.target,
+                    hello: connection.hello,
+                  }}
+                />
+              )
+            ) : mac && task ? (
+              <p className="work-note">
+                {/* Connected with no hello yet is still on its way back. */}
+                {connection.status === "idle" ||
+                connection.status === "disconnected" ||
+                connection.status === "error"
+                  ? "Not connected. This Mac shows here once Clawtrate connects again."
+                  : "Reconnecting… This Mac shows here once Clawtrate is back."}
+              </p>
+            ) : task && bot && !mac ? (
               <ComputerTab
                 key={task.key}
                 bridge={bridge}
@@ -473,7 +617,6 @@ export function WorkPanel({
                 onShowInChat={onShowStep}
                 onShowQuestion={onShowQuestion}
                 onRequestAccess={onRequestAccess}
-                onOpenMachines={onOpenMachines}
               />
             ) : (
               <p className="work-note">Pick one of {name}'s tasks to see its computer.</p>
@@ -481,9 +624,9 @@ export function WorkPanel({
           </div>
         )}
         <div
-          role="tabpanel"
+          role="region"
           id="work-tabpanel-settings"
-          aria-labelledby="work-tab-settings"
+          aria-label="Bot settings"
           tabIndex={0}
           hidden={tab !== "settings"}
         >
@@ -503,6 +646,7 @@ export function WorkPanel({
               onDuplicateBot={onDuplicateBot ? () => onDuplicateBot(bot) : null}
               onExportBot={onExportBot ? () => onExportBot(bot) : null}
               onMessage={onMessageBot ?? null}
+              onPersonality={viewPersonality}
             />
           ) : (
             <p className="work-note">Pick a bot to see its settings.</p>

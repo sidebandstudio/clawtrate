@@ -8,6 +8,14 @@ export class ProgramNotFoundError extends Error {
   override readonly name = "ProgramNotFoundError";
 }
 
+/**
+ * The agent's program would not start a session for want of a sign-in, by its protocol's own code
+ * for it: the person signs in, then tries again.
+ */
+export class SignInNeededError extends Error {
+  override readonly name = "SignInNeededError";
+}
+
 /** The PATH of `env`, whatever the case of its name. */
 export const pathOf = (env: Readonly<Record<string, string>>): string =>
   Object.entries(env).find(([key]) => key.toUpperCase() === "PATH")?.[1] ?? "";

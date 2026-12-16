@@ -1,12 +1,29 @@
 // Routines on the engine: its check-ins, through the session as the Routines screens send them,
 // against a real engine in this process with the scripted agent.
 import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fieldsOf, type NewRoutine, type RoutineSchedule } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { openRecord } from "../../engine/src/record.ts";
 import { runOutcome } from "../../ui/src/routines/schedule.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
+
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  "base64",
+);
+
+function withoutFileTurns(me: Peer, key: string) {
+  const record = me.client.record(key)!;
+  vi.spyOn(me.client, "record").mockReturnValue({
+    ...record,
+    messages: record.messages.map((message) =>
+      message.file ? { ...message, turnId: null } : message,
+    ),
+  });
+  return record;
+}
 
 const HOURLY: RoutineSchedule = {
   kind: "every",
@@ -254,6 +271,122 @@ describe("routines on the engine", () => {
     expect(await check(anchored)).toEqual({ status: "missing" });
   });
 
+  it("F-190: older files and pictures at a shared tick need evidence of which run sent them", async () => {
+    const send = (path: string) =>
+      ({ type: "tool", id: path, tool: "send_file", input: { path } }) as const;
+    const { address, home, clock } = await engine(
+      [
+        [{ type: "pause", ms: 100 }, send("AGENTS.md"), send("garden.png")],
+        [send("SOUL.md"), send("garden.png")],
+      ],
+      { agent: { clock: { sleep: async (ms) => clock.advance(ms) } } },
+    );
+    const me = await peer(address);
+    const botId = await bot(me);
+    writeFileSync(join(home, "bots", botId, "garden.png"), PNG);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const made = await me.apply({
+      type: "createRoutine",
+      input: { ...routine(botId), target: "other" },
+      key: "draft-older",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+    const run = async () => {
+      await me.apply({
+        type: "runRoutineNow",
+        id,
+        listedOn: listedOn(me),
+        stamp: stamp(me.client),
+      });
+      await until(me.client, () => listed(me)[0]?.lastTurn === "done");
+      return (await me.apply({ type: "readRoutineRuns", id, offset: 0 })).runs[0]!;
+    };
+    const first = await run();
+    const key = first.sessionKey!;
+    await me.apply({ type: "openSession", key });
+    const second = await run();
+    await until(me.client, (state) => state.transcripts[key]?.runs[1]?.state === "completed");
+    const record = withoutFileTurns(me, key);
+    const files = record.messages.filter((message) => message.file);
+    expect(record.turns[0]!.endedAt).toBe(second.runAt);
+    expect(record.turns[1]!.startedAt).toBe(second.runAt);
+    expect(files.map((file) => file.createdAt)).toEqual(Array(4).fill(second.runAt));
+    const shown = async ({ runId, runAt }: typeof first) => {
+      const reply = await me.apply({
+        type: "readRunConversation",
+        id,
+        runId,
+        runAt,
+        sessionKey: key,
+      });
+      if (reply.status !== "kept") throw new Error("not kept");
+      return reply.items.map((item) => item.id);
+    };
+    expect(await shown(first)).toEqual(files.slice(0, 2).map((file) => file.id));
+    expect(await shown(second)).toEqual(files.slice(2).map((file) => file.id));
+  });
+
+  it("F-190: a run keeps its file and picture when the queued turn sends files on the same tick", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { address, home } = await engine(
+      [
+        [
+          { type: "pause", ms: 1 },
+          { type: "tool", id: "notes", tool: "send_file", input: { path: "AGENTS.md" } },
+          { type: "say", pieces: ["[Garden](garden.png)"] },
+        ],
+        [{ type: "tool", id: "later", tool: "send_file", input: { path: "SOUL.md" } }],
+      ],
+      { agent: { clock: { sleep: () => held } } },
+    );
+    const me = await peer(address);
+    const botId = await bot(me);
+    writeFileSync(join(home, "bots", botId, "garden.png"), PNG);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const made = await me.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      key: "draft-files",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+    await me.apply({ type: "runRoutineNow", id, listedOn: listedOn(me), stamp: stamp(me.client) });
+    const { sessionKey, runId, runAt } = (
+      await me.apply({ type: "readRoutineRuns", id, offset: 0 })
+    ).runs[0]!;
+    const key = sessionKey!;
+    await me.apply({ type: "openSession", key });
+    await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "running");
+    await me.apply({ type: "sendMessage", key, text: "More", mode: "auto", attachmentIds: [] });
+    release();
+    await until(me.client, (state) => state.transcripts[key]?.runs[1]?.state === "completed");
+    const chat = me.client.state.transcripts[key]!;
+    expect(chat.items.flatMap((item) => item.files ?? []).map((file) => file.name)).toEqual([
+      "AGENTS.md",
+      "SOUL.md",
+    ]);
+    const read = { type: "readRunConversation", id, runId, runAt, sessionKey } as const;
+    for (const viewer of [me, await peer(address)]) {
+      await connected(viewer.client);
+      const conversation = await viewer.apply(read);
+      if (conversation.status !== "kept") throw new Error("not kept");
+      expect(
+        conversation.items.flatMap((item) => item.files ?? []).map((file) => file.name),
+      ).toEqual(["AGENTS.md"]);
+      expect(
+        conversation.items.flatMap((item) => item.pictures ?? []).map((picture) => picture.alt),
+      ).toEqual(["garden.png"]);
+    }
+    withoutFileTurns(me, key);
+    const older = await me.apply(read);
+    if (older.status !== "kept") throw new Error("not kept");
+    expect(older.items.filter((item) => item.files || item.pictures)).toEqual([]);
+  });
+
   it("leaves no task followed when a run's conversation is never read", async () => {
     const { address } = await engine([]);
     const me = await peer(address);
@@ -349,6 +482,68 @@ describe("routines on the engine", () => {
     expect(gone.status).toBe("ok");
     expect(gone.turn).toBeUndefined();
     expect(runOutcome(gone, true)).toEqual({ text: "Started", mark: null });
+  });
+
+  it("F-760: reads every routine's runs for History, newest first, a page at a time, with each reply's opening", async () => {
+    const say = [{ type: "say", pieces: ["Beds watered; the tomatoes need stakes."] }] as const;
+    const { address, clock } = await engine(Array(30).fill(say));
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const make = async (name: string, key: string) => {
+      const made = await me.apply({
+        type: "createRoutine",
+        input: { ...routine(botId), name },
+        key,
+        stamp: stamp(me.client),
+      });
+      if (made.status !== "saved") throw new Error("not saved");
+      return made.routine.id;
+    };
+    const garden = await make("Garden", "draft-h1");
+    const quiet = await make("Quiet", "draft-h2");
+    const history = (offset: number, only: string | null = null) =>
+      me.apply({ type: "readRoutineHistory", botId: only, offset });
+    expect(await history(0)).toEqual({ runs: [], nextOffset: null });
+
+    // 21 runs of one routine, each a minute after the last, each turn done before the next.
+    for (let n = 0; n < 21; n++) {
+      clock.advance(60_000);
+      await me.apply({
+        type: "runRoutineNow",
+        id: garden,
+        listedOn: listedOn(me),
+        stamp: stamp(me.client),
+      });
+      await until(me.client, (state) =>
+        state.routines.routines.some((each) => each.id === garden && each.lastTurn === "done"),
+      );
+    }
+    const first = await history(0);
+    expect(first.runs).toHaveLength(20);
+    expect(first.nextOffset).toBe(20);
+    const times = first.runs.map((run) => run.runAt);
+    expect(times).toEqual([...times].sort((a, b) => b - a));
+    expect(first.runs[0]).toMatchObject({
+      jobId: garden,
+      name: "Garden",
+      botId,
+      status: "ok",
+      turn: "done",
+      summary: "Beds watered; the tomatoes need stakes.",
+    });
+    const rest = await history(20);
+    expect(rest.runs).toHaveLength(1);
+    expect(rest.nextOffset).toBeNull();
+    expect(rest.runs[0]!.runAt).toBeLessThan(times.at(-1)!);
+    // The same runs a routine's own page reads.
+    const own = await me.apply({ type: "readRoutineRuns", id: garden, offset: 0 });
+    expect(first.runs.map(({ name: _n, botId: _b, ...run }) => run)).toEqual(own.runs);
+    // A routine with no runs has none in it, one bot's reads alone, and a page is read in order.
+    expect([...first.runs, ...rest.runs].some((run) => run.jobId === quiet)).toBe(false);
+    expect((await history(0, botId)).runs).toHaveLength(20);
+    expect(await history(0, "no-such-bot")).toEqual({ runs: [], nextOffset: null });
+    await expect(history(40)).rejects.toThrow("Read the newest runs first.");
   });
 
   it("says a routine its bot made was made by it, and a person's says nothing", async () => {

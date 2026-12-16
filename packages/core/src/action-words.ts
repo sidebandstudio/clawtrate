@@ -537,7 +537,7 @@ export const LABELS = {
   gatewayCallsIt: "The gateway calls it",
   question: "Question",
   plan: "Plan",
-  noResult: "The gateway sent no result for this action.",
+  noResult: "No result was recorded for this action.",
   noOutputYet: "No output yet.",
   nothingUntilReturn: "Nothing more is reported until the call returns.",
   unavailableBecause: (why: string) => `${why}`,

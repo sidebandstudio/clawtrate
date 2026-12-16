@@ -6,24 +6,22 @@ import { createElement, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initialState, type ClawtrateState, type ConnectionState } from "@clawtrate/core";
+import { BackIcon } from "../src/components/icons.tsx";
 import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import {
-  Address,
   EngineConnection,
   ForgetComputer,
   Protocol,
   SessionEnded,
-  Setup,
   SetupCodeEntry,
   Welcome,
 } from "../src/screens/Connect.tsx";
-import { GatewaysPage } from "../src/screens/Gateways.tsx";
 import { engineConnectView } from "../src/navigation.ts";
 import { ENGINE_CODE_WORDS, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import { accessWords, engineVersionWords } from "../src/presentation/gateway-state.ts";
 import { parseEngineLink } from "../src/engine-link.ts";
-import type { SetupCodeProblem, SetupCodes } from "../src/setup-code.ts";
+import type { SetupCodeProblem, SetupCodes } from "../src/engine-join.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
 /** A dotted address from its parts: test spellings, never a real computer's. */
@@ -38,6 +36,8 @@ const keyboard = vi.hoisted(() => new Map<string, (event: object) => void>());
 const keyboardUp = vi.hoisted(() => ({ at: undefined as object | undefined }));
 /** Each move Animated is asked for: to where, over how long, on which curve. */
 const timings = vi.hoisted(() => [] as object[]);
+/** Each address the app asked the system to open. */
+const opened = vi.hoisted(() => [] as string[]);
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
@@ -70,7 +70,7 @@ vi.mock("react-native", async () => {
       },
       metrics: () => keyboardUp.at,
     },
-    Linking: { openURL: async () => {} },
+    Linking: { openURL: async (url: string) => void opened.push(url) },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
     ActionSheetIOS: {
       showActionSheetWithOptions: (
@@ -176,8 +176,6 @@ async function scanAndReview(outcome: SetupCodeProblem | "paired") {
     createElement(SetupCodeEntry, {
       source: "scan",
       onBack: () => {},
-      onConnect: () => {},
-      onFailure: () => {},
     }),
     { setupCodes: engineCodes(outcome), engine: true, prepareScan: async () => "ready" },
   );
@@ -194,18 +192,12 @@ const scanned = (renderer: ReactTestRenderer, value: string) =>
 /** The paste page, on an engine or on a gateway, with the link pasted and reviewed. */
 async function pasteAndReview(
   outcome: SetupCodeProblem | "paired",
-  {
-    engine = true,
-    host,
-    onConnect = vi.fn(),
-  }: { engine?: boolean; host?: string; onConnect?: () => void } = {},
+  { engine = true, host }: { engine?: boolean; host?: string } = {},
 ) {
   const renderer = await draw(
     createElement(SetupCodeEntry, {
       source: "paste",
       onBack: () => {},
-      onConnect,
-      onFailure: () => {},
     }),
     { setupCodes: engineCodes(outcome, host), ...(engine && { engine: true as const }) },
   );
@@ -226,16 +218,8 @@ const labels = (renderer: ReactTestRenderer) =>
 const ids = (renderer: ReactTestRenderer) => buttons(renderer).map((button) => button.props.testID);
 
 describe("joining an engine, on screen", () => {
-  it("asks to connect to your computer on the first screen, and Add a gateway keeps its own hint", async () => {
-    const first = await draw(
-      createElement(Welcome, {
-        connection: initialState.connection,
-        onCode: () => {},
-        onConnect: () => {},
-        onSample: () => {},
-      }),
-      {},
-    );
+  it("asks to connect to your computer on the first screen, and to another machine from one in use", async () => {
+    const first = await draw(createElement(Welcome, { onCode: () => {}, onSample: () => {} }), {});
     expect(texts(first)).toEqual(
       expect.arrayContaining([
         "Your agents, orchestrated.",
@@ -244,27 +228,33 @@ describe("joining an engine, on screen", () => {
         "Made-up bots to look around with. Nothing to connect.",
       ]),
     );
-    const adding = await draw(
-      createElement(Welcome, {
-        connection: initialState.connection,
-        onCode: () => {},
-        onConnect: () => {},
-        onBack: () => {},
-      }),
-      {},
-    );
-    expect(texts(adding)).toEqual(
-      expect.arrayContaining([
-        "Add a gateway",
-        "Get a setup code from the gateway's owner, made on the gateway's computer.",
-      ]),
-    );
-    expect(texts(adding)).not.toContain("Connect to your computer");
-    const same = adding.root.findByType(Welcome).props as Parameters<typeof Welcome>[0];
-    const another = await draw(createElement(Welcome, same), { engine: true });
+    const another = await draw(createElement(Welcome, { onCode: () => {}, onBack: () => {} }), {
+      engine: true,
+    });
+    expect(texts(another)).not.toContain("Connect to your computer");
     expect(texts(another)).toContain("Connect to another machine");
     expect(texts(another)).toContain(SETUP_CODE_WORDS.hint);
     expect(ids(another)).toEqual(["add-gateway-back", "scan-setup-code", "paste-setup-code"]);
+  });
+
+  it("F-684: the first screen says where to get Clawtrate for Mac, and its link opens the download page", async () => {
+    const first = await draw(createElement(Welcome, { onCode: () => {}, onSample: () => {} }), {});
+    const line = first.root.find(
+      (node) => node.props.testID === "get-mac" && (node.type as unknown) === "Text",
+    );
+    expect(line.props.children).toEqual(["Get Clawtrate for your Mac at ", expect.anything(), "."]);
+    const link = first.root.find(
+      (node) => node.props.testID === "get-mac-link" && (node.type as unknown) === "Text",
+    );
+    expect(link.props).toMatchObject({ accessibilityRole: "link", children: "clawtrate.dev" });
+    opened.length = 0;
+    await act(async () => link.props.onPress({ nativeEvent: {} }));
+    expect(opened).toEqual(["https://clawtrate.dev/download/mac/"]);
+    // A person adding another machine already has Clawtrate on a computer.
+    const another = await draw(createElement(Welcome, { onCode: () => {}, onBack: () => {} }), {
+      engine: true,
+    });
+    expect(another.root.findAll((node) => node.props.testID === "get-mac")).toEqual([]);
   });
 
   it("lifts the paste page's form with the keyboard, on the keyboard's own curve, and follows a frame change while it stays up (#2060, #2209)", async () => {
@@ -272,8 +262,6 @@ describe("joining an engine, on screen", () => {
       createElement(SetupCodeEntry, {
         source: "paste",
         onBack: () => {},
-        onConnect: () => {},
-        onFailure: () => {},
       }),
       { setupCodes: engineCodes("paired"), engine: true },
     );
@@ -332,8 +320,6 @@ describe("joining an engine, on screen", () => {
         createElement(SetupCodeEntry, {
           source: "paste",
           onBack: () => {},
-          onConnect: () => {},
-          onFailure: () => {},
         }),
         { setupCodes: engineCodes("paired"), engine: true },
       );
@@ -356,32 +342,46 @@ describe("joining an engine, on screen", () => {
     }
   });
 
-  it("offers no Advanced on the Welcome or the paste page; a development gateway's launch keeps the Welcome's", async () => {
-    const welcome = (runtime: Partial<Runtime>) =>
-      draw(
-        createElement(Welcome, {
-          connection: initialState.connection,
-          onCode: () => {},
-          onConnect: () => {},
-          onSample: () => {},
-        }),
-        runtime,
-      );
-    expect(ids(await welcome({}))).not.toContain("connect-a-gateway");
-    expect(texts(await welcome({}))).not.toContain(SETUP_CODE_WORDS.advanced);
-    // A check's protected gateway isn't loopback, so the launch, not the accepted hint, decides.
-    expect(ids(await welcome({ devGateway: null, devGatewayLaunch: true }))).toContain(
-      "connect-a-gateway",
+  it("offers no Advanced on the Welcome or the paste page", async () => {
+    const welcome = await draw(
+      createElement(Welcome, { onCode: () => {}, onSample: () => {} }),
+      {},
     );
+    expect(ids(welcome)).not.toContain("connect-a-gateway");
+    expect(texts(welcome)).not.toContain("Advanced");
     for (const engine of [false, true]) {
       const { pasteButtons } = await pasteAndReview("paired", { engine });
       expect(pasteButtons).not.toContain("setup-code-advanced");
     }
   });
 
+  it("F-507: the review has one way back, the round Back at the top, and centres its words as the paste page does", async () => {
+    const { renderer } = await pasteAndReview("paired");
+    const back = renderer.root.find(
+      (node) => (node.type as unknown) === "Pressable" && node.props.testID === "setup-code-back",
+    );
+    // The round Back, as on the paste page, and no Cancel beside Connect.
+    expect(back.findAllByType(BackIcon)).toHaveLength(1);
+    expect(ids(renderer)).toEqual(["setup-code-back", "connect-setup-code"]);
+    const centred = (label: string) =>
+      Object.assign(
+        {},
+        ...[
+          renderer.root.find(
+            (node) => (node.type as unknown) === "Text" && node.props.accessibilityLabel === label,
+          ).props.style,
+        ].flat(Infinity),
+      );
+    expect(centred(`Connect to ${HOST}?`)).toMatchObject({ textAlign: "center" });
+    expect(centred(`This code leads to ${HOST}, on this device.`)).toMatchObject({
+      textAlign: "center",
+    });
+    await press(renderer, "setup-code-back");
+    expect(ids(renderer)).toContain("review-setup-code");
+  });
+
   it("reviews an engine's code with no time and a true line, and connects with no approval", async () => {
-    const onConnect = vi.fn();
-    const { renderer } = await pasteAndReview("paired", { onConnect });
+    const { renderer } = await pasteAndReview("paired");
     expect(spoken(renderer)).toEqual(
       expect.arrayContaining([
         `Connect to ${HOST}?`,
@@ -390,10 +390,8 @@ describe("joining an engine, on screen", () => {
     );
     expect(texts(renderer).some((text) => text.includes("encrypted"))).toBe(false);
     expect(texts(renderer).some((text) => text.startsWith("Expires at"))).toBe(false);
-    expect(ids(renderer)).toEqual(["setup-code-back", "connect-setup-code", "cancel-setup-code"]);
+    expect(ids(renderer)).toEqual(["setup-code-back", "connect-setup-code"]);
     await press(renderer, "connect-setup-code");
-    // No gateway setup is followed: the app moves onto the engine's session.
-    expect(onConnect).not.toHaveBeenCalled();
 
     // Drawn as the link wrote it, which is the host it dials: never as a URL parser rewrites it.
     const away = await pasteAndReview("paired", { host: "studio.example.com:443" });
@@ -451,30 +449,6 @@ describe("joining an engine, on screen", () => {
     ).toHaveLength(1);
   });
 
-  it("keeps Try again after a scan for a code a gateway refuses", async () => {
-    const renderer = await draw(
-      createElement(SetupCodeEntry, {
-        source: "scan",
-        onBack: () => {},
-        onConnect: () => {},
-        onFailure: () => {},
-      }),
-      {
-        setupCodes: { inspect: () => ({ problem: "expired" }), cancel: async () => {} },
-        prepareScan: async () => "no-camera",
-      },
-    );
-    const field = renderer.root.find(
-      (node) => (node.type as unknown) === "TextInput" && node.props.testID === "setup-code-field",
-    );
-    await act(async () => field.props.onChangeText("old code"));
-    await press(renderer, "review-setup-code");
-    expect(texts(renderer)).toContain(SETUP_CODE_WORDS.problems.expired);
-    const shown = labels(renderer);
-    expect(shown).toContain("Try again");
-    expect(shown).not.toContain(SETUP_CODE_WORDS.scan);
-  });
-
   it.each([
     ["code-refused", ENGINE_CODE_WORDS["code-refused"]],
     ["join-dropped", SETUP_CODE_WORDS.problems["join-dropped"]],
@@ -516,8 +490,6 @@ describe("joining an engine, on screen", () => {
         createElement(SetupCodeEntry, {
           source: "paste",
           onBack: () => {},
-          onConnect: () => {},
-          onFailure: () => {},
         }),
         { setupCodes: { inspect: () => ({ problem: "invalid" }), cancel: async () => {} } },
       );
@@ -707,7 +679,6 @@ describe("the engine's connection screens", () => {
     const renderer = await draw(
       createElement(Protocol, {
         connection,
-        error: mismatch,
         machine: "Garden Mac",
         onAnother: () => {},
       }),
@@ -745,123 +716,5 @@ describe("the engine's connection screens", () => {
     await press(renderer, "forget-computer");
     await act(async () => sheets.shown[1]!.chosen(0));
     expect(forget).toHaveBeenCalledOnce();
-  });
-
-  it("keeps a gateway's Use another gateway, Choose another gateway and address page as before", async () => {
-    const [nothing, idle] = [[], { busy: false, problem: null }];
-    const none = { subscribe: () => () => {}, entries: () => nothing };
-    const status = () => idle;
-    const gateway = {
-      gateways: { store: none, subscribe: none.subscribe, status },
-      client: { state: initialState },
-    } as unknown as Partial<Runtime>;
-    const discovery = initialState.discovery;
-    const setup = await draw(
-      createElement(Setup, {
-        connection: { ...connection, status: "connecting" },
-        discovery,
-        onAnother: () => {},
-      }),
-      gateway,
-    );
-    expect(labels(setup)).toEqual(["Use another gateway"]);
-    const protocol = await draw(
-      createElement(Protocol, { connection, error: mismatch, onAnother: () => {} }),
-      gateway,
-    );
-    expect([texts(protocol)[0], labels(protocol)]).toEqual([
-      "This gateway speaks another protocol",
-      ["Retry", "Choose another gateway"],
-    ]);
-    const address = await draw(createElement(Address, { connection, onBack: () => {} }), gateway);
-    expect(texts(address)).toEqual(
-      expect.arrayContaining(["Connect to your gateway", "Connect a gateway"]),
-    );
-    const list = await draw(
-      createElement(GatewaysPage, { connection, onBack() {}, onSwitch() {}, onAdd() {} }),
-      gateway,
-    );
-    expect(labels(list)).toContain("Add gateway");
-  });
-
-  it("F-003: a join that dropped shows no step under way, and a connecting step is drawn in the text colour", async () => {
-    const none = { subscribe: () => () => {}, entries: () => [] };
-    const gateway = {
-      gateways: {
-        store: none,
-        subscribe: none.subscribe,
-        status: () => ({ busy: false, problem: null }),
-      },
-      client: { state: initialState },
-    } as unknown as Partial<Runtime>;
-    const { c } = themeFor("dark");
-    const steps = (renderer: ReactTestRenderer) =>
-      [0, 1, 2].map((index) => {
-        const row = renderer.root.findByProps({ testID: `setup-step-${index}` });
-        const glyph = row.findAll((node) => (node.type as unknown) === "View")[1]!;
-        return {
-          label: row.props.accessibilityLabel as string,
-          under: row.props.accessibilityState.selected as boolean,
-          fill: (glyph.props.style as { backgroundColor?: string }).backgroundColor,
-        };
-      });
-    const draws = (status: ConnectionState["status"], codeProblem?: SetupCodeProblem) =>
-      draw(
-        createElement(Setup, {
-          connection: { ...connection, status },
-          discovery: initialState.discovery,
-          onAnother: () => {},
-          onNewCode: () => {},
-          ...(codeProblem && { codeProblem }),
-        }),
-        gateway,
-      );
-    const connecting = steps(await draws("connecting"));
-    expect(connecting[0]).toMatchObject({ under: true, fill: c.text });
-    const dropped = steps(await draws("error", "join-dropped"));
-    expect(dropped.map((step) => step.under)).toEqual([false, false, false]);
-    expect(dropped[0]!.label).toMatch(/^Connect to /);
-    expect(dropped.map((step) => step.fill)).not.toContain(c.warn);
-  });
-
-  it("F-003: a typed address nobody answers keeps its step under way while it dials again, and says what happened", async () => {
-    const gateway = {
-      gateways: {
-        store: { subscribe: () => () => {}, entries: () => [] },
-        subscribe: () => () => {},
-        status: () => ({ busy: false, problem: null }),
-      },
-      client: { state: initialState },
-    } as unknown as Partial<Runtime>;
-    const unanswered = {
-      code: "UNREACHABLE",
-      message: `Nothing answered at ${tailnet}.`,
-      hint: "Check that the gateway is running and that the address is right.",
-    };
-    const draws = (status: ConnectionState["status"]) =>
-      draw(
-        createElement(Setup, {
-          connection: { ...connection, status, error: unanswered, retryAt: null },
-          discovery: initialState.discovery,
-          onAnother: () => {},
-        }),
-        gateway,
-      );
-    const first = (renderer: ReactTestRenderer) =>
-      renderer.root.findByProps({ testID: "setup-step-0" }).props as {
-        accessibilityLabel: string;
-        accessibilityState: { selected: boolean };
-      };
-    const dialling = await draws("connecting");
-    expect(first(dialling)).toMatchObject({
-      accessibilityLabel: `Connecting to ${tailnet}, trying again now`,
-      accessibilityState: { selected: true },
-    });
-    expect(texts(dialling).join(" ")).toContain(`Nothing answered at ${tailnet}.`);
-    const stopped = await draws("error");
-    expect(first(stopped)).toMatchObject({
-      accessibilityLabel: `Connect to ${tailnet}`,
-      accessibilityState: { selected: false },
-    });
   });
 });

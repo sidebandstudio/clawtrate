@@ -18,17 +18,25 @@ import {
 } from "./bridge.ts";
 import { utf8Length } from "./encoding.ts";
 import type { WebSocketLike } from "./host.ts";
+import { instructionsTooLong } from "./instructions.ts";
 import type { ClawtrateState } from "./types.ts";
 
 /** The largest frame a renderer may send over the bridge socket, in UTF-8 bytes. The host enforces the same. */
 export const MAX_BRIDGE_FRAME_BYTES = 64 * 1024;
 
 export class BridgeFrameTooLargeError extends Error {
-  constructor(bytes: number) {
+  readonly bytes: number;
+  readonly limit: number;
+
+  constructor(bytes: number, commandType?: BridgeCommand["type"]) {
     super(
-      `This is too large to send in one piece (${bytes} bytes; at most ${MAX_BRIDGE_FRAME_BYTES}). Shorten the message.`,
+      commandType === "writeBotInstruction"
+        ? instructionsTooLong(bytes, MAX_BRIDGE_FRAME_BYTES)
+        : "This is too long to send. Shorten the message.",
     );
     this.name = "BridgeFrameTooLargeError";
+    this.bytes = bytes;
+    this.limit = MAX_BRIDGE_FRAME_BYTES;
   }
 }
 
@@ -47,7 +55,11 @@ export class HostReplyLost extends Error {
 export function encodeBridgeFrame(message: BridgeClientMessage): string {
   const text = JSON.stringify(message);
   const bytes = utf8Length(text);
-  if (bytes > MAX_BRIDGE_FRAME_BYTES) throw new BridgeFrameTooLargeError(bytes);
+  if (bytes > MAX_BRIDGE_FRAME_BYTES)
+    throw new BridgeFrameTooLargeError(
+      bytes,
+      message.type === "command" ? message.command.type : undefined,
+    );
   return text;
 }
 
@@ -145,8 +157,8 @@ export function createRemoteBridge(options: RemoteBridgeOptions): Promise<Clawtr
           if (message.ok) waiter?.resolve(message.value);
           else {
             waiter?.refused?.(message.error);
-            const { error, taskId, linkState, unanswered, taskMade } = message;
-            waiter?.reject(bridgeError(error, taskId, linkState, unanswered, taskMade));
+            const { error, taskId, linkState, unanswered, taskMade, kind } = message;
+            waiter?.reject(bridgeError(error, taskId, linkState, unanswered, taskMade, kind));
           }
         }
       };

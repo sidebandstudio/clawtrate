@@ -185,6 +185,8 @@ export interface ServiceOptions {
   starter: ServiceStarter;
   /** How long `install` watches the service it started (`PORT_WATCH_MS` when none is given). */
   watchMs?: number;
+  /** How long a restart or `uninstall` waits for launchd to stop the service (`STOP_WAIT_MS` when none is given). */
+  stopWaitMs?: number;
   /** Asks the engine on `home` for its status; rejects when none answers. */
   ask: (home: string) => Promise<ControlAnswer>;
   stdout: Writable;
@@ -224,6 +226,14 @@ type ServiceState = "running" | "stopped" | "unloaded" | "unknown";
 
 /** The exit status `launchctl print` gives for a service that is not loaded: "Could not find service". */
 const LAUNCHCTL_NOT_FOUND = 113;
+/**
+ * How long a launch agent taken out by `launchctl bootout` has to be gone before it is loaded again:
+ * `bootout` returns while launchd is still stopping it, which ends a job still running 20 s after
+ * `TERM` (its default `ExitTimeOut`).
+ */
+export const STOP_WAIT_MS = 30_000;
+/** How often that wait looks. */
+const STOP_WAIT_STEP_MS = 250;
 /**
  * The exit statuses `launchctl bootstrap gui/<uid>` gives when the person has no session at the
  * screen, which is where that domain lives: 112, "Could not find specified domain", and 125,
@@ -610,10 +620,10 @@ export interface PackagedService {
  * `<root>/current/lib/node`. Undefined when there is none, or it runs another program.
  */
 export function packagedService(
-  options: Pick<ServiceOptions, "platform" | "unitFolder" | "uid" | "starter">,
+  options: Pick<ServiceOptions, "platform" | "unitFolder" | "uid" | "starter" | "stopWaitMs">,
   root: string,
 ): PackagedService | undefined {
-  const { platform, unitFolder, uid, starter } = options;
+  const { platform, unitFolder, uid, starter, stopWaitMs } = options;
   if (platform !== "darwin" && platform !== "linux") return undefined;
   const system = platform === "darwin" ? macSystem(unitFolder, uid) : linuxSystem(unitFolder);
   const found = readUnit(system);
@@ -621,7 +631,10 @@ export function packagedService(
   if (program === undefined || program[0] !== join(root, CURRENT_LINK, "lib", "node")) {
     return undefined;
   }
-  return { home: program.at(-1)!, restart: () => runAll(starter, system.restart, system.file) };
+  return {
+    home: program.at(-1)!,
+    restart: () => runAll(starter, system, system.restart, stopWaitMs),
+  };
 }
 
 const shown = (program: readonly string[]): string =>
@@ -635,10 +648,32 @@ const failed = (command: readonly string[], run: ServiceRun): string => {
   return `${command.join(" ")} failed${said === undefined ? "" : `: ${said}`}`;
 };
 
+const stillStopping = (command: readonly string[], limit: number): string =>
+  `it was still stopping ${Math.ceil(limit / 1000)} seconds after ${command.join(" ")}`;
+
+/**
+ * Whether the system says the service is not loaded, looking every `STOP_WAIT_STEP_MS` until
+ * `limit` milliseconds have passed; false when it still is then.
+ */
+async function goneWithin(
+  starter: ServiceStarter,
+  system: System,
+  limit: number,
+): Promise<boolean> {
+  const until = Date.now() + limit;
+  for (;;) {
+    if (system.gone(await starter(system.state, Math.max(until - Date.now(), 1_000)))) return true;
+    const left = until - Date.now();
+    if (left <= 0) return false;
+    await sleep(Math.min(STOP_WAIT_STEP_MS, left));
+  }
+}
+
 async function runAll(
   starter: ServiceStarter,
+  system: System,
   commands: readonly string[][],
-  file: string,
+  stopWaitMs = STOP_WAIT_MS,
 ): Promise<void> {
   for (const command of commands) {
     const run = await starter(command);
@@ -647,7 +682,18 @@ async function runAll(
     }
     // A launch agent that was not loaded can't be taken out; starting it says what is wrong.
     if (run.code !== 0 && command[1] !== "bootout") {
-      throw new Error(`The service is in ${file}, but ${failed(command, run)}.`);
+      throw new Error(`The service is in ${system.file}, but ${failed(command, run)}.`);
+    }
+    // `bootout` returns while launchd is still stopping the job, and loading it again before it
+    // is gone fails: "Bootstrap failed: 5: Input/output error".
+    if (
+      command[1] === "bootout" &&
+      run.code === 0 &&
+      !(await goneWithin(starter, system, stopWaitMs))
+    ) {
+      throw new Error(
+        `The service is in ${system.file}, but ${stillStopping(command, stopWaitMs)}.`,
+      );
     }
   }
 }
@@ -863,7 +909,7 @@ async function install(
     // again, once, on this one.
     const older = state === "running" ? await runningVersion(options, home) : undefined;
     if (older?.version !== undefined && older.version !== options.version) {
-      await runAll(starter, system.restart, system.file);
+      await runAll(starter, system, system.restart, options.stopWaitMs);
       return finish(
         `The service in ${system.file} ran version ${older.version}; it is started again on ${options.version}.`,
       );
@@ -899,7 +945,12 @@ async function install(
       return;
     }
     if ((await ask()) !== undefined) throw runningAlready(home);
-    await runAll(starter, state === "stopped" ? system.restart : system.start, system.file);
+    await runAll(
+      starter,
+      system,
+      state === "stopped" ? system.restart : system.start,
+      options.stopWaitMs,
+    );
     return finish(
       state === "stopped"
         ? `The service in ${system.file} was loaded but not running; it is started again.`
@@ -919,7 +970,12 @@ async function install(
   }
   prepareHome(home);
   writeUnit(system.file, text);
-  await runAll(starter, found.kind === "ours" ? system.restart : system.start, system.file);
+  await runAll(
+    starter,
+    system,
+    found.kind === "ours" ? system.restart : system.start,
+    options.stopWaitMs,
+  );
   return finish(
     found.kind === "ours"
       ? `The service in ${system.file} is rewritten.`
@@ -1064,6 +1120,17 @@ async function uninstall(
   if (stopped.code !== 0 && !system.gone(await starter(system.state))) {
     throw new Error(
       `The service could not be stopped, so ${system.file} is left as it is: ${failed(system.stop, stopped)}.`,
+    );
+  }
+  // Stopped only once launchd says so, so that an install straight after can load it again.
+  const limit = options.stopWaitMs ?? STOP_WAIT_MS;
+  if (
+    stopped.code === 0 &&
+    system.stop[1] === "bootout" &&
+    !(await goneWithin(starter, system, limit))
+  ) {
+    throw new Error(
+      `The service could not be stopped, so ${system.file} is left as it is: ${stillStopping(system.stop, limit)}.`,
     );
   }
   unlinkSync(system.file);

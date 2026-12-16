@@ -1,18 +1,7 @@
-- dialog "Settings":
-  - navigation "Settings":
-    - heading "Settings" [level=2]
-    - button "Accounts"
-    - button "General"
-    - button "Computer"
-    - button "Usage"
-    - button "Gateway"
-    - button "Updates"
-    - paragraph: Clawtrate 0.1.0
-  - region "Updates":
-    - button "Close settings"
-    - heading "Updates" [level=3]
-    - heading "Clawtrate on this device" [level=4]
-    - group "Update status": Clawtrate 0.1.0 A development build. It doesn't update itself.
-    - group: Build details
-    - button "Credits and licenses"
-    - status: A development build. It doesn't update itself.
+- region "Updates":
+  - heading "Updates" [level=3]
+  - heading "Clawtrate on this device" [level=4]
+  - group "Update status": Clawtrate 0.1.0 A development build. It doesn't update itself.
+  - group: Build details
+  - button "Credits and licenses"
+  - status: A development build. It doesn't update itself.

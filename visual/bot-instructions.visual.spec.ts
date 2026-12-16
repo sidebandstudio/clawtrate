@@ -75,14 +75,38 @@ for (const size of [WIDE, PHONE]) {
     }) => {
       await openFixture(page, ADMIN, "dark");
       await onEngine(page);
+      const tab = page.getByTestId("bot-settings");
       await expect(row(page)).toContainText("How it works, 4 lines · Personality, 1 line");
       await settle(page);
+      const label = (await row(page).getByText("Instructions", { exact: true }).boundingBox())!;
+      const value = row(page).locator(".b-open-value > span");
+      const summary = (await value.boundingBox())!;
+      expect.soft(summary.y).toBeGreaterThanOrEqual(label.y + label.height);
+      expect.soft(summary.x).toBeCloseTo(label.x, 0);
+      expect.soft(await value.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      const instructions = (await row(page).boundingBox())!;
+      const job = (await tab.getByTestId("bot-job").boundingBox())!;
+      expect(job.y - instructions.y - instructions.height).toBeGreaterThanOrEqual(8);
       await expect(page).toHaveScreenshot(`bot-instructions-row-dark-${size.name}.png`);
+    });
+
+    test("F-040: an Instructions row with nothing written says so", async ({ page }) => {
+      await openFixture(page, `${ADMIN}&instructions=empty`, "dark");
+      await onEngine(page);
+      await expect(row(page)).toContainText("Not written yet");
+      await expect(row(page)).not.toContainText("0 lines");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-instructions-row-empty-dark-${size.name}.png`);
     });
 
     test("F-040: the page, on admin: the two files in their fields", async ({ page }) => {
       await open(page, ADMIN);
       await settle(page);
+      const personality = (await soul(page).boundingBox())!;
+      const saveButton = (await page
+        .getByRole("button", { name: "Save", exact: true })
+        .boundingBox())!;
+      expect(saveButton.y - personality.y - personality.height).toBeGreaterThanOrEqual(16);
       await expect(page).toHaveScreenshot(`bot-instructions-page-dark-${size.name}.png`);
     });
 
@@ -117,6 +141,48 @@ for (const size of [WIDE, PHONE]) {
       await expect(agents(page)).toHaveCount(0);
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-instructions-below-admin-dark-${size.name}.png`);
+    });
+
+    test("F-040: instructions over the save limit say so in plain words with no byte count and disable Save", async ({
+      page,
+    }) => {
+      await open(page, ADMIN);
+      await onEngine(page);
+      const oversized = "Keep replies brief and check logs before making changes.\n".repeat(1350);
+      await agents(page).fill(oversized);
+      const alert = page.getByTestId("instructions-AGENTS.md").getByRole("alert");
+      await expect(alert).toHaveText(
+        "These instructions are too long to save. Shorten them by about a fifth.",
+      );
+      await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+      await page.mouse.move(0, 0);
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-instructions-over-limit-dark-${size.name}.png`);
+    });
+
+    test("F-040: the Work pane Instructions tab warns over the save limit with no byte count and disables Save", async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        `scene=main&${OTTO_DISK}&panel=open&tab=instructions&access=admin`,
+        "dark",
+      );
+      await onEngine(page);
+      const field = page.getByRole("textbox", { name: "Edit AGENTS.md" });
+      await expect(field).toBeVisible();
+      const oversized = "Keep replies brief and check logs before making changes.\n".repeat(1350);
+      await field.fill(oversized);
+      const alert = page.getByTestId("instructions-AGENTS.md").getByRole("alert");
+      await expect(alert).toHaveText(
+        "These instructions are too long to save. Shorten them by about a fifth.",
+      );
+      await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+      await page.mouse.move(0, 0);
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-instructions-tab-over-limit-dark-${size.name}.png`);
     });
   });
 }

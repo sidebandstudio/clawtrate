@@ -38,8 +38,12 @@ async function newBot(page: Page, bot: string, url = URL): Promise<void> {
 /** A new bot's page, on a new task of its own from the rail's New menu. */
 async function newTask(page: Page, bot: string, url = URL): Promise<void> {
   await newBot(page, bot, url);
-  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
-  await page.getByRole("menuitem", { name: `New task for ${bot}` }).click();
+  // New task is the open bot's, at the head of its tasks.
+  await expect(page.getByTestId("new-task-row")).toHaveAttribute(
+    "title",
+    new RegExp(`^New task for ${bot} `),
+  );
+  await page.getByTestId("new-task-row").click();
   await expect(tasksOf(page, bot).locator('[data-testid="task"][aria-current="true"]')).toHaveCount(
     1,
   );
@@ -59,7 +63,7 @@ test("F-054 F-095: a new task takes a message, and its reply appears whole, once
 }) => {
   await newTask(page, "Ada");
   await send(page, "Say hello");
-  await expect(page.getByRole("status").filter({ hasText: "Ada finished" })).toBeVisible();
+  await expect(page.getByTestId("announcer")).toHaveText(`Ada: ${HELLO}`);
   await expect(transcript(page).getByText(HELLO, { exact: true })).toHaveCount(1);
   await expect(transcript(page).getByText(/Hello from/)).toHaveCount(1);
   await expect(
@@ -87,11 +91,18 @@ test("F-112: a question card answered from the screen, and the turn goes on", as
   await expect(question).toHaveAttribute("data-state", "pending");
   await expect(question.locator(".request-title")).toHaveText("Which bed should I water?");
   await question.getByRole("radio", { name: "North bed" }).click();
-  await expect(question).toHaveAttribute("data-state", "answered");
-  await expect(page.getByRole("status").filter({ hasText: "Basil finished" })).toBeVisible();
+  // The card leaves, its focus going to the composer; the answer is the person's own message,
+  // under the question.
+  await expect(question).toHaveCount(0);
+  await expect(page.getByTestId("composer-input")).toBeFocused();
+  const answer = transcript(page)
+    .locator('[data-testid="transcript-turn"][data-role="user"]')
+    .filter({ has: page.getByText("North bed", { exact: true }) });
+  await expect(answer.getByTestId("question-quote")).toHaveText("Which bed should I water?");
   await expect(
     transcript(page).getByText("Watered the bed you chose.", { exact: true }),
   ).toHaveCount(1);
+  await expect(page.getByTestId("status-line")).toHaveCount(0);
   // The reply stayed in the main task, which the rail does not list.
   await expect(tasksOf(page, "Basil").getByTestId("task")).toHaveCount(0);
 });

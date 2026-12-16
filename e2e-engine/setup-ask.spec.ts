@@ -31,7 +31,7 @@ test("Create and set up asks the new bot, in its main conversation, and the bot 
     await dialog.getByRole("textbox", { name: "What is it for?" }).fill(JOB);
     await dialog.getByRole("button", { name: "Next" }).click();
     await dialog
-      .getByRole("radiogroup", { name: "Accounts" })
+      .getByRole("radiogroup", { name: "Subscriptions" })
       .getByRole("radio", { name: CODEX })
       .click();
     await dialog.getByRole("button", { name: "Create and set up" }).click();

@@ -21,7 +21,16 @@ import type {
   TaskLine,
   TaskLink,
 } from "./types.ts";
-import type { MessageReply } from "./wire/frames.ts";
+import type { AnsweredRequest, MessageReply } from "./wire/frames.ts";
+
+/** The question a `message.sent` event's message answers, as kept: its turn and its id, or null. */
+function answersOf(given: unknown): string | null {
+  if (typeof given !== "object" || given === null) return null;
+  const { turnId, requestId } = given as Record<string, unknown>;
+  return typeof turnId === "string" && typeof requestId === "string"
+    ? JSON.stringify({ turnId, requestId } satisfies AnsweredRequest)
+    : null;
+}
 
 type Row = Record<string, unknown>;
 
@@ -77,6 +86,13 @@ export function toMessages(db: DatabaseSync, rows: readonly Row[]): Message[] {
   return rows.map((row) => toMessage(row, states));
 }
 
+/** The path history is only for the engine's next hand-off. */
+function handedFile(json: unknown): TaskFile | null {
+  if (json == null) return null;
+  const { paths: _, ...file } = JSON.parse(String(json)) as TaskFile & { paths?: unknown };
+  return file;
+}
+
 const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message => ({
   id: String(row.id),
   taskId: String(row.task_id),
@@ -85,7 +101,8 @@ const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message =>
   status: String(row.status),
   turnId: row.turn_id === null ? null : String(row.turn_id),
   fromBot: row.from_bot == null ? null : String(row.from_bot),
-  file: row.file_json == null ? null : (JSON.parse(String(row.file_json)) as Message["file"]),
+  ...(row.from_task == null ? {} : { fromTask: String(row.from_task) }),
+  file: handedFile(row.file_json),
   files: row.files_json == null ? [] : (JSON.parse(String(row.files_json)) as TaskFile[]),
   links: keptLinks(row).map((link) => ({
     taskId: link.taskId,
@@ -97,16 +114,22 @@ const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message =>
   line: row.line_json == null ? lineOf(row) : (JSON.parse(String(row.line_json)) as TaskLine),
   reactions: row.reactions_json == null ? [] : (JSON.parse(String(row.reactions_json)) as string[]),
   commandId: row.command_id == null ? null : String(row.command_id),
+  ...(row.quotes_json == null
+    ? {}
+    : { quotes: JSON.parse(String(row.quotes_json)) as NonNullable<Message["quotes"]> }),
   ...(row.reply_json == null
     ? {}
     : { replyTo: JSON.parse(String(row.reply_json)) as MessageReply }),
+  ...(row.answers_json == null
+    ? {}
+    : { answers: JSON.parse(String(row.answers_json)) as AnsweredRequest }),
   createdAt: Number(row.created_at),
   ordinal: Number(row.ordinal),
   ...(row.calls_before == null ? {} : { callsBefore: Number(row.calls_before) }),
 });
 
 /** Reads the state rows; it has no way to write them. */
-export function stateView(db: DatabaseSync): StateView {
+export function stateView(db: DatabaseSync, botsRoot?: string): StateView {
   return {
     task(id) {
       const row = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
@@ -157,6 +180,18 @@ export function stateView(db: DatabaseSync): StateView {
       const row = db.prepare("SELECT handed_at FROM messages WHERE id = ?").get(id);
       return row?.handed_at != null;
     },
+    lateReplies: (taskId, ordinal) =>
+      toMessages(
+        db,
+        db
+          .prepare(
+            `SELECT * FROM messages WHERE task_id = ? AND from_task IS NOT NULL
+               AND handed_at IS NULL AND ordinal < ?
+               AND NOT EXISTS (SELECT 1 FROM turns WHERE turns.message_id = messages.id)
+             ORDER BY ordinal`,
+          )
+          .all(taskId, ordinal),
+      ),
     heldFile(taskId, id) {
       const row = db
         .prepare(
@@ -207,7 +242,7 @@ export function stateView(db: DatabaseSync): StateView {
     },
     ...turnView(db),
     ...retryView(db),
-    ...botView(db),
+    ...botView(db, botsRoot),
     ...makeView(db),
     ...importView(db),
     ...toolView(db),
@@ -271,8 +306,8 @@ export const PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
-         reply_json, calls_before)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         reply_json, calls_before, from_task, answers_json, quotes_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -293,14 +328,21 @@ export const PROJECTORS: Record<string, Projector> = {
       event.payload.byClient === true ? event.commandId : null,
       event.payload.replyTo == null ? null : JSON.stringify(event.payload.replyTo),
       typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
+      typeof event.payload.fromTask === "string" ? event.payload.fromTask : null,
+      answersOf(event.payload.answers),
+      event.payload.quotes == null ? null : JSON.stringify(event.payload.quotes),
     );
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);
-    // A check-in's message is sent by itself, not by a person reading the task.
-    const byPerson = event.payload.role === "person" && event.payload.checkInId === undefined;
-    if (byPerson) markRead(db, event);
     const { startsTurn } = event.payload;
+    // A reply that came back with no turn of its own is news in its task: no person read it.
+    const late = typeof event.payload.fromTask === "string" && typeof startsTurn !== "string";
+    if (late) db.prepare("UPDATE tasks SET unread = 1 WHERE id = ?").run(event.taskId);
+    // A check-in's message is sent by itself, not by a person reading the task.
+    const byPerson =
+      event.payload.role === "person" && event.payload.checkInId === undefined && !late;
+    if (byPerson) markRead(db, event);
     if (typeof startsTurn !== "string") return;
     queueTurn(db, event, startsTurn, text(event, "messageId"));
     refreshTask(db, event);

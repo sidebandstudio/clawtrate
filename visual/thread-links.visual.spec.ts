@@ -283,7 +283,7 @@ test.describe("what the composer keeps of a task: its key", () => {
     const cert = row(page, "Certificate renewal warning");
     await cert.focus();
     await page.keyboard.press("Shift+F10");
-    await page.getByRole("menu").getByRole("menuitem", { name: "Archive" }).click();
+    await page.getByRole("menu").getByRole("menuitem", { name: "Settle" }).click();
     await expect(cert).toHaveCount(0);
     await release("lookup");
     // Once the message has gone, another is added.
@@ -385,7 +385,7 @@ test.describe("what the composer keeps of a task: its key", () => {
     const task = row(page, "Weekly backup check");
     await task.focus();
     await page.keyboard.press("Shift+F10");
-    await page.getByRole("menu").getByRole("menuitem", { name: "Archive" }).click();
+    await page.getByRole("menu").getByRole("menuitem", { name: "Settle" }).click();
     await expect(task).toHaveCount(0);
     const gone = page.locator('[data-testid="thread-chip"][data-state="gone"]');
     await expect(gone).toHaveText("TaskNo longer available");

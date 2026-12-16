@@ -12,6 +12,7 @@ import {
   NOW,
   openFixture,
   OTTO_DISK,
+  settingsPage,
   settle,
   SIZES,
   type Theme,
@@ -21,6 +22,9 @@ const FIRST = "scene=first-bot&access=admin&accounts=none";
 const COMMANDS = {
   claude: "curl -fsSL https://claude.ai/install.sh | bash",
   codex: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
+  opencode: "npm install -g opencode-ai@1",
+  kiro: "curl -fsSL https://cli.kiro.dev/install | bash",
+  copilot: "npm install -g @github/copilot@1",
 };
 
 const row = (
@@ -151,6 +155,57 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`The engine's first run at ${size.name}`, () => {
     test.use(contextFor(size));
 
+    test("F-474: waiting on this PC keeps Cancel beside Claude Code and a separate Codex sign-in", async ({
+      page,
+    }) => {
+      const codex = row("codex", "not-signed-in");
+      await firstRun(page, [row("claude", "not-signed-in"), codex], "this PC");
+      const claude = agentRow(page, "claude");
+      await claude.getByRole("button", { name: "Sign in" }).click();
+      await agents(page, [row("claude", "not-signed-in", { signingIn: true }), codex], "this PC");
+      await expect(claude).toContainText("Installed");
+      await expect(claude).toContainText("Waiting for Claude Code");
+      const cancel = claude.getByRole("button", { name: "Cancel" });
+      await expect(cancel).toBeInViewport({ ratio: 1 });
+      await expect(agentRow(page, "codex").getByRole("button", { name: "Sign in" })).toBeInViewport(
+        { ratio: 1 },
+      );
+      await cancel.click();
+      const stamp = await engineStamp(page);
+      expect(await calls(page)).toEqual([
+        { type: "signInAgent", agent: "claude", stamp },
+        { type: "stopAgentSignIn", agent: "claude", stamp },
+      ]);
+    });
+
+    test("F-753 F-757: Check again targets each manual setup row on the selected engine", async ({
+      page,
+    }) => {
+      const manual = { canSignIn: false, canInstall: false };
+      const shown = await firstRun(
+        page,
+        [
+          row("claude", "ready"),
+          row("codex", "not-signed-in"),
+          row("opencode", "not-signed-in", { ...manual, signInCommand: "opencode auth login" }),
+          row("kiro", "not-found", manual),
+          row("copilot", "not-found", manual),
+        ],
+        "studio",
+        false,
+      );
+      await expect(agentRow(page, "opencode")).toContainText("opencode auth login");
+      await expect(agentRow(page, "kiro")).toHaveCount(0);
+      await shown.getByRole("button", { name: "More agents" }).click();
+      const stamp = await engineStamp(page);
+      const manualAgents = ["opencode", "kiro", "copilot"];
+      for (const agent of manualAgents)
+        await agentRow(page, agent).getByRole("button", { name: "Check again" }).click();
+      expect(await calls(page)).toEqual(
+        manualAgents.map((again) => ({ type: "refreshAccounts", again, stamp })),
+      );
+    });
+
     test("one is ready: Start is the one white button", async ({ page }) => {
       const shown = await firstRun(page, [row("claude", "ready"), row("codex", "not-found")]);
       await expect(agentRow(page, "claude")).toContainText("Ready");
@@ -205,10 +260,10 @@ test.describe("The engine's first run at 1440", () => {
       for (let index = 0; index < 5; index += 1) list.append(list.children[0]!.cloneNode(true));
     });
     await expect(shown.locator("ul.fr-card > .fr-agent")).toHaveCount(7);
-    // Halfway down: more of the page is below, so the row is held at the window's bottom.
+    // A third of the way down: more of the page is below, so the row is held at the window's bottom.
     const scrolled = await shown.evaluate((page) => {
       const below = page.scrollHeight - page.clientHeight;
-      page.scrollTop = Math.round(below / 2);
+      page.scrollTop = Math.round(below / 3);
       return [page.scrollTop, below];
     });
     expect(scrolled[0]).toBeGreaterThan(0);
@@ -1736,7 +1791,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
       await agents(page, [row("claude", "ready"), row("codex", "not-found")]);
       await page.keyboard.press("ControlOrMeta+,");
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       await settings
         .getByRole("button", { name: /^Machines/ })
         .first()

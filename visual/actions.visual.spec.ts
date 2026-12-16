@@ -151,6 +151,35 @@ const BASELINES: Array<{ scene: string; rows: string; prepare?: (page: Page) => 
 ];
 
 for (const size of SIZES) {
+  if (size.name === "1440" || size.phone) {
+    test.describe(`opened actions ${size.name} dark`, () => {
+      test.use(contextFor(size));
+
+      test("F-090: the run id has the card's round copy button", async ({ page }) => {
+        await open(page, "actions-long", "dark");
+        await line(page.getByTestId("run-line")).click();
+        const copy = page.getByRole("button", { name: "Copy run id" });
+        await expect(copy).toHaveCSS("border-radius", "50%");
+        await expect(copy).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        await expect(copy).toHaveCSS("width", size.phone ? "32px" : "24px");
+        await settle(page);
+        await expect(page).toHaveScreenshot(`actions-run-record-dark-${size.name}.png`);
+      });
+
+      test("F-293: an edit shows its path once beside Open file", async ({ page }) => {
+        await open(page, "actions-long", "dark");
+        const fold = cards(page).filter({ hasText: "Edited 2 files" });
+        await line(fold).click();
+        const edit = fold.locator(".step").first();
+        await line(edit).click();
+        const panel = edit.getByRole("tabpanel");
+        await expect(panel.locator(".step-file-link code")).toHaveText("house/heat-pump.md");
+        await expect(panel.getByText("house/heat-pump.md", { exact: true })).toHaveCount(1);
+        await atReadingLine(line(fold));
+        await expect(page).toHaveScreenshot(`actions-edit-dark-${size.name}.png`);
+      });
+    });
+  }
   for (const theme of THEMES) {
     test.describe(`actions ${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
@@ -764,15 +793,15 @@ test.describe("action cards", () => {
   test("F-082 F-087: while a Messaged or T3 Code card's call runs, the status line says that card's words and brings the card into view", async ({
     page,
   }) => {
-    for (const [scene, testId, words] of [
-      ["messaged-started", "messaged-card", "Messaging Marlow"],
-      ["t3-started", "t3-card", "Messaging T3 Code"],
+    for (const [scene, testId, words, name] of [
+      ["messaged-started", "messaged-card", "Messaging Marlow", /^Messaging Marlow: /],
+      ["t3-started", "t3-card", "Messaging T3 Code", /^Messaged T3 Code: /],
     ] as const) {
       await openFixture(page, `scene=${scene}&commands=show`, "light");
       const status = page.getByTestId("status-line");
       await expect(status.getByTestId("status-phrase")).toHaveText(words);
       const card = page.getByTestId(testId);
-      await expect(card.locator(":scope > summary")).toHaveAccessibleName(/^Messaged /);
+      await expect(card.locator(":scope > summary")).toHaveAccessibleName(name);
       await transcript(page).evaluate((element) => (element.scrollTop = 0));
       await status.click();
       await expect(card.locator(":scope > summary")).toBeFocused();
@@ -1246,7 +1275,7 @@ test.describe("action cards", () => {
     await context.close();
   });
 
-  test("F-430: at phone width the sentence wraps to at most two lines, the detail is below it, and the state word is whole", async ({
+  test("F-430: at phone width the sentence wraps to at most two lines, the detail is below it or, for a command, goes on after it, and the state word is whole", async ({
     browser,
   }) => {
     const context = await browser.newContext(
@@ -1270,7 +1299,10 @@ test.describe("action cards", () => {
       ).toBe(true);
       const detail = each.locator(".action-detail");
       if ((await detail.textContent())?.trim()) {
-        expect((await detail.boundingBox())!.y).toBeGreaterThan((await sentence.boundingBox())!.y);
+        const [at, under] = [(await detail.boundingBox())!.y, (await sentence.boundingBox())!.y];
+        // A command's line goes on after its program (#2811); any other detail is below.
+        if ((await each.getAttribute("data-command")) === null) expect(at).toBeGreaterThan(under);
+        else expect(Math.abs(at - under)).toBeLessThanOrEqual(lineHeight);
       }
       expect((await each.boundingBox())!.width).toBeLessThanOrEqual(390);
     }

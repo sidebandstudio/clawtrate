@@ -4,12 +4,14 @@ import { ScriptedAgent } from "@clawtrate/agents";
 import {
   createEngineClient,
   createEngineSession,
+  createStartRecovery,
   engineLink,
+  START_ELSEWHERE,
   DEVICE_SESSION_ENDED,
   type EngineClient,
   type EngineSocket,
 } from "@clawtrate/engine-client";
-import type { ClawtrateState } from "@clawtrate/core";
+import { GIVE_UP_MS, type ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { startEngine } from "@clawtrate/engine";
 import { readFileSync } from "node:fs";
@@ -137,6 +139,9 @@ async function seedOther(owner: EngineClient) {
 }
 
 /** The app's runtime over this Mac's, with the sockets it dialled. */
+/** How often the other computer is tried quietly once its client gave up, here. */
+const QUIET_MS = 400;
+
 async function app(
   local: Awaited<ReturnType<typeof thisMac>>,
   store: ComputerStore,
@@ -156,6 +161,7 @@ async function app(
     deviceName: "Studio Mac",
     ...(now ? { now } : {}),
     revokeWaitMs: 2_000,
+    quietRetryMs: QUIET_MS,
   });
   onTestFinished(() => runtime.client.stop());
   return { runtime, dialled };
@@ -280,6 +286,45 @@ describe("bots on another computer", () => {
     session.dispose();
   });
 
+  it("F-782: keeps a window's starts whose answer never came on its outer record, through each switch: read only on their own engine", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const { runtime } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+    );
+    const recovery = createStartRecovery();
+    const window = runtime.session({}, recovery);
+    onTestFinished(() => window.dispose());
+    const stamp = () => {
+      const { gatewayId, target, hello } = runtime.client.state.connection;
+      return { gatewayId, target, hello };
+    };
+    const startOn = () => {
+      const { gatewayId, target } = runtime.client.state.connection;
+      return recovery.install(
+        recovery.attempt(gatewayId!, target),
+        `import-start:${"2".repeat(32)}`,
+      )!;
+    };
+    const read = (ref: string) => window.apply({ type: "importStarted", ref, stamp: stamp() });
+    const onMac = startOn();
+    expect(await read(onMac)).toEqual({ state: "no-receipt" });
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    await expect(read(onMac)).rejects.toThrow(START_ELSEWHERE);
+    const onOther = startOn();
+    expect(await read(onOther)).toEqual({ state: "no-receipt" });
+    await runtime.use("this");
+    await until(
+      runtime.client.store,
+      (state) =>
+        state.connection.status === "connected" && !state.connection.otherComputer?.current,
+    );
+    expect(await read(onMac)).toEqual({ state: "no-receipt" });
+    await expect(read(onOther)).rejects.toThrow(START_ELSEWHERE);
+  });
+
   it("keeps the session sealed through a restart of the app", async () => {
     const local = await thisMac();
     const other = await otherComputer();
@@ -347,6 +392,75 @@ describe("bots on another computer", () => {
     expect(runtime.client.state.discovery.botsRead).toEqual(listed);
     const back = await otherComputer(other.home, other.engine.port);
     expect(back.host).toBe(other.host);
+    await connectedTo(runtime, "studio");
+    expect(runtime.client.state.connection.wait).toBeUndefined();
+  });
+
+  /** The app on the other computer with its bots read, then that computer gone, on `clock`. */
+  async function goneAway(clock: { at: number }) {
+    const local = await thisMac();
+    const other = await otherComputer();
+    await seedOther(other.owner);
+    const made = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+      () => clock.at,
+    );
+    const session = made.runtime.session({});
+    onTestFinished(() => session.dispose());
+    expect(await made.runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(made.runtime, "studio");
+    await until(made.runtime.client.store, (state) => state.bots.length === 1);
+    await other.owner.stop();
+    await other.engine.close();
+    const since = clock.at;
+    await until(made.runtime.client.store, (state) => state.connection.wait?.failed === 1);
+    // A try that fails a minute and a half in: it keeps trying, in the same wait.
+    clock.at += 90_000;
+    await until(made.runtime.client.store, (state) => state.connection.wait?.failed === 2);
+    expect(made.runtime.client.state.connection.wait).toEqual({ since, failed: 2 });
+    // The next try that fails, five minutes in, is the last by itself.
+    clock.at = since + GIVE_UP_MS;
+    const gaveUp = await until(
+      made.runtime.client.store,
+      (state) => state.connection.wait?.gaveUp !== undefined && state.connection,
+    );
+    expect(gaveUp.wait).toEqual({ since, failed: 3, gaveUp: { why: "unreachable" } });
+    await until(made.runtime.client.store, (state) => state.connection.status === "disconnected");
+    return { ...made, other, session };
+  }
+
+  it("keeps trying through a drop of a minute or two; once it gave up, still tries quietly, and the card goes once a try gets in", async () => {
+    const clock = { at: 1_000_000 };
+    const { runtime, dialled, other } = await goneAway(clock);
+    // A quiet try that fails: the card stays through it, and its bots stay.
+    const shown: ClawtrateState["connection"][] = [];
+    const unsubscribe = runtime.client.store.subscribe(() =>
+      shown.push(runtime.client.state.connection),
+    );
+    const tries = dialled.length;
+    await until(runtime.client.store, (state) => state.connection.wait?.failed === 4);
+    unsubscribe();
+    expect(dialled.length).toBeGreaterThan(tries);
+    for (const each of shown) expect(each.wait?.gaveUp).toEqual({ why: "unreachable" });
+    expect(runtime.client.state.bots.map((bot) => bot.name)).toEqual(["Ada"]);
+    // Back: the next quiet try gets in, with no press, and the card goes.
+    await otherComputer(other.home, other.engine.port);
+    await connectedTo(runtime, "studio");
+    expect(runtime.client.state.connection.wait).toBeUndefined();
+  });
+
+  it("once it gave up, Try now starts a new wait at once, which connects once it is back", async () => {
+    const clock = { at: 1_000_000 };
+    const { runtime, other, session } = await goneAway(clock);
+    clock.at += 60_000;
+    await session.apply({ type: "retry" });
+    const fresh = await until(
+      runtime.client.store,
+      (state) => state.connection.wait?.since === clock.at && state.connection,
+    );
+    expect(fresh.wait?.gaveUp).toBeUndefined();
+    await otherComputer(other.home, other.engine.port);
     await connectedTo(runtime, "studio");
     expect(runtime.client.state.connection.wait).toBeUndefined();
   });

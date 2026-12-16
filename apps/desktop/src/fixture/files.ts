@@ -6,10 +6,17 @@
 //   &files=loaded|loading|empty|error|stale|writing|commands|many|repo|tools|kinds
 //                        (tools: a script, notes and a long report too, for the reader's tools)
 //                        (kinds: a `data` folder in the workspace of tables, JSON, a drawing, a page)
+//                        (save: an `out` folder in the workspace with a file no view draws, sent whole)
+//                        (covers: PDFs sent whole on this Mac's engine (`wifi=`), as it sends them:
+//                        one that draws, one that isn't a PDF, one that won't parse, one past the
+//                        engine's limit; on a gateway, none is sent)
 //                        (error: the first fetch fails; stale: every fetch after the first)
 //   &checkout=1          the task works in a git checkout
 //   &fileload=failed     the first opening of a file fails; Try again succeeds
 //   window.fileReadsHeld while true, every opening of a file waits (its loading state)
+//   window.fileReadsSeen when set to a list, every path read is added to it
+//   window.ledgerChanged when true, report/ledger.pdf (files=covers) reads as a new version,
+//                        changed a minute later, in its reads and in the lists fetched after
 
 import {
   newRun,
@@ -44,12 +51,23 @@ export const FILE_STATES = [
   "repo",
   "tools",
   "kinds",
+  "save",
+  "covers",
 ] as const;
 export type FileState = (typeof FILE_STATES)[number];
 
 const MINUTE = 60_000;
 
-export type FileParams = { state: FileState | null; checkout: boolean; failFirstOpen: boolean };
+/** The bytes of `out/archive.bin` in the save scene: not text, so no view draws them. */
+const ARCHIVE = Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x01, 0xfe, 0xff, 0x00, 0x2a]);
+
+export type FileParams = {
+  state: FileState | null;
+  checkout: boolean;
+  failFirstOpen: boolean;
+  /** The app is on this Mac's engine (`?wifi=`), which sends a PDF whole; a gateway never does. */
+  engine?: boolean;
+};
 
 export function fileParams(params: URLSearchParams): FileParams {
   const state = params.get("files");
@@ -57,6 +75,7 @@ export function fileParams(params: URLSearchParams): FileParams {
     state: (FILE_STATES as readonly string[]).includes(state ?? "") ? (state as FileState) : null,
     checkout: params.get("checkout") === "1",
     failFirstOpen: params.get("fileload") === "failed",
+    engine: params.has("wifi"),
   };
 }
 
@@ -210,6 +229,57 @@ export function toneRecording(): Uint8Array {
   return out;
 }
 
+/** A one-page PDF made for this fixture: a blue band, a title and a red block on a white page. */
+export function coverPdf(): Uint8Array {
+  const content =
+    "0.13 0.35 0.65 rg 56 690 500 70 re f\nBT /F1 28 Tf 56 630 Td (Quarterly disk report) Tj ET\n0.75 0.2 0.2 rg 56 260 240 320 re f";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+  ];
+  let pdf = "%PDF-1.7\n";
+  const offsets = objects.map((body, index) => {
+    const at = pdf.length;
+    pdf += `${index + 1} 0 obj\n${body}\nendobj\n`;
+    return at;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const at of offsets) pdf += `${String(at).padStart(10, "0")} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return utf8Bytes(pdf);
+}
+
+/** A PDF made for this fixture of `count` pages, each titled with `title` and its number. */
+export function pagesPdf(title: string, count: number): Uint8Array {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    `<< /Type /Pages /Kids [${Array.from({ length: count }, (_, i) => `${4 + i * 2} 0 R`).join(" ")}] /Count ${count} >>`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  for (let page = 1; page <= count; page += 1) {
+    const content = `BT /F1 28 Tf 56 700 Td (${title}, page ${page}) Tj ET`;
+    objects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + (page - 1) * 2} 0 R >>`,
+      `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    );
+  }
+  let pdf = "%PDF-1.7\n";
+  const offsets = objects.map((body, index) => {
+    const at = pdf.length;
+    pdf += `${index + 1} 0 obj\n${body}\nendobj\n`;
+    return at;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const at of offsets) pdf += `${String(at).padStart(10, "0")} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return utf8Bytes(pdf);
+}
+
 /** One second of a solid blue 64 x 36 frame, VP8 in WebM, made for this fixture with ffmpeg's colour source. */
 const CLIP_WEBM =
   "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAKwEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHGTbuMU6uEElTDZ1OsggEiTbuMU6uEHFO7a1OsggKa7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBNgIRMYXZmV0GETGF2ZkSJiECPQAAAAAAAFlSua9euAQAAAAAAAE7XgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhAX14QDgkLCBQLqBJJqBAlWwhFW5gQFV7oEA7AEAAAAAAAACAAASVMNn0HNzzWPAi2PFiAAAAAAAAAABZ8iYRaOHRU5DT0RFUkSHi0xhdmMgbGlidnB4Z8ihRaOIRFVSQVRJT05Eh5MwMDowMDowMS4wMDAwMDAwMDAAH0O2dUEd54EAo8GBAACAkAMAnQEqQAAkAABHCIWFiIWEiAICAnWqA/gD+gIHO3nizzMeXgD+99Sf/5lzWg97/zLz/9uQ8vwqf/tsIKOWgQBkANEBAAEQEAAYABhYL/QACIwAAKOWgQDIANEBAAEQEAAYABhYL/QACIwAAKOWgQEsANEBAAEQEAAYABhYL/QACIwAAKOWgQGQANEBAAEQEAAYABhYL/QACIwAAKOWgQH0ANEBAAEQEAAYABhYL/QACIwAAKOWgQJYANEBAAEQEAAYABhYL/QACIwAAKOVgQK8ALEBAAEQEBRgAGFgv9AAIjAAo5aBAyAA0QEAARAQABgAGFgv9AAIjAAAo5aBA4QA0QEAARAQABgAGFgv9AAIjAAAHFO7a5G7j7OBALeK94EB8YIBd/CBAw==";
@@ -345,9 +415,66 @@ function taskFiles(now: number, params: FileParams): FixtureFile[] {
         mimeType: "text/plain",
       },
     );
+  if (params.state === "covers")
+    files.push(
+      // Not a PDF, though named one: its row keeps its icon.
+      {
+        path: "report/scan.pdf",
+        kind: "modified",
+        ago: 1,
+        content: Uint8Array.from({ length: 2048 }, (_, i) => (i * 13) & 255),
+        mimeType: "application/pdf",
+      },
+      {
+        path: "report/quarterly.pdf",
+        kind: "modified",
+        ago: 2,
+        content: coverPdf(),
+        mimeType: "application/pdf",
+      },
+      // A PDF's start, then bytes no PDF reader can read.
+      {
+        path: "report/draft.pdf",
+        kind: "read",
+        ago: 2,
+        content: utf8Bytes(`%PDF-1.7\n${"no objects here\n".repeat(64)}`),
+        mimeType: "application/pdf",
+      },
+      // PDFs of several pages, to read at a page and a zoom.
+      {
+        path: "report/ledger.pdf",
+        kind: "read",
+        ago: 2,
+        content: pagesPdf("Ledger", 6),
+        mimeType: "application/pdf",
+      },
+      {
+        path: "report/minutes.pdf",
+        kind: "read",
+        ago: 2,
+        content: pagesPdf("Minutes", 4),
+        mimeType: "application/pdf",
+      },
+      // Past the rows' cap: never read for a cover. Past the engine's limit too: it sends none of it.
+      {
+        path: "report/archive.pdf",
+        kind: "read",
+        ago: 3,
+        size: 6_291_456,
+        mimeType: "application/pdf",
+        limit: { code: "text-too-large", size: 6_291_456, limit: 5_242_880 },
+      },
+    );
   void now;
   return files;
 }
+
+/** The ledger's new version, when a check asked for it (`window.ledgerChanged`), is a minute newer. */
+const ledgerChanged = (path: string) =>
+  path === "report/ledger.pdf" &&
+  (globalThis as { ledgerChanged?: boolean }).ledgerChanged === true;
+const changedAt = (file: FixtureFile, now: number) =>
+  now - file.ago * MINUTE + (ledgerChanged(file.path) ? MINUTE : 0);
 
 function toTaskFile(file: FixtureFile, now: number): TaskFile {
   const bytes = file.content ?? (file.text !== undefined ? utf8Bytes(file.text) : null);
@@ -358,7 +485,7 @@ function toTaskFile(file: FixtureFile, now: number): TaskFile {
     kind: file.kind,
     missing: file.missing === true,
     size: file.size ?? bytes?.length ?? null,
-    updatedAt: now - file.ago * MINUTE,
+    updatedAt: changedAt(file, now),
   };
 }
 
@@ -582,8 +709,28 @@ export function fileAnswers(now: number, params: FileParams) {
             size: size ?? utf8Bytes(text).length,
           })),
         }
-      : WORKSPACE;
+      : params.state === "save"
+        ? {
+            ...WORKSPACE,
+            "": [{ name: "out", kind: "directory", ago: 2 }, ...WORKSPACE[""]!],
+            out: [{ name: "archive.bin", kind: "file", ago: 2, size: ARCHIVE.length }],
+          }
+        : WORKSPACE;
   const read = (path: string, workspace: boolean): FileRead => {
+    // As the engine answers a file no view draws: its facts, its limit and its whole bytes.
+    if (params.state === "save" && workspace && path === "out/archive.bin")
+      return {
+        status: "cannot-show",
+        facts: {
+          name: "archive.bin",
+          path,
+          size: ARCHIVE.length,
+          updatedAt: now - 2 * MINUTE,
+          mimeType: "application/octet-stream",
+        },
+        limit: { code: "not-text-or-media", mimeType: null },
+        file: { bytes: ARCHIVE.length, transfer: { id: null, chunks: 1, data: toBase64(ARCHIVE) } },
+      };
     const file =
       files.find((each) => each.path === path) ??
       (workspace ? kinds.find((each) => each.path === path) : undefined) ??
@@ -610,10 +757,31 @@ export function fileAnswers(now: number, params: FileParams) {
       name: file.path.split("/").pop()!,
       path,
       size: toTaskFile(file, now).size,
-      updatedAt: now - file.ago * MINUTE,
+      updatedAt: changedAt(file, now),
       mimeType: file.mimeType ?? null,
     };
+    // A gateway's readers send no PDF at all.
+    if (file.mimeType === "application/pdf" && !params.engine)
+      return {
+        status: "cannot-show",
+        facts,
+        limit: { code: "not-text-or-media", mimeType: "application/pdf" },
+      };
     if (file.limit) return { status: "cannot-show", facts, limit: file.limit };
+    // A PDF, as the engine sends one: no view of the reader's draws it, so its whole bytes.
+    // `window.ledgerChanged`: a check sets it to have the ledger read as a new version of itself.
+    if (file.mimeType === "application/pdf" && file.content) {
+      const content = ledgerChanged(path) ? pagesPdf("Ledger, revised", 6) : file.content;
+      return {
+        status: "cannot-show",
+        facts,
+        limit: { code: "not-text-or-media", mimeType: null },
+        file: {
+          bytes: content.length,
+          transfer: { id: null, chunks: 1, data: toBase64(content) },
+        },
+      };
+    }
     // In the writing scene, the note is read again once its edit lands, and has changed.
     if (params.state === "writing" && path === "notes/disk-2026-11-16.md") noteReads += 1;
     const written =
@@ -674,7 +842,11 @@ export function fileAnswers(now: number, params: FileParams) {
       }
       case "readTaskFile":
       case "readWorkspaceFile": {
-        opens += 1;
+        // A picture's or a PDF's row reads it for its small picture: only a file opened counts as
+        // an opening.
+        if (!/\.(png|jpe?g|gif|webp|avif|bmp|pdf)$/i.test(command.path)) opens += 1;
+        // `window.fileReadsSeen`: when a check sets it, every path read is added to it.
+        (globalThis as { fileReadsSeen?: string[] }).fileReadsSeen?.push(command.path);
         // `window.fileReadsHeld`: a check holds every read of a file until it lets them go.
         const held = globalThis as { fileReadsHeld?: boolean };
         while (held.fileReadsHeld === true) await new Promise((wait) => setTimeout(wait, 20));

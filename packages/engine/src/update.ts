@@ -127,7 +127,7 @@ export interface UpdateOptions {
   fetch: UpdateFetch;
   run: UpdateRun;
   /** Where the service's unit is, and how its programs are run (`service.ts`). */
-  service: Pick<ServiceOptions, "unitFolder" | "uid" | "starter">;
+  service: Pick<ServiceOptions, "unitFolder" | "uid" | "starter" | "stopWaitMs">;
   /** Asks the engine on `home` for its status; rejects when none answers. */
   ask: (home: string) => Promise<ControlAnswer>;
   stdout: Writable;

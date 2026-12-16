@@ -979,6 +979,8 @@ const PROVIDER_NAMES: Record<string, string> = {
   minimax: "MiniMax",
   "minimax-portal": "MiniMax",
   "opencode-go": "OpenCode Go",
+  // The engine's agent, which the iPhone names by its provider.
+  opencode: "OpenCode",
   openrouter: "OpenRouter",
   google: "Google",
   mistral: "Mistral",

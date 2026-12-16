@@ -226,6 +226,20 @@ describe("accounts' words on the engine", () => {
   });
 });
 
+it("refreshes accounts when only a named subscription's model list changes", () => {
+  const shell = (modelsAt: number) =>
+    shellOf(
+      [subscription("codex", { id: "work", isDefault: false, modelsListed: true, modelsAt })],
+      [agentRow("codex")],
+    );
+  const before = shell(10);
+  const first = foldAccounts(welcomedOn(MAC), before, READ, 10);
+  expect(foldAccounts(first, before, READ, 11, before.subscriptions)).toBe(first);
+  const after = foldAccounts(first, shell(12), READ, 12, before.subscriptions);
+  expect(after.accounts.readAt).toBe(12);
+  expect(after.accounts.models).toBe(first.accounts.models);
+});
+
 describe("accounts on the engine", () => {
   it("lists each default subscription as an account with the agent's default model", async () => {
     const { address } = await engine([]);
@@ -240,6 +254,8 @@ describe("accounts on the engine", () => {
     expect(accounts.accounts.map((each) => [each.id, each.provider, each.status])).toEqual([
       ["codex:codex", "codex", "ok"],
       ["claude:claude", "claude", "ok"],
+      ["opencode:opencode", "opencode", "ok"],
+      ["kiro:kiro", "kiro", "ok"],
     ]);
     expect(accounts.models).toEqual([
       expect.objectContaining({ provider: "codex", id: DEFAULT_MODEL, name: "Codex's default" }),
@@ -248,6 +264,12 @@ describe("accounts on the engine", () => {
         id: DEFAULT_MODEL,
         name: "Claude Code's default",
       }),
+      expect.objectContaining({
+        provider: "opencode",
+        id: DEFAULT_MODEL,
+        name: "OpenCode's default",
+      }),
+      expect.objectContaining({ provider: "kiro", id: DEFAULT_MODEL, name: "Kiro's default" }),
     ]);
     expect(defaultModelName("claude")).toBe("Claude Code's default");
   });
@@ -267,7 +289,7 @@ describe("accounts on the engine", () => {
       state.accounts.accounts.find((each) => each.id === added),
     );
     expect(account).toMatchObject({ provider: "codex", label: "Work", status: "ok" });
-    expect(me.client.state.accounts.accounts).toHaveLength(3);
+    expect(me.client.state.accounts.accounts).toHaveLength(5);
 
     // New bot's own Create: the account, its provider and the one model it offers.
     const { botId } = await me.apply({
@@ -355,7 +377,7 @@ describe("accounts on the engine", () => {
     const asked = me.sockets[0]!.sent.filter((frame) => frame.kind === "agents.look");
     expect(asked.map((frame) => frame.payload)).toEqual([
       {},
-      { subscription: "codex", again: true },
+      { subscription: "codex", again: true, fresh: true },
     ]);
   });
 

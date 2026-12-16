@@ -1,11 +1,16 @@
 import {
+  initialState,
+  type ConnectionState,
   noDesktopUpdates,
   type DesktopUpdateSnapshot,
   type DesktopUpdates,
   type DesktopUpdateReply,
 } from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { it, expect, vi } from "vitest";
-import { UpdateReading } from "../src/update-reading.ts";
+import { EngineUpdate } from "../src/Updates.tsx";
+import { engineBehind, UpdateReading } from "../src/update-reading.ts";
 
 const base: DesktopUpdateSnapshot = {
   revision: 3,
@@ -328,4 +333,73 @@ it("F-554: lists arriving keep a command's feedback on the screen", async () => 
   h.event({ ...base, listsRevision: 1, whatsNew: { coming: [], running: ["This build (#1)"] } });
   expect(h.reader.get().snapshot?.whatsNew?.running).toEqual(["This build (#1)"]);
   expect(h.reader.get().message).toBe("Couldn't get a reply to the update check.");
+});
+
+const paired: ConnectionState = {
+  ...initialState.connection,
+  status: "connected",
+  engine: true,
+  computer: "Devbox",
+  serverVersion: "0.2.9",
+  scopes: ["read", "operate", "manage"],
+};
+
+it("F-748: only an older release of a connected engine needs an update", () => {
+  const app = { ...base, runningVersion: "0.2.10" };
+  const host = { kind: "desktop", version: "0.2.10", devGateway: null } as const;
+  expect(engineBehind(paired, app, host)).toEqual({
+    computer: "Devbox",
+    version: "0.2.9",
+    app: "0.2.10",
+  });
+  for (const serverVersion of [
+    "0.2.10",
+    "0.2.11",
+    "0.3.0",
+    "1.0.0",
+    "0.0.0-ci.1",
+    "source",
+    "unversioned",
+    "0.2",
+    null,
+  ])
+    expect(engineBehind({ ...paired, serverVersion }, app, host), String(serverVersion)).toBeNull();
+  for (const runningVersion of ["0.3.0-beta.1", "dev", null])
+    expect(engineBehind(paired, { ...app, runningVersion }, host)).toBeNull();
+  expect(
+    engineBehind(
+      paired,
+      { ...app, state: { kind: "failed", stage: "check", reason: "development-build" } },
+      host,
+    ),
+  ).toBeNull();
+  expect(engineBehind({ ...paired, status: "disconnected" }, app, host)).toBeNull();
+  const gateway = { ...paired };
+  delete gateway.engine;
+  expect(engineBehind(gateway, app, host)).toBeNull();
+});
+
+it("F-748: an owner sees the command for a service on this Mac, but not the bundled engine", () => {
+  const owner = { ...paired, computer: "this Mac", scopes: [...paired.scopes, "owner"] };
+  const row = (connection: ConnectionState) => {
+    const engine = engineBehind(connection, base, {
+      kind: "desktop",
+      version: "1.0.0",
+      devGateway: null,
+    });
+    return renderToStaticMarkup(
+      createElement(EngineUpdate, { engine: engine ?? undefined }),
+    ).replace(/<[^>]*>/g, "");
+  };
+  expect(row(paired)).toContain("Run clawtrate-engine update on Devbox.");
+  expect(row(owner)).toContain("Run clawtrate-engine update on this Mac.");
+  expect(row({ ...owner, bundledEngine: true })).toBe("");
+  expect(row({ ...paired, bundledEngine: true })).toBe("");
+});
+
+it("F-748: the web host supplies its version when there is no desktop updater", async () => {
+  const host = { kind: "web", version: "1.0.0", devGateway: null } as const;
+  const snapshot = await noDesktopUpdates.get();
+  expect(engineBehind(paired, snapshot, host)?.app).toBe("1.0.0");
+  expect(engineBehind({ ...paired, bundledEngine: true }, snapshot, host)).toBeNull();
 });

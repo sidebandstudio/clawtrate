@@ -205,7 +205,7 @@ describe("the main window and a task on the engine", () => {
     });
     const html = text(draw(true, undefined, listed));
     expect(html).toContain(
-      'aria-label="Model: Codex\'s default" disabled="" data-testid="task-model-select"',
+      'aria-label="Model: Codex\'s default" data-label="hidden" disabled="" data-testid="task-model-select"',
     );
     expect(html).toContain('data-testid="task-effort-select"');
     expect(html).toContain('data-testid="task-fast-mode-switch"');
@@ -478,7 +478,9 @@ describe("a task's Files tab", () => {
         const html = draw(engine);
         expect(html).toMatch(/id="work-tab-files"[^>]*aria-selected="true"/);
         expect(html).toContain('data-testid="files"');
-        expect(html).toContain('<span class="file-name">Ada&#x27;s workspace</span>');
+        // The bot's folder, offered as one row at the Library's foot, read by its full name.
+        expect(html).toContain('aria-label="Ada&#x27;s workspace, all files, by folder"');
+        expect(html).toContain('<span class="file-name">Workspace</span>');
         expect(html).not.toContain("available yet");
       }
     } finally {
@@ -571,18 +573,18 @@ describe("a file opened from the Files tab on the engine", () => {
 });
 
 describe("Settings' parts on the engine", () => {
-  it("offers search no Computer section, and no words for what is hidden", () => {
+  it("offers search no words for what is hidden", () => {
     const engine = settingEntries(true);
-    expect(engine.map(([section]) => section)).not.toContain("computer");
     const words = engine.flatMap(([, name, line]) => [name, line ?? ""]).join(" ");
     for (const hidden of ["T3 Code", "OpenClaw", "budgets", "skills", "paired devices"])
       expect(words).not.toContain(hidden);
     // Each entry left keeps its name and, where it has one, its own line.
     expect(engine.map(([, name]) => name)).toEqual([
       "Providers",
-      "General",
       "Usage",
       "Machines",
+      "General",
+      "Appearance",
       "Updates",
     ]);
     // Providers has no default model on the engine: found by its name alone.
@@ -616,7 +618,8 @@ describe("the engine's first launch on a clean Mac", () => {
   it("draws the rail and its connection while connecting and once welcomed", () => {
     const connecting = draw(true, READS, launch("connecting", []));
     expect(connecting).toContain('aria-label="Bots"');
-    expect(connecting).toContain('aria-label="This computer, reconnecting."');
+    // The rail's foot says the strip's wait.
+    expect(connecting).toContain('aria-label="This computer, connecting to your machine."');
     for (const scopes of [[], ["owner", "operate", "manage"]]) {
       const welcomed = draw(true, READS, launch("connected", scopes));
       expect(welcomed).toContain('aria-label="Bots"');

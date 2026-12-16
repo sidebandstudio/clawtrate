@@ -12,7 +12,7 @@
   - term: Schedule
   - definition: Weekdays at 8:00 AM
   - term: Time zone
-  - definition: New York America/New_York
+  - definition: New York
   - term: Next run
   - definition: Tomorrow, Tue Nov 17, 8:00 AM New York time
   - region "Runs":
@@ -40,32 +40,30 @@
     - button "Show the new version"
     - button "Save mine anyway"
     - group:
+      - text: Routine name
+      - textbox "Routine name":
+        - /placeholder: Morning briefing
+        - text: Morning digest, short
       - text: Bot
-      - paragraph: Marlow. To run it on another bot, make a new routine.
-      - text: Name
-      - textbox "Name": Morning digest, short
-      - text: Instruction
-      - textbox "Instruction":
-        - /placeholder: "What should Marlow do each time? For example: Summarise yesterday's notes and list anything I need to answer."
+      - paragraph: Marlow
+      - text: Instructions
+      - textbox "Instructions":
+        - /placeholder: What should Marlow do each time?
         - text: Summarise the notes I added yesterday, and list anything I need to answer today.
-      - text: When
-      - radiogroup "When":
-        - listitem:
-          - radio "Every day"
-        - listitem:
-          - radio "Weekdays" [checked]
-        - listitem:
-          - radio "Some days of the week"
-        - listitem:
-          - radio "Every few hours or minutes"
-        - listitem:
-          - radio "Once"
-      - text: At
-      - textbox "At": 08:00
+      - text: Repeats
+      - combobox "Repeats":
+        - option "Every day"
+        - option "Weekdays" [selected]
+        - option "Weekly"
+        - option "Choose days"
+        - option "Every few hours or minutes"
+        - option "Once"
+      - text: Time New York
+      - textbox "Time": 08:00
+      - paragraph: Next run · Tue Nov 17 at 8:00 AM
       - text: Time zone
       - combobox "Time zone":
         - option "Auto-detect (New York)"
-      - paragraph: "Runs weekdays at 8:00 AM, New York time. Next: Tue Nov 17, 8:00 AM, then Wed Nov 18, Thu Nov 19."
       - group: More
     - button "Cancel"
 - status

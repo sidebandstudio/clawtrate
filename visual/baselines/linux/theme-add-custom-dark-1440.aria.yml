@@ -1,0 +1,127 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Accounts"
+    - button "Usage"
+    - button "Gateway"
+    - button "General"
+    - button "Appearance"
+    - button "Updates"
+    - paragraph: Clawtrate 0.1.0
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Appearance":
+  - heading "Appearance" [level=3]
+  - radiogroup "Appearance":
+    - radio "System"
+    - radio "Light"
+    - radio "Dark" [checked]
+  - heading "Themes" [level=4]
+  - button "Add theme"
+  - list "Themes":
+    - listitem:
+      - button "Clawtrate" [pressed]
+      - button "Clawtrate, light"
+      - button "Clawtrate, dark" [pressed]
+      - button "Options for Clawtrate"
+    - listitem:
+      - button "Iris"
+      - button "Iris, light"
+      - button "Iris, dark"
+      - button "Options for Iris"
+    - listitem:
+      - button "Ocean"
+      - button "Ocean, light"
+      - button "Ocean, dark"
+      - button "Options for Ocean"
+    - listitem:
+      - button "Grove"
+      - button "Grove, light"
+      - button "Grove, dark"
+      - button "Options for Grove"
+    - listitem:
+      - button "Ember"
+      - button "Ember, light"
+      - button "Ember, dark"
+      - button "Options for Ember"
+    - listitem:
+      - button "Blossom"
+      - button "Blossom, light"
+      - button "Blossom, dark"
+      - button "Options for Blossom"
+    - listitem:
+      - button "Moonrise"
+      - button "Moonrise, light"
+      - button "Moonrise, dark"
+      - button "Options for Moonrise"
+    - listitem:
+      - button "Lagoon"
+      - button "Lagoon, light"
+      - button "Lagoon, dark"
+      - button "Options for Lagoon"
+    - listitem:
+      - button "Solstice"
+      - button "Solstice, light"
+      - button "Solstice, dark"
+      - button "Options for Solstice"
+    - listitem:
+      - button "Graphite"
+      - button "Graphite, light"
+      - button "Graphite, dark"
+      - button "Options for Graphite"
+    - listitem:
+      - button "Orchid"
+      - button "Orchid, light"
+      - button "Orchid, dark"
+      - button "Options for Orchid"
+    - listitem:
+      - button "Afterglow"
+      - button "Afterglow, light"
+      - button "Afterglow, dark"
+      - button "Options for Afterglow"
+  - heading "Your messages" [level=4]
+  - radiogroup "Your messages":
+    - radio "Accent" [checked]
+    - radio "Neutral"
+  - dialog "Add theme":
+    - heading "Add theme" [level=2]
+    - button "Close"
+    - group "Add theme using":
+      - button "Custom colors" [pressed]
+      - button "Import JSON"
+    - text: Theme name
+    - textbox "Theme name":
+      - /placeholder: My theme
+    - group "Appearance to edit":
+      - button "Light"
+      - button "Dark" [pressed]
+    - text: Background
+    - textbox "Background color": "#101112"
+    - code: "#101112"
+    - text: Sidebar
+    - textbox "Sidebar color": "#0b0c0d"
+    - code: "#0b0c0d"
+    - text: Accent
+    - textbox "Accent color": "#3ee6c1"
+    - code: "#3ee6c1"
+    - text: Your messages
+    - textbox "Your messages color": "#3ee6c1"
+    - code: "#3ee6c1"
+    - text: Text
+    - textbox "Text color": "#f3f3f2"
+    - code: "#f3f3f2"
+    - text: Secondary
+    - textbox "Secondary color": "#046c63"
+    - code: "#046c63"
+    - paragraph: Clawtrate adjusts contrast to keep text readable.
+    - button "Cancel"
+    - button "Save theme"
+  - status
+- status

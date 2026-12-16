@@ -9,10 +9,11 @@ import type { ClawtrateState, EngineAgent } from "../packages/core/src/index.ts"
 import {
   contextFor,
   expect,
-  openFixture,
   NOW,
+  openFixture,
   OTTO_DISK,
   picture,
+  settingsPage,
   SIZES,
   type Theme,
 } from "./fixture.ts";
@@ -146,7 +147,7 @@ async function open(
     { change, removal, phone, joins, joined: JOINED, agents: AGENTS },
   );
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings
     .getByRole("button", { name: /^Machines/ })
     .first()
@@ -306,11 +307,26 @@ for (const theme of ["dark", "light"] as const) {
         const settings = await open(page, theme, onBox({ status: "reconnecting", wait }));
         await machinePage(page, settings, "ssh");
         const card = settings.getByTestId("other-waiting");
-        await expect(card.getByRole("status")).toHaveText(
-          "Still connecting to homelab…Check that the machine is online.",
-        );
+        await expect(card.getByRole("status")).toHaveText("Still connecting to homelab…");
         await expect(card.getByRole("button", { name: "Try now" })).toBeVisible();
         await expect(settings.getByText(/Can't reach/)).toHaveCount(0);
+      });
+
+      test("F-150: the SSH machine's page once the host gave up: what to check, and Try again", async ({
+        page,
+      }) => {
+        const wait = {
+          since: NOW.getTime() - 70_000,
+          failed: 4,
+          gaveUp: { why: "unreachable" as const },
+        };
+        const settings = await open(page, theme, onBox({ status: "reconnecting", wait }));
+        await machinePage(page, settings, "ssh");
+        const card = settings.getByTestId("other-waiting");
+        await expect(card.getByRole("status")).toHaveText(
+          "Can't reach homelab.Check that the machine is online.",
+        );
+        await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
         await picture(page, name("ssh-unreachable"));
       });
 
