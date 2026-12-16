@@ -10,6 +10,7 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { readIdSet, readPreference, writeIdSet, writePreference } from "./preferences.ts";
+import { rosterScope } from "./roster.ts";
 import { isUnread, markSeen, unreadSeenOf, type SeenMap } from "./unread.ts";
 
 export { unreadSeenOf };
@@ -205,6 +206,12 @@ function readJson<T extends object>(key: string): T {
 
 const SEEN_KEY = "seen";
 
+function readUnfolded(scope: string | null) {
+  const key = `unfolded:${scope}`;
+  // Older versions kept one set across computers. Each roster inherits only its own bots.
+  return { scope, ids: readIdSet(readPreference(key) === null ? "unfolded" : key) };
+}
+
 /**
  * A bot of one gateway: its id, and the host's target and the gateway it was seen on. The target
  * holds across reconnects to one gateway, while its name is still unknown; it rises only when the
@@ -227,9 +234,21 @@ export function useSelection(
   const [botId, setBotId] = useState<string | null>(() => readPreference("bot"));
   const [taskByBot, setTaskByBot] = useState<Record<string, string>>(() => readJson("tasks"));
   const [seen, setSeen] = useState<SeenMap>(() => readJson(SEEN_KEY));
-  const [unfolded, setUnfolded] = useState(() => readIdSet("unfolded"));
-  const [folded, setFolded] = useState(() => readPreference("folded"));
-  useEffect(() => writeIdSet("unfolded", unfolded), [unfolded]);
+  // During a switch the previous computer's bots can still be on screen.
+  const scope = rosterScope({
+    gatewayId: state.discovery.botsRead?.gatewayId ?? state.connection.gatewayId,
+    gatewayUrl: state.connection.gatewayUrl,
+  });
+  const [held, setHeld] = useState(() => readUnfolded(scope));
+  if (held.scope !== scope) setHeld(readUnfolded(scope));
+  const unfolded = held.ids;
+  const [folded, setFolded] = useState(() => {
+    const saved = readPreference("folded");
+    return saved === "true" ? botId : saved;
+  });
+  useEffect(() => {
+    if (scope !== null) writeIdSet(`unfolded:${scope}`, unfolded);
+  }, [scope, unfolded]);
   useEffect(() => writePreference("folded", folded), [folded]);
   const [showAll, setShowAll] = useState<Set<string>>(() => new Set());
   /** Tasks marked unread while open: leaving them does not mark them read again. */
@@ -294,11 +313,11 @@ export function useSelection(
     if (bot && folded !== bot.id && folded !== null) setFolded(null);
   }
   // A list still loading can be empty even when the saved bots are all there.
-  if (state.discovery.status === "ready" && (unfolded.size || folded)) {
+  if (held.scope === scope && state.discovery.status === "ready" && (unfolded.size || folded)) {
     const known = new Set(state.bots.map((each) => each.id));
     if (folded && !known.has(folded)) setFolded(null);
     if ([...unfolded].some((id) => !known.has(id)))
-      setUnfolded((ids) => new Set([...ids].filter((id) => known.has(id))));
+      setHeld({ scope, ids: new Set([...unfolded].filter((id) => known.has(id))) });
   }
   const keepIfLeftOut = useCallback(
     (id: string) => {
@@ -427,11 +446,11 @@ export function useSelection(
     const open = isOpen(id);
     if (open) next.delete(id);
     else next.add(id);
-    setUnfolded(next);
+    setHeld({ scope, ids: next });
     if (id === bot?.id) setFolded(open ? id : null);
   };
   const foldAll = (fold: boolean) => {
-    setUnfolded(new Set(fold ? [] : listed.map((each) => each.id)));
+    setHeld({ scope, ids: new Set(fold ? [] : listed.map((each) => each.id)) });
     setFolded(fold ? (bot?.id ?? null) : null);
   };
 

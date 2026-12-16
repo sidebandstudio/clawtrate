@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
+import { rosterScope } from "../src/roster.ts";
 import { ALL_BOTS_FROM } from "../src/RailParts.tsx";
 import {
   act,
@@ -67,7 +68,9 @@ describe("the rail's structure", () => {
     await press(byLabel(tree, "Otto's chats")!);
     expect(byLabel(tree, "Otto's chats")!.props["aria-expanded"]).toBe(true);
     expect(botRow(tree, pipId)!.props["aria-current"]).toBe("true");
-    expect(JSON.parse(storage.get("clawtrate.unfolded")!)).toEqual([ottoId]);
+    expect(
+      JSON.parse(storage.get(`clawtrate.unfolded:${rosterScope(me.client.state.connection)}`)!),
+    ).toEqual([ottoId]);
     await pressBot(tree, ottoId);
     await pressBot(tree, pipId);
     expect(tree.root.findAllByProps({ "data-testid": "task-list" })).toHaveLength(2);
@@ -79,6 +82,42 @@ describe("the rail's structure", () => {
     await act(async () => {
       tree.unmount();
     });
+  });
+
+  it("keeps explicit unfolds when another computer loads its own bots", async () => {
+    storage.clear();
+    const first = await peer((await engine([])).address);
+    const other = await peer((await engine([])).address);
+    const otto = await bot(first, "Otto");
+    const pip = await bot(first, "Pip");
+    await bot(other, "Ada");
+    storage.set("clawtrate.bot", otto);
+    storage.set("clawtrate.unfolded", JSON.stringify([pip, "removed"]));
+    let tree = await drawRail(first);
+    const key = `clawtrate.unfolded:${rosterScope(first.client.state.connection)}`;
+    expect(JSON.parse(storage.get(key)!)).toEqual([pip]);
+    await act(async () => tree.unmount());
+    tree = await drawRail(other);
+    await press(byLabel(tree, "Fold all bots")!);
+    await act(async () => tree.unmount());
+    tree = await drawRail(first);
+    expect(byLabel(tree, "Pip's chats")!.props["aria-expanded"]).toBe(true);
+    expect(JSON.parse(storage.get(key)!)).toEqual([pip]);
+    await act(async () => tree.unmount());
+  });
+
+  it("migrates the old folded flag to the saved bot and keeps its id on restart", async () => {
+    storage.clear();
+    const me = await peer((await engine([])).address);
+    const id = await bot(me, "Otto");
+    storage.set("clawtrate.bot", id);
+    storage.set("clawtrate.folded", "true");
+    for (let start = 0; start < 2; start++) {
+      const tree = await drawRail(me);
+      expect(byLabel(tree, "Otto's chats")!.props["aria-expanded"]).toBe(false);
+      expect(storage.get("clawtrate.folded")).toBe(id);
+      await act(async () => tree.unmount());
+    }
   });
 
   it("F-767: opens a bot where it was left: the task it had open, else its main conversation", async () => {
