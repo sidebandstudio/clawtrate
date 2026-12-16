@@ -28,7 +28,7 @@ test.describe("the title pill", () => {
 test.describe("the rail", () => {
   test.use(contextFor(WIDE, "light"));
 
-  test("F-790: Show N more lists older tasks and the open task stays visible when folded", async ({
+  test("F-792: Show N more lists older tasks and the open task stays visible when folded", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
@@ -60,7 +60,7 @@ test.describe("the rail", () => {
     await expect(rows).toHaveCount(4);
   });
 
-  test("F-789: unfolding another bot leaves the conversation alone and survives opening other bots and reloading", async ({
+  test("F-791: unfolding another bot leaves the conversation alone and survives opening other bots and reloading", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");

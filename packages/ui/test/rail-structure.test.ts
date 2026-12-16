@@ -34,7 +34,7 @@ const byLabel = (tree: Renderer, label: string) =>
   tree.root.findAll((node) => node.props["aria-label"] === label && node.type === "button")[0];
 
 describe("the rail's structure", () => {
-  it("F-789: a bot's tasks open under it and only manually unfolded bots stay open", async () => {
+  it("F-791: a bot's tasks open under it and only manually unfolded bots stay open", async () => {
     storage.clear();
     const { address } = await engine([[{ type: "say", pieces: ["Checked."] }]]);
     const me = await peer(address);
