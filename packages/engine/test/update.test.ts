@@ -63,7 +63,7 @@ import {
 import { UPDATE_KEYS } from "../src/update-keys.ts";
 import { openRecord } from "../src/record.ts";
 import { copyName, KEPT_MS, keptUntil, SWITCH_FILE, WRITTEN_FILE } from "../src/record-copy.ts";
-import { BEFORE_QUOTES, createTask, sendMessage, taskIdOf } from "./helpers.ts";
+import { BEFORE_LAST_MIGRATION, createTask, sendMessage, taskIdOf } from "./helpers.ts";
 
 const FEED = "https://feed.example/engine/feed.json";
 const PACKAGE = "https://files.example/engine/package.tar.gz";
@@ -1655,7 +1655,9 @@ function seedRecord(home: string): string {
   sendMessage(record, taskId, "send-2", 3000);
   record.close();
   const lower = new DatabaseSync(path);
-  lower.exec(`${BEFORE_QUOTES} UPDATE meta SET value = '${BEFORE}' WHERE key = 'schema_version';`);
+  lower.exec(
+    `${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${BEFORE}' WHERE key = 'schema_version';`,
+  );
   lower.close();
   return path;
 }
