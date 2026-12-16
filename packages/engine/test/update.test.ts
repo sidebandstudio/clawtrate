@@ -32,9 +32,9 @@ import {
   MAX_PACKAGE_BYTES,
   unpackedMatches,
   type TarEntry,
+  readableDate,
   runUpdate,
   swapLink,
-  SWITCH_FILE,
   teamRequirement,
   UPDATE_FEED,
   UPDATE_LOCK,
@@ -44,7 +44,15 @@ import {
 } from "../src/update.ts";
 import { UPDATE_KEYS } from "../src/update-keys.ts";
 import { openRecord } from "../src/record.ts";
-import { copyRecord, restoreRecord, schemaOf } from "../src/record-copy.ts";
+import {
+  copyName,
+  copyRecord,
+  KEPT_MS,
+  keptUntil,
+  restoreRecord,
+  schemaOf,
+  SWITCH_FILE,
+} from "../src/record-copy.ts";
 import { BEFORE_QUOTES, createTask, sendMessage, taskIdOf } from "./helpers.ts";
 
 const FEED = "https://feed.example/engine/feed.json";
@@ -1562,7 +1570,10 @@ describe("an update that migrates the record", () => {
     // The record 2.0.0 migrated is kept beside it, whole, never removed.
     const [aside, ...more] = homeFiles(s).filter((name) => name.startsWith("record.after-"));
     expect(more).toEqual([]);
-    expect(aside).toMatch(new RegExp(`^record\\.after-schema-${SCHEMA_VERSION}\\.\\d+\\.sqlite$`));
+    expect(aside).toMatch(new RegExp(`^record\\.after-schema-${SCHEMA_VERSION}\\.until-`));
+    // It goes 7 days after the restore, which came once the update had waited for 2.0.0.
+    expect(keptUntil(aside!)).toBeGreaterThan(KEPT_MS);
+    expect(keptUntil(aside!)).toBeLessThanOrEqual(s.now + KEPT_MS);
     expect(schemaAt(join(s.home, aside!))).toBe(SCHEMA_VERSION);
     expect(lstatSync(join(s.home, aside!)).mode & 0o777).toBe(0o600);
     // Stopped before the copy, then started on 2.0.0, stopped, and started on 1.0.0.
@@ -1576,7 +1587,7 @@ describe("an update that migrates the record", () => {
     const { s } = await migrating();
     s.up = (version) => version === "1.0.0";
     await expect(runUpdate(s.options())).rejects.toThrow(
-      /^The new version did not come up, so the engine is back on 1\.0\.0, the version it ran\. Its record is as it was before the update, and the record 2\.0\.0 changed is kept as record\.after-schema-\d+\.\d+\.sqlite\.$/,
+      /^The new version did not come up, so the engine is back on 1\.0\.0, the version it ran\. Its record is as it was before the update, and the record 2\.0\.0 changed is kept as record\.after-schema-\d+\.until-\d{8}T\d{6}\.\d{3}Z\.sqlite until [A-Z][a-z]+day \d{1,2} [A-Z][a-z]+ \d{4} at \d{2}:\d{2}\.$/,
     );
   });
 
@@ -1588,8 +1599,12 @@ describe("an update that migrates the record", () => {
     s.held?.close();
     s.held = undefined;
     expect(schemaAt(path)).toBe(SCHEMA_VERSION);
-    expect(homeFiles(s)).toEqual([`record.before-schema-${BEFORE}.sqlite`, "record.sqlite"]);
-    const copy = join(s.home, `record.before-schema-${BEFORE}.sqlite`);
+    const [name, ...others] = homeFiles(s);
+    expect(others).toEqual(["record.sqlite"]);
+    expect(name).toMatch(
+      new RegExp(`^record\\.before-schema-${BEFORE}\\.until-\\d{8}T\\d{6}\\.\\d{3}Z\\.sqlite$`),
+    );
+    const copy = join(s.home, name!);
     expect(rowsAt(copy)).toEqual(before);
     expect(lstatSync(copy).mode & 0o777).toBe(0o600);
   });
@@ -1636,13 +1651,15 @@ describe("an update that migrates the record", () => {
     const { s, before } = await migrating();
     const tree0 = tree(s.root);
     // Something of another's where the copy goes: the rename onto it fails.
-    mkdirSync(join(s.home, `record.before-schema-${BEFORE}.sqlite`, "theirs"), { recursive: true });
+    // The update's clock is at 0 when it copies.
+    const blocked = copyName(BEFORE, KEPT_MS);
+    mkdirSync(join(s.home, blocked, "theirs"), { recursive: true });
     expect(await s.update(["--json"])).toBe("no-copy");
     expect(s.engine).toBe("1.0.0");
     expect(tree(s.root)).toEqual(tree0);
     expect(heldRows(s)).toEqual(before);
-    expect(homeFiles(s)).toEqual([`record.before-schema-${BEFORE}.sqlite`, "record.sqlite"]);
-    expect(readdirSync(join(s.home, `record.before-schema-${BEFORE}.sqlite`))).toEqual(["theirs"]);
+    expect(homeFiles(s)).toEqual([blocked, "record.sqlite"]);
+    expect(readdirSync(join(s.home, blocked))).toEqual(["theirs"]);
   });
 });
 
@@ -1786,9 +1803,9 @@ describe("an update that migrates, killed part-way", () => {
     const { s } = m;
     s.up = up;
     await s.starter(["systemctl", "--user", "stop", "clawtrate-engine.service"]);
-    const copy = copyRecord(s.home);
+    const copy = copyRecord(s.home, s.now);
     const pending = { from: "1.0.0", to: "2.0.0", home: s.home, schema: BEFORE, copy };
-    writeFileSync(join(s.root, SWITCH_FILE), JSON.stringify(pending));
+    writeFileSync(join(s.home, SWITCH_FILE), JSON.stringify(pending));
     if (stage !== "copied") {
       mkdirSync(join(s.root, "2.0.0", "lib"), { recursive: true });
       writeFileSync(join(s.root, "2.0.0", "lib", "node"), standInNode("2.0.0", SCHEMA_VERSION), {
@@ -1818,7 +1835,7 @@ describe("an update that migrates, killed part-way", () => {
     expect(JSON.parse(s.printed())).toEqual({ updated: false, current: "1.0.0" });
     expect(s.engine).toBe("1.0.0");
     expect(heldRows(s)).toEqual(before);
-    expect(existsSync(join(s.root, SWITCH_FILE))).toBe(false);
+    expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
     expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
   });
 
@@ -1830,7 +1847,7 @@ describe("an update that migrates, killed part-way", () => {
     expect(s.refusedNewer).toEqual([]);
     expect(heldRows(s)).toEqual(before);
     expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
-    expect(existsSync(join(s.root, SWITCH_FILE))).toBe(false);
+    expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
   });
 
   it("after 2.0.0 started and migrated the record, failing: the next run puts the record back", async () => {
@@ -1851,7 +1868,7 @@ describe("an update that migrates, killed part-way", () => {
     expect(s.engine).toBe("2.0.0");
     expect(schemaOf(s.held!)).toBe(SCHEMA_VERSION);
     expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
-    expect(existsSync(join(s.root, SWITCH_FILE))).toBe(false);
+    expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
   });
 
   it("after the record was put back, before going back: the next run goes back, never migrating it again", async () => {
@@ -1883,7 +1900,7 @@ describe("putting the record back", () => {
       Number(db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'events'").get()?.seq);
     const headBefore = head(s.held!);
     await expect(runUpdate(s.options())).rejects.toThrow(
-      /; 3 changes made on 2\.0\.0 are not in it, and the record 2\.0\.0 changed is kept as record\.after-schema-\d+\.\d+\.sqlite\.$/,
+      /; 3 changes made on 2\.0\.0 are not in it, and the record 2\.0\.0 changed is kept as record\.after-schema-\d+\.until-\d{8}T\d{6}\.\d{3}Z\.sqlite until [A-Z][a-z]+day \d{1,2} [A-Z][a-z]+ \d{4} at \d{2}:\d{2}\.$/,
     );
     const db = s.held!;
     expect(
@@ -1913,7 +1930,8 @@ describe("the copy kept", () => {
     expect(s.engine).toBe("2.0.0");
     expect(schemaOf(s.held!)).toBe(SCHEMA_VERSION);
     const kept = homeFiles(s).filter((name) => name.startsWith("record.before-"));
-    expect(kept).toEqual([`record.before-schema-${BEFORE}.sqlite`]);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatch(new RegExp(`^record\\.before-schema-${BEFORE}\\.until-`));
     expect(rowsAt(join(s.home, kept[0]!))).toEqual(before);
     // The record the first try migrated stays set aside.
     expect(homeFiles(s).filter((name) => name.startsWith("record.after-"))).toHaveLength(1);
@@ -1929,6 +1947,40 @@ describe("the copy kept", () => {
     serve(s, systemPackage("3.0.0", SYSTEM, SCHEMA_VERSION), { version: "3.0.0" });
     expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
     expect(s.engine).toBe("3.0.0");
+    expect(homeFiles(s)).toEqual(["record.sqlite"]);
+  });
+});
+
+describe("the copy's date", () => {
+  /** A day these tests' update runs on. */
+  const MADE = Date.UTC(2026, 11, 16, 9, 15);
+
+  it("is said to a person after an update that migrated: where the copy is and until when", async () => {
+    const { s } = await migrating();
+    s.now = MADE;
+    expect(await s.update()).toBeUndefined();
+    const [name] = homeFiles(s).filter((each) => each.startsWith("record.before-"));
+    // Made as the update copied, before it waited for 2.0.0.
+    expect(keptUntil(name!)).toBe(MADE + KEPT_MS);
+    expect(s.printed().trimEnd().split("\n").slice(-2)).toEqual([
+      "Now running 2.0.0.",
+      `A copy of the record from before the update is kept in ${s.home} as ${name} until ${readableDate(MADE + KEPT_MS)}.`,
+    ]);
+  });
+
+  it("is when an update run removes the copy, if the engine has not already", async () => {
+    const { s } = await migrating();
+    s.now = MADE;
+    expect(await s.update(["--json"])).toBeUndefined();
+    const copies = () => homeFiles(s).filter((each) => each.startsWith("record.before-"));
+    expect(copies()).toHaveLength(1);
+    serve(s, tarOf(packageItems("2.0.0")), { version: "2.0.0" });
+    s.now = MADE + KEPT_MS - 1;
+    expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
+    expect(copies()).toHaveLength(1);
+    s.now = MADE + KEPT_MS;
+    expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
+    expect(copies()).toEqual([]);
     expect(homeFiles(s)).toEqual(["record.sqlite"]);
   });
 });

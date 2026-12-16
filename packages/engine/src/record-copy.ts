@@ -1,11 +1,13 @@
 // The home's record kept whole across an update that migrates it (`update.ts`). Once the service's
 // engine has stopped, nothing holds the record, so the update copies it: by `VACUUM INTO` through a
 // connection of its own, which reads pages still in the write-ahead file too, to a temporary name
-// in the home, flushed, then renamed to `record.before-schema-<N>.sqlite`, N the schema it had. A
-// copy is whole or not there. When the new version does not come up, the record it migrated is set
-// aside, never removed, and the copy is put back in its place, carrying over what must not come
-// back: devices and machines removed since.
-// One copy is kept: a new one replaces the last only once it is whole.
+// in the home, flushed, then renamed to `record.before-schema-<N>.until-<date>.sqlite`, N the schema
+// it had. A copy is whole or not there. When the new version does not come up, the record it
+// migrated is set aside as `record.after-schema-<M>.until-<date>.sqlite`, and the copy is put back
+// in its place, carrying over what must not come back: devices and machines removed since.
+// One copy is kept: a new one replaces the last only once it is whole. Each copy and each record
+// set aside goes at the date in its name, `KEPT_MS` after it was made (`removeExpired`), never while
+// a switch is unfinished.
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -25,12 +27,50 @@ import { DatabaseSync } from "node:sqlite";
 
 /** The record in a home. */
 export const RECORD = "record.sqlite";
-/** The copy of the record kept from before a migration from schema `schema`. */
-export const copyName = (schema: number): string => `record.before-schema-${schema}.sqlite`;
-const COPY_NAME = /^record\.before-schema-\d{1,9}\.sqlite$/;
-/** A record set aside by a restore, schema `schema`, at `at`: kept, never removed. */
-export const asideName = (schema: number, at: number): string =>
-  `record.after-schema-${schema}.${at}.sqlite`;
+/**
+ * How long a copy of the record from before a migration, and a record a restore set aside, are
+ * kept: the date each goes is fixed when it is made, in its name.
+ */
+export const KEPT_MS = 7 * 24 * 60 * 60_000;
+/**
+ * A switch to a version that migrates, written in the home before the service stops and removed
+ * once it has ended either way (`update.ts`). While it is there, no copy and no record set aside is
+ * removed, whatever its date: it may be the only way back.
+ */
+export const SWITCH_FILE = "update-switch.json";
+/** How often a running engine looks for copies and records set aside whose date has come. */
+export const EXPIRED_LOOK_MS = 24 * 60 * 60_000;
+
+/** A time as a name's date: `20261223T091500.000Z`, in UTC, so it sorts and reads the same anywhere. */
+const stamp = (ms: number): string =>
+  new Date(ms).toISOString().replaceAll("-", "").replaceAll(":", "");
+const STAMP = String.raw`(\d{8}T\d{6}\.\d{3}Z)`;
+/** The time a name's date says; undefined for one that is not a date. */
+function timeOf(said: string): number | undefined {
+  const parts = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})\.(\d{3})Z$/.exec(said);
+  if (parts === null) return undefined;
+  const [, year, month, day, hour, minute, second, ms] = parts.map(Number) as number[];
+  const time = Date.UTC(year!, month! - 1, day!, hour!, minute!, second!, ms!);
+  return stamp(time) === said ? time : undefined;
+}
+
+/** The copy of the record from before a migration from schema `schema`, kept until `until`. */
+export const copyName = (schema: number, until: number): string =>
+  `record.before-schema-${schema}.until-${stamp(until)}.sqlite`;
+const COPY_NAME = new RegExp(String.raw`^record\.before-schema-\d{1,9}\.until-${STAMP}\.sqlite$`);
+/** A record set aside by a restore, schema `schema`, kept until `until`. */
+export const asideName = (schema: number, until: number): string =>
+  `record.after-schema-${schema}.until-${stamp(until)}.sqlite`;
+/** A record set aside, with the write-ahead and shared-memory files that went with it. */
+const ASIDE_NAME = new RegExp(
+  String.raw`^record\.after-schema-\d{1,9}\.until-${STAMP}\.sqlite(?:-wal|-shm)?$`,
+);
+
+/** When the copy or record set aside `name` goes; undefined for any other name. */
+export function keptUntil(name: string): number | undefined {
+  const said = COPY_NAME.exec(name)?.[1] ?? ASIDE_NAME.exec(name)?.[1];
+  return said === undefined ? undefined : timeOf(said);
+}
 /** A copy being written; one left by a run that ended is removed by the next copy. */
 const TEMP_PREFIX = ".record-copy-";
 const TEMP_NAME = /^\.record-copy-[0-9a-f]{12}$/;
@@ -147,16 +187,24 @@ export function recordSchema(home: string): number | undefined {
   }
 }
 
+export interface Copy {
+  name: string;
+  schema: number;
+  /** When it goes: `KEPT_MS` after it was made, at `now`. */
+  until: number;
+}
+
 /**
- * Copies the record in `home`, which no engine holds, whole, to `copyName(<its schema>)`, and
- * removes any other copy once the new one is in place. Gives the copy's name and schema; throws,
- * leaving no copy of its own or temporary file, when it can't.
+ * Copies the record in `home`, which no engine holds, whole, to `copyName(<its schema>, <until>)`,
+ * and removes any other copy once the new one is in place. Gives the copy; throws, leaving no copy
+ * of its own or temporary file, when it can't.
  */
-export function copyRecord(home: string): { name: string; schema: number } {
+export function copyRecord(home: string, now: number): Copy {
   // A copy a run that ended was still writing: this run holds the update's lock.
   removeIn(home, (name) => TEMP_NAME.test(name));
   const db = openStopped(join(home, RECORD));
   const temp = join(home, `${TEMP_PREFIX}${randomBytes(6).toString("hex")}`);
+  const until = now + KEPT_MS;
   let schema: number;
   try {
     schema = schemaOf(db);
@@ -165,7 +213,7 @@ export function copyRecord(home: string): { name: string; schema: number } {
     db.prepare("VACUUM INTO ?").run(temp);
     chmodSync(temp, 0o600);
     flush(temp);
-    renameSync(temp, join(home, copyName(schema)));
+    renameSync(temp, join(home, copyName(schema, until)));
     flush(home);
   } catch (error) {
     try {
@@ -177,18 +225,26 @@ export function copyRecord(home: string): { name: string; schema: number } {
   } finally {
     db.close();
   }
-  const name = copyName(schema);
+  const name = copyName(schema, until);
   removeIn(home, (each) => COPY_NAME.test(each) && each !== name);
-  return { name, schema };
+  return { name, schema, until };
+}
+
+/**
+ * Removes from `home` each copy and each record set aside whose date has come by `now`, with the
+ * files that went with it, and nothing else; nothing at all while a switch is unfinished there.
+ */
+export function removeExpired(home: string, now: number): void {
+  if (exists(join(home, SWITCH_FILE))) return;
+  removeIn(home, (name) => {
+    const until = keptUntil(name);
+    return until !== undefined && until <= now;
+  });
 }
 
 /** Removes every copy kept in `home`: once none is needed, none is kept. */
 export const removeCopies = (home: string): void =>
   removeIn(home, (name) => COPY_NAME.test(name) || TEMP_NAME.test(name));
-
-/** The names of the copies in `home`. */
-export const copiesIn = (home: string): string[] =>
-  readdirSync(home).filter((name) => COPY_NAME.test(name));
 
 const hasTable = (db: DatabaseSync, schema: string, table: string): boolean =>
   db
@@ -201,8 +257,9 @@ const headOf = (db: DatabaseSync, schema: string): number =>
   );
 
 export interface Restored {
-  /** The name the migrated record was set aside under, in the home. */
+  /** The name the migrated record was set aside under, in the home, and when it goes. */
   aside: string;
+  until: number;
   /** Events the record set aside holds past the copy: what the new version did that is not back. */
   lost: number;
 }
@@ -210,7 +267,7 @@ export interface Restored {
 /**
  * Puts the copy `name` back as the record in `home`, which no engine holds: the record there,
  * schema `migrated`, is set aside with its write-ahead and shared-memory files under
- * `asideName(migrated, at)`, never removed. Devices removed and machines ended since the copy stay
+ * `asideName(migrated, <until>)`, kept `KEPT_MS` from `at`. Devices removed and machines ended since the copy stay
  * removed and ended, and the events' counter never goes back, so no sequence is given out twice.
  */
 export function restoreRecord(home: string, name: string, migrated: number, at: number): Restored {
@@ -264,7 +321,8 @@ export function restoreRecord(home: string, name: string, migrated: number, at: 
   flush(copy);
   // The migrated record is kept by a second name first, then the copy is renamed over it: there is
   // a record in the home at every moment, so a run killed here leaves one an engine can start on.
-  const aside = asideName(migrated, at);
+  const until = at + KEPT_MS;
+  const aside = asideName(migrated, until);
   linkSync(path, join(home, aside));
   const moved: [string, string][] = [];
   try {
@@ -288,5 +346,5 @@ export function restoreRecord(home: string, name: string, migrated: number, at: 
     throw error;
   }
   flush(home);
-  return { aside, lost };
+  return { aside, until, lost };
 }

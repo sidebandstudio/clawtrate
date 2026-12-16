@@ -42,10 +42,14 @@ import type { ControlAnswer } from "./control.ts";
 import {
   copyRecord,
   freeBytes,
+  keptUntil,
   recordSchema,
   removeCopies,
+  removeExpired,
   restoreRecord,
   roomFor,
+  SWITCH_FILE,
+  type Copy,
   type FreeBytes,
   type Restored,
 } from "./record-copy.ts";
@@ -320,6 +324,15 @@ function identity(path: string): { dev: number; ino: number } | undefined {
 const sameFolder = (a: string, b: string): boolean => {
   const [x, y] = [identity(a), identity(b)];
   return x !== undefined && y !== undefined && x.dev === y.dev && x.ino === y.ino;
+};
+
+const existsIn = (folder: string, name: string): boolean => {
+  try {
+    lstatSync(join(folder, name));
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 const isFile = (path: string): boolean => {
@@ -982,6 +995,29 @@ async function cameUp(
   return true;
 }
 
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/** A time as a person reads it, in this computer's own time: `Wednesday 23 December 2026 at 09:15`. */
+export function readableDate(ms: number): string {
+  const at = new Date(ms);
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${WEEKDAYS[at.getDay()]} ${at.getDate()} ${MONTHS[at.getMonth()]} ${at.getFullYear()} at ${two(at.getHours())}:${two(at.getMinutes())}`;
+}
+
 /** The line that says how to start the service again, when neither version came up. */
 const START_AGAIN = "To start it: clawtrate-engine service install";
 
@@ -1008,13 +1044,6 @@ function serviceFor(
   return service;
 }
 
-/**
- * A switch to a version that migrates the record, written in `<root>` before the service stops and
- * removed once the switch has ended either way, so a run killed in between is finished by the next
- * (`finishSwitch`).
- */
-export const SWITCH_FILE = "update-switch.json";
-
 interface PendingSwitch {
   from: string;
   to: string;
@@ -1027,16 +1056,26 @@ interface PendingSwitch {
   copy?: { name: string; schema: number };
 }
 
-function writeSwitch(root: string, pending: PendingSwitch): void {
-  const fresh = join(root, `.update-switch-${randomBytes(6).toString("hex")}`);
-  writeFileSync(fresh, `${JSON.stringify(pending)}\n`, { flag: "wx", mode: 0o600 });
-  renameSync(fresh, join(root, SWITCH_FILE));
+/**
+ * Writes the switch in its home (`SWITCH_FILE`) before the service stops, whole or not at all; it
+ * is removed once the switch has ended either way, so a run killed in between is finished by the
+ * next (`finishSwitch`), and nothing kept for going back is removed meanwhile.
+ */
+function writeSwitch(pending: PendingSwitch): void {
+  const fresh = join(pending.home, `.update-switch-${randomBytes(6).toString("hex")}`);
+  try {
+    writeFileSync(fresh, `${JSON.stringify(pending)}\n`, { flag: "wx", mode: 0o600 });
+    renameSync(fresh, join(pending.home, SWITCH_FILE));
+  } catch (error) {
+    rmSync(fresh, { force: true });
+    throw error;
+  }
 }
 
-function readSwitch(root: string): PendingSwitch | undefined {
+function readSwitch(folder: string): PendingSwitch | undefined {
   let said: unknown;
   try {
-    said = JSON.parse(readFileSync(join(root, SWITCH_FILE), "utf8"));
+    said = JSON.parse(readFileSync(join(folder, SWITCH_FILE), "utf8"));
   } catch {
     return undefined;
   }
@@ -1049,7 +1088,8 @@ function readSwitch(root: string): PendingSwitch | undefined {
   const copied =
     isObject(copy) &&
     typeof copy.name === "string" &&
-    /^record\.before-schema-\d{1,9}\.sqlite$/.test(copy.name) &&
+    copy.name.startsWith("record.before-") &&
+    keptUntil(copy.name) !== undefined &&
     Number.isSafeInteger(copy.schema)
       ? { name: copy.name, schema: copy.schema as number }
       : undefined;
@@ -1063,15 +1103,15 @@ function readSwitch(root: string): PendingSwitch | undefined {
   };
 }
 
-const clearSwitch = (root: string): void => rmSync(join(root, SWITCH_FILE), { force: true });
+const clearSwitch = (home: string): void => rmSync(join(home, SWITCH_FILE), { force: true });
 
 /**
  * Keeps `from` as `previous` and points `current` at `to`, then, with a service of this layout,
  * restarts it and waits for its engine to run on `to`. When `to` migrates the record, the service
  * is stopped first and the record copied whole; with no copy, the service starts again on `from`
  * and the switch is refused `no-copy`. One that does not come up is rolled back (`rollBack`).
- * Gives whether a service runs `to` now, or false when there is none. Once it has given, the
- * switch has happened: nothing after it changes the answer.
+ * Gives whether a service runs `to` now, false when there is none, and the copy kept when it made
+ * one. Once it has given, the switch has happened: nothing after it changes the answer.
  */
 async function switchTo(
   options: UpdateOptions,
@@ -1080,22 +1120,25 @@ async function switchTo(
   to: string,
   waits: typeof UPDATE_WAITS,
   { back = false, home, migrates = false }: Switch = {},
-): Promise<boolean> {
+): Promise<{ running: boolean; copy?: Copy }> {
   const service = serviceFor(options, root, home);
   const kept = previousOf(root);
+  const clock = options.clock ?? SYSTEM_CLOCK;
+  let copy: Copy | undefined;
   const pending: PendingSwitch | undefined =
     service !== undefined && migrates
       ? { from, to, kept, home: service.home, schema: options.schema }
       : undefined;
   try {
     if (service !== undefined && pending !== undefined) {
-      writeSwitch(root, pending);
+      writeSwitch(pending);
       // Stopped first, so the copy holds everything the engine wrote and nothing is lost by
       // putting it back.
       try {
         await service.stop();
-        pending.copy = copyRecord(service.home);
-        writeSwitch(root, pending);
+        copy = copyRecord(service.home, clock.now());
+        pending.copy = { name: copy.name, schema: copy.schema };
+        writeSwitch(pending);
       } catch {
         // Nothing is switched: the engine starts again on `from`, and the folder placed for `to`
         // goes.
@@ -1111,15 +1154,16 @@ async function switchTo(
     // `previous` first: once `current` moves, the version it leaves is already kept.
     swapLink(root, PREVIOUS_LINK, from);
     swapLink(root, CURRENT_LINK, to);
-    if (service === undefined) return false;
+    if (service === undefined) return { running: false };
     if (await cameUp(service, to, options, waits)) {
-      // A copy is kept from the last update that migrated, until one that doesn't succeeds.
+      // A copy is kept from the last update that migrated, until its date or until one that
+      // doesn't migrate succeeds.
       if (!migrates) removeCopies(service.home);
-      return true;
+      return { running: true, ...(copy && { copy }) };
     }
     return await rollBack(options, root, service, waits, { from, to, kept, back, pending });
   } finally {
-    if (pending !== undefined) clearSwitch(root);
+    if (pending !== undefined) clearSwitch(pending.home);
   }
 }
 
@@ -1155,7 +1199,8 @@ async function rollBack(
     : "The new version did not come up";
   let restored: Restored | undefined;
   if (pending !== undefined) {
-    const putBack = await putBackRecord(service, pending.schema, pending.copy);
+    const now = (options.clock ?? SYSTEM_CLOCK).now();
+    const putBack = await putBackRecord(service, pending.schema, pending.copy, now);
     if (putBack === "stuck") {
       // `from` can't open the record `to` left: `current` stays at the one version that can.
       swapLink(root, CURRENT_LINK, to);
@@ -1180,8 +1225,8 @@ async function rollBack(
       ? ""
       : ` Its record is as it was before the update${
           restored.lost > 0
-            ? `; ${restored.lost} changes made on ${to} are not in it, and the record ${to} changed is kept as ${restored.aside}`
-            : `, and the record ${to} changed is kept as ${restored.aside}`
+            ? `; ${restored.lost} changes made on ${to} are not in it, and the record ${to} changed is kept as ${restored.aside} until ${readableDate(restored.until)}`
+            : `, and the record ${to} changed is kept as ${restored.aside} until ${readableDate(restored.until)}`
         }.`;
   if (upAgain) {
     throw new Refusal(
@@ -1209,11 +1254,12 @@ async function finishSwitch(
   waits: typeof UPDATE_WAITS,
   say: Say,
 ): Promise<void> {
-  const pending = readSwitch(root);
-  if (pending === undefined) return clearSwitch(root);
-  const service = serviceFor(options, root, pending.home);
+  // Only a service of this layout is switched with a copy: its home holds the switch.
+  const service = serviceFor(options, root, undefined);
+  if (service === undefined || !existsIn(service.home, SWITCH_FILE)) return;
+  const pending = readSwitch(service.home);
   try {
-    if (service === undefined) return;
+    if (pending === undefined || !sameFolder(pending.home, service.home)) return;
     const current = identity(join(root, CURRENT_LINK));
     const on = (version: string) => {
       const at = identity(join(root, version));
@@ -1262,7 +1308,7 @@ async function finishSwitch(
       );
     }
   } finally {
-    clearSwitch(root);
+    clearSwitch(service.home);
   }
 }
 
@@ -1275,13 +1321,14 @@ async function putBackRecord(
   service: PackagedService,
   schema: number,
   copy: { name: string; schema: number } | undefined,
+  now: number,
 ): Promise<Restored | undefined | "stuck"> {
   try {
     await service.stop();
     const found = recordSchema(service.home);
     if (found === undefined || found <= schema) return undefined;
     if (copy === undefined || copy.schema > schema) return "stuck";
-    return restoreRecord(service.home, copy.name, found, Date.now());
+    return restoreRecord(service.home, copy.name, found, now);
   } catch {
     return "stuck";
   }
@@ -1322,6 +1369,8 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
     // A switch a killed run left is finished first, before tidying removes what it needs.
     await finishSwitch(options, root, waits, say);
     tidy(root);
+    const home = serviceFor(options, root, undefined)?.home;
+    if (home !== undefined) removeExpired(home, (options.clock ?? SYSTEM_CLOCK).now());
     if (values.back === true) await goBack(options, root, waits, say, answer);
     else await update(options, root, waits, say, answer, values.home);
   } catch (error) {
@@ -1447,13 +1496,19 @@ async function update(
     }
   }
   // 10 and 11.
-  const running = await switchTo(options, root, from, to, waits, { home, migrates });
+  const { running, copy } = await switchTo(options, root, from, to, waits, { home, migrates });
   tidy(root);
   say(
     running
       ? `Now running ${to}.`
       : `${to} is now in use; an engine running now stays on ${from} until it starts again.`,
   );
+  if (copy !== undefined) {
+    const where = serviceFor(options, root, home)?.home;
+    say(
+      `A copy of the record from before the update is kept${where === undefined ? "" : ` in ${where}`} as ${copy.name} until ${readableDate(copy.until)}.`,
+    );
+  }
   // On macOS, whether the Node program's team was checked: a build with no team skips it.
   answer({ updated: true, from, to, ...(mac && { teamChecked: options.team !== undefined }) });
 }
@@ -1494,7 +1549,7 @@ async function goBack(
       `${to}, the version kept from before, reads the engine's record only up to schema ${reads}, and the update brought it to schema ${options.schema}, so ${to} could not open it. Nothing is changed; the engine stays on ${from}.`,
     );
   }
-  const running = await switchTo(options, root, from, to, waits, { back: true });
+  const { running } = await switchTo(options, root, from, to, waits, { back: true });
   say(
     running
       ? `Now running ${to}, the version kept from before.`

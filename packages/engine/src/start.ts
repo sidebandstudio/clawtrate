@@ -18,6 +18,7 @@ import { createCheckInScheduler, type CheckInScheduler } from "./checkins/schedu
 import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
 import { startControlSocket, type ControlSocket } from "./control.ts";
 import { openHomeRecord, prepareHome } from "./home.ts";
+import { EXPIRED_LOOK_MS, removeExpired } from "./record-copy.ts";
 import {
   checkImports,
   IMPORT_UNAVAILABLE,
@@ -275,9 +276,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   // What the control socket says of this start (`ControlEngine`).
   const start = randomUUID();
   let running = false;
+  let stopLooking = (): void => {};
 
   const shutDown = async (): Promise<void> => {
     running = false;
+    stopLooking();
     try {
       // No check-in fires once the close has begun.
       scheduler?.stop();
@@ -470,6 +473,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     }
     // Last, once nothing else can fail: what changes the record and starts agents.
     checkBots({ record, botsRoot, at: clock.now() });
+    // A copy of the record an update kept, and a record it set aside, go at the date in its name:
+    // looked for now, which catches one whose date came while the engine was off, and once a day.
+    const lookForExpired = (): void => {
+      removeExpired(folder, clock.now());
+      stopLooking = clock.after(EXPIRED_LOOK_MS, lookForExpired);
+    };
+    lookForExpired();
     checkMainTasks(record, clock.now());
     // An import left running by a process that ended has stopped, whether or not this one imports.
     checkImports({ record, at: clock.now() });
