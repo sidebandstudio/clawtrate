@@ -632,7 +632,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       const { platform } = options.control;
       control = await startControlSocket(
         folder,
-        { port, engineId: record.engineId, owner, start, running: () => running },
+        { port, engineId: record.engineId, owner, start, running: () => running, version },
         { clock, platform },
       );
     }

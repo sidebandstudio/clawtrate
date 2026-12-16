@@ -101,6 +101,8 @@ export interface OpenControl {
    */
   start?: string;
   running?: () => boolean;
+  /** The engine's version; `ENGINE_VERSION`, but for an engine a test started as another. */
+  version?: string;
 }
 
 /**
@@ -170,7 +172,7 @@ export async function answerControl(
       ok: true,
       port,
       engineId,
-      version: ENGINE_VERSION,
+      version: engine.version ?? ENGINE_VERSION,
       sharing: sharing.on,
       devices: sharing.devices,
       tunnel,

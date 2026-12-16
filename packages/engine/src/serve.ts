@@ -475,6 +475,16 @@ export async function runStatus(options: ControlCommandOptions): Promise<number>
   const values = parseControlArgs(options.argv, false, true);
   const home = homeOf(values.home, options.personHome);
   const json = values.json === true;
+  // An engine not open to apps answers its status with why (`ClosedControl`), never `ok`.
+  const closed = await askControl(home, { request: "status" }, options.platform).catch(
+    () => undefined,
+  );
+  if (closed?.ok === false && (closed.reason === "settling" || closed.reason === "held")) {
+    options.stdout.write(
+      json ? `${JSON.stringify(closedStatus(home, closed))}\n` : closedLine(closed),
+    );
+    return 1;
+  }
   let status: ControlAnswer & { ok: true };
   try {
     status = await ask(
@@ -501,6 +511,28 @@ export async function runStatus(options: ControlCommandOptions): Promise<number>
     `The engine ${String(status.engineId)} listens on 127.0.0.1:${String(status.port)}.\n${sharing}\n`,
   );
   return 0;
+}
+
+/** `status --json` for an engine not open to apps. */
+function closedStatus(home: string, said: ControlAnswer & { ok: false }): object {
+  const { version, schema } = said;
+  if (said.reason === "settling") return { running: false, home, starting: true, version, schema };
+  const { why, failures, reads, detail } = said;
+  return { running: false, home, held: { why, version, failures, schema, reads, detail } };
+}
+
+/** What `status` says of an engine not open to apps. */
+function closedLine(said: ControlAnswer & { ok: false }): string {
+  const { version, schema, failures, reads, detail } = said as Record<string, unknown>;
+  if (said.reason === "settling") {
+    return `The engine ${String(version)} is starting: it brought its record to schema ${String(schema)} and opens to apps in a few seconds.\n`;
+  }
+  const told = typeof detail === "string" && detail !== "" ? detail : "it ended before it said why";
+  const why = /[.!?]$/.test(told) ? told : `${told}.`;
+  if (said.why === "no-copy") {
+    return `The engine ${String(version)} is not open to apps: it could not keep a copy of its record before bringing it to schema ${String(reads)} (${told}), so it changed nothing. The record is at schema ${String(schema)}. To go back to the version before: clawtrate-engine update --back\n`;
+  }
+  return `The engine ${String(version)} is not open to apps: its start failed ${String(failures)} times in a row before it opened, so it stopped bringing its record to schema ${String(reads)}. The record is as it was before, at schema ${String(schema)}. Its last reason: ${why} To go back to the version before: clawtrate-engine update --back\n`;
 }
 
 /**

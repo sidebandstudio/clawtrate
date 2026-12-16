@@ -16,12 +16,36 @@
 //                whether it is drawn as a Messaged card, each message's linked threads, each
 //                message from another bot with the sender it names, and whether the app lists the
 //                task it follows, and under which bot
+//   connection   the client's connection status, when it next tries, and any error its code threw
+//   tick <ms>    moves the client's own clock on, with `manual` as the fourth argument: then it
+//                dials without waiting to be let in, and every wait it has is on that clock
 import { createInterface } from "node:readline";
 import { WebSocket } from "ws";
 import { NOT_TO_RETRY } from "./packages/engine-client/src/commands/retry.ts";
 import { createEngineClient, createEngineSession } from "./packages/engine-client/src/index.ts";
 
-const [url, credential, taskId] = process.argv.slice(2);
+const [url, credential, taskId, mode] = process.argv.slice(2);
+// A clock this driver moves only when told, for a client whose waits a test counts.
+let time = 0;
+const timers = new Set();
+const manual = {
+  now: () => time,
+  elapsed: () => time,
+  after(ms, fn) {
+    const timer = { at: time + ms, fn };
+    timers.add(timer);
+    return () => timers.delete(timer);
+  },
+};
+const tick = (ms) => {
+  time += ms;
+  for (;;) {
+    const due = [...timers].filter((timer) => timer.at <= time).sort((a, b) => a.at - b.at)[0];
+    if (due === undefined) return;
+    timers.delete(due);
+    due.fn();
+  }
+};
 const sent = [];
 const refusalKinds = [];
 let reads, asks;
@@ -31,6 +55,7 @@ process.on("uncaughtException", (error) => thrown.push(String(error)));
 process.on("unhandledRejection", (error) => thrown.push(String(error)));
 const client = createEngineClient({
   credential,
+  ...(mode === "manual" && { clock: manual }),
   open(at) {
     const socket = new WebSocket(at);
     // Observe the codes on the wire without changing what the released client receives.
@@ -70,13 +95,23 @@ const look = () => {
   };
 };
 
-await client.connect({ url });
-await session.apply({ type: "openSession", key: taskId });
+if (mode === "manual") {
+  void client.connect({ url }).catch((error) => thrown.push(String(error)));
+} else {
+  await client.connect({ url });
+  await session.apply({ type: "openSession", key: taskId });
+}
 out({ ready: true });
 for await (const line of createInterface({ input: process.stdin })) {
   const [what, arg] = line.split(" ");
   try {
-    if (what === "askable") out(await session.apply({ type: "listAskableSubscriptions" }));
+    if (what === "connection") {
+      const { status, retryAt } = client.state.connection;
+      out({ connection: { status, retryAt: retryAt ?? null, now: time }, thrown });
+    } else if (what === "tick") {
+      tick(Number(arg));
+      out({ ticked: time });
+    } else if (what === "askable") out(await session.apply({ type: "listAskableSubscriptions" }));
     else if (what === "ask") {
       const question = JSON.parse(line.slice("ask ".length));
       void session.apply({ type: "askAgent", ...question }).then(

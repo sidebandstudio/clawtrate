@@ -58,11 +58,8 @@ import { UPDATE_KEYS } from "../src/update-keys.ts";
 import { openRecord } from "../src/record.ts";
 import {
   copyName,
-  copyRecord,
   KEPT_MS,
   keptUntil,
-  restoreRecord,
-  schemaOf,
   SWITCH_FILE,
   WRITTEN_FILE,
 } from "../src/record-copy.ts";

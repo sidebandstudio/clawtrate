@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { createServer, connect as connectTcp } from "node:net";
 import { join } from "node:path";
+import { Writable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -33,6 +34,7 @@ import {
   writeSwitch,
 } from "../src/record-switch.ts";
 import { openDatabase, RecordTooNewError, SCHEMA_VERSION } from "../src/schema.ts";
+import { runStatus } from "../src/serve.ts";
 import { PortTakenError, startEngine, type StartEngineOptions } from "../src/start.ts";
 import { BEFORE_QUOTES } from "./helpers.ts";
 import { manualClock, owner, SECRET } from "./socket.ts";
@@ -241,6 +243,31 @@ describe("a start that migrates", () => {
       reason: "starting",
     });
     expect(await refused(port)).toBe(true);
+    // `status` says why, to a person and as JSON.
+    const out: string[] = [];
+    const stdout = new Writable({
+      write: (chunk: Buffer, _encoding, done) => (out.push(chunk.toString("utf8")), done()),
+    });
+    const asked = { argv: ["--home", home], personHome: home, platform, stdout };
+    expect(await runStatus(asked)).toBe(1);
+    const reason = (await status(home)).detail as string;
+    expect(out.join("")).toBe(
+      `The engine 2.0.0 is not open to apps: its start failed 3 times in a row before it opened, so it stopped bringing its record to schema ${SCHEMA_VERSION}. The record is as it was before, at schema ${BEFORE}. Its last reason: ${reason} To go back to the version before: clawtrate-engine update --back\n`,
+    );
+    out.length = 0;
+    expect(await runStatus({ ...asked, argv: [...asked.argv, "--json"] })).toBe(1);
+    expect(JSON.parse(out.join(""))).toEqual({
+      running: false,
+      home,
+      held: {
+        why: "failing",
+        version: "2.0.0",
+        failures: MAX_FAILED_STARTS,
+        schema: BEFORE,
+        reads: SCHEMA_VERSION,
+        detail: reason,
+      },
+    });
     await held.close();
     expect(rowsAt(record)).toEqual(before);
   });
