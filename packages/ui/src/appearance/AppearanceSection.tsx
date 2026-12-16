@@ -374,7 +374,7 @@ export function AppearanceSection() {
     <div className="settings-cards ap-page">
       <ThemeDesigner host={DESIGNER_HOST} />
       <div className="ap-heading">
-        <h4 className="b-group" id="ap-themes">
+        <h4 className="ap-title" id="ap-themes">
           Themes
         </h4>
         {saved.length > 0 && (
@@ -390,12 +390,7 @@ export function AppearanceSection() {
             {saved.length} saved
           </button>
         )}
-        <button
-          type="button"
-          className="button ap-add"
-          data-size="sm"
-          onClick={() => setDialog({ kind: "add" })}
-        >
+        <button type="button" className="ap-add" onClick={() => setDialog({ kind: "add" })}>
           <PlusIcon />
           Add theme
         </button>
@@ -410,19 +405,17 @@ export function AppearanceSection() {
           />
         ))}
       </ul>
-      <div className="facts settings-card ap-messages">
-        <div className="b-row">
-          <span>Your messages</span>
-          <Segments<Bubbles>
-            label="Your messages"
-            value={bubbles}
-            onChoose={appearanceStore().chooseBubbles}
-            choices={[
-              { id: "accent", name: "Accent", mark: <i data-fill="accent" /> },
-              { id: "neutral", name: "Neutral", mark: <i data-fill="neutral" /> },
-            ]}
-          />
-        </div>
+      <div className="ap-messages">
+        <h4 className="ap-title">Your messages</h4>
+        <Segments<Bubbles>
+          label="Your messages"
+          value={bubbles}
+          onChoose={appearanceStore().chooseBubbles}
+          choices={[
+            { id: "accent", name: "Accent", mark: <i data-fill="accent" /> },
+            { id: "neutral", name: "Neutral", mark: <i data-fill="neutral" /> },
+          ]}
+        />
       </div>
       {notice && <NoticeLine key={notice.at} notice={notice} onDone={clear} />}
       {dialog && (

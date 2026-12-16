@@ -1,0 +1,36 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "main, primary bot": main
+    - listitem:
+      - heading "Tasks" [level=2]
+      - button "New task"
+      - list "main's tasks":
+        - listitem:
+          - button "Main"
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- status:
+  - paragraph: This import didn't start on this Mac.
+  - button "Try again"
+  - button "Close"
+- status

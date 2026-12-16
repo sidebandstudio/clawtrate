@@ -24,9 +24,22 @@ export type KeptTheme = {
   undo(): void;
 };
 
+/** A theme picked in the gallery or a mode chosen, which Undo puts back. */
+export type HostPick = { kind: "theme" | "mode" };
+
 export interface ThemeDesignerHost {
   /** The theme in use now, on the appearance shown, as six colours for each appearance. */
   current(): DesignedTheme;
+  /** Whether the theme in use is one the designer made, as the store keeps it. */
+  designed?(): boolean;
+  /** The picks Undo can step back through, oldest first; the same list until one is made. */
+  picks?(): readonly HostPick[];
+  /** What undoing the last pick brings back: the theme's name, or the mode's ("Dark"). */
+  backTo?(): string | undefined;
+  /** The last pick undone: what was in use before it. */
+  undoPick?(): void;
+  /** Called as the picks or the theme in use change. */
+  subscribe?(listener: () => void): () => void;
   /**
    * Saves `theme` as a new theme and uses it across the app at once; or the store's own plain line
    * for why it didn't.

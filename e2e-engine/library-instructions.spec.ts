@@ -10,7 +10,7 @@ import { seedBot, seedTask } from "./seed.ts";
 
 const HOST = process.env.CLAWTRATE_E2E_URL!;
 
-test("the Library finds a file the bot handed over by search and by kind, and opens it", async ({
+test("F-771: the Library finds a file the bot handed over by search and by kind, and opens it", async ({
   page,
 }) => {
   const botId = await seedBot(HOST, "Yarrow");
@@ -61,7 +61,7 @@ test("the Library finds a file the bot handed over by search and by kind, and op
   await expect(reader.getByRole("heading", { name: "ridge-report.pdf" })).toBeVisible();
 });
 
-test("Instructions edits AGENTS.md, saves it to the bot's folder, and a fresh page reads it back", async ({
+test("F-772: Instructions edits AGENTS.md, saves it to the bot's folder, and a fresh page reads it back", async ({
   page,
 }) => {
   const botId = await seedBot(HOST, "Sorrel");

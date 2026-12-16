@@ -7,7 +7,7 @@ import { fileNote } from "../BotFiles.tsx";
 import { rowTime } from "../format.ts";
 import { ChevronIcon, DocumentIcon, FileIcon, MediaIcon, PictureIcon } from "../icons.tsx";
 import { kindOf, metaLine } from "./artifact.ts";
-import { FileName } from "./FileRow.tsx";
+import { FileName, PinButton, type RowPin } from "./FileRow.tsx";
 import { sentCut, sentRowKey, type SentList, type SentRow } from "./sent-in-chat.ts";
 import "./sent-in-chat.css";
 
@@ -50,6 +50,51 @@ export function sentGroups(
   return { title: "Today", shown: today, earlier: rows.filter((row) => !sameDay(row.sentAt, now)) };
 }
 
+/** One file the bot handed over, as its row in the group, or in Pinned, shows it. */
+export function SentFileRow({
+  row,
+  now,
+  hostReads,
+  onOpen,
+  pin,
+}: {
+  row: SentRow;
+  now: number;
+  hostReads: boolean;
+  onOpen: (row: SentRow) => void;
+  pin?: RowPin | undefined;
+}) {
+  const { file, sentAt } = row;
+  const time = rowTime(sentAt, now);
+  // Its kind in words and its size, as its row in the conversation says them.
+  const size = metaLine(file) || null;
+  const why = row.opens ? null : fileNote(file, { status: "ready" }, hostReads);
+  const label = [file.name, time ? `sent ${time}` : null, why ?? size].filter(Boolean).join(", ");
+  const key = sentRowKey(file);
+  return (
+    <li className={pin ? "file-item" : undefined}>
+      <button
+        type="button"
+        className="file-row"
+        data-row={key}
+        title={file.name}
+        aria-label={label}
+        onClick={() => onOpen(row)}
+      >
+        <span className="file-icon" aria-hidden="true">
+          <SentIcon file={file} />
+        </span>
+        <FileName name={file.name} />
+        <span className="file-time">{time}</span>
+        <span className="file-sub" data-why={why ? true : undefined}>
+          {why ? <em>{why}</em> : size}
+        </span>
+      </button>
+      {pin && <PinButton name={file.name} pin={pin} />}
+    </li>
+  );
+}
+
 export function SentInChat({
   list,
   rows,
@@ -59,6 +104,7 @@ export function SentInChat({
   grouped = false,
   earlierOpen = false,
   onEarlier = () => {},
+  pinFor,
 }: {
   list: SentList;
   /** The rows shown: all of them, or those the filter matches. */
@@ -71,40 +117,22 @@ export function SentInChat({
   grouped?: boolean;
   earlierOpen?: boolean;
   onEarlier?: (open: boolean) => void;
+  /** Each row's pin, in the Library. */
+  pinFor?: ((row: SentRow) => RowPin | undefined) | undefined;
 }) {
   if (rows.length === 0) return null;
   const cut = sentCut(list);
   const { title, shown, earlier } = sentGroups(rows, now, grouped);
-  const item = (row: SentRow, index: number) => {
-    const { file, sentAt } = row;
-    const time = rowTime(sentAt, now);
-    // Its kind in words and its size, as its row in the conversation says them.
-    const size = metaLine(file) || null;
-    const why = row.opens ? null : fileNote(file, { status: "ready" }, hostReads);
-    const label = [file.name, time ? `sent ${time}` : null, why ?? size].filter(Boolean).join(", ");
-    const key = sentRowKey(file);
-    return (
-      <li key={`${key}:${index}`}>
-        <button
-          type="button"
-          className="file-row"
-          data-row={key}
-          title={file.name}
-          aria-label={label}
-          onClick={() => onOpen(row)}
-        >
-          <span className="file-icon" aria-hidden="true">
-            <SentIcon file={file} />
-          </span>
-          <FileName name={file.name} />
-          <span className="file-time">{time}</span>
-          <span className="file-sub" data-why={why ? true : undefined}>
-            {why ? <em>{why}</em> : size}
-          </span>
-        </button>
-      </li>
-    );
-  };
+  const item = (row: SentRow, index: number) => (
+    <SentFileRow
+      key={`${sentRowKey(row.file)}:${index}`}
+      row={row}
+      now={now}
+      hostReads={hostReads}
+      onOpen={onOpen}
+      pin={pinFor?.(row)}
+    />
+  );
   const count = earlier.length;
   return (
     <>

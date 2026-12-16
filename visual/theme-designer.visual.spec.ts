@@ -58,7 +58,7 @@ const answer = (page: Page, value: unknown) =>
 
 for (const size of [WIDE, PHONE]) {
   for (const theme of ["dark", "light"] as const) {
-    test.describe(`theme designer ${size.name} ${theme}`, () => {
+    test.describe(`F-775: theme designer ${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
 
       test("the card at rest, and a theme applied", async ({ page }) => {
@@ -81,7 +81,7 @@ for (const size of [WIDE, PHONE]) {
   }
 }
 
-test.describe("theme designer 1440 dark, its other states", () => {
+test.describe("F-775: theme designer 1440 dark, its other states", () => {
   test.use(contextFor(WIDE, "dark"));
 
   test("the picker, a question out, and a refused answer", async ({ page }) => {

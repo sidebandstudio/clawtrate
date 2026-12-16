@@ -15,6 +15,7 @@ import {
   watchElsewhere,
   writeBotFiles,
 } from "./files-seed.ts";
+import { twoPagePdf } from "./handed.ts";
 import { seedBot } from "./seed.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
@@ -188,11 +189,28 @@ test("#1370: a page in the bot's folder is drawn in a frame that allows nothing:
   expect(elsewhere).toEqual([]);
 });
 
-test("a PDF, an Office file and a recording in the bot's folder have no preview here, name their type in words and can be saved", async ({
+test("a PDF in the bot's folder opens in the PDF viewer, its pages drawn from the engine's bytes", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Sorrel");
+  writeBotFiles(botId, { "ridge.pdf": twoPagePdf() });
+  await openBotFolder(page, URL, "Sorrel");
+  await row(page, "ridge.pdf").click();
+  const reader = files(page).getByTestId("file-reader");
+  await expect(reader.getByRole("heading", { name: "ridge.pdf" })).toBeVisible();
+  await expect(reader.locator(".pdf-page[data-drawn]")).toHaveCount(2, { timeout: 20_000 });
+  await expect(reader.getByTestId("reader-cannot")).toHaveCount(0);
+  await expect(reader.getByRole("button", { name: "Save ridge.pdf" })).toBeVisible();
+  await back(page).click();
+  await expect(row(page, "ridge.pdf")).toBeFocused();
+});
+
+test("a PDF that won't parse, an Office file and a recording in the bot's folder have no preview here, name their type in words and can be saved", async ({
   page,
 }) => {
   const botId = await seedBot(URL, "Mallow");
   writeBotFiles(botId, {
+    // A PDF's start and nothing a reader can open: the viewer gives it up.
     "report.pdf": "%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n",
     "plan.docx": new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x06, 0x00]),
     "song.mp3": new Uint8Array([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00]),

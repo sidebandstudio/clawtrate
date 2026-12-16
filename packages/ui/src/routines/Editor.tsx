@@ -32,7 +32,7 @@ import {
   openingDraft,
   problems,
   SCHEDULE_KINDS,
-  schedulePreview,
+  nextRunLine,
   WEEK_DAYS,
   whenWords,
   withKind,
@@ -80,9 +80,9 @@ type Asked = { key: string } | { id: string; original: RoutineFields; expected: 
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** The schedule's preview: what the engine will do and the next three times (section 9). */
+/** The schedule's line: its next run, or what it does when it has none (section 9). */
 function Preview({ draft, now, on }: { draft: Draft; now: number; on: string }) {
-  const { text, hasNext } = schedulePreview(draft, now, on);
+  const { text, hasNext } = nextRunLine(draft, now, on);
   return (
     <p className="r-preview" aria-live={hasNext ? "polite" : undefined} data-testid="preview">
       <ClockIcon />

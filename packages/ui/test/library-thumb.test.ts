@@ -42,14 +42,18 @@ vi.stubGlobal("document", {
 });
 afterAll(() => vi.unstubAllGlobals());
 
+let reads = 0;
 const bridge = {
-  invoke: async () => ({
-    status: "content",
-    kind: "image",
-    mimeType: "image/png",
-    bytes: bytes.length,
-    transfer: { id: null, chunks: 1, data: Buffer.from(bytes).toString("base64") },
-  }),
+  invoke: async () => {
+    reads += 1;
+    return {
+      status: "content",
+      kind: "image",
+      mimeType: "image/png",
+      bytes: bytes.length,
+      transfer: { id: null, chunks: 1, data: Buffer.from(bytes).toString("base64") },
+    };
+  },
   send: async () => {},
 } as unknown as ClawtrateBridge;
 
@@ -63,7 +67,7 @@ const row = (version: number) =>
   });
 const settle = () => act(async () => new Promise<void>((done) => setTimeout(done, 0)));
 
-describe("a picture row across its file's versions", () => {
+describe("F-771: a picture row across its file's versions", () => {
   it("shows the picture, then its icon once a new version can't be drawn", async () => {
     let tree: Renderer | undefined;
     await act(async () => {
@@ -81,5 +85,29 @@ describe("a picture row across its file's versions", () => {
     expect(images()).toHaveLength(0);
     expect(icons()).toHaveLength(1);
     tree!.unmount();
+  });
+});
+
+describe("a picture row drawn again", () => {
+  it("shows the picture already made for that version without reading the file again", async () => {
+    bytes = PNG;
+    let first: Renderer | undefined;
+    await act(async () => {
+      first = create(row(3));
+    });
+    await settle();
+    first!.unmount();
+    const before = reads;
+    // The same row in another list, as when it is pinned: made once.
+    let again: Renderer | undefined;
+    await act(async () => {
+      again = create(row(3));
+    });
+    await settle();
+    expect(again!.root.findAll((node) => node.type === "img")[0]!.props.src).toBe(
+      "data:image/png;base64,c21hbGw=",
+    );
+    expect(reads).toBe(before);
+    again!.unmount();
   });
 });
