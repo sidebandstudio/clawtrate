@@ -86,6 +86,11 @@ export function readHermesSkills(
   };
   const readSkill = (rel: string, folder: string) => {
     const dir = join(profile, rel);
+    const found = findInside(profile, rel);
+    if (!isDir(found)) {
+      skipUnlessMissing(skipped, "skill", dir, found);
+      return;
+    }
     const file = findInside(profile, join(rel, "SKILL.md"));
     if ("why" in file && file.why === WHY.missing) return walk(rel);
     if (!isFile(file) || file.stat.size > MAX_SKILL_BYTES) {
@@ -94,7 +99,12 @@ export function readHermesSkills(
     }
     // Read from the profile down, so a folder on the way a link took the place of since the walk
     // is refused.
-    const read = readInside(profile, seen, join(rel, "SKILL.md"), MAX_SKILL_BYTES);
+    const read = readInside(
+      profile,
+      { ...seen, child: { path: dir, id: found.fileId } },
+      join(rel, "SKILL.md"),
+      MAX_SKILL_BYTES,
+    );
     if ("why" in read) {
       skipped.push({ what: "skill", where: dir, why: read.why });
       return;
@@ -108,6 +118,7 @@ export function readHermesSkills(
     skills.push({
       name,
       dir,
+      dirId: found.fileId,
       from: "profile",
       ...(front.description === undefined ? {} : { description: front.description }),
       ...(settings.disabled.has(name) ? { disabled: true } : {}),

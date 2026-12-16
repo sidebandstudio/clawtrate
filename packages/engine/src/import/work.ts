@@ -556,9 +556,18 @@ function skillRoot(
   skill: OpenClawSkill,
 ): CopyRoot | undefined {
   const roots = bot.copyRoots;
-  if (skill.from === "agent") return roots?.agent;
-  if (skill.from === "home") return roots?.homeSkills && { ...roots.homeSkills, home };
-  return roots?.workspace;
+  const root =
+    skill.from === "agent"
+      ? roots?.agent
+      : skill.from === "home"
+        ? roots?.homeSkills
+        : roots?.workspace;
+  if (!root) return undefined;
+  return {
+    ...root,
+    seen: { ...root.seen, child: { path: skill.dir, id: skill.dirId } },
+    ...(skill.from === "home" ? { home } : {}),
+  };
 }
 
 /**
@@ -567,9 +576,11 @@ function skillRoot(
  */
 function folderId(root: CopyRoot | undefined, path: string): string {
   const found = again(root, path);
-  const stat = isDir(found) ? lstatSync(found.path, { bigint: true }) : undefined;
-  if (!stat?.isDirectory()) throw new Error(`${path} is not a folder there`);
-  return `${stat.dev}:${stat.ino}`;
+  if (!isDir(found)) throw new Error(`${path} is not a folder there`);
+  const stat = lstatSync(found.path, { bigint: true });
+  if (!stat.isDirectory() || found.fileId !== `${stat.dev}:${stat.ino}`)
+    throw new Error(`${path} is not the folder found there`);
+  return found.fileId;
 }
 
 /**
@@ -604,7 +615,7 @@ function skillFiles(
       else if (!SEGMENT.test(name)) leave("skillOtherFiles", path);
       else if (found.stat.isDirectory()) visit([...parts, name]);
       else if (found.stat.isFile()) {
-        files.push({ parts: [...parts, name], path, size: found.stat.size });
+        files.push({ parts: [...parts, name], path, size: Number(found.stat.size) });
       } else leave("skillOtherFiles", path);
     }
   };

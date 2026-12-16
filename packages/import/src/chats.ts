@@ -27,7 +27,7 @@ import {
   type Place,
 } from "./cold-archive.ts";
 import { WHY } from "./files.ts";
-import { withDatabase, type GaveUp } from "./database.ts";
+import { withDatabase, type DatabaseSeen, type GaveUp } from "./database.ts";
 import { MAX_CHAT_EVENTS, MAX_ROW_BYTES } from "./limits.ts";
 import { toMessage } from "./message.ts";
 import { storeKey } from "./session-key.ts";
@@ -151,6 +151,7 @@ export function readChats(
   let checks: Check[] = [];
   let dropped: Skipped[] = [];
   let added: DatabaseIds = { keys: new Set(), windows: new Set() };
+  const database: DatabaseSeen = {};
   const read = withDatabase(
     root,
     seen,
@@ -162,11 +163,19 @@ export function readChats(
       checks = [];
       dropped = [];
       added = { keys: new Set(), windows: new Set() };
-      const store = { root, seen, rel, cold, ...(gaveUp === undefined ? {} : { gaveUp }) };
+      const store = {
+        root,
+        seen,
+        rel,
+        cold,
+        database,
+        ...(gaveUp === undefined ? {} : { gaveUp }),
+      };
       const found = { ids: added, known, dropped };
       return listChats(db, path, store, owner, found, checkArchives ? checks : undefined);
     },
     gaveUp,
+    database,
   );
   if ("why" in read) {
     if (read.why !== WHY.missing)
@@ -226,7 +235,14 @@ export function countChats(
 }
 
 /** A bot's database, `rel` inside `root`, a folder seen as `seen`, and the folder its archive files are in. */
-type Store = { root: string; seen: RootSeen; rel: string; cold: Place; gaveUp?: GaveUp };
+type Store = {
+  root: string;
+  seen: RootSeen;
+  rel: string;
+  cold: Place;
+  database: DatabaseSeen;
+  gaveUp?: GaveUp;
+};
 
 /** Where the chats found go: `ids` gets theirs; one `known` already holds is put in `dropped`. */
 type Found = { ids: DatabaseIds; known: DatabaseIds; dropped: Skipped[] };
@@ -368,6 +384,7 @@ function query<T>(reading: Reading, read: (db: DatabaseSync) => T): T {
     "agent",
     (db) => ({ value: read(db) }),
     reading.gaveUp,
+    reading.database,
   );
   if ("value" in result) return result.value;
   throw new ReadFailed(result.why);

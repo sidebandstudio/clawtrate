@@ -6,16 +6,7 @@ import { countChats, readChats } from "./chats.ts";
 import { readConfig, type AgentEntry, type HomeConfig } from "./config.ts";
 import { withDatabase, type GaveUp } from "./database.ts";
 import { readFileChats } from "./file-chats.ts";
-import {
-  WHY,
-  listInside,
-  localPath,
-  readText,
-  realPath,
-  seeRoot,
-  staysLocal,
-  stillLeads,
-} from "./files.ts";
+import { WHY, listInside, localPath, readText, seeRoot, staysLocal, stillLeads } from "./files.ts";
 import { parseIdentity } from "./identity.ts";
 import { builtRoot, checkRoot, homePolicy, type HomePolicy, type Root } from "./roots.ts";
 import { readSchedules } from "./schedules.ts";
@@ -36,18 +27,6 @@ const MAX_IDENTITY_BYTES = 4 * 1024 * 1024;
 /** What a bot's chats that weren't read are counted under. */
 const CHATS_LEFT = new Set<LeftReason>(["unreadableChats", "unreadableStores", "storesFromNewer"]);
 
-/**
- * `path` as it is on the disk, or as given when it can't be resolved or a link on the way leads to
- * a network share or a device, which is never followed (`staysLocal`).
- */
-const realOrSelf = (path: string): string => {
-  if (!staysLocal(path)) return path;
-  try {
-    return realPath(path);
-  } catch {
-    return path;
-  }
-};
 const STATE_DB = "state/openclaw.sqlite";
 const AGENT_DB = "openclaw-agent.sqlite";
 const agentDb = (id: string) => `agents/${id}/agent/${AGENT_DB}`;
@@ -357,9 +336,8 @@ function readBot(
   const avatar = configured.avatar ?? file.avatar;
   // Without a workspace, only a picture that is an address comes.
   const picture = readPicture(avatar, workspace, skipped);
-  const agentDir = entry.agentDir
-    ? named(context, entry.agentDir)
-    : builtRoot(context.policy, dir, context.seen, `agents/${id}/agent`);
+  const standard = builtRoot(context.policy, dir, context.seen, `agents/${id}/agent`);
+  const agentDir = entry.agentDir ? named(context, entry.agentDir) : standard;
   if ("why" in agentDir && agentDir.why !== WHY.missing) {
     skipped.push({ what: "agent folder", where: id, why: agentDir.why });
   }
@@ -413,9 +391,7 @@ function readBot(
   const given = entry.agentDir !== undefined && "path" in agentDir ? agentDir : undefined;
   // Set to the default folder itself: read once.
   const moved =
-    given !== undefined && realOrSelf(given.path) !== realOrSelf(join(dir, `agents/${id}/agent`))
-      ? given
-      : undefined;
+    given && ("why" in standard || given.seen.real !== standard.seen.real) ? given : undefined;
   // Each read, now and when a chat's messages are read later, only while the folder it is read
   // from still leads where it was seen.
   const chats =
@@ -425,7 +401,19 @@ function readBot(
           ...chatOptions,
           cold: { root: dir, seen: context.seen, rel: `agents/${id}/sessions/cold` },
         });
-  chats.push(...readChats(dir, context.seen, agentDb(id), owner, skipped, ids, chatOptions));
+  if ("path" in standard) {
+    // Keep the walk from the home, including its no-link check, on every page.
+    const seen = { ...context.seen, child: { path: standard.path, id: standard.seen.id } };
+    chats.push(...readChats(dir, seen, agentDb(id), owner, skipped, ids, chatOptions));
+  } else if (standard.why !== WHY.missing) {
+    skipped.push({
+      what: "database",
+      where: join(dir, agentDb(id)),
+      why: standard.why,
+      left: "unreadableStores",
+      count: 1,
+    });
+  }
   chats.push(...readFileChats(dir, context.seen, owner, ids, skipped));
   context.skipped.push(...skipped.map((entry) => (entry.left ? { ...entry, bot: id } : entry)));
   return {

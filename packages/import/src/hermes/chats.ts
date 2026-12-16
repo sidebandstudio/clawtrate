@@ -10,7 +10,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { WHY } from "../files.ts";
-import { withDatabase, type GaveUp } from "../database.ts";
+import { withDatabase, type DatabaseSeen, type GaveUp } from "../database.ts";
 import { ReadFailed, failedRead } from "../streams.ts";
 import type {
   OpenClawChat,
@@ -79,13 +79,15 @@ export function readHermesChats(
   skipped: Skipped[],
   gaveUp?: GaveUp,
 ): OpenClawChat[] {
+  const database: DatabaseSeen = {};
   const read = withDatabase(
     profile,
     seen,
     DB,
     "hermes",
-    (db, path) => listChats(db, path, profile, seen, owner, gaveUp),
+    (db, path) => listChats(db, path, profile, seen, owner, gaveUp, database),
     gaveUp,
+    database,
   );
   if (!("why" in read)) return read;
   if (read.why !== WHY.missing)
@@ -100,6 +102,7 @@ function listChats(
   seen: RootSeen,
   owner: Owner,
   gaveUp: GaveUp | undefined,
+  database: DatabaseSeen,
 ): OpenClawChat[] {
   const fields = [
     "title",
@@ -119,6 +122,7 @@ function listChats(
   const reading = {
     profile,
     seen,
+    database,
     path,
     owner,
     columns: select(messageColumns, ["tool_call_id", "tool_calls", "tool_name"]),
@@ -153,6 +157,7 @@ function listChats(
 type Reading = {
   profile: string;
   seen: RootSeen;
+  database: DatabaseSeen;
   path: string;
   owner: Owner;
   columns: string;
@@ -171,6 +176,7 @@ function page(reading: Reading, sql: string, ...params: (string | number)[]): Ro
     "hermes",
     (db) => db.prepare(sql).all(...params),
     reading.gaveUp,
+    reading.database,
   );
   if (!("why" in rows)) return rows;
   throw new ReadFailed(rows.why);

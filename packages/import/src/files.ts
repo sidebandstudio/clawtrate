@@ -16,7 +16,6 @@ import {
   statSync,
   type BigIntStats,
   type Dirent,
-  type Stats,
 } from "node:fs";
 import { isAbsolute, join, normalize, parse, resolve, sep } from "node:path";
 import type { OpenClawFile, RootSeen, Skipped } from "./types.ts";
@@ -46,7 +45,8 @@ export const WHY = {
   unsure: "not shown to be outside the folders that are never read",
 } as const;
 
-export type Found = { path: string; stat: Stats } | { why: string };
+type Entry = { path: string; stat: BigIntStats; fileId: string };
+export type Found = Entry | { why: string };
 
 /** The entry `rel` names inside `root`, or why it can't be read. */
 export function findInside(root: string, rel: string, seen?: RootSeen): Found {
@@ -54,12 +54,15 @@ export function findInside(root: string, rel: string, seen?: RootSeen): Found {
   if (isAbsolute(clean) || clean === ".." || clean.startsWith(`..${sep}`))
     return { why: WHY.outside };
   let path = root;
-  let stat: Stats | undefined;
+  let entry: Entry | undefined;
   for (const part of clean.split(sep).filter((each) => each && each !== ".")) {
     path = join(path, part);
-    stat = lstatSync(path, { throwIfNoEntry: false });
+    const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
     if (!stat) return { why: WHY.missing };
     if (stat.isSymbolicLink()) return { why: WHY.link };
+    entry = { path, stat, fileId: `${stat.dev}:${stat.ino}` };
+    if (seen?.child?.path === path && (stat.ino === 0n || entry.fileId !== seen.child.id))
+      return { why: WHY.outside };
     // A protected folder can itself point into an approved workspace. Stop at its
     // boundary, including when a picture names it by a short name or another case.
     if (seen?.sealed) {
@@ -71,7 +74,7 @@ export function findInside(root: string, rel: string, seen?: RootSeen): Found {
       }
     }
   }
-  return stat ? { path, stat } : { why: WHY.outside };
+  return entry ?? { why: WHY.outside };
 }
 
 /** The entries of a folder, sorted by name; links are reported by the caller, never followed. */
@@ -79,11 +82,9 @@ export function entries(dir: string): Dirent[] {
   return readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
 }
 
-export const isDir = (found: Found): found is { path: string; stat: Stats } =>
-  "stat" in found && found.stat.isDirectory();
+export const isDir = (found: Found): found is Entry => "stat" in found && found.stat.isDirectory();
 
-export const isFile = (found: Found): found is { path: string; stat: Stats } =>
-  "stat" in found && found.stat.isFile();
+export const isFile = (found: Found): found is Entry => "stat" in found && found.stat.isFile();
 
 /**
  * Whether `path` is `folder` or inside it, a separator after `folder` deciding: `C:\work2` is not
@@ -335,8 +336,7 @@ function whyNotOpened(
   if (!stillLeads(root, seen)) return WHY.outside;
   const now = findInside(root, rel, seen);
   if (!isFile(now)) return "why" in now ? now.why : WHY.notFile;
-  const at = lstatSync(now.path, { bigint: true });
-  return at.ino === opened.ino && at.dev === opened.dev ? undefined : WHY.link;
+  return now.stat.ino === opened.ino && now.stat.dev === opened.dev ? undefined : WHY.link;
 }
 
 /**

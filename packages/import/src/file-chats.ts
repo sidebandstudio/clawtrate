@@ -8,7 +8,7 @@
 import { closeSync, createReadStream } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { Newest, newBudget, parseEvent, reportOver, shownPath, type DatabaseIds } from "./chats.ts";
-import { WHY, findInside, listInside } from "./files.ts";
+import { WHY, findInside, isFile, listInside } from "./files.ts";
 import { record, text, time, toMessage } from "./message.ts";
 import { isSafeSessionId, storeKey } from "./session-key.ts";
 import { Forward, Refused, failedRead, lines, openInside, readStart, whyOf } from "./streams.ts";
@@ -114,7 +114,13 @@ export function readFileChats(
       keys.add(canonical);
       files.add(found.name);
       const rel = `${dir}/${found.name}`;
-      const header = checkHeader(root, seen, rel, folder);
+      if (!isFile(found.found)) {
+        unreadable("why" in found.found ? found.found.why : WHY.notFile);
+        continue;
+      }
+      const { path, fileId } = found.found;
+      const transcript = { ...seen, child: { path, id: fileId } };
+      const header = checkHeader(root, transcript, rel, folder);
       if (header) {
         unreadable(header);
         continue;
@@ -126,7 +132,7 @@ export function readFileChats(
         rel,
         where: join(folder, found.name),
         root,
-        seen,
+        seen: transcript,
         owner,
         key,
         at: startedAt ?? 0,

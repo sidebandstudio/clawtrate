@@ -2107,6 +2107,90 @@ async function textsOf(chat: OpenClawChat | undefined): Promise<string[]> {
   return (await all(chat.messages())).map((each) => each.text);
 }
 
+describe("a replacement under the same home", () => {
+  it.each(["database", "agent folder"])(
+    "does not reopen a chat from a replacement %s",
+    async (part) => {
+      const made = homeWith({});
+      const folder = join(made.dir, "agents/main/agent");
+      const path = join(folder, "openclaw-agent.sqlite");
+      chatDatabase(path, "original");
+      const chat = readOpenClawHome(made.dir).bots[0]?.chats[0];
+      expect(await textsOf(chat)).toEqual(["original"]);
+      if (part === "agent folder") {
+        // Keep the same database file in a different folder.
+        renameSync(folder, folder + "-old");
+        mkdirSync(folder);
+        renameSync(join(folder + "-old", "openclaw-agent.sqlite"), path);
+      } else {
+        renameSync(path, path + "-old");
+        chatDatabase(path, DECOY);
+      }
+      expect(await textsOf(chat)).toEqual([]);
+      expect(chat?.skipped).toContainEqual(expect.objectContaining({ left: "unreadableChats" }));
+    },
+  );
+
+  it("does not discover chats in a default agent folder replaced during the read", () => {
+    const made = homeWith({});
+    const folder = join(made.dir, "agents/main/agent");
+    mkdirSync(folder, { recursive: true });
+    afterLstat(join(made.workspace, "SOUL.md"), () => {
+      renameSync(folder, folder + "-old");
+      chatDatabase(join(folder, "openclaw-agent.sqlite"), DECOY, { label: DECOY });
+    });
+    const home = readOpenClawHome(made.dir);
+    expect(fake.lstat).toBeUndefined();
+    expect(home.bots[0]?.chats).toEqual([]);
+    expect(home.skipped).toContainEqual(expect.objectContaining({ left: "unreadableStores" }));
+  });
+
+  it("does not accept another database on a retry", () => {
+    const made = homeWith({});
+    const path = join(made.dir, "agents/main/agent/openclaw-agent.sqlite");
+    chatDatabase(path, "original");
+    write(path + "-journal", "busy");
+    afterLstat(path + "-journal", () => {
+      unlinkSync(path + "-journal");
+      renameSync(path, path + "-old");
+      chatDatabase(path, DECOY, { label: DECOY });
+    });
+    const home = readOpenClawHome(made.dir);
+    expect(fake.lstat).toBeUndefined();
+    expect(home.bots[0]?.chats).toEqual([]);
+    expect(home.skipped).toContainEqual(expect.objectContaining({ left: "unreadableStores" }));
+  });
+
+  it("does not reopen a replaced Hermes database", async () => {
+    const made = makeHermesHome();
+    const path = join(made.dir, "state.db");
+    const chat = readHermesHome(made.dir).bots[0]?.chats[0];
+    renameSync(path, path + "-old");
+    makeHermesDatabase(path);
+    expect(await textsOf(chat)).toEqual([]);
+    expect(chat?.skipped).toContainEqual(expect.objectContaining({ left: "unreadableChats" }));
+  });
+
+  it("does not read a replaced transcript after checking its header", async () => {
+    const made = homeWith({});
+    const folder = join(made.dir, "agents/main/sessions");
+    const file = join(folder, "a.jsonl");
+    const transcript = (text: string) =>
+      [{ type: "session", version: 3, id: "a" }, message("m1", "user", text)]
+        .map((line) => JSON.stringify(line))
+        .join("\n") + "\n";
+    write(join(folder, "sessions.json"), JSON.stringify({ main: { sessionId: "a" } }));
+    write(file, transcript("original"));
+    const chat = readOpenClawHome(made.dir).bots[0]?.chats[0];
+    renameSync(file, file + "-old");
+    write(file, transcript(DECOY));
+    fake.reads.length = 0;
+    expect(await textsOf(chat)).toEqual([]);
+    expect(chat?.skipped).toContainEqual(expect.objectContaining({ left: "unreadableChats" }));
+    expect(fake.reads).not.toContain(file);
+  });
+});
+
 describe("a chat read after the folder it is read from is a link to another", () => {
   it("reads no page of a database in an agent folder the settings name", async () => {
     const made = homeWith({});

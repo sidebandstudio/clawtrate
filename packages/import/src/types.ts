@@ -92,6 +92,8 @@ export type OpenClawSkillSource = "workspace" | "project" | "agent" | "home" | "
 export type OpenClawSkill = {
   name: string;
   dir: string;
+  /** Volume and file id of the folder that supplied SKILL.md. */
+  dirId: string;
   from: OpenClawSkillSource;
   description?: string;
   /** Turned off in the source's settings (Hermes's `skills.disabled`). */
@@ -192,6 +194,8 @@ export type RootSeen = {
   id: string;
   /** Protected folders under this otherwise readable root, as the system names them. */
   sealed?: string[];
+  /** A folder or file below the root that must also keep its identity on later reads. */
+  child?: { path: string; id: string };
 };
 
 export type OpenClawHome = {

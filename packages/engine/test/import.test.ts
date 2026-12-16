@@ -966,6 +966,27 @@ describe("bringing bots over", () => {
     },
   );
 
+  it.each(["openclaw", "hermes"])(
+    "F-727: never copies a replacement skill inside the same %s folder",
+    async (product) => {
+      const made = product === "openclaw" ? makeHome() : makeHermesHome();
+      const folder = join("mainWorkspace" in made ? made.mainWorkspace : made.dir, "skills/brew");
+      const e = await engine({
+        home: made.root,
+        env: product === "openclaw" ? { OPENCLAW_STATE_DIR: made.dir } : {},
+      });
+      const row = await importAfterPreview(e, () => {
+        pulled.afterRead = () => {
+          renameSync(folder, folder + "-old");
+          write(join(folder, "SKILL.md"), DECOY);
+        };
+      });
+      expect(row.bots[0]?.left.skillsUnreadable).toBe(1);
+      expect(looked.opened).not.toContain(join(folder, "SKILL.md"));
+      expectNoDecoy(e);
+    },
+  );
+
   it.each(["missing", "replaced"])(
     "F-727: lists the home skills left behind when the skills folder is %s after reading",
     async (state) => {

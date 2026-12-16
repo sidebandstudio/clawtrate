@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { WHY, listInside, readInside, skipUnlessMissing } from "./files.ts";
+import { WHY, findInside, isDir, listInside, readInside, skipUnlessMissing } from "./files.ts";
 import type { OpenClawSkill, OpenClawSkillSource, RootSeen, Skipped } from "./types.ts";
 
 /**
@@ -33,9 +33,14 @@ export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSk
       }
       // Read from the place's root down, so a folder on the way a link took the place of since the
       // listing is refused.
+      const found = findInside(place.root, join(place.rel, entry.name), place.seen);
+      if (!isDir(found)) {
+        skipped.push({ what: "skill", where: dir, why: "why" in found ? found.why : WHY.notTaken });
+        continue;
+      }
       const read = readInside(
         place.root,
-        place.seen,
+        { ...place.seen, child: { path: dir, id: found.fileId } },
         join(place.rel, entry.name, "SKILL.md"),
         MAX_SKILL_BYTES,
       );
@@ -56,6 +61,7 @@ export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSk
       skills.push({
         name,
         dir,
+        dirId: found.fileId,
         from: place.from,
         ...(front.description === undefined ? {} : { description: front.description }),
       });

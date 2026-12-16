@@ -140,6 +140,9 @@ type FileSeen = { size: number; id: string };
 /** What a look at the database found: its path, and each file of `BESIDE` that is there. */
 type Looked = { path: string; files: (FileSeen | undefined)[] };
 
+/** One database across the initial lookup, busy retries and later pages. Sidecars can rotate. */
+export type DatabaseSeen = { id?: string };
+
 /**
  * The database `rel` inside `root`, a folder seen as `seen`, and the files beside it, or why it
  * can't be read: `root` must still lead where it was seen (`stillLeads`), no part below it may be a
@@ -155,7 +158,10 @@ function look(root: string, seen: RootSeen, rel: string): Looked | { why: string
     if (!isFile(found)) return { why: "why" in found ? found.why : WHY.notFile };
     const files: (FileSeen | undefined)[] = [];
     for (const end of BESIDE) {
-      const stat = lstatSync(`${found.path}${end}`, { bigint: true, throwIfNoEntry: false });
+      const stat =
+        end === ""
+          ? found.stat
+          : lstatSync(`${found.path}${end}`, { bigint: true, throwIfNoEntry: false });
       if (stat === undefined && end !== "") {
         files.push(undefined);
         continue;
@@ -173,7 +179,7 @@ function look(root: string, seen: RootSeen, rel: string): Looked | { why: string
 
 /**
  * Why the database is not as `before` found it, looked at again (`look`): the reason when it can't
- * be read now, "again" when the database or a file beside it is another file, or is there or gone,
+ * be read now, "again" when a file beside it is another file, or is there or gone,
  * as when OpenClaw starts or ends a write; undefined when each is the same file.
  */
 function changed(
@@ -184,6 +190,7 @@ function changed(
 ): { why: string } | "again" | undefined {
   const now = look(root, seen, rel);
   if ("why" in now) return now;
+  if (now.files[0]?.id !== before.files[0]?.id) return { why: WHY.notClosed };
   return now.files.every((file, index) => file?.id === before.files[index]?.id)
     ? undefined
     : "again";
@@ -235,9 +242,10 @@ export function openDatabase(
 ): Opened {
   const key = join(root, rel);
   if (gaveUp?.has(key)) return { why: WHY.notClosed };
+  const database: DatabaseSeen = {};
   return retrying<Opened>(
     () => {
-      const opened = openOnce(root, seen, rel, kind);
+      const opened = openOnce(root, seen, rel, kind, database);
       return opened === "again" || "why" in opened ? opened : { db: opened.db, path: opened.path };
     },
     () => gaveUpOn(gaveUp, key),
@@ -250,9 +258,14 @@ function openOnce(
   seen: RootSeen,
   rel: string,
   kind: DatabaseKind,
+  database: DatabaseSeen,
 ): { db: DatabaseSync; path: string; before: Looked } | { why: string } | "again" {
   const before = look(root, seen, rel);
   if ("why" in before) return before;
+  const id = before.files[0]?.id;
+  if (id === undefined || (database.id !== undefined && database.id !== id))
+    return { why: WHY.unreadable };
+  database.id = id;
   const [, wal, shm, journal] = before.files.map((file) => file?.size);
   if ((journal ?? 0) > 0) return "again";
   // An empty `-wal` holds no rows, so it reads like none at all.
@@ -298,8 +311,8 @@ function openOnce(
  * the same result each time it runs. Every try looks at the database before its open, again with it
  * open before any query, and again once `read` returns, before its result is given (`changed`): a
  * root that no longer leads where it was seen, or a link or a file with a second name at the
- * database's name or beside it, ends the read with the reason and none of what it read. A database
- * or a file beside it that has become another file is tried again.
+ * database's name or beside it, ends the read with the reason and none of what it read. A change
+ * beside the database can be retried. A replacement database needs a new reading of the home.
  */
 export function withDatabase<T>(
   root: string,
@@ -308,12 +321,13 @@ export function withDatabase<T>(
   kind: DatabaseKind,
   read: (db: DatabaseSync, path: string) => T,
   gaveUp?: GaveUp,
+  database: DatabaseSeen = {},
 ): T | { why: string } {
   const key = join(root, rel);
   if (gaveUp?.has(key)) return { why: WHY.notClosed };
   return retrying<T | { why: string }>(
     () => {
-      const opened = openOnce(root, seen, rel, kind);
+      const opened = openOnce(root, seen, rel, kind, database);
       if (opened === "again" || "why" in opened) return opened;
       let value: T;
       try {
