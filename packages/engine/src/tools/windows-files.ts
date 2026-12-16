@@ -109,11 +109,13 @@ try {
   try {
     Check $source.SafeFileHandle.DangerousGetHandle() $env:CLAWTRATE_ID $false
     $part = $to + '.part'
+    $expected = [IO.Path]::Combine($here,[IO.Path]::GetFileName($part))
     if ($env:CLAWTRATE_CUT) {
       $old = [IO.FileStream]::new($part,'Open',[Security.AccessControl.FileSystemRights]'Read,Delete',[IO.FileShare]'None',4096,'None')
       try {
         $handle = $old.SafeFileHandle.DangerousGetHandle()
         Check $handle $env:CLAWTRATE_CUT $false
+        if (-not [string]::Equals((FinalName $handle),$expected,'Ordinal')) { throw 'Wrong folder' }
         Discard $handle
       } finally { $old.Dispose() }
     }
@@ -128,8 +130,13 @@ try {
       $handle = $copy.SafeFileHandle.DangerousGetHandle()
       Check $handle $null $false
       Check $parent $env:CLAWTRATE_OWN $true
-      $expected = [IO.Path]::Combine($here,[IO.Path]::GetFileName($part))
-      if ((FinalName $handle) -cne $expected) { throw 'Wrong folder' }
+      if (-not [string]::Equals((FinalName $handle),$expected,'Ordinal')) { throw 'Wrong folder' }
+      # Check what the filesystem applied through the still empty file's handle.
+      $actual = $copy.GetAccessControl()
+      if (-not $actual.AreAccessRulesProtected -or
+          $actual.GetSecurityDescriptorSddlForm('Owner,Access') -cne $acl.GetSecurityDescriptorSddlForm('Owner,Access')) {
+        throw 'Unexpected file permissions'
+      }
       $source.CopyTo($copy)
       $copy.Flush()
       Check $handle $null $false

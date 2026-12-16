@@ -1153,6 +1153,22 @@ describe("the files of an engine serve runs on Windows, where links are refused"
       changed = undefined;
       expect(await give()).toMatchObject([{ path }]);
       expect(readFileSync(path)).toEqual(TEXT);
+      // Change the file folder's ACL without granting anything to another account. It still
+      // belongs to the same user but stops passing its rule on to children.
+      const before = lstatSync(own, { bigint: true });
+      await control.runWindowsPowerShell(
+        [
+          "$ErrorActionPreference = 'Stop'",
+          "$me = [Security.Principal.WindowsIdentity]::GetCurrent().User",
+          "$acl = [Security.AccessControl.DirectorySecurity]::new()",
+          "$acl.SetAccessRuleProtection($true,$false)",
+          "$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($me,'FullControl','Allow'))",
+          "[IO.Directory]::SetAccessControl($env:FOLDER,$acl)",
+        ].join("\n"),
+        { FOLDER: own },
+      );
+      expect(lstatSync(own, { bigint: true }).ino).toBe(before.ino);
+      await expect(give()).rejects.toThrow(taskFiles.FILES_NOT_READY);
     },
     60_000,
   );
