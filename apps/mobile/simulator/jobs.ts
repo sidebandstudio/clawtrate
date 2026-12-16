@@ -6,8 +6,7 @@
 // boots and seeds on its own, then runs its checks in the file's order. The lists balance the
 // checks by how long each took on GitHub's runner. Checks registered only on one device form
 // stay out of those lists. The Duo job selects its own checks.
-// VERSION_SENSITIVE marks the checks whose behaviour depends on the OpenClaw version. PR_CHECKS
-// is the short set a pull request runs in one job instead.
+// PR_CHECKS is the short set a pull request runs in one job instead.
 //
 //   node apps/mobile/simulator/jobs.ts <job>            prints that job's Vitest --testNamePattern
 //   node apps/mobile/simulator/jobs.ts engine-<job>     prints that engine job's pattern
@@ -229,24 +228,6 @@ export const OWN_START: readonly string[] = [
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
 export const FOLLOWS: Readonly<Record<string, string>> = {};
 
-/**
- * A check whose behaviour depends on the OpenClaw version it runs on: its title's start as JOBS
- * names it, or, for a parity row with no Simulator check yet, `check: null` and the row.
- */
-export type VersionSensitive = {
-  /** The versions it behaves differently on, from the pinned 2026.10.6. */
-  versions: string;
-  /** Why, from the code or the docs it names. */
-  why: string;
-} & ({ check: string } | { check: null; row: string });
-
-/**
- * The checks whose behaviour depends on the OpenClaw version (#1115), so a run on another version
- * (docs/development/ios.md) is read by what each should have done there. A check not listed
- * should do the same on every version the development gateway runs.
- */
-export const VERSION_SENSITIVE: readonly VersionSensitive[] = [];
-
 const names = (entry: string, title: string) => title.startsWith(entry);
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -375,49 +356,6 @@ export function unlisted(
 ): string[] {
   const entries = [...jobs.flat(), ...engineJobs.flat()];
   return titles.filter((title) => !entries.some((entry) => names(entry, title)));
-}
-
-/** The parity ids a check's title starts with: `F-015 F-017:` gives F-015 and F-017. */
-const rowsOf = (title: string) => /^((?:F-\d+ )*F-\d+):/.exec(title)?.[1]?.split(" ") ?? [];
-
-/**
- * What is wrong with VERSION_SENSITIVE, given the titles of the checks: an entry that names no
- * check, or more than one, or a check no job's list names, a check or a row named twice, or a row
- * said to have no check that has one.
- */
-export function versionProblems(
-  titles: readonly string[],
-  list = VERSION_SENSITIVE,
-  jobs = JOBS,
-): string[] {
-  const problems: string[] = [];
-  const seen = new Set<string>();
-  for (const entry of list) {
-    if (entry.check === null) {
-      const found = titles.find((title) => rowsOf(title).includes(entry.row));
-      if (found)
-        problems.push(
-          `VERSION_SENSITIVE says ${entry.row} has no check, but "${found.slice(0, 60)}…" is one: name it`,
-        );
-      if (seen.has(entry.row)) problems.push(`VERSION_SENSITIVE names ${entry.row} twice`);
-      seen.add(entry.row);
-      continue;
-    }
-    const found = titles.filter((title) => names(entry.check, title));
-    if (found.length === 0)
-      problems.push(`VERSION_SENSITIVE names "${entry.check}", which starts no check`);
-    if (found.length > 1)
-      problems.push(
-        `VERSION_SENSITIVE names "${entry.check}", which starts ${found.length} checks`,
-      );
-    const [title] = found;
-    if (found.length !== 1 || !title) continue;
-    if (seen.has(title)) problems.push(`VERSION_SENSITIVE names "${entry.check}" twice`);
-    seen.add(title);
-    if (!jobs.flat().some((job) => names(job, title)))
-      problems.push(`VERSION_SENSITIVE names "${entry.check}", which no job's list names`);
-  }
-  return problems;
 }
 
 /** A pattern group for a list's entries. An empty list selects nothing: an empty group would

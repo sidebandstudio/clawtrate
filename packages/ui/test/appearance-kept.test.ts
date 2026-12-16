@@ -253,7 +253,7 @@ describe("F-786: a save that storage doesn't keep", () => {
       return "other";
     });
     const renamed = page.store.saveTheme({ ...harbour, name: "Harbour night" });
-    expect(renamed.kept).toBe(false);
+    expect(renamed).toMatchObject({ kept: false });
     expect(page.store.get().saved.map((theme) => theme.name)).toEqual(["Harbour night"]);
     // What storage was left holding is put back, so a restart opens on what was kept.
     expect(here.storage).toEqual(before);
@@ -285,7 +285,11 @@ describe("F-786: a save that storage doesn't keep", () => {
       ],
       [
         "a theme edited",
-        (store, id) => store.saveTheme({ ...store.shownTheme(), id, name: "Night" }).kept,
+        (store, id) => {
+          const edited = store.saveTheme({ ...store.shownTheme(), id, name: "Night" });
+          if ("refused" in edited) throw new Error(edited.refused);
+          return edited.kept;
+        },
       ],
       [
         "a theme imported",
@@ -298,7 +302,7 @@ describe("F-786: a save that storage doesn't keep", () => {
       ["a theme deleted", (store, id) => store.deleteTheme(id)!.kept],
       [
         "a delete undone",
-        (store, _id, undo) => store.restoreTheme(undo!),
+        (store, _id, undo) => store.restoreTheme(undo!) === true,
         (store, id) => store.deleteTheme(id),
       ],
       ["a theme picked in the gallery", (store) => store.chooseTheme("ember")],
@@ -820,6 +824,7 @@ describe("F-786: two windows saving before either has heard the other", () => {
       ...a.store.shownTheme(),
       dark: { ...a.store.shownTheme().dark, sidebar: "#3a2010" },
     });
+    if ("refused" in refined) throw new Error(refined.refused);
     expect(b.store.keepDraft({ ...DRAFT, name: "Dawn" }).ok).toBe(true);
     settle(a, b);
     for (const store of [a.store, b.store, openedStore(here.storage)]) {
@@ -966,4 +971,214 @@ describe("F-786: Delete, then Undo", () => {
     expect(page.store.unkept()).toBe(true);
     expect(opened(here.storage).saved).toEqual([]);
   });
+});
+
+describe("#3218: one change for a theme and its settings", () => {
+  it("follows a scene-only edit once in a second window and leaves the paint unchanged", () => {
+    const { here, page, harbour } = withHarbour();
+    const other = here.window();
+    const painted = new Map(other.style);
+    page.store.saveTheme({ ...harbour, scene: "cape" });
+    other.deliver();
+    expect(other.store.shownTheme()).toMatchObject({ id: harbour.id, scene: "cape" });
+    expect(other.style).toEqual(painted);
+    other.deliver();
+    expect(other.changes()).toBe(1);
+  });
+
+  it("rolls the list back if the settings copy fails, and retries on the next change", () => {
+    const { here, page, harbour } = withHarbour();
+    const other = here.window();
+    const before = new Map(here.storage);
+    here.fail((key) => (key === "theme-settings" ? "throw" : undefined));
+    const result = page.store.saveTheme({ ...harbour, scene: "isle" });
+    expect(result).toMatchObject({ kept: false });
+    expect(page.store.shownTheme().scene).toBe("isle");
+    expect(here.storage).toEqual(before);
+    other.deliver();
+    expect(other.store.shownTheme()).not.toHaveProperty("scene");
+    here.fail(null);
+    page.store.chooseMode("light");
+    other.deliver();
+    expect(other.store.shownTheme().scene).toBe("isle");
+  });
+});
+
+describe("the saved theme limit", () => {
+  const sky = (n: number) =>
+    JSON.stringify({
+      version: 1,
+      name: `Sky ${n}`,
+      colors: { accent: "#abc" },
+      scene: "aurora",
+    });
+  const line = (name: string) =>
+    `Couldn't save ${name}: you already have 200 themes, the most Clawtrate keeps. Delete one, then try again.`;
+
+  // Make the full list once through Import. Every test opens its own copy.
+  function filled() {
+    const here = device();
+    const { store } = here.window();
+    for (let n = 1; n <= 200; n += 1)
+      expect(store.importTheme(sky(n))).toMatchObject({ ok: true, kept: true });
+    return Object.fromEntries(here.storage);
+  }
+  let seed: Record<string, string>;
+  const full = () => device((seed ??= filled()));
+  function checkBoth(storage: Map<string, string>, store: AppearanceStore) {
+    const { saved } = store.get();
+    expect(opened(storage).saved).toEqual(saved);
+    expect(JSON.parse(storage.get("saved-themes")!).map(({ id }: { id: string }) => id)).toEqual(
+      saved.map(({ id }) => id),
+    );
+    expect(JSON.parse(storage.get("theme-settings")!)).toEqual(
+      saved.filter((theme) => theme.scene).map(({ id, scene }) => ({ id, scene })),
+    );
+  }
+
+  it("refuses import 201 and keeps every accepted theme and its settings", () => {
+    const here = full();
+    const { store } = here.window();
+    const before = new Map(here.storage);
+    expect(store.importTheme(sky(201))).toEqual({ ok: false, full: true, line: line("Sky 201") });
+    expect(store.get().saved.map((theme) => theme.name)).toEqual(
+      Array.from({ length: 200 }, (_, i) => `Sky ${200 - i}`),
+    );
+    expect(store.shownTheme().name).toBe("Sky 200");
+    expect(here.storage).toEqual(before);
+    checkBoth(here.storage, store);
+  });
+
+  it("keeps all 200 through a refused save, restart and mode change", () => {
+    const here = full();
+    const { store } = here.window();
+    const accepted = store.get().saved;
+    store.importTheme(sky(201));
+    const again = here.window().store;
+    again.chooseMode("light");
+    expect(again.get().saved).toEqual(accepted);
+    checkBoth(here.storage, again);
+  });
+
+  it("preserves even the oldest theme a previous build accepted above the limit", () => {
+    const here = full();
+    const records = JSON.parse(here.storage.get("saved-themes")!);
+    const settings = JSON.parse(here.storage.get("theme-settings")!);
+    const id = "custom-ffffffffffffffff";
+    // A scene on the record still wins when the backup disagrees. A missing one recovers.
+    records[0].scene = "isle";
+    records.push({ ...records[0], id, name: "Oldest", scene: undefined });
+    settings.push({ id, scene: "cape" });
+    here.storage.set("saved-themes", JSON.stringify(records));
+    here.storage.set("theme-settings", JSON.stringify(settings));
+    const { store } = here.window();
+    store.chooseMode("light");
+    expect(store.get().saved[0]?.scene).toBe("isle");
+    expect(store.get().saved.at(-1)).toMatchObject({ id, name: "Oldest", scene: "cape" });
+    expect(store.importTheme(sky(202)).ok).toBe(false);
+    checkBoth(here.storage, store);
+    store.deleteTheme(id);
+    expect(here.storage.get("theme-settings")).not.toContain(id);
+    checkBoth(here.storage, store);
+  });
+
+  it("permits an edit at capacity, then only one replacement after a deletion", () => {
+    const here = full();
+    const { store } = here.window();
+    const first = store.shownTheme();
+    expect(store.saveTheme({ ...first, scene: "isle" })).toMatchObject({ kept: true });
+    checkBoth(here.storage, store);
+    store.deleteTheme(first.id);
+    expect(store.importTheme(sky(201))).toMatchObject({ ok: true, kept: true });
+    expect(store.saveTheme({ ...first, id: "", name: "Morning" })).toEqual({
+      refused: line("Morning"),
+    });
+    expect(store.get().saved).toHaveLength(200);
+    checkBoth(here.storage, store);
+  });
+
+  it("refuses Duplicate without changing the selection or either list", () => {
+    const here = full();
+    const { store } = here.window();
+    const before = new Map(here.storage);
+    expect(store.duplicateTheme(store.shownTheme().id)).toEqual({ refused: line("Sky 200 copy") });
+    expect(here.storage).toEqual(before);
+    expect(store.shownTheme().name).toBe("Sky 200");
+    checkBoth(here.storage, store);
+  });
+
+  it("keeps a blocked Undo available until a place opens, even before another window's event", () => {
+    const here = full();
+    const page = here.window();
+    const undo = page.store.deleteTheme(page.store.shownTheme().id)!;
+    const other = here.window();
+    expect(other.store.importTheme(sky(201)).ok).toBe(true);
+    page.sync();
+    const before = new Map(here.storage);
+    expect(page.store.restoreTheme(undo)).toEqual({
+      refused:
+        "Couldn't bring back Sky 200: you already have 200 themes, the most Clawtrate keeps. Delete one, then try again.",
+    });
+    expect(here.storage).toEqual(before);
+    checkBoth(here.storage, page.store);
+    page.store.deleteTheme(page.store.shownTheme().id);
+    expect(page.store.restoreTheme(undo)).toBe(true);
+    expect(page.store.get().saved[0]).toEqual(undo.theme);
+    checkBoth(here.storage, page.store);
+  });
+
+  it("checks the last place against a save another window has already written", () => {
+    const here = full();
+    const page = here.window();
+    page.store.deleteTheme(page.store.shownTheme().id);
+    const other = here.window();
+    other.store.importTheme(sky(201));
+    page.sync();
+    expect(page.store.importTheme(sky(202))).toEqual({
+      ok: false,
+      full: true,
+      line: line("Sky 202"),
+    });
+    expect(page.store.shownTheme().name).toBe("Sky 201");
+    checkBoth(here.storage, page.store);
+  });
+
+  for (const fresh of [true, false])
+    it(`leaves the refused ${fresh ? "New" : "Refine"} draft open and saves that answer on retry`, async () => {
+      const here = full();
+      const { store } = here.window();
+      const { bridge, answer } = heldBridge();
+      const session = createDesignerSession(bridge);
+      const host = storeHost(store);
+      if (fresh) session.startNew(host);
+      else {
+        // After one design, choosing a built-in makes Refine save a copy.
+        store.deleteTheme(store.shownTheme().id);
+        session.type("some blue");
+        const first = session.ask(host, CHOICE);
+        answer({ answer: DRAFT });
+        await first;
+        store.chooseTheme("ocean");
+      }
+      const name = fresh ? "Harbour" : "Ocean copy";
+      const before = new Map(here.storage);
+      session.type("a copper accent");
+      const asking = session.ask(host, CHOICE);
+      answer({ answer: DRAFT });
+      expect(await asking).toEqual({ failure: line(name) });
+      expect(session.get()).toMatchObject({
+        asking: false,
+        fresh,
+        question: "a copper accent",
+        failure: line(name),
+      });
+      expect(here.storage).toEqual(before);
+      checkBoth(here.storage, store);
+      store.deleteTheme(store.get().saved.at(-1)!.id);
+      const retry = session.ask(host, CHOICE);
+      expect(bridge.invoke).toHaveBeenCalledTimes(fresh ? 1 : 2);
+      expect(await retry).toMatchObject({ kept: { name } });
+      expect(store.shownTheme()).toMatchObject({ name, designed: true });
+      checkBoth(here.storage, store);
+    });
 });

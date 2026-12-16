@@ -470,10 +470,15 @@
 }
 
 /* The last thing done, at the foot of the page, with Undo where it applies. */
-.ap-notice {
+.ap-notices {
   position: sticky;
   z-index: 5;
   bottom: 12px;
+  pointer-events: none;
+}
+
+.ap-notice {
+  pointer-events: auto;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -500,6 +505,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ap-notice[data-refused] > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .ap-notice .icon {
