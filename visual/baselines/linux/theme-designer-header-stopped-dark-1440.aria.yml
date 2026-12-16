@@ -3,7 +3,9 @@
   - strong: Midnight Gold
   - heading "Studio" [level=4]
   - button "Undo"
-  - button "New"
+  - group "Theme action":
+    - button "Refine" [pressed]
+    - button "New"
   - log "Theme conversation":
     - paragraph: midnight blue with soft gold accents
     - paragraph:
@@ -11,11 +13,14 @@
       - button "View in chat"
     - status: Stopped designing the theme
   - textbox "Describe a theme":
-    - /placeholder: Refine Midnight Gold…
+    - /placeholder: Refine Midnight Gold colors…
     - text: a warmer sidebar
+  - button "Attach image": Add reference
   - 'button "Choose theme model: Claude Code, Sonnet"': Claude Code Sonnet
   - text: Quality High
+  - button "Faster, set quality to Low": Faster
   - slider "Quality": "2"
+  - button "More detail, set quality to Max": More detail
   - button "Surprise me"
   - button "Apply and save theme"
   - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.

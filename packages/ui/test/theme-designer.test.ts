@@ -2175,6 +2175,23 @@ describe("Studio references", () => {
     expect(session.get().references).toEqual([]);
     expect(JSON.stringify(session.get().turns)).not.toContain("full");
   });
+  it("retries a refused save locally only when the same previews are still attached", async () => {
+    const { bridge, sent, answer } = heldBridge();
+    const { host } = fakeHost("No space.");
+    const session = createDesignerSession(bridge);
+    session.attach(references);
+    const first = session.ask(host, choice);
+    answer({ answer: MIDNIGHT });
+    expect(await first).toEqual({ failure: "No space." });
+    expect(await session.ask(host, choice)).toEqual({ failure: "No space." });
+    expect(sent).toHaveLength(1);
+
+    session.attach([...references].reverse());
+    const reordered = session.ask(host, choice);
+    expect(sent[1]).toMatchObject({ images: ["second", "first"] });
+    answer({ answer: MIDNIGHT });
+    await reordered;
+  });
   it("does not replace a stopped image draft or send it on a later text-only question", async () => {
     const { bridge, sent, answer } = heldBridge();
     const session = createDesignerSession(bridge);
