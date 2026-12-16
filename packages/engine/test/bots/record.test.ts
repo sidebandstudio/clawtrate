@@ -50,7 +50,7 @@ import {
   type StoredEvent,
   type TrashPlace,
 } from "../../src/index.ts";
-import { checkInstructions, repairBot } from "../../src/bots/index.ts";
+import { checkInstructions, findBots, repairBot } from "../../src/bots/index.ts";
 import { BOT_LABEL_CHANGED, BOT_NAME_CHANGED } from "../../src/wire/frames.ts";
 import type * as Scopes from "../../src/wire/scopes.ts";
 import {
@@ -1591,6 +1591,24 @@ describe("bots in the record", () => {
     // A repair held to the ids of one folder writes nothing in another at its path.
     expect(() => repairBot(root, "found-2", given)).toThrow();
     expect(everyEntry(landed)).toEqual(was);
+  });
+
+  it("finds the bots under the root with nothing written, each with its folder's ids", () => {
+    const root = tempDir("bots-");
+    createBot(root, { id: "found", name: "Found", job: "", agent: "claude" });
+    const folder = join(root, "found");
+    rmSync(join(folder, "CLAUDE.md"));
+    // As a person saved it: the same bot, not as the engine writes it.
+    const json = readFileSync(join(folder, "bot.json"), "utf8");
+    writeFileSync(join(folder, "bot.json"), JSON.stringify(JSON.parse(json)));
+    mkdirSync(join(root, "loose"));
+    const was = everyEntry(root);
+    const { bots, notBots } = findBots(root);
+    expect(bots.map(({ bot }) => bot.id)).toEqual(["found"]);
+    const entry = lstatSync(folder, { bigint: true });
+    expect(bots[0]?.seen).toEqual({ dev: entry.dev, ino: entry.ino });
+    expect(notBots).toEqual([{ folder: "loose", reason: "invalid" }]);
+    expect(everyEntry(root)).toEqual(was);
   });
 
   it("tells a turn how a ready bot runs, and nothing for one that is not", async () => {

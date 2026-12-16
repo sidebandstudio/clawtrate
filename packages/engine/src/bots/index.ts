@@ -703,29 +703,63 @@ export const readBot = (root: string, id: string): Bot =>
 export const repairBot = (root: string, id: string, whole?: { dev: bigint; ino: bigint }): Bot =>
   guard(label(id), () => openBot(root, id, "repair", whole).bot);
 
+/** A bot's folder as `findBots` found it: its bot, and the folder's ids as its `bot.json` was read. */
+export interface FoundBot {
+  bot: Bot;
+  seen: { dev: bigint; ino: bigint };
+}
+
 /**
- * Every bot under the root, by folder name. Folders whose names begin with a dot are skipped; a
- * folder that is not a bot or cannot be read is listed in `notBots` and the rest still are. Each
- * bot's own engine files are written again where they differ, as at start.
+ * Every bot under the root, by folder name, as `listBots` finds them, with nothing written. Folders
+ * whose names begin with a dot are skipped; a folder that is not a bot or cannot be read is listed
+ * in `notBots` and the rest still are.
  */
-export function listBots(root: string): BotList {
+export function findBots(root: string): { bots: FoundBot[]; notBots: BotList["notBots"] } {
   return guard("the bots folder", () => {
     checkRoot(root);
-    const list: BotList = { bots: [], notBots: [] };
+    const found: { bots: FoundBot[]; notBots: BotList["notBots"] } = { bots: [], notBots: [] };
     const entries = readdirSync(root, { withFileTypes: true }).sort((a, b) =>
       a.name < b.name ? -1 : 1,
     );
     for (const entry of entries) {
       if (entry.name.startsWith(".") || !(entry.isDirectory() || entry.isSymbolicLink())) continue;
       try {
-        list.bots.push(repairBot(root, entry.name));
+        found.bots.push(guard(label(entry.name), () => findBot(root, entry.name)));
       } catch (error) {
         const reason = error instanceof BotError ? error.code : "unavailable";
-        list.notBots.push({ folder: entry.name, reason });
+        found.notBots.push({ folder: entry.name, reason });
       }
     }
-    return list;
+    return found;
   });
+}
+
+/** The bot in the folder `id`, read as work that writes in it would take it, with nothing written. */
+function findBot(root: string, id: string): FoundBot {
+  const entry = SYSTEM_CALLS.stat(join(root, id));
+  if (entry === undefined) throw new BotError("not-found", "no such bot");
+  const seen = { dev: entry.dev, ino: entry.ino };
+  return { bot: openBot(root, id, "write", seen).bot, seen };
+}
+
+/**
+ * Every bot under the root, by folder name, as `findBots` finds them. Each bot's own engine files
+ * are written again where they differ, as at start, in the folder found; a bot whose folder cannot
+ * be written so is listed in `notBots` instead.
+ */
+export function listBots(root: string): BotList {
+  const { bots, notBots } = findBots(root);
+  const list: BotList = { bots: [], notBots };
+  for (const { bot, seen } of bots) {
+    try {
+      list.bots.push(repairBot(root, bot.id, seen));
+    } catch (error) {
+      const reason = error instanceof BotError ? error.code : "unavailable";
+      list.notBots.push({ folder: bot.id, reason });
+    }
+  }
+  list.notBots.sort((a, b) => (a.folder < b.folder ? -1 : 1));
+  return list;
 }
 
 /**

@@ -32,7 +32,14 @@ import {
   type SeenId,
 } from "../../src/bots/junctions.ts";
 import { linkSkills, type SkillCalls } from "../../src/bots/skills.ts";
-import { addSkillFile, createBot, linkBotSkills, listBotFolder } from "../../src/index.ts";
+import {
+  addSkillFile,
+  checkBots,
+  createBot,
+  linkBotSkills,
+  listBotFolder,
+} from "../../src/index.ts";
+import { testRecord } from "../helpers.ts";
 
 /**
  * What the stand-in runs: the file id an `lstat` of a path gives, by how often it was asked; the
@@ -893,6 +900,30 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
     expect(await makeJunctions(folder, idOf(folder), [seen])).toEqual([
       { made: ["alpha"], taken: [], stopped: false },
     ]);
+  });
+
+  it("at start writes nothing in a found folder it holds back for a link out of it, though it lacks the engine's files", () => {
+    const { root, id, folder, outside } = setUp(["alpha"]);
+    // A junction out of the folder where the agent's program looks, no CLAUDE.md, and its bot.json
+    // as a person saved it: a repair would write both.
+    mkdirSync(join(folder, ".claude", "skills"), { recursive: true });
+    symlinkSync(
+      join(outside, "elsewhere"),
+      join(folder, ".claude", "skills", "elsewhere"),
+      "junction",
+    );
+    rmSync(join(folder, "CLAUDE.md"));
+    const json = readFileSync(join(folder, "bot.json"), "utf8");
+    writeFileSync(join(folder, "bot.json"), JSON.stringify(JSON.parse(json)));
+    const bytes = readFileSync(join(folder, "bot.json"));
+    const was = [contentsOf(folder), entryOf(join(folder, "bot.json"))];
+    const record = testRecord();
+    for (let start = 0; start < 2; start++) {
+      checkBots({ record, botsRoot: root });
+      expect(record.shell().bots.map((bot) => bot.id)).not.toContain(id);
+      expect([contentsOf(folder), entryOf(join(folder, "bot.json"))]).toEqual(was);
+      expect(readFileSync(join(folder, "bot.json")).equals(bytes)).toBe(true);
+    }
   });
 
   it("keeps everything another program puts at a name while the links are made", async () => {

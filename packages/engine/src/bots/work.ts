@@ -26,9 +26,9 @@ import {
   FOLDER_PAGE,
   FOLDER_PIECE_BYTES,
   botPathFacts,
+  findBots,
   listBotFiles,
   listBotFolder,
-  listBots,
   moveBot,
   ownSkills,
   purgeRemovedBot,
@@ -38,6 +38,7 @@ import {
   readBotPiece,
   readBotSkill,
   removeBot,
+  repairBot,
   restoreBot,
   searchBotFolder,
   setPicture,
@@ -212,13 +213,23 @@ export function botEffectHandlers(
 /**
  * Compares the bots root with the record, before the worker starts: a valid bot folder with no
  * row is adopted, a ready bot whose folder is gone is failed, and a bot a crash left `creating`
- * is finished or failed. Nothing is deleted.
+ * is finished or failed. Nothing is deleted. The folders are read first, with nothing written;
+ * only a bot's folder that is not held back (`heldBack`) has its engine files written again where
+ * they differ, in the folder read, and one that cannot be is not adopted.
  */
 export function checkBots(options: { record: EngineRecord; botsRoot: string; at?: number }): void {
   const { record, botsRoot, at = Date.now() } = options;
-  const { bots, notBots } = listBots(botsRoot);
-  const present = [...bots.map((bot) => bot.id), ...notBots.map((entry) => entry.folder)];
-  const found = bots.filter((bot) => !heldBack(record, botsRoot, bot.id));
+  const { bots, notBots } = findBots(botsRoot);
+  const present = [...bots.map(({ bot }) => bot.id), ...notBots.map((entry) => entry.folder)];
+  const found: Bot[] = [];
+  for (const { bot, seen } of bots) {
+    if (heldBack(record, botsRoot, bot.id, seen)) continue;
+    try {
+      found.push(repairBot(botsRoot, bot.id, seen));
+    } catch {
+      // Still among the folders present, so no new bot takes its id; the next start tries again.
+    }
+  }
   record.commit({
     id: `bots-check:${randomUUID()}`,
     kind: "bot.check",
@@ -234,13 +245,18 @@ export function checkBots(options: { record: EngineRecord; botsRoot: string; at?
  * bot's id is moved to a new id. A link to a skill is a junction there, which holds its target's
  * whole path, so a folder that moves takes along links to where it was, and a bot put back there
  * later would have its skills reached through them. It is still among the folders present, so no
- * new bot takes its id; each start decides it again.
+ * new bot takes its id; each start decides it again. The folder checked must be the one `seen`.
  */
-function heldBack(record: EngineRecord, botsRoot: string, id: string): boolean {
+function heldBack(
+  record: EngineRecord,
+  botsRoot: string,
+  id: string,
+  seen: { dev: bigint; ino: bigint },
+): boolean {
   if (process.platform !== "win32") return false;
   const row = record.view((state) => state.bot(id));
   if (row?.status === "ready") return false;
-  return carriesLinksOut(join(botsRoot, id), row?.status === "removed");
+  return carriesLinksOut(join(botsRoot, id), row?.status === "removed", seen);
 }
 
 /**
