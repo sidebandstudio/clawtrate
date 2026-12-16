@@ -55,6 +55,29 @@ type Fixture = {
   };
 };
 
+/** The engine confirms the workspace without naming its root. One file is outside it. */
+async function engineFiles(page: Page) {
+  await page.evaluate(() => {
+    const fixture = (window as unknown as Fixture).clawtrateFixture;
+    const original = fixture.invoke.bind(fixture);
+    fixture.invoke = async (command) => {
+      const answer = await original(command);
+      if (command.type !== "listTaskFiles") return answer;
+      const list = answer as { files: { path: string }[] };
+      return {
+        ...list,
+        root: null,
+        folder: { kind: "workspace", sameAsWorkspace: true },
+        files: list.files.map((file) =>
+          file.path === "inventory.md" ? { ...file, workspacePath: null } : file,
+        ),
+      };
+    };
+  });
+  await library(page).getByRole("button", { name: "Refresh the file list" }).click();
+  await expect(pin(page, "inventory.md")).toHaveAttribute("data-pin", `task:${TASK}:inventory.md`);
+}
+
 /** Every command the app sends from now on, by type. */
 const recordCommands = (page: Page) =>
   page.evaluate(() => {
@@ -376,6 +399,45 @@ test.describe("library pins behaviour", () => {
     await expect(pinned(page).locator(".file-name")).toHaveText(["media-box.md"]);
     await expect(unpin(page, "media-box.md")).toHaveAttribute("aria-pressed", "true");
     await expect(library(page).getByText("inventory.md")).toHaveCount(0);
+  });
+
+  test("on the engine a pin follows a workspace file across tasks, while an outside file stays in its task", async ({
+    page,
+  }) => {
+    await open(page);
+    await engineFiles(page);
+    await pin(page, "media-box.md").click();
+    await pin(page, "inventory.md").click();
+    await page.getByRole("button", { name: /^Weekly backup check/ }).click();
+    await expect(page.getByRole("heading", { name: "Weekly backup check" })).toBeVisible();
+    await expect(pin(page, "inventory.md")).toHaveAttribute("aria-pressed", "false");
+    await expect(pinned(page).locator(".file-name")).toHaveText(["media-box.md"]);
+    await expect(unpin(page, "media-box.md")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("an old engine pin shows in its task and one press removes it even after another task pinned the file", async ({
+    page,
+  }) => {
+    await open(page);
+    await pin(page, "media-box.md").click();
+    const [key] = Object.keys(await stored(page));
+    const old = { key: `task:${TASK}:notes/media-box.md`, at: 1 };
+    await page.evaluate(({ key, old }) => localStorage.setItem(key, JSON.stringify([old])), {
+      key: key!,
+      old,
+    });
+    await page.reload();
+    await engineFiles(page);
+    await expect(unpin(page, "media-box.md")).toHaveAttribute("aria-pressed", "true");
+    expect(await stored(page)).toEqual({ [key!]: [old] });
+    await page.getByRole("button", { name: /^Weekly backup check/ }).click();
+    await expect(page.getByRole("heading", { name: "Weekly backup check" })).toBeVisible();
+    await pin(page, "media-box.md").click();
+    await page.reload();
+    await engineFiles(page);
+    await unpin(page, "media-box.md").click();
+    await expect(pin(page, "media-box.md")).toBeFocused();
+    expect(await stored(page)).toEqual({});
   });
 
   test("a handed file pinned in one task is not pinned in another task handed the same-named file", async ({
