@@ -648,16 +648,22 @@ export const STOP_LINES = [
   "  }",
   "  $true",
   "}",
-  // The process of each run of ours, and any other process of the task's own program, which lives
-  // in the engine's private home, each held by a handle so that its end can be seen and its PID
-  // can't pass to another process; then each process one of those started after it began. A run
-  // whose process can't be opened, or is not the task's program, makes it unsure.
+  // Whether the task's program is a launcher of ours, which lives in the engine's private home and
+  // runs nowhere else: only its processes are looked for beyond the runs Task Scheduler lists, and
+  // only they are ended through a handle. Any other program, Node itself say, runs elsewhere too.
+  "$launcher = [bool]$program -and ([IO.Path]::GetFileName($program) -match '^clawtrate-service-[0-9a-f]{8}\\.exe$')",
+  // The process of each run of ours, and any other process of the task's launcher, each held by a
+  // handle so that its end can be seen and its PID can't pass to another process; then each
+  // process one of those started after it began. A run whose process can't be opened, or is not
+  // the task's program, makes it unsure.
   "function Held($t) {",
   "  $held = [Collections.Generic.List[object]]::new()",
   "  $ids = [Collections.Generic.HashSet[int]]::new()",
   "  foreach ($i in @($t.GetInstances(0))) { if ([int]$i.EnginePID -le 0) { return $null }; [void]$ids.Add([int]$i.EnginePID) }",
-  "  foreach ($p in ([wmisearcher]'SELECT ProcessId, ExecutablePath FROM Win32_Process').Get()) {",
-  "    if ($program -and [string]::Equals([string]$p.ExecutablePath, $program, [StringComparison]::OrdinalIgnoreCase)) { [void]$ids.Add([int]$p.ProcessId) }",
+  "  if ($launcher) {",
+  "    foreach ($p in ([wmisearcher]'SELECT ProcessId, ExecutablePath FROM Win32_Process').Get()) {",
+  "      if ([string]::Equals([string]$p.ExecutablePath, $program, [StringComparison]::OrdinalIgnoreCase)) { [void]$ids.Add([int]$p.ProcessId) }",
+  "    }",
   "  }",
   "  foreach ($id in $ids) {",
   "    $h = $kernel::OpenProcess(0x101001, $false, $id)",
@@ -670,7 +676,7 @@ export const STOP_LINES = [
   "      continue",
   "    }",
   "    $born = Born $h",
-  "    $held.Add(@($h, $true))",
+  "    $held.Add(@($h, $launcher))",
   "    foreach ($c in ([wmisearcher]('SELECT ProcessId FROM Win32_Process WHERE ParentProcessId = ' + $id)).Get()) {",
   "      $ch = $kernel::OpenProcess(0x101000, $false, [int]$c.ProcessId)",
   "      if ($ch -eq [IntPtr]::Zero) { continue }",
@@ -686,8 +692,8 @@ export const STOP_LINES = [
   "  }",
   "  $true",
   "}",
-  // Held again once turned off, for a run that began in between; then stopped, and seen to end. One
-  // of the task's program still going at half the wait is ended through the handle that holds it.
+  // Held again once turned off, for a run that began in between; then stopped, and seen to end. A
+  // launcher of ours still going at half the wait is ended through the handle that holds it.
   "function Quiet($t, $held, [int]$ms) {",
   "  $until = [DateTime]::UtcNow.AddMilliseconds($ms)",
   "  $more = Held $t",
@@ -808,7 +814,9 @@ const SCRIPT = [
   "function Go($t) {",
   "  $t.Enabled = $true",
   "  if (@($t.GetInstances(0)).Count -gt 0) { return 'done' }",
-  "  try { [void]$t.Run($null) } catch { if ((Codes $_) -contains -2147216619) { return 'no-session' }; throw }",
+  // No session to start in: 0x80041315, or ERROR_REQUEST_REFUSED (0x800710E0), which a task that
+  // runs only while its user is logged on can get when they are not.
+  "  try { [void]$t.Run($null) } catch { $codes = Codes $_; if ($codes -contains -2147216619 -or $codes -contains -2147020576) { return 'no-session' }; throw }",
   "  'done'",
   "}",
   "if ($do -ceq 'put') {",
@@ -1007,7 +1015,10 @@ export type LauncherFound =
       /** The volume and file index that name this file whatever path reaches it. */
       id: string;
       links: number;
-      /** Whether this user owns it. */
+      /**
+       * Whether its owner is one the home's check trusts: this user, SYSTEM, or the administrators,
+       * who own what an elevated administrator makes.
+       */
       mine: boolean;
     };
 
@@ -1055,7 +1066,10 @@ const FILE_SCRIPT = [
   "  $owner = $fs.GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier]).Value",
   "  $attributes = [BitConverter]::ToUInt32($info, 0)",
   "  $id = '' + [BitConverter]::ToUInt32($info, 28) + ':' + [BitConverter]::ToUInt32($info, 44) + ':' + [BitConverter]::ToUInt32($info, 48)",
-  "  @{ attributes = $attributes; links = [BitConverter]::ToUInt32($info, 40); id = $id; final = $final; ours = $ours; current = $current; mine = ($owner -ceq $me) }",
+  // The owners the home's own check trusts: this user, SYSTEM, and the administrators, who own
+  // what an elevated administrator makes.
+  "  $mine = ($owner -ceq $me) -or ($owner -ceq 'S-1-5-18') -or ($owner -ceq 'S-1-5-32-544')",
+  "  @{ attributes = $attributes; links = [BitConverter]::ToUInt32($info, 40); id = $id; final = $final; ours = $ours; current = $current; mine = $mine }",
   "}",
   "function Say($f) { 'file|' + (@('found', [int]$f.ours, [int]$f.current, [int]$f.mine, $f.links, $f.id, (B $f.final)) -join '|') }",
   "function Gone([IO.FileStream]$fs) { $kernel::SetFileInformationByHandle($fs.SafeFileHandle.DangerousGetHandle(), 4, [byte[]]@(1), 1) }",

@@ -1558,9 +1558,10 @@ async function installWindows(
     }
     built = { final: made.final, id: made.id };
     if (!samePath(made.final, launcher)) {
-      await launchers.remove(launcher, made.final, made.id);
+      const gone = await launchers.remove(launcher, made.final, made.id);
+      const left = "removed" in gone ? "it is removed again" : `${made.final} ${gone.why}`;
       throw new Refusal(
-        `${home} was reached through a link to another folder while the engine built its launcher; nothing is left there.`,
+        `${home} was reached through a link to another folder while the engine built its launcher; ${left}.`,
         "unit-not-ours",
       );
     }

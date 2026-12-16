@@ -906,7 +906,9 @@ const native = (dll: string, name: string, returns: string, takes: string) =>
  * Whether the process `pid` shows a window: a top-level one of its own, or the window of a console
  * it is attached to (`none` for no console, `windowless` for one with no window).
  */
-async function windowOf(pid: number): Promise<{ main: boolean; console: string }> {
+async function windowOf(
+  pid: number,
+): Promise<{ main: boolean; console: string; sameSession: boolean }> {
   const said = await runWindowsPowerShell(
     [
       "$ErrorActionPreference = 'Stop'",
@@ -917,7 +919,10 @@ async function windowOf(pid: number): Promise<{ main: boolean; console: string }
       native("kernel32.dll", "GetConsoleWindow", "[IntPtr]", ""),
       native("user32.dll", "IsWindowVisible", "[Boolean]", "[IntPtr]"),
       "$native = $native.CreateType()",
-      "$main = [Diagnostics.Process]::GetProcessById([int]$env:CLAWTRATE_PID).MainWindowHandle -ne [IntPtr]::Zero",
+      "$process = [Diagnostics.Process]::GetProcessById([int]$env:CLAWTRATE_PID)",
+      "$main = $process.MainWindowHandle -ne [IntPtr]::Zero",
+      // A console is attached to, and a window found, only within one's own session.
+      "$same = $process.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId",
       "[void]$native::FreeConsole()",
       "$console = 'none'",
       "if ($native::AttachConsole([UInt32]$env:CLAWTRATE_PID)) {",
@@ -925,12 +930,12 @@ async function windowOf(pid: number): Promise<{ main: boolean; console: string }
       "  if ($w -eq [IntPtr]::Zero) { $console = 'windowless' } elseif ($native::IsWindowVisible($w)) { $console = 'visible' } else { $console = 'hidden' }",
       "  [void]$native::FreeConsole()",
       "}",
-      "[Console]::Out.Write('window|' + [int]$main + '|' + $console)",
+      "[Console]::Out.Write('window|' + [int]$main + '|' + $console + '|' + [int]$same)",
     ].join("\n"),
     { CLAWTRATE_PID: String(pid) },
   );
-  const [, main, console] = said.trim().split("|");
-  return { main: main === "1", console: console ?? said };
+  const [, main, console, same] = said.trim().split("|");
+  return { main: main === "1", console: console ?? said, sameSession: same === "1" };
 }
 
 /** The Windows subsystem a program's header names: 2 for one with no console, 3 for a console one. */
@@ -1058,10 +1063,14 @@ describe.runIf(process.platform === "win32")(
       expect(seen.env.NODE_OPTIONS).toBeUndefined();
       expect(seen.env.SECRET_TOKEN).toBeUndefined();
       // Neither shows a window: the launcher has none, its program's console has none.
-      expect(await windowOf(child.pid!)).toEqual({ main: false, console: "none" });
+      expect(await windowOf(child.pid!)).toEqual({
+        main: false,
+        console: "none",
+        sameSession: true,
+      });
       const shown = await windowOf(seen.pid);
-      expect(shown.main).toBe(false);
-      expect(["none", "windowless", "hidden"]).toContain(shown.console);
+      expect(shown).toMatchObject({ main: false, sameSession: true });
+      expect(["windowless", "hidden"]).toContain(shown.console);
       // It ends with its program's exit code.
       stop();
       expect(await exitOf(child)).toEqual({ code: 7, signal: null });
@@ -1168,7 +1177,7 @@ describe.runIf(process.platform === "win32")(
      * `Off` from the task script, on a stand-in task whose one run has `pid` as its process while
      * that process runs (none for -1), and whose `Stop` does nothing or ends that process.
      */
-    async function off(pid: number, stop: "nothing" | "kill", waitMs = 6000) {
+    async function off(pid: number, stop: "nothing" | "kill", waitMs = 6000, program = launcher) {
       const said = await runWindowsPowerShell(
         [
           "$ErrorActionPreference = 'Stop'",
@@ -1182,7 +1191,7 @@ describe.runIf(process.platform === "win32")(
           "[Console]::Out.Write($result + '|' + [int][bool]$t.Enabled + '|' + $t.Stops)",
         ].join("\n"),
         {
-          CLAWTRATE_PROGRAM: launcher,
+          CLAWTRATE_PROGRAM: program,
           CLAWTRATE_WAIT: String(waitMs),
           CLAWTRATE_PID: String(pid),
           CLAWTRATE_STOP: stop,
@@ -1229,6 +1238,33 @@ describe.runIf(process.platform === "win32")(
       expect(await off(other.pid!, "kill")).toEqual({ result: "unsure", enabled: true, stops: 0 });
       expect(alive(other.pid!)).toBe(true);
       expect(await off(0, "nothing")).toEqual({ result: "unsure", enabled: true, stops: 0 });
+    });
+
+    it("never looks for, or ends, a process of a program that runs elsewhere too, as Node does", async () => {
+      // A task whose program is Node itself, as this test's own runner is: with no run listed,
+      // nothing else of Node's is held, so nothing waits and nothing ends.
+      const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+        stdio: "ignore",
+      });
+      onTestFinished(() => {
+        other.kill();
+      });
+      await sleep(500);
+      // Windows names a running program by its real path, as the task names its own.
+      const node = realpathSync.native(process.execPath);
+      expect(await off(-1, "nothing", 3000, node)).toEqual({
+        result: "done",
+        enabled: false,
+        stops: 0,
+      });
+      expect(alive(other.pid!)).toBe(true);
+      // Its run is waited for, but never ended through a handle: one that doesn't stop is left.
+      expect(await off(other.pid!, "nothing", 3000, node)).toEqual({
+        result: "stuck",
+        enabled: true,
+        stops: 1,
+      });
+      expect(alive(other.pid!)).toBe(true);
     });
   },
 );
@@ -1475,18 +1511,36 @@ async function setOwnVariable(
     : undefined;
 }
 
-/** The registered definition of the task `name`, as Task Scheduler gives it. */
-async function registeredXml(name: string): Promise<string> {
+/**
+ * Who the registered task `name` runs as and how, with each user as a SID: its principal's user,
+ * logon type (3 interactive token) and run level (0 least privilege), the users whose logon starts
+ * it, and the repetition of each time trigger.
+ */
+async function registered(name: string) {
   const said = await runWindowsPowerShell(
     [
       "$ErrorActionPreference = 'Stop'",
+      "function Sid([string]$user) { if ($user -match '^S-1-[0-9-]+$') { $user } else { [Security.Principal.NTAccount]::new($user).Translate([Security.Principal.SecurityIdentifier]).Value } }",
       "$service = [Activator]::CreateInstance([Type]::GetTypeFromProgID('Schedule.Service'))",
       "$service.Connect()",
-      "[Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($service.GetFolder('\\').GetTask($env:CLAWTRATE_NAME).Xml)))",
+      "$d = $service.GetFolder('\\').GetTask($env:CLAWTRATE_NAME).Definition",
+      "'user|' + (Sid $d.Principal.UserId)",
+      "'logonType|' + [int]$d.Principal.LogonType",
+      "'runLevel|' + [int]$d.Principal.RunLevel",
+      "foreach ($t in $d.Triggers) { if ($t.Type -eq 9) { 'logon|' + (Sid $t.UserId) } elseif ($t.Type -eq 1) { 'repeat|' + $t.Repetition.Interval } }",
     ].join("\n"),
     { CLAWTRATE_NAME: name },
   );
-  return Buffer.from(said.trim(), "base64").toString("utf8");
+  const lines = said.split(/\r?\n/).map((line) => line.split("|"));
+  const one = (key: string) => lines.find(([each]) => each === key)?.[1];
+  const all = (key: string) => lines.filter(([each]) => each === key).map(([, value]) => value);
+  return {
+    user: one("user"),
+    logonType: Number(one("logonType")),
+    runLevel: Number(one("runLevel")),
+    logonUsers: all("logon"),
+    repeats: all("repeat"),
+  };
 }
 
 describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", () => {
@@ -1610,10 +1664,18 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
         (child) => child.program.toLowerCase() === node.toLowerCase(),
       );
       expect(engine).toBeDefined();
-      expect(await windowOf(run!.pid)).toEqual({ main: false, console: "none" });
+      const launcherWindow = await windowOf(run!.pid);
       const engineWindow = await windowOf(engine!.pid);
+      console.log(
+        `The launcher shows ${JSON.stringify(launcherWindow)}, the engine ${JSON.stringify(engineWindow)}.`,
+      );
+      expect(launcherWindow).toMatchObject({ main: false, console: "none" });
       expect(engineWindow.main).toBe(false);
-      expect(["windowless", "hidden"]).toContain(engineWindow.console);
+      // Its console is seen only from the session it runs in, which the task's is when this
+      // runner's own process is in the person's session too.
+      expect(engineWindow.sameSession ? ["windowless", "hidden"] : ["none"]).toContain(
+        engineWindow.console,
+      );
       // The check sees a console window where one shows: Node started with one of its own.
       const shown = Number(
         await runWindowsPowerShell(
@@ -1639,14 +1701,13 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       expect(run!.type).not.toBe(2);
 
       // Registered for this person alone, at their logon and every minute, never elevated.
-      const xml = await registeredXml(name);
-      expect(xml).toMatch(
-        new RegExp(`<LogonTrigger>[\\s\\S]*<UserId>${me}</UserId>[\\s\\S]*</LogonTrigger>`),
-      );
-      expect(xml).toMatch(/<Principal id="Author">\s*<UserId>/);
-      expect(xml).toContain(`<UserId>${me}</UserId>`);
-      expect(xml).toContain("<LogonType>InteractiveToken</LogonType>");
-      expect(xml).toContain("<RunLevel>LeastPrivilege</RunLevel>");
+      expect(await registered(name)).toEqual({
+        user: me,
+        logonType: 3,
+        runLevel: 0,
+        logonUsers: [me],
+        repeats: ["PT1M"],
+      });
 
       expect(await said(["status", "--json"])).toEqual({
         installed: true,
@@ -1829,7 +1890,8 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       const launcher = join(home, LAUNCHER_FILE);
       const [run] = await launched(launcher);
       const engine = run?.children.find(
-        (child) => child.program.toLowerCase() === process.execPath.toLowerCase(),
+        (child) =>
+          child.program.toLowerCase() === realpathSync.native(process.execPath).toLowerCase(),
       );
       expect(engine).toBeDefined();
       process.kill(engine!.pid);
@@ -1847,6 +1909,111 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       expect(await launched(launcher)).toEqual([]);
       expect(existsSync(join(home, "record.sqlite"))).toBe(true);
       await expect(askHome(home)).rejects.toThrow();
+    },
+  );
+
+  it(
+    "lets an account with no administrator rights register its own task with the built engine, and remove it",
+    { timeout: 300_000 },
+    async () => {
+      onlyOnADisposableRunner();
+      const system32 = win32.join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+      // An ordinary account of the test's own, in the Users group alone, removed at the end.
+      const account = `ctsvc${randomBytes(3).toString("hex")}`;
+      const password = `Ct!${randomBytes(12).toString("base64url")}9a`;
+      const net = (args: string[]) =>
+        new Promise<number | null>((resolve) => {
+          const child = spawn(win32.join(system32, "net.exe"), args, { stdio: "ignore" });
+          child.once("close", resolve);
+        });
+      expect(await net(["user", account, password, "/add"])).toBe(0);
+      onTestFinished(async () => {
+        await net(["user", account, "/delete"]);
+      });
+      // The built engine where that account can read it.
+      const shared = join(
+        process.env.PUBLIC ?? "C:\\Users\\Public",
+        `ct-std-${randomBytes(3).toString("hex")}`,
+      );
+      const file = await buildEngine(shared, "1.2.3-test.6");
+      onTestFinished(() => rmSync(shared, { recursive: true, force: true }));
+      /** The built engine's `service` with `args`, run as that account with its own profile. */
+      const asAccount = async (args: string[]) => {
+        const said = await runWindowsPowerShell(
+          [
+            "$ErrorActionPreference = 'Stop'",
+            "$secret = [Security.SecureString]::new()",
+            "foreach ($c in $env:CLAWTRATE_PASSWORD.ToCharArray()) { $secret.AppendChar($c) }",
+            "$start = [Diagnostics.ProcessStartInfo]::new($env:CLAWTRATE_NODE)",
+            "$start.Arguments = $env:CLAWTRATE_LINE",
+            "$start.UserName = $env:CLAWTRATE_ACCOUNT",
+            "$start.Password = $secret",
+            "$start.Domain = $env:COMPUTERNAME",
+            "$start.LoadUserProfile = $true",
+            "$start.UseShellExecute = $false",
+            "$start.RedirectStandardOutput = $true",
+            "$start.WorkingDirectory = $env:CLAWTRATE_SHARED",
+            // The account's own profile, which its first logon here makes.
+            "$folder = [IO.Path]::Combine([IO.Path]::GetDirectoryName($env:PUBLIC), $env:CLAWTRATE_ACCOUNT)",
+            "foreach ($name in @('USERPROFILE', 'HOME')) { $start.EnvironmentVariables[$name] = $folder }",
+            "foreach ($name in @('TEMP', 'TMP')) { $start.EnvironmentVariables[$name] = [IO.Path]::Combine($folder, 'AppData', 'Local', 'Temp') }",
+            "$start.EnvironmentVariables['LOCALAPPDATA'] = [IO.Path]::Combine($folder, 'AppData', 'Local')",
+            "$start.EnvironmentVariables['APPDATA'] = [IO.Path]::Combine($folder, 'AppData', 'Roaming')",
+            "$start.EnvironmentVariables['PATH'] = $env:CLAWTRATE_PATH",
+            "$p = [Diagnostics.Process]::Start($start)",
+            "$out = $p.StandardOutput.ReadToEnd()",
+            "if (-not $p.WaitForExit(240000)) { $p.Kill(); throw 'The account''s command did not end.' }",
+            "[Console]::Out.Write('ran|' + $p.ExitCode + '|' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($out)))",
+          ].join("\n"),
+          {
+            CLAWTRATE_PASSWORD: password,
+            CLAWTRATE_ACCOUNT: account,
+            CLAWTRATE_NODE: process.execPath,
+            CLAWTRATE_LINE: [file, "service", ...args].map(windowsArg).join(" "),
+            CLAWTRATE_SHARED: shared,
+            CLAWTRATE_PATH: system32,
+            PUBLIC: process.env.PUBLIC ?? "C:\\Users\\Public",
+            COMPUTERNAME: process.env.COMPUTERNAME ?? ".",
+          },
+        );
+        const [, code, out] = said.trim().split("|");
+        const text = Buffer.from(out ?? "", "base64").toString("utf8");
+        console.log(
+          `As the ordinary account, service ${args.join(" ")} ended ${code}: ${text.trim()}`,
+        );
+        return JSON.parse(text.trim().split("\n").at(-1) ?? "null") as Record<string, unknown>;
+      };
+      const sid = (
+        await runWindowsPowerShell(
+          "[Console]::Out.Write([Security.Principal.NTAccount]::new($env:CLAWTRATE_ACCOUNT).Translate([Security.Principal.SecurityIdentifier]).Value)",
+          { CLAWTRATE_ACCOUNT: account },
+        )
+      ).trim();
+      const name = `${TASK_PREFIX}${sid}`;
+      onTestFinished(async () => {
+        await asAccount(["uninstall", "--json"]).catch(() => undefined);
+      }, 120_000);
+      // Registered by that account for itself. Task Scheduler can't start it now, as the account
+      // has never logged in: it says so and keeps the task for that account's next login.
+      const installed = await asAccount(["install", "--json"]);
+      expect(
+        installed.refused === "no-session" ||
+          (installed.installed === true && installed.unit === name),
+      ).toBe(true);
+      expect(await registered(name)).toEqual({
+        user: sid,
+        logonType: 3,
+        runLevel: 0,
+        logonUsers: [sid],
+        repeats: ["PT1M"],
+      });
+      // And removed by it again, with its launcher.
+      expect(await asAccount(["uninstall", "--json"])).toEqual({
+        installed: false,
+        unit: name,
+        removed: true,
+      });
+      await expect(registered(name)).rejects.toThrow();
     },
   );
 
