@@ -14,6 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   CODEX_SIGN_IN,
   ScriptedAgent,
@@ -198,10 +199,10 @@ const PLACES_CODEX = [
  */
 const leavesChild = (after = PLACES_CODEX) =>
   [
-    "$code='[IO.File]::WriteAllText((Join-Path $env:USERPROFILE ''kid''),[string]$PID); while (!(Test-Path (Join-Path $env:USERPROFILE ''release''))) {[IO.File]::WriteAllText((Join-Path $env:USERPROFILE ''beat''),[string][DateTime]::UtcNow.Ticks); Start-Sleep -Milliseconds 100}; " +
+    "$code='[IO.File]::WriteAllText((Join-Path $env:USERPROFILE ''working''),[Environment]::CurrentDirectory); [IO.File]::WriteAllText((Join-Path $env:USERPROFILE ''kid''),[string]$PID); while (!(Test-Path (Join-Path $env:USERPROFILE ''release''))) {[IO.File]::WriteAllText((Join-Path $env:USERPROFILE ''beat''),[string][DateTime]::UtcNow.Ticks); Start-Sleep -Milliseconds 100}; " +
       after.replaceAll("'", "''").replaceAll("\n", "; ") +
       "'",
-    "Start-Process -NoNewWindow -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-NonInteractive','-Command',$code",
+    "Start-Process -NoNewWindow -WorkingDirectory $env:USERPROFILE -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-NonInteractive','-Command',$code",
     "[IO.File]::WriteAllText((Join-Path $env:USERPROFILE 'script-done'),'')",
   ].join("\n");
 
@@ -553,67 +554,97 @@ describe.runIf(process.platform === "win32")("F-792: Windows install processes",
         const { home } = pc;
         writeFileSync(join(home, "placeholder"), PROGRAM);
         const unrelated = await bystander(join(tempDir("bystander-"), "started"));
-        // The engine process ending, by a stand-in: a Node process that starts the interpreter as
-        // the engine does and is then ended at once.
-        const engines: ReturnType<typeof spawn>[] = [];
-        const standIn = join(tempDir("engine-stand-in-"), "engine.mjs");
-        writeFileSync(
-          standIn,
-          [
+        const { log } = real(pc);
+        let engine: ReturnType<typeof spawn> | undefined;
+        let pending: Promise<unknown>;
+        if (how === "the engine process ending") {
+          // The process we kill must own both the profile hold and the interpreter.
+          const dir = tempDir("engine-stand-in-");
+          writeFileSync(join(dir, "install.ps1"), leavesChild(""));
+          const module = (file: string) =>
+            JSON.stringify(new URL("../src/agents/" + file, import.meta.url).href);
+          const code = [
             'import { spawn } from "node:child_process";',
-            "const launch = JSON.parse(process.argv[2]);",
-            'spawn(launch.command, launch.args, { cwd: launch.cwd, env: launch.env, stdio: "ignore", windowsHide: true })',
+            "import { holdWindowsInstall } from " + module("install-lock-windows.ts") + ";",
+            "import { holderScript } from " + module("install-job-windows.ts") + ";",
+            'const hold = holdWindowsInstall(process.env.USERPROFILE, "codex");',
+            "const env = { ...process.env, CLAWTRATE_HOLD: hold.file };",
+            'spawn(process.argv[1], ["-NoLogo","-NoProfile","-NonInteractive","-Command",holderScript("codex")], { env, stdio: "ignore", windowsHide: true })',
             '  .on("exit", (code) => process.exit(code ?? 1));',
-          ].join("\n"),
-        );
-        const { log } = real(pc, {
-          ...(how === "the engine process ending" && {
-            spawn: (launch: ProgramLaunch): SetUpChild => {
-              const engine = spawn(process.execPath, [standIn, JSON.stringify(launch)], {
-                stdio: "ignore",
-                windowsHide: true,
-              });
-              engines.push(engine);
-              const exited = new Promise<SetUpEnd>((resolve) =>
-                engine.once("exit", (code, signal) => resolve({ code, signal, started: true })),
-              );
-              return {
-                exited,
-                end: async () => {
-                  engine.kill();
-                  await exited;
-                },
-              };
+          ].join("\n");
+          engine = spawn(process.execPath, ["--input-type=module", "-e", code, POWERSHELL], {
+            cwd: dir,
+            env: {
+              SYSTEMROOT: process.env.SystemRoot!,
+              TEMP: dir,
+              TMP: dir,
+              USERPROFILE: home,
+              LOCALAPPDATA: join(home, "Local"),
+              CLAWTRATE_PROGRAM: pc.program,
+              CLAWTRATE_ATTEMPT: basename(dir),
             },
-          }),
-        });
-        pc.fetch.mockResolvedValueOnce(script(leavesChild()));
-        const pending = pc.install();
+            stdio: "ignore",
+            windowsHide: true,
+          });
+          onTestFinished(() => void engine?.kill());
+          pending = new Promise((resolve) => engine!.once("exit", resolve));
+        } else {
+          pc.fetch.mockResolvedValueOnce(script(leavesChild("")));
+          pending = pc.install();
+        }
         await whileRunning(pending, () => existsSync(join(home, "beat")), 90_000, log);
         const kid = Number(readFileSync(join(home, "kid"), "utf8"));
         expect(alive(kid)).toBe(true);
+        expect(readFileSync(join(home, "working"), "utf8")).toBe(home);
+        // Contend while the helper is writing, then keep racing the shutdown. Neither the
+        // competitor nor its script waits for the old process, its folder or its answer.
+        const next = computer("codex", true, home);
+        const overlaps: boolean[] = [];
+        const after = real(next, {
+          spawn(launch) {
+            overlaps.push(alive(kid));
+            return spawnSetUpProgram(launch);
+          },
+        });
+        next.fetch.mockImplementation(async () =>
+          script(
+            [
+              "$old=[int][IO.File]::ReadAllText((Join-Path $env:USERPROFILE 'kid'))",
+              "if (Get-Process -Id $old -ErrorAction SilentlyContinue) {exit 42}",
+              PLACES_CODEX,
+            ].join("\n"),
+          ),
+        );
+        expect(await next.install()).toEqual(failure("busy"));
+        expect(alive(kid)).toBe(true);
+        const racing = (async () => {
+          const deadline = performance.now() + 90_000;
+          do {
+            const answer = await next.install();
+            if (!isDeepStrictEqual(answer, failure("busy"))) return answer;
+            await new Promise((resolve) => setTimeout(resolve, 1));
+          } while (performance.now() < deadline);
+          throw Error("the next install never acquired the hold");
+        })();
         if (how === "the limit") pc.clock.advance(INSTALL_LIMIT_MS);
         else if (how === "the engine's close") await pc.work.close();
-        else engines.at(-1)!.kill();
-        expect(await pending).toEqual(
-          how === "the limit"
-            ? failure("timed-out")
-            : how === "the engine's close"
-              ? expect.objectContaining({ refused: expect.any(String) })
-              : failure("cannot-start"),
-        );
+        else engine!.kill();
+        expect(await racing).toEqual({ value: { result: "installed" } });
+        expect(overlaps).toEqual([false]);
+        expect(after.exits).toEqual([0]);
+        if (engine) expect(await pending).not.toBe(0);
+        else
+          expect(await pending).toEqual(
+            how === "the limit"
+              ? failure("timed-out")
+              : expect.objectContaining({ refused: expect.any(String) }),
+          );
         await gone(kid);
         const beat = readFileSync(join(home, "beat"), "utf8");
         await new Promise((resolve) => setTimeout(resolve, 500));
         expect(readFileSync(join(home, "beat"), "utf8")).toBe(beat);
         expect(alive(unrelated.pid!)).toBe(true);
         expect(pc.attempts()).toEqual([]);
-        // Only now can another attempt hold the lock, and it runs its own installer.
-        const next = how === "the engine's close" ? computer("codex", true, home) : pc;
-        const after = real(next);
-        next.fetch.mockResolvedValueOnce(script(PLACES_CODEX));
-        expect(await next.install()).toEqual({ value: { result: "installed" } });
-        expect(after.exits).toEqual([0]);
       },
       180_000,
     );
