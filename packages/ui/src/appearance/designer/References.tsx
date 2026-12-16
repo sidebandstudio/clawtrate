@@ -1,6 +1,7 @@
 import { ASK_IMAGE_COUNT } from "@clawtrate/core";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { haptic } from "../../haptics.ts";
 import { CloseIcon, PictureIcon } from "../../icons.tsx";
 import { fitReferences, UNREADABLE } from "./picture.ts";
 import type { ThemeDesignerHost } from "./host.ts";
@@ -66,7 +67,11 @@ export function useReferences(
         photos.filter((_, i) => i !== remove),
         files,
       );
-      if (active()) session.attach(references);
+      if (!active()) return;
+      session.attach(references);
+      // A step for each batch of pictures taken in, one of several removed included; the last one
+      // removed is none.
+      if (references.length > 0) haptic("align");
     });
   }
 
@@ -78,6 +83,7 @@ export function useReferences(
       if (!result) return;
       if ("refused" in result) return fail(result.refused);
       session.installed(result);
+      haptic("confirm");
       setSaved({
         mark: host.mark(),
         line: result.session

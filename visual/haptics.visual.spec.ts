@@ -401,4 +401,40 @@ test.describe("trackpad feedback at each other moment", () => {
     await expect(notice).toContainText("Couldn't settle Certificate renewal");
     expect(await felt(page)).toEqual([]);
   });
+
+  test("Studio pictures: each batch taken in steps, one of several removed steps, the last removed is nothing, and a local wallpaper confirms", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`);
+    await page.keyboard.press("ControlOrMeta+,");
+    await settingsPage(page).getByRole("button", { name: "Appearance", exact: true }).click();
+    const card = page.getByRole("region", { name: "Studio", exact: true });
+    const references = card.getByRole("img", { name: /reference/i });
+    const attach = async () => {
+      const chooser = page.waitForEvent("filechooser");
+      await card.getByRole("button", { name: /Attach image|Add another image/ }).click();
+      await (await chooser).setFiles("assets/brand/logo.png");
+    };
+    await forget(page);
+    await attach();
+    await expect(references).toHaveCount(1);
+    await attach();
+    await expect(references).toHaveCount(2);
+    expect(await felt(page)).toEqual(["align", "align"]);
+    await card.getByRole("button", { name: "Remove image 2" }).click();
+    await expect(references).toHaveCount(1);
+    expect(await felt(page)).toEqual(["align", "align", "align"]);
+    await card.getByRole("button", { name: "Remove image" }).click();
+    await expect(references).toHaveCount(0);
+    expect(await felt(page)).toEqual(["align", "align", "align"]);
+
+    await forget(page);
+    await attach();
+    await expect(references).toHaveCount(1);
+    await card.getByRole("button", { name: "Set wallpaper locally" }).click();
+    await expect(
+      card.getByText("Saved My wallpaper on this device. No image was sent."),
+    ).toBeVisible();
+    expect(await felt(page)).toEqual(["align", "confirm"]);
+  });
 });
