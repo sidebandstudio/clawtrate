@@ -10,7 +10,7 @@
 // engine's version, the wire's protocol and the record's schema, with `--json` as one JSON object.
 import { createReadStream } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { isatty } from "node:tty";
 import { parseArgs } from "node:util";
@@ -32,7 +32,7 @@ import {
   runTunnelOff,
   runTunnelOn,
 } from "./serve.ts";
-import { runBounded, runService, type ServiceStarter } from "./service.ts";
+import { runBounded, runService, stableProgram, type ServiceStarter } from "./service.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
@@ -200,6 +200,12 @@ const realLan = (platform: NodeJS.Platform): LanSetUp => ({
   platform,
 });
 
+/** The version folders of a packaged engine this program runs from, as `current` names it. */
+const ownProgramRoot = (): string | undefined =>
+  stableProgram(process.execPath, import.meta.filename).current
+    ? dirname(dirname(dirname(import.meta.filename)))
+    : undefined;
+
 /** This program's own `update`, run outside the engine's service by `engine.update`. */
 const ownUpdate = (): StartUpdate =>
   updateStarter(process.execPath, import.meta.filename, process.platform);
@@ -231,6 +237,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       update: ownUpdate(),
       stdout,
       stop: stop.signal,
+      ...(ownProgramRoot() === undefined ? {} : { programRoot: ownProgramRoot()! }),
       ...(process.geteuid === undefined ? {} : { euid: process.geteuid() }),
     }).catch(fail);
     await closed.catch(fail);

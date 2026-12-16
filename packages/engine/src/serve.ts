@@ -164,8 +164,10 @@ export interface RunServeOptions {
   /** The person's Trash, where a bot deleted for good goes; without it, its folder is deleted. */
   trash?: TrashPlace;
   stdout: Writable;
-  /** The engine closes once it aborts. */
+  /** The engine closes once it aborts; a start still closed after a migration puts its record back. */
   stop: AbortSignal;
+  /** A packaged engine's version folders (`StartEngineOptions.programRoot`). */
+  programRoot?: string;
   /** Makes the run's owner's secret; tests pass one they can look for. */
   makeSecret?: () => string;
   /** The effective user id, where the system has one: root, 0, is refused before anything. */
@@ -214,6 +216,8 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     ...(options.pushUnusable && { pushUnusable: true }),
     ...(options.trash && { trash: options.trash }),
     ...(options.update && { update: options.update }),
+    stop: options.stop,
+    ...(options.programRoot === undefined ? {} : { programRoot: options.programRoot }),
     // A line its output can't take, as once that output's reader has closed, ends nothing.
     log: logTo(options.stdout),
   });

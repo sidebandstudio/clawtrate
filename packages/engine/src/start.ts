@@ -17,7 +17,21 @@ import {
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
 import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
 import { startControlSocket, type ControlSocket } from "./control.ts";
-import { openHomeRecord, prepareHome } from "./home.ts";
+import { prepareHome } from "./home.ts";
+import { createServer as createNetServer, type Server as NetServer } from "node:net";
+import { restoreRecord } from "./record-copy.ts";
+import {
+  clearAttempt,
+  CLOSED_MS,
+  markOpened,
+  openForStart,
+  readSwitch,
+  retireSwitch,
+  writeAttempt,
+  type Opened,
+} from "./record-switch.ts";
+import { ENGINE_ID, readMeta, SCHEMA_VERSION } from "./schema.ts";
+import { ENGINE_VERSION } from "./version.ts";
 import { EXPIRED_LOOK_MS, removeExpired } from "./record-copy.ts";
 import {
   checkImports,
@@ -71,6 +85,22 @@ export interface StartEngineOptions {
   runsOnItsOwn?: boolean;
   /** Gives the app that started the engine every scope. */
   ownerSecret: string;
+  /** This engine's version; `ENGINE_VERSION`, but for tests. */
+  version?: string;
+  /**
+   * Where a packaged engine's version folders are: a start that finds its record opened by a newer
+   * version points `current` there at it (`record-switch.ts`).
+   */
+  programRoot?: string;
+  /**
+   * Aborts a start still closed after a migration: its record is put back as it was before, and
+   * the start fails. `serve` gives its own stop.
+   */
+  stop?: AbortSignal;
+  /** How long a start stays closed after a migration (`CLOSED_MS`); for tests. */
+  closedMs?: number;
+  /** Told once the mark is on disk, before the engine opens; for tests. */
+  committed?: () => void;
   host?: string;
   /**
    * Without it, the port the engine kept from an earlier start while a device session or a tunnel
@@ -246,6 +276,87 @@ export const logTo =
  */
 const fileNotRemovedToStderr = (): void => logTo(process.stderr)(FILE_NOT_REMOVED_LINE);
 
+/** A server on `port` that takes each connection and ends it: bound, and closed to every app. */
+async function bindRefusing(host: string, port: number): Promise<NetServer> {
+  const server = createNetServer((socket) => socket.destroy());
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", (error: NodeJS.ErrnoException) =>
+      reject(error.code === "EADDRINUSE" ? new PortTakenError(port) : error),
+    );
+    server.listen(port, host, resolve);
+  });
+  return server;
+}
+
+const closeServer = (server: NetServer | undefined): Promise<void> =>
+  new Promise((resolve) => (server === undefined ? resolve() : server.close(() => resolve())));
+
+/** Waits `ms` on `clock`; rejects at once when `stop` aborts. */
+function closedFor(clock: TurnClock, ms: number, stop: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (stop?.aborted) return reject(new Error("The engine was stopped before it opened."));
+    const cancel = clock.after(ms, () => {
+      stop?.removeEventListener("abort", aborted);
+      resolve();
+    });
+    const aborted = (): void => {
+      cancel();
+      reject(new Error("The engine was stopped before it opened."));
+    };
+    stop?.addEventListener("abort", aborted, { once: true });
+  });
+}
+
+const reasonOf = (error: unknown): string =>
+  (error instanceof Error ? error.message : String(error)).slice(0, 500);
+
+/**
+ * An engine that holds its record and stays closed (`record-switch.ts`): its control socket says
+ * why to a status request, and refuses everything else; nothing else starts.
+ */
+async function holdClosed(
+  home: string,
+  held: Extract<Opened, { mode: "held" }>,
+  version: string,
+  options: StartEngineOptions,
+  clock: TurnClock,
+): Promise<Engine> {
+  const engineId = readMeta(held.db, ENGINE_ID) ?? "";
+  let control: ControlSocket | undefined;
+  try {
+    if (options.control !== undefined) {
+      const said = {
+        ok: false as const,
+        reason: "held",
+        why: held.why,
+        version,
+        failures: held.failures,
+        schema: held.schema,
+        reads: SCHEMA_VERSION,
+        detail: held.detail,
+      };
+      control = await startControlSocket(
+        home,
+        { status: () => said },
+        { clock, platform: options.control.platform },
+      );
+    }
+  } catch (error) {
+    held.db.close();
+    throw error;
+  }
+  let closing: Promise<void> | undefined;
+  return {
+    port: 0,
+    engineId,
+    close: () =>
+      (closing ??= (async () => {
+        await control?.close();
+        held.db.close();
+      })()),
+  };
+}
+
 /** Starts the engine in `options.home` and resolves once its socket is listening. */
 export async function startEngine(options: StartEngineOptions): Promise<Engine> {
   const { home: folder, ownerSecret, agents, env, importFrom, clock = SYSTEM_CLOCK } = options;
@@ -326,7 +437,60 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...subscriptionDeciders({ engineHome: folder }),
       ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
     };
-    record = new EngineHomeRecord(openHomeRecord(folder, recordPath), { deciders, botsRoot });
+    const version = options.version ?? ENGINE_VERSION;
+    const opened = openForStart(folder, {
+      version,
+      now: clock.now(),
+      ...(options.programRoot === undefined ? {} : { root: options.programRoot }),
+    });
+    if (opened.mode === "held") return await holdClosed(folder, opened, version, options, clock);
+    record = new EngineHomeRecord(opened.db, { deciders, botsRoot });
+    // A start that migrated stays closed until it commits: see `record-switch.ts`.
+    const checked = opened.mode === "closed";
+    if (opened.mode === "closed") {
+      const { attempt } = opened;
+      let closedControl: ControlSocket | undefined;
+      let probe: NetServer | undefined;
+      try {
+        // Its start checks first, which change only the record.
+        checkBots({ record, botsRoot, at: clock.now() });
+        checkMainTasks(record, clock.now());
+        checkImports({ record, at: clock.now() });
+        // Its port bound, refusing every connection: a port another program holds fails here.
+        const port = options.port ?? record.rememberedPort() ?? options.fixedPort?.fallback;
+        if (port !== undefined) probe = await bindRefusing(options.host ?? "127.0.0.1", port);
+        if (options.control !== undefined) {
+          const closed = { ok: false as const, reason: "settling", version, start };
+          closedControl = await startControlSocket(
+            folder,
+            { status: () => ({ ...closed, schema: SCHEMA_VERSION }) },
+            { clock, platform: options.control.platform },
+          );
+        }
+        // Then a few seconds on this one start, before anything opens.
+        await closedFor(clock, options.closedMs ?? CLOSED_MS, options.stop);
+        markOpened(opened.db, SCHEMA_VERSION);
+        options.committed?.();
+      } catch (error) {
+        await closedControl?.close();
+        await closeServer(probe);
+        record.close();
+        record = undefined;
+        // Never opened to apps: the record goes back to as it was before this version migrated it.
+        try {
+          restoreRecord(folder, attempt.copy, SCHEMA_VERSION, clock.now());
+          writeAttempt(folder, { ...attempt, reason: reasonOf(error) });
+        } catch {
+          // Put back by the version it came from, or held at a later start.
+        }
+        throw error;
+      }
+      await closedControl?.close();
+      await closeServer(probe);
+      clearAttempt(folder);
+      const pending = readSwitch(folder);
+      if (pending?.to === version) retireSwitch(folder, pending);
+    }
     const live = new Live();
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
     const resolveBot = createBotResolver({ record, botsRoot, rules });
@@ -472,7 +636,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       );
     }
     // Last, once nothing else can fail: what changes the record and starts agents.
-    checkBots({ record, botsRoot, at: clock.now() });
+    if (!checked) checkBots({ record, botsRoot, at: clock.now() });
     // A copy of the record an update kept, and a record it set aside, go at the date in its name:
     // looked for now, which catches one whose date came while the engine was off, and once a day.
     const lookForExpired = (): void => {
@@ -480,9 +644,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       stopLooking = clock.after(EXPIRED_LOOK_MS, lookForExpired);
     };
     lookForExpired();
-    checkMainTasks(record, clock.now());
-    // An import left running by a process that ended has stopped, whether or not this one imports.
-    checkImports({ record, at: clock.now() });
+    if (!checked) {
+      checkMainTasks(record, clock.now());
+      // An import left running by a process that ended has stopped, whether or not this one
+      // imports.
+      checkImports({ record, at: clock.now() });
+    }
     const { computer } = options;
     const situation = createSituation({ record, botsRoot, clock, ...(computer && { computer }) });
     runner = createTurnRunner({
