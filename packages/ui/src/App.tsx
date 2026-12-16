@@ -10,7 +10,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
 import { appearanceStore } from "./appearance/store.ts";
-import { readPreference, useBubbles, useTheme } from "./preferences.ts";
+import { readPreference } from "./preferences.ts";
 import { screenFor, setupHolds } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
@@ -100,8 +100,6 @@ export function App({
   useOpenOverWindow();
   // The chosen theme painted over the page, following the system where that is chosen.
   useLayoutEffect(() => appearanceStore().start(), []);
-  const [theme, setTheme] = useTheme();
-  const [bubbles, setBubbles] = useBubbles();
   // Settings opens on either screen, with the gear, Cmd/Ctrl+, or the gateway menu: in the shell it
   // takes the rail's list and the chat's place; on the connection screen, the whole window. Each
   // time it is asked for it opens afresh, on the section asked for.
@@ -303,10 +301,6 @@ export function App({
                         }
                       : {})}
                     info={info}
-                    theme={theme}
-                    onTheme={setTheme}
-                    bubbles={bubbles}
-                    onBubbles={setBubbles}
                     onUnreadCount={onUnreadCount}
                     railTop={
                       <>

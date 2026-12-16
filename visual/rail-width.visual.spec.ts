@@ -122,7 +122,7 @@ test.describe("the sidebar's width, desktop", () => {
     expect(await kept(page)).toBe("72");
   });
 
-  test("#792: in the rail of pictures each bot is its picture, named by its tooltip and its accessible name, with the unread dot; no task is listed; the buttons stack at the bottom", async ({
+  test("#792: in the rail of pictures each bot is its picture, named by its tooltip and its accessible name, with the unread dot; no task is listed; the buttons stack above and below the bots", async ({
     page,
   }) => {
     await page.addInitScript(() => localStorage.setItem("clawtrate.railWidth", "72"));
@@ -147,27 +147,31 @@ test.describe("the sidebar's width, desktop", () => {
       const box = (await each.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(72);
     }
-    // The buttons are below the bots, the gateway and Settings below them (on a connection that
-    // writes, so "New" is there too).
+    // Search, the fold, New task and Add a bot stack above the bots; Routines, the gateway and
+    // Settings below them (on a connection that writes, so New task and + are there too).
     await openFixture(page, `scene=rail-write&${OTTO_DISK}`);
     expect(await railWidth(page)).toBe(72);
-    const lastBot = (await rail(page).locator(".bot").last().boundingBox())!;
-    let above = lastBot.y + lastBot.height;
-    for (const name of ["Routines", /^Sort bots/, "Search", "New"]) {
-      const button = rail(page).getByRole("button", { name, exact: typeof name === "string" });
+    const firstBot = (await rail(page).locator(".bot, .pin").first().boundingBox())!;
+    let below = 0;
+    for (const name of ["Search", "Expand sidebar", "New task", "Add a bot"]) {
+      const button = rail(page).getByRole("button", { name, exact: true });
       const box = (await button.boundingBox())!;
-      expect(box.y, String(name)).toBeGreaterThanOrEqual(above);
-      above = box.y + box.height;
+      expect(box.y, name).toBeGreaterThanOrEqual(below);
+      expect(box.y + box.height, name).toBeLessThanOrEqual(firstBot.y);
+      below = box.y + box.height;
     }
+    const lastBot = (await rail(page).locator(".bot").last().boundingBox())!;
+    const routines = (await rail(page).getByRole("button", { name: "Routines" }).boundingBox())!;
+    expect(routines.y).toBeGreaterThanOrEqual(lastBot.y + lastBot.height);
     const settings = (await rail(page).getByRole("button", { name: "Settings" }).boundingBox())!;
-    expect(settings.y).toBeGreaterThanOrEqual(above);
+    expect(settings.y).toBeGreaterThanOrEqual(routines.y + routines.height);
     await expect(rail(page).getByRole("button", { name: /Open the gateway menu/ })).toHaveAttribute(
       "title",
       /Open the gateway menu/,
     );
   });
 
-  test("#792: in the rail, a picture opens its bot, Search opens the search window, and a button's menu opens beside it on screen", async ({
+  test("#792: in the rail, a picture opens its bot, Search opens the search window, and the machine menu opens on screen", async ({
     page,
   }) => {
     await page.addInitScript(() => localStorage.setItem("clawtrate.railWidth", "72"));
@@ -185,12 +189,12 @@ test.describe("the sidebar's width, desktop", () => {
     await expect(page.getByRole("dialog", { name: /search/i })).toBeVisible();
     await page.keyboard.press("Escape");
     await rail(page)
-      .getByRole("button", { name: /^Sort bots/ })
+      .getByRole("button", { name: /Open the gateway menu/ })
       .click();
-    const menu = page.getByRole("menu", { name: "Sort bots" });
+    const menu = page.getByRole("menu", { name: "Gateway" });
     await expect(menu).toBeVisible();
     const box = (await menu.boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(72);
+    expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.y + box.height).toBeLessThanOrEqual(WIDE.height);
   });
@@ -347,13 +351,16 @@ test.describe("the sidebar's width, desktop", () => {
       expect(ranks, name).toEqual([...ranks].sort((a, b) => a - b));
     }
     // Narrower than the default, a label still has its middle step: shortened beside its bot's
-    // whole name, then, the next size down, out of view with the name still whole.
-    for (const name of ["Otto", "Juniper", "Marlow"]) {
-      const steps = seen.get(name)!;
+    // whole name, then, the next size down if there is one, out of view with the name still whole.
+    // Otto's long label shows the step; a short one may stay whole down to the narrowest width.
+    expect(seen.get("Otto")!.some((step) => step.label === "cut")).toBe(true);
+    for (const [name, steps] of seen) {
       const last = steps.findLastIndex((step) => step.label === "cut");
+      if (last === -1) continue;
       expect(steps[last]!.width, name).toBeLessThan(280);
       expect(steps[last]!.nameWhole, name).toBe(true);
-      expect(steps[last + 1], name).toMatchObject({ label: "hidden", nameWhole: true });
+      if (last + 1 < steps.length)
+        expect(steps[last + 1], name).toMatchObject({ label: "hidden", nameWhole: true });
     }
     // Out of view, a label is still in its row's accessible name.
     await expect(bot(page, "Quartermaster")).toHaveAccessibleName(/household logistics/);
@@ -507,6 +514,8 @@ test.describe("⌘B folds the sidebar, desktop", () => {
     await drag(page, 344);
     await page.keyboard.press("ControlOrMeta+b");
     await expect.poll(() => railWidth(page)).toBe(72);
+    // The edge is measured where the fold leaves it, not where it is drawn on the way.
+    await expect(page.locator("[data-folding]")).toHaveCount(0);
     const folded = (await edge(page).boundingBox())!;
     await drag(page, 300, { release: false });
     await expect.poll(() => railWidth(page)).toBe(300);

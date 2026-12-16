@@ -1,14 +1,30 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New"
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
-      - button "Hide Otto's tasks"
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+        - listitem:
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+        - listitem:
+          - button "Marlow, editing": Marlow editing
+        - listitem:
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+    - listitem:
+      - heading "Tasks" [level=2]
+      - button "New task"
       - list "Otto's tasks":
         - listitem:
           - button "Weekly backup check, pinned, unread": Weekly backup check
@@ -23,9 +39,7 @@
         - listitem:
           - button "Printer offline again"
         - listitem:
-          - button "Show all 14"
-        - listitem:
-          - button "New task"
+          - button "Show all 15"
         - listitem:
           - button "Archived" [expanded]
           - list "Otto's archived tasks":
@@ -33,15 +47,8 @@
               - button "Old printer driver, archived": Old printer driver
             - listitem:
               - button "Flush the DNS cache, archived": Flush the DNS cache
-    - listitem:
-      - button "Juniper, 3 tasks, unread, research": Juniper research
-    - listitem:
-      - button "Marlow, editing": Marlow editing
-    - listitem:
-      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
-    - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
+  - button "Routines"
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"

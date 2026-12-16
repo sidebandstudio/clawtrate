@@ -373,11 +373,15 @@ test.describe("The draft through the restore", () => {
   test("F-003: New stays in its place, dimmed, until the machine is live", async ({ page }) => {
     await reopen(page);
     const plus = page.getByTestId("plus");
-    const search = page.getByTestId("plus").locator("..").getByRole("button", { name: "Search" });
+    // Its neighbour in the bots' heading.
+    const search = page
+      .getByTestId("plus")
+      .locator("..")
+      .getByRole("button", { name: /^Sort bots/ });
     await expect(plus).toBeDisabled();
     const [plusAt, searchAt] = [await plus.boundingBox(), await search.boundingBox()];
     await plus.click({ force: true });
-    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(page.getByTestId("new-bot")).toHaveCount(0);
     for (const step of ["connected", "listed", "current"] as const) await answer(page, step);
     await expect(plus).toBeEnabled();
     expect(await plus.boundingBox()).toEqual(plusAt);
