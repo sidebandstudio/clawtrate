@@ -47,6 +47,24 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
   test.describe(`trackpad feedback, motion ${reducedMotion}`, () => {
     test.use({ ...contextFor(WIDE, "dark"), reducedMotion });
 
+    test("Extended gives one step in each direction after stopping a design", async ({ page }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`);
+      await page.keyboard.press("ControlOrMeta+,");
+      await settingsPage(page).getByRole("button", { name: "Appearance", exact: true }).click();
+      const toggle = page.getByRole("switch", { name: "Extended theme" });
+      const prompt = page.getByRole("textbox", { name: "Describe a theme" });
+      for (const next of [false, true]) {
+        await prompt.fill("a quiet shoreline");
+        await prompt.press("Enter");
+        await expect(page.getByRole("button", { name: "Stop creating theme" })).toBeVisible();
+        await forget(page);
+        await toggle.click();
+        await expect(page.getByText("Stopped designing the theme")).toBeVisible();
+        await expect(toggle).toBeChecked({ checked: next });
+        expect(await felt(page)).toEqual(["align"]);
+      }
+    });
+
     test("the Quality scale gives one step for each stop, by key and by a pointer's drag", async ({
       page,
     }) => {
