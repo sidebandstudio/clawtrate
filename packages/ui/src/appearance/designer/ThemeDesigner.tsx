@@ -21,6 +21,7 @@ import { haptic } from "../../haptics.ts";
 import { ArrowUpIcon, CheckIcon, ChevronIcon, ClockIcon, UndoIcon } from "../../icons.tsx";
 import { Menu, type MenuEntry } from "../../Menu.tsx";
 import { CloseSettings, OpenSettings } from "../../settings-close.ts";
+import { AdjustTheme } from "../AdjustTheme.tsx";
 import {
   askableKey,
   askableOf,
@@ -297,6 +298,10 @@ function ExtendedSwitch({
   const on = useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, extended, extended);
   const picks = usePicks(host);
   const [line, setLine] = useState("");
+  const [adjusting, setAdjusting] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const studio = useSession(session);
+  const fresh = studio.asking ? designerProgress(session).get().making === "new" : studio.fresh;
   if (!host.chooseExtended) return null;
   return (
     <>
@@ -314,7 +319,32 @@ function ExtendedSwitch({
         {controls ?? (
           <span id="td-extended-help">{on ? "Wallpaper, chat and sidebars" : "Colors only"}</span>
         )}
-        {standalone && picks.at(-1)?.kind === "extended" && (
+        {on && !fresh && (
+          <button
+            type="button"
+            className="td-adjust"
+            ref={trigger}
+            aria-haspopup="dialog"
+            disabled={studio.asking}
+            onClick={() => {
+              setLine("");
+              setAdjusting(true);
+            }}
+          >
+            Adjust
+            <ChevronIcon />
+          </button>
+        )}
+        {adjusting && (
+          <AdjustTheme
+            close={(message) => {
+              setAdjusting(false);
+              setLine(message ?? "");
+              requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+            }}
+          />
+        )}
+        {standalone && (picks.at(-1)?.kind === "extended" || picks.at(-1)?.kind === "adjust") && (
           <button
             type="button"
             className="td-link"
@@ -410,7 +440,7 @@ export function DesignerCard({
   const lastPick = picks.at(-1);
   const lastKept = undoable(studio).at(-1);
   const undoTitle = lastPick
-    ? lastPick.kind === "extended"
+    ? lastPick.kind === "extended" || lastPick.kind === "adjust"
       ? `Undo ${host.backTo?.()}`
       : `Back to ${host.backTo?.() ?? ""}`.trim()
     : lastKept !== undefined

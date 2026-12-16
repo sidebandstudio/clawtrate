@@ -3,7 +3,7 @@
 import { mix, type Mode } from "./colour.ts";
 import { seeded } from "./designer/light.ts";
 import type { Scene } from "./theme-settings.ts";
-import type { Theme } from "./themes.ts";
+import { THEMES, type Theme } from "./themes.ts";
 
 type Colours = [Scene, string, string, string, string, string, string, string];
 const gallery: Record<string, Colours> = {
@@ -69,11 +69,26 @@ const subjects: [Scene, RegExp][] = [
 ];
 
 export function landscape(theme: Theme, mode: Mode) {
+  // Adjusting a gallery theme makes a new id. Keep the same illustration while
+  // the copy still has the original colours and subject, including after import.
+  const original =
+    theme.saved && theme.scene && theme.look
+      ? THEMES.find(
+          (each) =>
+            gallery[each.id]?.[0] === theme.scene &&
+            (["dark", "light"] as const).every((side) =>
+              (Object.keys(each[side]) as (keyof Theme["dark"])[]).every(
+                (role) => each[side][role] === theme[side][role],
+              ),
+            ),
+        )
+      : undefined;
+  const id = original?.id ?? theme.id;
   let seed = 137;
-  for (const letter of theme.id) seed = (Math.imul(seed, 31) + letter.charCodeAt(0)) >>> 0;
+  for (const letter of id) seed = (Math.imul(seed, 31) + letter.charCodeAt(0)) >>> 0;
   const { accent, second, canvas } = theme[mode];
   const shade = mix(canvas, "#090c24", 0.42);
-  const preset = gallery[theme.id];
+  const preset = gallery[id];
   const scene =
     theme.scene ??
     preset?.[0] ??

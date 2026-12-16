@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ClawtrateBridge } from "@clawtrate/core";
+import { DEFAULT_LOOK } from "../src/appearance/theme-settings.ts";
 import { createAppearanceStore } from "../src/appearance/store.ts";
 import { createDesignerSession } from "../src/appearance/designer/session.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
@@ -34,6 +35,60 @@ function setup() {
 }
 
 describe("Local theme commands", () => {
+  it("restores an adjusted copy from chat without undoing a later mode choice", () => {
+    const { store, answer } = setup();
+    store.adjustTheme({ ...DEFAULT_LOOK, density: "airy" }, store.themeRevision());
+    const copy = store.shownTheme();
+    const back = answer("undo")!;
+    expect(store.get().saved).toEqual([]);
+    expect(back.undo?.available()).toBe(true);
+    const mode = answer("light")!;
+    back.undo!.run();
+    expect(store.get().saved).toEqual([copy]);
+    expect(store.shownTheme()).toBe(copy);
+    expect(store.get().mode).toBe("light");
+    mode.undo!.run();
+    expect(store.shownTheme()).toBe(copy);
+    expect(store.backTo()).toBe("new theme");
+    store.undoPick();
+    expect(store.get().saved).toEqual([]);
+    expect(back.reply).toBe("Undid the new theme. Clawtrate is active.");
+  });
+
+  it("restores just the adjusted version and keeps an earlier mode Undo independent", () => {
+    const { store, answer, host, theme } = setup();
+    host.keep(theme);
+    const original = store.shownTheme();
+    const mode = answer("light")!;
+    store.adjustTheme({ ...DEFAULT_LOOK, shape: "soft" }, store.themeRevision());
+    const edited = store.shownTheme();
+    mode.undo!.run();
+    expect(store.shownTheme()).toBe(edited);
+    expect(store.shownMode()).toBe("dark");
+    const back = answer("undo")!;
+    expect(store.shownTheme()).toBe(original);
+    back.undo!.run();
+    expect(store.get().saved).toEqual([edited]);
+    expect(store.shownMode()).toBe("dark");
+    expect(back.reply).toBe("Undid the theme edit. Winter Sky is active.");
+  });
+
+  it("cannot restore an adjusted version over a later edit or a missing original", () => {
+    const { store, answer } = setup();
+    const adjust = (density: "airy" | "compact") =>
+      store.adjustTheme({ ...DEFAULT_LOOK, density }, store.themeRevision());
+    adjust("airy");
+    adjust("compact");
+    const back = answer("undo")!;
+    expect(back.undo!.available()).toBe(true);
+    store.undoPick();
+    expect(back.undo!.available()).toBe(false);
+    adjust("airy");
+    const next = store.shownTheme();
+    back.undo!.run();
+    expect(store.get().saved).toEqual([next]);
+  });
+
   it("only takes whole local commands and saved names, without asking an agent", () => {
     const { run, host, store, theme, invoke } = setup();
     host.keep(theme);
