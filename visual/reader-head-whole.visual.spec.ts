@@ -4,7 +4,15 @@
 // the head's box lies wholly inside what the pane shows. The scenes are
 // apps/desktop/src/fixture/bot-files.ts and the gateway's own; every file is made up.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  pressFileRow,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const PHONE = SIZES.find((size) => size.phone)!;
 const NARROW = { name: "320", width: 320, height: 568, phone: true };
@@ -74,8 +82,7 @@ const KINDS: Kind[] = [
 /** The file open in the pane, its view shown, every picture decoded, nothing hovered or focused. */
 async function openKind(page: Page, each: Kind) {
   await openFixture(page, `scene=${each.scene}&${OTTO_DISK}&panel=closed`, "dark");
-  await opener(page, each.name, each.nth).scrollIntoViewIfNeeded();
-  await opener(page, each.name, each.nth).click();
+  await pressFileRow(page, opener(page, each.name, each.nth));
   await expect(reader(page)).toHaveAttribute("data-state", "content");
   await expect(reader(page)).toHaveAttribute("data-body", each.body);
   await each.then?.(page);

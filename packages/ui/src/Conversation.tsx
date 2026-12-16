@@ -745,9 +745,17 @@ function TranscriptView({
   // event in the next frame, before the resize observer has followed the change;
   // if the content grew again in between, it read as the reader moving up and
   // following stopped short of the end (#219).
+  // Only a place the view can rest at becomes the floor. An elastic bounce reports scroll
+  // positions past either end; kept as the floor, one past the end would make itself reachable,
+  // and every bounce would add empty space below the last message.
   const pinAt = useCallback((top: number | null) => {
-    followTop.current = top;
-    scroller.current?.style.setProperty("--follow-floor", `${top ?? 0}px`);
+    const element = scroller.current;
+    const held =
+      top === null || !element
+        ? top
+        : Math.min(Math.max(top, 0), element.scrollHeight - element.clientHeight);
+    followTop.current = held;
+    element?.style.setProperty("--follow-floor", `${held ?? 0}px`);
   }, []);
   const holdingQuestion = useRef(false);
   const toEnd = useCallback(() => {

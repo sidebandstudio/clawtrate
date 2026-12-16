@@ -14,7 +14,7 @@ import { engine, peer, until, type Peer } from "./engine.ts";
 
 const settle = () => new Promise((done) => setImmediate(done));
 
-describe("a command sent once under its own id", () => {
+describe("F-782: a command sent once under its own id", () => {
   const frames: { id: string; kind: string }[] = [];
   const taking = (frame: { id: string; kind: string }) => {
     frames.push(frame);
@@ -75,7 +75,7 @@ describe("a command sent once under its own id", () => {
   });
 });
 
-describe("the host's starts for one window", () => {
+describe("F-782: the host's starts for one window", () => {
   const refs = () => {
     let n = 0;
     return () => String(++n).padStart(32, "0");
@@ -196,7 +196,7 @@ async function cutAndBack(me: Peer) {
   await until(me.client, (state) => state.connection.status === "connected");
 }
 
-describe("a start whose answer never came, on a real engine", () => {
+describe("F-782: a start whose answer never came, on a real engine", () => {
   it("goes as one frame under its own id, is never sent again, and a read on the way back finds the import it made", async () => {
     const { me, start, sent } = await ready();
     me.hold.when = startAnswer;

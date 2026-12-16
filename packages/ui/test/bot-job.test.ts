@@ -160,7 +160,7 @@ describe("F-627: the job in Settings, for every bot", () => {
     ).toEqual({ focus: JOB_FIELD, press: false });
   });
 
-  it("a request for what a bot is for lands on View personality and never presses it, so the pane stays on Settings", () => {
+  it("F-040: a request for what a bot is for lands on View personality and never presses it, so the pane stays on Settings", () => {
     const request = { botId: "pip", part: "job" as const, seq: 1 };
     // A full personality's row has only "View personality", which would open the Instructions tab.
     const drawn = (s: string) =>

@@ -15,7 +15,9 @@ const row = (page: Page, name: string) =>
   page.getByRole("button", { name: new RegExp(`^${name.replace(".", "\\.")},`) });
 const reader = (page: Page) => page.getByTestId("file-reader");
 
-test("a PDF the task changed opens in the PDF viewer with its pages drawn", async ({ page }) => {
+test("F-784 F-629: a PDF the task changed opens in the PDF viewer with its pages drawn", async ({
+  page,
+}) => {
   await openFixture(page, ENGINE);
   await row(page, "quarterly.pdf").click();
   await expect(reader(page).getByRole("heading", { name: "quarterly.pdf" })).toBeVisible();
@@ -41,7 +43,9 @@ test("a PDF the task changed opens in the PDF viewer with its pages drawn", asyn
   await expect(row(page, "quarterly.pdf")).toBeFocused();
 });
 
-test("a PDF that won't parse has no preview, with Save, as a handed-over one", async ({ page }) => {
+test("F-784: a PDF that won't parse has no preview, with Save, as a handed-over one", async ({
+  page,
+}) => {
   await openFixture(page, ENGINE);
   for (const name of ["draft.pdf", "scan.pdf"]) {
     await row(page, name).click();
@@ -53,7 +57,9 @@ test("a PDF that won't parse has no preview, with Save, as a handed-over one", a
   }
 });
 
-test("a PDF past the engine's limit names it, and nothing of it is drawn", async ({ page }) => {
+test("F-784: a PDF past the engine's limit names it, and nothing of it is drawn", async ({
+  page,
+}) => {
   await openFixture(page, ENGINE);
   await row(page, "archive.pdf").click();
   const cannot = reader(page).getByTestId("reader-cannot");
@@ -70,7 +76,7 @@ test("another kind opens as before", async ({ page }) => {
   await expect(reader(page).locator(".pdf-viewer")).toHaveCount(0);
 });
 
-test("on a gateway, which sends no PDF, it opens as before", async ({ page }) => {
+test("F-784 F-637: on a gateway, which sends no PDF, it opens as before", async ({ page }) => {
   await openFixture(page, GATEWAY);
   await row(page, "quarterly.pdf").click();
   const cannot = reader(page).getByTestId("reader-cannot");
@@ -108,21 +114,25 @@ async function readLedger(page: Page): Promise<string> {
   return zoom;
 }
 
-test("a task's PDF reopens at the page and zoom it was read at", async ({ page }) => {
+test("F-784 F-634: a task's PDF reopens at the page and zoom it was read at", async ({ page }) => {
   const zoom = await readLedger(page);
   await openPdf(page, "ledger.pdf");
   await expect(pageField(page)).toHaveValue("4");
   await expect(zoomLevel(page)).toHaveAccessibleName(zoom);
 });
 
-test("another PDF of the task opens at its first page, at fit width", async ({ page }) => {
+test("F-784 F-634: another PDF of the task opens at its first page, at fit width", async ({
+  page,
+}) => {
   await readLedger(page);
   await openPdf(page, "minutes.pdf");
   await expect(pageField(page)).toHaveValue("1");
   await expect(zoomLevel(page)).toHaveAccessibleName("Zoom: fit width");
 });
 
-test("a new version of a task's PDF opens at its first page, at fit width", async ({ page }) => {
+test("F-784 F-634: a new version of a task's PDF opens at its first page, at fit width", async ({
+  page,
+}) => {
   await readLedger(page);
   await page.evaluate(() => ((globalThis as { ledgerChanged?: boolean }).ledgerChanged = true));
   await openPdf(page, "ledger.pdf");
@@ -130,7 +140,7 @@ test("a new version of a task's PDF opens at its first page, at fit width", asyn
   await expect(zoomLevel(page)).toHaveAccessibleName("Zoom: fit width");
 });
 
-test("a task's PDF changed while it is open keeps the page it is then read at", async ({
+test("F-784 F-634: a task's PDF changed while it is open keeps the page it is then read at", async ({
   page,
 }) => {
   await openFixture(page, ENGINE);
@@ -156,7 +166,7 @@ test("a task's PDF changed while it is open keeps the page it is then read at", 
   });
 });
 
-test("a task's PDF read again unchanged keeps its viewer, its page and its Find", async ({
+test("F-784 F-634: a task's PDF read again unchanged keeps its viewer, its page and its Find", async ({
   page,
 }) => {
   await openFixture(page, ENGINE);

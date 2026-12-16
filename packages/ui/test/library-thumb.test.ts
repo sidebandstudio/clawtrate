@@ -88,7 +88,7 @@ describe("F-771: a picture row across its file's versions", () => {
   });
 });
 
-describe("a picture row drawn again", () => {
+describe("F-783: a picture row drawn again", () => {
   it("shows the picture already made for that version without reading the file again", async () => {
     bytes = PNG;
     let first: Renderer | undefined;
