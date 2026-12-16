@@ -179,7 +179,7 @@ const flying = (page: Page) =>
     }),
   );
 
-test.describe("the rail folding to its pictures", () => {
+test.describe("F-626: the rail folding to its pictures", () => {
   test.use(contextFor(WIDE, "dark"));
 
   test("folding and unfolding move only transform and opacity, on the design's timing; the width is written once and the conversation's text wraps at most once each way; it ends as the rail rests", async ({
@@ -325,7 +325,7 @@ const shownPictures = (page: Page) =>
       .map((button) => button.dataset.bot!);
   });
 
-test.describe("sixteen bots, folded", () => {
+test.describe("F-626: sixteen bots, folded", () => {
   test.use(contextFor(WIDE, "dark"));
 
   test("folded, the rail shows as many pictures as fit, after the fold button and Search, with Routines, the machine and Settings under them; the rest scroll into view", async ({
@@ -461,7 +461,7 @@ async function crowd(page: Page, total: number): Promise<void> {
   await expect(page.getByRole("button", { name: `Show all ${total} bots` })).toBeVisible();
 }
 
-test.describe("a hundred bots", () => {
+test.describe("F-626: a hundred bots", () => {
   test.use(contextFor(WIDE, "dark"));
 
   test("with 100 bots, the fold and the unfold start in the press's own turn, move only the shell's parts and the pictures in view, and write nothing until they rest", async ({

@@ -97,7 +97,7 @@ test.describe("the rail", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Plan the week");
   });
 
-  test("a bot's row opens it where it was left; Main in its tasks opens its main conversation", async ({
+  test("F-767: a bot's row opens it where it was left; Main in its tasks opens its main conversation", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
@@ -123,7 +123,7 @@ test.describe("the rail", () => {
     await expect(pill).toHaveAccessibleName("Pip. Show details.");
   });
 
-  test("from the keyboard, Left goes from a task to the open bot and Right back to its open task", async ({
+  test("F-767: from the keyboard, Left goes from a task to the open bot and Right back to its open task", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
@@ -395,7 +395,7 @@ test.describe("the rail", () => {
 });
 
 test.describe("the Work pane", () => {
-  test("docks from a 1240px window and is a modal drawer below it", async ({ page }) => {
+  test("F-773: docks from a 1240px window and is a modal drawer below it", async ({ page }) => {
     await page.setViewportSize({ width: 1240, height: 800 });
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`, "light");
     const work = page.getByTestId("work-panel");
@@ -425,7 +425,7 @@ test.describe("the Work pane", () => {
     await expect(page.locator(".rail")).not.toHaveAttribute("inert", "");
   });
 
-  test("Back on the bot's Settings page returns to the tab its gear was pressed on, after the pane was closed and opened again", async ({
+  test("F-773: Back on the bot's Settings page returns to the tab its gear was pressed on, after the pane was closed and opened again", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -445,7 +445,7 @@ test.describe("the Work pane", () => {
     );
   });
 
-  test("Back on the bot's Settings page opened from outside the pane returns to Library, whatever tab the pane was on", async ({
+  test("F-773: Back on the bot's Settings page opened from outside the pane returns to Library, whatever tab the pane was on", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -1189,7 +1189,7 @@ test.describe("a failed history", () => {
 test.describe("the phone", () => {
   test.use(contextFor(PHONE, "light"));
 
-  test("tapping a bot shows its tasks under the list; a task, or the open bot again, opens; Back returns", async ({
+  test("F-767: tapping a bot shows its tasks under the list; a task, or the open bot again, opens; Back returns", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");

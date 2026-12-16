@@ -57,7 +57,7 @@ const input = {
 /** The question's prompt once it is sent. */
 const prompted = (acp: ScriptedAcp) => acp.next("session/prompt");
 
-describe("which agents that speak ACP can be asked", () => {
+describe("F-777: which agents that speak ACP can be asked", () => {
   it("none of OpenCode, Kiro or GitHub Copilot: none is held to no tools by its own settings", () => {
     for (const agent of [OPENCODE, KIRO, COPILOT]) {
       expect(agent.ask).toBeUndefined();
@@ -70,7 +70,7 @@ describe("which agents that speak ACP can be asked", () => {
   });
 });
 
-describe("a question of an agent that speaks ACP", () => {
+describe("F-777: a question of an agent that speaks ACP", () => {
   it("is one prompt on the chosen model, with no tools, then the conversation removed and the program ended", async () => {
     const { asking, acp, launches } = adapter();
     const asked = asking.askOnce!(input);

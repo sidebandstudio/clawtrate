@@ -24,7 +24,7 @@ describe("a refused command", () => {
     expect(refused).toMatchObject({ taskId: "t2", linkState: "archived" });
   });
 
-  it("keeps the refusal's kind when it is one this client knows, and drops any other", async () => {
+  it("F-770: keeps the refusal's kind when it is one this client knows, and drops any other", async () => {
     const refusedWith = async (kind: unknown) => {
       const requests = createRequests("client");
       let sent = "";

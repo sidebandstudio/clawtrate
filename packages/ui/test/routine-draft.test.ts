@@ -420,7 +420,7 @@ describe("F-196: a new routine's time zone", () => {
     expect(multiTimeCron).toContain("then Thu Nov 19 8:00 AM, 4:00 PM.");
   });
 
-  it("the schedule's line names its next run in short: the day and the time", () => {
+  it("F-353: the schedule's line names its next run in short: the day and the time", () => {
     // Read in this device's own zone, whichever it is.
     const here = viewerZone();
     const start = zonedTime(2026, 11, 18, 10, 0, here);

@@ -124,7 +124,7 @@ const text = (node: Instance): string =>
     .filter((child) => typeof child === "string")
     .join("");
 
-describe("the Instructions tab", () => {
+describe("F-772: the Instructions tab", () => {
   it("AGENTS.md is typed in, then saved through the bot's file write", async () => {
     await open();
     expect(field().props["aria-label"]).toBe("Edit AGENTS.md");
@@ -246,7 +246,7 @@ describe("the Instructions tab", () => {
   });
 });
 
-describe("the editor's width", () => {
+describe("F-772: the editor's width", () => {
   it("Expand editor asks for the wide pane, and Restore width gives it back", async () => {
     const asked: boolean[] = [];
     vi.resetModules();
@@ -277,7 +277,7 @@ describe("the editor's width", () => {
   });
 });
 
-describe("the sheet's status line", () => {
+describe("F-772: the sheet's status line", () => {
   it("says read only first, then saving, unsaved, saved, and what to do", async () => {
     const { sheetStatus } = await import("../src/work/InstructionsTab.tsx");
     const base = {
