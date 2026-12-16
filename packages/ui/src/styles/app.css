@@ -3890,6 +3890,24 @@ button.settings-card-open:hover {
   color: var(--danger);
 }
 
+/* A notice comes in with a small rise; it stays still under reduced motion. */
+.rail-notice {
+  animation: rail-notice-in var(--dur-quick) var(--ease-out) both;
+}
+
+@keyframes rail-notice-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail-notice {
+    animation: none;
+  }
+}
+
 .rail-notice > span {
   flex: 1;
   min-width: 0;
@@ -4957,6 +4975,219 @@ button.settings-card-open:hover {
 
 .rail-tasks .archived-group {
   margin-top: 6px;
+}
+
+/* A task's circle at its row's left: one press settles the task. The row makes room for it, so
+   every title lines up with Main's. */
+.rail-tasks .task-list > li:has(> .task-settle) > .task {
+  padding-left: 39px;
+}
+
+.task-settle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.task-settle > span {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border: 1.4px solid color-mix(in srgb, var(--text-muted) 72%, transparent);
+  border-radius: 50%;
+  color: transparent;
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+.task-settle[data-current] > span {
+  border-color: var(--accent-line);
+}
+
+.task-settle .icon {
+  width: 11px;
+  height: 11px;
+  stroke-width: 2.3;
+  opacity: 0;
+  transform: scale(0.7);
+  transition:
+    opacity var(--dur-quick) var(--ease-out),
+    transform var(--dur-quick) var(--ease-out);
+}
+
+.task-settle:is(:focus-visible, [data-pending]) > span {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.task-settle:is(:focus-visible, [data-pending]) .icon {
+  opacity: 1;
+  transform: none;
+}
+
+.task-settle:is(:active, [data-pending]) > span {
+  background: var(--accent-line);
+  color: var(--bg-pane);
+  transform: scale(0.94);
+}
+
+/* A settled row leaves: it fades and steps aside while the settle is on its way. */
+.rail-tasks .task {
+  transition:
+    opacity var(--dur-quick) var(--ease-out),
+    transform var(--dur-quick) var(--ease-out);
+}
+
+.rail-tasks .task[data-settling] {
+  opacity: 0.45;
+  transform: translateX(-6px);
+}
+
+@media (hover: hover) {
+  .task-settle:hover > span {
+    border-color: var(--accent-line);
+    color: var(--accent);
+    transform: scale(1.12);
+  }
+
+  .task-settle:hover .icon {
+    opacity: 1;
+    transform: none;
+  }
+
+  .task-settle:is(:active, [data-pending]):hover > span {
+    color: var(--bg-pane);
+    transform: scale(0.95);
+  }
+
+  .rail-tasks .task-list > li:has(> .task-settle:hover) > .task:not([aria-current="true"]) {
+    background: var(--bg-hover);
+    color: var(--text);
+  }
+
+  /* The circle's name, after a moment's hover. */
+  .task-settle:not([data-pending], [data-busy]):hover::after {
+    content: attr(data-tip);
+    position: absolute;
+    bottom: calc(100% - 6px);
+    left: 28px;
+    padding: 1px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-inverse);
+    color: var(--text-inverse);
+    font-size: var(--text-xs);
+    line-height: 20px;
+    white-space: nowrap;
+    pointer-events: none;
+    animation: settle-tip-in var(--dur-quick) var(--ease-out) 0.34s both;
+  }
+}
+
+@keyframes settle-tip-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+
+/* A task with something running, queued or waiting: the circle stays faint and still, and a press
+   only says why it settles nothing. */
+.task-settle[data-busy] {
+  cursor: default;
+}
+
+.task-settle[data-busy] > span,
+.task-settle[data-busy]:is(:hover, :focus-visible, :active) > span {
+  border-color: color-mix(in srgb, var(--text-faint) 60%, transparent);
+  background: none;
+  color: transparent;
+  opacity: 0.6;
+  transform: none;
+}
+
+.task-settle[data-busy] .icon,
+.task-settle[data-busy]:is(:hover, :focus-visible) .icon {
+  opacity: 0;
+}
+
+[data-input="touch"] .rail-tasks .task-list > li:has(> .task-settle) > .task {
+  padding-left: 46px;
+}
+
+[data-input="touch"] .task-settle {
+  width: 46px;
+}
+
+[data-input="touch"] .task-settle > span {
+  width: 18px;
+  height: 18px;
+}
+
+/* The Settled group: its count beside its name, and each row a check, the title and Reopen. */
+.settled-count {
+  min-width: 18px;
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--bg-selected);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.rail-tasks .archived-task {
+  gap: 9px;
+  padding-left: 20px;
+  font-size: var(--text-sm);
+}
+
+.archived-task .settled-mark,
+.archived-task .settled-reopen {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+
+.archived-task .settled-mark {
+  color: var(--text-faint);
+}
+
+.archived-task .settled-reopen {
+  color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail-tasks .task,
+  .task-settle > span,
+  .task-settle .icon {
+    transition: none;
+  }
+
+  .rail-tasks .task[data-settling] {
+    transform: none;
+  }
+
+  .task-settle > span,
+  .task-settle:hover > span {
+    transform: none;
+  }
+
+  .task-settle:not([data-pending], [data-busy]):hover::after {
+    animation: none;
+  }
 }
 
 /* A new open bot's tasks come in: opacity and a small rise, still under reduced motion. */

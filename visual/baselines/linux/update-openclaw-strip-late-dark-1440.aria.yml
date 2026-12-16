@@ -28,20 +28,26 @@
       - list "Otto's tasks":
         - listitem:
           - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+          - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
         - listitem:
           - button "Disk almost full on the media box"
+          - button "Settle Disk almost full on the media box"
         - listitem:
           - button "Weekly backup check, unread": Weekly backup check
+          - button "Settle Weekly backup check"
         - listitem:
           - button "Certificate renewal warning"
+          - button "Settle Certificate renewal warning"
         - listitem:
           - button "Router firmware"
+          - button "Settle Router firmware"
         - listitem:
           - button "Printer offline again"
+          - button "Settle Printer offline again"
         - listitem:
           - button "Show all 15"
         - listitem:
-          - button "Archived"
+          - button "Settled"
   - status
   - button "Routines"
   - button "127.0.0.1:18789, update taking longer than usual. Open the gateway menu."
