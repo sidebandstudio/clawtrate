@@ -208,7 +208,7 @@ test("F-776: bare /theme opens Settings › Appearance and clears the box", asyn
   await field(page).press("Enter");
   const settings = settingsPage(page);
   await expect(settings.locator("#b-section-title")).toHaveText("Appearance");
-  await expect(page.getByRole("region", { name: "Theme designer" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Studio", exact: true })).toBeVisible();
   expect(engine.asked).toEqual([]);
   expect(engine.turns).toEqual([]);
 });

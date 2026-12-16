@@ -309,7 +309,7 @@ export function DesignerCard({
       <DesignerHeader host={host} designer={studio} record={progress} />
       <div className="td-top">
         <Spark />
-        <h4 id="td-title">Theme designer</h4>
+        <h4 id="td-title">Studio</h4>
         <div className="td-tools">
           {undoTitle !== null && (
             <button
