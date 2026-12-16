@@ -5,7 +5,7 @@
 import type { ReadsStore } from "./reads.ts";
 
 export const FOLDED_KEY = "clawtrate.folded";
-/** The bots whose chats Home shows under them (F-791), kept the same way. */
+/** The bots whose chats Home shows under them (F-793), kept the same way. */
 export const UNFOLDED_KEY = "clawtrate.home-unfolded";
 
 export type FoldedBots = Readonly<Record<string, readonly string[]>>;

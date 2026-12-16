@@ -575,7 +575,7 @@ describe("a bot's chats under it on Home", () => {
       )
       .map((node) => (node.props.testID as string).slice("home-chat-".length));
 
-  it("F-791: a bot's chevron shows its chats under its row without leaving Home, and this phone keeps it", async () => {
+  it("F-793: a bot's chevron shows its chats under its row without leaving Home, and this phone keeps it", async () => {
     const made = await phone({ errands: 4 });
     const drawn = await draw(made);
     const toggle = (on = drawn) => one(on, `chats-toggle-${made.otto}`);
@@ -609,7 +609,7 @@ describe("a bot's chats under it on Home", () => {
     expect(JSON.parse(native.settings.get(UNFOLDED_KEY) as string)).toEqual({});
   });
 
-  it("F-792: Show N more lists every chat, then Show less; the open chat stays among the four and is marked", async () => {
+  it("F-794: Show N more lists every chat, then Show less; the open chat stays among the four and is marked", async () => {
     const made = await phone({ errands: 4 });
     const open = made.errands[0]!;
     const drawn = await draw(made, { selectedKey: open });
@@ -631,7 +631,7 @@ describe("a bot's chats under it on Home", () => {
     expect(chatKeys(drawn)).toHaveLength(4);
   });
 
-  it("F-791: with Reduce Motion on, unfolding asks for no animation", async () => {
+  it("F-793: with Reduce Motion on, unfolding asks for no animation", async () => {
     native.reduceMotion = true;
     const made = await phone();
     const drawn = await draw(made);
@@ -642,7 +642,7 @@ describe("a bot's chats under it on Home", () => {
     expect(native.layoutAnimations).toBe(0);
   });
 
-  it("F-791: until the connection says which it is, no bot offers a chevron", async () => {
+  it("F-793: until the connection says which it is, no bot offers a chevron", async () => {
     const made = await phone();
     const drawn = await draw(made, { unnamed: true });
     expect(has(drawn, `chats-toggle-${made.otto}`)).toBe(false);

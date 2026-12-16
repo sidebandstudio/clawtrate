@@ -308,7 +308,7 @@ function Tile({
 /** How long a bot's chats take to show or go, and its chevron to turn: short, with no bounce. */
 const CHATS_MS = 200;
 
-/** The chevron at a bot row's leading edge that shows its chats under it (F-791). */
+/** The chevron at a bot row's leading edge that shows its chats under it (F-793). */
 function ChatsToggle({ bot, open, onToggle }: { bot: Bot; open: boolean; onToggle: () => void }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
@@ -452,7 +452,7 @@ function InlineChat({
   );
 }
 
-/** Under an unfolded bot with more chats than fit: Show N more, then Show less (F-792). */
+/** Under an unfolded bot with more chats than fit: Show N more, then Show less (F-794). */
 function MoreChats({
   more,
   inset,

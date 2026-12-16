@@ -181,7 +181,7 @@ it("F-667: a bot shows three of its tasks, then Show all with their count, and k
   expect(rowsFor({ ...s }, s.bots, {}, NOW, null)).toBe(first);
 });
 
-it("F-792: under an unfolded bot on Home, Main comes first, then pinned chats, then the newest, four rows and Show N more", () => {
+it("F-794: under an unfolded bot on Home, Main comes first, then pinned chats, then the newest, four rows and Show N more", () => {
   const tasks = [
     task("agent:otto:t0", NOW),
     task("agent:otto:t1", NOW - 60_000),

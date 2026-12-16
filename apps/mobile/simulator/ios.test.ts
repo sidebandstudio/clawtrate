@@ -1055,7 +1055,7 @@ describe("the iOS app", () => {
       ...backToBots(),
       waitFor({ id: "home" }),
     ]);
-    // F-791: the bot's chevron shows its chats under its row, and one opens from there.
+    // F-793: the bot's chevron shows its chats under its row, and one opens from there.
     if (!duo)
       await steps("home-inline-chats", [
         homeRow({ id: `chats-toggle-${bot}` }),
