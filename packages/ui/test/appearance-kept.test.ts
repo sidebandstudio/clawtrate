@@ -967,3 +967,34 @@ describe("F-786: Delete, then Undo", () => {
     expect(opened(here.storage).saved).toEqual([]);
   });
 });
+
+describe("#3218: one change for a theme and its settings", () => {
+  it("follows a scene-only edit once in a second window and leaves the paint unchanged", () => {
+    const { here, page, harbour } = withHarbour();
+    const other = here.window();
+    const painted = new Map(other.style);
+    page.store.saveTheme({ ...harbour, scene: "cape" });
+    other.deliver();
+    expect(other.store.shownTheme()).toMatchObject({ id: harbour.id, scene: "cape" });
+    expect(other.style).toEqual(painted);
+    other.deliver();
+    expect(other.changes()).toBe(1);
+  });
+
+  it("rolls the list back if the settings copy fails, and retries on the next change", () => {
+    const { here, page, harbour } = withHarbour();
+    const other = here.window();
+    const before = new Map(here.storage);
+    here.fail((key) => (key === "theme-settings" ? "throw" : undefined));
+    const result = page.store.saveTheme({ ...harbour, scene: "isle" });
+    expect(result.kept).toBe(false);
+    expect(page.store.shownTheme().scene).toBe("isle");
+    expect(here.storage).toEqual(before);
+    other.deliver();
+    expect(other.store.shownTheme()).not.toHaveProperty("scene");
+    here.fail(null);
+    page.store.chooseMode("light");
+    other.deliver();
+    expect(other.store.shownTheme().scene).toBe("isle");
+  });
+});

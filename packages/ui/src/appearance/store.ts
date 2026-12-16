@@ -24,8 +24,11 @@ import {
   readSavedThemes,
   readThemeFile,
   savedRecord,
+  savedThemesText,
+  settingsBackup,
   THEME_FILE_LINES,
 } from "./theme-file.ts";
+import { themeSettings } from "./theme-settings.ts";
 import { DEFAULT_THEME_ID, THEMES, type Theme } from "./themes.ts";
 
 export type ModeChoice = Mode | "system";
@@ -174,7 +177,15 @@ const OWN_LIMIT = 32;
 const SEEN_LIMIT = 64;
 
 /** The keys a save writes, besides the stamp. */
-const KEYS = ["saved-themes", "themes", "theme", "bubbles", "sidebarPictures", "paint"] as const;
+const KEYS = [
+  "saved-themes",
+  "theme-settings",
+  "themes",
+  "theme",
+  "bubbles",
+  "sidebarPictures",
+  "paint",
+] as const;
 
 /** A saved theme as it is kept, to tell whether two are the same. */
 const recordOf = (theme: Theme) => JSON.stringify(savedRecord(theme));
@@ -326,7 +337,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     const mode = query.get("theme") ?? host.read("theme");
     const pictures = host.read("sidebarPictures");
     const bubbles = query.get("bubbles") ?? host.read("bubbles");
-    const saved = readSavedThemes(host.read("saved-themes"));
+    const saved = readSavedThemes(host.read("saved-themes"), host.read("theme-settings"));
     const chosen = { light: DEFAULT_THEME_ID, dark: DEFAULT_THEME_ID };
     try {
       const parsed: unknown = JSON.parse(host.read("themes") ?? "null");
@@ -426,7 +437,8 @@ export function createAppearanceStore(host: AppearanceHost) {
     const dark = firstFrame(tokensFor(at, "dark"));
     const plain = !Object.keys(light).length && !Object.keys(dark).length;
     const values: Array<[string, string | null]> = [
-      ["saved-themes", at.saved.length ? JSON.stringify(at.saved.map(savedRecord)) : null],
+      ["saved-themes", savedThemesText(at.saved, host.read("saved-themes"))],
+      ["theme-settings", settingsBackup(at.saved)],
       ["themes", both ? null : JSON.stringify({ light: at.light, dark: at.dark })],
       ["theme", at.mode],
       ["sidebarPictures", at.sidebarPictures === "medium" ? null : at.sidebarPictures],
@@ -642,6 +654,9 @@ export function createAppearanceStore(host: AppearanceHost) {
       light,
       dark,
       saved: true,
+      // Colour edits and refinements supply only the palettes.
+      ...(editing >= 0 ? themeSettings(at.saved[editing]!, "write") : {}),
+      ...themeSettings(theme, "write"),
       ...(designed ? { designed } : {}),
     };
     const saved =
@@ -819,6 +834,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       return saveTheme({
         id: "",
         name: uniqueName(copyStem(theme.name)),
+        ...themeSettings(theme, "write"),
         light: theme.light,
         dark: theme.dark,
       }).theme;
@@ -900,13 +916,9 @@ export function createAppearanceStore(host: AppearanceHost) {
     ): { ok: true; theme: Theme; line: string; kept: boolean } | { ok: false; line: string } {
       const file = readThemeFile(text);
       if (!file.ok) return file;
-      const { theme, kept } = saveTheme({
-        id: "",
-        name: file.name,
-        light: file.light,
-        dark: file.dark,
-      });
-      return { ok: true, theme, line: THEME_FILE_LINES.imported(theme.name, file.extras), kept };
+      const { theme, kept } = saveTheme({ id: "", ...file });
+      const colorsOnly = file.extras && !file.scene && !file.look && !file.layout;
+      return { ok: true, theme, line: THEME_FILE_LINES.imported(theme.name, colorsOnly), kept };
     },
   };
 }

@@ -3,6 +3,9 @@
 // touches nothing.
 import { describe, expect, it, vi } from "vitest";
 import { createAppearanceStore, type AppearanceHost } from "../src/appearance/store.ts";
+import { savedRecord, themeFileText } from "../src/appearance/theme-file.ts";
+import { THEMES } from "../src/appearance/themes.ts";
+import { storeHost } from "../src/appearance/designer/store-host.ts";
 
 function device(start: Record<string, string> = {}) {
   const storage = new Map(Object.entries(start));
@@ -468,5 +471,81 @@ describe("keeping a theme from outside the dialog", () => {
       }),
     ).toThrow("canvas isn't a color.");
     expect(store.get().saved).toEqual([]);
+  });
+});
+
+describe("#3218: keeping a theme's settings", () => {
+  const theme = {
+    ...THEMES[0]!,
+    id: "custom-0123456789abcdef",
+    name: "Sky",
+    scene: "aurora",
+  } as const;
+
+  it("keeps an imported scene through colour edits, refinement, Undo, duplication and restart", () => {
+    const here = device();
+    const store = createAppearanceStore(here.host().host);
+    expect(
+      store.importTheme(
+        JSON.stringify({ version: 1, name: "Sky", colors: { accent: "#abc" }, scene: "aurora" }),
+      ),
+    ).toMatchObject({
+      ok: true,
+      line: "Imported Sky.",
+      theme: { scene: "aurora" },
+    });
+    const { id, light, dark } = store.shownTheme();
+    store.saveTheme({ id, light, dark, name: "Sky blue" });
+    const change = storeHost(store).refine(DRAFT);
+    if ("refused" in change) throw new Error(change.refused);
+    expect(store.shownTheme()).toMatchObject({ id, scene: "aurora" });
+    change.undo();
+    expect(store.duplicateTheme(id)).toMatchObject({ scene: "aurora" });
+    const again = createAppearanceStore(here.host().host);
+    expect(again.get().saved.map((each) => each.scene)).toEqual(["aurora", "aurora"]);
+    expect(JSON.parse(themeFileText(again.shownTheme(), "dark")).scene).toBe("aurora");
+  });
+
+  it("refuses an invalid choice before it can change storage or the theme in use", () => {
+    const here = device();
+    const store = createAppearanceStore(here.host().host);
+    expect(() =>
+      store.saveTheme({ ...theme, scene: "other" } as unknown as typeof theme),
+    ).toThrow();
+    expect(store.get().saved).toEqual([]);
+    expect(here.storage.size).toBe(0);
+  });
+
+  it("recovers settings by id after a colour-only build rewrites the saved list", () => {
+    const here = device();
+    const store = createAppearanceStore(here.host().host);
+    const { theme: saved } = store.saveTheme(theme);
+    const plain = store.keepDraft(DRAFT);
+    if (!plain.ok) throw new Error(plain.line);
+    const records = JSON.parse(here.storage.get("saved-themes")!);
+    expect(records[1].scene).toBe("aurora");
+    delete records[1].scene;
+    records[1].name = "Renamed";
+    here.storage.set("saved-themes", JSON.stringify(records.reverse()));
+    const again = createAppearanceStore(here.host().host);
+    expect(again.get().saved[0]).toMatchObject({ id: saved.id, name: "Renamed", scene: "aurora" });
+    expect(again.get().saved[1]).not.toHaveProperty("scene");
+    again.deleteTheme(saved.id);
+    expect([...here.storage.values()].join(" ")).not.toContain("aurora");
+  });
+
+  it("leaves newer local choices on disk without using or sharing them", () => {
+    const newer = { scene: "future", additional: { setting: 42 } };
+    const here = device({ "saved-themes": JSON.stringify([{ ...savedRecord(theme), ...newer }]) });
+    const store = createAppearanceStore(here.host().host);
+    const [loaded] = store.get().saved;
+    expect(loaded).not.toHaveProperty("scene");
+    expect(loaded).not.toHaveProperty("additional");
+    store.saveTheme({ ...loaded!, name: "Renamed" });
+    expect(JSON.parse(here.storage.get("saved-themes")!)[0]).toMatchObject({
+      ...newer,
+      name: "Renamed",
+    });
+    expect(themeFileText(store.shownTheme(), "light")).not.toMatch(/future|additional/);
   });
 });
