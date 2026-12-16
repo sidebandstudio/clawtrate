@@ -71,8 +71,10 @@ const ASIDE_NAME = new RegExp(
  * The files this engine's updates wrote in the home, by their exact names, each with when it goes:
  * copies, records set aside (with the write-ahead and shared-memory files that went with them),
  * and a copy still being written. Every removal goes through it, and removes only a name on it that
- * is also of the form it was written in: a file that merely looks like one is never touched. With
- * the list missing or unreadable, nothing is removed.
+ * is also of the form it was written in: a file that merely looks like one is never touched. A
+ * copy's entry names its private second name (`link`), and the copy is removed only while the two
+ * are one file: a file put in its place is left as it is. With the list missing or unreadable,
+ * nothing is removed.
  */
 export const WRITTEN_FILE = "record-copies.json";
 
@@ -86,6 +88,8 @@ interface Written {
   name: string;
   until: number;
   kind: Kind;
+  /** For a copy: its private second name, listed before it. */
+  link?: string;
 }
 
 /** Whether `name` is of the form a file of `kind` is written in, its date a real one. */
@@ -108,12 +112,17 @@ function readWritten(home: string): Written[] | undefined {
   if (!Array.isArray(entries)) return undefined;
   const list: Written[] = [];
   for (const entry of entries) {
-    const { name, until, kind } = (entry ?? {}) as Record<string, unknown>;
+    const { name, until, kind, link } = (entry ?? {}) as Record<string, unknown>;
     if (typeof name !== "string" || !Number.isSafeInteger(until)) return undefined;
     if (kind !== "copy" && kind !== "aside" && kind !== "temp" && kind !== "link") {
       return undefined;
     }
-    list.push({ name, until: until as number, kind });
+    list.push({
+      name,
+      until: until as number,
+      kind,
+      ...(kind === "copy" && typeof link === "string" && { link }),
+    });
   }
   return list;
 }
@@ -142,13 +151,33 @@ function noteWritten(home: string, added: readonly Written[], dropped: readonly 
   saveWritten(home, [...list, ...added]);
 }
 
+/** Whether `a` and `b` in `home` are both names of one file. */
+function oneFile(home: string, a: string, b: string): boolean {
+  try {
+    const [first, second] = [lstatSync(join(home, a)), lstatSync(join(home, b))];
+    return (
+      first.isFile() && second.isFile() && first.dev === second.dev && first.ino === second.ino
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Removes the files on the list that `pick` names, each only if it is of the form it was written
- * in, and takes the ones removed, or already gone, off the list. Nothing with no list.
+ * in, and a copy only while it is still the file made, one with its private second name; takes the
+ * ones removed, already gone, or no longer this engine's, off the list. Nothing with no list.
  */
 function removeWritten(home: string, pick: (entry: Written) => boolean): void {
   const list = readWritten(home);
   if (list === undefined) return;
+  // Looked at before anything goes: a copy's private name may be removed with it.
+  const made = new Set(
+    list
+      .filter((entry) => entry.kind === "copy" && entry.link !== undefined)
+      .filter((entry) => LINK_NAME.test(entry.link!) && oneFile(home, entry.name, entry.link!))
+      .map((entry) => entry.name),
+  );
   const kept: Written[] = [];
   for (const entry of list) {
     if (!pick(entry)) {
@@ -156,6 +185,8 @@ function removeWritten(home: string, pick: (entry: Written) => boolean): void {
       continue;
     }
     if (!ofForm(entry.name, entry.kind)) continue;
+    // A file in a copy's place that is not the one made is another's: left as it is.
+    if (entry.kind === "copy" && !made.has(entry.name)) continue;
     try {
       rmSync(join(home, entry.name), { force: true });
     } catch {
@@ -192,14 +223,11 @@ export const latestCopy = (home: string) => latest(home, "copy");
  * is the same file. The link keeps that file from being freed, so its inode is never another's.
  */
 export function isCopyOf(home: string, name: string, link: string): boolean {
-  const listed = readWritten(home)?.some((entry) => entry.kind === "link" && entry.name === link);
-  if (listed !== true || !LINK_NAME.test(link)) return false;
-  try {
-    const [copy, own] = [lstatSync(join(home, name)), lstatSync(join(home, link))];
-    return copy.isFile() && own.isFile() && copy.dev === own.dev && copy.ino === own.ino;
-  } catch {
-    return false;
-  }
+  const list = readWritten(home) ?? [];
+  const listed =
+    list.some((entry) => entry.kind === "link" && entry.name === link) &&
+    list.some((entry) => entry.kind === "copy" && entry.name === name && entry.link === link);
+  return listed && LINK_NAME.test(link) && oneFile(home, name, link);
 }
 
 /** Whether `name` is a copy on the list of files written, and there. */
@@ -353,6 +381,7 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
   // so nothing that was there before is ever taken for one. A run killed in between leaves a file
   // of its own off the list, which is never removed: the safe way round.
   let made = false;
+  let linked = false;
   try {
     schema = schemaOf(db);
     // Made first with the record's own permissions: `VACUUM INTO` writes into an empty file.
@@ -362,22 +391,24 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
     db.prepare("VACUUM INTO ?").run(temp);
     chmodSync(temp, 0o600);
     flush(temp);
-    // A second name, which fails on a file there already, then the first one goes: never over a
-    // file this run did not make.
+    // Second names, each failing on a file there already, then the first one goes: never over a
+    // file this run did not make. The private one first, so the copy is listed with it.
+    linkSync(temp, join(home, link));
+    linked = true;
+    noteWritten(home, [{ name: link, until, kind: "link" }]);
     const final = copyName(schema, until);
     linkSync(temp, join(home, final));
-    noteWritten(home, [{ name: final, until, kind: "copy" }], [tempName]);
+    noteWritten(home, [{ name: final, until, kind: "copy", link }], [tempName]);
     made = false;
-    // The temporary name becomes the copy's private second name, kept with it.
-    linkSync(temp, join(home, link));
-    noteWritten(home, [{ name: link, until, kind: "link" }]);
+    linked = false;
     rmSync(temp, { force: true });
     flush(home);
   } catch (error) {
     if (made) {
       try {
         rmSync(temp, { force: true });
-        noteWritten(home, [], [tempName]);
+        if (linked) rmSync(join(home, link), { force: true });
+        noteWritten(home, [], [tempName, ...(linked ? [link] : [])]);
       } catch {
         // On the list: removed by the next copy.
       }

@@ -20,6 +20,7 @@ import {
   copyName,
   copyRecord,
   EXPIRED_LOOK_MS,
+  isCopyOf,
   KEPT_MS,
   keptUntil,
   removeCopies,
@@ -71,6 +72,14 @@ const files = (folder: string) =>
 /** Copies' private second names in the home. */
 const links = (folder: string) =>
   readdirSync(folder).filter((name) => name.startsWith(".record-copy-id-"));
+
+/** The list of the files the update wrote, as it is in `folder`. */
+const list = (folder: string) =>
+  (
+    JSON.parse(readFileSync(join(folder, WRITTEN_FILE), "utf8")) as {
+      written: { name: string; kind: string }[];
+    }
+  ).written;
 
 /** Names like the update's that it never wrote: never removed, whatever their dates. */
 const LOOKALIKES = [
@@ -154,12 +163,6 @@ describe("what is removed", () => {
 
 describe("a copy's private second name", () => {
   it("is the same file as the copy, on the list, and goes with the copy by every way, never left behind", () => {
-    const list = (folder: string) =>
-      (
-        JSON.parse(readFileSync(join(folder, WRITTEN_FILE), "utf8")) as {
-          written: { name: string; kind: string }[];
-        }
-      ).written;
     for (const way of [
       "expiry",
       "a new copy",
@@ -180,6 +183,32 @@ describe("a copy's private second name", () => {
       expect(existsSync(join(folder, copy.link))).toBe(false);
       expect(list(folder).map((entry) => entry.name)).not.toContain(copy.link);
       expect(links(folder)).toHaveLength(way === "a new copy" ? 1 : 0);
+    }
+  });
+
+  it("keeps a file put in the copy's place, its very bytes, by every way of removing it; only the private name goes", () => {
+    for (const way of ["expiry", "a new copy", "an update without a migration"] as const) {
+      const folder = home();
+      const copy = copyRecord(folder, MADE);
+      expect(list(folder)).toContainEqual(
+        expect.objectContaining({ name: copy.name, kind: "copy", link: copy.link }),
+      );
+      // Another file is put under the copy's name: the same bytes, not the file made.
+      const bytes = readFileSync(join(folder, copy.name));
+      rmSync(join(folder, copy.name));
+      writeFileSync(join(folder, copy.name), bytes);
+      const theirs = lstatSync(join(folder, copy.name)).ino;
+      expect(isCopyOf(folder, copy.name, copy.link)).toBe(false);
+      if (way === "expiry") removeExpired(folder, MADE + KEPT_MS + 1);
+      else if (way === "a new copy") copyRecord(folder, MADE + 1);
+      else removeCopies(folder);
+      expect(lstatSync(join(folder, copy.name)).ino).toBe(theirs);
+      expect(existsSync(join(folder, copy.link))).toBe(false);
+      // Off the list: no later removal takes it either.
+      expect(list(folder).map((entry) => entry.name)).not.toContain(copy.name);
+      removeExpired(folder, MADE + 365 * DAY);
+      removeCopies(folder);
+      expect(lstatSync(join(folder, copy.name)).ino).toBe(theirs);
     }
   });
 });
