@@ -263,13 +263,12 @@ export function PdfPageList({
           height: scroller.clientHeight,
           width: scroller.clientWidth,
           end: atEnd(scroller),
-          layout: keptScroll.current.layout,
+          layout: now.layout,
         };
         return now.top === next.top &&
           now.height === next.height &&
           now.width === next.width &&
-          now.end === next.end &&
-          now.layout === next.layout
+          now.end === next.end
           ? now
           : next;
       });
