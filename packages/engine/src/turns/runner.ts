@@ -219,9 +219,17 @@ export interface TurnRunnerOptions {
   skills?: BotSkills;
 }
 
-/** What the runner asks of the bots' folders about their skills. */
+/**
+ * What the runner asks of the bots' folders about their skills. A step can wait on a program of
+ * its own (on Windows); `signal` stops it when the runner closes.
+ */
 export interface BotSkills {
-  link(botId: string): readonly LeftSkill[];
+  link(botId: string, signal?: AbortSignal): Promise<readonly LeftSkill[]>;
+  /**
+   * Resolves true once no program of the bot's steps is left running (on Windows one told to end
+   * can outlive its step), or false when `signal` stops the wait first.
+   */
+  ended?(botId: string, signal?: AbortSignal): Promise<boolean>;
 }
 
 /** What the runner asks of the engine's tool endpoint. */
@@ -248,7 +256,8 @@ export interface TurnRunner {
   close(): Promise<void>;
   /**
    * Closes the bot's open sessions, whose programs run in its folder; resolves once they have
-   * closed. Windows refuses to move a folder a program is running in.
+   * closed, and no program of its skill steps runs. Windows refuses to move a folder a program is
+   * running in. Throws `EngineClosingError` when the engine closes before that.
    */
   closeBot(botId: string): Promise<void>;
 }
@@ -480,6 +489,8 @@ interface Running {
   ended: boolean;
   readonly whenEnded: Promise<void>;
   readonly markEnded: () => void;
+  /** Aborted once the turn goes no further: the record holds its Stop, or it ends. */
+  readonly halted: AbortController;
   /** The agent's requests it is waiting on. */
   readonly asking: Set<string>;
   /** The lines about the bot's skills said so far this turn. */
@@ -517,6 +528,7 @@ function newRunning(id: string, taskId: string): Running {
     ended: false,
     whenEnded,
     markEnded,
+    halted: new AbortController(),
     asking: new Set(),
     skillLines: 0,
     warnings: { said: 0, more: 0 },
@@ -563,6 +575,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const opening = new Set<Promise<void>>();
   /** Each session closing, until it has closed: `close()` waits for them. */
   const ending = new Set<Promise<void>>();
+  /** Each bot's last step on its skills, until it has ended: `close()` stops and waits for them. */
+  const linking = new Map<string, Promise<void>>();
+  const stopLinks = new AbortController();
   let closing = false;
   /**
    * A task deleted, by itself or with its purged bot, is gone from the record: nothing more is
@@ -632,16 +647,66 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     });
   };
 
-  /** Makes the links the bot's skills need; the turn's task is told what was left as it was. */
-  const linkFor = (turn: Running, botId: string): void => {
-    let left: readonly LeftSkill[];
-    try {
-      left = skills?.link(botId) ?? [];
-    } catch {
-      return; // The bot's folder could not be read now: the next step tries again.
-    }
-    sayLeft(turn, botId, left);
+  /**
+   * Resolves once `step` has ended, or at once when `signal` stops the wait first. The step goes on
+   * either way, and a removal of the bot still waits for it.
+   */
+  const until = (step: Promise<void>, signal: AbortSignal): Promise<void> =>
+    new Promise((resolve) => {
+      const done = () => {
+        signal.removeEventListener("abort", done);
+        resolve();
+      };
+      signal.addEventListener("abort", done, { once: true });
+      if (signal.aborted) done();
+      void step.then(done);
+    });
+
+  // A folder can be reported missing during a skill step or a session open. Only the record's
+  // check or a queued write can clear that failure, even if the path exists again.
+  const missingFolder = (botId: string) =>
+    record.view((state) => missingFolderLine(state.bot(botId)));
+  const checkFolder = (botId: string): void => {
+    const missing = missingFolder(botId);
+    if (missing !== undefined) throw new LineError(missing);
   };
+
+  /**
+   * Makes the links the bot's skills need; the turn's task is told what was left as it was. A bot's
+   * steps run one after another, each after the one before it has ended, so a step before a session
+   * opens comes after the step that followed the bot's last turn. None fails. With `signal`, what it
+   * answers resolves at once when the signal stops the wait (see `until`), and the step, if it is
+   * still waiting for those before it, is skipped and starts no program.
+   */
+  const linkFor = (turn: Running, botId: string, signal?: AbortSignal): Promise<void> => {
+    if (skills === undefined) return Promise.resolve();
+    const step = (linking.get(botId) ?? Promise.resolve()).then(async () => {
+      if (signal?.aborted === true) return;
+      try {
+        if (missingFolder(botId) !== undefined) return;
+        const left = await skills.link(botId, stopLinks.signal);
+        // Stopped as the runner closed: the places it says are the stop's, not the bot's.
+        if (!stopLinks.signal.aborted) sayLeft(turn, botId, left);
+      } catch {
+        // The bot's folder could not be read now: the next step tries again.
+      }
+    });
+    linking.set(botId, step);
+    void step.finally(() => {
+      if (linking.get(botId) === step) linking.delete(botId);
+    });
+    return signal === undefined ? step : until(step, signal);
+  };
+
+  /**
+   * Whether the turn can go no further: stopped, ended or its task deleted. A Stop counts once the
+   * record holds it, before its effect reaches this turn.
+   */
+  const calledOff = (turn: Running, taskId: string): boolean =>
+    turn.stopRequested ||
+    turn.ended ||
+    deleted(taskId) ||
+    record.view((state) => state.turn(turn.id)?.stopRequested === true);
 
   const closeSession = (taskId: string, held: Held): Promise<void> => {
     if (sessions.get(taskId) === held) sessions.delete(taskId);
@@ -654,9 +719,18 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     return ended;
   };
 
+  /**
+   * Closes the bot's sessions, and waits for a step on its skills, which holds its places open, and
+   * for any program of its steps still running. When the engine closes first, it does not wait: it
+   * throws, and the work that waited runs at the next start.
+   */
   const closeBot = async (botId: string): Promise<void> => {
     const closed = [...sessions].filter(([, held]) => held.botId === botId);
     await Promise.all(closed.map(([taskId, held]) => closeSession(taskId, held)));
+    await linking.get(botId);
+    if (skills?.ended !== undefined && !(await skills.ended(botId, stopLinks.signal))) {
+      throw new EngineClosingError();
+    }
   };
 
   const finish = (
@@ -667,6 +741,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   ): void => {
     if (turn.ended) return;
     turn.ended = true;
+    turn.halted.abort();
     // A time without its zone would be read in this computer's: it is taken as none.
     const resetsAt = failure?.kind === "usage_limit" ? zonedTime(failure.resetsAt) : NaN;
     // A refused model's own words, beside the engine's line, so a wrong reading of them shows.
@@ -696,8 +771,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     // Its open items and requests are settled in the same commit.
     report(turn, "turn.end", { status, ...failed });
-    // A skill the agent wrote in one program's place gets its link in the other's.
-    if (turn.session !== undefined) linkFor(turn, turn.session.botId);
+    // A skill the agent wrote in one program's place gets its link in the other's, once the turn
+    // has ended; the bot's next session waits for it.
+    if (turn.session !== undefined) void linkFor(turn, turn.session.botId);
     if (status === "finished") markAnswered(turn);
     // A usage limit is the subscription's: a bot on another one goes on.
     if (failure?.kind === "usage_limit" && turn.session !== undefined) {
@@ -1040,7 +1116,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     choice: TurnChoice,
     turn: Running,
     reopened = false,
-  ): Promise<Held> => {
+  ): Promise<Held | undefined> => {
+    // Its Stop, its end or the runner's close ends a wait below at once.
+    const off = AbortSignal.any([turn.halted.signal, stopLinks.signal]);
+    // A step on the bot's skills still to end, as the one after its last turn: the turn waits for
+    // it, whatever session it goes on in, so its program finds what that step links. Then it is
+    // stopped or deleted only before a session, its tools or its message.
+    const pending = linking.get(task.botId);
+    if (pending !== undefined) {
+      await until(pending, off);
+      if (closing) throw new EngineClosingError();
+      if (calledOff(turn, task.id)) return undefined;
+      checkFolder(task.botId);
+    }
     // A new model, effort or speed goes with the turn; only a dropped one opens the session anew.
     const { model: _model, effort: _effort, fast: _fast, ...setup } = bot;
     const key = JSON.stringify(setup);
@@ -1056,7 +1144,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return kept;
     }
     if (kept !== undefined) await closeSession(task.id, kept);
+    // The bot's skills where its program looks, before it opens. It can wait on a program of its
+    // own, so it comes before the reads below.
+    await linkFor(turn, task.botId, off);
     if (closing) throw new EngineClosingError();
+    // Stopped, or its task deleted, while it waited: no tools are granted and no session opens.
+    if (calledOff(turn, task.id)) return undefined;
+    checkFolder(task.botId);
     // Read again after that wait, together and with nothing between them and the open: the folder
     // on disk, the folder confirmed now, and the conversation kept with the folder it was made in.
     // What was read before the wait may be of a folder replaced and confirmed meanwhile.
@@ -1075,7 +1169,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       (saved.subscription !== subscription ||
         !conversationGoesOn(bot.home !== undefined, saved.made, openedIn));
     const resume = moved ? null : earlier;
-    linkFor(turn, task.botId);
     // An agent that asks as its own settings say is given no mode, and its start text names none.
     const ownPermissions = adapter.capabilities().ownPermissions === true;
     const { permissions: _permissions, ...unmoded } = bot;
@@ -1110,11 +1203,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const gone = () => closing || deleted(task.id);
     // Held the moment it opens, so a close or a delete from then on closes it with the others.
     let held: Held | undefined;
+    let missingOnOpen: string | undefined;
     // Another folder confirmed while it opened: it is given nothing, and opened once more.
     let replaced = false;
     const settled = opened.then(
       (session) => {
-        if (gone()) {
+        // Subscribing can replace the task's saved conversation id immediately.
+        const lostTask = gone();
+        if (!lostTask) missingOnOpen = missingFolder(task.botId);
+        if (lostTask || missingOnOpen !== undefined) {
           granted?.revoke();
           return session.close().catch(() => {});
         }
@@ -1168,6 +1265,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     });
     // Closed already: the turn waits for the next start.
     if (closing) throw new EngineClosingError();
+    if (missingOnOpen !== undefined) {
+      if (calledOff(turn, task.id)) return undefined;
+      throw new LineError(missingOnOpen);
+    }
     if (replaced && !gone()) {
       if (reopened) throw new LineError(SETTINGS_CHANGED_LINE);
       checkHome(turn, bot);
@@ -1197,8 +1298,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const before = record.view((state) => settingsOf(state, task.id, botId));
       bot = await resolveBot(botId);
       if (bot === undefined) {
-        const missing = record.view((state) => missingFolderLine(state.bot(botId)));
-        const line = missing ?? resolveBot.missing?.(botId) ?? "This bot no longer exists.";
+        const line =
+          missingFolder(botId) ?? resolveBot.missing?.(botId) ?? "This bot no longer exists.";
         return finish(turn, "failed", { kind: "other" }, line);
       }
       const resolved = bot;
@@ -1260,20 +1361,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     watchLimits();
     try {
       checkHome(turn, bot);
-      const held = (turn.session = await sessionFor(
-        task,
-        messages,
-        message.id,
-        bot,
-        adapter,
-        choice,
-        turn,
-      ));
-      if (turn.stopRequested) return finish(turn, "stopped");
+      const opened = await sessionFor(task, messages, message.id, bot, adapter, choice, turn);
+      // None opened: the turn was stopped, or its task deleted, which ended it, before the open.
+      if (opened === undefined) return finish(turn, "stopped");
+      const held = (turn.session = opened);
+      if (calledOff(turn, task.id)) return finish(turn, "stopped");
       // Checked again once its session is open, before the program is given anything: the folder
       // on disk, and for a retry the folder it may run in. A changed one gives it nothing, and the
       // session opened on it is not kept.
       try {
+        checkFolder(task.botId);
         checkHome(turn, bot);
         // The folder its session was opened in, still the one confirmed: else it is given nothing.
         if (held.home !== confirmedHome(bot)) throw new LineError(SETTINGS_CHANGED_LINE);
@@ -1405,6 +1502,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const turn = runningFor(effect.payload);
       if (turn === undefined) return undefined;
       turn.stopRequested = true;
+      turn.halted.abort();
       if (turn.started) interrupt(turn);
       return undefined;
     },
@@ -1415,7 +1513,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (turn !== undefined) {
         await turn.whenStarted;
         try {
-          if (!turn.ended && turn.session !== undefined) {
+          if (
+            !turn.ended &&
+            turn.session !== undefined &&
+            missingFolder(turn.session.botId) === undefined
+          ) {
             // A steer carries its message's files and links into the turn: both agents take them
             // mid-turn.
             const message = record.view((state) => state.message(messageId));
@@ -1477,7 +1579,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return;
     }
     if (event.kind === "bot.purged") {
-      void closeBot(String(event.payload.botId));
+      // As the engine closes, a program of its steps still running is let go.
+      closeBot(String(event.payload.botId)).catch(() => {});
+      return;
+    }
+    if (event.kind === "turn.stopping" && event.taskId !== null) {
+      // A Stop the record holds ends the turn's waits on skill steps at once, while its interrupt
+      // may still wait for a lane: a step of its own still queued is skipped.
+      const turn = active.get(event.taskId);
+      if (turn !== undefined && turn.id === event.payload.turnId) turn.halted.abort();
       return;
     }
     if (event.kind !== "task.deleted" || event.taskId === null) return;
@@ -1502,6 +1612,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       closing = true;
       unsubscribe();
       stopLimitCheck();
+      // A step on a bot's skills still waiting on its program is stopped, and has ended below.
+      stopLinks.abort();
       let cancel = () => {};
       const giveUp = new Promise<void>(
         (resolve) => (cancel = clock.after(SESSION_OPEN_WAIT_MS, resolve)),
@@ -1510,6 +1622,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       for (const [taskId, held] of [...sessions]) void closeSession(taskId, held);
       await Promise.all(ending);
       await Promise.race([Promise.all(opening), giveUp]);
+      await Promise.all(linking.values());
       cancel();
     },
   };

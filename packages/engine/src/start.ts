@@ -3,9 +3,10 @@ import type { Writable } from "node:stream";
 import type { AgentAdapter } from "@clawtrate/agents";
 import { retryEffectHandlers } from "./turns/retry.ts";
 import { createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
-import { linkBotSkills } from "./bots/index.ts";
+import { linkBotSkills, skillLinksEnded } from "./bots/index.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
+  BOT_WORK_POOLS,
   botCallers,
   botEffectHandlers,
   botReaders,
@@ -486,7 +487,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         files,
         sweep: () => sweepUnused(held, files),
       }),
-      skills: { link: (botId) => linkBotSkills(botsRoot, botId) },
+      skills: {
+        link: (botId, signal) => linkBotSkills(botsRoot, botId, {}, signal),
+        ended: (botId, signal) => skillLinksEnded(botsRoot, botId, signal),
+      },
     });
     const turns = runner;
     worker = record.startWorker({
@@ -510,7 +514,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       },
       now: clock.now,
       wait: (ms) => new Promise((resolve) => clock.after(ms, resolve)),
-      pools: namer.pools,
+      pools: { ...namer.pools, ...BOT_WORK_POOLS },
     });
     // The check-ins that come due from now on.
     scheduler = createCheckInScheduler({ record, clock });

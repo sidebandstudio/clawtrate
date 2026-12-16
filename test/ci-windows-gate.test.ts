@@ -62,9 +62,21 @@ const STEPS: { step: string; uses: string[] }[] = [
   },
   {
     step: "vitest run ./packages/engine/test/windows-attachments.test.ts",
-    // The walk stops at packages/, where the engine's and agents' suites are, so the files they
-    // import from test/ are named here, with the run's global setup. The engine and agents they run
-    // are in WINDOWS_PATHS whole; the desktop app's suites are walked.
+    // The engine's and agents' suites are under packages/, and are walked into the packages they
+    // import; the files they import from test/ are named here too, with the run's global setup.
+    // The engine and agents they run are in WINDOWS_PATHS whole; the desktop app's suites are
+    // walked up to packages/.
+    uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
+  },
+  {
+    // Tests under packages/: the walk goes into the packages they import, and on to the helpers
+    // they load from outside them. The run's own temporary folder is vitest.config.ts's
+    // globalSetup, which no import names, and each test's is named here too.
+    step: "vitest run ./packages/engine/test/bots/skills.test.ts",
+    uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
+  },
+  {
+    step: "vitest run ./packages/engine/test/bots/record.test.ts",
     uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
   },
   { step: "require('electron')", uses: ["apps/desktop/package.json"] },
@@ -110,6 +122,20 @@ describe("the windows job's gate", () => {
     expect(windows.if).toBe("needs.changes.outputs.windows == 'true'");
   });
 
+  it("counts folder replacements before and after a move among the ten required cases", () => {
+    const run = windows.steps.find((step) =>
+      step.run?.includes("vitest run ./packages/engine/test/bots/record.test.ts"),
+    )!.run!;
+    const filter = new RegExp(/-t "([^"]+)"/.exec(run)![1]!);
+    expect(
+      "at start moves only the folder it checked when the one at a removed bot's id is replaced before its move",
+    ).toMatch(filter);
+    expect(
+      "writes a moved bot's files only in the folder it checked, though another takes the new path after the check",
+    ).toMatch(filter);
+    expect(run).toContain("ran.numPassedTests !== 10 || ran.numFailedTests !== 0");
+  });
+
   it("names what each of the job's steps uses", () => {
     for (const step of windows.steps) {
       const text = stepText(step);
@@ -134,7 +160,12 @@ describe("the windows job's gate", () => {
         expect(found.length, `${path}, which "${entry.step}" uses, exists`).toBeGreaterThan(0);
         return found;
       });
-      for (const file of reached([...tests, ...files]))
+      // A step's suites under packages/ are walked into the packages they import, with what the
+      // step uses; its other suites, such as the desktop app's, stop at packages/.
+      const inPackages = tests.filter((test) => test.startsWith("packages/"));
+      const outside = tests.filter((test) => !test.startsWith("packages/"));
+      const packages = inPackages.length > 0;
+      for (const file of [...reached([...inPackages, ...files], { packages }), ...reached(outside)])
         if (!covered.has(file)) missing.add(`${file} (${entry.step})`);
     }
     expect([...missing], "files the windows job uses that WINDOWS_PATHS leaves out").toEqual([]);

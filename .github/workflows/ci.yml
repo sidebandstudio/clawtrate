@@ -508,6 +508,29 @@ jobs:
           if ($ran.numPassedTests -ne 20 -or $ran.numFailedTests -ne 0) {
             throw "Expected the 20 cases for a person's files on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
           }
+      # The engine's links to a bot's skills, junctions on Windows, made in temporary folders of the
+      # tests' own, and the commands that read those skills. windows-skills.test.ts refuses every
+      # link but a junction, as Windows does an account that may not make links; skipped elsewhere.
+      # junctions.test.ts runs the helper's waits with a stand-in for its program.
+      - name: Check a bot's skill links on Windows
+        run: pnpm exec vitest run ./packages/engine/test/bots/skills.test.ts ./packages/engine/test/bots/windows-skills.test.ts ./packages/engine/test/bots/junctions.test.ts ./packages/engine/test/agent-commands.test.ts --reporter=verbose
+      # All ten cases of a bot folder put back, found, copied or moved with skill links must pass.
+      # These include replacements both before a move and after the folder lands at its new path.
+      - name: Check a bot folder put back or copied keeps its own skills on Windows
+        shell: bash
+        run: |
+          pnpm exec vitest run ./packages/engine/test/bots/record.test.ts \
+            -t "skill links stay its own|takes the engine's links out|copy of a bot to its own skills|put-back folder with no links|a lookalike of the engine's|comes back in by its old id|junction on the way out|replaced before its move|only when it is the folder it was given|only in the folder it checked" \
+            --reporter=verbose --reporter=json --outputFile.json="$RUNNER_TEMP/bot-skills-kept.json"
+          node -e '
+            const ran = require(process.argv[1]);
+            if (ran.numPassedTests !== 10 || ran.numFailedTests !== 0) {
+              console.error(`Expected 10 cases to pass; ${ran.numPassedTests} passed, ${ran.numFailedTests} failed.`);
+              process.exit(1);
+            }
+          ' "$RUNNER_TEMP/bot-skills-kept.json"
+          # A missing folder blocks turns until a read or queued write confirms its return.
+          pnpm exec vitest run ./packages/engine/test/bots/record.test.ts ./packages/engine/test/bot-folder-recovery.test.ts -t "F-762:" --reporter=verbose
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - run: node -e "require('electron')"
         working-directory: apps/desktop

@@ -19,7 +19,12 @@ import {
   type FolderFilePiece,
   type TaskChangedFile,
 } from "../wire/frames.ts";
-import type { EffectHandler, EffectReport } from "../worker.ts";
+import {
+  EngineClosingError,
+  MAX_TASKLESS_LANES,
+  type EffectHandler,
+  type EffectReport,
+} from "../worker.ts";
 import type { Bot } from "./index.ts";
 import {
   clearUnfinishedCreate,
@@ -28,9 +33,9 @@ import {
   FOLDER_PAGE,
   FOLDER_PIECE_BYTES,
   botPathFacts,
+  findBots,
   listBotFiles,
   listBotFolder,
-  listBots,
   moveBot,
   ownSkills,
   purgeRemovedBot,
@@ -40,6 +45,7 @@ import {
   readBotPiece,
   readBotSkill,
   removeBot,
+  repairBot,
   restoreBot,
   searchBotFolder,
   setPicture,
@@ -52,6 +58,7 @@ import {
 } from "./index.ts";
 import { asMessage, BotError } from "./files.ts";
 import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
+import { carriesLinksOut, carriesLinksOutSync, folderSeen } from "./skills.ts";
 import type { TrashPlace } from "./trash.ts";
 
 const text = (payload: Payload, key: string): string => String(payload[key]);
@@ -69,7 +76,10 @@ function settingsBefore(payload: Payload): Payload | undefined {
   return Object.keys(set).length === 0 ? undefined : set;
 }
 
-/** The report of a bot's file work: what it left, or the code of why it failed. Never retried. */
+/**
+ * The report of a bot's file work: what it left, or the code of why it failed. Never retried, but
+ * for work the engine's close stopped, which runs at the next start.
+ */
 function report(
   work: BotWork,
   run: (payload: Payload) => Payload | Promise<Payload>,
@@ -88,11 +98,21 @@ function report(
       const done = await run(effect.payload);
       return { kind: "bot.settle", payload: { botId, work, ok: true, ...asked, ...done } };
     } catch (error) {
+      if (error instanceof EngineClosingError) throw error;
       const failure = error instanceof BotError ? error.code : "unavailable";
       return { kind: "bot.settle", payload: { botId, work, ok: false, failure, ...asked } };
     }
   };
 }
+
+/**
+ * The worker's pools for the bots' file work. A removal waits for the bot's sessions and skill steps
+ * to end, as long as a step's program runs, so removals wait in a pool of their own, as many at once
+ * as before, and never take the lanes a Stop, an answer or steering needs.
+ */
+export const BOT_WORK_POOLS: Readonly<Record<string, number>> = {
+  "bot.remove": MAX_TASKLESS_LANES,
+};
 
 /** The bot a create left, when the folder already holds it (the engine stopped after making it). */
 function madeBefore(root: string, payload: Payload): Bot | undefined {
@@ -115,12 +135,34 @@ export function botEffectHandlers(
   closeBot: (botId: string) => Promise<void> = async () => {},
   trash?: TrashPlace,
 ): Record<string, EffectHandler> {
-  /** The bot as the record holds it when its file is written: what `bot.json` gets. */
-  const heldNow = (botId: string): Bot => {
-    const row = record.view((state) => state.bot(botId));
-    if (row === undefined) throw new BotError("not-found", "no such bot");
-    return heldBot(row);
-  };
+  // The worker starts a batch of writes together, before it commits any of their reports. A
+  // change that finds a folder missing must tell the other writes in that batch too.
+  const missing = new Set<string>();
+  const change = (
+    write: (payload: Payload, bot: Bot, seen: ReturnType<typeof folderSeen>) => Payload,
+  ) =>
+    report("change", async (payload) => {
+      const botId = text(payload, "botId");
+      let row = record.view((state) => state.bot(botId));
+      if (row === undefined) throw new BotError("not-found", "no such bot");
+      try {
+        const back = row.failure === "missing" || missing.has(botId);
+        const seen = back ? await returningFolder(botsRoot, botId) : undefined;
+        // Read again after the check: what the record holds now is what is written.
+        if (back) row = record.view((state) => state.bot(botId));
+        if (row === undefined) throw new BotError("not-found", "no such bot");
+        const written = write(payload, heldBot(row), seen);
+        // The report can arrive after a read finds the folder gone. Only a write that
+        // checked a returning folder can report its recovery.
+        return back ? { ...written, returned: true } : written;
+      } catch (error) {
+        if (error instanceof BotError && error.code === "not-found") {
+          missing.add(botId);
+          queueMicrotask(() => missing.delete(botId));
+        }
+        throw error;
+      }
+    });
   const handlers: Record<string, EffectHandler> = {
     "bot.create": report("create", (payload) => {
       const bot =
@@ -147,25 +189,26 @@ export function botEffectHandlers(
         });
       return { bot };
     }),
-    "bot.move": report("create", (payload) => ({
-      bot: moveBot(botsRoot, text(payload, "from"), text(payload, "botId")),
-    })),
-    "bot.change": report("change", (payload) => {
-      const botId = text(payload, "botId");
+    "bot.move": report("create", async (payload) => {
+      const from = text(payload, "from");
+      // On Windows the folder moved is checked again as it is now, and only that one moves.
+      const checked = process.platform === "win32" ? await movable(botsRoot, from) : undefined;
+      return { bot: moveBot(botsRoot, from, text(payload, "botId"), {}, checked) };
+    }),
+    "bot.change": change((payload, bot, seen) => {
       // A rename's new name, which the row takes once it is written; one queued before names it in
       // its change, with the settings it carried.
       const { name = payload.name, ...set } = (payload.change ?? {}) as Payload;
-      const next: Payload = { ...heldNow(botId), ...set };
+      const next: Payload = { ...bot, ...set };
       if (typeof name === "string") next.name = name;
       if (next.label === null) delete next.label;
       return {
-        bot: writeBot(botsRoot, botId, next as unknown as Bot),
+        bot: writeBot(botsRoot, bot.id, next as unknown as Bot, seen),
         ...(payload.rename === undefined ? {} : { rename: payload.rename }),
       };
     }),
-    "bot.picture": report("change", (payload) => {
-      const botId = text(payload, "botId");
-      const bot = setPicture(botsRoot, botId, pictureInput(payload.picture), heldNow(botId));
+    "bot.picture": change((payload, kept, seen) => {
+      const bot = setPicture(botsRoot, kept.id, pictureInput(payload.picture), kept, seen);
       return { bot, pictureSet: true };
     }),
     "bot.remove": report("remove", async (payload) => {
@@ -206,18 +249,76 @@ export function botEffectHandlers(
 /**
  * Compares the bots root with the record, before the worker starts: a valid bot folder with no
  * row is adopted, a ready bot whose folder is gone is failed, and a bot a crash left `creating`
- * is finished or failed. Nothing is deleted.
+ * is finished or failed. Nothing is deleted. The folders are read first, with nothing written;
+ * only a bot's folder that is not held back (`heldBack`) has its engine files written again where
+ * they differ, in the folder read, and one that cannot be is not adopted.
  */
 export function checkBots(options: { record: EngineRecord; botsRoot: string; at?: number }): void {
   const { record, botsRoot, at = Date.now() } = options;
-  const { bots, notBots } = listBots(botsRoot);
-  const present = [...bots.map((bot) => bot.id), ...notBots.map((entry) => entry.folder)];
+  const { bots, notBots } = findBots(botsRoot);
+  const present = [...bots.map(({ bot }) => bot.id), ...notBots.map((entry) => entry.folder)];
+  const found: Bot[] = [];
+  for (const { bot, seen } of bots) {
+    if (heldBack(record, botsRoot, bot.id, seen)) continue;
+    try {
+      found.push(repairBot(botsRoot, bot.id, seen));
+    } catch {
+      // Still among the folders present, so no new bot takes its id; the next start tries again.
+    }
+  }
   record.commit({
     id: `bots-check:${randomUUID()}`,
     kind: "bot.check",
-    payload: { found: bots, present },
+    payload: { found, present },
     at,
   });
+}
+
+/**
+ * On Windows, whether a folder the check would adopt stays where it is, as it is, not adopted: one
+ * whose places may carry a link out of it once adopted (`carriesLinksOut`). A folder with no row,
+ * or with the row of a bot being made or failed, is adopted at its own path; one with a removed
+ * bot's id is moved to a new id. A link to a skill is a junction there, which holds its target's
+ * whole path, so a folder that moves takes along links to where it was, and a bot put back there
+ * later would have its skills reached through them. It is still among the folders present, so no
+ * new bot takes its id; each start decides it again. The folder checked must be the one `seen`.
+ */
+function heldBack(
+  record: EngineRecord,
+  botsRoot: string,
+  id: string,
+  seen: { dev: bigint; ino: bigint },
+): boolean {
+  if (process.platform !== "win32") return false;
+  const row = record.view((state) => state.bot(id));
+  // A queued write checks a missing folder itself. Leave it untouched until then.
+  if (row?.status === "ready") return row.failure === "missing";
+  return carriesLinksOutSync(join(botsRoot, id), row?.status === "removed", seen);
+}
+
+/**
+ * On Windows, the ids of the bot folder `from`, a removed bot's that the check would adopt under a
+ * new id, as it is now, before it moves: refused, and left as it is, when its places may carry a link
+ * out of it once moved (`carriesLinksOut`), as the check found it might not when it queued the move.
+ */
+async function movable(botsRoot: string, from: string): Promise<{ dev: bigint; ino: bigint }> {
+  const path = join(botsRoot, from);
+  const seen = folderSeen(path);
+  if (seen === undefined || (await carriesLinksOut(path, true, seen))) {
+    throw new BotError("unavailable", "the folder's skill links would lead out of it once moved");
+  }
+  return seen;
+}
+
+/** A missing folder can come back in place only with the same skill links allowed at startup. */
+async function returningFolder(botsRoot: string, botId: string) {
+  if (process.platform !== "win32") return undefined;
+  const folder = join(botsRoot, botId);
+  const seen = folderSeen(folder);
+  if (seen === undefined || (await carriesLinksOut(folder, false, seen))) {
+    throw new BotError("not-found", "no such bot");
+  }
+  return seen;
 }
 
 function folderChanged(record: EngineRecord, botId: string, missing: boolean): void {
@@ -242,7 +343,7 @@ export type BotSettings = Pick<
  */
 export function botSettingsOf(state: StateView, botId: string): BotSettings | undefined {
   const bot = state.bot(botId);
-  if (bot?.status !== "ready") return undefined;
+  if (bot?.status !== "ready" || bot.failure === "missing") return undefined;
   const named = state.subscription(bot.subscription);
   const subscription = named?.agent === bot.agent ? named : undefined;
   return {
@@ -315,7 +416,9 @@ export function createBotResolver(options: {
 }
 
 export const isReady = (record: EngineRecord, botId: string): boolean =>
-  record.shell().bots.some((bot) => bot.id === botId && bot.status === "ready");
+  record
+    .shell()
+    .bots.some((bot) => bot.id === botId && bot.status === "ready" && bot.failure !== "missing");
 
 /** Answers one direct request, a read or a call, at once: its value, or why it was refused. */
 export type DirectRequest = (payload: Payload) => { value: unknown } | { refused: string };
@@ -449,7 +552,7 @@ export function botReaders(options: {
   });
   return {
     "bot.files": aboutReadyBot(record, (botId) => ({ files: listBotFiles(botsRoot, botId) })),
-    "bot.file"(payload: Payload) {
+    async "bot.file"(payload: Payload) {
       const { botId } = payload;
       if (typeof botId !== "string") return { refused: BAD_READ };
       const row = record.view((state) => state.bot(botId));
@@ -461,10 +564,14 @@ export function botReaders(options: {
       };
       try {
         // A folder put back under the same name must still belong to this bot.
-        if (row.failure === "missing" && readBot(botsRoot, botId).createdAt !== row.createdAt) {
+        const seen = row.failure === "missing" ? await returningFolder(botsRoot, botId) : undefined;
+        if (
+          row.failure === "missing" &&
+          readBot(botsRoot, botId, seen).createdAt !== row.createdAt
+        ) {
           return missing();
         }
-        const value = readBotFile(botsRoot, botId, payloadText(payload, "name"));
+        const value = readBotFile(botsRoot, botId, payloadText(payload, "name"), seen);
         if (row.failure === "missing") folderChanged(record, botId, false);
         return { value };
       } catch (error) {
