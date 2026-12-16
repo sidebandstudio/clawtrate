@@ -1,11 +1,12 @@
 // `/theme` in a chat, on an engine whose Claude Code and Codex can be asked (`designer=on`): the
-// box while the question is out, its words held with Stop, and the notice over the chat once the
-// theme is saved, with Undo. Nothing of it is a message: the chat shows no new row. And where the
+// box while the question is out, its words held with Stop, and the exchange once the
+// theme is saved, with Undo. No message goes to the bot. And where the
 // subscription the designer last used can't be asked now: Appearance opens with the words in the
 // designer's box and a line saying why, the chat's box is cleared, and nothing is asked.
 import { test, type Page } from "@playwright/test";
 import {
   contextFor,
+  escapeSettings,
   expect,
   openFixture,
   OTTO_DISK,
@@ -46,9 +47,7 @@ for (const [size, theme] of [
   test.describe(`F-776: theme command ${size.name} ${theme}`, () => {
     test.use(contextFor(size, theme));
 
-    test("the box while a theme is asked for, and the notice once it is saved", async ({
-      page,
-    }) => {
+    test("the question and the Studio reply appear in the chat", async ({ page }) => {
       await openFixture(page, SCENE, theme);
       const composer = page.getByTestId("composer");
       const field = page.getByTestId("composer-input");
@@ -60,13 +59,78 @@ for (const [size, theme] of [
       await expect(composer.getByAltText("Clawtrate")).toHaveCount(0);
       await picture(composer, `theme-command-asking-${theme}-${size.name}.png`);
       await answer(page, MIDNIGHT);
-      await expect(page.getByTestId("theme-saved")).toContainText("Saved Midnight Gold");
+      const exchange = page.getByTestId("theme-exchange");
+      await expect(exchange.getByRole("group", { name: "You" })).toHaveText(
+        "/theme midnight blue with soft gold accents",
+      );
+      await expect(exchange.getByRole("group", { name: "Studio" })).toContainText(
+        "Created and saved Midnight Gold. Find it in Settings → Appearance.",
+      );
       await expect(field).toHaveValue("");
-      await expect(page.getByTestId("transcript-turn")).toHaveCount(rows);
-      await picture(composer, `theme-command-saved-${theme}-${size.name}.png`);
+      await expect(page.getByTestId("transcript-turn")).toHaveCount(rows + 2);
+      await picture(exchange, `theme-command-saved-${theme}-${size.name}.png`);
     });
   });
 }
+
+test.describe("Studio Undo after a later save", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  async function send(page: Page, words: string, create?: string) {
+    const field = page.getByTestId("composer-input");
+    await field.fill("/theme " + words);
+    await field.press("Enter");
+    if (create) {
+      await expect(page.getByRole("button", { name: "Stop creating theme" })).toBeVisible();
+      await answer(page, { ...MIDNIGHT, name: create });
+    }
+    await expect(field).toHaveValue("");
+  }
+
+  test("editing a design in Appearance retires its inline and typed Undo", async ({ page }) => {
+    await openFixture(page, SCENE, "dark");
+    await send(page, "a winter night", "Winter Sky");
+    const undo = page.getByRole("button", { name: "Undo creating Winter Sky" });
+    await expect(undo).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = settingsPage(page);
+    await settings.getByRole("button", { name: "Appearance", exact: true }).click();
+    await settings.getByRole("button", { name: "Options for Winter Sky" }).click();
+    await page.getByRole("menuitem", { name: "Edit theme" }).click();
+    const dialog = page.getByRole("dialog", { name: "Edit theme" });
+    await dialog.getByRole("textbox", { name: "Theme name" }).fill("Winter Sky Edited");
+    await dialog.getByLabel("Accent color").fill("#aabbcc");
+    await dialog.getByRole("button", { name: "Save theme" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      settings.getByRole("button", { name: "Winter Sky Edited", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await escapeSettings(page);
+    await expect(undo).toHaveCount(0);
+    const edited = await themeInUse(page);
+    await send(page, "undo");
+    await expect(page.getByTestId("theme-exchange").last()).toContainText(
+      "There's nothing to undo.",
+    );
+    expect(await themeInUse(page)).toEqual(edited);
+    await send(page, "current");
+    await expect(page.getByTestId("theme-exchange").last()).toContainText("Winter Sky Edited uses");
+  });
+
+  test("a new design retires the button that would replay a reset", async ({ page }) => {
+    await openFixture(page, SCENE, "dark");
+    await send(page, "blue with soft gold accents", "Midnight Gold");
+    await send(page, "reset");
+    await send(page, "undo");
+    const back = page.getByRole("button", { name: "Undo going back to Midnight Gold" });
+    await expect(back).toBeVisible();
+    await send(page, "a winter night", "Winter Sky");
+    await expect(page.getByRole("button", { name: "Undo creating Winter Sky" })).toBeVisible();
+    await expect(back).toHaveCount(0);
+    await send(page, "current");
+    await expect(page.getByTestId("theme-exchange").last()).toContainText("Winter Sky uses");
+  });
+});
 
 /** The designer last used an added subscription, Work, which this engine no longer has. */
 const GONE = { subscription: "work", model: "sonnet", name: "Claude Code · Work" };
@@ -160,16 +224,18 @@ for (const [size, theme] of [
       test(`${kind} keeps the prompt and theme`, async ({ page }) => {
         await openFixture(page, SCENE, theme);
         await endThemeQuestion(page, kind);
-        const composer = page.getByTestId("composer");
         const box = page.getByTestId("composer-input");
         const before = await themeInUse(page);
         const words = "/theme midnight blue with soft gold accents";
         await box.fill(words);
         await box.press("Enter");
-        await expect(composer.getByRole("alert")).toHaveText(line);
+        await expect(page.getByTestId("theme-exchange").getByRole("alert")).toHaveText(line);
         await expect(box).toHaveValue(words);
         expect(await themeInUse(page)).toEqual(before);
-        await picture(composer, `theme-command-${kind}-${theme}-${size.name}.png`);
+        await picture(
+          page.getByTestId("theme-exchange"),
+          `theme-command-${kind}-${theme}-${size.name}.png`,
+        );
       });
     }
   });

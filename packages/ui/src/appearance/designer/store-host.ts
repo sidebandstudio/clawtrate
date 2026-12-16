@@ -21,12 +21,6 @@ const paletteOf = (side: Mode, six: ThemeColours) =>
     second: six.secondary,
   });
 
-/** True until another window changes or removes saved theme `id`. */
-function liveWhile(store: AppearanceStore, id: string) {
-  const mark = store.changedElsewhere(id);
-  return () => store.changedElsewhere(id) === mark;
-}
-
 /** The host on `given`, or on the window's store, which is asked for only when it is used. */
 export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
   const of = () => given ?? appearanceStore();
@@ -91,7 +85,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
         name: kept.theme.name,
         session: !kept.kept,
         undo: () => (store.undoKeep(kept) ? undefined : { line: SESSION_LINE }),
-        live: liveWhile(store, kept.theme.id),
+        live: store.savedVersion(kept.theme),
       };
     },
     checkRefinement(theme) {
@@ -117,8 +111,8 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
       return {
         name: kept.theme.name,
         session: !kept.kept,
-        undo: () => (store.undoKeep(kept.undo) ? undefined : { line: SESSION_LINE }),
-        live: liveWhile(store, kept.theme.id),
+        undo: () => (store.undoKeep(kept.undo, true) ? undefined : { line: SESSION_LINE }),
+        live: store.savedVersion(kept.theme),
       };
     },
     refine(theme, pictureContrast) {
@@ -144,7 +138,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
           copied: true,
           session: !kept.kept,
           undo: () => (store.undoKeep(kept) ? undefined : { line: SESSION_LINE }),
-          live: liveWhile(store, kept.theme.id),
+          live: store.savedVersion(kept.theme),
         };
       }
       const earlier = {
@@ -174,7 +168,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
           if ("refused" in restored) return { line: restored.refused };
           if (!store.putBack(kept.before) || !restored.kept) return { line: SESSION_LINE };
         },
-        live: liveWhile(store, kept.theme.id),
+        live: store.savedVersion(kept.theme),
       };
     },
   };

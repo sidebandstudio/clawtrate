@@ -22,6 +22,7 @@ import {
   SELECTION_CHANGED,
   undoable,
 } from "../src/appearance/designer/session.ts";
+import { localThemeReply } from "../src/appearance/designer/theme-chat.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
 import {
   createAppearanceStore,
@@ -714,6 +715,31 @@ describe("F-786: two windows on one device", () => {
     a.store.chooseTheme("ember");
     b.deliver();
     expect(b.store.picks()).toEqual([]);
+  });
+
+  it("expires the chat reversal when another window chooses a theme, even before the storage event", async () => {
+    const here = device();
+    const a = here.window();
+    const b = here.window();
+    const { session } = await designed(a.store, "midnight", DRAFT);
+    for (const sync of [false, true]) {
+      localThemeReply("reset", a.store, session);
+      const reversal = localThemeReply("undo", a.store, session)!.undo!;
+      b.deliver();
+      b.store.chooseBubbles("neutral");
+      a.deliver();
+      expect(reversal.available()).toBe(true);
+      const id = sync ? "ember" : "ocean";
+      b.store.chooseTheme(id);
+      if (sync) a.sync();
+      else {
+        a.deliver();
+        expect(reversal.available()).toBe(false);
+      }
+      reversal.run();
+      expect(a.store.shownTheme().id).toBe(id);
+      expect(reversal.available()).toBe(false);
+    }
   });
 
   it("drops the designer's Undo in one window for a theme the other window changed or deleted", async () => {

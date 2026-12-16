@@ -120,7 +120,7 @@ export type DesignerState = Draft & {
   /** New was pressed: the next question makes a new theme rather than refining one. */
   fresh: boolean;
   /** The themes this designer saved or changed, newest last, each with what puts back the one before. */
-  kept: (KeptTheme & { turn: number })[];
+  kept: (KeptTheme & { turn: number; updated?: true })[];
 };
 
 export const canSuggest = (state: DesignerState) =>
@@ -434,7 +434,13 @@ export function createDesignerSession(
       fresh: false,
       kept: [
         ...state.kept,
-        { name: kept.name, undo: kept.undo, ...(kept.live ? { live: kept.live } : {}), turn: id },
+        {
+          name: kept.name,
+          undo: kept.undo,
+          ...(kept.live ? { live: kept.live } : {}),
+          ...(updated ? { updated: true as const } : {}),
+          turn: id,
+        },
       ],
     });
     return { kept, turn: id };
@@ -444,11 +450,8 @@ export function createDesignerSession(
   function undoTurn(turn: number): string | undefined {
     const kept = state.kept.find((each) => each.turn === turn);
     if (kept === undefined || out !== null) return undefined;
-    // Changed in another window since: its Undo is gone, and nothing is put back over that.
-    if (kept.live?.() === false) {
-      change({ kept: state.kept.filter((each) => each !== kept) });
-      return undefined;
-    }
+    // A stale button must not take away an edit. A later refinement may itself be undone.
+    if (kept.live?.(true) === false) return undefined;
     const done = kept.undo();
     change({
       kept: state.kept.filter((each) => each !== kept),
@@ -595,6 +598,13 @@ export function createDesignerSession(
     },
     /** Puts back what was there before the theme of `turn`, while it is still one kept here. */
     undoTurn,
+    /** A chat reply reversed an Undo. Restore its history without disturbing either draft. */
+    restoreTurn(kept: DesignerState["kept"][number], turn: Turn | undefined) {
+      change({
+        kept: [...state.kept, kept].sort((a, b) => a.turn - b.turn),
+        ...(turn ? { turns: [...state.turns, turn].sort((a, b) => a.id - b.id).slice(-16) } : {}),
+      });
+    },
   };
 }
 
