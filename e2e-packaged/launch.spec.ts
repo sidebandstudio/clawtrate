@@ -27,7 +27,7 @@ import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
 import { debuggingPort } from "./desktop-driver.ts";
-import { quitWithin } from "./quit.ts";
+import { quitWithin, withCleanup } from "./quit.ts";
 import { dictionaryRequests, requestsSoFar } from "./net-log.ts";
 import {
   CHECKOUT,
@@ -681,9 +681,8 @@ test("F-393: checking spelling asks for no dictionary", async () => {
       return [];
     }
   };
-  let view: Browser | undefined;
-  let left: number[];
-  try {
+  async function checkSpelling() {
+    let view: Browser | undefined;
     await once(pictures.listen(0, "127.0.0.1"), "listening");
     const picturesAt = `https://127.0.0.1:${(pictures.address() as AddressInfo).port}/`;
     const port = await debuggingPort(data, copy);
@@ -730,9 +729,9 @@ test("F-393: checking spelling asks for no dictionary", async () => {
     );
     expect(quit, "the copy quits within 15 seconds").toBe(true);
     expect(copy.exitCode, "the copy's exit code").toBe(0);
-  } finally {
+  }
+  await withCleanup(checkSpelling, async () => {
     pictures.close();
-    // Whatever is left is ended by PID: nothing outlives the test.
     if (copy.exitCode === null && copy.signalCode === null) {
       // Only the copy: on Windows this ends its process alone, not its tree.
       copy.kill("SIGKILL");
@@ -742,9 +741,8 @@ test("F-393: checking spelling asks for no dictionary", async () => {
     // Its helpers end by themselves once it has. Any left fail the test, listed
     // but not ended: only the copy was started here.
     for (let i = 0; i < 50 && processesUsing(data).length > 0; i += 1) await sleep(200);
-    left = processesUsing(data);
-  }
-  expect(left, "the copy's processes end within 10 seconds of it").toEqual([]);
+    expect(processesUsing(data), "the copy's processes end within 10 seconds of it").toEqual([]);
+  });
   expect(
     dictionaryRequests(readFileSync(netLog, "utf8")),
     "the dictionaries the network log shows requests for",

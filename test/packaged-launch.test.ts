@@ -5,9 +5,10 @@
 import type { Page } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
 import { execFileSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { debuggingPort } from "../e2e-packaged/desktop-driver.ts";
 import { exitOf, reportedExit, type AppExit } from "../e2e-packaged/overlay-diagnostics.ts";
 import { FIRST_SCREEN_MS, firstScreen, machineNow } from "../e2e-packaged/window-ready.ts";
@@ -70,6 +71,147 @@ function playwrightWait(ready: () => boolean) {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("the spelling copy's cleanup", () => {
+  let check: () => Promise<void>;
+  const spawn = vi.fn();
+  const processesUsing = vi.fn<() => number[]>();
+  const connectOverCDP = vi.fn();
+  const askToClose = vi.fn();
+
+  // Run F-393 itself with a stand-in Windows copy. Only its final process check
+  // needs a real assertion here. No browser or system process is started.
+  beforeAll(async () => {
+    const test = Object.assign(
+      (title: string, run: () => Promise<void>) => {
+        if (title.startsWith("F-393:")) check = run;
+      },
+      {
+        describe: { configure: vi.fn() },
+        beforeAll: vi.fn(),
+        afterAll: vi.fn(),
+        afterEach: vi.fn(),
+        setTimeout: vi.fn(),
+      },
+    );
+    vi.doMock("@playwright/test", () => ({
+      test,
+      chromium: { connectOverCDP },
+      expect: Object.assign(
+        (value: unknown, message?: string) =>
+          Object.assign(expect(value, message), {
+            toHaveTitle: vi.fn(),
+            toBeVisible: vi.fn(),
+          }),
+        { poll: () => ({ toBe: vi.fn() }) },
+      ),
+    }));
+    vi.doMock("node:child_process", () => ({ spawn }));
+    vi.doMock("node:timers/promises", () => ({ setTimeout: async () => {} }));
+    vi.doMock("../e2e-packaged/global-setup.ts", () => ({
+      CHECKOUT: "",
+      launchPlace: () => ({}),
+      launchArgs: () => [],
+      packagedExecutable: () => "copy",
+      processesUsing,
+    }));
+    vi.doMock("../e2e-packaged/desktop-driver.ts", () => ({ debuggingPort: async () => 1 }));
+    vi.doMock("../e2e-packaged/windows.ts", () => ({ askToClose }));
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    try {
+      Object.defineProperty(process, "platform", { value: "win32" });
+      await import("../e2e-packaged/launch.spec.ts");
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    vi.resetAllMocks();
+  });
+
+  function run(failure?: Error) {
+    vi.stubEnv("CLAWTRATE_PACKAGED_PLACE", tempDir("packaged-copy-"));
+    const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+    const copy = Object.assign(new EventEmitter(), {
+      exitCode: null as number | null,
+      signalCode: null,
+      kill: vi.fn(() => copy.emit("exit")),
+    });
+    spawn.mockImplementationOnce((_: string, args: string[]) => {
+      const log = args
+        .find((arg) => arg.startsWith("--log-net-log="))!
+        .slice("--log-net-log=".length);
+      writeFileSync(log, '{"events":[]}');
+      return copy;
+    });
+    connectOverCDP.mockImplementationOnce(async () => {
+      if (failure) throw failure;
+      return { contexts: () => [{ pages: () => [{ getByTestId: vi.fn() }] }], close: vi.fn() };
+    });
+    askToClose.mockImplementationOnce(() => {
+      copy.exitCode = 0;
+      copy.emit("exit");
+      return null;
+    });
+    return { result: check(), printed, copy };
+  }
+
+  const startup = new Error("connectOverCDP failed");
+  const lookup = new Error("process list timed out");
+
+  it("#311: keeps the startup failure and reports a failed process lookup", async () => {
+    processesUsing.mockImplementationOnce(() => {
+      throw lookup;
+    });
+    const { result, printed, copy } = run(startup);
+    await expect(result).rejects.toBe(startup);
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(copy.kill.mock.calls).toEqual([["SIGKILL"]]);
+    expect(printed).toHaveBeenCalledWith(expect.any(String), lookup);
+  });
+
+  it("#311: keeps the startup failure and reports every remaining PID", async () => {
+    processesUsing.mockReturnValue([41001, 41002]);
+    const { result, printed } = run(startup);
+    await expect(result).rejects.toBe(startup);
+    expect(printed.mock.calls[0]?.[1]).toMatchObject({
+      message: expect.stringMatching(/41001[\s\S]*41002/),
+    });
+  });
+
+  it("#311: keeps a startup failure alone when the copy is gone", async () => {
+    processesUsing.mockReturnValue([]);
+    const { result, printed, copy } = run(startup);
+    await expect(result).rejects.toBe(startup);
+    expect(copy.kill).toHaveBeenCalledWith("SIGKILL");
+    expect(printed).not.toHaveBeenCalled();
+  });
+
+  it("#311: fails a successful launch if the process lookup fails", async () => {
+    processesUsing.mockImplementationOnce(() => {
+      throw lookup;
+    });
+    const { result } = run();
+    await expect(result).rejects.toBe(lookup);
+  });
+
+  it("#311: fails a successful launch if the copy leaves processes behind", async () => {
+    processesUsing.mockReturnValue([41001, 41002]);
+    const { result } = run();
+    await expect(result).rejects.toThrow(/41001[\s\S]*41002/);
+  });
+
+  it("#311: passes when the copy launches and leaves no processes", async () => {
+    processesUsing.mockReturnValue([]);
+    const { result, printed, copy } = run();
+    await expect(result).resolves.toBeUndefined();
+    expect(copy.kill).not.toHaveBeenCalled();
+    expect(printed).not.toHaveBeenCalled();
+  });
 });
 
 describe("the launch check's wait for the app's first screen", () => {
