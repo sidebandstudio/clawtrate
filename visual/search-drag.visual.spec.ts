@@ -66,6 +66,13 @@ const shown = async (page: Page) => ({
   ),
 });
 
+/** Typing goes on where it left off: the next letter lands after the words, and the results follow. */
+async function typingGoesOn(page: Page) {
+  await page.keyboard.type("p");
+  await expect(field(page)).toHaveValue("heat pump");
+  await expect(result(page, TASK).locator("b")).toHaveText("Heat pump");
+}
+
 /** From now on, what starts to move in Search: each transition's property, each animation's name. */
 const watchMotion = (page: Page) =>
   palette(page).evaluate((layer: HTMLElement) => {
@@ -101,7 +108,7 @@ test.describe("on the desktop layout", () => {
   test("let go where nothing takes it, nothing is added and Search is back with the same words and results", async ({
     page,
   }) => {
-    await search(page, "heat");
+    await search(page, "heat pum");
     const before = await shown(page);
     await startDrag(page, result(page, TASK));
     await page.mouse.move(700, 300, { steps: 6 });
@@ -112,6 +119,7 @@ test.describe("on the desktop layout", () => {
     expect(await shown(page)).toEqual(before);
     await expect(chip(page)).toHaveCount(0);
     await expect(composer(page)).toHaveValue("");
+    await typingGoesOn(page);
     // And it can be dragged again.
     await startDrag(page, result(page, TASK));
     await dropOnComposer(page);
@@ -121,7 +129,7 @@ test.describe("on the desktop layout", () => {
   test("cancelled with Esc mid-drag, over the composer, nothing is added and Search is back as it was", async ({
     page,
   }) => {
-    await search(page, "heat");
+    await search(page, "heat pum");
     const before = await shown(page);
     await startDrag(page, result(page, TASK));
     await overComposer(page);
@@ -138,6 +146,7 @@ test.describe("on the desktop layout", () => {
     await page.mouse.up();
     await expect(chip(page)).toHaveCount(0);
     await expect(palette(page)).toBeVisible();
+    await typingGoesOn(page);
   });
 
   test("a click on a task opens it and adds nothing, and only task rows can be dragged", async ({
