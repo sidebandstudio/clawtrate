@@ -62,9 +62,11 @@ describe("a question asked of a subscription's agent, from the app", () => {
   it("gets the engine's plain words when there is no answer", async () => {
     const me = await asking(async () => ({ answer: '{"accent":7}' }));
     expect(await me.apply({ ...question, prompt: "As JSON?", schema: SHAPE })).toEqual({
+      kind: "wrong-shape",
       refused: "The answer wasn't in the shape asked for.",
     });
     expect(await me.apply({ ...question, model: "gpt-z", prompt: "Hi?" })).toEqual({
+      kind: "model-not-offered",
       refused: "Codex doesn't offer that model.",
     });
   });
@@ -81,7 +83,7 @@ describe("a question asked of a subscription's agent, from the app", () => {
     const answered = me.apply({ ...question, prompt: "A warm theme?" });
     await expect.poll(() => started).toBe(true);
     await me.apply({ type: "stopAskingAgent" });
-    expect(await answered).toEqual({ refused: "The question was stopped." });
+    expect(await answered).toEqual({ refused: "The question was stopped.", kind: "stopped" });
   });
 
   it("lists the subscriptions that can answer", async () => {

@@ -29,6 +29,7 @@ import {
   type AgentAskAnswer,
   type AgentAskStop,
   type AgentAskSubscriptions,
+  type AskEndKind,
 } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 
@@ -82,11 +83,9 @@ export interface Asker {
   close(): void;
 }
 
-type Answered =
-  | { value: AgentAskAnswer | AgentAskStop | AgentAskSubscriptions }
-  | {
-      refused: string;
-    };
+type Refusal = { refused: string; kind: AskEndKind };
+
+type Answered = { value: AgentAskAnswer | AgentAskStop | AgentAskSubscriptions } | Refusal;
 
 /** A subscription as a line names it: its agent for a default one, else its own name. */
 function whoOf(subscription: Subscription): string {
@@ -161,23 +160,27 @@ export function createAsker(options: AskerOptions): Asker {
   };
 
   /** Why `subscription` can't answer on `model` now, from what the record keeps; or none. */
-  const whyNot = (subscription: Subscription, model: string): string | undefined => {
+  const whyNot = (subscription: Subscription, model: string): Refusal | undefined => {
     const who = whoOf(subscription);
-    if (answererOf(subscription) === undefined) return askLines.cannotAnswer(who);
-    if (subscription.homeChanged) return homeChangedLine(subscription.name);
+    if (answererOf(subscription) === undefined)
+      return { refused: askLines.cannotAnswer(who), kind: "cannot-answer" };
+    if (subscription.homeChanged)
+      return { refused: homeChangedLine(subscription.name), kind: "home-changed" };
     const { id, agent } = subscription;
     return record.view((state) => {
       const own = state.subscriptionState(id);
       const seen = own?.modelsSeen == null ? null : (JSON.parse(own.modelsSeen) as Payload);
-      if (seen?.signedIn === false) return askLines.signedOut(who);
+      if (seen?.signedIn === false) return { refused: askLines.signedOut(who), kind: "signed-out" };
       if (own?.outAt != null && own.outUntil !== null && own.outUntil > now()) {
-        return askLines.usedUp(who);
+        return { refused: askLines.usedUp(who), kind: "usage-limit" };
       }
       // The list a turn on it goes by: its own, else its agent's.
       const stored = own?.models ?? state.subscriptionState(agent)?.models ?? null;
-      if (stored === null) return askLines.noModels(who);
+      if (stored === null) return { refused: askLines.noModels(who), kind: "no-models" };
       const models = JSON.parse(stored) as KeptModel[];
-      return models.some((each) => each.id === model) ? undefined : askLines.notOffered(who);
+      return models.some((each) => each.id === model)
+        ? undefined
+        : { refused: askLines.notOffered(who), kind: "model-not-offered" };
     });
   };
 
@@ -195,14 +198,14 @@ export function createAsker(options: AskerOptions): Asker {
         case "usage_limit":
           // Marked as a turn that stopped on its limit marks it.
           commit("subscription.out", { subscriptionId, until: zonedTime(failure.resetsAt) });
-          return { refused: askLines.usedUp(who) };
+          return { refused: askLines.usedUp(who), kind: "usage-limit" };
         case "not_signed_in":
         case "auth_required":
-          return { refused: askLines.signedOut(who) };
+          return { refused: askLines.signedOut(who), kind: "signed-out" };
         case "model_refused":
-          return { refused: askLines.notOffered(who) };
+          return { refused: askLines.notOffered(who), kind: "model-not-offered" };
         default:
-          return { refused: askLines.noAnswer(who) };
+          return { refused: askLines.noAnswer(who), kind: "failed" };
       }
     }
     // An answer came: a usage limit it was marked with is over, as after a turn's answer.
@@ -210,44 +213,48 @@ export function createAsker(options: AskerOptions): Asker {
       commit("subscription.back", { subscriptionId });
     }
     const text = ended.answer.trim();
-    if (text === "") return { refused: askLines.noAnswer(who) };
-    if (text.length > ASK_ANSWER_MAX_CHARS) return { refused: ASK_ANSWER_TOO_LONG };
+    if (text === "") return { refused: askLines.noAnswer(who), kind: "no-answer" };
+    if (text.length > ASK_ANSWER_MAX_CHARS)
+      return { refused: ASK_ANSWER_TOO_LONG, kind: "answer-too-long" };
     if (shape === undefined) return { value: { answer: text } };
     const json = jsonOf(text);
     if (json === undefined || !shape.safeParse(json.value).success) {
-      return { refused: ASK_WRONG_SHAPE };
+      return { refused: ASK_WRONG_SHAPE, kind: "wrong-shape" };
     }
     return { value: { answer: json.value } };
   };
 
-  const ask: DirectCall = async (payload, gone) => {
-    if (closed) return { refused: ASK_CLOSING };
-    if (gone.aborted) return { refused: ASK_STOPPED };
-    if (asking.has(gone)) return { refused: ASK_BUSY };
+  const ask: DirectCall = async (payload, gone): Promise<Answered> => {
+    if (closed) return { refused: ASK_CLOSING, kind: "closing" };
+    if (gone.aborted) return { refused: ASK_STOPPED, kind: "stopped" };
+    if (asking.has(gone)) return { refused: ASK_BUSY, kind: "busy" };
     const { subscription: subscriptionId, model, prompt, schema } = payload;
-    if (typeof prompt !== "string" || prompt.trim() === "") return { refused: ASK_NOT_A_QUESTION };
-    if (prompt.length > ASK_PROMPT_MAX_CHARS) return { refused: ASK_TOO_LONG };
+    if (typeof prompt !== "string" || prompt.trim() === "")
+      return { refused: ASK_NOT_A_QUESTION, kind: "bad-request" };
+    if (prompt.length > ASK_PROMPT_MAX_CHARS)
+      return { refused: ASK_TOO_LONG, kind: "question-too-long" };
     if (typeof model !== "string" || model.trim() === "" || model.length > MODEL_MAX_CHARS) {
-      return { refused: ASK_NO_MODEL };
+      return { refused: ASK_NO_MODEL, kind: "bad-request" };
     }
     let shape: z.ZodType | undefined;
     if (schema !== undefined) {
       if (!isPlainObject(schema) || JSON.stringify(schema).length > ASK_SCHEMA_MAX_CHARS) {
-        return { refused: ASK_BAD_SHAPE };
+        return { refused: ASK_BAD_SHAPE, kind: "bad-request" };
       }
       shape = shapeOf(schema);
-      if (shape === undefined) return { refused: ASK_BAD_SHAPE };
+      if (shape === undefined) return { refused: ASK_BAD_SHAPE, kind: "bad-request" };
     }
     const subscription =
       typeof subscriptionId === "string"
         ? record.view((state) => state.subscription(subscriptionId))
         : undefined;
-    if (subscription === undefined) return { refused: ASK_NO_SUBSCRIPTION };
+    if (subscription === undefined)
+      return { refused: ASK_NO_SUBSCRIPTION, kind: "no-subscription" };
     const why = whyNot(subscription, model);
-    if (why !== undefined) return { refused: why };
+    if (why !== undefined) return why;
     // Never on a folder that moved or changed, as for a turn or a name.
     if (!checkHome(subscription, (report) => commit("subscription.home", report))) {
-      return { refused: homeChangedLine(subscription.name) };
+      return { refused: homeChangedLine(subscription.name), kind: "home-changed" };
     }
     const adapter = answererOf(subscription)!;
     const stop = new AbortController();
@@ -264,7 +271,10 @@ export function createAsker(options: AskerOptions): Asker {
     try {
       // An empty folder of its own: nothing there to read, and no project's instructions.
       folder = await mkdtemp(join(tmpdir(), "clawtrate-ask-"));
-      if (stop.signal.aborted) return closed ? { refused: ASK_CLOSING } : { refused: ASK_STOPPED };
+      if (stop.signal.aborted)
+        return closed
+          ? { refused: ASK_CLOSING, kind: "closing" }
+          : { refused: ASK_STOPPED, kind: "stopped" };
       const asked = adapter.askOnce!({
         prompt,
         ...(schema === undefined ? {} : { schema: schema as Record<string, unknown> }),
@@ -281,10 +291,11 @@ export function createAsker(options: AskerOptions): Asker {
       } catch {
         ended = stop.signal.aborted ? "stopped" : "failed";
       }
-      if (closed) return { refused: ASK_CLOSING };
-      if (late) return { refused: askLines.late(whoOf(subscription)) };
-      if (ended === "stopped") return { refused: ASK_STOPPED };
-      if (ended === "failed") return { refused: askLines.noAnswer(whoOf(subscription)) };
+      if (closed) return { refused: ASK_CLOSING, kind: "closing" };
+      if (late) return { refused: askLines.late(whoOf(subscription)), kind: "timed-out" };
+      if (ended === "stopped") return { refused: ASK_STOPPED, kind: "stopped" };
+      if (ended === "failed")
+        return { refused: askLines.noAnswer(whoOf(subscription)), kind: "failed" };
       return settle(subscription, ended, shape);
     } finally {
       clearTimeout(timer);

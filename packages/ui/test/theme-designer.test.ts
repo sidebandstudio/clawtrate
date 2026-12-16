@@ -6,6 +6,7 @@ import {
   initialState,
   type AccountsState,
   type AgentAskEnd,
+  type AskEndKind,
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
@@ -436,6 +437,63 @@ describe("F-775: the conversation", () => {
       expect(session.get().failure).toBe(NO_THEME);
     }
     expect(did).toEqual([]);
+  });
+
+  it("keeps the same line for each ending with a code or just the older engine's sentence", async () => {
+    const lines: Record<AskEndKind, string> = {
+      stopped: "The question was stopped.",
+      busy: "A question is already being answered here. Wait for it, or stop it.",
+      closing: "The engine is closing.",
+      "timed-out": "Codex didn't answer in time.",
+      "answer-too-long": "The answer was too long.",
+      "wrong-shape": "The answer wasn't in the shape asked for.",
+      "no-answer": "Codex gave no answer.",
+      failed: "Codex gave no answer.",
+      "signed-out": "Codex is signed out. Sign in under Providers.",
+      "usage-limit": "Codex has reached its usage limit. Try again once it resets.",
+      "model-not-offered": "Codex doesn't offer that model.",
+      "no-models": "Codex has no models listed yet. Look again under Providers.",
+      "no-subscription": "That subscription does not exist.",
+      "cannot-answer": "Claude Code can't answer a question here yet.",
+      "home-changed": "Work's folder has moved or changed. Confirm it under Providers.",
+      "question-too-long": "That question is too long.",
+      "bad-request": "Write a question to ask.",
+    };
+    const { bridge, answer } = heldBridge();
+    const { host, did } = fakeHost();
+    const session = createDesignerSession(bridge);
+    session.type("midnight blue");
+    for (const kind of Object.keys(lines) as AskEndKind[]) {
+      const refused = lines[kind];
+      const missing = ["answer-too-long", "wrong-shape", "no-answer", "failed"].includes(kind);
+      const failure = kind === "stopped" ? "" : missing ? NO_THEME : refused;
+      for (const end of [{ refused, kind }, { refused }]) {
+        const asking = session.ask(host, CHOICE);
+        answer(end);
+        expect(await asking).toEqual(kind === "stopped" ? { stopped: true } : { failure });
+        expect(session.get()).toMatchObject({ asking: false, failure, question: "midnight blue" });
+      }
+    }
+    expect(did).toEqual([]);
+  });
+
+  it("uses the code when the sentence would suggest another ending", async () => {
+    const { bridge, answer } = heldBridge();
+    const session = createDesignerSession(bridge);
+    session.type("midnight blue");
+    const ask = (kind: AskEndKind, refused: string) => {
+      const asking = session.ask(fakeHost().host, CHOICE);
+      answer({ kind, refused });
+      return asking;
+    };
+    expect(await ask("stopped", "Codex gave no answer.")).toEqual({ stopped: true });
+    for (const kind of ["failed", "no-answer", "wrong-shape", "answer-too-long"] as const) {
+      expect(await ask(kind, "The question was stopped.")).toEqual({ failure: NO_THEME });
+    }
+    expect(await ask("signed-out", "Codex gave no answer.")).toEqual({
+      failure: "Codex gave no answer.",
+    });
+    expect(await ask("signed-out", "not allowed")).toEqual({ failure: NO_THEME });
   });
 
   it("never shows a reason of the wire itself, only the engine's plain lines", async () => {

@@ -3,8 +3,10 @@
 // id; a call writes outside the record, so it is never sent twice.
 import type { RefusedLinkState } from "@clawtrate/core";
 import {
+  ASK_END_KINDS,
   LINK_ARCHIVED,
   LINK_GONE,
+  type AskEndKind,
   type ClientFrame,
   type Payload,
   type RefusalKind,
@@ -20,16 +22,21 @@ export const ALREADY_WAITING = "That is already waiting for the engine's answer.
  * The engine refused a command, a read or a call, in its own words; `taskId` when it was refused
  * for one task the command named (a link a message can't make), as the command named it, and with
  * it `linkState` when that task is archived or gone; `kind` when the engine said what the refusal
- * is about (`RefusalKind`).
+ * is about (`RefusalKind` for a command or `AskEndKind` for a question).
  */
 export class EngineRefusal extends Error {
   readonly reason: string;
   // Plain fields, not `declare`: the phone's bundler (Babel) refuses `declare` on a class field.
   readonly taskId: string | undefined;
   readonly linkState: RefusedLinkState | undefined;
-  readonly kind: RefusalKind | undefined;
+  readonly kind: RefusalKind | AskEndKind | undefined;
 
-  constructor(reason: string, taskId?: string, linkState?: RefusedLinkState, kind?: RefusalKind) {
+  constructor(
+    reason: string,
+    taskId?: string,
+    linkState?: RefusedLinkState,
+    kind?: RefusalKind | AskEndKind,
+  ) {
     super(reason);
     this.name = "EngineRefusal";
     this.reason = reason;
@@ -205,7 +212,10 @@ export function createRequests(prefix: string) {
         const unknown = frame.reason === `unknown ${entry.frame.t}`;
         if (unknown) return entry.reject(new NotAvailable());
         const taskId = frame.t === "result" ? frame.taskId : undefined;
-        const kind = frame.t === "result" ? kindOf(frame.kind) : undefined;
+        const kind =
+          frame.t === "result"
+            ? kindOf(frame.kind)
+            : ASK_END_KINDS.find((known) => known === frame.kind);
         return entry.reject(
           new EngineRefusal(frame.reason, taskId, linkStateOf(frame.reason), kind),
         );

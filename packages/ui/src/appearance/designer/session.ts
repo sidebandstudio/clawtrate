@@ -76,8 +76,17 @@ const NO_ANSWER = [
 function failureOf(end: AgentAskEnd | undefined): string {
   if (end === undefined || !("refused" in end)) return NO_THEME;
   const line = end.refused;
-  if (!/^\p{Lu}.{0,300}\.$/u.test(line) || NO_ANSWER.some((each) => each.test(line)))
-    return NO_THEME;
+  if (!/^\p{Lu}.{0,300}\.$/u.test(line)) return NO_THEME;
+  switch (end.kind) {
+    case "failed":
+    case "no-answer":
+    case "answer-too-long":
+    case "wrong-shape":
+      return NO_THEME;
+    case undefined:
+      // Older engines give only the sentence.
+      if (NO_ANSWER.some((each) => each.test(line))) return NO_THEME;
+  }
   return line;
 }
 
@@ -182,7 +191,7 @@ export function createDesignerSession(
     };
     if (asked.late) return failed(TOO_LONG);
     if (end === undefined || "refused" in end) {
-      if (end?.refused === STOPPED) {
+      if (end?.kind === "stopped" || (end?.kind === undefined && end?.refused === STOPPED)) {
         change({ asking: false });
         return { stopped: true };
       }
