@@ -110,6 +110,14 @@ export function createDesignerSession(
   let serial = 0;
   /** The question out now; null when none is. */
   let out: { late: boolean } | null = null;
+  /**
+   * The words each of New and Refine had when the person went to the other, held for this window
+   * and never stored. Refine's go with the mark of the theme in use then, and come back only to it.
+   */
+  let parked: { fresh: string; refine: { text: string; mark: string } | null } = {
+    fresh: "",
+    refine: null,
+  };
   const listeners = new Set<() => void>();
 
   const change = (patch: Partial<DesignerState>) => {
@@ -232,14 +240,28 @@ export function createDesignerSession(
       return ask(host, choice, { words: SURPRISE_QUESTION, shown: SURPRISE, fresh: true });
     },
     stop,
-    /** Starts over: the next question makes a new theme. What is in use stays. */
-    startNew() {
+    /**
+     * Starts over: the next question makes a new theme, and the card is cleared at once. What is in
+     * use stays. Words being written to refine it are parked, and New's own come back.
+     */
+    startNew(host?: ThemeDesignerHost) {
       stop();
-      change({ turns: [], question: "", failure: "", fresh: true });
+      const question = state.fresh ? "" : parked.fresh;
+      if (!state.fresh)
+        parked = { fresh: "", refine: { text: state.question, mark: host?.mark() ?? "" } };
+      change({ turns: [], question, failure: "", fresh: true });
     },
-    /** Back from New to refining the theme in use. */
-    refine() {
-      change({ fresh: false, failure: "" });
+    /**
+     * Back from New to refining the theme in use. New's words are parked; Refine's own come back
+     * while the theme in use is the one they were written for, and are dropped otherwise.
+     */
+    refine(host?: ThemeDesignerHost) {
+      if (!state.fresh) return;
+      stop();
+      const back = parked.refine;
+      const same = back !== null && back.mark === (host?.mark() ?? "");
+      parked = { fresh: state.question, refine: null };
+      change({ fresh: false, failure: "", question: same ? back.text : "" });
     },
     /** Whether the next question refines the theme in use. */
     refining,
