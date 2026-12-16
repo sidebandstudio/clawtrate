@@ -1,4 +1,6 @@
 - region "Theme designer":
+  - strong: New theme
+  - text: Start with a prompt.
   - heading "Theme designer" [level=4]
   - log "Theme conversation":
     - status: Claude Code · Work isn't available now, so choose where to design this.
