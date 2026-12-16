@@ -93,7 +93,7 @@ for (const [size, theme] of [
       const settings = settingsPage(page);
       await expect(settings.locator("#b-section-title")).toHaveText("Appearance");
       const card = page.getByRole("region", { name: "Theme designer" });
-      const line = "Claude Code · Work isn't available now. Choose where to design this.";
+      const line = "Claude Code · Work isn't available now, so choose where to design this.";
       await expect(card.getByRole("status")).toHaveText(line);
       await expect(card.getByRole("alert")).toHaveCount(0);
       const box = card.getByRole("textbox", { name: "Describe a theme" });
@@ -121,3 +121,27 @@ for (const [size, theme] of [
     });
   });
 }
+
+test.describe("theme command where its subscription is gone and nothing names it 1440 dark", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("Appearance still says to choose, with the words in the box", async ({ page }) => {
+    await openFixture(page, SCENE, "dark");
+    // An old saved choice, kept before names were, of a subscription and model no longer here.
+    await page.evaluate(() =>
+      localStorage.setItem(
+        "clawtrate.themeDesigner",
+        JSON.stringify({ subscription: "work", model: "retired" }),
+      ),
+    );
+    const field = page.getByTestId("composer-input");
+    await field.fill("/theme midnight blue");
+    await field.press("Enter");
+    const card = page.getByRole("region", { name: "Theme designer" });
+    await expect(card.getByRole("status")).toHaveText("Choose where to design this.");
+    await expect(card.getByRole("textbox", { name: "Describe a theme" })).toHaveValue(
+      "midnight blue",
+    );
+    await expect(card.getByRole("button", { name: "Stop creating theme" })).toHaveCount(0);
+  });
+});

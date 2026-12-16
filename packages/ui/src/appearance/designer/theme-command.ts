@@ -118,11 +118,11 @@ export function useThemeCommand() {
       const choice = choiceOf(askableOf(accounts, listed), kept);
       if (choice === null) return { failure: NO_AGENT_LINE };
       // The picker shows its fallback. Chat cannot silently send the words to another account:
-      // they go to the designer's box on New, unsent, with a line naming the one remembered, and the
-      // chat's box is cleared.
+      // they go to the designer's box on New, unsent, with a line saying to choose (naming the one
+      // remembered where a name is known), and the chat's box is cleared.
       if (kept && kept.subscription !== choice.subscription) {
         if (!openSettings) return { stopped: true };
-        session.bring(designerHost, words, rememberedName(accounts, kept) ?? "");
+        session.bring(designerHost, words, rememberedName(accounts, kept));
         openSettings("appearance");
         return { opened: true };
       }

@@ -1072,8 +1072,18 @@ describe("the theme designer's New and Refine drafts", () => {
 const LINE = unavailableLine("Claude Code · Work");
 
 describe("the line a /theme leaves when its subscription can't be asked", () => {
-  it("has the exact words, in one place", () => {
-    expect(LINE).toBe("Claude Code · Work isn't available now. Choose where to design this.");
+  it("has the exact words, in one place: one sentence, and with no name only what to do", () => {
+    expect(LINE).toBe("Claude Code · Work isn't available now, so choose where to design this.");
+    expect(unavailableLine()).toBe("Choose where to design this.");
+  });
+
+  it("with no name known, says only what to do, as the same quiet status", () => {
+    const held = heldBridge();
+    designerSession(held.bridge).bring(fakeHost().host, "midnight blue");
+    const html = render(held.bridge, ["claude"]);
+    expect(html).toContain('<p role="status" class="td-none">Choose where to design this.</p>');
+    expect(html).not.toContain("isn&#x27;t available now");
+    expect(html).toContain(">midnight blue</textarea>");
   });
 
   it("is a quiet status, as the session line is: no alert, no check mark", () => {
@@ -1125,7 +1135,7 @@ describe("the line a /theme leaves when its subscription can't be asked", () => 
       session.bring(host, "a stormy sea", "Claude Code · Work");
       expect(card()).toContain("isn&#x27;t available now");
       void end(session, host);
-      expect(session.get().unavailable).toBe("");
+      expect(session.get().unavailable).toBeNull();
       expect(card()).not.toContain("isn&#x27;t available now");
       session.stop();
     });
@@ -1134,9 +1144,9 @@ describe("the line a /theme leaves when its subscription can't be asked", () => 
     const { host, session } = await designed();
     session.bring(host, "a stormy sea", "Claude Code · Work");
     session.type("a stormy sea at dusk");
-    expect(session.get().unavailable).toBe("Claude Code · Work");
+    expect(session.get().unavailable).toEqual({ name: "Claude Code · Work" });
     session.refine(host);
-    expect(session.get().unavailable).toBe("");
+    expect(session.get().unavailable).toBeNull();
   });
 
   it("goes away when another subscription or model is picked, which is remembered with its name", async () => {
@@ -1160,7 +1170,7 @@ describe("the line a /theme leaves when its subscription can't be asked", () => 
         model: string;
       }) => void;
       await act(() => choose({ subscription: "work", model: "old" }));
-      expect(session.get()).toMatchObject({ unavailable: "", question: "a stormy sea" });
+      expect(session.get()).toMatchObject({ unavailable: null, question: "a stormy sea" });
       expect(written).toEqual([
         [
           "clawtrate.themeDesigner",
@@ -1199,10 +1209,10 @@ describe("the line a /theme leaves when its subscription can't be asked", () => 
       session.bring(fakeHost().host, "a stormy sea", "Claude Code · Work");
       await toggle(true);
       await flush();
-      expect(session.get().unavailable).toBe("Claude Code · Work");
+      expect(session.get().unavailable).toEqual({ name: "Claude Code · Work" });
       await toggle(false);
       await flush();
-      expect(session.get()).toMatchObject({ unavailable: "", question: "a stormy sea" });
+      expect(session.get()).toMatchObject({ unavailable: null, question: "a stormy sea" });
     } finally {
       await view.close();
     }

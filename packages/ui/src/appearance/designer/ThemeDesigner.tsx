@@ -34,9 +34,14 @@ export const COST_LINE = "Uses your plan, like any message.";
 /** Where no agent of the person's can be asked yet. */
 export const NO_AGENT_LINE =
   "Designing a theme needs Claude Code or Codex. Set one up under Providers.";
-/** Where a chat's `/theme` brought its words: the subscription it remembered can't be asked. */
-export const unavailableLine = (name: string) =>
-  `${name} isn't available now. Choose where to design this.`;
+/**
+ * Where a chat's `/theme` brought its words: the subscription it remembered, by name where one is
+ * known, can't be asked.
+ */
+export const unavailableLine = (name?: string) =>
+  name === undefined
+    ? "Choose where to design this."
+    : `${name} isn't available now, so choose where to design this.`;
 const PLACEHOLDER = "Describe a theme, like “midnight blue with soft gold accents”";
 const NEW_PLACEHOLDER = "Describe a new theme…";
 
@@ -337,7 +342,7 @@ export function DesignerCard({
               )}
               {studio.unavailable && (
                 <p role="status" className="td-none">
-                  {unavailableLine(studio.unavailable)}
+                  {unavailableLine(studio.unavailable.name)}
                 </p>
               )}
             </div>

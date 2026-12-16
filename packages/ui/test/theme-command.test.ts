@@ -188,11 +188,11 @@ describe("/theme when the remembered subscription can't be asked now", () => {
       expect(session().get()).toMatchObject({
         question: "midnight blue with soft gold accents",
         fresh: true,
-        unavailable: "Claude Code · Work",
+        unavailable: { name: "Claude Code · Work" },
       });
       expect(view.asked).toEqual([]);
       expect(lines("status")).toEqual([
-        "Claude Code · Work isn't available now. Choose where to design this.",
+        "Claude Code · Work isn't available now, so choose where to design this.",
       ]);
       expect(lines("alert")).toEqual([]);
       // The picker shows what it fell back to.
@@ -207,12 +207,27 @@ describe("/theme when the remembered subscription can't be asked now", () => {
     try {
       gone.view.rememberNamed("Claude Code · Work");
       await gone.send("/theme amber");
-      expect(gone.session().get().unavailable).toBe("Claude Code · Work");
+      expect(gone.session().get().unavailable).toEqual({ name: "Claude Code · Work" });
       gone.view.remember("old");
       await gone.send("/theme amber");
       // Work's id says nothing of its agent; its model, listed under Claude Code, does.
-      expect(gone.session().get().unavailable).toBe("Claude Code");
+      expect(gone.session().get().unavailable).toEqual({ name: "Claude Code" });
       expect(gone.lines("status")).toEqual([unavailableLine("Claude Code")]);
+      expect(gone.view.asked).toEqual([]);
+    } finally {
+      await gone.view.close();
+    }
+  });
+
+  it("still says to choose, with no name, when nothing names the one remembered", async () => {
+    // An old saved choice, from before names were kept, of a removed subscription whose model the
+    // accounts don't list: no name to give, and never an id.
+    const gone = await chatAndCard(["old"], [account("claude")]);
+    try {
+      gone.view.remember("retired");
+      expect(await gone.send("/theme amber")).toEqual({ opened: true });
+      expect(gone.session().get()).toMatchObject({ unavailable: {}, question: "amber" });
+      expect(gone.lines("status")).toEqual(["Choose where to design this."]);
       expect(gone.view.asked).toEqual([]);
     } finally {
       await gone.view.close();
@@ -225,7 +240,7 @@ describe("/theme when the remembered subscription can't be asked now", () => {
       expect(await send("/theme amber")).toEqual({ stopped: true });
       expect(view.asked).toMatchObject([{ type: "askAgent", subscription: "work", model: "old" }]);
       expect(open).not.toHaveBeenCalled();
-      expect(session().get().unavailable).toBe("");
+      expect(session().get().unavailable).toBeNull();
       expect(lines("status")).toEqual([]);
     } finally {
       await view.close();
@@ -237,7 +252,7 @@ describe("/theme when the remembered subscription can't be asked now", () => {
     try {
       expect(await send("/theme")).toEqual({ opened: true });
       expect(open).toHaveBeenCalledWith("appearance");
-      expect(session().get()).toMatchObject({ unavailable: "", question: "" });
+      expect(session().get()).toMatchObject({ unavailable: null, question: "" });
       expect(lines("status")).toEqual([]);
       expect(view.asked).toEqual([]);
     } finally {
