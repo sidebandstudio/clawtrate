@@ -454,7 +454,10 @@ describe("F-775: the conversation", () => {
   ];
 
   it("keeps the same line for each ending with a code or just the older engine's sentence", async () => {
-    const lines: Record<Exclude<AskEndKind, "effort-not-offered" | "unsupported">, string> = {
+    const lines: Record<
+      Exclude<AskEndKind, "effort-not-offered" | "unsupported" | "timed-out-first-reply">,
+      string
+    > = {
       stopped: "The question was stopped.",
       busy: "A question is already being answered here. Wait for it, or stop it.",
       "engine-busy": "The engine is busy with 3 other requests. Try again when one finishes.",
@@ -507,7 +510,7 @@ describe("F-775: the conversation", () => {
     for (const kind of missing) {
       expect(await ask(kind, "The question was stopped.")).toEqual({ failure: NO_THEME });
     }
-    for (const kind of ["effort-not-offered", "unsupported"] as const) {
+    for (const kind of ["effort-not-offered", "unsupported", "timed-out-first-reply"] as const) {
       expect(await ask(kind, "A new refusal.")).toEqual({ failure: NO_THEME });
     }
     expect(await ask("signed-out", "Codex gave no answer.")).toEqual({

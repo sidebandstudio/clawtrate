@@ -26,7 +26,7 @@ import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { ScriptedAgent, type AskOnceAnswer, type AskOnceInput } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createAsker, type EngineRecord } from "../src/index.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
@@ -523,7 +523,12 @@ const question = {
 const askLine = `ask ${JSON.stringify(question)}`;
 
 /** One subscription with a scripted answer. With no script it waits for Stop. */
-async function designer(tag: string, commit: string, answers: AskOnceAnswer[] = []) {
+async function designer(
+  tag: string,
+  commit: string,
+  answers: (AskOnceAnswer | Promise<AskOnceAnswer>)[] = [],
+  deadlineMs?: number,
+) {
   const e = engine();
   const task = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
   const record = e.record();
@@ -549,10 +554,12 @@ async function designer(tag: string, commit: string, answers: AskOnceAnswer[] = 
   });
   expect(receipt.status).toBe("accepted");
   const inputs: AskOnceInput[] = [];
+  const started = Promise.withResolvers<void>();
   const agent = new ScriptedAgent({
     turns: [],
     async askOnce(input) {
       inputs.push(input);
+      started.resolve();
       const next = answers.shift();
       if (next) return next;
       return new Promise<AskOnceAnswer>((_, reject) => {
@@ -560,13 +567,17 @@ async function designer(tag: string, commit: string, answers: AskOnceAnswer[] = 
       });
     },
   });
-  const asker = createAsker({ record, agents: new Map([["codex", agent]]) });
+  const asker = createAsker({
+    record,
+    agents: new Map([["codex", agent]]),
+    ...(deadlineMs === undefined ? {} : { deadlineMs }),
+  });
   onTestFinished(() => asker.close());
   const { port } = await serve(record, { callers: asker.callers });
   const older = await app(release(tag, commit), port, task);
   // The driver starts following before the socket is ready to take a call.
   expect((await holding(older)).bots).toContain("ada");
-  return { older, inputs, asker };
+  return { older, inputs, asker, started: started.promise };
 }
 
 describe.each(DESIGNERS)(
@@ -587,7 +598,7 @@ describe.each(DESIGNERS)(
         model: question.model,
         prompt: question.prompt,
         schema: question.schema,
-        deadlineMs: 90_000,
+        deadlineMs: 120_000,
       });
       expect(inputs[0]).not.toHaveProperty("effort");
     });
@@ -615,6 +626,37 @@ describe.each(DESIGNERS)(
       );
       expect(inputs[0]!.signal?.aborted).toBe(true);
       expect((await older.ask("sent")).refusalKinds).toEqual(["stopped"]);
+    });
+
+    it("drops a late answer after Stop even when the next question is under way", async () => {
+      const late = Promise.withResolvers<AskOnceAnswer>();
+      const next = Promise.withResolvers<AskOnceAnswer>();
+      const { older, inputs } = await designer(tag, commit, [late.promise, next.promise]);
+      older.send(askLine);
+      await expect.poll(() => inputs.length).toBe(1);
+      older.send("askstop");
+      expect([await older.read(), await older.read()]).toEqual(
+        expect.arrayContaining([{ done: true }, { refused: "The question was stopped." }]),
+      );
+      older.send(askLine);
+      await expect.poll(() => inputs.length).toBe(2);
+      late.resolve({ answer: '{"accent":"late"}' });
+      next.resolve({ answer: '{"accent":"amber"}' });
+      expect(await older.read()).toEqual({ answer: { accent: "amber" } });
+      expect((await older.ask("sent")).refusalKinds).toEqual(["stopped"]);
+    });
+
+    it("gets the usual sentence at the short time limit", async () => {
+      const { older, inputs, started } = await designer(tag, commit, [], 500);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      onTestFinished(() => void vi.useRealTimers());
+      older.send(askLine);
+      await started;
+      vi.advanceTimersByTime(500);
+      vi.useRealTimers();
+      expect(await older.read()).toEqual({ refused: "Codex didn't answer in time." });
+      expect(inputs[0]!.signal?.aborted).toBe(true);
+      expect((await older.ask("sent")).refusalKinds).toEqual(["timed-out"]);
     });
 
     it("settles every refusal with the sentence alone", async () => {
