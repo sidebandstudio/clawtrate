@@ -201,6 +201,15 @@ export class EngineRecord {
     return deviceRows(this.#db);
   }
 
+  /** Whether a turn is running or queued: what an engine's restart would stop. */
+  turnsRunning(): boolean {
+    return (
+      this.#db
+        .prepare("SELECT 1 FROM turns WHERE status IN ('queued', 'running') LIMIT 1")
+        .get() !== undefined
+    );
+  }
+
   /** The machines bots work on that some bot works on, by their sessions' ids. */
   machinesWorkedOn(): string[] {
     return this.#db

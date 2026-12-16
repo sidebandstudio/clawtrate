@@ -10,6 +10,7 @@ export type UpdateEntry = {
   /** One word per state, for tests and styles. */
   state:
     | "engine"
+    | "engine-updating"
     | "offered"
     | "downloading"
     | "verifying"
@@ -39,6 +40,8 @@ export function updateEntry(
   s: DesktopUpdateSnapshot | null,
   pending: UpdateTrack | null = s?.pendingTrack ?? null,
   engineBehind = false,
+  /** The engine's own update is under way, or restarting the engine. */
+  engineUpdating = false,
 ): UpdateEntry | null {
   const named = (text: string, version?: string, press: UpdateEntry["press"] = "updates") =>
     `${text}${version ? `: Clawtrate ${version}` : ""}${press === "updates" ? OPEN : ""}`;
@@ -51,9 +54,11 @@ export function updateEntry(
     press: UpdateEntry["press"] = "updates",
   ): UpdateEntry => ({ state: kind, text, name: named(text, version, press), tone, icon, press });
   if (!s || !showUpdateFooter(s, pending) || (s.state.kind === "downloading" && s.state.background))
-    return engineBehind
-      ? entry("engine", "Engine update", "download", "plain", undefined, "panel")
-      : null;
+    return engineUpdating
+      ? entry("engine-updating", "Updating engine…", "busy", "plain", undefined, "none")
+      : engineBehind
+        ? entry("engine", "Engine update", "download", "plain", undefined, "panel")
+        : null;
   const state = s.state;
   switch (state.kind) {
     case "offered":

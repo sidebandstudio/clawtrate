@@ -1,6 +1,7 @@
 import type {
   ConnectionState,
   DesktopUpdates,
+  EngineUpdateState,
   DesktopUpdateSnapshot,
   DesktopUpdateReply,
   HostInfo,
@@ -253,14 +254,19 @@ export function useDesktopUpdateSnapshot(
   host: DesktopUpdates,
   connection: ConnectionState,
   info: HostInfo,
+  engineUpdate?: EngineUpdateState,
 ) {
   const store = useMemo(() => new UpdateReading(host), [host]);
   const reading = useSyncExternalStore(store.subscribe, store.get, store.get);
   useEffect(() => store.connect(), [store]);
   const engine = engineBehind(connection, reading.snapshot, info);
+  const phase = engineUpdate?.phase;
+  // A wait for the bots can still be ended or hurried from the panel.
+  const engineUpdating = phase === "updating" || phase === "restarting";
   return {
     ...reading,
     ...(engine && { engine }),
+    ...(engineUpdating && { engineUpdating }),
     pending: reading.snapshot?.pendingTrack ?? reading.localChoice,
     retryRead: store.retryRead,
     check: store.check,

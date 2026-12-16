@@ -120,6 +120,7 @@ import {
 } from "./pictures.ts";
 import { BOT_NAME_SCENES, botNameCommand, botNameScene, isBotNameScene } from "./bot-name.ts";
 import { updateRunCommand, updateRunScene } from "./openclaw-update.ts";
+import { engineUpdateCommand } from "./engine-update.ts";
 import {
   BOT_FILE_SCENES,
   botFileAnswer,
@@ -1607,6 +1608,11 @@ export function createFixtureBridge(
     if (updated) {
       sent.push(command);
       return updated;
+    }
+    const engineUpdated = engineUpdateCommand(command, () => state, set);
+    if (engineUpdated) {
+      sent.push(command);
+      return engineUpdated;
     }
     const live = liveCommand(command, () => state, setAnswer, files, deferred);
     sent.push(command);
