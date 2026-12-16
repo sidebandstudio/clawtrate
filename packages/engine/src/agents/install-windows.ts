@@ -1,18 +1,20 @@
 // The Windows counterpart of lockf and bash. Only fixed PowerShell code goes on the
 // command line. Paths travel in the environment and the download stays a file.
 import { randomUUID } from "node:crypto";
-import { lstatSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, rmdirSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { win32 } from "node:path";
 import { sameProgram, sessionStart, type LaunchHost, type ProgramLaunch } from "@clawtrate/agents";
 import type { TurnClock } from "../turns/runner.ts";
 import { canRun, fetchInstaller, INSTALLERS, LOCK_BUSY } from "./install.ts";
-import { WINDOWS_SOURCES, windowsDestinations, windowsInstallLine } from "./installers.ts";
+import { ALREADY, attemptPrefix, holderScript, REFUSED, UNHELD } from "./install-job-windows.ts";
+import { WINDOWS_SOURCES, windowsDestinations } from "./installers.ts";
 import type { AgentSetUp, InstallAnswer } from "./setup.ts";
 
 type Program = keyof typeof WINDOWS_SOURCES;
 const PREPARE_MS = 60_000;
-const ALREADY = 76;
-const REFUSED = 77;
+/** The mark a browser leaves on a download from the internet. Windows' policies read it. */
+export const INTERNET_ZONE = "[ZoneTransfer]\r\nZoneId=3\r\n";
 
 // Windows ignores mkdir's mode. Create the folder with a protected ACL and check
 // what Windows actually made before the engine writes a byte to it.
@@ -30,29 +32,6 @@ const PRIVATE_FOLDER = [
   "$rules=$actual.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])",
   "if (!$actual.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].IdentityReference -ne $sid -or $rules[0].AccessControlType -ne 'Allow' -or $rules[0].FileSystemRights -ne 'FullControl' -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {exit 1}",
 ].join("\n");
-
-// One kernel object per person and program across logon sessions. Only its creator
-// proceeds. The handle belongs to the interpreter running the file, even if the
-// engine goes away. Windows closes it on process exit, including a crash.
-function guarded(agent: Program): string {
-  return [
-    "$ErrorActionPreference='Stop'",
-    "$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
-    "$created=$false",
-    "$lock=[Threading.Mutex]::new($true,('Global\\Clawtrate.install." +
-      agent +
-      ".'+$sid),[ref]$created)",
-    "if (!$created) {exit " + LOCK_BUSY + "}",
-    "try {",
-    // A competing install may have finished while PowerShell started.
-    "if ([IO.File]::Exists($env:CLAWTRATE_PROGRAM)) {exit " + ALREADY + "}",
-    "Remove-Item Env:CLAWTRATE_PROGRAM",
-    windowsInstallLine(agent),
-    "if (!$?) {exit 1}",
-    "} catch [System.Management.Automation.PSSecurityException] {exit " + REFUSED + "}",
-    "finally {$lock.Dispose()}",
-  ].join("\n");
-}
 
 const localPath = (path: string) =>
   /^[a-z]:\\[^;:"<>|?*]+$/iu.test(path) &&
@@ -103,7 +82,7 @@ export async function installWindows(
     return failed("download-failed");
   }
 
-  const attempt = win32.join(home, ".clawtrate-install-" + randomUUID());
+  const attempt = win32.join(home, attemptPrefix(agent) + randomUUID());
   // libuv adds missing Windows logon variables to child environments. Supply them
   // explicitly, including empty values for those an installer has no use for.
   const fixed = {
@@ -161,13 +140,29 @@ export async function installWindows(
     )
       return failed("cannot-start");
     made = true;
-    writeFileSync(win32.join(attempt, "install.ps1"), bytes, { flag: "wx" });
+    // The file is born with its internet mark, as a browser's download is, so the computer's
+    // policy treats it as one. Without the mark it never runs.
+    const file = win32.join(attempt, "install.ps1");
+    writeFileSync(file + ":Zone.Identifier", INTERNET_ZONE, { flag: "wx" });
+    writeFileSync(file, bytes, { flag: "r+" });
+    if (
+      readFileSync(file + ":Zone.Identifier", "utf8") !== INTERNET_ZONE ||
+      !Buffer.from(bytes).equals(readFileSync(file))
+    )
+      return failed("cannot-start");
     const fresh = await look();
     if (!fresh.finished || stopped.aborted) return failed("cannot-start");
     if (fresh.state !== "not-found") return { result: "already" };
     if (!runnable(command)) return failed("cannot-start");
-    const ended = await run(guarded(agent), attempt, { CLAWTRATE_PROGRAM: program }, limit);
-    if (stopped.aborted || ended === REFUSED || ended === null) return failed("cannot-start");
+    const ended = await run(
+      holderScript(agent),
+      attempt,
+      { CLAWTRATE_PROGRAM: program, CLAWTRATE_ATTEMPT: win32.basename(attempt) },
+      limit,
+    );
+    // A policy refusal answers as a start that failed until the protocol can name it.
+    if (stopped.aborted || ended === REFUSED || ended === UNHELD || ended === null)
+      return failed("cannot-start");
     if (ended === "late") return failed("timed-out");
     if (ended === LOCK_BUSY) return failed("busy");
     if (ended !== 0 && ended !== ALREADY) return failed("installer-failed");
@@ -181,7 +176,9 @@ export async function installWindows(
   } finally {
     running(false);
     try {
-      if (made) rmSync(attempt, { recursive: true, force: true });
+      // Ended early, the installer's processes are ending with their job and may hold files
+      // for a moment. A folder that stays is removed by a later attempt once idle.
+      if (made) await rm(attempt, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       // Preparation can stop between creation and verification. Only remove an empty directory.
       else rmdirSync(attempt);
     } catch {

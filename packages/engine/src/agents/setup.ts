@@ -94,7 +94,8 @@ export const FOLLOW_LOOK_MS = 60_000;
 export const LOOK_AGAIN_MS = 5_000;
 /**
  * How long the engine waits for an installer. On macOS the installer keeps its lock and start
- * record. On Windows the engine ends the interpreter and removes its private folder.
+ * record. On Windows the engine ends the interpreter, and its job ends every process the
+ * installer started.
  */
 export const INSTALL_LIMIT_MS = 15 * 60_000;
 /**
@@ -603,6 +604,7 @@ const sameEnv = (
   Object.entries(a).every(([key, value]) => Object.hasOwn(b, key) && b[key] === value);
 
 const CLOSING = { refused: "The engine is closing." };
+const INSTALL_CHECKING = { refused: "Set up hasn't finished checking this program." };
 /** Every refusal of a code that is not about the code itself: it tells nothing of the sign-in. */
 const NO_CODE_WAITED = { refused: "No sign-in of yours is waiting for a code." };
 /**
@@ -1650,6 +1652,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (payload.away !== undefined) return AWAY_ELSEWHERE;
         const target = signInTarget(payload);
         if (typeof target === "string") return { refused: target };
+        // A Windows install answers only once the program it put in place is the one a session
+        // would start. Until then, a look may find a program the installer is still writing.
+        if (platform === "win32" && installs.has(target.agent)) return INSTALL_CHECKING;
         // A sign-in the person runs in a terminal of their own is never started here.
         if (signedInBy(target.agent) !== "engine")
           return { value: { result: "failed", reason: "not-supported" } };
