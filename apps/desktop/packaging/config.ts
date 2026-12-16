@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { AfterPackContext, Configuration } from "electron-builder";
 import { COMPUTER_USE } from "../../../packages/engine/src/computer.ts";
 import { stageComputer } from "./computer.ts";
+import { buildHaptics } from "./haptics.ts";
 import { APP_ID, PRODUCT_NAME } from "../src/main/identity.ts";
 import { packageOutput } from "./output.ts";
 import { macSigningRequested, notarizeWith, type Env } from "./signing.ts";
@@ -46,6 +47,9 @@ export function afterPack(env: Env) {
   return async (context: AfterPackContext): Promise<void> => {
     const platform = context.electronPlatformName;
     await context.packager.addElectronFuses(context, fuses(platform));
+    // Built before the app is signed, so its signature covers the module too.
+    if (platform === "darwin")
+      buildHaptics(join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers"));
     if (platform === "darwin" && COMPUTER_USE)
       stageComputer(join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers"));
     if (platform === "darwin" && macSigningRequested(env)) {

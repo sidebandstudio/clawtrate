@@ -13,6 +13,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { useBridge, useClawtrateState } from "../../bridge.tsx";
+import { haptic } from "../../haptics.ts";
 import { ArrowUpIcon, CheckIcon, ChevronIcon, ClockIcon, UndoIcon } from "../../icons.tsx";
 import { Menu, type MenuEntry } from "../../Menu.tsx";
 import { CloseSettings } from "../../settings-close.ts";
@@ -41,6 +42,7 @@ import {
   turnsFor,
   QUESTION_MAX_CHARS,
   undoable,
+  type AskOutcome,
   type DesignerSession,
 } from "./session.ts";
 import "./designer.css";
@@ -94,13 +96,24 @@ function StopMark() {
   );
 }
 
+/** A theme new to the saved ones, asked for on the card: confirmed. One changed in place is not. */
+async function confirmNew(asked: Promise<AskOutcome>): Promise<AskOutcome> {
+  const outcome = await asked;
+  if ("kept" in outcome && (!("copied" in outcome.kept) || outcome.kept.copied === true))
+    haptic("confirm");
+  return outcome;
+}
+
 /** Send on the card: the header is told whether the question makes a new theme or refines one. */
 export const askFromCard = (
   session: DesignerSession,
   progress: DesignerProgress,
   host: ThemeDesignerHost,
   choice: Choice,
-) => progress.asking(session.refining(host) ? "refine" : "new", () => session.ask(host, choice));
+) =>
+  progress.asking(session.refining(host) ? "refine" : "new", () =>
+    confirmNew(session.ask(host, choice)),
+  );
 
 /** Stop and Escape on the card: the question ends as it always has, then the card says so. */
 export function stopFromCard(session: DesignerSession, progress: DesignerProgress) {
@@ -349,8 +362,9 @@ export function DesignerCard({
     void askFromCard(session, progress, host, asked);
   };
   const surprise = () => {
-    if (asked && canSuggest(studio) && !refs.reading)
-      void progress.asking("new", () => session.surprise(host, asked));
+    if (!asked || !canSuggest(studio) || refs.reading) return;
+    haptic("align");
+    void progress.asking("new", () => confirmNew(session.surprise(host, asked)));
   };
   useLayoutEffect(() => {
     if (!studio.asking) return;
@@ -410,6 +424,7 @@ export function DesignerCard({
               onClick={() => {
                 if (!lastPick) return session.undo();
                 const done = host.undoPick?.();
+                haptic("return");
                 if (done) session.tell(done.line);
               }}
             >
@@ -427,6 +442,7 @@ export function DesignerCard({
                 disabled={studio.asking || refs.reading}
                 onClick={() => {
                   if (!refiningName) session.refine(host);
+                  haptic("align");
                   field.current?.focus();
                 }}
               >
@@ -440,6 +456,7 @@ export function DesignerCard({
                 disabled={studio.asking || refs.reading}
                 onClick={() => {
                   if (refiningName) session.startNew(host);
+                  haptic("align");
                   field.current?.focus();
                 }}
               >
@@ -493,6 +510,7 @@ export function DesignerCard({
                     disabled={studio.asking || refs.reading}
                     reuse={() => {
                       session.reuse(host, turn);
+                      haptic("align");
                       field.current?.focus({ preventScroll: true });
                     }}
                   />

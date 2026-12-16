@@ -21,6 +21,7 @@ import { isAbsolute, join } from "node:path";
 import { build, Platform } from "electron-builder";
 import { LOGO_PATH, MANIFEST_PATH, sha256 } from "../../../tools/brand/src/make-icons.ts";
 import { APP_ID, builderConfig, macHostOnlyRequested, PRODUCT_NAME } from "./config.ts";
+import { checkHaptics } from "./haptics.ts";
 import { OUTPUT_VARIABLE, packageOutput } from "./output.ts";
 import { checkMacSignature, signingPlan, signingProblems, signingSummary } from "./signing.ts";
 import { requireUnsignedEnvironment } from "./unsigned-environment.ts";
@@ -106,5 +107,8 @@ if (target === "mac") {
       console.error("The signature is not the one the signing variables asked for.");
       process.exitCode = 1;
     }
+    // The trackpad feedback module, as signed into the app: it loads and answers.
+    checkHaptics(app);
+    console.log(`The trackpad feedback module of ${output.label}/${folder} loads.`);
   }
 }

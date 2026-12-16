@@ -42,6 +42,7 @@ import { useBridge, useCommand } from "./bridge.tsx";
 import { botListStamp, editStamp, screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { copyText } from "./clipboard.ts";
 import { engineMachine, gatewayLabel, machineName, rowTime } from "./format.ts";
+import { haptic } from "./haptics.ts";
 import { railAge, railClock, runDuration } from "./railTime.ts";
 import { forgetFailure } from "./forget.ts";
 import {
@@ -1212,6 +1213,7 @@ export function Rail({
         notSettling(task.key);
         throw failure;
       }
+      haptic("confirm");
       // Settled, said with Undo, which puts the task back where it was. The archive ends anything
       // running in the task: a run that had just started, seen to end as stopped, is said instead.
       runner.tell({
@@ -1308,6 +1310,7 @@ export function Rail({
     notSettling(task.key);
     void runner.run(SETTLE_FAILED.restore(task.title), async () => {
       await bridge.invoke({ type: "restoreTask", key: task.key });
+      haptic("return");
       goneFromArchive(task);
       if (open) openTask(task.botId, task.key);
       setAnnouncement(SETTLE_SAID.restored(task.title));

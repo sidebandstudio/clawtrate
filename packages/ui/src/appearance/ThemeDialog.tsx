@@ -4,6 +4,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { Dialog } from "../bots/Dialog.tsx";
+import { haptic } from "../haptics.ts";
 import { CheckIcon, CloseIcon, EditIcon, UploadIcon } from "../icons.tsx";
 import { paletteFrom, type Mode, type Palette } from "./colour.ts";
 import { previewStyle } from "./preview.ts";
@@ -115,7 +116,9 @@ export function ThemeDialog({
       const done = store.importTheme(bundle.text, bundle.picture);
       if (!done.ok)
         return done.full ? onClose({ text: done.line, refused: true }) : setError(done.line);
-      return onClose(done.kept ? { text: done.line } : SESSION_NOTICE);
+      onClose(done.kept ? { text: done.line } : SESSION_NOTICE);
+      haptic("confirm");
+      return;
     }
     const clean = cleanName(name);
     if (!clean || clean !== name.trim()) {
@@ -139,6 +142,7 @@ export function ThemeDialog({
     const kept = store.saveTheme({ ...next, name: clean }, side);
     if ("refused" in kept) return setError(kept.refused);
     onClose(kept.kept ? { text: `Saved ${kept.theme.name}` } : SESSION_NOTICE);
+    haptic("confirm");
   };
 
   const readFile = async (file: File) => {

@@ -1653,6 +1653,12 @@ export type HostInfo = {
 /** Where an install's OpenClaw gateway ran: this computer, or the host its saved address names. */
 export type GatewayBefore = { at: "here" } | { at: "host"; host: string };
 
+/**
+ * A moment the trackpad can be felt at, on a Mac: a step along a scale or a row passing a place
+ * (`align`), a row taken up (`lift`) or let go into its new place (`return`), and a choice confirmed.
+ */
+export type HapticKind = "align" | "lift" | "return" | "confirm";
+
 /** Renderer-side view of the bridge, implemented over IPC or a WebSocket. */
 export type ClawtrateBridge = {
   readonly desktopUpdates: DesktopUpdates;
@@ -1723,6 +1729,11 @@ export type ClawtrateBridge = {
    * the web preview and the iPhone app.
    */
   notifications?: DesktopNotifications;
+  /**
+   * Trackpad feedback for a moment, by its kind alone: the desktop host on a Mac, which gives it
+   * only to the window in front and never in quick succession. Absent everywhere else.
+   */
+  haptic?(kind: HapticKind): void;
 };
 
 /**
