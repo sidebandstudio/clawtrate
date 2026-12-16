@@ -24,6 +24,7 @@ export const QUOTE_WORDS = {
   notShown: "This reply isn't shown here.",
   back: "Back",
   full: "One message can quote 5 passages.",
+  cantSend: "This chat can't send now. Add the quote to the draft instead.",
   stillSending:
     "The previous message's quotes are still on their way. Send this again when it goes.",
 } as const;
