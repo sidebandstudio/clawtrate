@@ -2127,7 +2127,17 @@ describe("F-474: a sign-in on Windows", () => {
     const host = windowsHost({
       [`${npm}\\codex.cmd`]: npmScriptLauncher("node_modules\\@openai\\codex\\bin\\codex.js"),
       [`${codex}\\bin\\codex.js`]: "a script",
-      [`${platform}\\package.json`]: "{}",
+      [`${codex}\\package.json`]: JSON.stringify({
+        name: "@openai/codex",
+        version: "0.177.3",
+        optionalDependencies: { "@openai/codex-win32-x64": "npm:@openai/codex@0.177.3-win32-x64" },
+      }),
+      [`${platform}\\package.json`]: JSON.stringify({
+        name: "@openai/codex",
+        version: "0.177.3-win32-x64",
+        os: ["win32"],
+        cpu: ["x64"],
+      }),
       [program]: PROGRAM,
     });
     /** Codex's adapter on that computer, its sign-in's command changed by `change`. */
@@ -2242,8 +2252,21 @@ describe("F-474: a sign-in on Windows", () => {
         process.arch === "arm64"
           ? ["codex-win32-arm64", "aarch64-pc-windows-msvc"]
           : ["codex-win32-x64", "x86_64-pc-windows-msvc"];
+      // Each manifest as 0.177.3 publishes it.
+      const version = `0.177.3-win32-${process.arch}`;
+      place(
+        join(codex, "package.json"),
+        JSON.stringify({
+          name: "@openai/codex",
+          version: "0.177.3",
+          optionalDependencies: { [`@openai/${name}`]: `npm:@openai/codex@${version}` },
+        }),
+      );
       const platform = join(codex, "node_modules", "@openai", name);
-      place(join(platform, "package.json"), "{}");
+      place(
+        join(platform, "package.json"),
+        JSON.stringify({ name: "@openai/codex", version, os: ["win32"], cpu: [process.arch] }),
+      );
       const codexPath = place(join(platform, "vendor", triple, "bin", "codex.exe"), placeholder);
       for (const agent of ["claude", "codex"])
         expect(await call("agent.sign-in", { agent })).toEqual({
@@ -2310,7 +2333,13 @@ describe("F-474: a sign-in on Windows", () => {
           ? ["codex-win32-arm64", "aarch64-pc-windows-msvc"]
           : ["codex-win32-x64", "x86_64-pc-windows-msvc"];
       const other = join(folder, "node_modules", "other");
-      place(join(other, "package.json"), "{}");
+      // Its manifest Codex's for this processor, as Codex's own declares it: only where the
+      // junction leads keeps it out.
+      const version = `0.177.3-win32-${process.arch}`;
+      place(
+        join(other, "package.json"),
+        JSON.stringify({ name: "@openai/codex", version, os: ["win32"], cpu: [process.arch] }),
+      );
       place(join(other, "bin", "claude.exe"), PROGRAM);
       place(join(other, "vendor", triple, "bin", "codex.exe"), PROGRAM);
       // Claude Code's package, and Codex's package for this processor, each a junction to it.
@@ -2321,6 +2350,14 @@ describe("F-474: a sign-in on Windows", () => {
       junction(join(folder, "node_modules", "@anthropic-ai", "claude-code"));
       const codex = join(folder, "node_modules", "@openai", "codex");
       place(join(codex, "bin", "codex.js"), "a script");
+      place(
+        join(codex, "package.json"),
+        JSON.stringify({
+          name: "@openai/codex",
+          version: "0.177.3",
+          optionalDependencies: { [`@openai/${name}`]: `npm:@openai/codex@${version}` },
+        }),
+      );
       junction(join(codex, "node_modules", "@openai", name));
       for (const agent of ["claude", "codex"])
         expect(await call("agent.sign-in", { agent })).toEqual({
