@@ -13,7 +13,6 @@ import * as Clipboard from "expo-clipboard";
 import { useState } from "react";
 import { MAX_QUOTE_CHARS } from "@clawtrate/core";
 import { AccessibilityInfo, Modal, ScrollView, TextInput, View } from "react-native";
-import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { passageAt, QUOTE_WORDS, type Passage } from "../reply-quotes.ts";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
 import { useSheetAnimation } from "../components/motion.ts";
@@ -110,9 +109,15 @@ export function SelectText({
               <CloseIcon color={c.text} />
             </RoundButton>
           </ClockRow>
+          {/* The comment and buttons sit under the passage, at the sheet's top, where the
+              keyboard never covers them. */}
           <ScrollView
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ paddingHorizontal: S["space-4"], gap: S["space-3"] }}
+            contentContainerStyle={{
+              paddingHorizontal: S["space-4"],
+              paddingBottom: S["space-4"],
+              gap: S["space-3"],
+            }}
           >
             <View
               testID="quote-excerpt"
@@ -131,8 +136,6 @@ export function SelectText({
                 {quoting.passage.text}
               </Txt>
             </View>
-          </ScrollView>
-          <KeyboardPadding style={{ padding: S["space-4"], gap: S["space-3"] }}>
             {quoteNote && (
               <Txt testID="quote-note" size={S["text-sm"]} color="text-muted">
                 {quoteNote}
@@ -194,7 +197,7 @@ export function SelectText({
                 />
               )}
             </View>
-          </KeyboardPadding>
+          </ScrollView>
         </ScreenFrame>
       </Modal>
     );

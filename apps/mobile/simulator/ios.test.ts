@@ -5833,6 +5833,7 @@ describe("the iOS app", () => {
         // The composer holds nothing else, so Send is offered.
         see({ id: "quote-send" }),
         tap({ id: "quote-comment" }),
+        { runFlow: { when: { visible: "Continue" }, commands: [tap("Continue")] } },
         { inputText: comment },
         see({ id: "quote-comment", text: lit(comment) }),
       ]);
@@ -5858,6 +5859,7 @@ describe("the iOS app", () => {
             at: expect.any(Number),
             text: "ferns",
             comment,
+            cut: false,
             from: "Bugloss",
           },
         ],
