@@ -1176,10 +1176,14 @@ async function goBackFrom(
   pending: PendingSwitch,
 ): Promise<{ running: boolean }> {
   const { from, to, kept } = pending;
-  pointBack(root, from, kept);
+  // `previous` names `to` until `from` runs on a record it reads: the one version that reads the
+  // record stays linked whatever stops this run.
+  pointBack(root, from, to);
   const upAgain = await committed(service, from, options, waits, true);
   if (upAgain === "committed" && sameFolder(join(root, CURRENT_LINK), join(root, from))) {
     retireSwitch(pending.home, pending);
+    if (kept === undefined) rmSync(join(root, PREVIOUS_LINK), { force: true });
+    else swapLink(root, PREVIOUS_LINK, kept);
     tidy(root);
     const aside = latestAside(pending.home);
     const record =
@@ -1269,8 +1273,19 @@ async function finishSwitch(
       say(`An update to ${pending.to} that did not finish was undone: ${pending.from} is running.`);
       return;
     }
-    say(
-      `An update to ${pending.to} that did not finish was undone, but ${pending.from} did not come up: the engine is not running. ${START_AGAIN}`,
+    // `from` found the record opened by `to` and pointed `current` at it: `to` runs it.
+    if (
+      on(pending.to) &&
+      (await committed(service, pending.to, options, waits, false)) === "committed"
+    ) {
+      retireSwitch(pending.home, pending);
+      say(`An update to ${pending.to} that did not finish is finished: ${pending.to} is running.`);
+      return;
+    }
+    // Not resolved: the switch and both versions stay, and this run does nothing more.
+    throw new Refusal(
+      `An update to ${pending.to} that did not finish could not be undone yet: ${pending.from} did not come up. Both versions are kept. To see why: clawtrate-engine status`,
+      "not-running",
     );
   }
 }
@@ -1309,6 +1324,14 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
     letGo = takeLock(root);
     // A switch a killed run left is finished first, before tidying removes what it needs.
     await finishSwitch(options, root, waits, say);
+    // A switch still unresolved keeps every version and lets no other start: nothing is tidied.
+    const unresolved = serviceFor(options, root, undefined);
+    if (unresolved !== undefined && readSwitch(unresolved.home) !== undefined) {
+      throw new Refusal(
+        "An earlier update of this engine is not finished; nothing is changed. To see why: clawtrate-engine status",
+        "not-running",
+      );
+    }
     tidy(root);
     const home = serviceFor(options, root, undefined)?.home;
     if (home !== undefined) removeExpired(home, (options.clock ?? SYSTEM_CLOCK).now());

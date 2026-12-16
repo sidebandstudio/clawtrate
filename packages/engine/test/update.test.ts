@@ -2147,3 +2147,59 @@ describe("a swap that fails", () => {
     });
   }
 });
+
+describe("a late commit with the run killed at its second restart", () => {
+  for (const platform of ["linux", "darwin"] as const) {
+    it(`keeps the version that reads the record linked, and the next run removes nothing, on ${platform}`, async () => {
+      const { s, path } = await migrating(SCHEMA_VERSION, platform);
+      if (platform === "darwin") launchd(s);
+      // 2.0.0 is still closed when the update has waited all it waits, and commits just as the
+      // restart that sends the engine back reaches it; the run is killed right after that restart.
+      s.slow = (version) => version === "2.0.0";
+      s.commitsLate = true;
+      let restartsSeen = 0;
+      s.killedAfter = (command) =>
+        (command.includes("restart") || command[1] === "kickstart") && ++restartsSeen === 2;
+      void s.update(["--json"]);
+      await s.killed;
+      // 1.0.0 found the record opened by 2.0.0, with the switch kept for it, and pointed current
+      // there: 2.0.0 runs, and both versions are linked.
+      expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+      expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
+      expect(s.engine).toBe("2.0.0");
+      expect(s.refusedNewer).toEqual([]);
+      expect(openedFor(s.held!)).toBe(SCHEMA_VERSION);
+      s.revive();
+      // The next run, the program `current` names: nothing to finish, and nothing removed.
+      serve(s, tarOf(packageItems("2.0.0")), { version: "2.0.0" });
+      expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
+      expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+      expect(await s.update(["--back", "--json"], { version: "2.0.0" })).toBe("record-newer");
+      expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+      s.held?.close();
+      s.held = undefined;
+      expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+    });
+  }
+
+  it("while the old version's restore still fails, the next run keeps every version and lets no other update start", async () => {
+    const { s } = await migrating();
+    s.up = (version) => version === "1.0.0";
+    s.killedAfter = (command) => command.includes("restart");
+    void s.update(["--json"]);
+    await s.killed;
+    s.revive();
+    // As a run killed after pointing back leaves it, with 2.0.0 linked as previous.
+    swapLink(s.root, "current", "1.0.0");
+    swapLink(s.root, "previous", "2.0.0");
+    // 1.0.0 can't read the copy, so its restore fails, again and again.
+    chmodSync(join(s.home, copyName(BEFORE, KEPT_MS)), 0o000);
+    onTestFinished(() => chmodSync(join(s.home, copyName(BEFORE, KEPT_MS)), 0o600));
+    serve(s, tarOf(packageItems("1.0.0")), { version: "1.0.0" });
+    expect(await s.update(["--json"], { version: "1.0.0" })).toBe("not-running");
+    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+    expect(readSwitch(s.home)).toMatchObject({ from: "1.0.0", to: "2.0.0" });
+    expect(await s.update(["--back", "--json"], { version: "1.0.0" })).toBe("not-running");
+    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+  });
+});
