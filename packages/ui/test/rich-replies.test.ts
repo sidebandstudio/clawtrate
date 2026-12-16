@@ -5,7 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Markdown } from "../src/Markdown.tsx";
-import { isFileLink } from "../src/ReplyFiles.tsx";
+import { fileLinkPath, isFileLink, labelHasPath } from "../src/ReplyFiles.tsx";
 import { personalityExcerpt } from "../src/bots/Personality.tsx";
 import { replyPageOf } from "../src/reply-markup.ts";
 import { replyBlockOf } from "../src/work/CodeBlock.tsx";
@@ -16,23 +16,82 @@ const fence = (language: string, code: string, mark = "~~~") =>
   [mark + language, code, mark].join("\n");
 
 describe("Files named in a bot's words", () => {
-  it("F-115: a path the engine didn't hand is the bot's words alone: no link, no card, nothing to press", () => {
-    for (const url of [
-      "sandbox:/work/route%20notes.docx?token=secret#notes",
-      "file:///work/route%20notes.docx",
-      "/work/route%20notes.docx",
-      "./route%20notes.docx",
-      "../work/route%20notes.docx",
-      "route%20notes.docx",
-      "C:/work/route%20notes.docx",
-      "clawtrate://file/other/other/id",
-    ]) {
-      expect(isFileLink(url)).toBe(true);
-      const html = draw("[Open draft](" + url + ")");
-      expect(html).toBe(
-        '<div class="md" data-markdown="" data-reply="short"><p>Open draft</p></div>',
+  it("F-115: a path the engine didn't hand keeps its label and shows the path in code, with no link or card", () => {
+    for (const [url, shown] of [
+      [
+        "sandbox:/work/route%20notes.docx?token=secret#notes",
+        "sandbox:/work/route notes.docx?token=secret#notes",
+      ],
+      ["file:///work/route%20notes.docx", "/work/route notes.docx"],
+      ["file://localhost/work/config.ts#L12", "/work/config.ts:12"],
+      ["file:///C:/work/config.ts#L4-L9", "C:/work/config.ts:4-9"],
+      ["/work/route%20notes.docx", "/work/route notes.docx"],
+      ["./route%20notes.docx", "./route notes.docx"],
+      ["../work/route%20notes.docx", "../work/route notes.docx"],
+      ["route%20notes.docx", "route notes.docx"],
+      ["C:/work/route%20notes.docx", "C:/work/route notes.docx"],
+      ["src/router/config.ts#L42", "src/router/config.ts:42"],
+      ["src/router/config.ts#L42-L50", "src/router/config.ts:42-50"],
+      ["src/router/config.ts#L42-50", "src/router/config.ts:42-50"],
+      ["./docs/deploy.md", "./docs/deploy.md"],
+      ["config.ts:42", "config.ts:42"],
+    ] as const) {
+      expect(isFileLink(url), url).toBe(true);
+      expect(fileLinkPath(url), url).toBe(shown);
+      for (const reply of [true, false]) {
+        const html = draw("[Open draft](" + url + ")", reply);
+        expect(html).not.toMatch(/href=|<button/);
+        expect(html).toContain(
+          `<p>Open draft <span class="md-code-run">(<code>${shown}</code>)</span></p>`,
+        );
+      }
+    }
+    // An unmatched internal handoff reference stays the label alone (no internal id shown).
+    expect(isFileLink("clawtrate://file/other/other/id")).toBe(true);
+    expect(draw("[Open draft](clawtrate://file/other/other/id)")).toBe(
+      '<div class="md" data-markdown="" data-reply="short"><p>Open draft</p></div>',
+    );
+  });
+
+  it("F-115: a file link does not repeat the path when the label already is or ends with it", () => {
+    for (const [markdown, expected] of [
+      ["[src/router/config.ts](src/router/config.ts)", "<p>src/router/config.ts</p>"],
+      [
+        "[`src/router/config.ts:42`](src/router/config.ts#L42)",
+        '<p><span class="md-code-run"><code>src/router/config.ts:42</code></span></p>',
+      ],
+      ["[src/router/config.ts#L42](src/router/config.ts#L42)", "<p>src/router/config.ts#L42</p>"],
+      [
+        "[See src/router/config.ts:42](src/router/config.ts#L42)",
+        "<p>See src/router/config.ts:42</p>",
+      ],
+      ["[docs/deploy.md](./docs/deploy.md)", "<p>docs/deploy.md</p>"],
+      ["[./docs/deploy.md](docs/deploy.md)", "<p>./docs/deploy.md</p>"],
+      ["[/other/draft.docx](file:///other/draft.docx)", "<p>/other/draft.docx</p>"],
+      // Keeping the line number when the label names only the file, and keeping a distinct file name.
+      [
+        "[src/router/config.ts](src/router/config.ts#L42)",
+        '<p>src/router/config.ts <span class="md-code-run">(<code>src/router/config.ts:42</code>)</span></p>',
+      ],
+      [
+        "[my-config.ts](config.ts)",
+        '<p>my-config.ts <span class="md-code-run">(<code>config.ts</code>)</span></p>',
+      ],
+      [
+        "[](src/router/config.ts#L42)",
+        '<p><span class="md-code-run"><code>src/router/config.ts:42</code></span></p>',
+      ],
+      [
+        "See [the router config](src/router/config.ts#L42).",
+        '<p>See the router config <span class="md-code-run">(<code>src/router/config.ts:42</code>).</span></p>',
+      ],
+    ] as const) {
+      expect(draw(markdown), markdown).toBe(
+        `<div class="md" data-markdown="" data-reply="short">${expected}</div>`,
       );
     }
+    expect(labelHasPath("old_config.ts", "config.ts")).toBe(false);
+    expect(labelHasPath("v2.config.ts", "config.ts")).toBe(false);
   });
 
   it("F-115: normal web links work, unsupported schemes stay words and no remote image loads", () => {

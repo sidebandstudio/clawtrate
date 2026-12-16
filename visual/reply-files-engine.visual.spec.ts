@@ -3,8 +3,8 @@
 // in its own folder it never handed, and to a path outside its folder. As the engine saves such a
 // reply (packages/engine/src/tools/reply-files.ts), the first two links point at the files in the
 // task: the PDF it already handed, with no second card, and the Word file, handed after the reply
-// as a card of its own. The path outside is the link's words alone, with no card and nothing to
-// press. The transcript is the engine client's fold of the task's events.
+// as a card of its own. The path outside keeps its label with the path in code after it, with no
+// card and nothing to press. The transcript is the engine client's fold of the task's events.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, Transcript } from "../packages/core/src/index.ts";
 import type { StoredEvent, Task } from "../packages/engine/src/wire/frames.ts";
@@ -157,7 +157,7 @@ async function onReply(page: Page, theme: "dark" | "light", revised = false) {
 
 const transcript = (page: Page) => page.getByTestId("transcript");
 
-/** Two cards, one for each file, links that open them, and the path outside as words alone. */
+/** Two cards, one for each file, links that open them, and the path outside in code beside its label. */
 async function filesArrived(page: Page) {
   await expect(transcript(page).getByTestId("bot-file")).toHaveCount(2);
   await expect(transcript(page).getByTestId("bot-file")).toContainText([PDF.name, DOCX.name]);
@@ -166,10 +166,10 @@ async function filesArrived(page: Page) {
   await expect(links.nth(0)).toHaveAccessibleName(PDF.name);
   await expect(links.nth(1)).toHaveAccessibleName(DOCX.name);
   const words = transcript(page).locator("p", { has: page.locator("button.reply-file-link") });
-  await expect(words).toContainText("· The crew's notes");
+  await expect(words).toContainText(`· The crew's notes (${OUTSIDE})`);
+  await expect(words.locator("code")).toHaveText(OUTSIDE);
   await expect(transcript(page).getByRole("button", { name: /crew/ })).toHaveCount(0);
   await expect(transcript(page).getByRole("link")).toHaveCount(0);
-  await expect(transcript(page)).not.toContainText(OUTSIDE);
   await expect(page.getByRole("button", { name: "Ask for file" })).toHaveCount(0);
   await expect(transcript(page)).not.toContainText("Path only");
 }
@@ -189,7 +189,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(cards.last()).toContainText("Updated");
     });
 
-    test("F-115: each file the reply links arrives as a file, once; a path outside is its words alone", async ({
+    test("F-115: each file the reply links arrives as a file, once; a path outside keeps its label and path in code", async ({
       page,
     }) => {
       await onReply(page, "dark");
