@@ -70,6 +70,21 @@ const FAILURES: Record<
 const TRY_AGAIN = { label: "Try again", send: "update", filled: true } as const;
 
 /**
+ * A check the engine gave no answer: it has no such call (switched off, or from before it), this
+ * device may not use it, or the connection went. Then nothing is offered but the command.
+ */
+const NO_ANSWER: readonly EngineUpdateFailure[] = ["not-available", "not-allowed", "not-connected"];
+
+/**
+ * Whether the card asks the engine first: it is behind and nothing is known of its update. Update
+ * engine is offered only once the engine answered the check.
+ */
+export const engineCheckDue = (
+  behind: Behind | null | undefined,
+  state: Pick<ClawtrateState, "engineUpdate">,
+): boolean => !!behind && state.engineUpdate === undefined;
+
+/**
  * The bots a restart now would stop, by the engine client's own rule: a task of theirs running,
  * queued or waiting on the person. "Pip", "Pip and Otto", "Pip, Otto and 2 more".
  */
@@ -104,57 +119,64 @@ export function engineCard(
   const update = state.engineUpdate;
   const on = machineName(state.connection);
   const On = machineName(state.connection, true);
-  switch (update?.phase) {
-    case "waiting": {
-      const names = workingBots(state);
-      return {
-        title: names
-          ? `The engine updates once ${names.who} ${names.one ? "finishes" : "finish"}.`
-          : "The engine updates once the bots finish.",
-        actions: [
-          { label: "Update now", send: "now" },
-          { label: "Cancel", send: "dismiss" },
-        ],
-      };
+  const unanswered =
+    update?.phase === "failed" && update.asked !== true && NO_ANSWER.includes(update.reason);
+  if (!unanswered)
+    switch (update?.phase) {
+      case "waiting": {
+        const names = workingBots(state);
+        return {
+          title: names
+            ? `The engine updates once ${names.who} ${names.one ? "finishes" : "finish"}.`
+            : "The engine updates once the bots finish.",
+          actions: [
+            { label: "Update now", send: "now" },
+            { label: "Cancel", send: "dismiss" },
+          ],
+        };
+      }
+      case "updating":
+        return {
+          title: `Updating the engine on ${on}…`,
+          line: "Downloading and checking the new version.",
+          actions: [],
+          busy: true,
+        };
+      case "restarting":
+        return { title: "Restarting the engine…", actions: [], busy: true };
+      case "rolled-back":
+        return {
+          title: `The new engine didn't start, so ${on} went back to ${update.version}.`,
+          actions: [TRY_AGAIN],
+        };
+      case "failed": {
+        const { why, retry } = FAILURES[update.reason];
+        return {
+          title: "Couldn't update the engine.",
+          line: why(on, On),
+          actions: retry ? [TRY_AGAIN] : [],
+        };
+      }
     }
-    case "updating":
-      return {
-        title: `Updating the engine on ${on}…`,
-        line: "Downloading and checking the new version.",
-        actions: [],
-        busy: true,
-      };
-    case "restarting":
-      return { title: "Restarting the engine…", actions: [], busy: true };
-    case "rolled-back":
-      return {
-        title: `The new engine didn't start, so ${on} went back to ${update.version}.`,
-        actions: [TRY_AGAIN],
-      };
-    case "failed": {
-      const { why, retry } = FAILURES[update.reason];
-      return {
-        title: "Couldn't update the engine.",
-        line: why(on, On),
-        actions: retry ? [TRY_AGAIN] : [],
-      };
-    }
-  }
   if (!behind) return null;
-  if (update?.phase === "current")
+  const title = `Engine ${behind.version} is behind Clawtrate ${behind.app}`;
+  // The check is out: nothing is offered until the engine answers it.
+  if (update === undefined || update.phase === "checking") return { title, actions: [] };
+  if (unanswered) return { title, line: ["Run ", ` on ${behind.computer}.`], actions: [] };
+  if (update.phase === "current")
     return {
       title: `The engine is on ${update.current}, the newest release.`,
       line: "A newer engine isn't out yet.",
       actions: [],
     };
-  if (update?.phase === "updated" && update.atNextStart)
+  if (update.phase === "updated" && update.atNextStart)
     return {
       title: `${update.to} is installed. The engine starts on it the next time it restarts.`,
       actions: [],
     };
   const names = workingBots(state);
   return {
-    title: `Engine ${behind.version} is behind Clawtrate ${behind.app}`,
+    title,
     line: names
       ? `${names.who} ${names.one ? "is working, so updating now stops it." : "are working, so updating now stops them."}`
       : `Updating restarts the engine on ${on} for about a minute.`,
