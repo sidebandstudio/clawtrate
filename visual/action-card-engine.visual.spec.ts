@@ -106,8 +106,13 @@ async function rawRead(held: TaskRecord): Promise<StepRead | null> {
 }
 
 /** Otto's disk task as the engine folds the record, with Raw answered as the engine client reads it. */
-async function onTurn(page: Page, held: TaskRecord, commands: "show" | "hide" = "show") {
-  await openFixture(page, `${OPEN}${commands === "show" ? "&commands=show" : ""}`);
+async function onTurn(
+  page: Page,
+  held: TaskRecord,
+  commands: "show" | "hide" = "show",
+  theme: "dark" | "light" = "dark",
+) {
+  await openFixture(page, `${OPEN}${commands === "show" ? "&commands=show" : ""}`, theme);
   await onEngine(page);
   const raw = await rawRead(held);
   await page.evaluate((raw) => {
@@ -465,4 +470,112 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`engine-action-card-raw-dark-${size.name}.png`);
     });
   });
+}
+
+/** The first turn stopped during a read. Its next attempt is still running. */
+function ownCalls(): TaskRecord {
+  const held = record(false);
+  const first: Turn = {
+    ...held.turns[0]!,
+    status: "stopped",
+    canSteer: false,
+    endedAt: AT - 40_000,
+  };
+  const next = {
+    ...held.turns[0]!,
+    id: "turn-2",
+    messageId: "again",
+    createdAt: AT - 20_000,
+    startedAt: AT - 19_000,
+  };
+  const read: WorkItem = {
+    ...held.items[0]!,
+    id: "read",
+    kind: "tool_call",
+    title: "clawtrate: read_task",
+    detail: "The task has three messages.",
+  };
+  return {
+    ...held,
+    messages: [
+      { ...held.messages[0]!, text: "Check the notes from my other tasks." },
+      message({
+        id: "again",
+        role: "person",
+        text: "Try the last task again.",
+        ordinal: 2,
+        createdAt: next.createdAt,
+      }),
+    ],
+    turns: [first, next],
+    items: [
+      read,
+      { ...read, id: "future", title: "clawtrate: future_tool", ordinal: 2 },
+      { ...held.items[0]!, ordinal: 3 },
+      {
+        ...read,
+        id: "failed",
+        ordinal: 4,
+        title: "mcp__clawtrate__read_task",
+        status: "failed",
+        detail: "Task not found.",
+      },
+      { ...read, id: "stopped", ordinal: 5, status: "interrupted", detail: null },
+      {
+        ...read,
+        id: "running",
+        turnId: next.id,
+        title: "mcp__clawtrate__read_task",
+        status: "running",
+        detail: null,
+        startedAt: AT - 7_000,
+      },
+    ],
+  };
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  for (const theme of ["dark", "light"] as const) {
+    if (size.phone && theme === "light") continue;
+    test.describe(`Tool marks at ${size.name} in ${theme}`, () => {
+      test.use(contextFor(size, theme));
+      test("only the engine's tool rows carry the mark, in all four states", async ({ page }) => {
+        await onTurn(page, ownCalls(), "show", theme);
+        const summary = (id: string) => transcript(page).locator(`[data-call="${id}"] > summary`);
+        for (const [id, label] of [
+          ["read", "Read a task"],
+          ["future", "Used a tool"],
+          ["failed", "Failed to read a task"],
+          ["stopped", "Stopped reading a task"],
+          ["running", "Reading a task"],
+        ] as const) {
+          const row = summary(id);
+          await expect(row.getByAltText("Clawtrate")).toBeVisible();
+          await expect(row.locator(".action-object")).toHaveText(label);
+          await expect(row).toHaveAccessibleName(new RegExp(`^${label} · Clawtrate(,|$)`));
+        }
+        await expect(summary("failed")).toHaveText("Failed to read a task Task not found.");
+        await expect(summary("stopped")).toHaveText("Stopped reading a task");
+        await expect(summary("running").locator(".action-elapsed")).toHaveText("0:07");
+        const live = transcript(page).getByTestId("status-line");
+        await expect(live.getByTestId("status-phrase")).toHaveText("Reading a task");
+        await expect(live.getByTestId("status-actions")).toHaveText("· 1 action");
+        await expect(live.locator(".status-elapsed")).toHaveText("· 0:19");
+        const ordinary = summary("read-instructions");
+        await expect(ordinary.locator("img")).toHaveCount(0);
+        await expect(ordinary).toHaveAccessibleName("Ran cat AGENTS.md, done");
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(
+          `engine-action-card-tool-marks-${theme}-${size.name}.png`,
+        );
+        await summary("read").click();
+        await expect(transcript(page).getByRole("tabpanel")).toContainText(
+          "The task has three messages.",
+        );
+        await transcript(page).getByRole("tab", { name: "Raw" }).click();
+        await expect(transcript(page).getByRole("tabpanel")).toContainText("clawtrate: read_task");
+      });
+    });
+  }
 }

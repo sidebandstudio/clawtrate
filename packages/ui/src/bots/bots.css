@@ -2997,6 +2997,22 @@ button.b-open > .icon {
   color: var(--warn);
 }
 
+.b-row[data-inactive="true"] .b-row-main > span,
+.b-notify[data-inactive="true"] .b-row-main > span,
+.b-pair[data-inactive="true"] .b-select:disabled {
+  color: var(--text-muted);
+}
+
+.b-select:disabled:hover {
+  background-color: var(--bg-bubble);
+}
+
+.quiet-hours-times[data-inactive="true"] .quiet-hours-time,
+.quiet-hours-times[data-inactive="true"] .input:disabled {
+  color: var(--text-faint);
+  cursor: default;
+}
+
 /* Fast mode's switch rows (FastModeSwitch.tsx): its name over one grey line, the switch beside. */
 .b-fast {
   margin-top: 8px;

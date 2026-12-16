@@ -1409,7 +1409,7 @@ test("F-649: a task dragged into another bot's chat is given to that bot as a li
   await expect(said(page, SAID.readTask)).toBeVisible();
   const read = transcript(page).locator('details.card.action[data-call="read"]');
   await expect(read.locator(":scope > summary")).toHaveAccessibleName(
-    /^Call to clawtrate: read task, (done|\S+ seconds)/,
+    /^Read a task · Clawtrate, (done|\S+ seconds)/,
   );
   expect(
     await recorded(key, (state) =>

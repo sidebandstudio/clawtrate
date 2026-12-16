@@ -133,14 +133,14 @@ paragraph under the switch.
 The row is shown only where the host notifies: the desktop app. The web preview and the iPhone app
 show no row.
 
-The same file keeps quiet hours (section 7) and the tasks' own settings (section 8), and nothing
+The same file keeps the device-wide switch ("Notifications on this Mac", on by default), quiet hours (section 7) and the tasks' own settings (section 8), and nothing
 else: switches, times and ids, never a bot's or a task's name or a conversation's words. It is
 written whole at each change, as
-`{"off":[…],"quiet":{"on":…,"from":{"hour":…,"minute":…},"to":{…}},"tasks":[{"gateway":…,"key":…,"session":…,"on":…}]}`.
+`{"enabled":…,"off":[…],"quiet":{"on":…,"from":{"hour":…,"minute":…},"to":{…}},"tasks":[{"gateway":…,"key":…,"session":…,"on":…}]}`.
 Each field is read on its own: an unknown one is ignored, and one of the wrong kind or out of range
-is as its default (`quiet.on` off, `from` 22:00, `to` 08:00), or left out (a bot id, a task's
-entry), never the whole file. A file written before quiet hours, `{"off":[…]}` alone, reads as
-quiet hours off and no task's own setting. The file is at most `MAX_NOTIFICATION_FILE_BYTES`,
+is as its default (`enabled` on, `quiet.on` off, `from` 22:00, `to` 08:00), or left out (a bot id, a task's
+entry), never the whole file. A file written before `enabled` or quiet hours, `{"off":[…]}` alone, reads as
+enabled on, quiet hours off and no task's own setting. The file is at most `MAX_NOTIFICATION_FILE_BYTES`,
 which holds every bound at once.
 
 ## 6. The system's permission
@@ -251,7 +251,7 @@ it inherits), "On" and "Off". The bot's own is the default for every task.
   own setting) (read only from an ordinary file, within `MAX_NOTIFICATION_READ_MS`, and changed
   only after that; staged in a file made new each time, never through a link, and never larger
   than it may be read), the system's answer, the pending choice (handed over only while it still
-  names that very task, `noticeStillOpens`), and the six channels the window uses, each answering
+  names that very task, `noticeStillOpens`), and the seven channels the window uses, each answering
   only the app's own page (`serveNotifications`); the system's notification behind
   `SystemNotifier`, so tests use a stand-in. The engine says whether a state comes from an event as
   it happens (`ClawtrateClient.handlingEvent`). `index.ts` wires Electron's `Notification` to it,

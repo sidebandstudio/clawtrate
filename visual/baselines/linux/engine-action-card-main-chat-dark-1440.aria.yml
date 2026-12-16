@@ -76,7 +76,8 @@
     - group:
       - text: Worked for 9s 1 action 1 failed
       - group:
-        - text: "Couldn't use clawtrate: make bot Otto makes new bots only from its main chat. To get there, choose Otto in the sidebar, above its tasks, or Otto's row o… Failed"
+        - img "Clawtrate"
+        - text: Failed to create a bot Otto makes new bots only from its main chat. To get there, choose Otto in the sidebar, above its tasks, or Otto's row o…
         - paragraph:
           - button "Open chat with Otto"
         - paragraph: Error

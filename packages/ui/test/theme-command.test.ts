@@ -292,6 +292,120 @@ it("F-776 F-787: uses the limits of the remembered subscription's agent for /the
   }
 });
 
+describe("/theme and the designer's Quality scale", () => {
+  const FIVE = ["low", "medium", "high", "xhigh", "max"];
+  /** Storage of the test's own, holding `kept` as the designer's remembered choice. */
+  const storage = (kept: object) => {
+    const items = new Map([["clawtrate.themeDesigner", JSON.stringify(kept)]]);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => void items.set(key, value),
+      removeItem: (key: string) => void items.delete(key),
+    });
+    return () => JSON.parse(items.get("clawtrate.themeDesigner")!) as unknown;
+  };
+  async function chat(
+    kept: object,
+    levels: string[],
+    asks: unknown = { claude: { effort: true } },
+  ) {
+    const at = await chatAndCard(["old"]);
+    const stored = storage(kept);
+    at.view.question.levels = { old: { levels, defaultLevel: "medium" } };
+    at.view.question.asks = asks;
+    await at.view.refresh(["old"]);
+    return { ...at, stored };
+  }
+
+  it("uses the level last chosen in the designer for that model", async () => {
+    const { view, send } = await chat(
+      { subscription: "work", model: "old", effort: "xhigh" },
+      FIVE,
+    );
+    try {
+      await send("/theme amber");
+      expect(view.asked.at(-1)).toMatchObject({
+        type: "askAgent",
+        subscription: "work",
+        model: "old",
+        effort: "xhigh",
+      });
+    } finally {
+      await view.close();
+    }
+  });
+
+  it("sends no level when none was chosen, even where the model lists some, and the one chosen after", async () => {
+    const { view, send } = await chat({ subscription: "work", model: "old" }, FIVE);
+    try {
+      await send("/theme amber");
+      expect(view.asked.at(-1)).toMatchObject({ subscription: "work", model: "old" });
+      expect(view.asked.at(-1)).not.toHaveProperty("effort");
+      // Chosen on the designer's scale, as a person drags it there.
+      const [slider] = view.tree.root.findAll(
+        (node) => node.type === "input" && node.props.type === "range",
+      );
+      await act(() =>
+        (slider!.props.onChange as (event: unknown) => void)({ target: { value: "0" } }),
+      );
+      await send("/theme amber");
+      expect(view.asked.at(-1)).toMatchObject({ model: "old", effort: "low" });
+    } finally {
+      await view.close();
+    }
+  });
+
+  it("sends no level where the engine doesn't state effort for the agent", async () => {
+    const kept = { subscription: "work", model: "old", effort: "xhigh" };
+    const { view, send, stored } = await chat(kept, FIVE);
+    try {
+      await send("/theme amber");
+      expect(view.asked.at(-1)).toMatchObject({ effort: "xhigh" });
+      view.question.asks = { codex: { effort: true } };
+      await view.refresh(["old"]);
+      await send("/theme amber");
+      expect(view.asked.at(-1)).not.toHaveProperty("effort");
+      // The model still lists it: it is kept for an engine that takes one.
+      expect(stored()).toMatchObject({ effort: "xhigh" });
+    } finally {
+      await view.close();
+    }
+  });
+
+  it("sends no level for a model that lists only one", async () => {
+    const kept = { subscription: "work", model: "old", effort: "high" };
+    const { view, send } = await chat(kept, ["high"]);
+    try {
+      await send("/theme amber");
+      expect(view.asked.at(-1)).toMatchObject({ subscription: "work", model: "old" });
+      expect(view.asked.at(-1)).not.toHaveProperty("effort");
+      // One level is no choice, so none is kept for it. Chosen again once it lists a second:
+      view.question.levels = { old: { levels: ["high", "max"] } };
+      storage(kept);
+      await view.refresh(["old"]);
+      await send("/theme amber");
+      expect(view.asked.at(-1)).toMatchObject({ effort: "high" });
+    } finally {
+      await view.close();
+    }
+  });
+
+  it("forgets, without a word, a kept level the model no longer lists, and sends none", async () => {
+    const kept = { subscription: "work", model: "old", name: "Claude Code · Work", effort: "max" };
+    const { view, send, stored, lines } = await chat(kept, ["low", "medium", "high"]);
+    try {
+      await send("/theme amber");
+      expect(view.asked.at(-1)).toMatchObject({ subscription: "work", model: "old" });
+      expect(view.asked.at(-1)).not.toHaveProperty("effort");
+      expect(stored()).toEqual({ subscription: "work", model: "old", name: "Claude Code · Work" });
+      expect(lines("alert")).toEqual([]);
+      expect(lines("status")).toEqual([]);
+    } finally {
+      await view.close();
+    }
+  });
+});
+
 describe("F-776: what the box takes as /theme", () => {
   it("is /theme alone, or /theme and white space and words, at the very start", () => {
     expect(themeCommandOf("/theme")).toEqual({ words: "" });
