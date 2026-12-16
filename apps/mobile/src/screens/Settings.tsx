@@ -513,7 +513,6 @@ export function Settings({
       : phase !== undefined && phase !== "checking" && phase !== "current";
   if (askedNow !== asked) setAsked(askedNow);
   const result = askedNow && (phase === "failed" || phase === "updated" || phase === "rolled-back");
-  // Each page's parent: on the engine, Machines under a machine's page.
   const machine = engine ? redact(phoneMachine(connection, engineSession)) : undefined;
   const updateWords =
     manage && machine !== undefined && update && (phase !== "failed" || askedNow)
@@ -596,6 +595,7 @@ export function Settings({
   };
   const leftPageUsesBar = indexUsesBar && !split;
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
+  // Each page's parent: on the engine, Machines under a machine's page.
   const under: Page | null = engine && page === "gateway" ? "gateways" : null;
   const header = (
     title: string,
