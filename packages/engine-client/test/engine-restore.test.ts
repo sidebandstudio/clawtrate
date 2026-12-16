@@ -60,8 +60,9 @@ describe("a client through an update whose new version never opened", () => {
     await first.close();
     // As the release before the last migration left it.
     const lower = new DatabaseSync(join(home, "record.sqlite"));
+    // Its mark too: that release opened it to apps at its own schema.
     lower.exec(
-      `${BEFORE_QUOTES} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
+      `${BEFORE_QUOTES} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key IN ('schema_version', 'opened_for_schema');`,
     );
     lower.close();
 
