@@ -89,16 +89,22 @@ test("F-776: /theme and words save a theme and put it in use, and the task gains
   const before = await ground(page);
   const asked = await type(page, "/theme midnight blue with soft gold accents", 1);
   expect(asked.input.prompt).toBe("midnight blue with soft gold accents");
+  await expect(userRows(page)).toHaveText("/theme midnight blue with soft gold accents");
   // Waiting: the words held in the box, Stop offered, focus kept.
   await expect(field(page)).toHaveAttribute("readonly", "");
   await expect(field(page)).toHaveValue("/theme midnight blue with soft gold accents");
   await expect(page.getByRole("button", { name: "Stop creating theme" })).toBeVisible();
   await expect(field(page)).toBeFocused();
   asked.answer(JSON.stringify(MIDNIGHT));
-  await expect(page.getByTestId("theme-saved")).toContainText("Saved Midnight Gold");
+  await expect(page.getByTestId("theme-saved")).toContainText(
+    "Created and saved Midnight Gold. Find it in Settings → Appearance.",
+  );
   await expect(field(page)).toHaveValue("");
   await expect.poll(() => ground(page)).not.toBe(before);
 
+  await expect(
+    page.getByTestId("theme-exchange").getByRole("group", { name: "Studio" }),
+  ).toContainText("Created and saved Midnight Gold. Find it in Settings → Appearance.");
   // Nothing reached the bot: no turn, and no message or run in the task, as the engine holds it.
   expect(engine.turns).toEqual([]);
   expect(await heldBy(botId)).toEqual({ items: 0, runs: 0 });
@@ -112,14 +118,16 @@ test("F-776: /theme and words save a theme and put it in use, and the task gains
   expect(designed).not.toBe(before);
 });
 
-test("F-776: Undo on the notice puts back the theme that was in use", async ({ page }) => {
+test("F-776: Undo on the Studio reply puts back the theme that was in use", async ({ page }) => {
   engine = await startThemeEngine();
   await chat(page, "codex");
   const before = await ground(page);
   const asked = await type(page, "/theme midnight blue", 1);
   asked.answer(JSON.stringify(MIDNIGHT));
   const notice = page.getByTestId("theme-saved");
-  await expect(notice).toContainText("Saved Midnight Gold");
+  await expect(notice).toContainText(
+    "Created and saved Midnight Gold. Find it in Settings → Appearance.",
+  );
   await notice.getByRole("button", { name: "Undo: saved Midnight Gold" }).click();
   await expect.poll(() => ground(page)).toBe(before);
   await expect(notice).toHaveCount(0);
@@ -146,7 +154,9 @@ test("F-776: the app's /theme wins over the agent's own command of that name", a
   await field(page).press("Enter");
   await expect.poll(() => engine.asked.length).toBe(1);
   engine.asked[0]!.answer(JSON.stringify(MIDNIGHT));
-  await expect(page.getByTestId("theme-saved")).toContainText("Saved Midnight Gold");
+  await expect(page.getByTestId("theme-saved")).toContainText(
+    "Created and saved Midnight Gold. Find it in Settings → Appearance.",
+  );
   // Only the first message reached the bot.
   expect(engine.turns).toEqual(["hello"]);
 });
@@ -156,7 +166,9 @@ test("F-776: on a Copilot bot, /theme shows no refusal and saves the theme", asy
   const botId = await chat(page, "copilot", "Ivy");
   const asked = await type(page, "/theme midnight blue", 1);
   asked.answer(JSON.stringify(MIDNIGHT));
-  await expect(page.getByTestId("theme-saved")).toContainText("Saved Midnight Gold");
+  await expect(page.getByTestId("theme-saved")).toContainText(
+    "Created and saved Midnight Gold. Find it in Settings → Appearance.",
+  );
   await expect(page.getByText("Copilot bots don't take slash commands")).toHaveCount(0);
   expect(engine.turns).toEqual([]);
   expect(await heldBy(botId)).toEqual({ items: 0, runs: 0 });
@@ -172,6 +184,7 @@ test("F-787 F-776: Stop, the time limit and a refused answer each keep the words
   const stopped = await type(page, words, 1);
   await page.getByRole("button", { name: "Stop creating theme" }).click();
   await expect.poll(() => stopped.stopped()).toBe(true);
+  await expect(page.getByText("Theme creation stopped.", { exact: true })).toBeVisible();
   await expect(field(page)).toHaveValue(words);
   await expect(field(page)).not.toHaveAttribute("readonly", "");
 

@@ -1,6 +1,6 @@
 // `/theme` in a chat, on an engine whose Claude Code and Codex can be asked (`designer=on`): the
-// box while the question is out, its words held with Stop, and the notice over the chat once the
-// theme is saved, with Undo. Nothing of it is a message: the chat shows no new row. And where the
+// box while the question is out, its words held with Stop, and the exchange once the
+// theme is saved, with Undo. No message goes to the bot. And where the
 // subscription the designer last used can't be asked now: Appearance opens with the words in the
 // designer's box and a line saying why, the chat's box is cleared, and nothing is asked.
 import { test, type Page } from "@playwright/test";
@@ -46,9 +46,7 @@ for (const [size, theme] of [
   test.describe(`F-776: theme command ${size.name} ${theme}`, () => {
     test.use(contextFor(size, theme));
 
-    test("the box while a theme is asked for, and the notice once it is saved", async ({
-      page,
-    }) => {
+    test("the question and the Studio reply appear in the chat", async ({ page }) => {
       await openFixture(page, SCENE, theme);
       const composer = page.getByTestId("composer");
       const field = page.getByTestId("composer-input");
@@ -60,10 +58,16 @@ for (const [size, theme] of [
       await expect(composer.getByAltText("Clawtrate")).toHaveCount(0);
       await picture(composer, `theme-command-asking-${theme}-${size.name}.png`);
       await answer(page, MIDNIGHT);
-      await expect(page.getByTestId("theme-saved")).toContainText("Saved Midnight Gold");
+      const exchange = page.getByTestId("theme-exchange");
+      await expect(exchange.getByRole("group", { name: "You" })).toHaveText(
+        "/theme midnight blue with soft gold accents",
+      );
+      await expect(exchange.getByRole("group", { name: "Studio" })).toContainText(
+        "Created and saved Midnight Gold. Find it in Settings → Appearance.",
+      );
       await expect(field).toHaveValue("");
-      await expect(page.getByTestId("transcript-turn")).toHaveCount(rows);
-      await picture(composer, `theme-command-saved-${theme}-${size.name}.png`);
+      await expect(page.getByTestId("transcript-turn")).toHaveCount(rows + 2);
+      await picture(exchange, `theme-command-saved-${theme}-${size.name}.png`);
     });
   });
 }
@@ -166,10 +170,13 @@ for (const [size, theme] of [
         const words = "/theme midnight blue with soft gold accents";
         await box.fill(words);
         await box.press("Enter");
-        await expect(composer.getByRole("alert")).toHaveText(line);
+        await expect(page.getByTestId("theme-exchange").getByRole("alert")).toHaveText(line);
         await expect(box).toHaveValue(words);
         expect(await themeInUse(page)).toEqual(before);
-        await picture(composer, `theme-command-${kind}-${theme}-${size.name}.png`);
+        await picture(
+          page.getByTestId("theme-exchange"),
+          `theme-command-${kind}-${theme}-${size.name}.png`,
+        );
       });
     }
   });
