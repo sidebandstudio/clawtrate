@@ -36,7 +36,7 @@ import { askWindowsControl, CONTROL_FILE, runWindowsPowerShell } from "../src/co
 import { DEVICE_SCOPES } from "../src/devices/devices.ts";
 import { checkWindowsHome } from "../src/home-windows.ts";
 import { Refusal, refusalOf } from "../src/refusal.ts";
-import { runPair, runServe } from "../src/serve.ts";
+import { defaultServeHome, runPair, runServe } from "../src/serve.ts";
 import {
   MARKER,
   runService,
@@ -73,6 +73,7 @@ import { PROJECTORS } from "../src/state.ts";
 import { ENGINE_VERSION } from "../src/version.ts";
 import { ENGINE_PROTOCOL, type StoredEvent } from "../src/wire/frames.ts";
 import { createTask, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
+import { native, TOKEN_OF_NODE } from "./service-windows/launcher-probe.ts";
 import { startScripted, witnessReply } from "./service-windows/reply.ts";
 import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
@@ -1021,10 +1022,6 @@ describe.runIf(process.platform === "win32")("Task Scheduler's own check", () =>
   });
 });
 
-/** A line of Windows PowerShell that declares one call of `dll` on `$native`. */
-const native = (dll: string, name: string, returns: string, takes: string) =>
-  `$native.DefinePInvokeMethod('${name}', '${dll}', 'Public, Static, PinvokeImpl', 'Standard', ${returns}, [Type[]]@(${takes}), 'Winapi', 'Unicode').SetImplementationFlags('PreserveSig')`;
-
 /**
  * Whether the process `pid` shows a window: a top-level one of its own, or the window of a console
  * it is attached to (`none` for no console, `windowless` for one with no window).
@@ -1086,8 +1083,8 @@ interface Lowered {
 
 /**
  * Starts `program` with `args`, inheriting `env`, with a basic user's token that Windows cuts from
- * this process's own, so it is never elevated, whatever this process is: on a GitHub-hosted runner
- * every process is, and the launcher would start nothing. Gives it once it runs.
+ * this process's own. On a runner with UAC off, the administrator's cut token still reads as
+ * elevated. Gives the process once it runs.
  */
 async function lowered(
   program: string,
@@ -1201,7 +1198,7 @@ async function lowered(
  * launcher's own file name. The launcher itself is seen to start nothing there.
  */
 async function runnable(launcher: string): Promise<string> {
-  if (!(await ownElevation())) return launcher;
+  if (!(await ownToken()).elevated) return launcher;
   const standIn = join(win32.dirname(launcher), "stand-in", LAUNCHER_FILE);
   mkdirSync(win32.dirname(standIn));
   writeFileSync(standIn, launcherStandIn(MARKER, LAUNCHER_VERSION));
@@ -1209,34 +1206,52 @@ async function runnable(launcher: string): Promise<string> {
   return standIn;
 }
 
-/** Whether this process's own token is elevated, as TokenElevation says. */
-async function ownElevation(): Promise<boolean> {
-  const said = await runWindowsPowerShell(
-    [
-      "$ErrorActionPreference = 'Stop'",
-      "$native = [AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('Own'), 'Run').DefineDynamicModule('Own').DefineType('Native', 'Public, Class')",
-      native("kernel32.dll", "GetCurrentProcess", "[IntPtr]", ""),
-      native(
-        "advapi32.dll",
-        "OpenProcessToken",
-        "[Boolean]",
-        "[IntPtr], [UInt32], [IntPtr].MakeByRefType()",
-      ),
-      native(
-        "advapi32.dll",
-        "GetTokenInformation",
-        "[Boolean]",
-        "[IntPtr], [Int32], [byte[]], [Int32], [Int32].MakeByRefType()",
-      ),
-      "$native = $native.CreateType()",
-      "$t = [IntPtr]::Zero; $b = [byte[]]::new(4); $n = 0",
-      "if (-not $native::OpenProcessToken($native::GetCurrentProcess(), 8, [ref]$t)) { throw 'No token.' }",
-      "if (-not $native::GetTokenInformation($t, 20, $b, 4, [ref]$n)) { throw 'No elevation.' }",
-      "[Console]::Out.Write('elevated|' + [BitConverter]::ToInt32($b, 0))",
-    ].join("\n"),
-    {},
+async function ownToken() {
+  const said = await runWindowsPowerShell(TOKEN_OF_NODE, { CLAWTRATE_PID: String(process.pid) });
+  const [sid, elevated] = said.trim().split("|");
+  if (!sid || (elevated !== "0" && elevated !== "1")) throw new Error("Unreadable Node token.");
+  return { sid, elevated: elevated === "1" };
+}
+
+/** Run the unmodified launcher directly as this user. No Task Scheduler session is needed. */
+async function checkDirectLaunch(
+  folder: string,
+  launcher: string,
+  person: string,
+  sid: string,
+  runNode: (args: string[]) => Promise<{ code: number | null; text: string }>,
+) {
+  const probe = join(folder, "launcher-probe.mts");
+  copyFileSync(fileURLToPath(new URL("service-windows/launcher-probe.ts", import.meta.url)), probe);
+  const path = win32.join(process.env.SystemRoot!, "System32");
+  const args = launcherArgs({
+    program: process.execPath,
+    args: [probe, "child", join(win32.dirname(launcher), "launcher-probe.json")],
+    kept: WINDOWS_KEPT,
+    values: { HOME: person, PATH: path, [SERVICE_ENV]: "1" },
+  });
+  const hash = createHash("sha256").update(launcherImage(MARKER, LAUNCHER_VERSION)).digest("hex");
+  const result = await runNode([probe, "launch", launcher, hash, ...args]);
+  expect(result.code, "The account could not check and run the installed launcher.").toBe(0);
+  const { pid, code, seen } = JSON.parse(result.text) as {
+    pid: number;
+    code: number;
+    seen: { names: string[] };
+  };
+  expect(code, "The production launcher or its Node child failed.").toBe(0);
+  expect(pid).toBeGreaterThan(0);
+  expect(seen).toMatchObject({
+    parent: pid,
+    identity: `${sid}|0`,
+    home: person,
+    path,
+    marker: "1",
+    execArgv: [],
+  });
+  const kept = new Set(WINDOWS_KEPT.map((name) => name.toUpperCase()));
+  expect(seen.names.filter((name) => !kept.has(name.toUpperCase())).sort()).toEqual(
+    ["HOME", "PATH", SERVICE_ENV].sort(),
   );
-  return said.trim() !== "elevated|0";
 }
 
 /** Waits up to `ms` for `child` to exit, then gives its exit code and signal. */
@@ -1279,7 +1294,7 @@ describe.runIf(process.platform === "win32")(
       runs = await runnable(launcher);
     }, 120_000);
 
-    /** Starts the launcher on `spec`, never elevated, with `env` as its own environment. */
+    /** Starts the launcher or its stand-in on `spec` with `env` as its own environment. */
     async function launch(spec: LauncherSpec, env: NodeJS.ProcessEnv = process.env) {
       const child = await lowered(runs, launcherArgs(spec), env);
       onTestFinished(() => {
@@ -1440,7 +1455,7 @@ describe.runIf(process.platform === "win32")(
       mkdirSync(dir);
       const { file, read, stop } = program(dir);
       // Started as this process is: elevated where this process is, as on a GitHub-hosted runner.
-      const elevated = await ownElevation();
+      const { elevated, sid } = await ownToken();
       console.log(`This test's own token is ${elevated ? "" : "not "}elevated.`);
       const plain = spawn(
         launcher,
@@ -1457,6 +1472,16 @@ describe.runIf(process.platform === "win32")(
         await read();
         stop();
         expect(await exitOf(plain)).toEqual({ code: 7, signal: null });
+        await checkDirectLaunch(dir, launcher, dir, sid, async (args) => {
+          const ran = spawnSync(process.execPath, args, {
+            env: { SystemRoot: process.env.SystemRoot, USERPROFILE: dir, TEMP: dir, TMP: dir },
+            windowsHide: true,
+            timeout: 45_000,
+            encoding: "utf8",
+          });
+          if (ran.error) throw ran.error;
+          return { code: ran.status, text: ran.stdout };
+        });
       }
     });
 
@@ -2624,7 +2649,7 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
   );
 
   it(
-    "lets an account with no administrator rights register its own task with the built engine, and remove it",
+    "F-766: a standard account installs its own task, runs the production launcher directly and removes the task",
     { timeout: 300_000 },
     async () => {
       onlyOnADisposableRunner();
@@ -2654,14 +2679,12 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
         await net(["user", account, "/delete"]);
       });
       // The built engine where that account can read it.
-      const shared = join(
-        process.env.PUBLIC ?? "C:\\Users\\Public",
-        `ct-std-${randomBytes(3).toString("hex")}`,
-      );
+      const publicDir = process.env.PUBLIC ?? "C:\\Users\\Public";
+      const shared = join(publicDir, `ct-std-${randomBytes(3).toString("hex")}`);
       const file = await buildEngine(shared, "1.2.3-test.6");
       onTestFinished(() => rmSync(shared, { recursive: true, force: true }));
-      /** The built engine's `service` with `args`, run as that account with its own profile. */
-      const asAccount = async (args: string[]) => {
+      /** Node as the disposable account, with its own profile. */
+      const nodeAsAccount = async (args: string[]) => {
         const said = await runWindowsPowerShell(
           [
             "$ErrorActionPreference = 'Stop'",
@@ -2683,24 +2706,31 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
             "$start.EnvironmentVariables['LOCALAPPDATA'] = [IO.Path]::Combine($folder, 'AppData', 'Local')",
             "$start.EnvironmentVariables['APPDATA'] = [IO.Path]::Combine($folder, 'AppData', 'Roaming')",
             "$start.EnvironmentVariables['PATH'] = $env:CLAWTRATE_PATH",
+            "$start.EnvironmentVariables.Remove('CLAWTRATE_PASSWORD')",
+            "$start.EnvironmentVariables.Remove('CLAWTRATE_LINE')",
             "$p = [Diagnostics.Process]::Start($start)",
-            "$out = $p.StandardOutput.ReadToEnd()",
-            "if (-not $p.WaitForExit(240000)) { $p.Kill(); throw 'The account''s command did not end.' }",
+            "$reading = $p.StandardOutput.ReadToEndAsync()",
+            "if (-not $p.WaitForExit(50000)) { $p.Kill(); throw 'The account''s command did not end.' }",
+            "$out = $reading.GetAwaiter().GetResult()",
             "[Console]::Out.Write('ran|' + $p.ExitCode + '|' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($out)))",
           ].join("\n"),
           {
             CLAWTRATE_PASSWORD: password,
             CLAWTRATE_ACCOUNT: account,
             CLAWTRATE_NODE: process.execPath,
-            CLAWTRATE_LINE: [file, "service", ...args].map(windowsArg).join(" "),
+            CLAWTRATE_LINE: args.map(windowsArg).join(" "),
             CLAWTRATE_SHARED: shared,
             CLAWTRATE_PATH: system32,
-            PUBLIC: process.env.PUBLIC ?? "C:\\Users\\Public",
+            PUBLIC: publicDir,
             COMPUTERNAME: process.env.COMPUTERNAME ?? ".",
           },
         );
         const [, code, out] = said.trim().split("|");
         const text = Buffer.from(out ?? "", "base64").toString("utf8");
+        return { code: Number(code), text };
+      };
+      const asAccount = async (args: string[]) => {
+        const { code, text } = await nodeAsAccount([file, "service", ...args]);
         console.log(
           `As the ordinary account, service ${args.join(" ")} ended ${code}: ${text.trim()}`,
         );
@@ -2732,13 +2762,20 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       });
       // Its status, as that account reads it.
       expect(await asAccount(["status", "--json"])).toMatchObject({ installed: true, unit: name });
-      // And removed by it again, with its launcher.
-      expect(await asAccount(["uninstall", "--json"])).toEqual({
-        installed: false,
-        unit: name,
-        removed: true,
-      });
-      await expect(registered(name)).rejects.toThrow();
+      // This account has no interactive session. Check the very file install wrote by starting
+      // it directly, with a short Node probe in place of the long-running engine.
+      const person = join(win32.dirname(publicDir), account);
+      const launcher = join(defaultServeHome(person), LAUNCHER_FILE);
+      try {
+        await checkDirectLaunch(shared, launcher, person, sid, nodeAsAccount);
+      } finally {
+        expect(await asAccount(["uninstall", "--json"])).toEqual({
+          installed: false,
+          unit: name,
+          removed: true,
+        });
+        await expect(registered(name)).rejects.toThrow();
+      }
     },
   );
 
