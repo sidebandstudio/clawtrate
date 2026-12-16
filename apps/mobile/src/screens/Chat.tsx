@@ -2380,7 +2380,7 @@ export function Chat({
             </Empty>
           )}
         </ScrollView>
-        {hasMessages && !atEnd && contentHeight > viewHeight && (
+        {hasMessages && !atEnd && contentHeight > viewHeight && quoteBack === null && (
           <JumpToLatest
             phrase={running?.kind === "running" ? running.text : null}
             onPress={toEnd}
@@ -2391,12 +2391,14 @@ export function Chat({
         {quoteBack !== null && (
           <View
             pointerEvents="box-none"
+            // Where Jump to latest sits, clear of the header's own Back.
             style={{
               position: "absolute",
-              top: readingTop + S["space-2"],
+              bottom: JUMP_BOTTOM,
               left: 0,
               right: 0,
-              alignItems: "center",
+              flexDirection: "row",
+              justifyContent: "center",
               zIndex: 2,
             }}
           >
