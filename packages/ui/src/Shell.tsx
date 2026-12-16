@@ -1917,6 +1917,7 @@ export function Shell({
                 }}
                 narrow={onePane || (mainWidth !== null && mainWidth < 520)}
                 phone={onePane}
+                openBot={bot?.id ?? null}
               />
             </PanelBoundary>
           ) : (
