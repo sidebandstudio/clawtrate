@@ -26,8 +26,6 @@ export const FILE_COLOURS = [
 export const FILE_LIMIT = 256 * 1024;
 /** An object in a theme file with more entries than this isn't a theme. */
 const ENTRY_LIMIT = 256;
-/** At most this many saved themes are read back. */
-const SAVED_LIMIT = 200;
 export const NAME_LIMIT = 48;
 
 /** A saved theme's id: `custom-` and 16 hex digits. */
@@ -269,7 +267,8 @@ function records(raw: string | null): Record<string, unknown>[] {
   } catch {
     return [];
   }
-  return Array.isArray(parsed) ? parsed.slice(0, SAVED_LIMIT).filter(isRecord) : [];
+  // Earlier builds could save more than the current limit. Never discard an accepted theme.
+  return Array.isArray(parsed) ? parsed.filter(isRecord) : [];
 }
 
 /**

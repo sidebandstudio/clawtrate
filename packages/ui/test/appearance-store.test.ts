@@ -336,8 +336,8 @@ describe("F-774: themes made on this device", () => {
 
   it("names a copy and a taken name with a number", () => {
     const store = createAppearanceStore(device().host().host);
-    expect(store.duplicateTheme("ocean")!.name).toBe("Ocean copy");
-    expect(store.duplicateTheme("ocean")!.name).toBe("Ocean copy 2");
+    expect(store.duplicateTheme("ocean")).toMatchObject({ name: "Ocean copy" });
+    expect(store.duplicateTheme("ocean")).toMatchObject({ name: "Ocean copy 2" });
     const kept = store.keepDraft({ ...DRAFT, name: "ocean" });
     expect(kept.ok && kept.theme.name).toBe("ocean 2");
     const long = store.keepDraft({ ...DRAFT, name: "x".repeat(48) });
@@ -351,7 +351,7 @@ describe("F-774: themes made on this device", () => {
     const kept = store.keepDraft(DRAFT);
     if (!kept.ok) throw new Error(kept.line);
     const edited = store.saveTheme({ ...kept.theme, name: "Harbour night" });
-    expect(edited.theme.id).toBe(kept.theme.id);
+    expect(edited).toMatchObject({ theme: { id: kept.theme.id } });
     expect(store.get().saved.map((theme) => theme.name)).toEqual(["Harbour night"]);
   });
 
@@ -519,7 +519,9 @@ describe("#3218: keeping a theme's settings", () => {
   it("recovers settings by id after a colour-only build rewrites the saved list", () => {
     const here = device();
     const store = createAppearanceStore(here.host().host);
-    const { theme: saved } = store.saveTheme(theme);
+    const result = store.saveTheme(theme);
+    if ("refused" in result) throw new Error(result.refused);
+    const saved = result.theme;
     const plain = store.keepDraft(DRAFT);
     if (!plain.ok) throw new Error(plain.line);
     const records = JSON.parse(here.storage.get("saved-themes")!);

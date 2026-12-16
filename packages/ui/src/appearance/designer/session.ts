@@ -185,6 +185,9 @@ export function createDesignerSession(
 ) {
   let state = EMPTY;
   let serial = 0;
+  // A checked design the store refused stays in this window. Sending the same draft again
+  // retries the save without asking the agent for a different design.
+  let unsaved: { key: string; theme: DesignedTheme } | undefined;
   /** The question out now; null when none is. */
   let out: { stop(): void } | null = null;
   /**
@@ -236,6 +239,16 @@ export function createDesignerSession(
     // Refining: the theme in use goes with the question, so only what is asked for changes.
     const current: DesignedTheme | undefined = refine ? host.current() : undefined;
     const about = refine ? host.inUse?.() : undefined;
+    const key = JSON.stringify([
+      text,
+      typed,
+      choice.subscription,
+      choice.model,
+      choice.effort,
+      refine ? host.mark() : null,
+    ]);
+    const retry = unsaved?.key === key ? unsaved.theme : undefined;
+    unsaved = undefined;
     change({ asking: true, failure: "", note: "", unavailable: null });
     // A silent bridge may never settle, even after Stop. Let the box go immediately.
     const cancel = clock.after(long ? long.totalMs + BACKSTOP_MS : ASK_TIME_LIMIT_MS, () => {
@@ -245,18 +258,20 @@ export function createDesignerSession(
     });
     let end: AgentAskEnd | "late" | "stopped" | undefined;
     try {
-      end = await Promise.race([
-        interrupted,
-        bridge.invoke({
-          type: "askAgent",
-          subscription: choice.subscription,
-          model: choice.model,
-          ...(choice.effort === undefined ? {} : { effort: choice.effort }),
-          prompt: themeQuestion(text, current),
-          schema: THEME_SCHEMA,
-          ...(long ? { wait: "long" as const } : {}),
-        }),
-      ]);
+      end = retry
+        ? { answer: retry }
+        : await Promise.race([
+            interrupted,
+            bridge.invoke({
+              type: "askAgent",
+              subscription: choice.subscription,
+              model: choice.model,
+              ...(choice.effort === undefined ? {} : { effort: choice.effort }),
+              prompt: themeQuestion(text, current),
+              schema: THEME_SCHEMA,
+              ...(long ? { wait: "long" as const } : {}),
+            }),
+          ]);
     } catch {
       end = undefined;
     } finally {
@@ -289,7 +304,10 @@ export function createDesignerSession(
     if (out !== asked) return { stopped: true };
     out = null;
     const kept = refine ? host.refine(theme) : host.keep(theme);
-    if ("refused" in kept) return failed(kept.refused);
+    if ("refused" in kept) {
+      unsaved = { key, theme };
+      return failed(kept.refused);
+    }
     const updated = refine && "copied" in kept && !kept.copied;
     const reply = replyFor(updated, kept.name, kept.session === true);
     change({
@@ -343,6 +361,7 @@ export function createDesignerSession(
     },
     type(question: string) {
       if (out !== null) return;
+      unsaved = undefined;
       change({ question: question.slice(0, QUESTION_MAX_CHARS), failure: "", note: "" });
     },
     ask,

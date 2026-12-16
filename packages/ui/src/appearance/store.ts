@@ -69,6 +69,22 @@ const MODE_WORDS: Record<ModeChoice, string> = { system: "System", light: "Light
 /** The most picks Undo can step back through. */
 const PICK_LIMIT = 24;
 
+/** Limit new saves only. Earlier builds or simultaneous changes in two windows can leave more. */
+const SAVED_LIMIT = 200;
+
+type Refusal = { refused: string };
+
+function atCapacity(
+  at: Appearance,
+  name: string,
+  action: "save" | "bring back",
+): Refusal | undefined {
+  if (at.saved.length < SAVED_LIMIT) return;
+  return {
+    refused: `Couldn't ${action} ${name}: you already have ${SAVED_LIMIT} themes, the most Clawtrate keeps. Delete one, then try again.`,
+  };
+}
+
 /** What Undo needs to take a theme away again, or bring one back. */
 export type KeptTheme = {
   theme: Theme;
@@ -631,7 +647,7 @@ export function createAppearanceStore(host: AppearanceHost) {
    * Keep `theme` among the saved ones (a new one first, an edited one where it was) and use it for
    * both appearances. `show` shows that appearance unless System is chosen.
    */
-  function saveTheme(theme: Omit<Theme, "saved">, show?: Mode): KeptTheme {
+  function saveTheme(theme: Omit<Theme, "saved">, show?: Mode): KeptTheme | Refusal {
     // Whoever calls this, what is kept is colours read here and written out as `#rrggbb`.
     const checked = (palette: Palette): Palette => {
       const out = {} as Palette;
@@ -644,13 +660,20 @@ export function createAppearanceStore(host: AppearanceHost) {
     };
     const light = checked(theme.light);
     const dark = checked(theme.dark);
+    // A different window can fill the last place before its storage event arrives.
+    if (!read().saved.some((each) => each.id === theme.id)) follow(STAMP_KEY);
     const at = read();
     const editing = at.saved.findIndex((each) => each.id === theme.id);
+    const name = cleanName(theme.name) || "Untitled";
+    if (editing < 0) {
+      const full = atCapacity(at, name, "save");
+      if (full) return full;
+    }
     // Made by the theme designer: as the caller says, else as the theme saved over was.
     const designed = theme.designed ?? (editing >= 0 ? at.saved[editing]!.designed : undefined);
     const kept: Theme = {
       id: editing >= 0 ? theme.id : newThemeId(),
-      name: uniqueName(cleanName(theme.name) || "Untitled", editing >= 0 ? theme.id : undefined),
+      name: uniqueName(name, editing >= 0 ? theme.id : undefined),
       light,
       dark,
       saved: true,
@@ -828,25 +851,29 @@ export function createAppearanceStore(host: AppearanceHost) {
     uniqueName,
     saveTheme,
     /** A copy of a theme, saved and used: "NAME copy". `unkept` says whether it was kept. */
-    duplicateTheme(id: string): Theme | null {
+    duplicateTheme(id: string): Theme | Refusal | null {
       const theme = find(read(), id);
       if (!theme) return null;
-      return saveTheme({
+      const result = saveTheme({
         id: "",
         name: uniqueName(copyStem(theme.name)),
         ...themeSettings(theme, "write"),
         light: theme.light,
         dark: theme.dark,
-      }).theme;
+      });
+      return "refused" in result ? result : result.theme;
     },
     deleteTheme,
     /**
      * Undo for a delete: the theme back where it stood, and back in use where it was. False when it
      * lasts for this session.
      */
-    restoreTheme(undo: KeptTheme): boolean {
+    restoreTheme(undo: KeptTheme): boolean | Refusal {
+      follow(STAMP_KEY);
       const at = read();
       if (at.saved.some((theme) => theme.id === undo.theme.id)) return true;
+      const full = atCapacity(at, undo.theme.name, "bring back");
+      if (full) return full;
       const saved = [...at.saved];
       saved.splice(Math.min(undo.at, saved.length), 0, undo.theme);
       const back = (side: Mode) =>
@@ -887,6 +914,7 @@ export function createAppearanceStore(host: AppearanceHost) {
         { id: "", name: checked.name, light: checked.light, dark: checked.dark, ...made },
         side,
       );
+      if ("refused" in kept) return { ok: false as const, line: kept.refused };
       return { ok: true as const, theme: kept.theme, undo: kept, kept: kept.kept };
     },
     /**
@@ -913,10 +941,14 @@ export function createAppearanceStore(host: AppearanceHost) {
     /** A theme file's text, imported as a new theme and used; or the line that says why not. */
     importTheme(
       text: string,
-    ): { ok: true; theme: Theme; line: string; kept: boolean } | { ok: false; line: string } {
+    ):
+      | { ok: true; theme: Theme; line: string; kept: boolean }
+      | { ok: false; line: string; full?: true } {
       const file = readThemeFile(text);
       if (!file.ok) return file;
-      const { theme, kept } = saveTheme({ id: "", ...file });
+      const result = saveTheme({ id: "", ...file });
+      if ("refused" in result) return { ok: false, line: result.refused, full: true };
+      const { theme, kept } = result;
       const colorsOnly = file.extras && !file.scene && !file.look && !file.layout;
       return { ok: true, theme, line: THEME_FILE_LINES.imported(theme.name, colorsOnly), kept };
     },
