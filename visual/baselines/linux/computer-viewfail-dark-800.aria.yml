@@ -28,14 +28,17 @@
       - list "Juniper's tasks":
         - listitem:
           - button "Heat pump vs. gas furnace"
+          - button "Settle Heat pump vs. gas furnace"
         - listitem:
           - button "Library e-book apps compared"
+          - button "Settle Library e-book apps compared"
         - listitem:
           - button "Caffeine cutoff time"
+          - button "Settle Caffeine cutoff time"
         - listitem:
           - button "Main"
         - listitem:
-          - button "Archived"
+          - button "Settled"
   - status
   - button "Routines"
   - button "127.0.0.1:18789, connected. Open the gateway menu."
