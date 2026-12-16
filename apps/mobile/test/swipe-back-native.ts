@@ -2,13 +2,17 @@ import { act, type ReactTestInstance } from "react-test-renderer";
 import type { PanResponderCallbacks } from "react-native";
 import { animatedNative } from "./animated-native.ts";
 
+/** Each animation started, with the value it moves and whether it is driven natively. */
+export const started: { value: object; native: boolean }[] = [];
+
 export function swipeBackNative() {
   const motion = animatedNative();
   const animate = (
     value: InstanceType<typeof motion.Animated.Value>,
-    { toValue }: { toValue: number },
+    { toValue, useNativeDriver }: { toValue: number; useNativeDriver: boolean },
   ) => ({
     start(done?: (result: { finished: boolean }) => void) {
+      started.push({ value, native: useNativeDriver });
       value.setValue(toValue);
       done?.({ finished: true });
     },
@@ -17,6 +21,7 @@ export function swipeBackNative() {
   return {
     ...motion,
     Animated: { ...motion.Animated, timing: animate, spring: animate },
+    Easing: { ...motion.Easing, out: (easing: unknown) => easing, cubic: (value: number) => value },
     PanResponder: {
       create: (callbacks: PanResponderCallbacks) => ({ panHandlers: callbacks }),
     },

@@ -137,17 +137,20 @@ export function SwipeBack({
       const done = () => {
         if (drag.current === active) settle(complete);
       };
+      // The page the swipe reveals moves with `offset` until React drops that motion as the swipe
+      // settles. Driven natively, the value's last write landed after React's and left that page
+      // off to the left (#3217); driven from JS, it lands in order.
       if (active.reduce) done();
       else if (complete)
         Animated.timing(offset, {
           toValue: actions.current.width,
           duration: 140,
-          useNativeDriver: true,
+          useNativeDriver: false,
         }).start(({ finished }) => {
           if (finished) done();
         });
       else
-        Animated.spring(offset, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start(
+        Animated.spring(offset, { toValue: 0, useNativeDriver: false, bounciness: 0 }).start(
           ({ finished }) => {
             if (finished) done();
           },

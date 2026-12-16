@@ -41,13 +41,14 @@ import { themeFor, ThemeContext, useBubbleChoice } from "../src/theme/index.ts";
 import { removeLegacyConversationSettings } from "../src/reads-store.ts";
 import type { ReadsStore } from "../src/reads.ts";
 import { DARK, TOUCH } from "../src/theme/tokens.ts";
-import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
+import { started, startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import type { Panes, WindowShape } from "../src/presentation/panes.ts";
 import type { Permission } from "../src/host/push.ts";
 import type { Push, PushChoices, PushKind } from "../src/push.ts";
 
 const native = vi.hoisted(() => ({
+  reduceMotion: true,
   focus: vi.fn(),
   copy: vi.fn(),
   settings: { get: vi.fn(), set: vi.fn() },
@@ -80,7 +81,7 @@ vi.mock("react-native", async () => {
     ...(await import("./swipe-back-native.ts")).swipeBackNative(),
     AccessibilityInfo: {
       addEventListener: () => ({ remove: () => {} }),
-      isReduceMotionEnabled: async () => true,
+      isReduceMotionEnabled: async () => native.reduceMotion,
       sendAccessibilityEvent: native.focus,
     },
     AppState: native.app,
@@ -1859,6 +1860,36 @@ describe("F-206: Notifications in iPhone Settings", () => {
     renderer.root
       .findAll((node) => (node.type as string) === "Text" && !hidden(node))
       .map((node) => textOf(node));
+
+  it("#3217: a swipe back from their page settles from JS, finished or let go early, so React alone decides where Settings sits after it", async () => {
+    native.reduceMotion = false;
+    try {
+      const { renderer } = open("granted");
+      await act(async () => {});
+      const swipe = async (dx: number) => {
+        press(renderer, "notifications");
+        await act(async () => {});
+        const front = swipeHandlers(renderer.root)[0]!;
+        const offset = (front.props.style as { transform: [{ translateX: object }] }).transform[0]
+          .translateX;
+        const gesture = await startSwipe(front);
+        expect(gesture.captured).toBe(true);
+        await gesture.release(dx);
+        return started.filter((each) => each.value === offset);
+      };
+      const finished = await swipe(250);
+      expect(finished.map((each) => each.native)).toEqual([false]);
+      expect(host(renderer, "notifications-settings")).toEqual([]);
+      const early = await swipe(40);
+      expect(early.map((each) => each.native)).toEqual([false]);
+      expect(host(renderer, "notifications-settings")).toHaveLength(1);
+      press(renderer, "notifications-back");
+      expect(host(renderer, "notifications-settings")).toEqual([]);
+      act(() => renderer.unmount());
+    } finally {
+      native.reduceMotion = true;
+    }
+  });
 
   it("not asked yet: a row that shows the system's dialog when pressed", () => {
     const { renderer, ask } = open("undetermined");

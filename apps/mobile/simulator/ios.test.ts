@@ -4863,6 +4863,7 @@ describe("the iOS app", () => {
           waitFor({ id: "settings" }, 20_000),
           still,
         ]);
+        await shoot("duo-settings-after-swipe-back");
         expect
           .soft(await placed(), "Settings after a swipe back from Notifications")
           .toEqual(before);
