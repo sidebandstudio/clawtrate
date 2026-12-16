@@ -66,9 +66,14 @@ function compile(helpers: string, scratch: string): void {
 export function checkHaptics(app: string): void {
   const file = join(app, "Contents", "Helpers", HAPTICS_FILE);
   execFileSync("codesign", ["--verify", "--strict", file]);
-  const loaded = { exports: {} as { perform?: unknown } };
+  const loaded = { exports: {} as { perform?: unknown; forceClick?: unknown } };
   process.dlopen(loaded, file);
-  const { perform } = loaded.exports;
-  if (typeof perform !== "function" || perform(0) !== false)
+  const { perform, forceClick } = loaded.exports;
+  if (
+    typeof perform !== "function" ||
+    perform(0) !== false ||
+    // Present, never called here: the setting it reads is the person's own.
+    typeof forceClick !== "function"
+  )
     throw new Error(`${HAPTICS_FILE} did not load as the trackpad feedback module.`);
 }

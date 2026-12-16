@@ -1,6 +1,7 @@
 // Trackpad feedback on a Mac: the main process's gate in front of the native module (the pattern for
-// each moment, only the window in front, never in quick succession), its loading, what the preload
-// lets cross, and, on a Mac, the module itself built as packaging builds it.
+// each moment, only the window in front, only while the Mac's own setting is on, never in quick
+// succession), its loading, what the preload lets cross, and, on a Mac, the module itself built as
+// packaging builds it. The Mac's setting is always a stand-in here: no test reads or writes it.
 
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,18 +10,20 @@ import { HAPTIC_GAP_MS, HAPTICS_FILE, hapticGate, loadHaptics } from "../src/mai
 import type { DesktopHostApi } from "../src/preload/index.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 
-/** A gate over a stand-in for the native call, on a clock the test moves. */
+/** A gate over a stand-in for the native module and the Mac's setting, on a clock the test moves. */
 function gate() {
   const performed: number[] = [];
   let clock = 1_000;
+  const mac = { setting: null as unknown };
   const pass = hapticGate(
-    (pattern) => performed.push(pattern),
+    { perform: (pattern) => performed.push(pattern), forceClick: () => mac.setting },
     () => clock,
   );
   const front = { isFocused: () => true };
   return {
     performed,
     front,
+    mac,
     at(ms: number) {
       clock = 1_000 + ms;
     },
@@ -63,6 +66,32 @@ describe("trackpad feedback in the main process", () => {
     expect(performed).toEqual([0]);
   });
 
+  it("follows the Mac's own trackpad setting at each moment: off plays nothing, on or never set plays", () => {
+    const { performed, front, mac, at, pass } = gate();
+    mac.setting = false;
+    at(0);
+    expect(pass("align", front)).toBe(false);
+    expect(pass("confirm", front)).toBe(false);
+    expect(performed).toEqual([]);
+    // Turned on, it counts at once, and the moments refused took no time from the next.
+    mac.setting = true;
+    at(1);
+    expect(pass("align", front)).toBe(true);
+    // Never set is the Mac's default: on.
+    mac.setting = null;
+    at(100);
+    expect(pass("lift", front)).toBe(true);
+    mac.setting = undefined;
+    at(200);
+    expect(pass("return", front)).toBe(true);
+    expect(performed).toEqual([0, 1, 1]);
+    // Off again, read at the next moment without a restart.
+    mac.setting = false;
+    at(300);
+    expect(pass("confirm", front)).toBe(false);
+    expect(performed).toEqual([0, 1, 1]);
+  });
+
   it("gives a step at most once in 68 ms, and any other moment once in 45 ms", () => {
     expect(HAPTIC_GAP_MS).toEqual({ align: 68, other: 45 });
     const { performed, front, at, pass } = gate();
@@ -89,14 +118,16 @@ describe("trackpad feedback in the main process", () => {
 });
 
 describe("the native module's loading", () => {
-  it("is its perform, called with the pattern alone", () => {
+  it("is its perform, called with the pattern alone, and its read of the Mac's setting", () => {
     const perform = vi.fn(() => true);
+    const forceClick = vi.fn(() => false);
     const loaded = loadHaptics("/app/Contents/Resources", (module, file) => {
       expect(file).toBe(join("/app/Contents/Helpers", HAPTICS_FILE));
-      module.exports = { perform };
+      module.exports = { perform, forceClick };
     });
-    loaded?.(1);
+    loaded?.perform(1);
     expect(perform).toHaveBeenCalledExactlyOnceWith(1);
+    expect(loaded?.forceClick()).toBe(false);
   });
 
   it("is nothing where the module is missing, fails to load or has no perform", () => {
@@ -107,6 +138,10 @@ describe("the native module's loading", () => {
     ).toBeNull();
     expect(
       loadHaptics("/app/Contents/Resources", (module) => (module.exports = { other: () => {} })),
+    ).toBeNull();
+    // An older module without the setting's read is not used.
+    expect(
+      loadHaptics("/app/Contents/Resources", (module) => (module.exports = { perform: () => {} })),
     ).toBeNull();
     // A development build's Resources, with no Helpers beside them.
     expect(loadHaptics(join(tempDir("haptics-"), "Resources"))).toBeNull();
@@ -158,9 +193,13 @@ describe.runIf(process.platform === "darwin")(
     it("loads through Node-API and asks for nothing outside an app with a key window", () => {
       const helpers = tempDir("haptics-");
       buildHaptics(helpers);
-      const loaded = { exports: {} as { perform?: (pattern: unknown) => unknown } };
+      const loaded = {
+        exports: {} as { perform?: (pattern: unknown) => unknown; forceClick?: unknown },
+      };
       process.dlopen(loaded, join(helpers, HAPTICS_FILE));
       expect(typeof loaded.exports.perform).toBe("function");
+      // Present; never called here, since it reads this Mac's own setting.
+      expect(typeof loaded.exports.forceClick).toBe("function");
       for (const pattern of [0, 1, 2, 3, -1, "align", undefined])
         expect(loaded.exports.perform!(pattern)).toBe(false);
     });

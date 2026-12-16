@@ -837,10 +837,10 @@ async function main(): Promise<void> {
     writeWindowBackground(join(app.getPath("userData"), "window-background"), color);
   });
   // Trackpad feedback on a Mac, from the module packaging builds into the app; none without it.
-  const performHaptic =
+  const nativeHaptics =
     process.platform === "darwin" && app.isPackaged ? loadHaptics(process.resourcesPath) : null;
-  if (performHaptic) {
-    const haptic = hapticGate(performHaptic, () => performance.now());
+  if (nativeHaptics) {
+    const haptic = hapticGate(nativeHaptics, () => performance.now());
     ipcMain.on("clawtrate:haptic", (event, raw: unknown) => {
       if (window && fromAppPage(event)) haptic(raw, window);
     });

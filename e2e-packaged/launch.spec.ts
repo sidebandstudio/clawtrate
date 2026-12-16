@@ -217,12 +217,14 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // validated, never the raw link, `onMenuShortcut` hears a menu choice,
   // `zoomFactor` reads the page's zoom for the title row (titlebar.css), and
   // `notifications` keeps each bot's switch and hears the
-  // notification the person chose; anything else here is a regression.
+  // notification the person chose, and on a Mac `haptic` sends a kind word for the trackpad;
+  // anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
     "chooseFolder",
     "desktopUpdates",
     "gatewayWelcomeSeen",
+    ...(process.platform === "darwin" ? ["haptic"] : []),
     "hello",
     "notifications",
     "onChatLink",
