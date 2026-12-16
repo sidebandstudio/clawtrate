@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { folderHolds } from "./retry.ts";
+import { mayGoAgain } from "./recovery.ts";
 import { sep } from "node:path";
 import {
   cleanText,
@@ -381,6 +382,12 @@ const turnLinks = (links: readonly TaskLink[]): TurnLink[] =>
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** A turn that could not start, in the engine's own line for the person, which is kept as it is. */
+/** Whether a restart's attempt of `turn` may still go at `now`: still running, and within its limits. */
+function stillGoes(state: StateView, turn: Running, now: number): boolean {
+  const kept = state.turn(turn.id);
+  return kept?.status === "running" && mayGoAgain(state, kept, now);
+}
+
 class LineError extends Error {}
 
 /** A turn that did not start because its subscription's folder moved or changed. */
@@ -494,8 +501,16 @@ interface Running {
   readonly whole: Set<string>;
   /** The model it asked its agent for, once known: a refusal of it names it. */
   model?: string | undefined;
-  /** When it began, by the runner's clock: its time limit counts from then. */
+  /** When it first began, by the runner's clock: its time limit counts from then. */
   startedAt?: number;
+  /**
+   * Which attempt of the turn this is: 1 for its first, one more for each a restart put back. The
+   * commands it reports under are its own: `prefix`, the turn's id for the first, a fresh one after.
+   */
+  generation: number;
+  prefix: string;
+  /** Its input is being given to the agent's program: past here a restart never runs it again. */
+  sending: boolean;
   /** Its stop at the engine's time limit has been asked for. */
   limitReached?: boolean;
 }
@@ -508,6 +523,9 @@ function newRunning(id: string, taskId: string): Running {
   return {
     id,
     taskId,
+    generation: 1,
+    prefix: id,
+    sending: false,
     count: 0,
     started: false,
     answered: false,
@@ -603,7 +621,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ? undefined
       : record.commit({ id: `${REPORT_ID_PREFIX}${id}`, kind, payload, at: clock.now() });
   const report = (turn: Running, kind: string, payload: Payload) =>
-    commitAs(turn.taskId, `${turn.id}:${++turn.count}`, kind, { turnId: turn.id, ...payload });
+    commitAs(turn.taskId, `${turn.prefix}:${++turn.count}`, kind, { turnId: turn.id, ...payload });
 
   /**
    * Tells the turn's task what a step on the bot's skills left as it was, each thing once: what was
@@ -688,7 +706,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       resetsAt: Number.isFinite(resetsAt) ? resetsAt : null,
     };
     if (turn.warnings.more > 0) {
-      commitAs(turn.taskId, `${turn.id}:warnings`, "turn.notice", {
+      commitAs(turn.taskId, `${turn.prefix}:warnings`, "turn.notice", {
         taskId: turn.taskId,
         more: turn.warnings.more,
         agent: turn.warnings.agent,
@@ -701,7 +719,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (status === "finished") markAnswered(turn);
     // A usage limit is the subscription's: a bot on another one goes on.
     if (failure?.kind === "usage_limit" && turn.session !== undefined) {
-      commitAs(turn.taskId, `${turn.id}:out`, "subscription.out", {
+      commitAs(turn.taskId, `${turn.prefix}:out`, "subscription.out", {
         subscriptionId: turn.session.subscription,
         until: failed?.resetsAt ?? null,
       });
@@ -732,7 +750,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const subscriptionId = turn.session.subscription;
     // Read first, so a turn on a subscription in use writes nothing more.
     const marked = record.view((state) => state.subscriptionState(subscriptionId)?.outAt != null);
-    if (marked) commitAs(turn.taskId, `${turn.id}:back`, "subscription.back", { subscriptionId });
+    if (marked)
+      commitAs(turn.taskId, `${turn.prefix}:back`, "subscription.back", { subscriptionId });
   };
 
   /**
@@ -757,7 +776,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (bot.home === undefined) return;
     const subscription = record.view((state) => state.subscription(bot.subscription ?? bot.agent));
     const report = (payload: Payload) =>
-      commitAs(turn.taskId, `${turn.id}:home`, "subscription.home", payload);
+      commitAs(turn.taskId, `${turn.prefix}:home`, "subscription.home", payload);
     if (subscription === undefined || !homeChecked(subscription, report)) {
       throw new HomeChangedError(homeChangedLine(subscription?.name ?? bot.agent, true));
     }
@@ -783,7 +802,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (turn.ended || turn.limitReached || turn.startedAt === undefined) continue;
       if (clock.now() - turn.startedAt < limit) continue;
       turn.limitReached = true;
-      commitAs(turn.taskId, `${turn.id}:limit`, "turn.limit", { turnId: turn.id });
+      commitAs(turn.taskId, `${turn.prefix}:limit`, "turn.limit", { turnId: turn.id });
     }
   };
   /**
@@ -934,7 +953,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const text = failureText(notice.text, LINE_WARNING_CHARS);
     if (text === null) return;
     turn.warnings.said += 1;
-    commitAs(taskId, `${turn.id}:warning:${turn.warnings.said}`, "turn.notice", {
+    commitAs(taskId, `${turn.prefix}:warning:${turn.warnings.said}`, "turn.notice", {
       taskId,
       agent: held.agent,
       warning: text,
@@ -1180,12 +1199,26 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   const run = async (turn: Running): Promise<void> => {
     const { task: queuedTask, messages, turns } = record.snapshot(turn.taskId);
-    const queued = turns.find((each) => each.id === turn.id && each.status === "queued");
+    const attempt = record.view((state) => state.attempt(turn.id));
+    // A turn a restart put back while it ran goes again from its begin, once (`turns/recovery.ts`).
+    const resuming = turns.some(
+      (each) =>
+        each.id === turn.id &&
+        each.status === "running" &&
+        attempt?.phase === "queued" &&
+        attempt.recoveredAt !== null,
+    );
+    const queued = turns.find(
+      (each) => each.id === turn.id && (each.status === "queued" || resuming),
+    );
     const message = messages.find((each) => each.id === queued?.messageId);
     // Stopped or cancelled while it waited.
     if (queuedTask === undefined || message === undefined) return;
     // Sent for a machine bots work on: it runs there or nowhere, so here it stays queued.
     if (queued?.worksOn !== undefined) return;
+    turn.generation =
+      attempt?.phase === "queued" ? attempt.generation : (attempt?.generation ?? 0) + 1;
+    if (turn.generation > 1) turn.prefix = `${turn.id}~${turn.generation}`;
     // The bot as resolved, and the record as it was when resolving began: when any setting it runs
     // on changed meanwhile, it is resolved again, at most `RESOLVE_TRIES` times, then the turn fails
     // and nothing starts. From here to its begin nothing waits, so the turn runs on one set of
@@ -1243,20 +1276,32 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const { choice, fastUnavailable } = choiceFor(task, bot, models);
     turn.model = choice.model;
     // The subscription is kept on the turn as it begins: what it reports, and how it ends, are
-    // that subscription's, whatever the bot runs on later.
-    const begun = mustCommit(turn.taskId, `${turn.id}:${++turn.count}`, "turn.begin", {
+    // that subscription's, whatever the bot runs on later. So are its model and folder, which a
+    // restart's attempt must still be on.
+    const on = {
       turnId: turn.id,
-      canSteer,
-      fastUnavailable,
       subscriptionId: subscription,
-    });
-    // Begun only by its own `turn.began`: a retry cancelled at its begin is never run.
+      ...(choice.model === undefined ? {} : { model: choice.model }),
+      folder: bot.folder,
+    };
+    const begun = resuming
+      ? mustCommit(turn.taskId, `${turn.prefix}:${++turn.count}`, "turn.resume", on)
+      : mustCommit(turn.taskId, `${turn.prefix}:${++turn.count}`, "turn.begin", {
+          ...on,
+          canSteer,
+          fastUnavailable,
+        });
+    // Begun only by its own `turn.began`: a retry cancelled at its begin is never run. A turn a
+    // restart put back that may not go again was ended by its `turn.resume`, as a restart ends one.
     const began = begun?.events.some(
-      (event) => event.kind === "turn.began" && event.payload.turnId === turn.id,
+      (event) =>
+        (event.kind === "turn.began" || event.kind === "turn.resumed") &&
+        event.payload.turnId === turn.id,
     );
     if (began !== true) return;
     active.set(turn.taskId, turn);
-    turn.startedAt = clock.now();
+    // Its time limit counts from when it first began, whatever restarts came between.
+    turn.startedAt = record.view((state) => state.firstAttempt(turn.id)?.startedAt) ?? clock.now();
     watchLimits();
     try {
       checkHome(turn, bot);
@@ -1270,6 +1315,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         turn,
       ));
       if (turn.stopRequested) return finish(turn, "stopped");
+      // A restart's attempt is held to its limits again before its input goes: past its time limit
+      // it stops as the limit stops a turn; its task archived meanwhile, it stops.
+      if (resuming && !record.view((state) => stillGoes(state, turn, clock.now()))) {
+        setImmediate(() => void closeSession(turn.taskId, held));
+        checkLimits();
+        return finish(turn, "stopped");
+      }
       // Checked again once its session is open, before the program is given anything: the folder
       // on disk, and for a retry the folder it may run in. A changed one gives it nothing, and the
       // session opened on it is not kept.
@@ -1317,11 +1369,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         ? []
         : record.view((state) => state.lateReplies(task.id, message.ordinal));
       const replies = late.map((each) => each.id);
-      mustCommit(turn.taskId, `${turn.id}:handed`, "turn.hand", {
+      // The attempt is `sending` in this commit, flushed before the input goes: a restart from
+      // here on never gives it again.
+      mustCommit(turn.taskId, `${turn.prefix}:handed`, "turn.hand", {
         turnId: turn.id,
         told,
         ...(replies.length === 0 ? {} : { replies }),
       });
+      turn.sending = true;
       const links = turnLinks(message.links);
       // A command's turn gives the program its words first, so the next ordinary turn hands it
       // over. A conversation that goes on is given it only as a note: its agent gives it no history.
@@ -1373,7 +1428,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       }
     } catch (error) {
       if (!(error instanceof EngineClosingError)) return failed(turn, error);
-      finish(turn, "stopped");
+      // The engine closing is not a Stop: a turn whose input never went is left as it is, its
+      // start put back, and the next start runs it (`turns/recovery.ts`).
+      if (turn.sending) finish(turn, "stopped");
       throw error;
     }
     await turn.whenEnded;

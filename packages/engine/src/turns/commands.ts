@@ -41,6 +41,7 @@ import {
 } from "../wire/frames.ts";
 import type { BotRow } from "../bots/record.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
+import { mayGoAgain, recoverable, whyNotResumed } from "./recovery.ts";
 import type {
   AgentRequest,
   Command,
@@ -1037,14 +1038,48 @@ const RUNNER: Record<string, Decider> = {
         };
       }
     }
+    const model = text(command, "model");
+    const folder = text(command, "folder");
     const payload = {
       turnId: turn.id,
       canSteer: command.payload.canSteer === true,
       fastUnavailable: command.payload.fastUnavailable === true,
       ...(subscriptionId === undefined ? {} : { subscriptionId }),
+      ...(model === undefined ? {} : { model }),
+      ...(folder === undefined ? {} : { folder }),
       handed: turn.handed,
     };
     return { events: [{ kind: "turn.began", taskId: turn.taskId, payload }], effects: [] };
+  },
+
+  /**
+   * A turn a restart put back while it ran begins its new attempt, on what it began on. One whose
+   * bot moved to another subscription, model or folder since, whose subscription's folder changed,
+   * or that may no longer go again (asked to stop, its task archived, past its time limit), ends
+   * instead, as a restart ends a turn.
+   */
+  "turn.resume"(state, command) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    if (turn?.status !== "running") return NOTHING;
+    const attempt = state.attempt(turn.id);
+    if (attempt?.phase !== "queued" || attempt.recoveredAt === null) return NOTHING;
+    const on = {
+      subscriptionId: text(command, "subscriptionId") ?? "",
+      model: text(command, "model") ?? null,
+      folder: text(command, "folder") ?? "",
+    };
+    // Checked again as it begins: stopped, archived, past its time limit, or moved since.
+    if (!mayGoAgain(state, turn, command.at) || whyNotResumed(state, turn, on) !== undefined) {
+      return { events: endedByRestart(state, turn), effects: [] };
+    }
+    const payload = {
+      turnId: turn.id,
+      generation: attempt.generation,
+      subscriptionId: on.subscriptionId,
+      ...(on.model === null ? {} : { model: on.model }),
+      folder: on.folder,
+    };
+    return { events: [{ kind: "turn.resumed", taskId: turn.taskId, payload }], effects: [] };
   },
 
   /** The turn's input is being given to the agent's program, with the unlinks its note tells. */
@@ -1356,28 +1391,43 @@ const RUNNER: Record<string, Decider> = {
   },
 
   /**
-   * At start: what the last process left running is stopped, as the engine restarting stopped it.
-   * The turn's `engine-restarted` is the whole record of it: no line is written in its task.
+   * At start: a turn the last process left with its input never given to its agent goes again,
+   * its start back where it was in its lane (`turns/recovery.ts`). Anything else it left running
+   * is stopped, as the engine restarting stopped it. The turn's `engine-restarted` is the whole
+   * record of it: no line is written in its task.
    */
-  "turns.recover"(state) {
+  "turns.recover"(state, command) {
     const events: NewEvent[] = [];
     for (const turn of state.unfinishedTurns()) {
       const { id: turnId, taskId } = turn;
-      events.push({
-        kind: "turn.ended",
-        taskId,
-        payload: {
-          turnId,
-          status: "stopped",
-          failureKind: "engine-restarted",
-          ...ranOn(turn),
-          handed: turn.handed,
-        },
-      });
-      events.push(...settledHandoff(state, turn, "stopped"));
+      if (recoverable(state, turn, command.at)) {
+        const generation = (state.attempt(turnId)?.generation ?? 0) + 1;
+        events.push({ kind: "turn.recovering", taskId, payload: { turnId, generation } });
+        continue;
+      }
+      events.push(...endedByRestart(state, turn));
     }
     return { events, effects: [] };
   },
 };
+
+/** A turn ended stopped as the engine restarting stopped it, and the handoffs it settles. */
+function endedByRestart(state: StateView, turn: Turn): NewEvent[] {
+  const { id: turnId, taskId } = turn;
+  return [
+    {
+      kind: "turn.ended",
+      taskId,
+      payload: {
+        turnId,
+        status: "stopped",
+        failureKind: "engine-restarted",
+        ...ranOn(turn),
+        handed: turn.handed,
+      },
+    },
+    ...settledHandoff(state, turn, "stopped"),
+  ];
+}
 
 export const TURN_DECIDERS: Record<string, Decider> = { ...PERSON, ...RUNNER };
