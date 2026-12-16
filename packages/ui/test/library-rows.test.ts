@@ -2,7 +2,7 @@
 // picture, and where the instructions say a file changed. Every name is made up.
 import { describe, expect, it } from "vitest";
 import { sameDay, sentGroups } from "../src/work/SentInChat.tsx";
-import { THUMB_MAX_BYTES, wantsThumb } from "../src/work/Thumb.tsx";
+import { THUMB_EDGE, THUMB_MAX_BYTES, thumbSquare, wantsThumb } from "../src/work/Thumb.tsx";
 import { placeOf } from "../src/bots/Instructions.tsx";
 import type { SentRow } from "../src/work/sent-in-chat.ts";
 
@@ -88,5 +88,15 @@ describe("where the instructions say a file changed", () => {
       Where: "The gateway",
       theirs: "Use the gateway's",
     });
+  });
+});
+
+describe("a picture row's small picture", () => {
+  it("is the centred square of the picture, drawn no larger than the row needs", () => {
+    expect(thumbSquare(4000, 3000)).toEqual({ x: 500, y: 0, crop: 3000, side: THUMB_EDGE });
+    expect(thumbSquare(300, 1200)).toEqual({ x: 0, y: 450, crop: 300, side: THUMB_EDGE });
+    // A picture smaller than the square is never drawn larger than it is.
+    expect(thumbSquare(40, 20)).toEqual({ x: 10, y: 0, crop: 20, side: 20 });
+    expect(THUMB_EDGE).toBe(96);
   });
 });
