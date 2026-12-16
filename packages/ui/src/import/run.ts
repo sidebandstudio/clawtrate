@@ -3,6 +3,7 @@
 import {
   defaultAvatar,
   HostReplyLost,
+  MAX_UNRESOLVED_STARTS,
   pictureWithChoice,
   type AvatarChoice,
   type ClawtrateBridge,
@@ -426,6 +427,45 @@ type Bound = {
   stopped: boolean;
 };
 
+/**
+ * A start whose answer never came, as its notice says it: nothing known yet; nothing known, with
+ * a read on this connection saying no start has come yet, so it can be kept from starting later;
+ * it didn't start; or it didn't start and won't start later.
+ */
+export type UnresolvedStart = {
+  /** The press it came from: its notice's own, and their order. */
+  press: number;
+  state: "unknown" | "preventable" | "refused" | "settled";
+  /** Try again starts its bringing over again: only while no newer bringing over is held. */
+  canRetry: boolean;
+};
+
+/** The window's own hold on such a start: the host's reference never reaches what is drawn. */
+type HeldStart = {
+  /** The engine it went to. */
+  on: string;
+  /** The host's reference; null when there is none, or once it can no longer be read. */
+  ref: string | null;
+  /** The connection it went on, and the one its last "no start yet" was read on. */
+  sentOn: string;
+  readOn: string | null;
+  /** A read or a settle is out. */
+  busy: boolean;
+  /** The connection a read on the way back was last asked on: one each, never again on it. */
+  triedOn: string | null;
+  /** Prevent a late start was offered for it once: a notice that can't offer it again goes. */
+  offered: boolean;
+  /** Its bringing over as pressed: what Try again starts, and what a start found is shown as. */
+  bring: Pick<BringRun, "home" | "path" | "product" | "bots">;
+};
+
+/** A start's notice as the hook keeps it: with the engine it went to. */
+type Shown = Omit<UnresolvedStart, "canRetry"> & { on: string };
+
+/** A connection, as a key: its target and its hello. */
+const connectionKey = (connection: ConnectionState): string =>
+  `${connection.target}:${connection.hello}`;
+
 /** The chats a bringing over added to bots already here: what its Undo removes of them. */
 export const addedChats = (run: BringRun): number =>
   run.result?.bots.reduce((n, bot) => n + (bot.added ?? 0), 0) ?? 0;
@@ -445,8 +485,16 @@ const madeHere = (run: BringRun): number => {
  */
 export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | undefined) {
   const [run, setRun] = useState<BringRun | null>(null);
-  /** The engine a start went to whose outcome is unknown, until the person closes its notice. */
-  const [startUnsureOn, setStartUnsureOn] = useState<string | null>(null);
+  /**
+   * The starts whose outcome is unknown, oldest first, each until the person closes its notice or
+   * it is known; at most `MAX_UNRESOLVED_STARTS`, the host's own limit for this window.
+   */
+  const [starts, setStarts] = useState<Shown[]>([]);
+  const startList = useRef<Shown[]>([]);
+  /** Each one's hold, by press: kept out of what is drawn. */
+  const startHolds = useRef(new Map<number, HeldStart>());
+  /** The press whose "Prevent a late start" is being confirmed. */
+  const [confirming, setConfirming] = useState<number | null>(null);
   const held = useRef<BringRun | null>(null);
   const bound = useRef<Bound | null>(null);
   const runs = useRef(0);
@@ -569,17 +617,72 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     undoAfter.current = null;
   }, []);
 
+  const putStarts = useCallback((next: Shown[]) => {
+    startList.current = next;
+    setStarts(next);
+  }, []);
+  /** A start whose notice goes: the host forgets it too. */
+  const forgetStart = useCallback(
+    (press: number) => {
+      const hold = startHolds.current.get(press);
+      startHolds.current.delete(press);
+      if (hold?.ref != null)
+        void bridge.invoke({ type: "importRelease", ref: hold.ref }).catch(() => {});
+    },
+    [bridge],
+  );
+  const dropStart = useCallback(
+    (press: number) => {
+      forgetStart(press);
+      putStarts(startList.current.filter((each) => each.press !== press));
+      setConfirming((now) => (now === press ? null : now));
+    },
+    [forgetStart, putStarts],
+  );
+  /** A start whose outcome is unknown: its notice, in press order; past the limit the oldest goes. */
+  const addStart = useCallback(
+    (press: number, on: string, sentOn: string, ref: string | null, bring: HeldStart["bring"]) => {
+      startHolds.current.set(press, {
+        on,
+        ref,
+        sentOn,
+        readOn: null,
+        busy: false,
+        triedOn: null,
+        offered: false,
+        bring,
+      });
+      const next = [...startList.current, { press, on, state: "unknown" as const }].sort(
+        (a, b) => a.press - b.press,
+      );
+      const over = next.slice(0, Math.max(0, next.length - MAX_UNRESOLVED_STARTS));
+      for (const each of over) forgetStart(each.press);
+      putStarts(next.slice(over.length));
+      setConfirming((now) => (over.some((each) => each.press === now) ? null : now));
+    },
+    [forgetStart, putStarts],
+  );
+  const setStartState = useCallback(
+    (press: number, state: UnresolvedStart["state"]) =>
+      putStarts(
+        startList.current.map((each) => (each.press === press ? { ...each, state } : each)),
+      ),
+    [putStarts],
+  );
+
   const begin = useCallback(
     async (was: BringRun, mine: Bound) => {
       if (!live(mine)) return;
+      const sentOn = connectionKey(bridge.getState().connection);
       const bots = was.bots.map((bot) => bot.source);
       const first = was.bots[0]!.agent;
       const agent = was.bots.every((bot) => bot.agent === first)
         ? first
         : Object.fromEntries(was.bots.map((bot) => [bot.source, bot.agent]));
       let importId: string | null;
+      let ref: string | null = null;
       try {
-        ({ importId } = await bridge.invoke({
+        const started = await bridge.invoke({
           type: "importStart",
           home: was.home,
           ...(was.path === undefined ? {} : { path: was.path }),
@@ -587,7 +690,9 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
           agent,
           pictures: listedPictures(bots),
           stamp: stamp(),
-        }));
+        });
+        importId = started.importId;
+        if (started.importId === null) ref = started.ref ?? null;
       } catch (error) {
         // The host's answer lost on the way to the window: whether it started isn't known.
         if (error instanceof HostReplyLost) importId = null;
@@ -601,8 +706,13 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       }
       if (importId === null) {
         // Sent, and whether it started is unknown: it is never sent again, nothing more is done
-        // for this bringing over, and the notice says so on that engine until it is closed.
-        if (!gone.current) setStartUnsureOn(mine.engine);
+        // for this bringing over by itself, and its notice says so on that engine until it is
+        // closed or known. With the host's reference, it is read on the way back to that engine.
+        if (!gone.current) {
+          const { home, path, product, bots } = was;
+          const bring = { home, product, bots, ...(path === undefined ? {} : { path }) };
+          addStart(mine.run, mine.engine, sentOn, ref, bring);
+        }
         if (bound.current === mine && held.current !== null)
           put({ ...held.current, starting: false, unconfirmed: true });
         return;
@@ -619,7 +729,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       put(now);
       if (now.stopped) stopOnce(importId, mine.engine);
     },
-    [bridge, live, put, stamp, stopOnce],
+    [bridge, live, put, stamp, stopOnce, addStart],
   );
 
   const check = useCallback(async () => {
@@ -923,7 +1033,6 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   }, [run, undo]);
   // Shown only on the engine it is on: another engine's bots aren't this one's to open or undo.
   const away = run !== null && (run.on == null || (engine !== null && engine !== run.on));
-  const dismissStartUnsure = useCallback(() => setStartUnsureOn(null), []);
   /**
    * Check again: the run whose end wasn't known is followed again by its id, on its engine, with
    * the same bounded reads. Its rows change only once a read says it ended.
@@ -942,6 +1051,194 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     const was = held.current;
     if (was?.unsettled !== undefined) put({ ...was, noticeHidden: true });
   }, [put]);
+
+  /**
+   * What became of a start whose answer never came: read once, on the connection the app is on
+   * now and on the engine it went to, through the host's reference. Started, its notice goes, and
+   * it is followed as any run is while no newer bringing over is held; refused or kept from
+   * starting, its notice says so; with no start yet, it can be kept from starting later, on this
+   * connection only. Not read, it stays as it was.
+   */
+  const readStart = useCallback(
+    async (press: number) => {
+      const hold = startHolds.current.get(press);
+      const now = bridge.getState().connection;
+      if (hold?.ref == null || hold.busy || engineOf(now) !== hold.on) return;
+      const on = connectionKey(now);
+      hold.busy = true;
+      let found: { state: string; importId?: string };
+      try {
+        found = await bridge.invoke({
+          type: "importStarted",
+          ref: hold.ref,
+          stamp: { gatewayId: now.gatewayId, target: now.target, hello: now.hello },
+        });
+      } catch {
+        hold.busy = false;
+        return;
+      }
+      hold.busy = false;
+      // Closed, or the shell gone, while it was read: nothing changes.
+      if (gone.current || startHolds.current.get(press) !== hold) return;
+      if (found.state === "gone") {
+        // Never to be known from here: a notice that offered more goes; one that didn't stays.
+        hold.ref = null;
+        if (hold.offered) dropStart(press);
+        return;
+      }
+      if (found.state === "started" && found.importId !== undefined) {
+        dropStart(press);
+        // Followed from here as any run is: as the bringing over held, while it is that one or
+        // none is held, never in a newer run's place.
+        if (!ownRun(press)) return;
+        const mine: Bound = {
+          engine: hold.on,
+          run: press,
+          reading: false,
+          again: false,
+          stopped: false,
+        };
+        if (bound.current?.run !== press) {
+          unbind();
+          bound.current = mine;
+          rechecks.current = 0;
+          failures.current = 0;
+        }
+        const { home, path, product, bots } = hold.bring;
+        put({
+          home,
+          ...(path === undefined ? {} : { path }),
+          product,
+          bots,
+          current: found.importId,
+          starting: false,
+          stopped: false,
+          undoing: false,
+          on: hold.on,
+        });
+        void check();
+        return;
+      }
+      if (found.state === "refused" || found.state === "settled") {
+        // Known for good: the host lets it go, and the notice says it.
+        void bridge.invoke({ type: "importRelease", ref: hold.ref }).catch(() => {});
+        hold.ref = null;
+        hold.readOn = null;
+        setConfirming((now) => (now === press ? null : now));
+        setStartState(press, found.state);
+        return;
+      }
+      // No start yet, read on the connection the app is on still: only there can it be kept from
+      // starting later.
+      if (found.state !== "no-receipt" || connectionKey(bridge.getState().connection) !== on)
+        return;
+      hold.readOn = on;
+      hold.offered = true;
+      setStartState(press, "preventable");
+    },
+    [bridge, dropStart, put, check, setStartState, unbind],
+  );
+
+  /**
+   * Whether a start's notice may act as its bringing over: no bringing over is held, or the one
+   * held is that press, still unconfirmed. Never in a newer run's place.
+   */
+  function ownRun(press: number): boolean {
+    const was = held.current;
+    return was === null || (bound.current?.run === press && was.unconfirmed === true);
+  }
+
+  const onConnection = connectionKey(connection);
+  useEffect(() => {
+    // Back on a start's engine, on another connection than it went on: it is read, once on each.
+    // What was read on another connection no longer stands: Prevent waits for a read on this one.
+    for (const [press, hold] of startHolds.current) {
+      if (hold.readOn !== null && hold.readOn !== onConnection) {
+        hold.readOn = null;
+        if (startList.current.find((each) => each.press === press)?.state === "preventable")
+          setStartState(press, "unknown");
+      }
+      if (hold.on !== engine || hold.ref === null || hold.busy) continue;
+      if (onConnection === hold.sentOn || hold.triedOn === onConnection) continue;
+      hold.triedOn = onConnection;
+      void readStart(press);
+    }
+  }, [engine, onConnection, starts, readStart, setStartState]);
+
+  const canAdmin = connection.canAdmin;
+  useEffect(() => {
+    // A confirmation of something no longer on offer closes: another connection, another state of
+    // its start, or no longer allowed to manage.
+    if (confirming === null) return;
+    const hold = startHolds.current.get(confirming);
+    const shown = starts.find((each) => each.press === confirming);
+    if (shown?.state !== "preventable" || hold?.readOn !== onConnection || !canAdmin)
+      setConfirming(null);
+  }, [confirming, starts, onConnection, canAdmin]);
+
+  /** "Prevent a late start…": its confirmation, while a read on this connection said no start yet. */
+  const askPrevent = useCallback(
+    (press: number) => {
+      const hold = startHolds.current.get(press);
+      if (hold === undefined || hold.busy) return;
+      if (hold.readOn !== connectionKey(bridge.getState().connection)) return;
+      setConfirming(press);
+    },
+    [bridge],
+  );
+  const cancelPrevent = useCallback(() => setConfirming(null), []);
+  /**
+   * "Don't let it start": the engine is asked once, on this connection, to keep the start from
+   * starting later, and then what became of it is read, whatever the answer was: only a read says
+   * it was kept from starting.
+   */
+  const prevent = useCallback(async () => {
+    const press = confirming;
+    setConfirming(null);
+    if (press === null) return;
+    const hold = startHolds.current.get(press);
+    const now = bridge.getState().connection;
+    if (hold?.ref == null || hold.busy || !now.canAdmin) return;
+    if (engineOf(now) !== hold.on || hold.readOn !== connectionKey(now)) return;
+    hold.busy = true;
+    hold.readOn = null;
+    setStartState(press, "unknown");
+    try {
+      await bridge.invoke({
+        type: "importSettle",
+        ref: hold.ref,
+        stamp: { gatewayId: now.gatewayId, target: now.target, hello: now.hello },
+      });
+    } catch {
+      // Refused, or its answer lost: the read says what became of it.
+    }
+    hold.busy = false;
+    if (gone.current || startHolds.current.get(press) !== hold) return;
+    hold.triedOn = connectionKey(bridge.getState().connection);
+    await readStart(press);
+  }, [bridge, confirming, readStart, setStartState]);
+  /**
+   * Try again on a start that didn't start: its bringing over, all of it, as the one held. Never
+   * for another: an old notice never acts on a newer run.
+   */
+  const retryStart = useCallback(
+    (press: number) => {
+      const shown = startList.current.find((each) => each.press === press);
+      const hold = startHolds.current.get(press);
+      if (hold === undefined || (shown?.state !== "refused" && shown?.state !== "settled")) return;
+      if (!ownRun(press) || engineOf(bridge.getState().connection) !== hold.on) return;
+      dropStart(press);
+      const { home, product, bots, path } = hold.bring;
+      start(home, product, bots, path);
+    },
+    [bridge, dropStart, start],
+  );
+  const shownStarts = starts
+    .filter((each) => engine !== null && each.on === engine)
+    .map(({ on: _, ...each }) => ({
+      ...each,
+      canRetry: (each.state === "refused" || each.state === "settled") && ownRun(each.press),
+    }));
   return {
     run: away ? null : run,
     start,
@@ -949,9 +1246,18 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     undo,
     clear,
     retry,
-    /** A start whose outcome is unknown, on the engine the app is on now: its notice shows. */
-    startUnsure: engine !== null && startUnsureOn === engine,
-    dismissStartUnsure,
+    /** The starts whose outcome is unknown, on the engine the app is on now: each one's notice. */
+    starts: shownStarts,
+    /** The start whose "Prevent a late start…" is being confirmed, on this engine. */
+    confirming:
+      confirming !== null && shownStarts.some((each) => each.press === confirming)
+        ? confirming
+        : null,
+    askPrevent,
+    cancelPrevent,
+    prevent,
+    closeStart: dropStart,
+    retryStart,
     checkAgain,
     dismissNotice,
   };

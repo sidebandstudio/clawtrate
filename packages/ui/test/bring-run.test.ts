@@ -109,6 +109,8 @@ const connectedTo = (n: number, since = 1) => ({
     gatewayId: `machine-${n}`,
     target: n,
     connectedAt: since,
+    hello: since,
+    canAdmin: true,
   },
 });
 
@@ -133,6 +135,7 @@ type Step = {
   sources?: string[];
   importId?: string;
   stamp?: unknown;
+  ref?: string;
 };
 
 const ended = (status: ImportResult["status"]): ImportResult => ({
@@ -720,6 +723,8 @@ describe("where a bringing over is shown, and what it says it did", () => {
       listed: null as string[] | null,
       /** The connection the bot list was read on, when not the one live now. */
       listedAt: undefined as number | undefined,
+      /** Whether this connection may manage the engine. */
+      canAdmin: true,
     };
     const calls: string[] = [];
     const state = () => {
@@ -728,6 +733,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
         ...connection,
         ...(on.at === 0 ? { status: "reconnecting" } : {}),
         ...(on.target === undefined ? {} : { target: on.target }),
+        canAdmin: on.canAdmin,
       };
       return {
         connection: now,
@@ -1102,7 +1108,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
     run.hold.start("home", "openclaw", [BOT, SCOUT]);
     await settle();
     expect(run.hold.run).toMatchObject({ unconfirmed: true, current: null });
-    expect(run.hold.startUnsure).toBe(true);
+    expect(run.hold.starts).toMatchObject([{ state: "unknown", canRetry: false }]);
     // No Stop, Undo or Try again for it, and no notice of its own.
     expect(noticeOf(run.hold.run)).toBeNull();
     run.hold.stop();
@@ -1112,13 +1118,13 @@ describe("where a bringing over is shown, and what it says it did", () => {
     await settle();
     expect(run.calls).toEqual(["1 importStart"]);
     // Its notice stays on that machine after Done, and only there, until it is closed.
-    expect(run.hold.startUnsure).toBe(true);
+    expect(run.hold.starts).toHaveLength(1);
     run.move(2);
-    expect(run.hold.startUnsure).toBe(false);
+    expect(run.hold.starts).toEqual([]);
     run.move(1);
-    expect(run.hold.startUnsure).toBe(true);
-    run.hold.dismissStartUnsure();
-    expect(run.hold.startUnsure).toBe(false);
+    expect(run.hold.starts).toHaveLength(1);
+    run.hold.closeStart(run.hold.starts[0]!.press);
+    expect(run.hold.starts).toEqual([]);
   });
 
   it("F-765: keeps a start it can't confirm said beside the next run's notice, each closed on its own", async () => {
@@ -1152,7 +1158,8 @@ describe("where a bringing over is shown, and what it says it did", () => {
             onShow: () => {},
             onRetry: () => {},
             onClose: () => {},
-            startUnsureOn: run.hold.startUnsure ? "homelab" : null,
+            starts: run.hold,
+            where: "homelab",
           }),
         ).matchAll(/<p>([^<]*)<\/p>/g),
       ].map((line) => line[1]!.replaceAll("&#x27;", "'"));
@@ -1166,7 +1173,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
     run.hold.start("home", "openclaw", [BOT, SCOUT]);
     await settle();
     expect(shown()).toEqual([partway, unsure]);
-    run.hold.dismissStartUnsure();
+    run.hold.closeStart(run.hold.starts[0]!.press);
     expect(shown()).toEqual([partway]);
   });
 
@@ -1179,7 +1186,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
     run.hold.start("home", "openclaw", [BOT, SCOUT]);
     await settle();
     expect(run.hold.run?.result?.id).toBe("import-1");
-    expect(run.hold.startUnsure).toBe(false);
+    expect(run.hold.starts).toEqual([]);
   });
 
   it("starts nothing, and shows nothing anywhere, with no engine connected", async () => {
@@ -1335,12 +1342,294 @@ describe("where a bringing over is shown, and what it says it did", () => {
     run.hold.start("home", "openclaw", [BOT, SCOUT]);
     await settle();
     expect(run.hold.run).toMatchObject({ unconfirmed: true, current: null });
-    expect(run.hold.startUnsure).toBe(true);
+    expect(run.hold.starts).toMatchObject([{ state: "unknown" }]);
     run.hold.retry();
     expect(await run.hold.undo()).toBe(false);
     await settle();
     expect(of(run.calls, "importStart")).toEqual(["1 importStart"]);
     expect(of(run.calls, "importUndo")).toEqual([]);
+  });
+
+  describe("a start whose answer never came, read again on its machine", () => {
+    const REF = "a".repeat(32);
+    /**
+     * Each start unconfirmed with its own reference (`ref-<n>`), and each read and settle answered
+     * by `on.answers`, a reference's answers in turn; `steps` keeps what each read and settle sent.
+     */
+    function recovering(answers: Record<string, Array<unknown | Error | "wait">> = {}) {
+      const steps: Step[] = [];
+      const waiting: Array<() => void> = [];
+      let presses = 0;
+      const run = bridged((step) => {
+        if (step.type === "importStart")
+          return Promise.resolve({
+            importId: null,
+            unconfirmed: true,
+            ref: presses++ === 0 ? REF : String(presses).repeat(32).slice(0, 32),
+          });
+        if (step.type === "importStarted" || step.type === "importSettle") {
+          steps.push(step);
+          const next = answers[`${step.type} ${step.ref}`]?.shift();
+          if (next === "wait")
+            return new Promise((go) => waiting.push(() => go({ state: "no-receipt" })));
+          if (next instanceof Error) return Promise.reject(next);
+          return Promise.resolve(next);
+        }
+        return undefined;
+      });
+      return { run, steps, waiting };
+    }
+    const read = (state: string, importId?: string) => ({
+      state,
+      ...(importId ? { importId } : {}),
+    });
+
+    it("reads it once on the way back to its machine, never on the connection it went on, and offers Prevent only there", async () => {
+      const { run, steps } = recovering({
+        [`importStarted ${REF}`]: [new Error("Not connected to the engine."), read("no-receipt")],
+      });
+      run.hold.start("home", "openclaw", [BOT]);
+      await settle();
+      expect(steps).toEqual([]);
+      // Back on another connection: one read, stamped with it; a failure is not asked again there.
+      run.move(1, 2);
+      await settle();
+      run.move(1, 2);
+      await settle();
+      expect(steps).toEqual([
+        { type: "importStarted", ref: REF, stamp: { gatewayId: "machine-1", target: 1, hello: 2 } },
+      ]);
+      expect(run.hold.starts).toMatchObject([{ state: "unknown" }]);
+      // Another machine reads nothing; back again, on a new connection, it is read.
+      run.move(2, 3);
+      await settle();
+      run.move(1, 4);
+      await settle();
+      expect(steps).toHaveLength(2);
+      expect(run.hold.starts).toMatchObject([{ state: "preventable", canRetry: false }]);
+      // Another connection again: what was read no longer stands, until it is read there.
+      run.on.since = 5;
+      run.hold.askPrevent(run.hold.starts[0]!.press);
+      expect(run.hold.confirming).toBeNull();
+    });
+
+    it("keeps it from starting later once confirmed, always reading after, and says so with Try again", async () => {
+      const { run, steps } = recovering({
+        [`importStarted ${REF}`]: [read("no-receipt"), read("settled")],
+        [`importSettle ${REF}`]: [new Error("The engine didn't confirm it.")],
+      });
+      run.hold.start("home", "openclaw", [BOT, SCOUT]);
+      await settle();
+      run.move(1, 2);
+      await settle();
+      const press = run.hold.starts[0]!.press;
+      run.hold.askPrevent(press);
+      expect(run.hold.confirming).toBe(press);
+      await run.hold.prevent();
+      expect(steps.map((step) => step.type)).toEqual([
+        "importStarted",
+        "importSettle",
+        "importStarted",
+      ]);
+      expect(run.hold.starts).toEqual([{ press, state: "settled", canRetry: true }]);
+      // Known for good: the host lets it go.
+      expect(of(run.calls, "importRelease")).toEqual(["1 importRelease"]);
+      // Try again is the whole bringing over again, as a new run; the notice goes.
+      run.hold.retryStart(press);
+      await settle();
+      expect(run.calls.filter((call) => call.endsWith(" importStart"))).toEqual([
+        "1 importStart",
+        "1 importStart",
+      ]);
+      expect(run.hold.starts.map((each) => each.press)).not.toContain(press);
+    });
+
+    it("after a settle whose answer is lost and still no start, stays unknown, with Prevent again and no Try again", async () => {
+      const { run } = recovering({
+        [`importStarted ${REF}`]: [read("no-receipt"), read("no-receipt")],
+        [`importSettle ${REF}`]: [new Error("The engine didn't confirm it.")],
+      });
+      run.hold.start("home", "openclaw", [BOT]);
+      await settle();
+      run.move(1, 2);
+      await settle();
+      run.hold.askPrevent(run.hold.starts[0]!.press);
+      await run.hold.prevent();
+      expect(run.hold.starts).toMatchObject([{ state: "preventable", canRetry: false }]);
+    });
+
+    it("follows a start that read as started, as the run held, and its notice goes", async () => {
+      const { run } = recovering({ [`importStarted ${REF}`]: [read("started", "import-9")] });
+      run.hold.start("home", "openclaw", [BOT]);
+      await settle();
+      run.move(1, 2);
+      await settle();
+      await settle();
+      expect(run.hold.starts).toEqual([]);
+      expect(run.hold.run?.unconfirmed).not.toBe(true);
+      expect(of(run.calls, "importResult")).toEqual(["1 importResult import-9"]);
+      expect(run.hold.run?.result?.id).toBe("import-9");
+    });
+
+    it("acts as its bringing over once the sheet let it go, with no newer run: Try again, and a start found followed", async () => {
+      const second = "2".repeat(32);
+      const { run } = recovering({
+        [`importStarted ${REF}`]: [read("refused")],
+        [`importStarted ${second}`]: [read("started", "import-7")],
+      });
+      run.hold.start("home", "openclaw", [BOT]);
+      await settle();
+      // The sheet closed on it: the bringing over is no longer held.
+      run.hold.clear();
+      run.move(1, 2);
+      await settle();
+      const [refused] = run.hold.starts;
+      expect(refused).toMatchObject({ state: "refused", canRetry: true });
+      run.hold.retryStart(refused!.press);
+      await settle();
+      // The whole press again; its own start, unconfirmed too, is the run held now.
+      expect(run.calls.filter((call) => call.endsWith(" importStart"))).toHaveLength(2);
+      run.hold.clear();
+      run.move(1, 3);
+      await settle();
+      await settle();
+      expect(run.hold.starts).toEqual([]);
+      expect(run.hold.run).toMatchObject({ home: "home", bots: [BOT] });
+      expect(of(run.calls, "importResult")).toEqual(["1 importResult import-7"]);
+    });
+
+    it("an old notice never acts on a newer run: started, it only goes; refused, it offers no Try again", async () => {
+      const second = "2".repeat(32);
+      const { run } = recovering({
+        [`importStarted ${REF}`]: [read("started", "import-9")],
+        [`importStarted ${second}`]: [read("refused")],
+      });
+      run.hold.start("home", "openclaw", [BOT]);
+      await settle();
+      run.hold.start("home", "openclaw", [SCOUT]);
+      await settle();
+      run.hold.start("home", "openclaw", [BOT, SCOUT]);
+      await settle();
+      const newest = run.hold.run;
+      run.move(1, 2);
+      await settle();
+      await settle();
+      // The first is gone, the second says it didn't start, with no Try again; the newest run is
+      // as it was, and nothing was read of it.
+      expect(run.hold.starts.map((each) => [each.state, each.canRetry])).toEqual([
+        ["refused", false],
+        ["unknown", false],
+      ]);
+      expect(run.hold.run).toBe(newest);
+      expect(of(run.calls, "importResult")).toEqual([]);
+    });
+
+    it("drops the notice that offered Prevent once the host can't say any more, and keeps one that offered nothing", async () => {
+      const { run } = recovering({
+        [`importStarted ${REF}`]: [read("no-receipt"), read("gone")],
+      });
+      run.hold.start("home", "openclaw", [BOT]);
+      await settle();
+      run.move(1, 2);
+      await settle();
+      expect(run.hold.starts).toMatchObject([{ state: "preventable" }]);
+      run.move(1, 3);
+      await settle();
+      expect(run.hold.starts).toEqual([]);
+      const plain = recovering({ [`importStarted ${REF}`]: [read("gone")] });
+      plain.run.hold.start("home", "openclaw", [BOT]);
+      await settle();
+      plain.run.move(1, 2);
+      await settle();
+      expect(plain.run.hold.starts).toMatchObject([{ state: "unknown" }]);
+      plain.run.move(1, 3);
+      await settle();
+      // No reference any more: never read again.
+      expect(plain.steps).toHaveLength(1);
+    });
+
+    it("closes a confirmation once its connection, its start or the grant changes", async () => {
+      const { run } = recovering({
+        [`importStarted ${REF}`]: [read("no-receipt"), read("no-receipt")],
+      });
+      run.hold.start("home", "openclaw", [BOT]);
+      await settle();
+      run.move(1, 2);
+      await settle();
+      const press = run.hold.starts[0]!.press;
+      run.hold.askPrevent(press);
+      expect(run.hold.confirming).toBe(press);
+      run.move(1, 3);
+      await settle();
+      expect(run.hold.confirming).toBeNull();
+      // Read again on this connection, it is on offer again, until the grant goes.
+      expect(run.hold.starts).toMatchObject([{ state: "preventable" }]);
+      run.hold.askPrevent(press);
+      expect(run.hold.confirming).toBe(press);
+      run.on.canAdmin = false;
+      harness.redraw();
+      expect(run.hold.confirming).toBeNull();
+    });
+
+    it("with two on screen, settling one leaves the other's notice and hold as they were, and sends nothing for it", async () => {
+      const second = "2".repeat(32);
+      const { run, steps } = recovering({
+        [`importStarted ${REF}`]: [read("no-receipt"), read("settled")],
+        [`importStarted ${second}`]: [read("no-receipt")],
+        [`importSettle ${REF}`]: [undefined],
+      });
+      run.hold.start("home", "openclaw", [BOT]);
+      await settle();
+      run.hold.start("home", "openclaw", [SCOUT]);
+      await settle();
+      run.move(1, 2);
+      await settle();
+      const [first, other] = run.hold.starts;
+      expect([first!.state, other!.state]).toEqual(["preventable", "preventable"]);
+      const before = steps.length;
+      run.hold.askPrevent(first!.press);
+      await run.hold.prevent();
+      expect(steps.slice(before).map((step) => [step.type, step.ref])).toEqual([
+        ["importSettle", REF],
+        ["importStarted", REF],
+      ]);
+      expect(run.hold.starts).toEqual([
+        { press: first!.press, state: "settled", canRetry: false },
+        { press: other!.press, state: "preventable", canRetry: false },
+      ]);
+      expect(of(run.calls, "importRelease")).toEqual(["1 importRelease"]);
+    });
+
+    it("keeps three at most: a fourth removes the oldest, its notice and the host's hold together", async () => {
+      const { run } = recovering();
+      for (const bots of [[BOT], [SCOUT], [BOT, SCOUT], [BOT]]) {
+        run.hold.start("home", "openclaw", bots);
+        await settle();
+      }
+      expect(run.hold.starts).toHaveLength(3);
+      expect(run.hold.starts.map((each) => each.press)).toEqual([2, 3, 4]);
+      expect(of(run.calls, "importRelease")).toEqual(["1 importRelease"]);
+    });
+
+    it("never draws the host's reference", async () => {
+      const { run } = recovering({ [`importStarted ${REF}`]: [read("no-receipt")] });
+      run.hold.start("home", "openclaw", [BOT]);
+      await settle();
+      run.move(1, 2);
+      await settle();
+      run.hold.askPrevent(run.hold.starts[0]!.press);
+      const html = renderToStaticMarkup(
+        createElement(BringNotice, {
+          run: run.hold.run,
+          onShow: () => {},
+          onRetry: () => {},
+          onClose: () => {},
+          starts: run.hold,
+        }),
+      );
+      expect(html).not.toContain(REF);
+      expect(JSON.stringify(run.hold.starts)).not.toContain(REF);
+    });
   });
 
   it("says a removal whose answer the host lost is unconfirmed, and never asks it again", async () => {
