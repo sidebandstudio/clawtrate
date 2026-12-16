@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { decodeServerFrame } from "../src/socket.ts";
 import { createRequests, EngineRefusal } from "../src/requests.ts";
 
 describe("a refused command", () => {
@@ -39,5 +40,34 @@ describe("a refused command", () => {
     expect((await refusedWith("active-run")).kind).toBe("active-run");
     for (const kind of [undefined, "something-newer", 7, null])
       expect((await refusedWith(kind)).kind, String(kind)).toBeUndefined();
+  });
+});
+
+describe("a refused question", () => {
+  it("settles with the sentence even when the code is missing, unknown or malformed", async () => {
+    const requests = createRequests("client");
+    for (const kind of [
+      "wrong-shape",
+      undefined,
+      "something-newer",
+      "active-run",
+      7,
+      null,
+      ["stopped"],
+    ]) {
+      let id = "";
+      const answer = requests.add("call", "agent.ask", {}, (frame) => {
+        id = frame.id;
+        return true;
+      });
+      const reason = "The answer wasn't in the shape asked for.";
+      const frame = decodeServerFrame(JSON.stringify({ t: "answer", id, ok: false, reason, kind }));
+      if (frame?.t !== "answer") throw new Error("The client dropped the answer.");
+      requests.settle(frame);
+      await expect(answer).rejects.toMatchObject({
+        reason,
+        kind: kind === "wrong-shape" ? kind : undefined,
+      });
+    }
   });
 });

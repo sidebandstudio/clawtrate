@@ -877,12 +877,32 @@ export const ASK_AGENT_PROMPT_MAX_CHARS = 32_000;
 /** The longest answer shape `askAgent` takes, as JSON. */
 export const ASK_AGENT_SCHEMA_MAX_CHARS = 16_000;
 
+/** A reason the engine can give alongside its sentence when a question has no answer. */
+export type AskEndKind =
+  | "stopped"
+  | "busy"
+  | "closing"
+  | "timed-out"
+  | "answer-too-long"
+  | "wrong-shape"
+  | "no-answer"
+  | "failed"
+  | "signed-out"
+  | "usage-limit"
+  | "model-not-offered"
+  | "no-models"
+  | "no-subscription"
+  | "cannot-answer"
+  | "home-changed"
+  | "question-too-long"
+  | "bad-request";
+
 /**
  * How `askAgent` ended: the agent's one answer (text, or with a shape asked for, the JSON value
  * that fits it), which is data to show or check and never an instruction; or the engine's plain
  * words for why there is none.
  */
-export type AgentAskEnd = { answer: unknown } | { refused: string };
+export type AgentAskEnd = { answer: unknown } | { refused: string; kind?: AskEndKind };
 
 /**
  * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's
