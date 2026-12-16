@@ -1198,10 +1198,16 @@ async function goBackFrom(
       return { running: true };
     }
   }
-  // Neither runs: `to` stays kept, and so does the switch, for the next start and the next run.
-  if (sameFolder(join(root, CURRENT_LINK), join(root, from))) swapLink(root, PREVIOUS_LINK, to);
+  // `from` did not come back: `current` goes to `to` again, which reads the record and, failing,
+  // holds it closed and says why; both versions and the switch are kept.
+  pointBack(root, to, from);
+  // `to` may have committed just as it was sent back: then it runs, and nothing was put back.
+  if ((await committed(service, to, options, waits, true)) === "committed") {
+    retireSwitch(pending.home, pending);
+    return { running: true };
+  }
   throw new Refusal(
-    `The new version did not come up, and neither did ${from} when the engine went back to it: the engine is not running. Both versions are kept. ${START_AGAIN}`,
+    `The new version did not come up, and neither did ${from} when the engine went back to it, so the engine is on ${to} again, the version that reads the record; it is not running yet. Both versions are kept. To see why: clawtrate-engine status`,
     "not-running",
   );
 }
@@ -1226,7 +1232,15 @@ async function finishSwitch(
   if (pending === undefined || !sameFolder(pending.home, service.home)) return;
   const on = (version: string) => sameFolder(join(root, CURRENT_LINK), join(root, version));
   if (on(pending.to)) {
-    const outcome = await committed(service, pending.to, options, waits, false);
+    // Killed before its restart: the engine still answering is the one it came from.
+    const answer = await options.ask(service.home).catch(() => undefined);
+    const outcome = await committed(
+      service,
+      pending.to,
+      options,
+      waits,
+      answer?.version === pending.from,
+    );
     if (outcome === "committed") {
       retireSwitch(pending.home, pending);
       say(`An update to ${pending.to} that did not finish is finished: ${pending.to} is running.`);

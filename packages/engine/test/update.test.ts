@@ -27,6 +27,18 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { NoEngineError, type ControlAnswer } from "../src/control.ts";
 import { Refusal, refusalOf } from "../src/refusal.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
+import {
+  backFromNewer,
+  clearAttempt,
+  markOpened,
+  NewerVersionError,
+  openedFor,
+  openForStart,
+  readSwitch,
+  retireSwitch,
+  writeSwitch,
+  type Opened,
+} from "../src/record-switch.ts";
 import { runBounded, runService, type ServiceRun } from "../src/service.ts";
 import {
   MAX_PACKAGE_BYTES,
@@ -278,6 +290,22 @@ interface Stand {
   answered: number;
   /** The time the update sees: it moves only when the update waits. */
   now: number;
+  /** The version held closed, and the schema it holds the record at. */
+  heldOn: { version: string; schema: number } | undefined;
+  /** The version still closed after its migration, not committed. */
+  settling: string | undefined;
+  /** Whether a version stays closed past what the update waits. */
+  slow: (version: string) => boolean;
+  /** Whether one still closed commits just as a restart reaches it. */
+  commitsLate: boolean;
+  /** Whether the run that asked for `command` is killed right after the service manager took it. */
+  killedAfter: ((command: readonly string[]) => boolean) | undefined;
+  /** Whether the run was killed; resolves `killed` when it is. */
+  dead: boolean;
+  died: () => void;
+  killed: Promise<void>;
+  /** Readies the stand for the run after a killed one: its lock is a dead run's, taken over. */
+  revive: () => void;
   printed: () => string;
   /** The service's programs: recorded, and a restart starts the engine on `current`. */
   starter: (command: readonly string[]) => Promise<ServiceRun>;
@@ -314,6 +342,19 @@ function stand(
     lives: () => undefined,
     answered: 0,
     now: 0,
+    heldOn: undefined,
+    settling: undefined,
+    slow: () => false,
+    commitsLate: false,
+    killedAfter: undefined,
+    dead: false,
+    died: () => {},
+    killed: Promise.resolve(),
+    revive: () => {
+      s.dead = false;
+      s.killedAfter = undefined;
+      rmSync(join(root, UPDATE_LOCK), { force: true });
+    },
     printed: () => chunks.join(""),
     options: (argv = [], change = {}) => {
       const running = change.version ?? versions[0]!;
@@ -347,6 +388,15 @@ function stand(
         run,
         service: { unitFolder: s.unitFolder, uid: 501, starter: s.starter },
         ask: (home) => {
+          if (s.dead) return new Promise<ControlAnswer>(() => {});
+          if (home === s.home && s.engine === undefined && s.heldOn !== undefined) {
+            const { version, schema } = s.heldOn;
+            return Promise.resolve({ ok: false, reason: "held", version, schema } as ControlAnswer);
+          }
+          if (home === s.home && s.engine === undefined && s.settling !== undefined) {
+            const version = s.settling;
+            return Promise.resolve({ ok: false, reason: "settling", version } as ControlAnswer);
+          }
           if (home !== s.home || s.engine === undefined) {
             return Promise.reject(new NoEngineError("no socket"));
           }
@@ -369,7 +419,8 @@ function stand(
         waits: { up: 200, settle: 2000, version: 2000 },
         clock: {
           now: () => s.now,
-          sleep: (ms) => ((s.now += ms), Promise.resolve()),
+          sleep: (ms) =>
+            s.dead ? new Promise<void>(() => {}) : ((s.now += ms), Promise.resolve()),
         },
         ...change,
       };
@@ -384,19 +435,36 @@ function stand(
       ),
     starter: (command) => {
       s.service.push([...command]);
-      // A stop ends the engine, and lets go of its record.
-      if (command[1] === "bootout" || (command[1] === "--user" && command[2] === "stop")) {
+      // A stop ends the engine, and lets go of its record. One still closed that commits just as
+      // the stop comes commits first.
+      const stops =
+        command[1] === "bootout" ||
+        command[1] === "kickstart" ||
+        command.includes("restart") ||
+        (command[1] === "--user" && command[2] === "stop");
+      if (stops && s.settling !== undefined && s.commitsLate) commit(s, s.held!, s.settling);
+      if (stops) {
         s.held?.close();
         s.held = undefined;
         s.engine = undefined;
+        s.heldOn = undefined;
+        s.settling = undefined;
       }
       // A restart starts the engine on the version `current` names, if it comes up.
-      if (command.includes("restart") || command[1] === "bootstrap") {
+      if (command.includes("restart") || command[1] === "bootstrap" || command[1] === "kickstart") {
         s.engine = engineOn(s, readlinkSync(join(root, "current")));
+      }
+      // The run that asked is killed: it never hears back, and does nothing more.
+      if (s.dead) return new Promise<ServiceRun>(() => {});
+      if (s.killedAfter?.(command) === true) {
+        s.dead = true;
+        s.died();
+        return new Promise<ServiceRun>(() => {});
       }
       return Promise.resolve({ code: 0, stdout: "", stderr: "" });
     },
   };
+  s.killed = new Promise<void>((resolve) => (s.died = resolve));
   return s;
 }
 
@@ -407,39 +475,88 @@ function stand(
 function engineOn(s: Stand, version: string): string | undefined {
   s.held?.close();
   s.held = undefined;
+  s.heldOn = undefined;
+  s.settling = undefined;
   s.starts += 1;
   s.answered = 0;
   const reads = s.reads.get(version);
   const path = join(s.home, "record.sqlite");
   if (reads === undefined || !existsSync(path)) return s.up(version) ? version : undefined;
   let db: DatabaseSync;
-  try {
-    if (reads === SCHEMA_VERSION) db = openDatabase(path, { exclusive: true });
-    else {
+  if (reads < SCHEMA_VERSION) {
+    // A version before the last migration, run as one of this build: the record too new for it
+    // is put back, or answered by pointing `current` at the version that opened it, as
+    // `backFromNewer` decides; otherwise refused.
+    try {
+      const peek = new DatabaseSync(path, { timeout: 0 });
+      peek.exec("PRAGMA locking_mode = EXCLUSIVE");
+      const found = Number(
+        peek.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value,
+      );
+      peek.close();
+      if (found > reads) backFromNewer(s.home, { version, now: s.now, reads, root: s.root });
       db = new DatabaseSync(path, { timeout: 0 });
       db.exec("PRAGMA locking_mode = EXCLUSIVE");
-      const found = Number(
-        db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value,
-      );
-      if (found > reads) {
-        db.close();
-        s.refusedNewer.push(version);
-        return undefined;
-      }
       // Held from here, as the engine holds it.
       db.exec("BEGIN IMMEDIATE; COMMIT");
+      const pending = readSwitch(s.home);
+      if (pending?.from === version) retireSwitch(s.home, pending);
+    } catch (error) {
+      if (error instanceof NewerVersionError) {
+        // It ends, and its service starts the version `current` names now.
+        return engineOn(s, readlinkSync(join(s.root, "current")));
+      }
+      s.refusedNewer.push(version);
+      return undefined;
     }
-  } catch {
-    return undefined;
+  } else {
+    // This build's own start decision: copy, migrate, closed until it commits; or held.
+    let opened: Opened;
+    try {
+      opened = openForStart(s.home, { version, now: s.now, root: s.root });
+    } catch {
+      return undefined;
+    }
+    if (opened.mode === "held") {
+      s.held = opened.db;
+      s.heldOn = { version, schema: opened.schema };
+      return undefined;
+    }
+    db = opened.db;
+    s.onOpen(db, version);
+    // One that does not come up fails after its migration, before it commits, by a crash it
+    // can't catch: its record stays migrated and unmarked.
+    if (!s.up(version)) {
+      db.close();
+      return undefined;
+    }
+    if (opened.mode === "closed") {
+      if (s.slow(version)) {
+        // Still closed when the update looks: it commits only when it is restarted.
+        s.held = db;
+        s.settling = version;
+        return undefined;
+      }
+      commit(s, db, version);
+    }
+    s.held = db;
+    return version;
   }
   s.onOpen(db, version);
-  // One that does not come up fails after its record was opened, its migration committed.
   if (!s.up(version)) {
     db.close();
     return undefined;
   }
   s.held = db;
   return version;
+}
+
+/** What an engine of this build does at the end of its closed stretch. */
+function commit(s: Stand, db: DatabaseSync, version: string): void {
+  markOpened(db, SCHEMA_VERSION);
+  clearAttempt(s.home);
+  const pending = readSwitch(s.home);
+  if (pending?.to === version) retireSwitch(s.home, pending);
 }
 
 /** Installs the service from the layout's running version, as a person would have. */
@@ -1058,13 +1175,8 @@ describe("update", () => {
       expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
       expect(s.engine).toBe("2.0.0");
       const target = "gui/501/dev.clawtrate.engine";
-      expect(s.service).toEqual([
-        ["launchctl", "bootout", target],
-        ["launchctl", "print", target],
-        ["launchctl", "print", target],
-        ["launchctl", "print", target],
-        ["launchctl", "bootstrap", "gui/501", join(s.unitFolder, "dev.clawtrate.engine.plist")],
-      ]);
+      // One step launchd carries out itself: nothing waits on the old job to be gone.
+      expect(s.service).toEqual([["launchctl", "kickstart", "-k", target]]);
     });
 
     it("requires a Developer ID Application certificate of the team", () => {
@@ -1561,35 +1673,32 @@ const homeFiles = (s: Stand) =>
     .sort();
 
 describe("an update that migrates the record", () => {
-  it("50 to 51 failing after its migration: the old engine runs again on the record as it was", async () => {
+  it("50 to 51 failing before it opens: the old engine runs again on the record as it was", async () => {
     const { s, before } = await migrating();
     s.up = (version) => version === "1.0.0";
     expect(await s.update(["--json"])).toBe("rolled-back");
-    // 2.0.0 opened the record and migrated it, then did not come up; 1.0.0 runs on the copy.
+    // 2.0.0 copied the record, migrated it and ended before it committed; 1.0.0 put the copy back
+    // at its own start.
     expect(s.engine).toBe("1.0.0");
     expect(s.refusedNewer).toEqual([]);
     expect(heldRows(s)).toEqual(before);
     expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
     expect(existsSync(join(s.root, "previous"))).toBe(false);
-    // 1.0.0 runs on a record it reads, so 2.0.0's folder goes.
+    // 1.0.0 runs on a record it reads, so 2.0.0's folder goes, and the switch is retired.
     expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "current"]);
-    // The record 2.0.0 migrated is kept beside it, whole, never removed.
+    expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
     const [aside, ...more] = homeFiles(s).filter((name) => name.startsWith("record.after-"));
     expect(more).toEqual([]);
     expect(aside).toMatch(new RegExp(`^record\\.after-schema-${SCHEMA_VERSION}\\.until-`));
-    // It goes 7 days after the restore, which came once the update had waited for 2.0.0.
+    // 7 days from the restore, which came once the update had waited for 2.0.0.
     expect(keptUntil(aside!)).toBeGreaterThan(KEPT_MS);
     expect(keptUntil(aside!)).toBeLessThanOrEqual(s.now + KEPT_MS);
-    expect(schemaAt(join(s.home, aside!))).toBe(SCHEMA_VERSION);
-    expect(lstatSync(join(s.home, aside!)).mode & 0o777).toBe(0o600);
-    // Stopped before the copy, then started on 2.0.0, stopped, and started on 1.0.0.
-    const asked = s.service.filter(
-      (command) => command.includes("stop") || command.includes("restart"),
-    );
-    expect(asked.map((command) => command.at(-2))).toEqual(["stop", "restart", "stop", "restart"]);
+    // Never stopped: one restart onto 2.0.0, and one back.
+    expect(s.service.filter((command) => command.includes("stop"))).toEqual([]);
+    expect(restarts(s)).toBe(2);
   });
 
-  it("says to a person that the record is as it was before the update", async () => {
+  it("says to a person that the record is as it was before the update, and where the one 2.0.0 changed is", async () => {
     const { s } = await migrating();
     s.up = (version) => version === "1.0.0";
     const said = await runUpdate(s.options()).then(
@@ -1602,75 +1711,74 @@ describe("an update that migrates the record", () => {
     );
   });
 
-  it("50 to 51 coming up: runs migrated, and keeps the one copy from before", async () => {
+  it("50 to 51 coming up: runs migrated and marked, with the one copy it made from before", async () => {
     const { s, path, before } = await migrating();
     expect(await s.update(["--json"])).toBeUndefined();
     expect(JSON.parse(s.printed())).toEqual({ updated: true, from: "1.0.0", to: "2.0.0" });
     expect(s.engine).toBe("2.0.0");
+    expect(openedFor(s.held!)).toBe(SCHEMA_VERSION);
     s.held?.close();
     s.held = undefined;
     expect(schemaAt(path)).toBe(SCHEMA_VERSION);
     const [name, ...others] = homeFiles(s);
     expect(others).toEqual(["record.sqlite"]);
-    expect(name).toMatch(
-      new RegExp(`^record\\.before-schema-${BEFORE}\\.until-\\d{8}T\\d{6}\\.\\d{3}Z\\.sqlite$`),
-    );
-    const copy = join(s.home, name!);
-    expect(rowsAt(copy)).toEqual(before);
-    expect(lstatSync(copy).mode & 0o777).toBe(0o600);
+    expect(name).toBe(copyName(BEFORE, KEPT_MS));
+    expect(rowsAt(join(s.home, name!))).toEqual(before);
+    expect(lstatSync(join(s.home, name!)).mode & 0o777).toBe(0o600);
+    expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
   });
 
-  it("51 to 51 is as before: nothing stops first, nothing is copied or put back", async () => {
+  it("51 to 51 is as before: no switch, nothing copied or put back", async () => {
     for (const comesUp of [true, false]) {
       const s = stand();
       s.reads.set("1.0.0", SCHEMA_VERSION);
       s.reads.set("2.0.0", SCHEMA_VERSION);
-      const path = seedRecord(s.home);
+      seedRecord(s.home);
       await installService(s);
       s.engine = engineOn(s, "1.0.0");
       onTestFinished(() => s.held?.close());
       const before = heldRows(s);
+      // 1.0.0's own first start migrated the record from before and kept a copy.
+      const files = homeFiles(s);
       serve(s, systemPackage("2.0.0", SYSTEM, SCHEMA_VERSION));
       s.up = (version) => comesUp || version === "1.0.0";
       expect(await s.update(["--json"])).toBe(comesUp ? undefined : "rolled-back");
       expect(s.engine).toBe(comesUp ? "2.0.0" : "1.0.0");
-      expect(s.service.some((command) => command.includes("stop"))).toBe(false);
       expect(restarts(s)).toBe(comesUp ? 1 : 2);
-      expect(homeFiles(s)).toEqual(["record.sqlite"]);
+      // An update without a migration that comes up removes it; one that does not leaves it.
+      expect(homeFiles(s)).toEqual(comesUp ? ["record.sqlite"] : files);
       expect(heldRows(s)).toEqual(before);
-      expect(path).toBe(join(s.home, "record.sqlite"));
     }
   });
 
-  it("without room for the copy, refuses before anything stops or is switched", async () => {
+  it("without room for the copy, refuses before anything is switched or restarted", async () => {
     const { s, before } = await migrating();
     const tree0 = tree(s.root);
     const free = () => 1024 * 1024;
     expect(await s.update(["--json"], { free })).toBe("no-room");
-    // The engine was never stopped: it answered the app that asked, and runs on as it was.
     expect(s.service).toEqual([]);
     expect(s.engine).toBe("1.0.0");
     expect(tree(s.root)).toEqual(tree0);
     expect(heldRows(s)).toEqual(before);
     expect(homeFiles(s)).toEqual(["record.sqlite"]);
+    expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
     await expect(runUpdate(s.options([], { free }))).rejects.toThrow(
       /^2\.0\.0 changes the engine's record, and there is not room to keep a copy of it first: \d+ MB needed, 1 MB free\. Nothing is changed\.$/,
     );
   });
 
-  it("when the copy can't be written, starts the engine again as it was and switches nothing", async () => {
+  it("when the new version can't make its copy, it holds the record closed and the old one runs it again as it was", async () => {
     const { s, before } = await migrating();
-    const tree0 = tree(s.root);
-    // Something of another's where the copy goes: the rename onto it fails.
-    // The update's clock is at 0 when it copies.
+    // Something of another's where the copy goes: the copy fails, and nothing is migrated.
     const blocked = copyName(BEFORE, KEPT_MS);
     mkdirSync(join(s.home, blocked, "theirs"), { recursive: true });
-    expect(await s.update(["--json"])).toBe("no-copy");
+    expect(await s.update(["--json"])).toBe("rolled-back");
     expect(s.engine).toBe("1.0.0");
-    expect(tree(s.root)).toEqual(tree0);
     expect(heldRows(s)).toEqual(before);
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
     expect(homeFiles(s)).toEqual([blocked, "record.sqlite"]);
     expect(readdirSync(join(s.home, blocked))).toEqual(["theirs"]);
+    expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
   });
 });
 
@@ -1708,14 +1816,16 @@ describe("an engine judged running", () => {
     expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "current"]);
   });
 
-  it("rolls back one that migrated, then crashes after each answer, onto the record as it was", async () => {
-    const { s, before } = await migrating();
+  it("never rolls back one that migrated and opened to apps, though it then ends again and again", async () => {
+    const { s, path } = await migrating();
     s.marks = true;
     s.lives = (version) => (version === "2.0.0" ? 1 : undefined);
-    expect(await s.update(["--json"])).toBe("rolled-back");
-    expect(s.engine).toBe("1.0.0");
-    expect(s.refusedNewer).toEqual([]);
-    expect(heldRows(s)).toEqual(before);
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(JSON.parse(s.printed())).toEqual({ updated: true, from: "1.0.0", to: "2.0.0" });
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    s.held?.close();
+    s.held = undefined;
+    expect(schemaAt(path)).toBe(SCHEMA_VERSION);
   });
 
   it("rolls back one that answers but whose start never finishes", async () => {
@@ -1738,7 +1848,7 @@ describe("an engine judged running", () => {
 });
 
 describe("after an update that migrated the record", () => {
-  it("--back refuses record-newer, changing nothing, and puts no copy back", async () => {
+  it("--back refuses record-newer, changing nothing, and says what a person can do", async () => {
     const { s, path } = await migrating();
     expect(await s.update(["--json"])).toBeUndefined();
     s.service.length = 0;
@@ -1749,9 +1859,10 @@ describe("after an update that migrated the record", () => {
     expect(s.engine).toBe("2.0.0");
     expect(tree(s.root)).toEqual(tree0);
     expect(homeFiles(s)).toEqual(files);
+    const copy = copyName(BEFORE, KEPT_MS);
     await expect(runUpdate(s.options(["--back"], { version: "2.0.0" }))).rejects.toThrow(
       new Refusal(
-        `1.0.0, the version kept from before, reads the engine's record only up to schema ${BEFORE}, and the update brought it to schema ${SCHEMA_VERSION}, so 1.0.0 could not open it. Nothing is changed; the engine stays on 2.0.0.`,
+        `1.0.0, the version kept from before, reads the engine's record only up to schema ${BEFORE}, and the update brought it to schema ${SCHEMA_VERSION}, so 1.0.0 could not open it. Nothing is changed; the engine stays on 2.0.0. To go on, update again when a newer version is out. The record from before the update is kept in ${s.home} as ${copy} until ${readableDate(KEPT_MS)}.`,
         "record-newer",
       ),
     );
@@ -1760,36 +1871,60 @@ describe("after an update that migrated the record", () => {
     expect(schemaAt(path)).toBe(SCHEMA_VERSION);
   });
 
-  it("keeps the new version while the old one does not come up on the record put back", async () => {
-    const { s, path, before } = await migrating();
+  it("goes on 2.0.0 again when the old version does not come back, keeping both versions and the switch", async () => {
+    const { s } = await migrating();
     s.up = () => false;
     expect(await s.update(["--json"])).toBe("not-running");
-    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
-    // Not known to run on a record it reads: the version that reads the newer one stays.
-    expect(readlinkSync(join(s.root, "previous"))).toBe("2.0.0");
-    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
-    expect(rowsAt(path)).toEqual(before);
-  });
-
-  it("stays on the new version when the record it migrated can't be put back", async () => {
-    const { s, path } = await migrating();
-    s.up = (version) => version === "1.0.0";
-    // The copy is gone by the time it is needed.
-    s.onOpen = (_db, version) => {
-      if (version === "2.0.0") removeCopiesForTest(s.home);
-    };
-    await expect(runUpdate(s.options())).rejects.toThrow(
-      new Refusal(
-        "The new version did not come up, and the record it changed could not be put back as it was, so the engine stays on 2.0.0, the version that reads it; it is not running. Nothing was removed.",
-        "not-running",
-      ),
-    );
     expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
     expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
     expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
-    // 1.0.0 was never started on a record it can't open.
-    expect(s.refusedNewer).toEqual([]);
+    // 1.0.0 put its record back, verified, before it failed: that switch is over.
+    expect(readSwitch(s.home)).toBeUndefined();
+  });
+
+  it("never lets the old version put back a copy that is not its switch's, and keeps 2.0.0 and the switch", async () => {
+    const { s, path } = await migrating();
+    s.up = (version) => version === "1.0.0";
+    // The copy 2.0.0 made is gone by the time it is needed.
+    s.onOpen = (_db, version) => {
+      if (version === "2.0.0") removeCopiesForTest(s.home);
+    };
+    expect(await s.update(["--json"])).toBe("not-running");
+    expect(s.refusedNewer).toContain("1.0.0");
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+    expect(readSwitch(s.home)).toMatchObject({ from: "1.0.0", to: "2.0.0" });
+    s.held?.close();
+    s.held = undefined;
     expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+  });
+
+  it("when 2.0.0 commits just as the update gives up on it, never puts it back: current goes to 2.0.0", async () => {
+    const { s, path } = await migrating();
+    // Still closed when the update has waited all it waits; it commits just before the restart
+    // that sends the engine back takes effect.
+    s.slow = (version) => version === "2.0.0";
+    s.commitsLate = true;
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(JSON.parse(s.printed())).toEqual({ updated: true, from: "1.0.0", to: "2.0.0" });
+    expect(s.engine).toBe("2.0.0");
+    expect(homeFiles(s).filter((name) => name.startsWith("record.after-"))).toEqual([]);
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+    s.held?.close();
+    s.held = undefined;
+    expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+  });
+
+  it("a second update after one that committed copies the record as it is then", async () => {
+    const { s } = await migrating();
+    expect(await s.update(["--json"])).toBeUndefined();
+    // 3.0.0 reads the same schema: nothing is copied, and the copy kept goes once it is up.
+    s.reads.set("3.0.0", SCHEMA_VERSION);
+    serve(s, systemPackage("3.0.0", SYSTEM, SCHEMA_VERSION), { version: "3.0.0" });
+    expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
+    expect(s.engine).toBe("3.0.0");
+    expect(homeFiles(s)).toEqual(["record.sqlite"]);
   });
 });
 
@@ -1801,104 +1936,96 @@ function removeCopiesForTest(home: string): void {
 }
 
 describe("an update that migrates, killed part-way", () => {
-  /**
-   * As a run leaves it when killed once it has stopped the service and copied the record: the
-   * switch written down, the copy made, the engine stopped. With `switched`, it was killed after
-   * `current` moved to 2.0.0 too, and with `started`, after 2.0.0 started on the record as well.
-   */
-  async function killed(
-    stage: "copied" | "switched" | "started" | "put back",
-    up: (version: string) => boolean = () => true,
-  ) {
-    const m = await migrating();
-    const { s } = m;
-    s.up = up;
-    await s.starter(["systemctl", "--user", "stop", "clawtrate-engine.service"]);
-    const copy = copyRecord(s.home, s.now);
-    const pending = { from: "1.0.0", to: "2.0.0", home: s.home, schema: BEFORE, copy };
-    writeFileSync(join(s.home, SWITCH_FILE), JSON.stringify(pending));
-    if (stage !== "copied") {
-      mkdirSync(join(s.root, "2.0.0", "lib"), { recursive: true });
-      writeFileSync(join(s.root, "2.0.0", "lib", "node"), standInNode("2.0.0", SCHEMA_VERSION), {
-        mode: 0o755,
-      });
-      writeFileSync(join(s.root, "2.0.0", "lib", "engine.mjs"), "");
-      swapLink(s.root, "previous", "1.0.0");
-      swapLink(s.root, "current", "2.0.0");
-    }
-    if (stage === "started" || stage === "put back") s.engine = engineOn(s, "2.0.0");
-    if (stage === "put back") {
-      s.held?.close();
-      s.held = undefined;
-      s.engine = undefined;
-      restoreRecord(s.home, copy.name, SCHEMA_VERSION, 1);
-    }
-    // The next run is the program `current` names, and the feed offers nothing newer.
-    const version = stage === "copied" ? "1.0.0" : "2.0.0";
+  /** The next run is the program `current` names, and the feed offers nothing newer. */
+  function nextRun(s: Stand) {
+    const version = readlinkSync(join(s.root, "current"));
     serve(s, tarOf(packageItems(version)), { version });
-    return { ...m, version };
+    return version;
   }
 
-  it("between the copy and the switch: the next run starts the engine again as it was", async () => {
-    const { s, before, version } = await killed("copied");
-    expect(s.engine).toBeUndefined();
+  it("right after its one restart: the service manager starts 2.0.0 all the same", async () => {
+    for (const platform of ["linux", "darwin"] as const) {
+      const { s } = await migrating(SCHEMA_VERSION, platform);
+      if (platform === "darwin") launchd(s);
+      s.killedAfter = (command) => command.includes("restart") || command[1] === "kickstart";
+      void s.update(["--json"]);
+      await s.killed;
+      expect(s.engine).toBe("2.0.0");
+      expect(openedFor(s.held!)).toBe(SCHEMA_VERSION);
+      // It committed by itself, and retired its switch.
+      expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
+      expect(s.service.filter((command) => command.includes("bootout"))).toEqual([]);
+    }
+  });
+
+  it("after pointing current, before its restart: the next run restarts onto 2.0.0", async () => {
+    const { s } = await migrating();
+    writeSwitch({ from: "1.0.0", to: "2.0.0", kept: undefined, home: s.home, schema: BEFORE });
+    mkdirSync(join(s.root, "2.0.0", "lib"), { recursive: true });
+    writeFileSync(join(s.root, "2.0.0", "lib", "node"), standInNode("2.0.0", SCHEMA_VERSION), {
+      mode: 0o755,
+    });
+    writeFileSync(join(s.root, "2.0.0", "lib", "engine.mjs"), "");
+    swapLink(s.root, "previous", "1.0.0");
+    swapLink(s.root, "current", "2.0.0");
+    // 1.0.0 still runs, on its own record.
+    expect(s.engine).toBe("1.0.0");
+    const version = nextRun(s);
     expect(await s.update(["--json"], { version })).toBeUndefined();
-    expect(JSON.parse(s.printed())).toEqual({ updated: false, current: "1.0.0" });
-    expect(s.engine).toBe("1.0.0");
-    expect(heldRows(s)).toEqual(before);
-    expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
-    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
-  });
-
-  it("between the switch and the start, 2.0.0 failing: the next run rolls back onto the record as it was", async () => {
-    const { s, before, version } = await killed("switched");
-    s.up = (each) => each === "1.0.0";
-    expect(await s.update(["--json"], { version })).toBe("rolled-back");
-    expect(s.engine).toBe("1.0.0");
-    expect(s.refusedNewer).toEqual([]);
-    expect(heldRows(s)).toEqual(before);
-    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(s.engine).toBe("2.0.0");
+    expect(openedFor(s.held!)).toBe(SCHEMA_VERSION);
     expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
   });
 
-  it("after 2.0.0 started and migrated the record, failing: the next run puts the record back", async () => {
-    const { s, before, version } = await killed("started", (each) => each === "1.0.0");
-    // 2.0.0 opened the record and migrated it before it failed.
+  it("after 2.0.0 migrated and ended before it committed: the next run sends it back, and 1.0.0 puts the copy back", async () => {
+    const { s, before } = await migrating();
+    s.up = (version) => version === "1.0.0";
+    s.killedAfter = (command) => command.includes("restart");
+    void s.update(["--json"]);
+    await s.killed;
+    s.revive();
     expect(s.engine).toBeUndefined();
+    const version = nextRun(s);
     expect(await s.update(["--json"], { version })).toBe("rolled-back");
     expect(s.engine).toBe("1.0.0");
     expect(heldRows(s)).toEqual(before);
-    expect(homeFiles(s).filter((name) => name.startsWith("record.after-"))).toHaveLength(1);
-  });
-
-  it("after 2.0.0 started and runs: the next run leaves it running on the migrated record", async () => {
-    const { s, version } = await killed("started");
-    expect(s.engine).toBe("2.0.0");
-    expect(await s.update(["--json"], { version })).toBeUndefined();
-    expect(JSON.parse(s.printed())).toEqual({ updated: false, current: "2.0.0" });
-    expect(s.engine).toBe("2.0.0");
-    expect(schemaOf(s.held!)).toBe(SCHEMA_VERSION);
-    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
     expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
   });
 
-  it("after the record was put back, before going back: the next run goes back, never migrating it again", async () => {
-    const { s, before, version } = await killed("put back");
-    s.up = (each) => each === "1.0.0";
-    expect(await s.update(["--json"], { version })).toBe("rolled-back");
+  it("after pointing current back, before the restart, and its restore failing once: still a way back", async () => {
+    const { s, before } = await migrating();
+    s.up = (version) => version === "1.0.0";
+    s.killedAfter = (command) => command.includes("restart");
+    void s.update(["--json"]);
+    await s.killed;
+    s.revive();
+    // As a run killed after pointing back leaves it: current at 1.0.0, nothing restarted.
+    swapLink(s.root, "current", "1.0.0");
+    rmSync(join(s.root, "previous"));
+    // 1.0.0's first start can't read the copy, so its restore fails before anything moves.
+    const copy = join(s.home, copyName(BEFORE, KEPT_MS));
+    chmodSync(copy, 0o000);
+    s.engine = engineOn(s, "1.0.0");
+    expect(s.engine).toBeUndefined();
+    // The switch, the copy and the version that reads the record are all still there.
+    expect(readSwitch(s.home)).toMatchObject({ from: "1.0.0", to: "2.0.0" });
+    expect(existsSync(copy)).toBe(true);
+    expect(existsSync(join(s.root, "2.0.0"))).toBe(true);
+    chmodSync(copy, 0o600);
+    const version = nextRun(s);
+    await s.update(["--json"], { version });
     expect(s.engine).toBe("1.0.0");
-    expect(s.refusedNewer).toEqual([]);
     expect(heldRows(s)).toEqual(before);
-    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
   });
 });
 
 describe("putting the record back", () => {
-  it("keeps devices removed and machines ended since, moves the events' counter on, and says what is not back", async () => {
+  it("keeps devices removed and machines ended since, and moves the events' counter on", async () => {
     const { s } = await migrating();
     s.up = (version) => version === "1.0.0";
-    // 2.0.0 migrates, then, before it fails, a device is removed, another paired, a machine
-    // ended, and three events written.
+    // 2.0.0 migrates, and its start checks remove a device, pair another, end a machine and write
+    // three events before it fails.
     s.onOpen = (db, version) => {
       if (version !== "2.0.0") return;
       db.exec(`DELETE FROM devices WHERE id = 'phone-2';
@@ -1910,14 +2037,7 @@ describe("putting the record back", () => {
     const head = (db: DatabaseSync) =>
       Number(db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'events'").get()?.seq);
     const headBefore = head(s.held!);
-    const said = await runUpdate(s.options()).then(
-      () => "",
-      (error: Error) => error.message,
-    );
-    const [aside] = homeFiles(s).filter((name) => name.startsWith("record.after-"));
-    expect(said).toBe(
-      `The new version did not come up, so the engine is back on 1.0.0, the version it ran before. Its record is as it was before the update; 3 changes made on 2.0.0 are not in it, and the record 2.0.0 changed is kept in ${s.home} as ${aside} until ${readableDate(keptUntil(aside!)!)}.`,
-    );
+    expect(await s.update(["--json"])).toBe("rolled-back");
     const db = s.held!;
     expect(
       db
@@ -1935,38 +2055,6 @@ describe("putting the record back", () => {
   });
 });
 
-describe("the copy kept", () => {
-  it("after a rollback that put the record back, a second update migrates it again and keeps one copy", async () => {
-    const { s, path, before } = await migrating();
-    s.up = (version) => version === "1.0.0";
-    expect(await s.update(["--json"])).toBe("rolled-back");
-    s.up = () => true;
-    serve(s, systemPackage("2.0.0", SYSTEM, SCHEMA_VERSION));
-    expect(await s.update(["--json"])).toBeUndefined();
-    expect(s.engine).toBe("2.0.0");
-    expect(schemaOf(s.held!)).toBe(SCHEMA_VERSION);
-    const kept = homeFiles(s).filter((name) => name.startsWith("record.before-"));
-    expect(kept).toHaveLength(1);
-    expect(kept[0]).toMatch(new RegExp(`^record\\.before-schema-${BEFORE}\\.until-`));
-    expect(rowsAt(join(s.home, kept[0]!))).toEqual(before);
-    // The record the first try migrated stays set aside.
-    expect(homeFiles(s).filter((name) => name.startsWith("record.after-"))).toHaveLength(1);
-    expect(path).toBe(join(s.home, "record.sqlite"));
-  });
-
-  it("is one at most, and goes once an update without a migration has come up", async () => {
-    const { s } = await migrating();
-    expect(await s.update(["--json"])).toBeUndefined();
-    expect(homeFiles(s).filter((name) => name.startsWith("record.before-"))).toHaveLength(1);
-    // 3.0.0 reads the same schema as 2.0.0: nothing is copied, and the copy kept goes.
-    s.reads.set("3.0.0", SCHEMA_VERSION);
-    serve(s, systemPackage("3.0.0", SYSTEM, SCHEMA_VERSION), { version: "3.0.0" });
-    expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
-    expect(s.engine).toBe("3.0.0");
-    expect(homeFiles(s)).toEqual(["record.sqlite"]);
-  });
-});
-
 describe("the copy's date", () => {
   /** A day these tests' update runs on. */
   const MADE = Date.UTC(2026, 11, 16, 9, 15);
@@ -1975,9 +2063,8 @@ describe("the copy's date", () => {
     const { s } = await migrating();
     s.now = MADE;
     expect(await s.update()).toBeUndefined();
-    const [name] = homeFiles(s).filter((each) => each.startsWith("record.before-"));
-    // Made as the update copied, before it waited for 2.0.0.
-    expect(keptUntil(name!)).toBe(MADE + KEPT_MS);
+    const name = copyName(BEFORE, MADE + KEPT_MS);
+    expect(homeFiles(s)).toContain(name);
     expect(s.printed().trimEnd().split("\n").slice(-2)).toEqual([
       "Now running 2.0.0.",
       `A copy of the record from before the update is kept in ${s.home} as ${name} until ${readableDate(MADE + KEPT_MS)}.`,
@@ -2001,46 +2088,51 @@ describe("the copy's date", () => {
   });
 });
 
-describe("a swap that fails once the service has stopped for the copy", () => {
-  /** launchd as it is: `print` says a job not loaded is not there, `bootout` of one fails. */
-  function launchd(s: Stand) {
-    const engine = s.starter;
-    let loaded = true;
-    s.starter = (command) => {
-      if (command[1] === "print") {
+/** launchd as it is: `print` says a job not loaded is not there, `bootout` of one fails. */
+function launchd(s: Stand) {
+  const engine = s.starter;
+  let loaded = true;
+  s.starter = (command) => {
+    if (command[1] === "print") {
+      s.service.push([...command]);
+      return Promise.resolve(
+        loaded
+          ? { code: 0, stdout: "\tstate = running\n", stderr: "" }
+          : { code: 113, stdout: "", stderr: "Could not find service\n" },
+      );
+    }
+    if (command[1] === "kickstart" && !loaded) {
+      s.service.push([...command]);
+      return Promise.resolve({ code: 113, stdout: "", stderr: "Could not find service\n" });
+    }
+    if (command[1] === "bootout") {
+      if (!loaded) {
         s.service.push([...command]);
-        return Promise.resolve(
-          loaded
-            ? { code: 0, stdout: "\tstate = running\n", stderr: "" }
-            : { code: 113, stdout: "", stderr: "Could not find service\n" },
-        );
+        return Promise.resolve({ code: 3, stdout: "", stderr: "Boot-out failed\n" });
       }
-      if (command[1] === "bootout") {
-        if (!loaded) {
-          s.service.push([...command]);
-          return Promise.resolve({ code: 3, stdout: "", stderr: "Boot-out failed\n" });
-        }
-        loaded = false;
-      }
-      if (command[1] === "bootstrap") loaded = true;
-      return engine(command);
-    };
-  }
+      loaded = false;
+    }
+    if (command[1] === "bootstrap") loaded = true;
+    return engine(command);
+  };
+}
 
+describe("a swap that fails", () => {
   for (const platform of ["linux", "darwin"] as const) {
-    it(`starts the engine again as it was and keeps nothing pending, on ${platform}`, async () => {
+    it(`leaves the engine running as it was and nothing pending, on ${platform}`, async () => {
       const { s, before } = await migrating(SCHEMA_VERSION, platform);
       if (platform === "darwin") launchd(s);
+      const started = s.starts;
       // Something of another's where `previous` goes: the swap of that link fails.
       mkdirSync(join(s.root, "previous", "theirs"), { recursive: true });
       expect(await s.update(["--json"])).toBe("failed");
       expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
       expect(readdirSync(join(s.root, "previous"))).toEqual(["theirs"]);
+      // Never restarted: the same start of 1.0.0 runs on.
       expect(s.engine).toBe("1.0.0");
+      expect(s.starts).toBe(started);
       expect(heldRows(s)).toEqual(before);
-      // Nothing was switched, so nothing is left to finish.
       expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
-      expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "current", "previous"]);
     });
   }
 });
