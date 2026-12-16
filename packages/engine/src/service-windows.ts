@@ -5,15 +5,17 @@
 // in Windows PowerShell, by the full path Windows names, with every value in the environment and
 // none in the script's text (`runWindowsPowerShell`). A task's action has no environment of its own,
 // and Node is a console program that a task would give a window, so the task runs the engine's
-// launcher (`LAUNCHER_TEMPLATE`), a program with no window that `install` builds in the engine's home
-// from the text here. The task's arguments tell the launcher the engine's exact program and the
-// environment to start it with, made before Node starts: the names Windows needs, the values
-// `install` chose and the service's marker, and nothing else of the person's environment.
+// launcher (`service-windows/launcher.ts`), a program with no window and no runtime of its own whose
+// bytes `install` writes in the engine's home. The task's arguments tell the launcher the engine's
+// exact program and command line, and the environment to start it with, made before Node starts:
+// the names Windows needs, the values `install` chose and the service's marker, and nothing else
+// of the person's environment. The launcher starts nothing when its token is elevated.
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { win32 } from "node:path";
 import { POWERSHELL_MS } from "./control-windows.ts";
+import { launcherImage } from "./service-windows/launcher.ts";
 
 /** The start of the task's name in Task Scheduler's top folder; the person's SID ends it. */
 export const TASK_PREFIX = "Clawtrate engine ";
@@ -117,216 +119,13 @@ export function windowsArgs(line: string): string[] {
   return words;
 }
 
-/**
- * The launcher's text, in C# 5, which the C# compiler of the .NET Framework that ships with Windows
- * builds (`buildLauncher`). `__MARKER__` and `__VERSION__` are filled in, so that its file says
- * whose it is and which text it was built from.
- */
-export const LAUNCHER_TEMPLATE = [
-  "// The engine's launcher on Windows, built by clawtrate-engine service install. Task Scheduler",
-  "// starts it as the person, never elevated. It has no window, and the program it starts has none.",
-  "// It starts exactly the program its arguments name, with an environment made of the names they",
-  "// keep from its own and the values they give, so nothing else of the person's environment reaches",
-  "// that program. It holds the program, and all the program starts, in a job that ends with the",
-  "// launcher, waits for it, and ends with its exit code. Each argument is a letter, then base64url",
-  "// text: p the program, a each of its arguments in order, k a name kept from its own environment,",
-  "// e a NAME=VALUE given. It ends with 120 for arguments it can't read, 121 when the program can't",
-  "// start, and 122 when the program can't be held in the job, which then ends the program.",
-  "using System;",
-  "using System.Collections.Generic;",
-  "using System.Runtime.InteropServices;",
-  "using System.Text;",
-  "",
-  '[assembly: System.Reflection.AssemblyDescription("__MARKER__")]',
-  '[assembly: System.Reflection.AssemblyInformationalVersion("__VERSION__")]',
-  "",
-  "static class Launcher",
-  "{",
-  "    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]",
-  "    struct StartupInfo",
-  "    {",
-  "        public int cb;",
-  "        public string reserved, desktop, title;",
-  "        public int x, y, width, height, columns, rows, fill, flags;",
-  "        public short show, reserved2;",
-  "        public IntPtr reserved3, input, output, error;",
-  "    }",
-  "",
-  "    [StructLayout(LayoutKind.Sequential)]",
-  "    struct ProcessInfo",
-  "    {",
-  "        public IntPtr process, thread;",
-  "        public int pid, tid;",
-  "    }",
-  "",
-  "    // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, its basic limits and I/O counters laid out in it.",
-  "    [StructLayout(LayoutKind.Sequential)]",
-  "    struct Limits",
-  "    {",
-  "        public long processTime, jobTime;",
-  "        public int flags;",
-  "        public UIntPtr minimumSet, maximumSet;",
-  "        public int processes;",
-  "        public UIntPtr affinity;",
-  "        public int priority, scheduling;",
-  "        public ulong reads, writes, others, readBytes, writeBytes, otherBytes;",
-  "        public UIntPtr processMemory, jobMemory, peakProcessMemory, peakJobMemory;",
-  "    }",
-  "",
-  '    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]',
-  "    static extern bool CreateProcessW(string application, StringBuilder line, IntPtr processAttributes,",
-  "        IntPtr threadAttributes, bool inherit, int flags, IntPtr environment, string folder,",
-  "        ref StartupInfo startup, out ProcessInfo info);",
-  '    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]',
-  "    static extern IntPtr CreateJobObjectW(IntPtr attributes, string name);",
-  '    [DllImport("kernel32.dll", SetLastError = true)]',
-  "    static extern bool SetInformationJobObject(IntPtr job, int kind, ref Limits limits, int size);",
-  '    [DllImport("kernel32.dll", SetLastError = true)]',
-  "    static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);",
-  '    [DllImport("kernel32.dll", SetLastError = true)]',
-  "    static extern int ResumeThread(IntPtr thread);",
-  '    [DllImport("kernel32.dll", SetLastError = true)]',
-  "    static extern bool TerminateProcess(IntPtr process, int code);",
-  '    [DllImport("kernel32.dll", SetLastError = true)]',
-  "    static extern int WaitForSingleObject(IntPtr handle, int ms);",
-  '    [DllImport("kernel32.dll", SetLastError = true)]',
-  "    static extern bool GetExitCodeProcess(IntPtr process, out int code);",
-  '    [DllImport("kernel32.dll")]',
-  "    static extern int SetErrorMode(int mode);",
-  "",
-  "    const int Unreadable = 120, NotStarted = 121, NotHeld = 122;",
-  "",
-  "    static string Text(string encoded)",
-  "    {",
-  "        foreach (char c in encoded)",
-  "        {",
-  "            bool plain = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');",
-  "            if (!plain && c != '-' && c != '_') throw new FormatException();",
-  "        }",
-  "        if (encoded.Length % 4 == 1) throw new FormatException();",
-  "        string base64 = encoded.Replace('-', '+').Replace('_', '/');",
-  "        base64 += new string('=', (4 - base64.Length % 4) % 4);",
-  "        return new UTF8Encoding(false, true).GetString(Convert.FromBase64String(base64));",
-  "    }",
-  "",
-  "    // As the program's start-up code reads it back, the way windowsArg in service-windows.ts writes it.",
-  "    static string Quoted(string value)",
-  "    {",
-  "        bool plain = value.Length > 0;",
-  "        foreach (char c in value) if (char.IsWhiteSpace(c) || c == '\"') plain = false;",
-  "        if (plain) return value;",
-  '        StringBuilder quoted = new StringBuilder("\\"");',
-  "        int slashes = 0;",
-  "        foreach (char c in value)",
-  "        {",
-  "            if (c == '\\\\') { slashes++; continue; }",
-  "            quoted.Append('\\\\', c == '\"' ? slashes * 2 + 1 : slashes).Append(c);",
-  "            slashes = 0;",
-  "        }",
-  "        return quoted.Append('\\\\', slashes * 2).Append('\"').ToString();",
-  "    }",
-  "",
-  "    static int Main(string[] given)",
-  "    {",
-  "        // No dialog for a failure, here or in what it starts, which inherits this.",
-  "        SetErrorMode(0x8003);",
-  "        try { return Run(given); }",
-  "        catch (Exception) { return NotStarted; }",
-  "    }",
-  "",
-  "    static int Run(string[] given)",
-  "    {",
-  "        string program = null;",
-  "        List<string> args = new List<string>();",
-  "        List<string> kept = new List<string>();",
-  "        List<KeyValuePair<string, string>> values = new List<KeyValuePair<string, string>>();",
-  "        try",
-  "        {",
-  "            foreach (string each in given)",
-  "            {",
-  "                if (each.Length < 1) return Unreadable;",
-  "                string text = Text(each.Substring(1));",
-  "                char kind = each[0];",
-  "                if (kind == 'p' && program == null) program = text;",
-  "                else if (kind == 'a') args.Add(text);",
-  "                else if (kind == 'k') kept.Add(text);",
-  "                else if (kind == 'e')",
-  "                {",
-  "                    int at = text.IndexOf('=', 1);",
-  "                    if (at < 1) return Unreadable;",
-  "                    values.Add(new KeyValuePair<string, string>(text.Substring(0, at), text.Substring(at + 1)));",
-  "                }",
-  "                else return Unreadable;",
-  "            }",
-  "        }",
-  "        catch (FormatException) { return Unreadable; }",
-  "        catch (ArgumentException) { return Unreadable; }",
-  "        if (program == null) return Unreadable;",
-  "",
-  "        // The names kept, whatever their case in its own environment, then the values given.",
-  "        Dictionary<string, string> environment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);",
-  "        foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())",
-  "        {",
-  "            string name = (string)entry.Key;",
-  "            foreach (string keep in kept)",
-  "                if (string.Equals(keep, name, StringComparison.OrdinalIgnoreCase)) environment[name] = (string)entry.Value;",
-  "        }",
-  "        foreach (KeyValuePair<string, string> value in values)",
-  "        {",
-  "            environment.Remove(value.Key);",
-  "            environment[value.Key] = value.Value;",
-  "        }",
-  "        // In the order Windows keeps an environment block: by name, whatever the case.",
-  "        List<string> names = new List<string>(environment.Keys);",
-  "        names.Sort(StringComparer.OrdinalIgnoreCase);",
-  "        StringBuilder block = new StringBuilder();",
-  "        foreach (string name in names) block.Append(name).Append('=').Append(environment[name]).Append('\\0');",
-  "        if (block.Length == 0) block.Append('\\0');",
-  "",
-  "        StringBuilder line = new StringBuilder(Quoted(program));",
-  "        foreach (string arg in args) line.Append(' ').Append(Quoted(arg));",
-  "",
-  "        // Every process in the job ends when its last handle, this process's, closes.",
-  "        IntPtr job = CreateJobObjectW(IntPtr.Zero, null);",
-  "        if (job == IntPtr.Zero) return NotHeld;",
-  "        Limits limits = new Limits();",
-  "        limits.flags = 0x2000 | 0x400;",
-  "        if (!SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(typeof(Limits)))) return NotHeld;",
-  "",
-  "        StartupInfo startup = new StartupInfo();",
-  "        startup.cb = Marshal.SizeOf(typeof(StartupInfo));",
-  "        startup.flags = 0x80;",
-  "        ProcessInfo info;",
-  "        IntPtr made = Marshal.StringToHGlobalUni(block.ToString());",
-  "        // Suspended until it is in the job, with no window, in the environment made above.",
-  "        bool started = CreateProcessW(program, line, IntPtr.Zero, IntPtr.Zero, false, 0x4 | 0x400 | 0x08000000,",
-  "            made, null, ref startup, out info);",
-  "        Marshal.FreeHGlobal(made);",
-  "        if (!started) return NotStarted;",
-  "        if (!AssignProcessToJobObject(job, info.process) || ResumeThread(info.thread) == -1)",
-  "        {",
-  "            TerminateProcess(info.process, NotHeld);",
-  "            return NotHeld;",
-  "        }",
-  "        WaitForSingleObject(info.process, -1);",
-  "        int code;",
-  "        return GetExitCodeProcess(info.process, out code) ? code : NotStarted;",
-  "    }",
-  "}",
-  "",
-].join("\n");
-
-/** Which launcher text a launcher was built from: its file's product version. */
+/** Which launcher a launcher's file is: its product version, from the code and layout it has. */
 export const LAUNCHER_VERSION = createHash("sha256")
-  .update(LAUNCHER_TEMPLATE)
+  .update(launcherImage("", "0".repeat(16)))
   .digest("hex")
   .slice(0, 16);
-/** The launcher's file in the engine's home: a new text makes a new file beside the old one. */
+/** The launcher's file in the engine's home: a new launcher makes a new file beside the old one. */
 export const LAUNCHER_FILE = `clawtrate-service-${LAUNCHER_VERSION.slice(0, 8)}.exe`;
-
-/** The launcher's text, saying it is ours and which text it is. */
-export const launcherSource = (marker: string): string =>
-  LAUNCHER_TEMPLATE.replace("__MARKER__", marker).replace("__VERSION__", LAUNCHER_VERSION);
 
 /** What the launcher starts: the exact program and arguments, and the environment it is given. */
 export interface LauncherSpec {
@@ -340,29 +139,48 @@ export interface LauncherSpec {
 
 const b64url = (text: string): string => Buffer.from(text, "utf8").toString("base64url");
 
-/** The launcher's arguments for `spec`, each a letter then base64url text, which no quoting changes. */
+/** Names in the order Windows keeps an environment block: by name, whatever the case. */
+const byName = (a: string, b: string): number => {
+  const [x, y] = [a.toUpperCase(), b.toUpperCase()];
+  return x < y ? -1 : x > y ? 1 : 0;
+};
+
+/**
+ * The launcher's arguments for `spec`, each a letter then base64url text, which no quoting
+ * changes: the program, its command line as its start-up code reads it back, then the
+ * environment's entries in the order they go in, a name kept only where no value is given for it.
+ */
 export function launcherArgs({ program, args, kept, values }: LauncherSpec): string[] {
+  const given = new Set(Object.keys(values).map((name) => name.toUpperCase()));
+  const entries = [
+    ...kept
+      .filter((name) => !given.has(name.toUpperCase()))
+      .map((name) => ({ name, word: `k${b64url(name)}` })),
+    ...Object.entries(values).map(([name, value]) => ({
+      name,
+      word: `e${b64url(`${name}=${value}`)}`,
+    })),
+  ].sort((a, b) => byName(a.name, b.name));
   return [
     `p${b64url(program)}`,
-    ...args.map((arg) => `a${b64url(arg)}`),
-    ...kept.map((name) => `k${b64url(name)}`),
-    ...Object.entries(values).map(([name, value]) => `e${b64url(`${name}=${value}`)}`),
+    `c${b64url([program, ...args].map(windowsArg).join(" "))}`,
+    ...entries.map(({ word }) => word),
   ];
 }
 
 /** What `launcherArgs` wrote, read back; undefined for anything else. */
 export function parseLauncherArgs(words: readonly string[]): LauncherSpec | undefined {
   let program: string | undefined;
-  const args: string[] = [];
+  let line: string | undefined;
   const kept: string[] = [];
   const values: Record<string, string> = {};
   for (const word of words) {
     const encoded = word.slice(1);
-    if (!/^[A-Za-z0-9_-]*$/.test(encoded)) return undefined;
+    if (encoded === "" || !/^[A-Za-z0-9_-]*$/.test(encoded)) return undefined;
     const text = Buffer.from(encoded, "base64url").toString("utf8");
     if (b64url(text) !== encoded) return undefined;
     if (word[0] === "p" && program === undefined) program = text;
-    else if (word[0] === "a" && program !== undefined) args.push(text);
+    else if (word[0] === "c" && line === undefined) line = text;
     else if (word[0] === "k") kept.push(text);
     else if (word[0] === "e") {
       const at = text.indexOf("=", 1);
@@ -370,7 +188,9 @@ export function parseLauncherArgs(words: readonly string[]): LauncherSpec | unde
       values[text.slice(0, at)] = text.slice(at + 1);
     } else return undefined;
   }
-  return program === undefined ? undefined : { program, args, kept, values };
+  if (program === undefined || line === undefined) return undefined;
+  const [first, ...args] = windowsArgs(line);
+  return first === program ? { program, args, kept, values } : undefined;
 }
 
 /** What the task runs: the program, then its arguments, in the folder it runs in. */
@@ -1046,7 +866,7 @@ export type LauncherFound =
   | { kind: "other"; what: string }
   | {
       kind: "file";
-      /** Whether its version resource holds our marker, and the version of the launcher text. */
+      /** Whether its version resource holds our marker, and this version of the launcher. */
       ours: boolean;
       current: boolean;
       /** Its full path as Windows resolves it through every folder on the way. */
@@ -1065,8 +885,9 @@ export type LauncherFound =
  * What Windows PowerShell runs on one file of the service's, with .NET calls and kernel32 alone.
  * Each file is opened once, and what is judged of it, and what is done to it, is through that one
  * handle: its full path, its file index and links, its owner and its bytes. `CLAWTRATE_FILE_DO`
- * is `look`; `build`, which builds the launcher's text at `CLAWTRATE_FILE_NEW` with the .NET
- * Framework's C# compiler, then moves it to `CLAWTRATE_FILE`, only where nothing is; or `remove`,
+ * is `look`; `build`, which writes the launcher's bytes, `CLAWTRATE_FILE_BYTES` in base64, to a new
+ * file at `CLAWTRATE_FILE_NEW` through the handle that then moves it to `CLAWTRATE_FILE`, only where
+ * nothing is; or `remove`,
  * which deletes it through its handle only when it is the launcher of ours at
  * `CLAWTRATE_FILE_FINAL`, with the file index `CLAWTRATE_FILE_ID` when one is given.
  */
@@ -1113,17 +934,13 @@ const FILE_SCRIPT = [
   "function Say($f) { 'file|' + (@('found', [int]$f.ours, [int]$f.current, [int]$f.mine, $f.links, $f.id, (B $f.final)) -join '|') }",
   "function Gone([IO.FileStream]$fs) { $kernel::SetFileInformationByHandle($fs.SafeFileHandle.DangerousGetHandle(), 4, [byte[]]@(1), 1) }",
   "if ($env:CLAWTRATE_FILE_DO -ceq 'build') {",
-  "  $compiler = [Microsoft.CSharp.CSharpCodeProvider]::new()",
-  "  $options = [CodeDom.Compiler.CompilerParameters]::new()",
-  "  $options.GenerateExecutable = $true",
-  "  $options.IncludeDebugInformation = $false",
-  "  $options.OutputAssembly = $env:CLAWTRATE_FILE_NEW",
-  "  $options.CompilerOptions = '/target:winexe /optimize+ /platform:anycpu'",
-  "  $built = $compiler.CompileAssemblyFromSource($options, $env:CLAWTRATE_FILE_SOURCE)",
-  "  if ($built.Errors.HasErrors) { $why = foreach ($e in $built.Errors) { $e.ToString() }; 'file|unbuilt|' + (B (@($why) -join ' ')); exit 0 }",
-  "  $fs = Open $env:CLAWTRATE_FILE_NEW 'Read, Delete' 'Read, Delete'",
+  "  $bytes = [Convert]::FromBase64String($env:CLAWTRATE_FILE_BYTES)",
+  "  $fs = [IO.FileStream]::new($env:CLAWTRATE_FILE_NEW, [IO.FileMode]::CreateNew, [Security.AccessControl.FileSystemRights]'Read, Write, Delete', [IO.FileShare]'Read, Delete', 4096, [IO.FileOptions]::None)",
   "  try {",
+  "    $fs.Write($bytes, 0, $bytes.Length)",
+  "    $fs.Flush($true)",
   "    try { [IO.File]::Move($env:CLAWTRATE_FILE_NEW, $path) } catch { [void](Gone $fs); 'file|taken'; exit 0 }",
+  "    $fs.Position = 0",
   "    Say (Facts $fs)",
   "  } finally { $fs.Dispose() }",
   "  exit 0",
@@ -1156,11 +973,7 @@ const FILE_SCRIPT = [
 
 /** What `FILE_SCRIPT` printed: a file's facts, or what came of the change. */
 type FileSaid =
-  | LauncherFound
-  | { kind: "taken" }
-  | { kind: "unbuilt"; why: string }
-  | { kind: "removed" }
-  | { kind: "kept"; why: string };
+  LauncherFound | { kind: "taken" } | { kind: "removed" } | { kind: "kept"; why: string };
 
 function parseFileSaid(stdout: string): FileSaid | undefined {
   const lines = stdout.split(/\r?\n/).filter((line) => line !== "");
@@ -1170,7 +983,7 @@ function parseFileSaid(stdout: string): FileSaid | undefined {
   if (kind === "none" || kind === "taken" || kind === "removed") {
     return rest.length === 0 ? { kind } : undefined;
   }
-  if (kind === "other" || kind === "kept" || kind === "unbuilt") {
+  if (kind === "other" || kind === "kept") {
     const why = b64(rest[0]);
     if (rest.length !== 1 || why === undefined) return undefined;
     return kind === "other" ? { kind, what: why } : { kind, why };
@@ -1250,11 +1063,8 @@ export function launcherFiles(marker: string, run: PowerShellRunner): LauncherFi
         CLAWTRATE_FILE_DO: "build",
         CLAWTRATE_FILE: path,
         CLAWTRATE_FILE_NEW: fresh,
-        CLAWTRATE_FILE_SOURCE: launcherSource(marker),
+        CLAWTRATE_FILE_BYTES: launcherImage(marker, LAUNCHER_VERSION).toString("base64"),
       });
-      if (said.kind === "unbuilt") {
-        throw new Error(`The service's launcher could not be built: ${said.why}`);
-      }
       if (said.kind === "taken") return "taken";
       if (said.kind !== "file") throw new Error("Windows could not read the service's launcher.");
       return said;

@@ -58,6 +58,7 @@ import {
   type TaskLook,
   type WindowsTasks,
 } from "./service-windows.ts";
+import { LAUNCHER_EXIT } from "./service-windows/launcher.ts";
 import { PORT_TAKEN_EXIT, PortTakenError } from "./start.ts";
 
 /** The launch agent's label: apart from the desktop app's bundle identifier, `dev.clawtrate.desktop`. */
@@ -1268,6 +1269,10 @@ export function openServiceLog(home: string): Writable {
   });
 }
 
+/** The sentence for a task Task Scheduler runs elevated, whose launcher therefore starts nothing. */
+const elevatedLine = (name: string): string =>
+  `Task Scheduler runs the task ${name} with administrator rights, as it does when User Account Control is off, and Clawtrate doesn't run bots with them, so its launcher started nothing; turn User Account Control on, or install the service as an account without administrator rights.`;
+
 /** The sentence for a Windows computer the person is not logged in to. */
 export const NO_SESSION_WINDOWS_LINE =
   "You are not logged in to this computer, so the service has no session to start in; it starts when you next log in.";
@@ -1623,10 +1628,7 @@ async function installWindows(
   const before = ours ? found.program?.[0] : undefined;
   const beforeHome = ours ? taskHome(found.program) : undefined;
   const leftAlone =
-    isRegistered &&
-    before !== undefined &&
-    beforeHome !== undefined &&
-    !samePath(before, launcher)
+    isRegistered && before !== undefined && beforeHome !== undefined && !samePath(before, launcher)
       ? await removeLauncher(launchers, beforeHome, before)
       : undefined;
   if (leftAlone !== undefined && !json) {
@@ -1657,6 +1659,19 @@ async function finishWindows(
   for (;;) {
     ({ found } = await tasks.look());
     const ended = taskEnded(found);
+    if (ended === LAUNCHER_EXIT.elevated) {
+      options.stdout.write(
+        json
+          ? jsonLine({
+              installed: true,
+              running: false,
+              unit: name,
+              ...notCarried,
+            })
+          : `${elevatedLine(name)}\n`,
+      );
+      return;
+    }
     if (ended === PORT_TAKEN_EXIT) {
       const taken = loggedTakenPort(home);
       if (taken !== undefined) {
@@ -1776,6 +1791,9 @@ async function statusWindows(
     const missing = [program![0]!, spec.program, spec.args[0]!].find((each) => !existsSync(each));
     if (missing !== undefined) {
       unit = `The task ${name} in Task Scheduler is set to run ${shown}, but ${missing} is no longer there; install again to repair it: ${repair}`;
+    } else if (taskEnded(found) === LAUNCHER_EXIT.elevated) {
+      state = taskState(found);
+      unit = elevatedLine(name);
     } else {
       state = taskState(found);
       unit = {

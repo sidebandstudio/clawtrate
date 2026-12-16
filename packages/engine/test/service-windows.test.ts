@@ -49,10 +49,8 @@ import {
 import {
   holdWindowsLock,
   LAUNCHER_FILE,
-  LAUNCHER_TEMPLATE,
   LAUNCHER_VERSION,
   launcherArgs,
-  launcherSource,
   parseLauncherArgs,
   parseTaskLook,
   powerShellTasks,
@@ -70,6 +68,7 @@ import {
   type TaskFound,
   type WindowsTasks,
 } from "../src/service-windows.ts";
+import { LAUNCHER_EXIT, launcherImage } from "../src/service-windows/launcher.ts";
 import { ENGINE_VERSION } from "../src/version.ts";
 import { ENGINE_PROTOCOL } from "../src/wire/frames.ts";
 import { connect, type Frame, type Peer } from "./socket.ts";
@@ -147,30 +146,70 @@ describe("the launcher's arguments", () => {
       },
     };
     const args = launcherArgs(spec);
-    for (const arg of args) expect(arg).toMatch(/^[pake][A-Za-z0-9_-]*$/);
+    for (const arg of args) expect(arg).toMatch(/^[pcke][A-Za-z0-9_-]*$/);
     // No quoting can change one: each is one word as Task Scheduler passes it on.
     expect(windowsArgs(args.map(windowsArg).join(" "))).toEqual(args);
-    expect(parseLauncherArgs(args)).toEqual(spec);
-    // Anything else is no launcher's: another letter, padding, a value with no name, no program.
+    const text = (word: string) => Buffer.from(word.slice(1), "base64url").toString("utf8");
+    // The program, its command line as its start-up code reads it back, then the environment's
+    // entries in the order Windows keeps them, by name whatever the case.
+    expect(text(args[0]!)).toBe(spec.program);
+    expect(windowsArgs(text(args[1]!))).toEqual([spec.program, ...spec.args]);
+    expect(args.slice(2).map((word) => `${word[0]}${text(word).split("=")[0]}`)).toEqual([
+      `e${SERVICE_ENV}`,
+      "eHOME",
+      "ePATH",
+      "kSystemRoot",
+      "kTEMP",
+    ]);
+    expect(parseLauncherArgs(args)).toEqual({ ...spec, kept: ["SystemRoot", "TEMP"] });
+    // A name given a value is not kept as well.
+    expect(
+      launcherArgs({ ...spec, kept: ["Path", "TEMP"] }).filter((word) => word.startsWith("k")),
+    ).toEqual([`k${Buffer.from("TEMP").toString("base64url")}`]);
+    // Anything else is no launcher's: another letter, padding, a value with no name, no program,
+    // no command line, or a command line for another program.
+    const word = (kind: string, value: string) =>
+      `${kind}${Buffer.from(value).toString("base64url")}`;
     expect(parseLauncherArgs([...args, "xAA"])).toBeUndefined();
     expect(parseLauncherArgs(["pQQ=="])).toBeUndefined();
-    expect(
-      parseLauncherArgs([args[0]!, `e${Buffer.from("=x").toString("base64url")}`]),
-    ).toBeUndefined();
+    expect(parseLauncherArgs([...args, word("e", "=x")])).toBeUndefined();
     expect(parseLauncherArgs(args.slice(1))).toBeUndefined();
+    expect(parseLauncherArgs([args[0]!, ...args.slice(2)])).toBeUndefined();
+    expect(
+      parseLauncherArgs([args[0]!, word("c", "other.exe serve"), ...args.slice(2)]),
+    ).toBeUndefined();
   });
 
-  it("are read by a launcher whose text says whose it is and which text it is", () => {
-    const source = launcherSource(MARKER);
-    expect(source).toContain(`AssemblyDescription("${MARKER}")`);
-    expect(source).toContain(`AssemblyInformationalVersion("${LAUNCHER_VERSION}")`);
+  it("are read by a program of a few kilobytes with no console and no runtime, which says whose it is", () => {
+    const image = launcherImage(MARKER, LAUNCHER_VERSION);
+    // The same bytes each time, on every computer: nothing in it is stamped where it is made.
+    expect(launcherImage(MARKER, LAUNCHER_VERSION).equals(image)).toBe(true);
     expect(LAUNCHER_VERSION).toBe(
-      createHash("sha256").update(LAUNCHER_TEMPLATE).digest("hex").slice(0, 16),
+      createHash("sha256")
+        .update(launcherImage("", "0".repeat(16)))
+        .digest("hex")
+        .slice(0, 16),
     );
     expect(LAUNCHER_FILE).toBe(`clawtrate-service-${LAUNCHER_VERSION.slice(0, 8)}.exe`);
-    // No window, its program suspended until it is held in a job that ends with the launcher.
-    expect(source).toContain("0x4 | 0x400 | 0x08000000");
-    expect(source).toContain("limits.flags = 0x2000 | 0x400;");
+    expect(image.length).toBeLessThan(16 * 1024);
+    const pe = image.readUInt32LE(0x3c);
+    expect(image.toString("latin1", 0, 2)).toBe("MZ");
+    expect(image.toString("latin1", pe, pe + 4)).toBe("PE\0\0");
+    // x64; a 64-bit header; no console; it may move, and its data never runs.
+    expect(image.readUInt16LE(pe + 4)).toBe(0x8664);
+    expect(image.readUInt16LE(pe + 24)).toBe(0x20b);
+    expect(image.readUInt16LE(pe + 24 + 68)).toBe(2);
+    expect(image.readUInt16LE(pe + 24 + 70) & 0x0140).toBe(0x0140);
+    // It takes only kernel32 and advapi32: no .NET runtime, which would read the person's
+    // environment, and run what it names, before the launcher's own first instruction.
+    const ascii = image.toString("latin1");
+    expect(ascii.match(/[\w-]+\.dll/gi)).toEqual(["kernel32.dll", "advapi32.dll"]);
+    expect(ascii).not.toMatch(/mscoree|clr|_CorExeMain/i);
+    // Its version resource says it is ours, and which launcher it is, as install reads it.
+    const wide = image.toString("utf16le");
+    const odd = image.subarray(1).toString("utf16le");
+    expect(wide.includes(MARKER) || odd.includes(MARKER)).toBe(true);
+    expect(wide.includes(LAUNCHER_VERSION) || odd.includes(LAUNCHER_VERSION)).toBe(true);
   });
 });
 
@@ -255,8 +294,8 @@ function output() {
 }
 
 /**
- * How long a case on Windows may take: each runs Windows PowerShell several times, and the launcher
- * is built with the C# compiler, which takes seconds on a slow computer.
+ * How long a case on Windows may take: each runs Windows PowerShell several times, which takes
+ * seconds on a slow computer.
  */
 const WINDOWS_MS = 60_000;
 
@@ -691,7 +730,9 @@ describe.runIf(process.platform === "win32")(
         s.refusesStart = refusesStart;
         await expect(runService(s.options(["install", "--home", s.home]))).rejects.toThrow(line);
         expect(s.task).toMatchObject({ enabled: true, running: false });
-        expect(s.found()).toMatchObject({ program: [s.launcher(), ...launcherArgs(wantedSpec(s))] });
+        expect(s.found()).toMatchObject({
+          program: [s.launcher(), ...launcherArgs(wantedSpec(s))],
+        });
         expect(existsSync(s.launcher())).toBe(true);
       }
       // No answer once the task is registered: it names the launcher, which stays.
@@ -724,20 +765,15 @@ describe.runIf(process.platform === "win32")(
         runService(s.options(["install", "--home", other], { stdout: outs[0]!.stream })),
         runService(s.options(["install", "--json"], { stdout: outs[1]!.stream })),
       ]);
-      expect(outs[0]!.text.split("\n")[0]).toBe(`The service runs on ${s.home}; it moves to ${other}.`);
+      expect(outs[0]!.text.split("\n")[0]).toBe(
+        `The service runs on ${s.home}; it moves to ${other}.`,
+      );
       // The second found the task on the home it moved to, and left it there.
       expect(JSON.parse(outs[1]!.text)).toEqual({ installed: true, running: true, unit: NAME });
       expect(s.found()).toMatchObject({
         program: [s.launcher(other), ...launcherArgs(wantedSpec(s, other))],
       });
-      expect(s.calls).toEqual([
-        "look",
-        "look want",
-        "put update",
-        "look",
-        "look",
-        "look want",
-      ]);
+      expect(s.calls).toEqual(["look", "look want", "put update", "look", "look", "look want"]);
       await Promise.all([
         runService(s.options(["install", "--home", s.home], { stdout: outs[0]!.stream })),
         runService(s.options(["uninstall"], { stdout: outs[2]!.stream })),
@@ -1033,8 +1069,163 @@ function alive(pid: number): boolean {
   }
 }
 
+/** A process `lowered` started: its PID, its exit code once it exits, and a way to end it. */
+interface Lowered {
+  pid: number;
+  exited: Promise<number>;
+  kill(): void;
+}
+
+/**
+ * Starts `program` with `args`, inheriting `env`, with a basic user's token that Windows cuts from
+ * this process's own, so it is never elevated, whatever this process is: on a GitHub-hosted runner
+ * every process is, and the launcher would start nothing. Gives it once it runs.
+ */
+async function lowered(
+  program: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<Lowered> {
+  const script = [
+    "$PSModuleAutoLoadingPreference = 'None'",
+    "$ErrorActionPreference = 'Stop'",
+    "$native = [AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('Lowered'), 'Run').DefineDynamicModule('Lowered').DefineType('Native', 'Public, Class')",
+    native(
+      "advapi32.dll",
+      "SaferCreateLevel",
+      "[Boolean]",
+      "[UInt32], [UInt32], [UInt32], [IntPtr].MakeByRefType(), [IntPtr]",
+    ),
+    native(
+      "advapi32.dll",
+      "SaferComputeTokenFromLevel",
+      "[Boolean]",
+      "[IntPtr], [IntPtr], [IntPtr].MakeByRefType(), [UInt32], [IntPtr]",
+    ),
+    native(
+      "advapi32.dll",
+      "CreateProcessAsUserW",
+      "[Boolean]",
+      "[IntPtr], [String], [Text.StringBuilder], [IntPtr], [IntPtr], [Boolean], [UInt32], [IntPtr], [String], [byte[]], [byte[]]",
+    ),
+    native("kernel32.dll", "WaitForSingleObject", "[UInt32]", "[IntPtr], [UInt32]"),
+    native("kernel32.dll", "GetExitCodeProcess", "[Boolean]", "[IntPtr], [UInt32].MakeByRefType()"),
+    "$native = $native.CreateType()",
+    // SAFER_SCOPEID_USER, SAFER_LEVELID_NORMALUSER, SAFER_LEVEL_OPEN.
+    "$level = [IntPtr]::Zero",
+    "if (-not $native::SaferCreateLevel(2, 0x20000, 1, [ref]$level, [IntPtr]::Zero)) { throw 'No basic user level.' }",
+    "$token = [IntPtr]::Zero",
+    "if (-not $native::SaferComputeTokenFromLevel($level, [IntPtr]::Zero, [ref]$token, 0, [IntPtr]::Zero)) { throw 'No basic user token.' }",
+    "$si = [byte[]]::new(104); $si[0] = 104",
+    "$pi = [byte[]]::new(24)",
+    "$line = [Text.StringBuilder]::new($env:CLAWTRATE_LINE, 32768)",
+    "if (-not $native::CreateProcessAsUserW($token, $env:CLAWTRATE_PROGRAM, $line, [IntPtr]::Zero, [IntPtr]::Zero, $false, 0, [IntPtr]::Zero, [NullString]::Value, $si, $pi)) { throw 'Not started.' }",
+    "[Console]::Out.WriteLine('pid|' + [BitConverter]::ToInt32($pi, 16))",
+    "[Console]::Out.Flush()",
+    "$process = [IntPtr]::new([BitConverter]::ToInt64($pi, 0))",
+    "[void]$native::WaitForSingleObject($process, [UInt32]::MaxValue)",
+    "$code = [UInt32]0",
+    "[void]$native::GetExitCodeProcess($process, [ref]$code)",
+    "[Console]::Out.WriteLine('exit|' + $code)",
+  ].join("\n");
+  const shell = win32.join(
+    process.env.SystemRoot ?? "C:\\Windows",
+    "System32",
+    "WindowsPowerShell",
+    "v1.0",
+    "powershell.exe",
+  );
+  const helper = spawn(
+    shell,
+    [
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-EncodedCommand",
+      Buffer.from(script, "utf16le").toString("base64"),
+    ],
+    {
+      env: {
+        ...env,
+        CLAWTRATE_PROGRAM: program,
+        CLAWTRATE_LINE: [program, ...args].map(windowsArg).join(" "),
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    },
+  );
+  let said = "";
+  let failed = "";
+  helper.stderr.on("data", (chunk: Buffer) => (failed += chunk.toString("utf8")));
+  const line = (key: string) =>
+    new Promise<number>((resolve, reject) => {
+      const look = () => {
+        const found = new RegExp(`^${key}\\|(\\d+)\\r?$`, "m").exec(said);
+        if (found !== null) resolve(Number(found[1]));
+      };
+      helper.stdout.on("data", (chunk: Buffer) => {
+        said += chunk.toString("utf8");
+        look();
+      });
+      helper.once("close", () => {
+        look();
+        reject(
+          new Error(`The launcher was not started with a basic user's token: ${said} ${failed}`),
+        );
+      });
+    });
+  const exited = line("exit");
+  exited.catch(() => undefined);
+  const pid = await line("pid");
+  return {
+    pid,
+    exited,
+    kill: () => {
+      if (alive(pid)) process.kill(pid);
+    },
+  };
+}
+
+/** Whether this process's own token is elevated, as TokenElevation says. */
+async function ownElevation(): Promise<boolean> {
+  const said = await runWindowsPowerShell(
+    [
+      "$ErrorActionPreference = 'Stop'",
+      "$native = [AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('Own'), 'Run').DefineDynamicModule('Own').DefineType('Native', 'Public, Class')",
+      native("kernel32.dll", "GetCurrentProcess", "[IntPtr]", ""),
+      native(
+        "advapi32.dll",
+        "OpenProcessToken",
+        "[Boolean]",
+        "[IntPtr], [UInt32], [IntPtr].MakeByRefType()",
+      ),
+      native(
+        "advapi32.dll",
+        "GetTokenInformation",
+        "[Boolean]",
+        "[IntPtr], [Int32], [byte[]], [Int32], [Int32].MakeByRefType()",
+      ),
+      "$native = $native.CreateType()",
+      "$t = [IntPtr]::Zero; $b = [byte[]]::new(4); $n = 0",
+      "if (-not $native::OpenProcessToken($native::GetCurrentProcess(), 8, [ref]$t)) { throw 'No token.' }",
+      "if (-not $native::GetTokenInformation($t, 20, $b, 4, [ref]$n)) { throw 'No elevation.' }",
+      "[Console]::Out.Write('elevated|' + [BitConverter]::ToInt32($b, 0))",
+    ].join("\n"),
+    {},
+  );
+  return said.trim() !== "elevated|0";
+}
+
 /** Waits up to `ms` for `child` to exit, then gives its exit code and signal. */
-async function exitOf(child: ChildProcess, ms = 15_000) {
+async function exitOf(child: ChildProcess | Lowered, ms = 15_000) {
+  if ("exited" in child) {
+    return Promise.race([
+      child.exited.then((code) => ({ code, signal: null })),
+      sleep(ms).then(() => {
+        throw new Error(`The process ${child.pid} did not exit within ${ms / 1000} seconds.`);
+      }),
+    ]);
+  }
   if (child.exitCode !== null || child.signalCode !== null) {
     return { code: child.exitCode, signal: child.signalCode };
   }
@@ -1062,9 +1253,9 @@ describe.runIf(process.platform === "win32")(
       expect(built).toMatchObject({ kind: "file", ours: true, current: true, links: 1 });
     }, 120_000);
 
-    /** Starts the launcher on `spec` with `env` as its own environment. */
-    function launch(spec: LauncherSpec, env: NodeJS.ProcessEnv = process.env) {
-      const child = spawn(launcher, launcherArgs(spec), { env, stdio: "ignore" });
+    /** Starts the launcher on `spec`, never elevated, with `env` as its own environment. */
+    async function launch(spec: LauncherSpec, env: NodeJS.ProcessEnv = process.env) {
+      const child = await lowered(launcher, launcherArgs(spec), env);
       onTestFinished(() => {
         child.kill();
       });
@@ -1105,12 +1296,14 @@ describe.runIf(process.platform === "win32")(
       writeFileSync(preload, `require("fs").writeFileSync(${JSON.stringify(preloaded)}, "yes");\n`);
       // The preload runs when Node itself is given it, its path in quotes as it holds a space.
       const nodeOptions = `--require ${JSON.stringify(preload)}`;
-      spawnSync(process.execPath, ["-e", "0"], { env: { ...process.env, NODE_OPTIONS: nodeOptions } });
+      spawnSync(process.execPath, ["-e", "0"], {
+        env: { ...process.env, NODE_OPTIONS: nodeOptions },
+      });
       expect(existsSync(preloaded)).toBe(true);
       rmSync(preloaded);
       const { file, read, stop } = program(dir);
       const args = [file, "a b", 'q"uote\\', "", "Zoë 東京"];
-      const child = launch(
+      const child = await launch(
         {
           program: process.execPath,
           args,
@@ -1164,7 +1357,7 @@ describe.runIf(process.platform === "win32")(
       const dir = join(folder, "job");
       mkdirSync(dir);
       const { file, read } = program(dir);
-      const child = launch({
+      const child = await launch({
         program: process.execPath,
         args: [file],
         kept: WINDOWS_KEPT,
@@ -1179,12 +1372,66 @@ describe.runIf(process.platform === "win32")(
     });
 
     it("ends with 120 for arguments it can't read and 121 for a program that can't start", async () => {
-      const unreadable = spawn(launcher, ["xAA"], { stdio: "ignore" });
-      expect(await exitOf(unreadable)).toEqual({ code: 120, signal: null });
-      const none = spawn(launcher, ["pQQ=="], { stdio: "ignore" });
-      expect(await exitOf(none)).toEqual({ code: 120, signal: null });
-      const missing = launch({ program: join(folder, "none.exe"), args: [], kept: [], values: {} });
-      expect(await exitOf(missing)).toEqual({ code: 121, signal: null });
+      const word = (kind: string, value: string | Buffer) =>
+        `${kind}${Buffer.from(value).toString("base64url")}`;
+      const node = word("p", process.execPath);
+      const line = word("c", `"${process.execPath}" -e 0`);
+      for (const args of [
+        ["xAA"],
+        ["pQQ=="],
+        // No command line, or no program; one of them twice.
+        [node],
+        [line],
+        [node, line, line],
+        // A value with no name; text that is not UTF-8; base64url with bits left over.
+        [node, line, word("e", "=x")],
+        [node, line, word("e", Buffer.from([0x41, 0x3d, 0xff]))],
+        [node, line, "eQR"],
+        // A word of no text at all.
+        [node, line, "k"],
+      ]) {
+        expect(await exitOf(await lowered(launcher, args)), args.join(" ")).toEqual({
+          code: LAUNCHER_EXIT.unreadable,
+          signal: null,
+        });
+      }
+      // Read as written, the same words run the program, which Node can't do without SystemRoot.
+      expect(await exitOf(await lowered(launcher, [node, line, word("k", "SystemRoot")]))).toEqual({
+        code: 0,
+        signal: null,
+      });
+      const missing = await launch({
+        program: join(folder, "none.exe"),
+        args: [],
+        kept: [],
+        values: {},
+      });
+      expect(await exitOf(missing)).toEqual({ code: LAUNCHER_EXIT.unstarted, signal: null });
+    });
+
+    it("starts nothing when its own token is elevated, or can't be read, and its program when it is not", async () => {
+      const dir = join(folder, "elevated");
+      mkdirSync(dir);
+      const { file, read, stop } = program(dir);
+      // Started as this process is: elevated where this process is, as on a GitHub-hosted runner.
+      const elevated = await ownElevation();
+      console.log(`This test's own token is ${elevated ? "" : "not "}elevated.`);
+      const plain = spawn(
+        launcher,
+        launcherArgs({ program: process.execPath, args: [file], kept: WINDOWS_KEPT, values: {} }),
+        { stdio: "ignore" },
+      );
+      onTestFinished(() => {
+        plain.kill();
+      });
+      if (elevated) {
+        expect(await exitOf(plain)).toEqual({ code: LAUNCHER_EXIT.elevated, signal: null });
+        expect(existsSync(join(dir, "seen.json"))).toBe(false);
+      } else {
+        await read();
+        stop();
+        expect(await exitOf(plain)).toEqual({ code: 7, signal: null });
+      }
     });
 
     it("is removed only through a handle to the file of ours at the place asked, never through a link", async () => {
@@ -1237,7 +1484,7 @@ describe.runIf(process.platform === "win32")(
     /** The launcher running a Node program that runs until it is ended; gives both processes. */
     async function started() {
       const pidFile = join(folder, `${randomBytes(4).toString("hex")}.pid`);
-      const child = spawn(
+      const child = await lowered(
         launcher,
         launcherArgs({
           program: process.execPath,
@@ -1248,7 +1495,6 @@ describe.runIf(process.platform === "win32")(
           kept: WINDOWS_KEPT,
           values: {},
         }),
-        { stdio: "ignore" },
       );
       onTestFinished(() => {
         child.kill();
@@ -1484,9 +1730,11 @@ describe.runIf(process.platform === "win32")(
 
     it("turns the task back as it was when registering, removing or seeing its run end fails", async () => {
       for (const enabled of [true, false]) {
-        expect(
-          await act("put", { mode: "update", enabled, register: 0x80070005 | 0 }),
-        ).toEqual({ result: "threw", enabled, calls: ["register 4"] });
+        expect(await act("put", { mode: "update", enabled, register: 0x80070005 | 0 })).toEqual({
+          result: "threw",
+          enabled,
+          calls: ["register 4"],
+        });
         expect(await act("remove", { enabled, remove: 0x80070005 | 0 })).toEqual({
           result: "threw",
           enabled,
@@ -1784,6 +2032,49 @@ async function registered(name: string) {
   };
 }
 
+/**
+ * On a runner whose tasks Task Scheduler runs elevated, as it runs every task of an administrator
+ * when User Account Control is off: what install said, that the launcher started nothing, and that
+ * uninstall removes the task and the launcher. Then it fails, as nothing of the engine's own run
+ * under the service can be checked there.
+ */
+async function elevatedRun({
+  installed,
+  name,
+  me,
+  home,
+  launcher,
+  nothingRan,
+  uninstall,
+}: {
+  installed: unknown;
+  name: string;
+  me: string;
+  home: string;
+  launcher: string;
+  nothingRan: readonly string[];
+  uninstall: () => Promise<unknown>;
+}): Promise<never> {
+  console.log(
+    `Task Scheduler ran the task ${name} elevated, so its launcher ended with ${LAUNCHER_EXIT.elevated} and started nothing.`,
+  );
+  expect(installed).toEqual({ installed: true, running: false, unit: name });
+  for (const file of nothingRan) expect(existsSync(file), file).toBe(false);
+  await expect(askHome(home)).rejects.toThrow();
+  expect(await registered(name)).toEqual({
+    user: me,
+    logonType: 3,
+    runLevel: 0,
+    logonUsers: [me],
+    repeats: ["PT1M"],
+  });
+  expect(await uninstall()).toEqual({ installed: false, unit: name, removed: true });
+  expect(existsSync(launcher)).toBe(false);
+  throw new Error(
+    "Task Scheduler runs this runner's tasks elevated, as User Account Control is off here, so the launcher starts no engine and the engine's run under the service can't be checked on this runner.",
+  );
+}
+
 describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", () => {
   it(
     "F-766: runs the engine with no window and none of the person's environment, keeps a paired device's bot working through a disconnect mid-turn, a crash and a clean exit, and uninstall keeps the home",
@@ -1883,10 +2174,21 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       };
 
       const installed = await said(["install", "--home", home, "--json"]);
-      const { name, me } = await tasks.look();
+      const { name, me, found } = await tasks.look();
+      const launcher = join(home, LAUNCHER_FILE);
+      if (taskEnded(found) === LAUNCHER_EXIT.elevated) {
+        await elevatedRun({
+          installed,
+          name,
+          me,
+          home,
+          launcher,
+          nothingRan: [join(base, "seen.json"), preloaded],
+          uninstall: () => said(["uninstall", "--json"]),
+        });
+      }
       expect(installed).toEqual({ installed: true, running: true, unit: name });
       const first = await answerWithin(home, 120_000);
-      const launcher = join(home, LAUNCHER_FILE);
 
       // The engine got the launcher's environment alone: no preload ran, the marker is the service's.
       const seen = JSON.parse(readFileSync(join(base, "seen.json"), "utf8")) as {
@@ -1940,8 +2242,9 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       console.log(`A Node started with a console of its own shows ${JSON.stringify(visible)}.`);
       expect(visible.main || visible.console === "visible").toBe(true);
       process.kill(shown);
-      // Never an elevated administrator's full token (type 2), whatever the runner's account is.
+      // Never an elevated token, whatever the runner's account is: the launcher starts nothing then.
       console.log(`The service's run has token type ${run!.type}, elevated: ${run!.elevated}.`);
+      expect(run!.elevated).toBe(false);
       expect(run!.type).not.toBe(2);
 
       // Registered for this person alone, at their logon and every minute, never elevated.
@@ -2025,9 +2328,10 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
         }
       };
       for (let tries = 0; tries < 120 && !replyKept(); tries++) await sleep(500);
-      expect(replyKept(), "The reply was not in the record within a minute of the device leaving.").toBe(
-        true,
-      );
+      expect(
+        replyKept(),
+        "The reply was not in the record within a minute of the device leaving.",
+      ).toBe(true);
       /** The task's snapshot as a device that comes back with its token sees it. */
       const back = async () => {
         const again = await connect(port, { host: HOST });
@@ -2127,11 +2431,20 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
         const { code } = await exitOf(child, 180_000);
         return { code, json: JSON.parse(stdout.trim().split("\n").at(-1) ?? "null") as unknown };
       };
-      const { name } = await real.look();
-      expect(await cli(["service", "install", "--home", home, "--json"])).toEqual({
-        code: 0,
-        json: { installed: true, running: true, unit: name },
-      });
+      const { name, me } = await real.look();
+      const install = await cli(["service", "install", "--home", home, "--json"]);
+      if (taskEnded((await real.look()).found) === LAUNCHER_EXIT.elevated) {
+        await elevatedRun({
+          installed: install.json,
+          name,
+          me,
+          home,
+          launcher: join(home, LAUNCHER_FILE),
+          nothingRan: [],
+          uninstall: async () => (await cli(["service", "uninstall", "--json"])).json,
+        });
+      }
+      expect(install).toEqual({ code: 0, json: { installed: true, running: true, unit: name } });
       const first = await answerWithin(home, 120_000);
       expect(first).toMatchObject({ ok: true, version: "1.2.3-test.5" });
       expect(await cli(["service", "status", "--home", home, "--json"])).toEqual({
