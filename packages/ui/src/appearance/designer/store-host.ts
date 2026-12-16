@@ -3,7 +3,7 @@
 // copy of a built-in theme, made first as Customize a copy makes one. Nothing is stored here.
 
 import { paletteFrom, type Mode } from "../colour.ts";
-import { appearanceStore, coloursOf, type AppearanceStore } from "../store.ts";
+import { appearanceStore, coloursOf, SESSION_LINE, type AppearanceStore } from "../store.ts";
 import { NAME_LIMIT } from "../theme-file.ts";
 import type { ThemeColours, ThemeDesignerHost } from "./host.ts";
 
@@ -17,6 +17,12 @@ const paletteOf = (side: Mode, six: ThemeColours) =>
     text: six.text,
     second: six.secondary,
   });
+
+/** True until another window changes or removes saved theme `id`. */
+function liveWhile(store: AppearanceStore, id: string) {
+  const mark = store.changedElsewhere(id);
+  return () => store.changedElsewhere(id) === mark;
+}
 
 /** The host on `given`, or on the window's store, which is asked for only when it is used. */
 export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
@@ -33,13 +39,23 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
     designed: () => of().shownTheme().designed === true,
     picks: () => of().picks(),
     backTo: () => of().backTo(),
-    undoPick: () => of().undoPick(),
+    undoPick: () => (of().undoPick() ? undefined : { line: SESSION_LINE }),
+    inUse: () => of().shownTheme().id,
+    has: (id) =>
+      of()
+        .catalog()
+        .some((theme) => theme.id === id),
     subscribe: (listener) => of().subscribe(listener),
     keep(theme) {
       const store = of();
       const kept = store.keepDraft(theme, store.shownMode(), { designed: true });
       if (!kept.ok) return { refused: kept.line };
-      return { name: kept.theme.name, undo: () => store.undoKeep(kept.undo) };
+      return {
+        name: kept.theme.name,
+        session: !kept.kept,
+        undo: () => (store.undoKeep(kept.undo) ? undefined : { line: SESSION_LINE }),
+        live: liveWhile(store, kept.theme.id),
+      };
     },
     refine(theme) {
       const store = of();
@@ -58,17 +74,25 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
           { id: "", name: store.uniqueName(stem), ...colours, designed: true },
           side,
         );
-        return { name: kept.theme.name, copied: true, undo: () => store.undoKeep(kept) };
+        return {
+          name: kept.theme.name,
+          copied: true,
+          session: !kept.kept,
+          undo: () => (store.undoKeep(kept) ? undefined : { line: SESSION_LINE }),
+          live: liveWhile(store, kept.theme.id),
+        };
       }
       const earlier = { id: inUse.id, name: inUse.name, light: inUse.light, dark: inUse.dark };
       const kept = store.saveTheme({ ...earlier, ...colours }, side);
       return {
         name: kept.theme.name,
         copied: false,
+        session: !kept.kept,
         undo() {
-          store.saveTheme(earlier, side);
-          store.putBack(kept.before);
+          const colours = store.saveTheme(earlier, side).kept;
+          if (!store.putBack(kept.before) || !colours) return { line: SESSION_LINE };
         },
+        live: liveWhile(store, kept.theme.id),
       };
     },
   };

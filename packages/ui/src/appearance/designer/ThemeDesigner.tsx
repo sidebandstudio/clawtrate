@@ -17,7 +17,7 @@ import { Menu, type MenuEntry } from "../../Menu.tsx";
 import { CloseSettings } from "../../settings-close.ts";
 import { askableOf, choiceOf, rememberChoice, type Askable, type Choice } from "./choices.ts";
 import type { HostPick, ThemeDesignerHost } from "./host.ts";
-import { designerSession, QUESTION_MAX_CHARS, type DesignerSession } from "./session.ts";
+import { designerSession, QUESTION_MAX_CHARS, undoable, type DesignerSession } from "./session.ts";
 import "./designer.css";
 
 /** Under the box: what a question costs. */
@@ -195,10 +195,11 @@ export function DesignerCard({
   // Undo steps back through the last thing done here: a pick made after a theme was made comes
   // off first, since making a theme clears the picks before it. Its tooltip says what comes back.
   const lastPick = picks.at(-1);
+  const lastKept = undoable(studio).at(-1);
   const undoTitle = lastPick
     ? `Back to ${host.backTo?.() ?? ""}`.trim()
-    : studio.kept.length > 0
-      ? `Undo ${studio.kept.at(-1)!.name}`
+    : lastKept !== undefined
+      ? `Undo ${lastKept.name}`
       : null;
   const shown = studio.turns.at(-1);
   const choose = (next: Choice) => {
@@ -237,7 +238,11 @@ export function DesignerCard({
               className="td-link"
               disabled={studio.asking}
               title={undoTitle}
-              onClick={() => (lastPick ? host.undoPick?.() : session.undo())}
+              onClick={() => {
+                if (!lastPick) return session.undo();
+                const done = host.undoPick?.();
+                if (done) session.tell(done.line);
+              }}
             >
               <UndoIcon />
               Undo
@@ -278,7 +283,7 @@ export function DesignerCard({
         <p className="td-none">{NO_AGENT_LINE}</p>
       ) : (
         <>
-          {(shown || studio.failure) && (
+          {(shown || studio.failure || studio.note) && (
             <div className="td-thread" role="log" aria-label="Theme conversation" ref={log}>
               {shown && (
                 <div className="td-turn" key={shown.id}>
@@ -298,6 +303,11 @@ export function DesignerCard({
               {studio.failure && (
                 <p role="alert" className="td-error">
                   {studio.failure}
+                </p>
+              )}
+              {studio.note && (
+                <p role="status" className="td-none">
+                  {studio.note}
                 </p>
               )}
             </div>

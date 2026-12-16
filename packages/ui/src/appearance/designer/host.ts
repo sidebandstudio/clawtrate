@@ -20,8 +20,18 @@ export type DesignedTheme = { name: string; light: ThemeColours; dark: ThemeColo
 export type KeptTheme = {
   /** Its name as the store kept it, which can differ from the one asked for ("Harbour 2"). */
   name: string;
-  /** Puts back what was there before: the theme removed, or its earlier colours; once. */
-  undo(): void;
+  /** True when storage didn't keep it: it is in use in this window, for this session. */
+  session?: boolean;
+  /**
+   * Puts back what was there before: the theme removed, or its earlier colours; once. With the
+   * store's line when that is put back for this session only.
+   */
+  undo(): void | { line: string };
+  /**
+   * Whether Undo still applies: false once another window changed or removed the theme, so an
+   * Undo here never puts back something older over what was done there.
+   */
+  live?(): boolean;
 };
 
 /** A theme picked in the gallery or a mode chosen, which Undo puts back. */
@@ -41,8 +51,12 @@ export interface ThemeDesignerHost {
   picks?(): readonly HostPick[];
   /** What undoing the last pick brings back: the theme's name, or the mode's ("Dark"). */
   backTo?(): string | undefined;
-  /** The last pick undone: what was in use before it. */
-  undoPick?(): void;
+  /** The last pick undone: what was in use before it; with the store's line when for this session. */
+  undoPick?(): void | { line: string };
+  /** The id of the theme in use now, which a refinement asked now is about. */
+  inUse?(): string;
+  /** Whether the theme of `id` is still there, saved or built in. */
+  has?(id: string): boolean;
   /** Called as the picks or the theme in use change. */
   subscribe?(listener: () => void): () => void;
   /**
@@ -53,7 +67,7 @@ export interface ThemeDesignerHost {
   /**
    * Saves `theme`'s colours over the theme in use, which keeps its name, as Edit theme does. A
    * built-in theme can't change: a copy of it is made first (`copied`), as Customize a copy does,
-   * and later refinements save over that copy.
+   * and later refinements save over that copy. It lands on the theme in use now.
    */
   refine(theme: DesignedTheme): (KeptTheme & { copied: boolean }) | { refused: string };
 }
