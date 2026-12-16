@@ -208,8 +208,11 @@ function start(): Worker | undefined {
     worker = new Worker(PIPE, {
       eval: true,
       execArgv: [],
+      stderr: true,
       workerData: Buffer.from(SCRIPT, "utf16le").toString("base64"),
     });
+    // Drain the worker's own stream without piping it to the engine's standard error.
+    worker.stderr.resume();
   } catch {
     retryAt = Date.now() + 10_000;
     return undefined;
