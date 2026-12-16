@@ -473,7 +473,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       next.sidebarPictures === was.sidebarPictures &&
       next.saved === was.saved
     )
-      return true;
+      return (base !== null && same(was, base)) || save();
     const used =
       next.mode !== was.mode ||
       next.light !== was.light ||
