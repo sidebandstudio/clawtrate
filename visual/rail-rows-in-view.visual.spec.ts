@@ -102,7 +102,7 @@ const foot = (page: Page) =>
 
 /** Settled held at the foot: the checks at one width. */
 function settledAtTheFoot(size: (typeof SIZES)[number], toTasks?: (page: Page) => Promise<void>) {
-  test.describe(`Settled at the task block's foot, ${size.name}`, () => {
+  test.describe(`F-769: Settled at the task block's foot, ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
     test("with more tasks than the block shows, Settled is whole at its foot, at rest and scrolled, covering the rows under it; at the list's end it is in its own place", async ({
@@ -226,7 +226,7 @@ settledAtTheFoot(
   },
 );
 
-test.describe("Settled after a short list", () => {
+test.describe("F-769: Settled after a short list", () => {
   test.use(contextFor({ name: "tall", width: 1440, height: 1500 }, "dark"));
 
   test("when the tasks fit, Settled sits straight after them, not at the block's foot, and is read last", async ({
@@ -255,7 +255,7 @@ test.describe("rail rows at 1440", () => {
     ),
   );
 
-  test("a task row's and a bot row's '…' takes the place of their dot while it shows, by hover, by focus and with its menu open", async ({
+  test("F-768: a task row's and a bot row's '…' takes the place of their dot while it shows, by hover, by focus and with its menu open", async ({
     page,
   }) => {
     await openFixture(page, OTTO, "dark");
@@ -300,7 +300,7 @@ test.describe("rail rows at 1440", () => {
     await expect(botDot).toBeHidden();
   });
 
-  test("keying through the task block, opening Settled and settling a task leave every row showing whole, with the focused row's ring whole", async ({
+  test("F-767: keying through the task block, opening Settled and settling a task leave every row showing whole, with the focused row's ring whole", async ({
     page,
   }) => {
     await openFixture(page, OTTO, "dark");
@@ -359,7 +359,7 @@ test.describe("rail rows being renamed at 1440", () => {
     ),
   );
 
-  test("a bot row and a task row being renamed show no '…', focused or hovered", async ({
+  test("F-768: a bot row and a task row being renamed show no '…', focused or hovered", async ({
     page,
   }) => {
     await openFixture(page, "scene=main&access=admin&bot=otto&task=agent:otto:disk-space", "dark");
@@ -402,7 +402,7 @@ test.describe("rail rows at phone width", () => {
     return box.y + box.height / 2;
   };
 
-  test("a bot row's '…' is centred on its row, as a task row's is", async ({ page }) => {
+  test("F-768: a bot row's '…' is centred on its row, as a task row's is", async ({ page }) => {
     await openFixture(page, OTTO, "dark");
     await page.getByRole("button", { name: "Back to bots" }).click();
     await settled(page);
@@ -420,7 +420,7 @@ test.describe("rail rows at phone width", () => {
     ).toBeLessThanOrEqual(1);
   });
 
-  test("a task list longer than its block fades at its foot instead of cutting a row, and stops fading at its end", async ({
+  test("F-767: a task list longer than its block fades at its foot instead of cutting a row, and stops fading at its end", async ({
     page,
   }) => {
     await openFixture(page, OTTO, "dark");

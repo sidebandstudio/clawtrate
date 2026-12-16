@@ -63,7 +63,7 @@ const row = (version: number) =>
   });
 const settle = () => act(async () => new Promise<void>((done) => setTimeout(done, 0)));
 
-describe("a picture row across its file's versions", () => {
+describe("F-771: a picture row across its file's versions", () => {
   it("shows the picture, then its icon once a new version can't be drawn", async () => {
     let tree: Renderer | undefined;
     await act(async () => {

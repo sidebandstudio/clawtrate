@@ -255,7 +255,7 @@ describe("a question asked of a subscription's agent", () => {
     });
   });
 
-  it("never lists or asks an agent this engine doesn't offer, whatever its adapter can do", async () => {
+  it("F-777: never lists or asks an agent this engine doesn't offer, whatever its adapter can do", async () => {
     // GitHub Copilot is known and not offered in a released build.
     expect(isOffered("copilot")).toBe(false);
     const asked: string[] = [];
@@ -290,7 +290,7 @@ describe("a question asked of a subscription's agent", () => {
     });
   });
 
-  it("never lists OpenCode, Kiro or GitHub Copilot, offered or not: none can be held to no tools", async () => {
+  it("F-777: never lists OpenCode, Kiro or GitHub Copilot, offered or not: none can be held to no tools", async () => {
     offerUnreleased(true);
     onTestFinished(() => offerUnreleased(false));
     const record = testRecord(recordPath(), { newId: randomUUID });

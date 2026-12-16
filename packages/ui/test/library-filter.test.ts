@@ -15,7 +15,7 @@ const names = (list: File[]) => list.map((file) => file.name);
 const byName = (file: File) => file.name;
 const byPath = (file: File) => file.path;
 
-describe("the Library's filter", () => {
+describe("F-771: the Library's filter", () => {
   it("tells a kind by the name's ending, case aside", () => {
     expect(isKind("Report.PDF", "pdf")).toBe(true);
     expect(isKind("draft.docx", "word")).toBe(true);

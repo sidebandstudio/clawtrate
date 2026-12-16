@@ -15,7 +15,7 @@ const sent = (name: string, sentAt: number | null): SentRow => ({
 });
 const names = (rows: SentRow[]) => rows.map((row) => row.file.name);
 
-describe("the files sent in chat, by day", () => {
+describe("F-771: the files sent in chat, by day", () => {
   const rows = [
     sent("plan.md", NOW - HOUR),
     sent("map.pdf", NOW - 2 * HOUR),
@@ -51,7 +51,7 @@ describe("the files sent in chat, by day", () => {
   });
 });
 
-describe("a row's picture", () => {
+describe("F-771: a row's picture", () => {
   it("is shown for a picture of a known size within the limit, and never for anything else", () => {
     expect(wantsThumb("chart.PNG", 2048)).toBe(true);
     expect(wantsThumb("photo.jpeg", THUMB_MAX_BYTES)).toBe(true);
@@ -63,7 +63,7 @@ describe("a row's picture", () => {
   });
 });
 
-describe("where the instructions say a file changed", () => {
+describe("F-772: where the instructions say a file changed", () => {
   it("names the machine when it has a name", () => {
     expect(placeOf(true, "Studio Mac")).toEqual({
       where: "Studio Mac",
@@ -91,7 +91,7 @@ describe("where the instructions say a file changed", () => {
   });
 });
 
-describe("a picture row's small picture", () => {
+describe("F-771: a picture row's small picture", () => {
   it("is the centred square of the picture, drawn no larger than the row needs", () => {
     expect(thumbSquare(4000, 3000)).toEqual({ x: 500, y: 0, crop: 3000, side: THUMB_EDGE });
     expect(thumbSquare(300, 1200)).toEqual({ x: 0, y: 450, crop: 300, side: THUMB_EDGE });

@@ -219,7 +219,9 @@ test.describe("1440", () => {
     await expect(editor(page).getByLabel("Cron expression")).toHaveValue("");
   });
 
-  test("New routine starts on the bot that is open, with All bots shown", async ({ page }) => {
+  test("F-759: New routine starts on the bot that is open, with All bots shown", async ({
+    page,
+  }) => {
     await openFixture(page, ADMIN, "light");
     await onEngine(page);
     const bot = (name: string) =>
