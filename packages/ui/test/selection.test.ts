@@ -4,7 +4,6 @@ import {
   botLabel,
   botOpening,
   botRowLabel,
-  canUnfold,
   linkTarget,
   shownConversation,
   summarize,
@@ -81,21 +80,17 @@ describe("a bot's summary of all its tasks", () => {
 describe("the rows under an unfolded bot", () => {
   const fourteen = Array.from({ length: 14 }, (_, i) => task(`t${i}`, 100 - i));
 
-  it("shows six, always including the current task", () => {
+  it("shows four, always including the current task", () => {
     expect(visibleTasks(fourteen, null, false, TASK_CAP).map((t) => t.key)).toEqual([
       "t0",
       "t1",
       "t2",
       "t3",
-      "t4",
-      "t5",
     ]);
     expect(visibleTasks(fourteen, "t11", false, TASK_CAP).map((t) => t.key)).toEqual([
       "t0",
       "t1",
       "t2",
-      "t3",
-      "t4",
       "t11",
     ]);
   });
@@ -212,13 +207,5 @@ describe("a bot's row opens its main conversation (docs/design/bot-opens-main.md
     const all = [disk, logs, unreadMain];
     expect(botRowLabel(bot, all, summarize(all, {}, null))).toBe("Otto, 2 tasks, unread");
     expect(botRowLabel(bot, [main], summarize([main], {}, null))).toBe("Otto");
-  });
-
-  it("unfolds a bot with one task under it, but not a bot with only its main conversation", () => {
-    expect(canUnfold([disk, main])).toBe(true);
-    expect(canUnfold([disk])).toBe(true);
-    expect(canUnfold([main])).toBe(false);
-    expect(canUnfold([])).toBe(false);
-    expect(canUnfold([main], true)).toBe(true);
   });
 });

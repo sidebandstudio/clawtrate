@@ -21,7 +21,7 @@ test("F-049 F-265: a bot exported to a file holding exactly what it showed is im
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Vetch\b/ })
+    .getByRole("button", { name: /^Vetch(,|$)/ })
     .click();
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
@@ -73,7 +73,7 @@ test("F-049 F-265: a bot exported to a file holding exactly what it showed is im
     await expect(review.getByTestId("import-add")).toBeEnabled();
     await review.getByTestId("import-add").click();
     await expect(
-      page.getByTestId("bot-list").getByRole("button", { name: /^Vetch\b/ }),
+      page.getByTestId("bot-list").getByRole("button", { name: /^Vetch(,|$)/ }),
     ).toBeVisible();
 
     const madeId = botNamed("Vetch", record.run);

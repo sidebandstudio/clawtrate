@@ -341,7 +341,7 @@ test("makes a bot, gets its reply and makes a task on its engine, from its windo
     job: "Keeps the launch check company.",
     stamp: { gatewayId, target },
   })) as { botId: string };
-  const bot = page.getByTestId("bot-list").getByRole("button", { name: /^Juniper\b/ });
+  const bot = page.getByTestId("bot-list").getByRole("button", { name: /^Juniper(,|$)/ });
   await expect(bot).toBeVisible({ timeout: 20_000 });
   // A whole turn: a message typed into its main task, and the scripted agent's reply.
   await bot.click();
@@ -378,8 +378,8 @@ test("F-307: a PDF the bot hands over is drawn in the Work pane of the built win
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, "reviews-draft.pdf"), pdf);
   // Its row opens its chat.
-  const juniper = page.getByTestId("bot-list").getByRole("button", { name: /^Juniper\b/ });
-  if ((await juniper.getAttribute("aria-expanded")) !== "true") await juniper.click();
+  const juniper = page.getByTestId("bot-list").getByRole("button", { name: /^Juniper(,|$)/ });
+  if ((await juniper.getAttribute("aria-current")) !== "true") await juniper.click();
   const transcript = page.getByTestId("transcript");
   const composer = page.getByTestId("composer-input");
   await composer.fill("Please hand over out/reviews-draft.pdf");
@@ -1100,7 +1100,7 @@ test("opens with the same pairing and tasks after a newer build takes its place"
     await expect(view.getByRole("heading", { name: "Approve this device" })).toHaveCount(0);
     // The rail may remember Otto open from before the update; open it only if not.
     const otto = view.getByRole("button", { name: /^Otto, \d+ tasks?/ });
-    if ((await otto.getAttribute("aria-expanded")) !== "true") await otto.click();
+    if ((await otto.getAttribute("aria-current")) !== "true") await otto.click();
     await expect(
       view
         .getByRole("list", { name: "Otto's tasks" })

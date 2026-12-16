@@ -1,6 +1,6 @@
 # A bot's row opens its main conversation
 
-> **Changed since.** The sidebar now lists the bots on top and the open bot's tasks in a block of their own below them; no bot unfolds in place. A bot's row opens the bot where it was left (the task it had open, else its main conversation), and its main conversation is listed among its tasks as Main.
+> **Changed since.** A bot's row returns to the task it had open, or Main on the first visit. Its tasks unfold under it, with Main first. The chevron shows or hides those tasks without opening the bot.
 
 Clicking a bot in the sidebar opens its main conversation at once. "Main" stops being a row in the bot's list; the bot's other tasks stay listed under it. The main conversation is where a person asks the bot to start, check and manage its tasks (issue #791). This is a design for sign-off: it builds nothing. Its prototype is [`prototype/bot-main.html`](prototype/bot-main.html); section 12 lists its states and `tools/checks/bot-main.mjs` checks them.
 

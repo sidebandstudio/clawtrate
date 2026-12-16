@@ -29,7 +29,7 @@ test("Edit on a queued message puts it back above the draft, with its file and t
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Hazel\b/ })
+    .getByRole("button", { name: /^Hazel(,|$)/ })
     .click();
   await expect(field(page)).toBeVisible();
 
@@ -74,7 +74,7 @@ test("a reply in a thread queued from another window keeps the message it answer
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Greycap\b/ })
+    .getByRole("button", { name: /^Greycap(,|$)/ })
     .click();
   await field(page).fill("Please wait");
   await field(page).press("Enter");

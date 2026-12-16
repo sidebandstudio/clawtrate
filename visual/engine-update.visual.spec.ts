@@ -143,8 +143,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       if (size.phone) {
         await picture(page, shot("restarting-list"));
         await page
-          .getByTestId("bot-list")
-          .getByRole("button", { name: /^Otto\b/ })
+          .getByTestId("bot")
+          .and(page.getByRole("button", { name: /^Otto\b/ }))
           .click();
       }
       const strip = page.getByTestId("status-strip");

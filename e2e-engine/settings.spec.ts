@@ -41,7 +41,7 @@ test("F-551: by default a running turn shows no thinking and no action card; Sho
     const open = () =>
       page
         .getByTestId("bot-list")
-        .getByRole("button", { name: /^Heather\b/ })
+        .getByRole("button", { name: /^Heather(,|$)/ })
         .click();
     await open();
     const composer = page.getByTestId("composer-input");
