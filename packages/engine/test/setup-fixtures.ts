@@ -1,19 +1,22 @@
 // The engine's Windows install with nothing run, for the tests that follow it from a client.
 import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import type { ProgramLaunch } from "@clawtrate/agents";
 import { MARKER } from "../src/agents/install-attempt-windows.ts";
 import type { StartSetUpProgram } from "../src/agents/setup.ts";
 
 /**
  * A starter for the Windows install: its preparation, the one start given the installer's digest,
  * is made here as its PowerShell makes it (the attempt's folder, its empty script, and the marker
- * that binds their IDs and the digest) and ends at once; every other start goes to `start`.
+ * that binds their IDs and the digest) and ends at once; every other start goes to `start`. Each
+ * preparation's launch is kept in `made`.
  */
 export const windowsPrepared =
-  (start: StartSetUpProgram): StartSetUpProgram =>
+  (start: StartSetUpProgram, made: ProgramLaunch[] = []): StartSetUpProgram =>
   (launch) => {
     const sha = launch.env.CLAWTRATE_SHA256;
     if (sha === undefined) return start(launch);
+    made.push(launch);
     const dir = launch.env.CLAWTRATE_ATTEMPT!;
     const script = join(dir, "install.ps1");
     const marker = join(dir, MARKER);
