@@ -39,6 +39,7 @@ import {
   createEngineSession,
   RETRY_FIRST_MS,
   type EngineSocket,
+  type PairedDevice,
 } from "../src/index.ts";
 import { connected, engine, manualClock, peer, until } from "./engine.ts";
 
@@ -185,9 +186,12 @@ async function pairedApp(address: string, owner: Awaited<ReturnType<typeof peer>
   const frames: string[] = [];
   const sockets: WebSocket[] = [];
   const clock = manualClock();
+  let paired!: PairedDevice;
   const client = createEngineClient({
     pair: { code, name: "Laptop" },
-    onPaired() {},
+    onPaired(device) {
+      paired = device;
+    },
     clock,
     open(url) {
       const socket = new WebSocket(url);
@@ -204,7 +208,7 @@ async function pairedApp(address: string, owner: Awaited<ReturnType<typeof peer>
   void client.connect({ url: address });
   await connected(client);
   const drop = () => sockets.at(-1)!.terminate();
-  return { client, session: createEngineSession(client), frames, clock, drop };
+  return { client, session: createEngineSession(client), frames, clock, drop, paired };
 }
 
 const row = (state: ClawtrateState, agent: Agent): EngineAgent | undefined =>
@@ -322,6 +326,37 @@ describe("the first-run page on the engine", () => {
     expect(row(run.client.state, "codex")?.signingIn).toBe(true);
     expect(run.signIns("claude").map((each) => each.ends)).toEqual([1]);
     expect(run.signIns("codex").map((each) => each.ends)).toEqual([0]);
+  });
+
+  it("F-474: sign-in recovery can tell two devices on the same engine apart across reconnects", async () => {
+    const run = await setUp();
+    run.opened();
+    await connected(run.client);
+    const app = await pairedApp(run.address, run);
+    const { id } = app.paired;
+    expect(app.client.state.connection.deviceId).toBe(id);
+    expect(run.client.state.connection.deviceId).toBeNull();
+    app.drop();
+    await until(app.client, (state) => state.connection.status === "reconnecting");
+    expect(app.client.state.connection.deviceId).toBe(id);
+    await expect(
+      app.session.apply({ type: "stopAgentSignIn", agent: "codex", away: true }),
+    ).rejects.toThrow("Not connected to the engine.");
+    app.clock.advance(RETRY_FIRST_MS);
+    await connected(app.client);
+    expect(app.client.state.connection.deviceId).toBe(id);
+    const other = await pairedApp(run.address, run);
+    expect(other.client.state.connection.deviceId).not.toBe(id);
+    await app.client.stop();
+    const reopened = createEngineClient({
+      device: app.paired,
+      open: (url) => new WebSocket(url) as unknown as EngineSocket,
+    });
+    onTestFinished(() => reopened.stop());
+    void reopened.connect({ url: run.address });
+    await connected(reopened);
+    expect(reopened.state.connection.deviceId).toBe(id);
+    expect(JSON.stringify(reopened.state)).not.toContain(app.paired.token);
   });
 
   it("on a paired connection, Claude Code's code goes once to its sign-in, and nothing keeps it", async () => {
