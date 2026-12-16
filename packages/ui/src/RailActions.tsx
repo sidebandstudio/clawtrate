@@ -528,11 +528,16 @@ export function RailNoticeLine({
 /** Run one action and report how it went: a refusal is announced and shown in the rail's notice. */
 export function useActionRunner(announce: (text: string) => void) {
   const [notice, setNotice] = useState<RailNotice | null>(null);
+  // Undo can show a confirmation in the same slot. Only close the notice
+  // the person acted on, even when its timer fires after it was replaced.
+  const dismiss = useCallback(() => {
+    setNotice((current) => (current === notice ? null : current));
+  }, [notice]);
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(null), NOTICE_MS);
+    const timer = setTimeout(dismiss, NOTICE_MS);
     return () => clearTimeout(timer);
-  }, [notice]);
+  }, [notice, dismiss]);
   const run = useCallback(
     async <T,>(what: string, action: () => Promise<T>): Promise<T | undefined> => {
       try {
@@ -556,5 +561,5 @@ export function useActionRunner(announce: (text: string) => void) {
   );
   /** Show a notice that is its own announcement: an ordinary one is a status, said once. */
   const show = useCallback((next: RailNotice) => setNotice(next), []);
-  return { notice, dismiss: () => setNotice(null), run, tell, show };
+  return { notice, dismiss, run, tell, show };
 }

@@ -64,6 +64,7 @@ import {
   costLine,
   DesignerCard,
   stopFromCard,
+  toggleExtended,
   ThemeDesigner,
   NO_AGENT_LINE,
   unavailableLine,
@@ -1980,6 +1981,36 @@ describe("the theme designer's header", () => {
     expect(html).toContain(">0:59</span>");
     stopFromCard(session, progress);
     await second;
+  });
+
+  it("cancels a design before toggling Extended and gives one step for each successful switch", async () => {
+    const held = heldBridge();
+    const session = designerSession(held.bridge);
+    const events: string[] = [];
+    let on = true;
+    const host = {
+      ...fakeHost().host,
+      extended: () => on,
+      chooseExtended(next: boolean) {
+        events.push(session.get().asking ? "busy" : "idle");
+        on = next;
+        return undefined;
+      },
+    };
+    const stop = hapticsFrom((kind) => events.push(kind));
+    try {
+      session.type("a foggy morning");
+      const answer = askFromCard(session, designerProgress(session), host, CHOICE);
+      toggleExtended(session, host, false);
+      await answer;
+      toggleExtended(session, host, true);
+      expect(events).toEqual(["idle", "align", "idle", "align"]);
+      const refused = { ...host, chooseExtended: () => ({ line: "Unavailable" }) };
+      expect(toggleExtended(session, refused, false)).toBe("Unavailable");
+      expect(events).toHaveLength(4);
+    } finally {
+      stop();
+    }
   });
 
   it("heads the card, above its title row", () => {

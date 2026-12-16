@@ -25,7 +25,14 @@
 //   &engineupdate=ready, &engineupdate=restarting …  the engine's own update (engine-update.ts)
 
 import type { HapticKind } from "@clawtrate/core";
-import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
+import {
+  App,
+  beginSceneNotices,
+  BridgeProvider,
+  requestUsagePage,
+  rosterKey,
+  rosterScope,
+} from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AvatarSheet } from "./avatars.tsx";
@@ -95,6 +102,7 @@ function seedPreferences() {
   }
 }
 
+beginSceneNotices();
 seedPreferences();
 document.documentElement.dataset.host = "web";
 // The Mac app's hidden title bar, at the zoom `zoom` names: the viewport stands for the window's

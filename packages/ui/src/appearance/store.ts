@@ -31,6 +31,7 @@ import {
 import { collectPictures } from "./wallpaper-storage.ts";
 import { themeSettings } from "./theme-settings.ts";
 import { DEFAULT_THEME_ID, THEMES, type Theme } from "./themes.ts";
+import { checkScene } from "./scene.ts";
 
 export type ModeChoice = Mode | "system";
 
@@ -39,6 +40,7 @@ export type Appearance = {
   /** The theme shown in light, and in dark. */
   light: string;
   dark: string;
+  extended: boolean;
   bubbles: Bubbles;
   sidebarPictures: "small" | "medium" | "large";
   /** Themes made or imported on this device, newest first. */
@@ -62,15 +64,28 @@ export type ThemeDraft = { name: string; light: ThemeColours; dark: ThemeColours
 export type InUse = Pick<Appearance, "mode" | "light" | "dark">;
 
 /** A theme picked in the gallery, or a mode chosen, with what was in use before it. */
-export type ThemePick = { id: number; kind: "theme" | "mode"; before: InUse; set: Partial<InUse> };
+type Selection = InUse & Pick<Appearance, "extended">;
+export type ThemePick = {
+  id: number;
+  kind: "theme" | "mode" | "extended";
+  before: Selection;
+  set: Partial<Selection>;
+};
 
-const selection = ({ mode, light, dark }: InUse): InUse => ({ mode, light, dark });
+const selection = ({ mode, light, dark, extended }: Selection): Selection => ({
+  mode,
+  light,
+  dark,
+  extended,
+});
 
 /** Each mode as the switch names it. */
 const MODE_WORDS: Record<ModeChoice, string> = { system: "System", light: "Light", dark: "Dark" };
 
 /** The most picks Undo can step back through. */
 const PICK_LIMIT = 24;
+
+const EXTENDED_DEFAULT: boolean = true;
 
 /** Limit new saves only. Earlier builds or simultaneous changes in two windows can leave more. */
 const SAVED_LIMIT = 200;
@@ -95,6 +110,8 @@ export type KeptTheme = {
   at: number;
   /** What was in use before. */
   before: InUse;
+  /** Setting a picture can turn on Extended as part of that same action. */
+  enabledExtended?: true;
   /** False when storage didn't keep it: it lasts for this session, in this window. */
   kept: boolean;
 };
@@ -116,6 +133,7 @@ const paintable = (value: string) => PAINT_COLOUR.test(value) || PAINT_SHADOW.te
 
 /** The page and device the store works on; a test passes its own. */
 export type AppearanceHost = {
+  checkScene?(theme: Theme, mode: Mode): string | undefined;
   read(key: string): string | null;
   /** May throw, or keep something else: the store reads each write back. */
   write(key: string, value: string | null): void;
@@ -201,6 +219,7 @@ const KEYS = [
   "theme-settings",
   "themes",
   "theme",
+  "extended",
   "bubbles",
   "sidebarPictures",
   "paint",
@@ -227,6 +246,7 @@ const sameThemes = (a: readonly Theme[], b: readonly Theme[]) =>
 
 /** Whether two appearances hold the same choices and the same saved themes. */
 const same = (a: Appearance, b: Appearance) =>
+  a.extended === b.extended &&
   a.mode === b.mode &&
   a.light === b.light &&
   a.dark === b.dark &&
@@ -274,7 +294,10 @@ export function coloursOf(palette: Palette): ThemeColours {
 }
 
 const choiceChanged = (was: Appearance, now: Appearance) =>
-  now.mode !== was.mode || now.light !== was.light || now.dark !== was.dark;
+  now.extended !== was.extended ||
+  now.mode !== was.mode ||
+  now.light !== was.light ||
+  now.dark !== was.dark;
 
 const selectionChanged = (was: Appearance, now: Appearance) =>
   choiceChanged(was, now) || now.saved !== was.saved;
@@ -285,6 +308,9 @@ export function createAppearanceStore(host: AppearanceHost) {
   // A chat reversal can replay later local picks. A new save or a selection from another
   // window starts a different history, even if the same theme is eventually chosen again.
   let reversalRevision = 0;
+  // Undoing a wallpaper restores the prior theme and switch together. Only
+  // this window's choices can be stepped back through in its Undo history.
+  let choiceElsewhere = 0;
   let state: Appearance | null = null;
   const listeners = new Set<() => void>();
   const backgroundListeners = new Set<(color: string) => void>();
@@ -382,6 +408,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     const query = new URLSearchParams(host.search());
     const mode = query.get("theme") ?? host.read("theme");
     const pictures = host.read("sidebarPictures");
+    const extended = host.read("extended");
     const bubbles = query.get("bubbles") ?? host.read("bubbles");
     const saved = readSavedThemes(host.read("saved-themes"), host.read("theme-settings"));
     const chosen = { light: DEFAULT_THEME_ID, dark: DEFAULT_THEME_ID };
@@ -402,6 +429,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     return {
       mode: MODES.includes(mode as ModeChoice) ? (mode as ModeChoice) : "dark",
       ...chosen,
+      extended: extended === "on" || (extended !== "off" && EXTENDED_DEFAULT),
       sidebarPictures: pictures === "small" || pictures === "large" ? pictures : "medium",
       bubbles: bubbles === "neutral" ? "neutral" : "accent",
       saved,
@@ -487,6 +515,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       ["theme-settings", settingsBackup(at.saved)],
       ["themes", both ? null : JSON.stringify({ light: at.light, dark: at.dark })],
       ["theme", at.mode],
+      ["extended", at.extended === EXTENDED_DEFAULT ? null : at.extended ? "on" : "off"],
       ["sidebarPictures", at.sidebarPictures === "medium" ? null : at.sidebarPictures],
       ["bubbles", at.bubbles === "accent" ? null : at.bubbles],
       ["paint", plain ? null : JSON.stringify({ light, dark })],
@@ -523,7 +552,7 @@ export function createAppearanceStore(host: AppearanceHost) {
    */
   function change(
     next: Appearance,
-    how?: { pick: ThemePick["kind"]; set: Partial<InUse> } | { undo: true } | { gallery: true },
+    how?: { pick: ThemePick["kind"]; set: Partial<Selection> } | { undo: true } | { gallery: true },
   ): boolean {
     const was = read();
     const used = selectionChanged(was, next);
@@ -614,7 +643,7 @@ export function createAppearanceStore(host: AppearanceHost) {
         beside.set(id, copy.id);
       }
     }
-    const pick = <K extends "mode" | "light" | "dark" | "bubbles" | "sidebarPictures">(
+    const pick = <K extends "mode" | "light" | "dark" | "bubbles" | "extended" | "sidebarPictures">(
       key: K,
     ): Appearance[K] =>
       was[key] !== known[key] && next[key] === known[key] ? was[key] : next[key];
@@ -624,6 +653,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       return saved.some((theme) => theme.id === id) || builtIn(id) ? id : DEFAULT_THEME_ID;
     };
     const merged: Appearance = {
+      extended: pick("extended"),
       mode: pick("mode"),
       light: inUseOn("light"),
       dark: inUseOn("dark"),
@@ -635,7 +665,9 @@ export function createAppearanceStore(host: AppearanceHost) {
     if (retained && saved.length === was.saved.length) merged.saved = was.saved;
     if (selectionChanged(was, merged)) themeRevision++;
     // A separate design adds to the gallery without changing the history of choices.
-    if (choiceChanged(was, merged) || !retained) {
+    const changedChoice = choiceChanged(was, merged);
+    if (changedChoice) choiceElsewhere++;
+    if (changedChoice || !retained) {
       reversalRevision++;
       picks = [];
       earlierModes = [];
@@ -683,12 +715,24 @@ export function createAppearanceStore(host: AppearanceHost) {
   /** `stem`, or with a number after it when another theme already has that name. */
   const uniqueName = (stem: string, ignore?: string) => nameAmong(read().saved, stem, ignore);
 
+  // A new design supplies both appearances. Switching on can bring back a different theme for each.
+  function checkWallpaper(at: Appearance, design?: Theme): Refusal | undefined {
+    for (const mode of SIDES) {
+      const line = host.checkScene?.(design ?? themeOf(at, mode), mode);
+      if (line) return { refused: line };
+    }
+  }
+
   /**
    * Keep `theme` among the saved ones (a new one first, an edited one where it was) and use it for
    * both appearances. A late design goes into the gallery alone, keeping even the Undo picks
    * for the newer selection. It never paints a temporary switch or writes one for other windows.
    */
-  function saveTheme(theme: Omit<Theme, "saved">, show?: Mode | "gallery"): KeptTheme | Refusal {
+  function saveTheme(
+    theme: Omit<Theme, "saved">,
+    show?: Mode | "gallery",
+    source?: "studio" | "wallpaper",
+  ): KeptTheme | Refusal {
     // Whoever calls this, what is kept is colours read here and written out as `#rrggbb`.
     const checked = (palette: Palette): Palette => {
       const out = {} as Palette;
@@ -723,6 +767,10 @@ export function createAppearanceStore(host: AppearanceHost) {
       ...themeSettings(theme, "write"),
       ...(designed ? { designed } : {}),
     };
+    if (source === "studio" && at.extended) {
+      const problem = checkWallpaper(at, kept);
+      if (problem) return problem;
+    }
     const saved =
       editing >= 0 ? at.saved.map((each, i) => (i === editing ? kept : each)) : [kept, ...at.saved];
     if (show !== "gallery") reversalRevision++;
@@ -732,12 +780,14 @@ export function createAppearanceStore(host: AppearanceHost) {
         : change({
             ...at,
             saved,
+            extended: source === "wallpaper" || at.extended,
             light: kept.id,
             dark: kept.id,
             mode: show && at.mode !== "system" ? show : at.mode,
           });
     return {
       theme: kept,
+      ...(source === "wallpaper" && !at.extended ? { enabledExtended: true as const } : {}),
       at: editing >= 0 ? editing : 0,
       before: { mode: at.mode, light: at.light, dark: at.dark },
       kept: done,
@@ -769,10 +819,15 @@ export function createAppearanceStore(host: AppearanceHost) {
 
   // An inline Undo can remove a step in the middle. Reapply only what later picks set,
   // updating their own Undo destinations without changing their identities.
-  function replay(base: InUse, steps: readonly ThemePick[], saved = read().saved) {
+  function replay(base: Selection, steps: readonly ThemePick[], saved = read().saved) {
     const at = read();
     const known = (id: string) => (find({ ...at, saved }, id) ? id : DEFAULT_THEME_ID);
-    let next = { mode: base.mode, light: known(base.light), dark: known(base.dark) };
+    let next = {
+      extended: base.extended,
+      mode: base.mode,
+      light: known(base.light),
+      dark: known(base.dark),
+    };
     picks = steps
       .map((step) => {
         const before = next;
@@ -837,6 +892,15 @@ export function createAppearanceStore(host: AppearanceHost) {
     chooseMode(mode: ModeChoice): boolean {
       return change({ ...read(), mode }, { pick: "mode", set: { mode } });
     },
+    chooseExtended(extended: boolean) {
+      const at = read();
+      if (extended && !at.extended) {
+        const problem = checkWallpaper(at);
+        if (problem) return { line: problem.refused };
+      }
+      if (!change({ ...at, extended }, { pick: "extended", set: { extended } }))
+        return { line: SESSION_LINE };
+    },
     chooseSidebarPictures(sidebarPictures: Appearance["sidebarPictures"]): boolean {
       // Choosing an unsaved size again retries its save. A theme picked again stays no change (F-786).
       if (sidebarPictures === read().sidebarPictures && base?.sidebarPictures !== sidebarPictures) {
@@ -874,6 +938,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     backTo(): string | undefined {
       const last = picks.at(-1);
       if (!last) return undefined;
+      if (last.kind === "extended") return read().extended ? "extended style" : "colors only";
       if (last.kind === "mode") return MODE_WORDS[last.before.mode];
       const side: Mode =
         last.before.mode === "system" ? (host.systemLight() ? "light" : "dark") : last.before.mode;
@@ -883,7 +948,8 @@ export function createAppearanceStore(host: AppearanceHost) {
       return picks.some((pick) => pick.id === id) || earlierModes.some((pick) => pick.id === id);
     },
     /** Without an id, undo the last pick as in the Studio header. */
-    undoPick(id = picks.at(-1)?.id): boolean {
+    undoPick(id = picks.at(-1)?.id): boolean | Refusal {
+      follow(STAMP_KEY);
       if (earlierModes.some((step) => step.id === id)) {
         let mode = earlierModes[0]!.before.mode;
         earlierModes = earlierModes
@@ -895,19 +961,37 @@ export function createAppearanceStore(host: AppearanceHost) {
           });
         return replay({ ...(picks[0]?.before ?? read()), mode }, picks);
       }
-      if (!picks.some((pick) => pick.id === id)) return true;
+      const removed = picks.find((pick) => pick.id === id);
+      if (!removed) return true;
+      if (removed.kind === "extended" && !read().extended && removed === picks.at(-1)) {
+        const problem = checkWallpaper(read());
+        if (problem) return problem;
+      }
       return replay(
         picks[0]!.before,
         picks.filter((pick) => pick.id !== id),
       );
     },
     /** Undo of a chat undo. Put the pick back in its original place. */
-    restorePick(pick: ThemePick): boolean {
+    restorePick(pick: ThemePick): boolean | Refusal {
+      if (
+        pick.set.extended &&
+        !read().extended &&
+        !picks.some((p) => p.id > pick.id && p.kind === "extended")
+      ) {
+        const problem = checkWallpaper(read());
+        if (problem) return problem;
+      }
       const steps = [...picks, pick].sort((a, b) => a.id - b.id);
       return replay(picks[0]?.before ?? read(), steps);
     },
     /** Bring back just the saved theme that a chat undo removed or changed. */
-    restoreDesign(theme: Theme, index: number, before: InUse, after: InUse): boolean | Refusal {
+    restoreDesign(
+      theme: Theme,
+      index: number,
+      before: Selection,
+      after: Selection,
+    ): boolean | Refusal {
       const at = read();
       const saved = at.saved.filter((each) => each.id !== theme.id);
       if (saved.length === at.saved.length) {
@@ -919,6 +1003,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       const base = picks[0]?.before ?? at;
       return replay(
         {
+          extended: base.extended === after.extended ? before.extended : base.extended,
           mode: base.mode === after.mode ? before.mode : base.mode,
           light: base.light === after.light ? before.light : base.light,
           dark: base.dark === after.dark ? before.dark : base.dark,
@@ -942,10 +1027,12 @@ export function createAppearanceStore(host: AppearanceHost) {
     /** A refinement can be undone back to this version. An edit in another window ends
      * the original Undo permanently, even if it later puts the same colors back. */
     savedVersion(theme: Theme) {
+      const choice = choiceElsewhere;
       const mark = elsewhere.get(theme.id);
       const record = recordOf(theme);
       return (sync = false) => {
         if (sync) follow(STAMP_KEY);
+        if (theme.wallpaper && choice !== choiceElsewhere) return false;
         if (elsewhere.get(theme.id) !== mark) return false;
         const current = read().saved.find((each) => each.id === theme.id);
         return current === theme || (current !== undefined && recordOf(current) === record);
@@ -1026,6 +1113,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       const kept = saveTheme(
         { id: "", name: checked.name, light: checked.light, dark: checked.dark, ...made },
         side,
+        made ? "studio" : undefined,
       );
       if ("refused" in kept) return { ok: false as const, line: kept.refused };
       return { ok: true as const, theme: kept.theme, undo: kept, kept: kept.kept };
@@ -1045,7 +1133,7 @@ export function createAppearanceStore(host: AppearanceHost) {
           ({ set }) => set.dark !== undo.theme.id && set.light !== undo.theme.id,
         );
         return replay(
-          { mode: base.mode, light: back("light"), dark: back("dark") },
+          { extended: base.extended, mode: base.mode, light: back("light"), dark: back("dark") },
           remaining,
           saved,
         );
@@ -1054,6 +1142,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       return change({
         ...at,
         saved: at.saved.filter((theme) => theme.id !== undo.theme.id),
+        extended: undo.enabledExtended ? false : at.extended,
         mode: undo.before.mode,
         light:
           known(undo.before.light) && undo.before.light !== undo.theme.id
@@ -1089,6 +1178,10 @@ export type AppearanceStore = ReturnType<typeof createAppearanceStore>;
 function windowHost(): AppearanceHost {
   const media = () => globalThis.matchMedia?.("(prefers-color-scheme: light)");
   return {
+    checkScene(theme, mode) {
+      if (typeof document === "undefined") return;
+      return checkScene(theme, mode);
+    },
     read(key) {
       try {
         return globalThis.localStorage?.getItem(`clawtrate.${key}`) ?? null;

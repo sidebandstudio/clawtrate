@@ -2565,7 +2565,7 @@ export function Conversation({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <ConversationWallpaper />
+      <ConversationWallpaper sceneAllowed={!!bot && !!task && !firstRun} />
       {strip}
       <header className="conversation-header">
         <div className="header-side">

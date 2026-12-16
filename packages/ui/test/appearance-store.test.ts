@@ -59,6 +59,7 @@ describe("the appearance store", () => {
       mode: "dark",
       light: "clawtrate",
       dark: "clawtrate",
+      extended: true,
       bubbles: "accent",
       sidebarPictures: "medium",
       saved: [],
@@ -550,4 +551,55 @@ describe("#3218: keeping a theme's settings", () => {
     });
     expect(themeFileText(store.shownTheme(), "light")).not.toMatch(/future|additional/);
   });
+});
+
+describe("checking wallpaper before a change", () => {
+  for (const side of ["light", "dark"] as const) {
+    it(`keeps both appearances and Undo when the ${side} scene fails in New, Refine or the switch`, () => {
+      const here = device();
+      const { host } = here.host();
+      const line = `The ${side} theme still has unreadable text after contrast adjustment. Your theme is unchanged.`;
+      const check = vi.fn((_: unknown, mode: string) => (mode === side ? line : undefined));
+      host.checkScene = check;
+      const store = createAppearanceStore(host);
+      const studio = storeHost(store);
+      store.chooseTheme("ocean");
+      const before = store.get();
+      const draft = { ...studio.current(), name: "Sky" };
+      expect(studio.keep(draft)).toEqual({ refused: line });
+      expect(studio.refine(draft)).toEqual({ refused: line });
+      expect(store.get()).toBe(before);
+      expect(store.backTo()).toBe("Clawtrate");
+      studio.chooseExtended?.(false);
+      check.mockClear();
+      expect(studio.keep(draft)).toMatchObject({ name: "Sky" });
+      expect(check).not.toHaveBeenCalled();
+      const saved = store.get();
+      expect(studio.chooseExtended?.(true)).toEqual({ line });
+      expect(store.get()).toBe(saved);
+      check.mockClear();
+      host.checkScene = () => undefined;
+      studio.chooseExtended?.(true);
+      host.checkScene = check;
+      expect(studio.refine(draft)).toEqual({ refused: line });
+      expect(store.get().saved).toBe(saved.saved);
+    });
+  }
+});
+
+it("keeps Colors only and the Undo step when a wallpaper cannot be brought back", () => {
+  const { host } = device().host();
+  const store = createAppearanceStore(host);
+  const studio = storeHost(store);
+  studio.chooseExtended?.(false);
+  const line =
+    "Studio couldn’t render this wallpaper. Your theme is unchanged. Try a simpler scene or turn Extended theme off.";
+  host.checkScene = () => line;
+  expect(studio.undoPick?.()).toEqual({ line });
+  expect(store.get().extended).toBe(false);
+  expect(studio.backTo?.()).toBe("colors only");
+  host.checkScene = () => undefined;
+  expect(studio.undoPick?.()).toBeUndefined();
+  expect(store.get().extended).toBe(true);
+  expect(studio.picks?.()).toEqual([]);
 });

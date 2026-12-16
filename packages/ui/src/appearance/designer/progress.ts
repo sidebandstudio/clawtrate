@@ -13,8 +13,8 @@ import type { DesignerSession, DesignerState } from "./session.ts";
 export type Making = "new" | "refine";
 
 /** The header's status for the whole wait. */
-export const statusOf = (making: Making) =>
-  making === "refine" ? "Refining theme" : "Designing theme";
+export const statusOf = (making: Making, extended = true) =>
+  making === "refine" ? "Refining theme" : extended ? "Designing theme" : "Designing colors";
 
 /** What the card says, quietly, once the person stops a question. */
 export const STOPPED_LINE = "Stopped designing the theme";
