@@ -787,6 +787,40 @@ describe("Codex's sign-in from another computer", () => {
     expect(engine.codex.state.cancels).toEqual([]);
   });
 
+  it("started for a device whose connection ended before the answer: it runs on, refusing another start, until that device stops it", async () => {
+    const engine = await awayEngine();
+    placeCodex(engine.folder);
+    const phone = await engine.device();
+    // The start goes, and the connection ends before its answer comes.
+    phone.peer.send({
+      t: "call",
+      id: "cut-off",
+      kind: "agent.sign-in.away",
+      payload: { agent: "codex" },
+    });
+    phone.peer.socket.close();
+    await until(() => expect(engine.entry("codex")).toMatchObject({ signingIn: true }));
+    const again = await phone.hello();
+    expect(await ask(again, "agent.sign-in.away", { agent: "codex" })).toEqual({
+      value: { result: "failed", reason: "signing-in" },
+    });
+    // The same device, on its new connection, stops it; then a start goes through.
+    expect(await ask(again, "agent.sign-in.away.stop", { agent: "codex" })).toEqual({
+      value: { result: "stopped" },
+    });
+    await until(() => expect(engine.codex.state.cancels).toEqual([{ loginId: "login-1" }]));
+    expect(await ask(again, "agent.sign-in.away", { agent: "codex" })).toEqual({
+      value: {
+        result: "started",
+        id: expect.any(String),
+        way: "device",
+        url: DEVICE_PAGE,
+        code: SHORT_CODE,
+        expiresAt: AWAY_SIGN_IN_LIMIT_MS,
+      },
+    });
+  });
+
   it("answers device-off when the device way is not on, and ends expired or failed as Codex says", async () => {
     const engine = await awayEngine();
     placeCodex(engine.folder);

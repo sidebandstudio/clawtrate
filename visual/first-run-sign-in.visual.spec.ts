@@ -1,9 +1,46 @@
 // The engine's first-run page as a sign-in goes, dark, at 1440 and at phone width: what stays in
-// view while one waits, and where Check again goes. Its checks name parity rows, so each runs at
-// every width this file registers, and none is skipped.
-import { test } from "@playwright/test";
-import { contextFor, expect, SIZES } from "./fixture.ts";
-import { agentRow, agents, calls, engineStamp, firstRun, row } from "./first-run-sign-in.ts";
+// view while one waits, where Check again goes, and a start the connection cut off. Its checks name
+// parity rows, so each runs at every width this file registers, and none is skipped.
+import { test, type Page } from "@playwright/test";
+import { contextFor, expect, NOW, SIZES } from "./fixture.ts";
+import {
+  agentRow,
+  agents,
+  calls,
+  drop,
+  engineStamp,
+  firstRun,
+  row,
+  welcome,
+} from "./first-run-sign-in.ts";
+
+/**
+ * The page's next start of a sign-in, refused as the engine's client refuses a call that went
+ * before its connection ended (`OutcomeUnknownError`); each start after it waits, held as before.
+ */
+async function cutOffNextStart(page: Page) {
+  await page.evaluate(() => {
+    const host = window as unknown as {
+      clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+      agentCut: (() => void) | undefined;
+    };
+    const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
+    let cut = false;
+    host.clawtrateFixture.invoke = (command) => {
+      if (command.type !== "signInAgent" || cut) return invoke(command);
+      cut = true;
+      // Through the held answer, so the call is kept as the others are.
+      void invoke(command);
+      return new Promise((_resolve, reject) => {
+        host.agentCut = () => {
+          const error = new Error("The engine didn't confirm it.");
+          error.name = "OutcomeUnknownError";
+          reject(error);
+        };
+      });
+    };
+  });
+}
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`The engine's first run at ${size.name}`, () => {
@@ -58,6 +95,51 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(await calls(page)).toEqual(
         manualAgents.map((again) => ({ type: "refreshAccounts", again, stamp })),
       );
+    });
+
+    test("a Codex sign-in on another computer whose start a drop cut off waits, and the same engine's next welcome stops it there before one more starts", async ({
+      page,
+    }) => {
+      const shown = await firstRun(
+        page,
+        [row("claude", "ready"), row("codex", "not-signed-in")],
+        "studio",
+        false,
+      );
+      await cutOffNextStart(page);
+      const codex = agentRow(page, "codex");
+      await codex.getByRole("button", { name: "Sign in" }).click();
+      await drop(page);
+      await page.evaluate(() => (window as unknown as { agentCut(): void }).agentCut());
+      // No end and no Try again: the row waits for the connection, with nothing to press.
+      await expect(shown).toContainText("Reconnecting to studio");
+      await expect(codex).toContainText("Sign in with a code on OpenAI's page.");
+      await expect(codex).not.toContainText("Sign-in didn't finish.");
+      await expect(codex.getByRole("button", { name: "Try again" })).toHaveCount(0);
+      const stamp = await engineStamp(page);
+      const start = { type: "signInAgent", agent: "codex", away: true, stamp };
+      expect(await calls(page)).toEqual([start]);
+      await welcome(page, ["read", "operate", "manage"], "studio");
+      await expect
+        .poll(() => calls(page))
+        .toEqual([start, { type: "stopAgentSignIn", agent: "codex", away: true, stamp }, start]);
+      await page.evaluate(
+        (expiresAt) =>
+          (window as unknown as { agentHeld: Record<string, (answer: unknown) => void> }).agentHeld
+            .signInAgent!({
+            result: "started",
+            id: "made-up-attempt-2",
+            way: "device",
+            url: "https://auth.example.test/codex/device-made-up-page-5e1",
+            code: "MADE-UP-7Q2K",
+            expiresAt,
+          }),
+        NOW.getTime() + 10 * 60_000,
+      );
+      await expect(codex.locator("code")).toHaveText("MADE-UP-7Q2K");
+      await expect(codex.getByRole("link", { name: "Open the page" })).toBeInViewport({
+        ratio: 1,
+      });
     });
   });
 }

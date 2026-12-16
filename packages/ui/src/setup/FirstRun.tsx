@@ -194,6 +194,15 @@ const endedOf = (row: EngineAgent | undefined, id: string | undefined) =>
 const engineAgentOf = (bridge: ClawtrateBridge, agent: EngineAgentKind) =>
   bridge.getState().engineAgents?.find((each) => each.agent === agent);
 
+/**
+ * The engine client's word that a call went and its connection ended before the answer came, so
+ * whether it took effect there isn't known (its `OutcomeUnknownError`): by the error's name where it
+ * arrives whole, else by its fixed sentence, as it arrives over the desktop's IPC and the web host.
+ */
+const unconfirmed = (error: unknown) =>
+  error instanceof Error &&
+  (error.name === "OutcomeUnknownError" || error.message.includes("The engine didn't confirm it."));
+
 type Held =
   | { way: "paste"; url: string; expiresAt: number; hello: number; opened: boolean; sent: boolean }
   | { way: "device"; url: string; code: string; expiresAt: number; hello: number };
@@ -203,7 +212,8 @@ type Held =
  * nothing; its address, and the device way's code, come in the answer to this step alone. Claude
  * Code's page opens here and its code is pasted back; Codex's code is entered on OpenAI's page.
  * The code goes to that sign-in and nowhere else. After a reconnect to the same engine the sign-in
- * is stopped and another started; leaving the step stops it. On another engine, what the last one
+ * is stopped and another started, one whose start the drop left unanswered too; leaving the step
+ * stops it. On another engine, what the last one
  * answered or held goes, unstopped and never started again, and an answer that comes after another
  * engine took its place or after the step went opens and changes nothing. Each start, stop and
  * code carries the stamp of the engine it is for, so one sent after another engine took its place
@@ -375,7 +385,11 @@ function AwaySignIn({
           notSupported(step.current?.contains(document.activeElement) === true);
         else setEnd("failed");
       },
-      () => {
+      (error: unknown) => {
+        // Asked, and the connection ended before the answer came: it may have started there. It
+        // stays the start asked on that connection, of that engine, so the next welcome there stops
+        // it before another starts, as for one still waiting.
+        if (unconfirmed(error) && tries.current === attempt && !late()) return;
         if (!own()) return;
         live.current = null;
         setEnd("failed");
