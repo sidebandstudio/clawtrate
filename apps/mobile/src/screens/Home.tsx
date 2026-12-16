@@ -16,6 +16,7 @@ import {
   StyleSheet,
   useWindowDimensions,
   View,
+  type FlatList,
   type FlatListProps,
 } from "react-native";
 import { useHomeRefresh } from "../components/HomeRefresh.tsx";
@@ -722,6 +723,16 @@ export function Home({
   );
   const main = mainGroup?.find(({ bot }) => bot.id === mainId);
   const [visible, setVisible] = useState<Set<string>>(() => new Set());
+  const list = useRef<FlatList<Entry>>(null);
+  const { ref: scenery } = refresh;
+  // Pull-to-refresh attaches its scenery through the list's ref, so both go through one callback.
+  const listRef = useCallback(
+    (node: FlatList<Entry> | null) => {
+      list.current = node;
+      return scenery(node);
+    },
+    [scenery],
+  );
   const onViewableItemsChanged = useCallback<
     NonNullable<FlatListProps<Entry>["onViewableItemsChanged"]>
   >(({ viewableItems }) => {
@@ -731,7 +742,7 @@ export function Home({
   // leaves the rows, as one pinned or hidden on another device does.
   const [swiped, setSwiped] = useState<string | null>(null);
   const listedRows = [
-    ...(work ? model.pinned : []),
+    ...model.pinned,
     ...model.rows,
     ...model.sections.flatMap((section) => section.rows),
   ];
@@ -782,6 +793,11 @@ export function Home({
     setUnfoldedKept(toggleFolded(settings, kept, gatewayId, botId, UNFOLDED_KEY));
   };
   const toggleChatsAll = (botId: string) => {
+    // "Show less" below a bot's row out of view goes back to the row first, so the person isn't
+    // left among another bot's chats.
+    const index = entries.findIndex(({ id }) => id === `row:${botId}` || id === `main:${botId}`);
+    if (chatsAll.has(botId) && index >= 0 && !visible.has(entries[index]!.id))
+      list.current?.scrollToIndex({ index, viewPosition: 0 });
     animateNext();
     setChatsAll((before) => {
       const after = new Set(before);
@@ -1145,6 +1161,10 @@ export function Home({
         data={entries}
         keyExtractor={(entry) => entry.id}
         onViewableItemsChanged={onViewableItemsChanged}
+        // Rows far above aren't drawn, so their place is the average row's.
+        onScrollToIndexFailed={({ index, averageItemLength }) =>
+          list.current?.scrollToOffset({ offset: index * averageItemLength })
+        }
         onScrollBeginDrag={() => {
           actions.scrolled();
           hosts.get().forEach((each) => each.scrolled());
@@ -1152,6 +1172,7 @@ export function Home({
         }}
         contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }}
         {...refresh}
+        ref={listRef}
         renderRow={({ item, index }, taskActions) => {
           const animate = active && visible.has(item.id);
           switch (item.kind) {

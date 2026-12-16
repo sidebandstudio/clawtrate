@@ -43,6 +43,7 @@ import type { IosHost } from "../src/host/index.ts";
 import { codeProblemWords, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { keptMachine } from "../src/kept-machine.ts";
+import { loadFolded, toggleFolded, UNFOLDED_KEY } from "../src/folded.ts";
 import { READS_STORE } from "../src/reads-store.ts";
 
 /** A dotted address from its parts: test spellings, never a real computer's. */
@@ -607,8 +608,12 @@ describe("joining an engine by its link", () => {
       await connected(old);
       await vi.waitFor(() => expect(keptMachine(READS_STORE, host.session!.id)).toBe("Garden Mac"));
       const id = host.session!.id;
+      // A bot unfolded on Home goes with the engine too.
+      const engineId = old.client.state.connection.gatewayId!;
+      toggleFolded(READS_STORE, {}, engineId, "juniper", UNFOLDED_KEY);
       await old.engineSession!.forget();
       expect(keptMachine(READS_STORE, id)).toBeNull();
+      expect(loadFolded(READS_STORE, UNFOLDED_KEY)[engineId]).toBeUndefined();
       (await import("../src/runtime.ts")).shownRuntime.get().client.stop();
     } finally {
       runtime.client.stop();

@@ -277,8 +277,11 @@ async function draw(
     {
       runtime,
       createNodeMock: (element) =>
-        (element.props as { testID?: string }).testID === "conversation-list"
-          ? { scrollToIndex: (to: (typeof native.scrolls)[number]) => native.scrolls.push(to) }
+        ["conversation-list", "home"].includes((element.props as { testID?: string }).testID ?? "")
+          ? {
+              scrollToIndex: (to: (typeof native.scrolls)[number]) => native.scrolls.push(to),
+              getNativeScrollRef: () => null,
+            }
           : null,
     },
   );
@@ -622,13 +625,32 @@ describe("a bot's chats under it on Home", () => {
     expect(drawn.chats).toEqual([]);
 
     const more = () => one(drawn, `home-chats-more-${made.otto}`);
+    const seen = (ids: string[]) =>
+      act(() =>
+        one(drawn, "home").props.onViewableItemsChanged({
+          viewableItems: ids.map((id) => ({ item: { id } })),
+          changed: [],
+        }),
+      );
+    const entries = one(drawn, "home").props.data as { id: string }[];
+    const ottoAt = entries.findIndex(
+      ({ id }) => id.endsWith(`:${made.otto}`) && !id.startsWith("chats"),
+    );
     expect(textOf(more())).toBe("Show 2 more");
     expect(more().props.accessibilityState).toEqual({ expanded: false });
     await press(more());
     expect(chatKeys(drawn)).toHaveLength(6);
     expect(textOf(more())).toBe("Show less");
+    // Otto's row is in view: the list stays where it is.
+    await seen([entries[ottoAt]!.id]);
     await press(more());
     expect(chatKeys(drawn)).toHaveLength(4);
+    expect(native.scrolls).toEqual([]);
+    // Scrolled down to Show less, past Otto's row: it goes back to the row first.
+    await press(more());
+    await seen([`chats:${made.errands[3]}`]);
+    await press(more());
+    expect(native.scrolls).toEqual([{ index: ottoAt, viewPosition: 0 }]);
   });
 
   it("F-793: with Reduce Motion on, unfolding asks for no animation", async () => {
