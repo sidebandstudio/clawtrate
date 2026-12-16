@@ -169,6 +169,9 @@ describe("the Windows home check's judgement", () => {
         "serve.json",
         "control.json",
         "control.json.new",
+        "service.env",
+        "service.log",
+        "service.log.1",
       ].map((name) => win32.join(HOME, name)),
     ]);
     // A folder above it missing too is made with it.

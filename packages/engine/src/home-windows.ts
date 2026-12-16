@@ -61,6 +61,10 @@ const SERVE_PLACES: readonly (readonly [string, HomePlace])[] = [
   ["serve.json", "file"],
   [CONTROL_FILE, "file"],
   [CONTROL_FILE_NEW, "file"],
+  // What the service keeps there: its environment, which Node reads, and its log.
+  ["service.env", "file"],
+  ["service.log", "file"],
+  ["service.log.1", "file"],
 ];
 /** What a command that reaches the engine reads or writes in the home. */
 const REACH_PLACES: readonly (readonly [string, HomePlace])[] = [

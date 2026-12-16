@@ -15,7 +15,7 @@ import { askWindowsControl } from "./control-windows.ts";
 import { checkWindowsHome } from "./home-windows.ts";
 import { hostName } from "./devices/devices.ts";
 import { Refusal } from "./refusal.ts";
-import { rootRefused, rotateServiceLog, SERVICE_ENV } from "./service.ts";
+import { openServiceLog, rootRefused, rotateServiceLog, SERVICE_ENV } from "./service.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
@@ -194,7 +194,12 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   const home = options.platform === "win32" ? (await checkWindowsHome(asked, "serve")).home : asked;
   // A settings file that can't be read or understood fails the start before anything else.
   const kept = readKept(home);
-  rotateServiceLog(home, options.env[SERVICE_ENV] === "1");
+  const underService = options.env[SERVICE_ENV] === "1";
+  // Under the service on Windows, where a task gives no output of its own, the engine writes its
+  // log to the home's `service.log` itself, with why a start failed.
+  const log = options.platform === "win32" && underService ? openServiceLog(home) : undefined;
+  if (log === undefined) rotateServiceLog(home, underService);
+  const stdout = log ?? options.stdout;
   const { agents, env, setUp, importFrom, computer, pushUrl, makeSecret = runSecret } = options;
   // The port is the engine's to keep, in its record: the one given, else the last one, else the
   // default. A taken one fails the start with the engine's own line, never moving to another.
@@ -202,14 +207,14 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     home,
     ownerSecret: makeSecret(),
     // Its own unit's variable: the one thing that says no app holds this engine up.
-    runsOnItsOwn: options.env[SERVICE_ENV] === "1",
+    runsOnItsOwn: underService,
     ...(port === undefined ? {} : { port }),
     fixedPort: { fallback: DEFAULT_SERVE_PORT, free: portFree },
     agents,
     env,
     setUp,
     control: { platform: options.platform },
-    ...(options.tunnel === undefined ? {} : { tunnel: announced(options.tunnel, options.stdout) }),
+    ...(options.tunnel === undefined ? {} : { tunnel: announced(options.tunnel, stdout) }),
     ...(options.lan === undefined ? {} : { lan: options.lan }),
     ...(importFrom === undefined ? {} : { importFrom }),
     ...(computer && { computer }),
@@ -217,10 +222,18 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     ...(options.pushUnusable && { pushUnusable: true }),
     ...(options.trash && { trash: options.trash }),
     // A line its output can't take, as once that output's reader has closed, ends nothing.
-    log: logTo(options.stdout),
+    log: logTo(stdout),
+  }).catch((error: unknown) => {
+    log?.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    log?.destroy();
+    throw error;
   });
   const closed = new Promise<void>((resolve, reject) => {
-    const close = (): void => void engine.close().then(resolve, reject);
+    const close = (): void =>
+      void engine.close().then(() => {
+        log?.destroy();
+        resolve();
+      }, reject);
     if (options.stop.aborted) return close();
     options.stop.addEventListener("abort", close, { once: true });
   });
@@ -231,7 +244,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     options.platform === "win32" && kept.host === undefined
       ? `To let a device in, give the address a tunnel serves port ${engine.port} at, with: ${pair} --host <name>`
       : `To let a device in, run: ${pair}`;
-  options.stdout.write(
+  stdout.write(
     [
       `The engine is running in ${home}.`,
       `It listens on 127.0.0.1:${engine.port}.`,

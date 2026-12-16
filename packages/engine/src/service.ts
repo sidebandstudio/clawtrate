@@ -1,8 +1,9 @@
 // `clawtrate-engine service install`, `uninstall` and `status`: `serve` as a service of the person's
 // own, started at login and started again when it stops. A launch agent on macOS, a systemd user
-// unit on Linux; nothing here needs or asks for administrator rights. Every program that starts,
-// stops or looks at a service is run through the starter given, and every folder is given. Each
-// command takes `--json`: one JSON object on standard output in place of the sentences.
+// unit on Linux, a task of theirs in Task Scheduler on Windows (`service-windows.ts`); nothing here
+// needs or asks for administrator rights. Every program that starts, stops or looks at a service is
+// run through the starter given, or on Windows the Task Scheduler given, and every folder is given.
+// Each command takes `--json`: one JSON object on standard output in place of the sentences.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
@@ -25,14 +26,35 @@ import {
   writeSync,
   type Stats,
 } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
-import type { Writable } from "node:stream";
+import { basename, dirname, join, resolve, win32 } from "node:path";
+import { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { NoAnswerError, NoEngineError, type ControlAnswer } from "./control.ts";
+import { runWindowsPowerShell } from "./control-windows.ts";
 import { prepareHome } from "./home.ts";
+import { checkWindowsHome } from "./home-windows.ts";
 import { Refusal, type RefusalReason } from "./refusal.ts";
 import { defaultServeHome } from "./serve.ts";
+import {
+  drivePath,
+  MAX_ENV_FILE_BYTES,
+  powerShellTasks,
+  SERVICE_ENV_FILE,
+  serviceEnvOurs,
+  serviceEnvText,
+  TASK_DISABLED,
+  TASK_PREFIX,
+  TASK_RUNNING,
+  taskEnded,
+  taskXml,
+  windowsArg,
+  windowsServiceEnvironment,
+  type TaskDone,
+  type TaskFound,
+  type TaskLook,
+  type WindowsTasks,
+} from "./service-windows.ts";
 import { PORT_TAKEN_EXIT, PortTakenError } from "./start.ts";
 
 /** The launch agent's label: apart from the desktop app's bundle identifier, `dev.clawtrate.desktop`. */
@@ -58,8 +80,11 @@ export const CARRIED_ENV = ["OPENCLAW_STATE_DIR", "OPENCLAW_WORKSPACE_DIR", "HER
 export const SERVICE_LOG_LIMIT = 10 * 1024 * 1024;
 /** A unit larger than this is not one of ours. */
 const MAX_UNIT_BYTES = 64 * 1024;
-const MARKER =
+/** In each unit, task and `service.env` we write: how one is known for ours. */
+export const MARKER =
   "Written by clawtrate-engine service install; clawtrate-engine service uninstall removes it.";
+/** What `install` chooses of the service's environment on Windows, in `service.env`. */
+export const SERVICE_VALUE_NAMES = ["HOME", "PATH", ...CARRIED_ENV] as const;
 
 /** How a command ended; `code` is null when it could not be started. */
 export interface ServiceRun {
@@ -178,6 +203,8 @@ export interface ServiceOptions {
   env: Readonly<Record<string, string | undefined>>;
   /** Where the unit is kept: `~/Library/LaunchAgents` on macOS, `~/.config/systemd/user` on Linux. */
   unitFolder: string;
+  /** Task Scheduler, on Windows, where the service is a task and no unit is kept (`windowsTasks`). */
+  tasks?: WindowsTasks;
   uid: number;
   /** The effective user id, where the system has one: `install` refuses root, 0. */
   euid: number;
@@ -773,14 +800,9 @@ const USE = "Use: clawtrate-engine service install|uninstall|status [--home <fol
 /** `service install`, `uninstall` or `status`, as `argv` says. */
 export async function runService(options: ServiceOptions): Promise<void> {
   const [command, ...rest] = options.argv;
-  if (options.platform === "win32") {
-    throw new Refusal("clawtrate-engine service is not available on Windows yet.", "platform");
-  }
-  if (options.platform !== "darwin" && options.platform !== "linux") {
-    throw new Refusal(
-      `clawtrate-engine service is not available on ${options.platform}.`,
-      "platform",
-    );
+  const { platform } = options;
+  if (platform !== "darwin" && platform !== "linux" && platform !== "win32") {
+    throw new Refusal(`clawtrate-engine service is not available on ${platform}.`, "platform");
   }
   if (command !== "install" && command !== "uninstall" && command !== "status")
     throw new Refusal(USE, "usage");
@@ -792,6 +814,7 @@ export async function runService(options: ServiceOptions): Promise<void> {
   });
   if (values.home === "") throw new Refusal("--home takes a folder.", "usage");
   const json = values.json === true;
+  if (platform === "win32") return windowsService(options, command, values.home, json);
   const system =
     options.platform === "darwin"
       ? macSystem(options.unitFolder, options.uid)
@@ -816,11 +839,13 @@ export async function runService(options: ServiceOptions): Promise<void> {
  * Each of `CARRIED_ENV` set in `env`, with its value, a leading `~/` (or `~` alone) made the
  * person's home, as a shell that quoted it never did; and the names of the ones left out, which
  * are still not an absolute path of printable characters. The service runs without those, as it
- * did before any was carried.
+ * did before any was carried. On Windows an absolute path is a full one on a drive, and `~\`
+ * names the person's home too.
  */
 function carriedEnv(
   env: Readonly<Record<string, string | undefined>>,
   personHome: string,
+  windows = false,
 ): { carried: (readonly [string, string])[]; left: string[] } {
   const carried: (readonly [string, string])[] = [];
   const left: string[] = [];
@@ -830,15 +855,16 @@ function carriedEnv(
     const value =
       given === "~"
         ? personHome
-        : given.startsWith("~/")
-          ? join(personHome, given.slice(2))
+        : given.startsWith("~/") || (windows && given.startsWith("~\\"))
+          ? (windows ? win32.join : join)(personHome, given.slice(2))
           : given;
     const printable = [...value].every((char) => {
       const code = char.codePointAt(0) as number;
       return code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f);
     });
-    if (value.startsWith("/") && printable) carried.push([name, value]);
-    else left.push(name);
+    if ((windows ? drivePath(value) : value.startsWith("/")) && printable) {
+      carried.push([name, value]);
+    } else left.push(name);
   }
   return { carried, left };
 }
@@ -1191,17 +1217,413 @@ async function status(
   if (found.kind === "ours" && lingering !== undefined) {
     unit += ` ${lingerLine(options.user, lingering)}`;
   }
+  options.stdout.write(`${unit}\n${await engineLine(options, home)}\n`);
+}
+
+/** Whether an engine answers on `home`, and with what, as `status` says it. */
+async function engineLine(options: ServiceOptions, home: string): Promise<string> {
   const answer = await answering(options, home);
-  let engine: string;
-  if (answer === undefined) engine = `No engine answers in ${home}.`;
-  else if (!answer.ok) engine = `The engine in ${home} answers, but refused: ${answer.reason}.`;
-  else {
-    const devices = answer.devices as number;
-    const sharing =
-      answer.sharing === true
-        ? `Sharing is on, with ${devices} ${devices === 1 ? "device" : "devices"}.`
-        : "Sharing is off.";
-    engine = `The engine ${String(answer.engineId)} listens on 127.0.0.1:${String(answer.port)}. ${sharing}`;
+  if (answer === undefined) return `No engine answers in ${home}.`;
+  if (!answer.ok) return `The engine in ${home} answers, but refused: ${answer.reason}.`;
+  const devices = answer.devices as number;
+  const sharing =
+    answer.sharing === true
+      ? `Sharing is on, with ${devices} ${devices === 1 ? "device" : "devices"}.`
+      : "Sharing is off.";
+  return `The engine ${String(answer.engineId)} listens on 127.0.0.1:${String(answer.port)}. ${sharing}`;
+}
+
+/** Task Scheduler on this computer, as `clawtrate-engine service` uses it on Windows. */
+export const windowsTasks = (): WindowsTasks =>
+  powerShellTasks(TASK_PREFIX, MARKER, runWindowsPowerShell);
+
+/**
+ * Under the service on Windows, the environment `serve` keeps (`windowsServiceEnvironment`), put in
+ * place of `env`'s own; false, with `env` as it was, when the values `install` chose can't be read.
+ */
+export function applyWindowsServiceEnvironment(env: NodeJS.ProcessEnv): boolean {
+  const kept = windowsServiceEnvironment(env, SERVICE_ENV, SERVICE_VALUE_NAMES);
+  if (kept === undefined) return false;
+  for (const name of Object.keys(env)) delete env[name];
+  Object.assign(env, kept);
+  return true;
+}
+
+/**
+ * On Windows, where a task's action has no output of its own, what `serve` writes to under the
+ * service: `service.log` in its checked home, moved aside past its size first, and appended to.
+ * Each line is written before `write` returns, so a failure said just before the process ends is
+ * there. Destroying it closes the file.
+ */
+export function openServiceLog(home: string): Writable {
+  const fd = openSync(join(home, SERVICE_LOG), "a");
+  rotateServiceLog(home, true, fd);
+  return new Writable({
+    write(chunk: Buffer, _encoding, done) {
+      try {
+        writeSync(fd, chunk);
+        done();
+      } catch (error) {
+        done(error as Error);
+      }
+    },
+    destroy(error, done) {
+      closeSync(fd);
+      done(error);
+    },
+  });
+}
+
+/** The sentence for a Windows computer the person is not logged in to. */
+export const NO_SESSION_WINDOWS_LINE =
+  "You are not logged in to this computer, so the service has no session to start in; it starts when you next log in.";
+
+/** `value` as one word PowerShell reads back as it is: in single quotes, each one written twice. */
+const powerShellWord = (value: string): string => `'${value.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
+
+/** The program as `status` prints it on Windows: as Task Scheduler starts it. */
+const shownWindows = (program: readonly string[]): string => program.map(windowsArg).join(" ");
+
+/** The home a task of ours runs `serve` in, from its program; undefined for any other program. */
+function taskHome(program: readonly string[] | undefined): string | undefined {
+  if (program?.length !== 6 || program[3] !== "serve" || program[4] !== "--home") return undefined;
+  return program[1]!.startsWith("--env-file=") ? program[5] : undefined;
+}
+
+/** The `service.env` in its home a task of ours names; undefined for any other program. */
+function taskEnvFile(program: readonly string[] | undefined): string | undefined {
+  const home = taskHome(program);
+  const file = program?.[1]?.slice("--env-file=".length);
+  return home !== undefined && file === win32.join(home, SERVICE_ENV_FILE) ? file : undefined;
+}
+
+const taskLeftAlone = (name: string, what: "denied" | "not-ours"): Error =>
+  new Refusal(
+    `The task ${name} in Task Scheduler ${what === "denied" ? "can't be read" : "was not written by clawtrate-engine"}; it is left as it is.`,
+    "unit-not-ours",
+  );
+
+/** A task of ours as `ServiceState` says it. */
+function taskState(found: TaskFound): ServiceState {
+  if (found.kind !== "ours") return "unloaded";
+  if (!found.enabled || found.state === TASK_DISABLED) return "unloaded";
+  if (found.state === TASK_RUNNING) return "running";
+  return found.state === 2 || found.state === 3 ? "stopped" : "unknown";
+}
+
+/** What a `service.env` at `path` is, read without following a link. */
+function readEnvFile(
+  path: string,
+): { kind: "none" } | { kind: "other"; what: string } | { kind: "ours"; text: string } {
+  const found = statOf(path);
+  if (found === undefined) return { kind: "none" };
+  if (found.isSymbolicLink()) return { kind: "other", what: "is a link" };
+  if (!found.isFile()) return { kind: "other", what: "is not a regular file" };
+  if (found.nlink !== 1) return { kind: "other", what: "has more than one name" };
+  if (found.size > MAX_ENV_FILE_BYTES)
+    return { kind: "other", what: "was not written by clawtrate-engine" };
+  const text = readFileSync(path, "utf8");
+  return serviceEnvOurs(MARKER, text)
+    ? { kind: "ours", text }
+    : { kind: "other", what: "was not written by clawtrate-engine" };
+}
+
+/** A change to the task that did not happen as asked, as the error that says why. */
+function notDone(done: TaskDone, name: string, waitMs: number): Error | undefined {
+  if (done === "done") return undefined;
+  if (done === "no-session") return new Refusal(NO_SESSION_WINDOWS_LINE, "no-session");
+  if (done === "stuck") {
+    return new Error(
+      `The task ${name} in Task Scheduler was still running ${Math.ceil(waitMs / 1000)} seconds after it was asked to stop.`,
+    );
   }
-  options.stdout.write(`${unit}\n${engine}\n`);
+  return new Refusal(
+    `The task ${name} in Task Scheduler changed while the engine changed it; it is left as it is.`,
+    "unit-not-ours",
+  );
+}
+
+/** The PATH the task's engine is given: this one, without its empty entries. */
+function windowsPath(path: string): string {
+  const entries = path.split(";").filter((entry) => entry !== "");
+  const loose = entries.find((entry) => {
+    const bare = /^"(.*)"$/.exec(entry)?.[1] ?? entry;
+    return !drivePath(bare) && !/^\\\\[^\\]+\\[^\\]+/.test(bare);
+  });
+  if (loose !== undefined) {
+    throw new Refusal(
+      `This terminal's PATH holds a relative entry, ${JSON.stringify(loose)}, which the service would look for programs in; take it out of PATH and install again.`,
+      "unit-value",
+    );
+  }
+  return entries.join(";");
+}
+
+/** `service install`, `uninstall` or `status` on Windows. */
+async function windowsService(
+  options: ServiceOptions,
+  command: "install" | "uninstall" | "status",
+  given: string | undefined,
+  json: boolean,
+): Promise<void> {
+  const { tasks } = options;
+  if (tasks === undefined) throw new Error("No Task Scheduler was given.");
+  const look = await tasks.look();
+  const unitHome = look.found.kind === "ours" ? taskHome(look.found.program) : undefined;
+  const fallback = defaultServeHome(options.personHome);
+  // With no --home, the home our task names: a command never moves the service unasked.
+  const home = (given === undefined ? undefined : win32.resolve(given)) ?? unitHome ?? fallback;
+  const homeFlag = home === fallback ? "" : ` --home ${powerShellWord(home)}`;
+  const repair = `clawtrate-engine service install --home ${powerShellWord(home)}`;
+  if (command === "install") {
+    const moves = unitHome !== undefined && unitHome !== home ? unitHome : undefined;
+    return installWindows(options, tasks, look, { home, homeFlag, moves, json });
+  }
+  if (command === "uninstall") return uninstallWindows(options, tasks, look, home, json);
+  return statusWindows(options, look, home, repair, json);
+}
+
+async function installWindows(
+  options: ServiceOptions,
+  tasks: WindowsTasks,
+  first: TaskLook,
+  { home: asked, homeFlag, moves, json }: InstallHome,
+): Promise<void> {
+  const { node, entry, personHome } = options;
+  for (const value of [node, entry, asked, personHome]) {
+    if (hasControlCharacter(value) || /[%"]/.test(value)) {
+      throw new Refusal(
+        `${JSON.stringify(value)} holds a line break, another control character, % or ", which a task in Task Scheduler can't carry as it is.`,
+        "unit-value",
+      );
+    }
+  }
+  for (const value of [node, entry, personHome]) {
+    if (!drivePath(value)) {
+      throw new Refusal(
+        `${value} is not a full path on a drive, which a task in Task Scheduler needs.`,
+        "unit-value",
+      );
+    }
+  }
+  const path = windowsPath(options.path);
+  const { carried, left } = carriedEnv(options.env, personHome, true);
+  const notCarried = left.length === 0 ? {} : { notCarried: left };
+  if (left.length > 0 && !json) options.stdout.write(`${notCarriedLine(left)}\n`);
+  if (first.found.kind === "other") throw taskLeftAlone(first.name, first.found.what);
+  // Made private when missing, refused when another account could open or replace it; from then
+  // on it is the full path checked.
+  const home = (await checkWindowsHome(asked, "serve")).home;
+  const envFile = win32.join(home, SERVICE_ENV_FILE);
+  const program = [node, `--env-file=${envFile}`, entry, "serve", "--home", home];
+  const want = taskXml(MARKER, { node, args: program.slice(1), folder: personHome });
+  const envText = serviceEnvText(MARKER, SERVICE_ENV, {
+    HOME: personHome,
+    PATH: path,
+    ...Object.fromEntries(carried),
+  });
+  const envFound = readEnvFile(envFile);
+  if (envFound.kind === "other") {
+    throw new Refusal(`${envFile} ${envFound.what}; it is left as it is.`, "unit-not-ours");
+  }
+  const { name, found } = await tasks.look(want);
+  if (found.kind === "other") throw taskLeftAlone(name, found.what);
+  const waitMs = options.stopWaitMs ?? STOP_WAIT_MS;
+  const ask = () => answering(options, home);
+  const finish = (line: string): Promise<void> =>
+    finishWindows(options, tasks, name, { home, homeFlag, json }, line, notCarried);
+  const changed = (done: TaskDone): void => {
+    const error = notDone(done, name, waitMs);
+    if (error !== undefined) throw error;
+  };
+  if (
+    found.kind === "ours" &&
+    found.same === true &&
+    envFound.kind === "ours" &&
+    envFound.text === envText
+  ) {
+    // The same task: started when it is off or not running. One whose runs end on a taken port, its
+    // engine not answering, is started afresh and watched below.
+    const looping = taskEnded(found) === PORT_TAKEN_EXIT && (await ask()) === undefined;
+    const state = looping ? "stopped" : taskState(found);
+    const older = state === "running" ? await runningVersion(options, home) : undefined;
+    if (older?.version !== undefined && older.version !== options.version) {
+      changed(await tasks.restart(waitMs));
+      return finish(
+        `The task ${name} in Task Scheduler ran version ${older.version}; it is started again on ${options.version}.`,
+      );
+    }
+    if (state === "running") {
+      options.stdout.write(
+        json
+          ? jsonLine({ installed: true, running: true, unit: name, ...notCarried })
+          : `The engine is already installed as a service, as the task ${name} in Task Scheduler, and Task Scheduler says it is running.\n`,
+      );
+      return;
+    }
+    if ((await ask()) !== undefined) throw runningAlready(home);
+    changed(await tasks.start());
+    return finish(
+      state === "unloaded"
+        ? `The task ${name} in Task Scheduler was turned off; it is turned on and started.`
+        : `The task ${name} in Task Scheduler was not running; it is started again.`,
+    );
+  }
+  // The answering engine is the service's own only when the service runs on this home.
+  if ((await ask()) !== undefined) {
+    const servicesOwn =
+      found.kind === "ours" && taskHome(found.program) === home && found.state === TASK_RUNNING;
+    if (!servicesOwn) throw runningAlready(home);
+  }
+  if (moves !== undefined && !json) {
+    options.stdout.write(`The service runs on ${moves}; it moves to ${home}.\n`);
+  }
+  if (envFound.kind !== "ours" || envFound.text !== envText) writeUnit(envFile, envText);
+  const ours = found.kind === "ours";
+  changed(
+    await tasks.put(want, ours ? "update" : "create", ours && found.state === TASK_RUNNING, waitMs),
+  );
+  return finish(
+    ours
+      ? `The task ${name} in Task Scheduler is rewritten.`
+      : `The service is the task ${name} in Task Scheduler.`,
+  );
+}
+
+/**
+ * Watches the task just started, for at most `watchMs`, as `watchStart` does: a run that ended with
+ * `PORT_TAKEN_EXIT` is a taken port, read from the log's end. Then says what was done.
+ */
+async function finishWindows(
+  options: ServiceOptions,
+  tasks: WindowsTasks,
+  name: string,
+  { home, homeFlag, json }: Omit<InstallHome, "moves">,
+  first: string,
+  notCarried: { notCarried?: string[] },
+): Promise<void> {
+  const until = Date.now() + (options.watchMs ?? PORT_WATCH_MS);
+  let found: TaskFound;
+  for (;;) {
+    ({ found } = await tasks.look());
+    const ended = taskEnded(found);
+    if (ended === PORT_TAKEN_EXIT) {
+      const taken = loggedTakenPort(home);
+      if (taken !== undefined) {
+        options.stdout.write(
+          json
+            ? jsonLine({
+                installed: true,
+                running: false,
+                unit: name,
+                refused: "port-in-use" satisfies RefusalReason,
+                port: taken,
+                ...notCarried,
+              })
+            : `The task ${name} in Task Scheduler can't start the engine. ${new PortTakenError(taken).message}\n`,
+        );
+        return;
+      }
+    }
+    const left = until - Date.now();
+    if (ended !== undefined || left <= 0 || (await answering(options, home)) !== undefined) break;
+    await sleep(Math.min(PORT_WATCH_STEP_MS, left));
+  }
+  if (json) {
+    options.stdout.write(
+      jsonLine({
+        installed: true,
+        running: taskState(found) === "running",
+        unit: name,
+        ...notCarried,
+      }),
+    );
+    return;
+  }
+  options.stdout.write(
+    [
+      first,
+      `The engine is starting in ${home}; its log is ${join(home, SERVICE_LOG)}.`,
+      `To let a device in, give the address a tunnel serves its port at, with: clawtrate-engine pair${homeFlag} --host <name>`,
+      "It runs while you are logged in to this computer, and Task Scheduler starts it again within a minute when it stops.",
+      "",
+    ].join("\n"),
+  );
+}
+
+async function uninstallWindows(
+  options: ServiceOptions,
+  tasks: WindowsTasks,
+  { name, found }: TaskLook,
+  home: string,
+  json: boolean,
+): Promise<void> {
+  if (found.kind === "none") {
+    options.stdout.write(
+      json
+        ? jsonLine({ installed: false, unit: name, removed: false })
+        : "The engine is not installed as a service.\n",
+    );
+    return;
+  }
+  if (found.kind === "other") throw taskLeftAlone(name, found.what);
+  const waitMs = options.stopWaitMs ?? STOP_WAIT_MS;
+  const done = await tasks.remove(waitMs);
+  if (done === "stuck") {
+    throw new Error(
+      `The service could not be stopped, so the task ${name} is left as it is: it was still running ${Math.ceil(waitMs / 1000)} seconds after it was asked to stop.`,
+    );
+  }
+  const error = notDone(done, name, waitMs);
+  if (error !== undefined) throw error;
+  // Its `service.env` goes too, when it is still ours; the home, its record and its bots stay.
+  const envFile = taskEnvFile(found.program);
+  if (envFile !== undefined && readEnvFile(envFile).kind === "ours")
+    rmSync(envFile, { force: true });
+  options.stdout.write(
+    json
+      ? jsonLine({ installed: false, unit: name, removed: true })
+      : `The service is stopped and the task ${name} is removed from Task Scheduler.\nThe engine's home ${home} is left as it is, with its record and its bots.\n`,
+  );
+}
+
+async function statusWindows(
+  options: ServiceOptions,
+  { name, found }: TaskLook,
+  home: string,
+  repair: string,
+  json: boolean,
+): Promise<void> {
+  let state: ServiceState | undefined;
+  let unit: string;
+  const program = found.kind === "ours" ? found.program : undefined;
+  if (found.kind === "none") unit = "The engine is not installed as a service.";
+  else if (found.kind === "other") {
+    unit = `The task ${name} in Task Scheduler ${found.what === "denied" ? "can't be read" : "was not written by clawtrate-engine"}; the engine is not installed as a service.`;
+  } else if (found.actions !== 1 || taskEnvFile(program) === undefined) {
+    unit = `The task ${name} in Task Scheduler can't be read; install again to repair it: ${repair}`;
+  } else {
+    const shown = shownWindows(program!);
+    const missing = [program![0]!, program![2]!, taskEnvFile(program)!].find(
+      (each) => !existsSync(each),
+    );
+    if (missing !== undefined) {
+      unit = `The task ${name} in Task Scheduler is set to run ${shown}, but ${missing} is no longer there; install again to repair it: ${repair}`;
+    } else {
+      state = taskState(found);
+      unit = {
+        running: `The task ${name} in Task Scheduler runs ${shown}; Task Scheduler says it is running.`,
+        stopped: `The task ${name} in Task Scheduler runs ${shown}; Task Scheduler says it is not running, and starts it again within a minute. To start it now: ${repair}`,
+        unloaded: `The task ${name} in Task Scheduler is set to run ${shown}, but it is turned off. To turn it on: ${repair}`,
+        unknown: `The task ${name} in Task Scheduler is set to run ${shown}; Task Scheduler did not say whether it is running.`,
+      }[state];
+    }
+  }
+  if (json) {
+    options.stdout.write(
+      jsonLine({ installed: found.kind === "ours", running: state === "running", unit: name }),
+    );
+    return;
+  }
+  options.stdout.write(`${unit}\n${await engineLine(options, home)}\n`);
 }

@@ -755,10 +755,10 @@ describe("service install", () => {
     }
   });
 
-  it("is not available on Windows", async () => {
+  it("is not available on a system other than macOS, Linux and Windows", async () => {
     const s = stand("linux");
-    await expect(runService(s.options(["install"], { platform: "win32" }))).rejects.toThrow(
-      "clawtrate-engine service is not available on Windows yet.",
+    await expect(runService(s.options(["install"], { platform: "freebsd" }))).rejects.toThrow(
+      new Refusal("clawtrate-engine service is not available on freebsd.", "platform"),
     );
     expect(s.commands).toEqual([]);
   });

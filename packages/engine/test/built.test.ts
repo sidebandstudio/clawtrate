@@ -298,11 +298,14 @@ async function servesOnWindows(home: string, serving: Awaited<ReturnType<typeof 
   }
   expect(`${serving.out.stdout}${serving.out.stderr}`).not.toContain(key);
   expect(`${serving.out.stdout}${serving.out.stderr}`).not.toContain(code);
-  // What Windows does not have yet is refused in one line each, before anything is changed.
+  // What Windows does not have yet is refused in one line each, before anything is changed, and so
+  // is a service command the program does not have, before Task Scheduler is asked anything.
   for (const [args, line] of [
     [["lan", "on"], "The local network is not available on Windows yet."],
-    [["service", "install"], "clawtrate-engine service is not available on Windows yet."],
-    [["service", "status"], "clawtrate-engine service is not available on Windows yet."],
+    [
+      ["service", "start"],
+      "Use: clawtrate-engine service install|uninstall|status [--home <folder>] [--json]",
+    ],
   ] as const) {
     expect(await run([...args, "--home", home], home)).toEqual({
       code: 1,
