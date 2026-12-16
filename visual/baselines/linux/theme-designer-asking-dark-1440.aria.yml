@@ -1,8 +1,8 @@
-- region "Theme designer":
+- region "Studio":
   - status: Designing colors
   - timer: 0:00
   - strong: New theme
-  - heading "Theme designer" [level=4]
+  - heading "Studio" [level=4]
   - textbox "Describe a theme":
     - /placeholder: Describe a theme, like “midnight blue with soft gold accents”
     - text: make it neon
