@@ -751,6 +751,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     send(connection, {
       t: "welcome",
       replyQuotes: true,
+      pushKinds: true,
       ...welcomed,
       scopes: [...scopes],
       ...session,
@@ -1085,7 +1086,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (moment === undefined) return;
       const now = clock.now();
       const allowed = targets.filter(({ choices }) =>
-        pushAllowed(choices, moment.botId, taskId, now),
+        pushAllowed(choices, moment.kind, moment.botId, taskId, now),
       );
       notifier.notify(allowed, { ...moment, engineId: record.engineId, taskId });
     } catch (error) {

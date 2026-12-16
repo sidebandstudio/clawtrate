@@ -156,6 +156,23 @@ describe("the status line", () => {
     expect(phrase("web_search", { query: "heat pump" })).toBe('Searching the web for "heat pump"');
   });
 
+  it.each([true, false])("uses the engine tool's running label with quiet mode %s", (quiet) => {
+    const view = (name: string, engine = true) => {
+      const active = run({ steps: [step(name, {})] });
+      return statusLineFor(active, transcript([active]), { ...live, engine, quiet });
+    };
+    expect(view("clawtrate: read_task")).toMatchObject({ phrase: "Reading a task", ownTool: true });
+    expect(view("mcp__clawtrate__read_task").phrase).toBe("Reading a task");
+    expect(view("clawtrate: future_tool").phrase).toBe("Using a tool");
+    expect(view("mcp__other__read_task").ownTool).toBeUndefined();
+    expect(view("mcp__other__read_task").phrase).toBe(
+      quiet ? "Using tools" : "Using mcp other read task",
+    );
+    expect(view("clawtrate: read_task", false).phrase).toBe(
+      quiet ? "Using tools" : "Using clawtrate: read task",
+    );
+  });
+
   it("F-082: overlapping calls: the latest to start, then the earliest still running", () => {
     const a = step("read", { path: "a.log" }, { id: "tool:a", toolCallId: "a" });
     const b = step("read", { path: "b.log" }, { id: "tool:b", toolCallId: "b" });

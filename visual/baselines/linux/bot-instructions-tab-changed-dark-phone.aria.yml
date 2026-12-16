@@ -79,30 +79,31 @@
   - status
 - button "Close work panel"
 - dialog "Work":
-  - button "Back"
-  - heading "Settings" [level=2]
+  - button "Bot settings"
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
-  - region "Bot settings":
-    - heading "About" [level=3]
-    - button "Instructions Not written yet"
-    - term: What it's for
-    - definition:
-      - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.
-    - heading "Model" [level=3]
-    - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
-    - 'button "Model: Codex''s default"': Codex's default
-    - heading "Permissions" [level=3]
-    - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
-    - switch "Ask before changes"
-    - heading "More" [level=3]
-    - button "Memory"
-    - heading "Manage" [level=3]
-    - button "Duplicate…"
-    - button "Export…"
-    - button "Delete bot…"
-  - status
+  - tablist "Work":
+    - tab "Library"
+    - tab "Instructions, unsaved changes" [selected]: Instructions
+    - tab "Details"
+    - tab "Computer"
+  - tabpanel "Instructions, unsaved changes":
+    - button "Back to instructions"
+    - heading "Personality" [level=3]
+    - strong: SOUL.md
+    - text: Tone and style
+    - button "Preview formatting"
+    - textbox "Edit SOUL.md":
+      - /placeholder: Describe Otto's tone and style…
+      - text: Brisk and exact.
+    - text: "SOUL.md changed on the gateway while you were editing. Your text is kept here. The gateway now has: Calm, plain and kind. Answer in the language you were asked in."
+    - button "Save mine over it"
+    - button "Use the gateway's"
+    - status: Unsaved changes
+    - button "Cancel"
+    - button "Save"
+  - status: "Personality: changed on the gateway"
 - status

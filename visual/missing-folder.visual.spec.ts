@@ -85,16 +85,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
 
     test("F-762: Instructions gives the same path and remedy", async ({ page }) => {
-      await openFixture(page, `scene=main&access=admin&${OTTO_DISK}&panel=open&tab=settings`);
+      await openFixture(page, `scene=main&access=admin&${OTTO_DISK}&panel=open&tab=details`);
       await onEngine(page);
       await setMissing(page, true);
-      await page.locator("[data-bs='instructions']").click();
-      const instructions = page.getByTestId("instructions-page");
-      await expect(instructions).toContainText(`${missingFolder.title} ${missingFolder.reason}`);
-      await page.mouse.move(0, 0);
-      await settle(page);
-      await expect(page).toHaveScreenshot(`missing-folder-instructions-dark-${size.name}.png`);
-      await page.getByRole("button", { name: "Back", exact: true }).click();
       await page.getByRole("tab", { name: "Instructions" }).click();
       const tab = page.getByRole("tabpanel", { name: "Instructions" });
       await expect(tab).toContainText(`${missingFolder.title} ${missingFolder.reason}`);

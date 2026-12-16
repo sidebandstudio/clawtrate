@@ -70,6 +70,7 @@
   color: var(--text);
 }
 
+.action-what > .action-mark,
 .action-what > .icon,
 .action-what > .glyph {
   flex: none;
@@ -602,6 +603,7 @@
     display: inline;
   }
 
+  .action-sentence .action-what > .action-mark,
   .action-sentence .action-what > .icon,
   .action-sentence .action-what > .glyph {
     display: inline-block;

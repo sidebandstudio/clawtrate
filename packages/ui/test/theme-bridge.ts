@@ -84,7 +84,18 @@ export async function mountTheme(
 ) {
   const listeners = new Set<() => void>();
   const asked: BridgeCommand[] = [];
-  const question: { asks?: unknown; end?: AgentAskEnd } = {};
+  /** `levels`: what each model lists, by its id, where it lists any. */
+  const question: {
+    asks?: unknown;
+    end?: AgentAskEnd;
+    levels?: Record<string, { levels: string[]; defaultLevel?: string }>;
+  } = {};
+  const listing = (id: string, name: string) => ({
+    ...model,
+    id,
+    name,
+    ...question.levels?.[id],
+  });
   const remember = (id: string, name?: string) =>
     vi.stubGlobal("localStorage", {
       getItem: (key: string) =>
@@ -112,8 +123,8 @@ export async function mountTheme(
           subscriptions: ["claude", "work"],
           asks: question.asks,
           ownModels: {
-            claude: [model],
-            work: models.map((id) => ({ ...model, id, name: id })),
+            claude: [listing(model.id, model.name)],
+            work: models.map((id) => listing(id, id)),
           },
         };
       asked.push(command);

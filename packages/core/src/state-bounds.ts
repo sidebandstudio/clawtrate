@@ -1060,6 +1060,7 @@ const connection = object<ConnectionState>()({
   requestedScopes: list(MAX_SCOPES, NAME),
   canWrite: FLAG,
   replyQuotes: FLAG,
+  pushKinds: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canAdmin: FLAG,

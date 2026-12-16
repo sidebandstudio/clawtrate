@@ -445,7 +445,7 @@ describe("F-627: the job in Settings", () => {
   });
 });
 
-/** A bot's own instructions as the Instructions page's "How it works" field writes them: paragraphs. */
+/** A bot's own instructions as the Instructions tab's AGENTS.md field writes them: paragraphs. */
 const PARAGRAPHS =
   "Answer in short lines.\nNever guess a date.\n\nKeep a list of what I asked for,\n  and check it each morning.\n";
 
@@ -467,7 +467,7 @@ describe("F-627: the job is the first paragraph under its heading, and nothing m
     const second = fake.files.get("viral")!.get("AGENTS.md")!;
     expect(second).toBe(`# Agent purpose\n\nWaters the plants.\n\n${PARAGRAPHS}`);
     expect(second.endsWith(PARAGRAPHS)).toBe(true);
-    // What the Instructions page shows of the file: the job, then the bot's own text, whole.
+    // What the Instructions tab shows of the file: the job, then the bot's own text, whole.
     const shown = instructionOf(
       { agentId: "viral", file: { name: "AGENTS.md", content: second, hash: "a".repeat(64) } },
       "viral",
