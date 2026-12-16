@@ -52,7 +52,7 @@ function Segments<T extends string>({
   className,
 }: {
   label: string;
-  choices: ReadonlyArray<{ id: T; name: string; mark: ReactNode }>;
+  choices: ReadonlyArray<{ id: T; name: string; mark?: ReactNode }>;
   value: T;
   onChoose: (id: T) => void;
   className?: string;
@@ -374,7 +374,7 @@ function NoticeLine({ notice, onDone }: { notice: Notice & { at: number }; onDon
 const DESIGNER_HOST = storeHost();
 
 export function AppearanceSection() {
-  const { bubbles, saved } = useAppearance();
+  const { bubbles, sidebarPictures, saved } = useAppearance();
   // Saved means kept on this device: a theme that lasts for this session only isn't counted.
   const kept = saved.filter((theme) => appearanceStore().keeps(theme.id));
   const [dialog, setDialog] = useState<ThemeDialogView | null>(null);
@@ -435,6 +435,19 @@ export function AppearanceSection() {
           choices={[
             { id: "accent", name: "Accent", mark: <i data-fill="accent" /> },
             { id: "neutral", name: "Neutral", mark: <i data-fill="neutral" /> },
+          ]}
+        />
+      </div>
+      <div className="ap-messages">
+        <h4 className="ap-title">Sidebar pictures</h4>
+        <Segments<typeof sidebarPictures>
+          label="Sidebar pictures"
+          value={sidebarPictures}
+          onChoose={(choice) => appearanceStore().chooseSidebarPictures(choice) || say(SESSION)}
+          choices={[
+            { id: "small", name: "Small" },
+            { id: "medium", name: "Medium" },
+            { id: "large", name: "Large" },
           ]}
         />
       </div>

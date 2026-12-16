@@ -57,10 +57,21 @@ describe("the appearance store", () => {
       light: "clawtrate",
       dark: "clawtrate",
       bubbles: "accent",
+      sidebarPictures: "medium",
       saved: [],
     });
     expect(page.dataset).toMatchObject({ theme: "dark", palette: "clawtrate" });
     expect(page.style.size).toBe(0);
+  });
+
+  it("keeps the sidebar picture size on this device", () => {
+    const here = device();
+    const page = here.host();
+    const store = createAppearanceStore(page.host);
+    store.start();
+    expect(store.chooseSidebarPictures("large")).toBe(true);
+    expect(page.dataset.sidebarPictures).toBe("large");
+    expect(createAppearanceStore(here.host().host).get().sidebarPictures).toBe("large");
   });
 
   it("repaints at once for a chosen theme, and keeps it across a restart", () => {
