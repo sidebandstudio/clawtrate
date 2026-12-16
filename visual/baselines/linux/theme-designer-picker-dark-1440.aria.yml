@@ -33,9 +33,11 @@
       - menuitemradio "Sonnet" [checked]
       - text: Codex
       - menuitemradio "Luna"
-    - text: Uses your plan, like any message.
+    - text: Quality High
+    - slider "Quality": "2"
     - button "Surprise me"
     - button "Apply and save theme" [disabled]
+    - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.
   - heading "Themes" [level=4]
   - button "Add theme"
   - list "Themes":
