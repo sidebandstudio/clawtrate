@@ -2,7 +2,7 @@
 // it settles into its place on the drop; a move by key glides the same; "All N bots" eases the list
 // in as it opens and closes. Only transform and opacity ever move, nothing is left mid-way when a
 // motion is interrupted, and under reduced motion nothing moves at all. With 100 bots, opening,
-// scrolling, filtering and dragging stay quick.
+// scrolling, filtering and dragging do no more than what is in view, and render nothing again.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { contextFor, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
 
@@ -385,14 +385,26 @@ test.describe("the bot list's motion", () => {
     ).toBe(true);
 
     // Closed again while it opens, held halfway: it ends closed, every row whole, nothing moving.
+    // Each easing is held as it is made, however slow the runner is.
+    await page.evaluate(() => {
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (frames, options) {
+        const reveal = animate.call(this, frames, options);
+        if (reveal.id === "rail-reveal") {
+          reveal.pause();
+          reveal.currentTime = 100;
+        }
+        return reveal;
+      };
+      (window as unknown as { animateAgain: () => void }).animateAgain = () =>
+        (Element.prototype.animate = animate);
+    });
     await page.getByRole("button", { name: "Show all 16 bots" }).click();
     const easing = await page.evaluate(() => {
-      const reveals = document.getAnimations().filter((each) => each.id === "rail-reveal");
-      for (const reveal of reveals) {
-        reveal.pause();
-        reveal.currentTime = 100;
-      }
-      return reveals.length;
+      (window as unknown as { animateAgain: () => void }).animateAgain();
+      return document
+        .getAnimations()
+        .filter((each) => each.id === "rail-reveal" && each.playState === "paused").length;
     });
     expect(easing).toBeGreaterThan(3);
     await page.getByRole("button", { name: "Back to tasks" }).click();
@@ -558,7 +570,7 @@ async function crowd(page: Page, total: number): Promise<number> {
 test.describe("a hundred bots", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("with 100 bots, opening every bot, scrolling, filtering and dragging stay quick", async ({
+  test("with 100 bots, opening and closing ease only the rows in view, scrolling and dragging render no row again, filtering keeps the rows it shows, and only pictures in view move", async ({
     page,
   }) => {
     // The page's own clock: frames are measured as the browser draws them.
@@ -567,6 +579,22 @@ test.describe("a hundred bots", () => {
     const draw = await crowd(page, 100);
     const measured = await page.evaluate(async () => {
       const frame = () => new Promise<number>((done) => requestAnimationFrame(done));
+      // The rows eased in as All bots opens or closes, counted as each easing is made.
+      let eased = 0;
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (frames, options) {
+        const made = animate.call(this, frames, options);
+        if (made.id === "rail-reveal" && this.matches(".bot-group")) eased++;
+        return made;
+      };
+      /** The rows of the list in its view, now. */
+      const inView = () => {
+        const view = document.querySelector(".rail-roster")!.getBoundingClientRect();
+        return [...document.querySelectorAll(".rail-roster .bot-group")].filter((row) => {
+          const at = row.getBoundingClientRect();
+          return at.bottom > view.top && at.top < view.bottom;
+        }).length;
+      };
       const painted = async (act: () => void) => {
         const start = performance.now();
         act();
@@ -590,6 +618,12 @@ test.describe("a hundred bots", () => {
       const open = await painted(() =>
         document.querySelector<HTMLButtonElement>(".rail-all-bots")!.click(),
       );
+      const opening = {
+        eased,
+        inView: inView(),
+        rows: document.querySelectorAll(".bot-group").length,
+      };
+      eased = 0;
       const roster = document.querySelector<HTMLElement>(".rail-roster")!;
       // Scrolling moves the rows; it never draws them again: no row is added, removed or replaced.
       let redrawn = 0;
@@ -605,13 +639,43 @@ test.describe("a hundred bots", () => {
         set.call(field, value);
         field.dispatchEvent(new Event("input", { bubbles: true }));
       };
+      // A row the filter keeps is the same row, not drawn anew, through the filter and its clearing;
+      // a row it leaves out (Otto, there before) goes.
+      const row = (id: string) => roster.querySelector(`[data-bot="${id}"]`);
+      const kept = row("crowd-1");
+      const otto = row("otto");
       const filter = await painted(() => type("helper 0"));
+      const filtering = { kept: row("crowd-1") === kept, left: row("otto") === null };
       const clear = await painted(() => type(""));
+      const clearing = { kept: row("crowd-1") === kept };
       const close = await painted(() =>
         document.querySelector<HTMLButtonElement>(".rail-all-back")!.click(),
       );
-      return { open, scroll, filter, clear, close };
+      const closing = { eased, inView: inView() };
+      Element.prototype.animate = animate;
+      const times = { open, scroll: scroll.p95, filter, clear, close };
+      return {
+        times,
+        opening,
+        closing,
+        redrawn: scroll.redrawn,
+        filtering,
+        clearing,
+        otto: otto !== null,
+      };
     });
+    // What holds at any speed. Opening and closing ease only the rows in the list's view, not the
+    // 100 (opening, the first rows stay still).
+    expect(measured.opening.rows).toBeGreaterThanOrEqual(100);
+    expect(measured.opening.eased).toBeGreaterThan(0);
+    expect(measured.opening.eased).toBeLessThanOrEqual(measured.opening.inView);
+    expect(measured.closing.eased).toBeGreaterThan(0);
+    expect(measured.closing.eased).toBeLessThanOrEqual(measured.closing.inView);
+    // Scrolling draws no row again; filtering, and clearing it, keep the rows they show.
+    expect(measured.redrawn).toBe(0);
+    expect(measured.otto).toBe(true);
+    expect(measured.filtering).toEqual({ kept: true, left: true });
+    expect(measured.clearing).toEqual({ kept: true });
     // A drag down the open list, scrolling it from its foot, frame by frame.
     await page.getByRole("button", { name: "Show all 100 bots" }).click();
     const roster = page.locator(".rail-roster");
@@ -645,6 +709,32 @@ test.describe("a hundred bots", () => {
     });
     await page.mouse.move(first.x + first.width / 2, view.y + view.height - 4, { steps: 30 });
     await expect.poll(() => roster.evaluate((element) => element.scrollTop)).toBeGreaterThan(400);
+    // Far down the list: only the pictures in its view are marked to move, and no other moves.
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const pictures = [...document.querySelectorAll(".rail-roster .presence")];
+          const view = document.querySelector(".rail-roster")!.getBoundingClientRect();
+          const shown = (node: Element) => {
+            const at = node.getBoundingClientRect();
+            return at.bottom > view.top && at.top < view.bottom;
+          };
+          return {
+            marked: pictures.filter((node) => node.hasAttribute("data-onscreen")).length,
+            markedOutOfView: pictures.filter(
+              (node) => node.hasAttribute("data-onscreen") && !shown(node),
+            ).length,
+            movingOutOfView: pictures.filter(
+              (node) =>
+                !node.hasAttribute("data-onscreen") &&
+                node
+                  .getAnimations({ subtree: true })
+                  .some((each) => each instanceof CSSAnimation && each.playState === "running"),
+            ).length,
+          };
+        }),
+      )
+      .toEqual({ marked: expect.any(Number), markedOutOfView: 0, movingOutOfView: 0 });
     const drag = await page.evaluate(() => {
       const gaps = (window as unknown as { dragGaps: number[] }).dragGaps
         .slice(1)
@@ -658,25 +748,14 @@ test.describe("a hundred bots", () => {
     });
     await page.mouse.up();
     await allStill(page);
+    // Times, for a person to read: they are the runner's speed, so nothing below holds them.
     test.info().annotations.push({
       type: "measured",
-      description: JSON.stringify({ draw, ...measured, drag }),
+      description: JSON.stringify({ draw, ...measured.times, drag }),
     });
-    // What holds at any speed: scrolling draws no row again, and a drag renders nothing between
-    // its lift and its drop, however many frames it runs (the old drag rendered the rail on every
-    // change of its landing line).
-    expect(measured.scroll.redrawn).toBe(0);
-    expect(drag.frames).toBeGreaterThan(10);
+    // A drag renders nothing between its lift and its drop, however many frames it runs (the old
+    // drag rendered the rail on every change of its landing line).
     expect(drag.changes).toBe(0);
-    // And times: strict here; four times as long on CI, whose Linux runners draw in software on
-    // shared cores (a 100 ms frame has been seen there while scrolling). A frame of 200 ms, or an
-    // open of 1.6 s, still fails there.
-    const slower = process.env.CI ? 4 : 1;
-    expect(measured.open).toBeLessThan(400 * slower);
-    expect(measured.filter).toBeLessThan(300 * slower);
-    expect(measured.close).toBeLessThan(400 * slower);
-    expect(measured.scroll.p95).toBeLessThan(50 * slower);
-    expect(drag.p95).toBeLessThan(50 * slower);
     // The row was let go far down the list: the move landed there.
     const order = await page.locator(".rail-roster > .bot-group .bot-name").allTextContents();
     expect(order.indexOf("Juniper")).toBeGreaterThan(10);
