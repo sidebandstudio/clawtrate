@@ -1901,3 +1901,34 @@ describe("putting the record back", () => {
     expect(head(db)).toBe(headBefore + 3);
   });
 });
+
+describe("the copy kept", () => {
+  it("after a rollback that put the record back, a second update migrates it again and keeps one copy", async () => {
+    const { s, path, before } = await migrating();
+    s.up = (version) => version === "1.0.0";
+    expect(await s.update(["--json"])).toBe("rolled-back");
+    s.up = () => true;
+    serve(s, systemPackage("2.0.0", SYSTEM, SCHEMA_VERSION));
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(s.engine).toBe("2.0.0");
+    expect(schemaOf(s.held!)).toBe(SCHEMA_VERSION);
+    const kept = homeFiles(s).filter((name) => name.startsWith("record.before-"));
+    expect(kept).toEqual([`record.before-schema-${BEFORE}.sqlite`]);
+    expect(rowsAt(join(s.home, kept[0]!))).toEqual(before);
+    // The record the first try migrated stays set aside.
+    expect(homeFiles(s).filter((name) => name.startsWith("record.after-"))).toHaveLength(1);
+    expect(path).toBe(join(s.home, "record.sqlite"));
+  });
+
+  it("is one at most, and goes once an update without a migration has come up", async () => {
+    const { s } = await migrating();
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(homeFiles(s).filter((name) => name.startsWith("record.before-"))).toHaveLength(1);
+    // 3.0.0 reads the same schema as 2.0.0: nothing is copied, and the copy kept goes.
+    s.reads.set("3.0.0", SCHEMA_VERSION);
+    serve(s, systemPackage("3.0.0", SYSTEM, SCHEMA_VERSION), { version: "3.0.0" });
+    expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
+    expect(s.engine).toBe("3.0.0");
+    expect(homeFiles(s)).toEqual(["record.sqlite"]);
+  });
+});
