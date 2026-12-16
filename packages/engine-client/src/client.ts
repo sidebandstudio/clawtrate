@@ -188,6 +188,14 @@ export interface EngineClient extends HostClient {
    * drop, the end of the connection or another engine, it fails with `ReadCutOff`.
    */
   readNow(kind: string, payload: Payload): Promise<unknown> | null;
+  /**
+   * A command that goes now, once, under its own `id`, or not at all: refused, not connected, when
+   * no socket takes it now or a command under that id still waits. It is never sent again: when
+   * its connection ends before the answer, on a drop, a silence, another engine or the end of the
+   * client, it fails with `OutcomeUnknownError`, with the ids it made when only the shell was
+   * lost. Only bringing bots over's start and its settle use it.
+   */
+  commandOnce(kind: string, payload: Payload, id: string): Promise<Committed>;
   call(kind: string, payload: Payload): Promise<unknown>;
   /** Follows a task for one more opener; the first one asks the engine for it. */
   follow(taskId: string): void;
@@ -997,6 +1005,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     readNow(kind, payload) {
       if (!client.sendsNow()) return null;
       return tracked(requests.add("read", kind, payload, sender(), undefined, true));
+    },
+    commandOnce(kind, payload, id) {
+      if (!client.sendsNow()) return Promise.reject(new Error(NOT_CONNECTED));
+      const asked = requests.addOnce(kind, payload, id, sender()) as Promise<Committed>;
+      return tracked(asked.then(reached));
     },
     call: (kind, payload) => tracked(requests.add("call", kind, payload, sender())),
     follow(taskId) {

@@ -793,6 +793,70 @@ for (const theme of ["dark", "light"] as const) {
         ]);
       });
 
+      /** A start whose answer never came, its notice shown with the sheet closed. */
+      async function unconfirmed(page: Page, read: unknown[]) {
+        const opened = await choose(page, theme);
+        await answers(page, {
+          importStart: { importId: null, unconfirmed: true, ref: "a".repeat(32) },
+          importStarted: { each: read },
+          importSettle: null,
+          importRelease: null,
+        });
+        await opened.getByRole("button", { name: "Bring 4 bots over" }).click();
+        await expect(opened.getByTestId("bring-start-unsure")).toBeVisible();
+        await opened.getByRole("button", { name: "Close" }).click();
+        await page
+          .getByTestId("first-run")
+          .getByRole("button", { name: "Make a new bot" })
+          .waitFor();
+        await page.keyboard.press("Escape");
+        return page.getByTestId("bring-notice");
+      }
+      /** Back on the engine on another connection: the start is read again there. */
+      async function back(page: Page) {
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            connection: { ...state.connection, hello: state.connection.hello + 1, canAdmin: true },
+          }));
+        });
+      }
+      const UNSURE =
+        "We couldn't confirm whether the import started on this Mac. It may still be running.";
+
+      test("a start that couldn't be confirmed, read on the way back: Prevent a late start, at once, and kept from starting", async ({
+        page,
+      }) => {
+        const notice = await unconfirmed(page, [{ state: "no-receipt" }, { state: "settled" }]);
+        await expect(notice).toHaveText(UNSURE);
+        await expect(notice.getByRole("button", { name: "Prevent a late start" })).toHaveCount(0);
+        await back(page);
+        const prevent = notice.getByRole("button", { name: "Prevent a late start" });
+        await expect(prevent).toBeVisible();
+        await expect(notice.getByRole("button", { name: "Try again" })).toHaveCount(0);
+        await picture(page, name("start-prevent-notice"));
+        // At once: no question, and what the read after it found.
+        await prevent.click();
+        await expect(page.getByRole("alertdialog")).toHaveCount(0);
+        await expect(notice).toHaveText(
+          "This import didn't start on this Mac and won't start later.Try again",
+        );
+        await expect(notice.getByRole("button", { name: "Try again" })).toBeVisible();
+        await picture(page, name("start-settled"));
+      });
+
+      test("a start that couldn't be confirmed, read on the way back as refused, with Try again", async ({
+        page,
+      }) => {
+        const notice = await unconfirmed(page, [{ state: "refused" }]);
+        await back(page);
+        await expect(notice).toHaveText("This import didn't start on this Mac.Try again");
+        await expect(notice.getByRole("button", { name: "Try again" })).toBeVisible();
+        await expect(notice.getByRole("button", { name: "Prevent a late start" })).toHaveCount(0);
+        await picture(page, name("start-refused"));
+      });
+
       test("an import whose end couldn't be read, its notice with the sheet closed", async ({
         page,
       }) => {

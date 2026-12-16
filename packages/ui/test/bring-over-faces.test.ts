@@ -93,8 +93,10 @@ const idle: BringOver = {
   undo: async () => ({ kept: 0, changed: 0 }),
   clear: () => {},
   retry: () => {},
-  startUnsure: false,
-  dismissStartUnsure: () => {},
+  starts: [],
+  prevent: async () => {},
+  closeStart: () => {},
+  retryStart: () => {},
   checkAgain: () => {},
   dismissNotice: () => {},
 };

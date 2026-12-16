@@ -13,6 +13,8 @@ import {
 import { NotAvailable, OutcomeUnknownError, ReadCutOff } from "./errors.ts";
 
 export const NOT_CONNECTED = "Not connected to the engine.";
+/** A command sent once under its own id while one under that id still waits: it never goes. */
+export const ALREADY_WAITING = "That is already waiting for the engine's answer.";
 
 /**
  * The engine refused a command, a read or a call, in its own words; `taskId` when it was refused
@@ -59,6 +61,11 @@ interface Pending {
   went: Went;
   /** A read sent once: never kept for a later connection, and never sent again. */
   once: boolean;
+  /**
+   * A command sent once under its caller's id (`addOnce`): never kept for a later connection and
+   * never sent again; once it went, any end of its connection leaves its outcome unknown.
+   */
+  oneShot?: true;
   resolve(value: unknown): void;
   reject(error: unknown): void;
 }
@@ -73,7 +80,7 @@ export function createRequests(prefix: string) {
    */
   const fail = (keep: (entry: Pending) => boolean = () => false) => {
     for (const [id, entry] of pending) {
-      if (!entry.once && keep(entry)) continue;
+      if (!entry.once && entry.oneShot !== true && keep(entry)) continue;
       pending.delete(id);
       entry.reject(
         entry.once
@@ -125,10 +132,41 @@ export function createRequests(prefix: string) {
         }
       });
     },
-    /** On a new connection: everything still waiting goes (again). */
+    /**
+     * A command that goes now, once, under its caller's own `id`: one the socket didn't take, or
+     * whose id still waits, fails at once and never goes. One that went is never sent again, here
+     * or on a later connection: any end of its connection before its answer, a silence, another
+     * engine or the end of the client, leaves its outcome unknown.
+     */
+    addOnce(
+      kind: string,
+      payload: Payload,
+      id: string,
+      send: ((frame: Request) => boolean) | null,
+    ) {
+      return new Promise<unknown>((resolve, reject) => {
+        if (send === null) return reject(new Error(NOT_CONNECTED));
+        if (pending.has(id)) return reject(new Error(ALREADY_WAITING));
+        const frame: Request = { t: "command", id, kind, payload };
+        const went: Went = { id, sends: 0 };
+        pending.set(id, { frame, went, once: false, oneShot: true, resolve, reject });
+        let taken: boolean;
+        try {
+          taken = send(frame);
+        } catch {
+          taken = false;
+        }
+        if (taken) went.sends = 1;
+        else {
+          pending.delete(id);
+          reject(new Error(NOT_CONNECTED));
+        }
+      });
+    },
+    /** On a new connection: everything still waiting goes (again), but what goes only once. */
     resend(send: (frame: Request) => void, replyQuotes: boolean) {
       for (const entry of pending.values()) {
-        if (entry.once) continue;
+        if (entry.once || entry.oneShot === true) continue;
         if (!replyQuotes && entry.frame.kind === "message.send" && entry.frame.payload.quotes) {
           pending.delete(entry.frame.id);
           entry.reject(new OutcomeUnknownError());
