@@ -93,14 +93,14 @@ function DraftQuote({
         <Button
           testID="composer-quote-edit"
           label={editing ? QUOTE_WORDS.done : QUOTE_WORDS.edit}
-          onPress={onToggle}
+          onPress={() => onToggle()}
         />
         <Pressable
           testID="composer-quote-remove"
           accessibilityRole="button"
           accessibilityLabel={QUOTE_WORDS.remove(bot)}
           hitSlop={(TOUCH.taskRow - 32) / 2}
-          onPress={onRemove}
+          onPress={() => onRemove()}
           style={({ pressed }) => ({
             width: 32,
             height: 32,
