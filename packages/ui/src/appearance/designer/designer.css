@@ -148,6 +148,11 @@
   font-size: 14px;
 }
 
+/* A quiet line under the conversation, spaced as its error line is. */
+.td-thread .td-none {
+  margin-top: 10px;
+}
+
 .td-composer {
   margin: 0;
   padding: 14px 12px 11px 15px;

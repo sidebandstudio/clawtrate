@@ -548,7 +548,13 @@ export function Composer({
   const [menuRows, setMenuRows] = useState<MenuState | null>(null);
   // `/theme`: the app's own command where the engine can ask a question, and the theme it saved.
   const themeCommand = useThemeCommand();
-  const [themeSaved, setThemeSaved] = useState<{ name: string; undo(): void } | null>(null);
+  const [themeSaved, setThemeSaved] = useState<{
+    name: string;
+    line?: string;
+    undo(): string | undefined;
+  } | null>(null);
+  // What the store said of a `/theme` Undo that lasts for this session: a quiet row, not an error.
+  const [themeLine, setThemeLine] = useState<string | null>(null);
   // Whether it is the app's here is read only once the box needs to know.
   const { check: checkTheme } = themeCommand;
   const wantsTheme = picker?.trigger === "/" || text.startsWith("/the");
@@ -785,6 +791,7 @@ export function Composer({
         // One question at a time: the box holds its words until it ends.
         if (themeCommand.asking) return;
         setThemeSaved(null);
+        setThemeLine(null);
         const end = await themeCommand.run(theme.words, themeIds);
         if ("saved" in end) setThemeSaved(end.saved);
         if ("saved" in end || "opened" in end) setText("");
@@ -1787,7 +1794,7 @@ export function Composer({
     rows.push(
       <div className="shelf-row" key="theme-saved" data-testid="theme-saved">
         <span className="shelf-text" role="status">
-          Saved {themeSaved.name}
+          {themeSaved.line ?? `Saved ${themeSaved.name}`}
         </span>
         <button
           type="button"
@@ -1796,8 +1803,9 @@ export function Composer({
           aria-label={`Undo: saved ${themeSaved.name}`}
           onClick={() =>
             act(() => {
-              themeSaved.undo();
+              const line = themeSaved.undo();
               setThemeSaved(null);
+              if (line !== undefined) setThemeLine(line);
             })
           }
         >
@@ -1810,6 +1818,25 @@ export function Composer({
           aria-label="Dismiss"
           title="Dismiss"
           onClick={() => act(() => setThemeSaved(null))}
+        >
+          <CloseIcon />
+        </button>
+      </div>,
+    );
+  }
+  if (themeLine) {
+    rows.push(
+      <div className="shelf-row" key="theme-line" data-testid="theme-line">
+        <span className="shelf-text" role="status">
+          {themeLine}
+        </span>
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label="Dismiss"
+          title="Dismiss"
+          onClick={() => act(() => setThemeLine(null))}
         >
           <CloseIcon />
         </button>

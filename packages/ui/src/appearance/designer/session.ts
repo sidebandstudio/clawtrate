@@ -13,6 +13,14 @@ export const ASK_TIME_LIMIT_MS = 90_000;
 export const QUESTION_MAX_CHARS = 1000;
 
 export const TOO_LONG = "That took too long. Try again.";
+/** A refinement whose theme was removed, in another window, while it was asked. */
+export const SELECTION_CHANGED = "The selection changed. I kept your latest theme.";
+
+/** What a theme applied says: saved, or in use for this session where storage didn't keep it. */
+export function replyFor(updated: boolean, name: string, session = false): string {
+  const done = updated ? "Updated" : "Created";
+  return session ? `${done} ${name} for this session.` : `${done} and saved ${name}.`;
+}
 /** No theme: the answer was refused, by the engine or by the checks here, or none came. */
 export const NO_THEME = "No theme came back. Try again.";
 
@@ -32,6 +40,11 @@ export type DesignerState = {
   question: string;
   /** Why the last question gave no theme, in plain words; "" when it did. */
   failure: string;
+  /**
+   * What the store said of something the card did that worked, such as an Undo that lasts for this
+   * session: shown quietly, never as an error. "" when there is none.
+   */
+  note: string;
   /** New was pressed: the next question makes a new theme rather than refining one. */
   fresh: boolean;
   /** The themes this designer saved or changed, newest last, each with what puts back the one before. */
@@ -54,6 +67,7 @@ const EMPTY: DesignerState = {
   asking: false,
   question: "",
   failure: "",
+  note: "",
   fresh: false,
   kept: [],
 };
@@ -162,7 +176,8 @@ export function createDesignerSession(
     const refine = options.fresh !== true && refining(host);
     // Refining: the theme in use goes with the question, so only what is asked for changes.
     const current: DesignedTheme | undefined = refine ? host.current() : undefined;
-    change({ asking: true, failure: "" });
+    const about = refine ? host.inUse?.() : undefined;
+    change({ asking: true, failure: "", note: "" });
     // The designer's own limit, so the person hears it in its words whatever the engine says.
     const cancel = clock.after(ASK_TIME_LIMIT_MS, () => {
       asked.late = true;
@@ -199,37 +214,52 @@ export function createDesignerSession(
     }
     const theme = readTheme(end.answer);
     if (theme === undefined) return failed(NO_THEME);
+    // The theme it refines was removed meanwhile (in another window, say): nothing of the answer
+    // is used, it never lands on another theme, and the theme in use now stays.
+    if (about !== undefined && host.has?.(about) === false) return failed(SELECTION_CHANGED);
     const kept = refine ? host.refine(theme) : host.keep(theme);
     if ("refused" in kept) return failed(kept.refused);
     const updated = refine && "copied" in kept && !kept.copied;
-    const reply = `${updated ? "Updated" : "Created"} and saved ${kept.name}.`;
+    const reply = replyFor(updated, kept.name, kept.session === true);
     change({
       asking: false,
       turns: [...state.turns.slice(-15), { id, text: options.shown ?? text, reply }],
       // What was sent from the box is done: it is clear for the next change.
       question: typed ? "" : state.question,
       fresh: false,
-      kept: [...state.kept, { name: kept.name, undo: kept.undo, turn: id }],
+      kept: [
+        ...state.kept,
+        { name: kept.name, undo: kept.undo, ...(kept.live ? { live: kept.live } : {}), turn: id },
+      ],
     });
     return { kept, turn: id };
   }
 
-  function undoTurn(turn: number) {
+  /** Undoes the theme of `turn`; the store's line when that is for this session only. */
+  function undoTurn(turn: number): string | undefined {
     const kept = state.kept.find((each) => each.turn === turn);
-    if (kept === undefined || out !== null) return;
-    kept.undo();
+    if (kept === undefined || out !== null) return undefined;
+    // Changed in another window since: its Undo is gone, and nothing is put back over that.
+    if (kept.live?.() === false) {
+      change({ kept: state.kept.filter((each) => each !== kept) });
+      return undefined;
+    }
+    const done = kept.undo();
     change({
       kept: state.kept.filter((each) => each !== kept),
       turns: state.turns.filter((each) => each.id !== turn),
       failure: "",
+      // Put back for this session only: the card says so, quietly.
+      note: done?.line ?? "",
     });
+    return done?.line;
   }
 
   /** Ends the question out now; what was typed stays. */
   function stop() {
     if (out === null) return;
     out = null;
-    change({ asking: false, failure: "" });
+    change({ asking: false, failure: "", note: "" });
     stopAsking();
   }
 
@@ -241,7 +271,7 @@ export function createDesignerSession(
     },
     type(question: string) {
       if (out !== null) return;
-      change({ question: question.slice(0, QUESTION_MAX_CHARS), failure: "" });
+      change({ question: question.slice(0, QUESTION_MAX_CHARS), failure: "", note: "" });
     },
     ask,
     /** A theme of the agent's own choosing, with a name: always a new one. */
@@ -258,7 +288,7 @@ export function createDesignerSession(
       const question = state.fresh ? "" : parked.fresh;
       if (!state.fresh)
         parked = { fresh: "", refine: { text: state.question, mark: host?.mark() ?? "" } };
-      change({ turns: [], question, failure: "", fresh: true });
+      change({ turns: [], question, failure: "", note: "", fresh: true });
     },
     /**
      * Back from New to refining the theme in use. New's words are parked; Refine's own come back
@@ -270,14 +300,18 @@ export function createDesignerSession(
       const back = parked.refine;
       const same = back !== null && back.mark === (host?.mark() ?? "");
       parked = { fresh: state.question, refine: null };
-      change({ fresh: false, failure: "", question: same ? back.text : "" });
+      change({ fresh: false, failure: "", note: "", question: same ? back.text : "" });
     },
     /** Whether the next question refines the theme in use. */
     refining,
     /** Puts back what was there before the last theme this designer saved or changed. */
     undo() {
-      const last = state.kept.at(-1);
+      const last = undoable(state).at(-1);
       if (last !== undefined) undoTurn(last.turn);
+    },
+    /** Says, quietly where the card's lines show, what the store said of something the card did. */
+    tell(note: string) {
+      change({ note, failure: "" });
     },
     /** Puts back what was there before the theme of `turn`, while it is still one kept here. */
     undoTurn,
@@ -285,6 +319,9 @@ export function createDesignerSession(
 }
 
 export type DesignerSession = ReturnType<typeof createDesignerSession>;
+
+/** The themes Undo can still put back: those no other window has changed or removed since. */
+export const undoable = (at: DesignerState) => at.kept.filter((each) => each.live?.() !== false);
 
 const sessions = new WeakMap<object, DesignerSession>();
 
