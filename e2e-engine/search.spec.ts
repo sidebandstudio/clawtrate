@@ -57,8 +57,9 @@ async function openPip(page: Page) {
 test("F-033: messages and files come from the engine", async ({ page }) => {
   await openPip(page);
   // A task of its own, named by its first message, whose words the engine then finds.
-  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
-  await page.getByRole("menuitem", { name: "New task for Pip" }).click();
+  // New task is the open bot's, at the head of its tasks.
+  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", /^New task for Pip /);
+  await page.getByTestId("new-task-row").click();
   // Typed only once the new task is open: words typed before it opens stay with the main chat.
   await expect(
     page

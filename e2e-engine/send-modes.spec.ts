@@ -357,8 +357,9 @@ test("F-058: two tasks of one bot run at the same time", async ({ page }) => {
   await newBot(page, "Sedum");
   await send(page, "Please wait");
   await expect(said(page, "Working on it.")).toBeVisible();
-  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
-  await page.getByRole("menuitem", { name: "New task for Sedum" }).click();
+  // New task is the open bot's, at the head of its tasks.
+  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", /^New task for Sedum /);
+  await page.getByTestId("new-task-row").click();
   await expect(said(page, "Working on it.")).toHaveCount(0);
   await send(page, "Second of two at once.");
   // The second is answered and done while the first still runs.
@@ -367,8 +368,8 @@ test("F-058: two tasks of one bot run at the same time", async ({ page }) => {
     tasksOf(page, "Sedum").getByTestId("task").filter({ hasText: "Second of two" }),
   ).toHaveAttribute("data-status", "done");
   await expect(botRow(page, "Sedum")).toHaveAccessibleName(/^Sedum, working/);
-  // The first is stopped, so no other check waits on it.
-  await botRow(page, "Sedum").click();
+  // The first, in the main conversation, is stopped, so no other check waits on it.
+  await tasksOf(page, "Sedum").getByTestId("main-task").click();
   await page.getByRole("button", { name: "Stop Sedum" }).click();
   await expect(page.getByRole("button", { name: "Stop Sedum" })).toHaveCount(0);
 });

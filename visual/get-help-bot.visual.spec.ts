@@ -185,6 +185,11 @@ test.describe("from a failed routine run", () => {
         .getByRole("button", { name: /Nightly backup check/ })
         .first()
         .click();
+      // With admin the row opens its editor; its runs are one press on.
+      await page
+        .getByTestId("routine-editor")
+        .getByRole("button", { name: "Runs and details" })
+        .click();
       await view.getByTestId("run-row").first().click();
       await view.getByRole("button", { name: "Get help" }).click();
       const panel = page.getByTestId("get-help-panel");

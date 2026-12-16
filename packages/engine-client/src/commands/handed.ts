@@ -148,10 +148,7 @@ export const HANDED_COMMANDS = {
       transfer: transfers.start(viewer, bytes, policy.maxResultChars),
     };
   },
-  /**
-   * "Sent in chat": every file the task's bot handed over that isn't a picture, newest first, read
-   * from the engine. Pictures open from the conversation, as on a gateway.
-   */
+  /** Every file the task's bot handed over, newest first. */
   async listHandedFiles(command, viewer): Promise<HandedFileList> {
     heldTo(viewer.client, command.stamp);
     const key = viewer.mine(command.key);
@@ -159,15 +156,13 @@ export const HANDED_COMMANDS = {
     const messages = viewer.client.record(key)?.messages;
     const known = messages === undefined ? undefined : lists.get(messages);
     if (known !== undefined) return known;
-    const files = (await allHanded(viewer.client, key))
-      .filter((file) => !isHandedPicture(file))
-      .map((file) => ({
-        artifactId: file.id,
-        name: cleanFileName(file.name),
-        mimeType: file.type,
-        sizeBytes: file.size,
-        seq: file.ordinal,
-      }));
+    const files = (await allHanded(viewer.client, key)).map((file) => ({
+      artifactId: file.id,
+      name: cleanFileName(file.name),
+      mimeType: file.type,
+      sizeBytes: file.size,
+      seq: file.ordinal,
+    }));
     const list = { files: files.slice(0, MAX_HANDED_FILES), total: files.length };
     if (messages !== undefined) lists.set(messages, list);
     return list;

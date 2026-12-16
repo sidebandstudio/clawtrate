@@ -169,7 +169,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
     test("a routine's page", async ({ page }) => {
       await routines(page, phone);
-      await view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" }).click();
+      await view(page)
+        .getByTestId("routine-row")
+        .filter({ hasText: "Morning digest" })
+        .locator(".r-row-main")
+        .click();
+      await page
+        .getByTestId("routine-editor")
+        .getByRole("button", { name: "Runs and details" })
+        .click();
       await expect(view(page).getByTestId("run-row").first()).toBeVisible();
       await picture(page, `routines-engine-page-dark-${size.name}.png`);
     });
@@ -186,6 +194,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await view(page)
         .getByRole("button", { name: /^Morning digest,/ })
         .click();
+      await page
+        .getByTestId("routine-editor")
+        .getByRole("button", { name: "Runs and details" })
+        .click();
       await expect(view(page).getByTestId("run-row")).toHaveCount(2);
       await picture(page, `routines-waiting-runs-dark-${size.name}.png`);
     });
@@ -195,6 +207,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await routines(page, phone, scene);
         await view(page)
           .getByRole("button", { name: /^Morning digest,/ })
+          .click();
+        await page
+          .getByTestId("routine-editor")
+          .getByRole("button", { name: "Runs and details" })
           .click();
         const index = scene === "failed" ? 2 : scene === "skipped" ? 3 : 0;
         await view(page).getByTestId("run-row").nth(index).click();

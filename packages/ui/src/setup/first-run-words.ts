@@ -45,7 +45,7 @@ export const AGENT_FACTS: Readonly<
  * The agents a person installs and signs in to in a terminal of their own: their row shows the
  * command to run and Check again.
  */
-export const BY_HAND: readonly EngineAgentKind[] = ["opencode", "kiro"];
+export const BY_HAND: readonly EngineAgentKind[] = ["opencode", "kiro", "copilot"];
 
 /** How an install that didn't finish ended, first in its sentence. */
 export const INSTALL_ENDS: Partial<Record<Failure, (name: string, where: string) => string>> = {
@@ -129,6 +129,8 @@ export const FIRST_RUN_WORDS = {
   cantAnswer: (bot: string) => `${bot} can't answer yet`,
   notSignedInOn: (name: string, where: string) => `${name} isn't signed in on ${where}.`,
   notOn: (name: string, where: string) => `${name} isn't on ${where}.`,
+  // Its agent ready since: the turn can go again.
+  readyOn: (name: string, where: string) => `${name} is ready on ${where}.`,
   // Settings' row that opens the page again, and its end once the first run is past.
   again: "What your bots run on",
   done: "Done",

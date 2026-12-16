@@ -1,14 +1,34 @@
 - status
 - navigation "Bots":
   - text: Clawtrate
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New"
   - list:
     - listitem:
-      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
-      - button "More for Otto"
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "More for Otto"
+        - listitem:
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "More for Juniper"
+        - listitem:
+          - button "Marlow, editing": Marlow editing
+          - button "More for Marlow"
+        - listitem:
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "More for Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "More for Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+    - listitem:
+      - heading "Tasks" [level=2]
+      - button "New task"
       - list "Otto's tasks":
         - listitem:
           - button "Weekly backup check, pinned, unread": Weekly backup check
@@ -29,48 +49,11 @@
           - button "Printer offline again"
           - button "More for Printer offline again"
         - listitem:
-          - button "NAS scrub schedule"
-          - button "More for NAS scrub schedule"
-        - listitem:
-          - button "Why does the garage camera drop off the network every night around two"
-          - button "More for Why does the garage camera drop off the network every night around two"
-        - listitem:
-          - button "UPS battery report"
-          - button "More for UPS battery report"
-        - listitem:
-          - button "Guest Wi-Fi password"
-          - button "More for Guest Wi-Fi password"
-        - listitem:
-          - button "Media server update"
-          - button "More for Media server update"
-        - listitem:
-          - button "Thermostat schedule"
-          - button "More for Thermostat schedule"
-        - listitem:
-          - button "DNS blocklist review"
-          - button "More for DNS blocklist review"
-        - listitem:
-          - button "Old tickets cleanup"
-          - button "More for Old tickets cleanup"
-        - listitem:
-          - button "Show fewer" [expanded]
-        - listitem:
-          - button "New task"
+          - button "Show all 15"
         - listitem:
           - button "Archived"
-    - listitem:
-      - button "Juniper, 3 tasks, unread, research": Juniper research
-      - button "More for Juniper"
-    - listitem:
-      - button "Marlow, editing": Marlow editing
-      - button "More for Marlow"
-    - listitem:
-      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
-      - button "More for Pip"
-    - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
-      - button "More for Quartermaster of the Family Calendar and Errands"
   - status
+  - button "Routines"
   - button "This Mac, running."
   - button "Settings"
 - status

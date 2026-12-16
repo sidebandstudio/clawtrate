@@ -7175,6 +7175,7 @@ describe("the iOS app", () => {
       const spare = mkdtempSync(join(tmpdir(), "clawtrate-ios-spare-"));
       await engineSubscription(url, credential, "Spare", spare);
       const fast = { id: "bot-fast-mode" };
+      const prune = { text: lit("prune, Cuts back what has overgrown.") };
       // The profile's very top. Scrolling up stops once the name counts as in view, which it can
       // do under the header; two more swipes down take it to the top, where they only bounce.
       const pullDown: Step = { swipe: { start: "50%,35%", end: "50%,85%", duration: 400 } };
@@ -7240,7 +7241,7 @@ describe("the iOS app", () => {
             see({ id: "task-model-choice", text: "Garden Large" }),
             see({ id: "task-model-choice", text: "Garden Small" }),
             notSee({ text: ".*garden-.*" }),
-            scrollTo({ id: "task-model-inherit" }, "DOWN"),
+            scrollTo({ id: "task-model-inherit" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
             see({ id: "task-model-inherit", text: lit("Use Ada's own") }),
           ]);
           await shoot(`engine-profile-picker-${tag}`, "dark");
@@ -7275,8 +7276,18 @@ describe("the iOS app", () => {
           await steps(`engine-profile-skills-${tag}`, [
             scrollTo({ id: "profile-AGENTS.md" }, "DOWN", SETTINGS_SCROLL_MS),
             see({ id: "profile-SOUL.md" }),
-            scrollTo({ text: lit("seed, Sows the next row.") }, "DOWN", SETTINGS_SCROLL_MS),
-            see({ text: lit("prune, Cuts back what has overgrown.") }),
+            // At the largest size on a folded Duo, scrolling to seed puts prune's centre under the header.
+            {
+              scrollUntilVisible: {
+                element: prune,
+                direction: "DOWN",
+                timeout: SETTINGS_SCROLL_MS,
+                visibilityPercentage: 50,
+                centerElement: true,
+              },
+            },
+            still,
+            see(prune),
             notSee({ text: ".*review.*" }),
             notSee({ text: "Status unavailable.*" }),
             notSee("Try again"),
@@ -7284,7 +7295,7 @@ describe("the iOS app", () => {
           await shoot(`engine-profile-skills-${tag}`, "dark");
           // The bot's own skill shows its text; the agent's, one line and no text.
           await steps(`engine-profile-skill-own-${tag}`, [
-            tap({ text: lit("prune, Cuts back what has overgrown.") }),
+            tap(prune),
             waitFor({ id: "profile-detail" }, 20_000),
             see("Use when…"),
             waitFor(

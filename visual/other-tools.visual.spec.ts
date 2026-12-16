@@ -8,11 +8,14 @@ import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { contextFor, openFixture, SIZES } from "./fixture.ts";
 
+/** A bot's routine runs, listed with its tasks while it is the open bot. */
 const runRows = (page: Page, bot: string) =>
+  page.getByRole("list", { name: `${bot}'s tasks` }).getByTestId("routine-task");
+const openBot = (page: Page, bot: string) =>
   page
-    .locator(".bot-group")
-    .filter({ has: page.getByTestId("bot").getByText(bot, { exact: true }) })
-    .getByTestId("routine-task");
+    .getByTestId("bot-list")
+    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .click();
 
 test.use(contextFor(SIZES[0]!));
 
@@ -25,7 +28,7 @@ const showOthers = (page: Page, on: boolean) =>
     fixture.setState((state) => ({ ...state, showOtherToolSessions: on }));
   }, on);
 
-test("F-563: a routine's runs are not rows under its bot until Show sessions from other tools is on, which lists them at once, except a failed one; Routines opens them either way", async ({
+test("F-563: a routine's runs are not rows in its bot's tasks until Show sessions from other tools is on, which lists them at once, except a failed one; Routines opens them either way", async ({
   page,
 }) => {
   await openFixture(page, "scene=main&routines=on", "light");
@@ -37,7 +40,10 @@ test("F-563: a routine's runs are not rows under its bot until Show sessions fro
   await expect(runRows(page, "Otto")).toHaveAccessibleName(
     "Nightly backup check, routine run, failed",
   );
+  await openBot(page, "Marlow");
+  await expect(page.getByRole("list", { name: "Marlow's tasks" })).toBeVisible();
   await expect(runRows(page, "Marlow")).toHaveCount(0);
+  await openBot(page, "Otto");
   await runRows(page, "Otto").click();
   await expect(
     page.getByTestId("routines-view").getByRole("heading", { name: "Nightly backup check" }),
@@ -54,6 +60,7 @@ test("F-563: a routine's runs are not rows under its bot until Show sessions fro
   // The switch lists them at once, with nothing read again.
   await showOthers(page, true);
   await expect(runRows(page, "Otto")).toHaveCount(2);
+  await openBot(page, "Marlow");
   await expect(runRows(page, "Marlow")).toHaveCount(1);
 });
 

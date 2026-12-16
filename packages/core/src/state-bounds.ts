@@ -563,6 +563,7 @@ const runError = object<RunError>()({
   resetsAt: NUMBER,
   subscription: ID,
   choice: ID,
+  detail: text(MAX_ERROR_JSON_CHARS),
 });
 const runEnding = object<RunEnding>()({
   stopReason: NAME,
@@ -2102,6 +2103,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       lastSignIn: ENUM,
       lastSignInId: ID,
       checkFailed: ENUM,
+      lookedAt: NUMBER,
     }),
   ),
   engineImport: object<EngineImport>()({

@@ -91,6 +91,17 @@ export type AskOptions = {
   fresh?: boolean;
 };
 
+/**
+ * How a question ended: a theme saved and in use, by its turn; the words for why none was; stopped;
+ * or not asked, because nothing was given or one was already out.
+ */
+export type AskOutcome =
+  | { kept: KeptTheme; turn: number }
+  | { failure: string }
+  | { stopped: true }
+  | { busy: true }
+  | { empty: true };
+
 export function createDesignerSession(
   bridge: Pick<ClawtrateBridge, "invoke">,
   clock: DesignerClock = SYSTEM_CLOCK,
@@ -119,10 +130,11 @@ export function createDesignerSession(
     host: ThemeDesignerHost,
     choice: { subscription: string; model: string },
     options: AskOptions = {},
-  ): Promise<void> {
+  ): Promise<AskOutcome> {
     const typed = options.words === undefined;
     const text = (options.words ?? state.question).trim().slice(0, QUESTION_MAX_CHARS);
-    if (text === "" || out !== null) return;
+    if (text === "") return { empty: true };
+    if (out !== null) return { busy: true };
     const id = ++serial;
     const asked = { late: false };
     out = asked;
@@ -150,17 +162,24 @@ export function createDesignerSession(
       cancel();
     }
     // Stopped, or the conversation started over, while it was out: nothing of it is used.
-    if (out !== asked) return;
+    if (out !== asked) return { stopped: true };
     out = null;
-    if (asked.late) return change({ asking: false, failure: TOO_LONG });
+    const failed = (failure: string): AskOutcome => {
+      change({ asking: false, failure });
+      return { failure };
+    };
+    if (asked.late) return failed(TOO_LONG);
     if (end === undefined || "refused" in end) {
-      if (end?.refused === STOPPED) return change({ asking: false });
-      return change({ asking: false, failure: failureOf(end) });
+      if (end?.refused === STOPPED) {
+        change({ asking: false });
+        return { stopped: true };
+      }
+      return failed(failureOf(end));
     }
     const theme = readTheme(end.answer);
-    if (theme === undefined) return change({ asking: false, failure: NO_THEME });
+    if (theme === undefined) return failed(NO_THEME);
     const kept = refine ? host.refine(theme) : host.keep(theme);
-    if ("refused" in kept) return change({ asking: false, failure: kept.refused });
+    if ("refused" in kept) return failed(kept.refused);
     const updated = refine && "copied" in kept && !kept.copied;
     const reply = `${updated ? "Updated" : "Created"} and saved ${kept.name}.`;
     change({
@@ -170,6 +189,18 @@ export function createDesignerSession(
       question: typed ? "" : state.question,
       fresh: false,
       kept: [...state.kept, { name: kept.name, undo: kept.undo, turn: id }],
+    });
+    return { kept, turn: id };
+  }
+
+  function undoTurn(turn: number) {
+    const kept = state.kept.find((each) => each.turn === turn);
+    if (kept === undefined || out !== null) return;
+    kept.undo();
+    change({
+      kept: state.kept.filter((each) => each !== kept),
+      turns: state.turns.filter((each) => each.id !== turn),
+      failure: "",
     });
   }
 
@@ -211,14 +242,10 @@ export function createDesignerSession(
     /** Puts back what was there before the last theme this designer saved or changed. */
     undo() {
       const last = state.kept.at(-1);
-      if (last === undefined || out !== null) return;
-      last.undo();
-      change({
-        kept: state.kept.slice(0, -1),
-        turns: state.turns.filter((turn) => turn.id !== last.turn),
-        failure: "",
-      });
+      if (last !== undefined) undoTurn(last.turn);
     },
+    /** Puts back what was there before the theme of `turn`, while it is still one kept here. */
+    undoTurn,
   };
 }
 

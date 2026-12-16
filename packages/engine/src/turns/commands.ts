@@ -1082,9 +1082,11 @@ const RUNNER: Record<string, Decider> = {
     }
     const detail =
       failureKind === "model-refused" && typeof failureDetail === "string" ? { failureDetail } : {};
-    // The choice an authentication was asked for, on that failure alone.
+    // The choice an authentication was asked for, or the model refused, on those failures alone.
     const choice =
-      failureKind === "auth-required" && typeof failureChoice === "string" && failureChoice !== ""
+      (failureKind === "auth-required" || failureKind === "model-refused") &&
+      typeof failureChoice === "string" &&
+      failureChoice !== ""
         ? { failureChoice }
         : {};
     const failure =
