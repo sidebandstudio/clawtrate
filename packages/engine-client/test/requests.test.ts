@@ -1,6 +1,19 @@
-import { describe, expect, it } from "vitest";
+import type * as Wire from "@clawtrate/engine/wire";
+import { describe, expect, it, vi } from "vitest";
 import { decodeServerFrame } from "../src/socket.ts";
 import { createRequests, EngineRefusal } from "../src/requests.ts";
+
+// A client that knows question codes but predates the program endings. The current
+// client's full list is exercised over the socket in ask.test.ts.
+vi.mock("@clawtrate/engine/wire", async (original) => {
+  const wire = await original<typeof Wire>();
+  return {
+    ...wire,
+    ASK_END_KINDS: wire.ASK_END_KINDS.filter(
+      (kind) => !["declined", "incomplete", "program-limit"].includes(kind),
+    ),
+  };
+});
 
 describe("a refused command", () => {
   it("is the engine's sentence, with the one linked task it was refused for", async () => {
@@ -48,6 +61,9 @@ describe("a refused question", () => {
     const requests = createRequests("client");
     for (const kind of [
       "wrong-shape",
+      "declined",
+      "incomplete",
+      "program-limit",
       undefined,
       "something-newer",
       "active-run",

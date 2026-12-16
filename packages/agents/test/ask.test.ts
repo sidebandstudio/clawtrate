@@ -1,5 +1,5 @@
-// One question from each adapter's own program. Nothing is started: each test gives a stand-in for
-// the function that starts a program and looks at what it was asked to start.
+// One question from each adapter's own program. Stand-ins only, including a script that prints
+// a result through the real bounded reader.
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { CODEX_NO_TOOLS } from "../src/codex/launch.ts";
@@ -11,6 +11,7 @@ import {
   type ProgramResult,
   type StartProgram,
 } from "../src/index.ts";
+import { spawnProgram } from "../src/name.ts";
 import { claude } from "./claude/harness.ts";
 
 afterAll(() => claude.remove());
@@ -102,7 +103,82 @@ describe("a question from the Claude Code program", () => {
     await expect(ask(failed(429))).resolves.toEqual({ failure: { kind: "usage_limit" } });
     await expect(ask(failed(401))).resolves.toEqual({ failure: { kind: "not_signed_in" } });
     await expect(ask(failed(404))).resolves.toEqual({ failure: { kind: "model_refused" } });
-    await expect(ask(failed(null))).resolves.toEqual({ failure: { kind: "other" } });
+    await expect(ask(failed(500))).resolves.toEqual({ failure: { kind: "other" } });
+  });
+
+  it("reads the model's stop reason without treating a partial result as an answer", async () => {
+    const ask = (stop_reason: string, result: string) =>
+      ADAPTERS.claude
+        .adapter(
+          standIn({
+            code: 0,
+            stdout: claudeResult({ stop_reason, result, api_error_status: null }),
+          }).start,
+        )
+        .askOnce(input);
+    await expect(ask("refusal", " No. ")).resolves.toEqual({
+      failure: { kind: "declined", answerChars: 3 },
+    });
+    await expect(ask("refusal", " ")).resolves.toEqual({
+      failure: { kind: "declined", answerChars: 0 },
+    });
+    await expect(ask("max_tokens", '{"a":')).resolves.toEqual({
+      failure: { kind: "incomplete", answerChars: 5 },
+    });
+    await expect(ask("end_turn", " Amber. ")).resolves.toEqual({ answer: " Amber. " });
+  });
+
+  it("distinguishes the program's own limit from an error without an API status", async () => {
+    const ask = (fields: Record<string, unknown>) =>
+      ADAPTERS.claude
+        .adapter(
+          standIn({
+            code: 1,
+            stdout: claudeResult({ is_error: true, stop_reason: null, ...fields }),
+          }).start,
+        )
+        .askOnce(input);
+    for (const subtype of [
+      "error_max_turns",
+      "error_max_budget_usd",
+      "error_max_structured_output_retries",
+    ]) {
+      await expect(ask({ subtype, errors: [] })).resolves.toEqual({
+        failure: { kind: "program_limit" },
+      });
+    }
+    await expect(ask({ subtype: "error_during_execution", errors: ["timeout"] })).resolves.toEqual({
+      failure: { kind: "incomplete" },
+    });
+    await expect(ask({ api_error_status: null, result: "words" })).resolves.toEqual({
+      failure: { kind: "incomplete" },
+    });
+    await expect(ask({ stop_reason: "refusal", result: "words" })).resolves.toEqual({
+      failure: { kind: "declined" },
+    });
+    await expect(
+      ask({ api_error_status: 429, stop_reason: "max_tokens", result: "words" }),
+    ).resolves.toEqual({ failure: { kind: "usage_limit" } });
+  });
+
+  it("tells a cut read from a full buffer or a long diagnostic", async () => {
+    const ask = (size: number) =>
+      ADAPTERS.claude
+        .adapter(() =>
+          spawnProgram({
+            command: process.execPath,
+            args: [
+              "-e",
+              `process.stderr.write("x".repeat(200000)); process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Amber." }).padStart(${size}));`,
+            ],
+            cwd: claude.dir,
+            env,
+            stdin: "",
+          }),
+        )
+        .askOnce(input);
+    await expect(ask(64 * 1024)).resolves.toEqual({ answer: "Amber." });
+    await expect(ask(256 * 1024)).resolves.toEqual({ failure: { kind: "output_cut" } });
   });
 
   it("fails when it printed no result, never saying what it printed", async () => {
@@ -164,6 +240,12 @@ describe("a question from the Codex program", () => {
     }
     expect(call?.stdin).toBe(askPrompt("A warm theme?"));
     expect(stops).toEqual(calls.map((_call, index) => index));
+  });
+
+  it("does not infer a stop reason from the last message or a diagnostic", async () => {
+    const stdout = '{"stop_reason":"refusal","subtype":"error_max_turns"}';
+    const { start } = standIn({ code: 0, stdout, stderr: "max_tokens" });
+    await expect(ADAPTERS.codex.adapter(start).askOnce(input)).resolves.toEqual({ answer: stdout });
   });
 
   it("fails when the program ends badly", async () => {

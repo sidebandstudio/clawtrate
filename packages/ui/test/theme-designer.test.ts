@@ -439,6 +439,16 @@ describe("F-775: the conversation", () => {
     expect(did).toEqual([]);
   });
 
+  const missing: AskEndKind[] = [
+    "answer-too-long",
+    "wrong-shape",
+    "no-answer",
+    "failed",
+    "declined",
+    "incomplete",
+    "program-limit",
+  ];
+
   it("keeps the same line for each ending with a code or just the older engine's sentence", async () => {
     const lines: Record<AskEndKind, string> = {
       stopped: "The question was stopped.",
@@ -447,6 +457,9 @@ describe("F-775: the conversation", () => {
       "timed-out": "Codex didn't answer in time.",
       "answer-too-long": "The answer was too long.",
       "wrong-shape": "The answer wasn't in the shape asked for.",
+      declined: "The answer wasn't in the shape asked for.",
+      incomplete: "Claude Code gave no answer.",
+      "program-limit": "Claude Code gave no answer.",
       "no-answer": "Codex gave no answer.",
       failed: "Codex gave no answer.",
       "signed-out": "Codex is signed out. Sign in under Providers.",
@@ -465,8 +478,7 @@ describe("F-775: the conversation", () => {
     session.type("midnight blue");
     for (const kind of Object.keys(lines) as AskEndKind[]) {
       const refused = lines[kind];
-      const missing = ["answer-too-long", "wrong-shape", "no-answer", "failed"].includes(kind);
-      const failure = kind === "stopped" ? "" : missing ? NO_THEME : refused;
+      const failure = kind === "stopped" ? "" : missing.includes(kind) ? NO_THEME : refused;
       for (const end of [{ refused, kind }, { refused }]) {
         const asking = session.ask(host, CHOICE);
         answer(end);
@@ -487,7 +499,7 @@ describe("F-775: the conversation", () => {
       return asking;
     };
     expect(await ask("stopped", "Codex gave no answer.")).toEqual({ stopped: true });
-    for (const kind of ["failed", "no-answer", "wrong-shape", "answer-too-long"] as const) {
+    for (const kind of missing) {
       expect(await ask(kind, "The question was stopped.")).toEqual({ failure: NO_THEME });
     }
     expect(await ask("signed-out", "Codex gave no answer.")).toEqual({
