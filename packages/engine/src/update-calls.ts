@@ -10,18 +10,6 @@ import type { EngineRecord } from "./record.ts";
 import type { DirectCall } from "./server.ts";
 import { VERSION_PATTERN } from "./version.ts";
 
-/** Whether an engine on `platform` has the two calls (`IN_APP_UPDATE`). */
-export const inAppUpdateOn = (platform: NodeJS.Platform): boolean => platform !== "linux";
-
-/**
- * Whether the engine has the two calls at all. Off, neither is registered nor given a scope, so a
- * connected app gets what an engine from before them answers to a call it has never heard of, and
- * takes this engine for one of those. The command itself is the same either way. Off on Linux
- * until an update from the app has run on a real Linux machine: its detach and its service's stop
- * and restart are tested there only with stand-ins.
- */
-export const IN_APP_UPDATE: boolean = inAppUpdateOn(process.platform);
-
 /** What either call answers, from what `clawtrate-engine update --json` printed. */
 export type UpdateOutcome =
   | { result: "available"; current: string; newest: string }
