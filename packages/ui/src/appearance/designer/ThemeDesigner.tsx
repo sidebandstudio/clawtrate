@@ -249,7 +249,7 @@ export function DesignerCard({
               className="td-link"
               title="Refine the current theme"
               onClick={() => {
-                session.refine();
+                session.refine(host);
                 field.current?.focus();
               }}
             >
@@ -263,7 +263,7 @@ export function DesignerCard({
                 className="td-link"
                 title="Start a new theme"
                 onClick={() => {
-                  session.startNew();
+                  session.startNew(host);
                   field.current?.focus();
                 }}
               >

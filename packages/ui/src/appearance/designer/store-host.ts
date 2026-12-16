@@ -26,6 +26,10 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
       const theme = of().shownTheme();
       return { name: theme.name, light: coloursOf(theme.light), dark: coloursOf(theme.dark) };
     },
+    mark() {
+      const theme = of().shownTheme();
+      return JSON.stringify([theme.id, theme.name, coloursOf(theme.light), coloursOf(theme.dark)]);
+    },
     designed: () => of().shownTheme().designed === true,
     picks: () => of().picks(),
     backTo: () => of().backTo(),

@@ -91,6 +91,7 @@ function host() {
   const did: string[] = [];
   const shown: ThemeDesignerHost = {
     current: () => MIDNIGHT,
+    mark: () => MIDNIGHT.name,
     keep(theme) {
       did.push(`keep ${theme.name}`);
       return { name: theme.name, undo: () => void did.push(`undo ${theme.name}`) };

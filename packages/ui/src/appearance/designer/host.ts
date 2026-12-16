@@ -30,6 +30,11 @@ export type HostPick = { kind: "theme" | "mode" };
 export interface ThemeDesignerHost {
   /** The theme in use now, on the appearance shown, as six colours for each appearance. */
   current(): DesignedTheme;
+  /**
+   * The theme in use as one string, its id, name and saved colours, which changes whenever any of
+   * them does. Words parked for refining it come back only while this is the same.
+   */
+  mark(): string;
   /** Whether the theme in use is one the designer made, as the store keeps it. */
   designed?(): boolean;
   /** The picks Undo can step back through, oldest first; the same list until one is made. */
