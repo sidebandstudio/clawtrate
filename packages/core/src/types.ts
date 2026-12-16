@@ -773,6 +773,11 @@ export type EngineAgent = {
    * `lastSignIn` is of. Null before one has ended; absent from an engine that gives no marks.
    */
   lastSignInId?: string | null;
+  /**
+   * When the engine's last look at it ended, by the engine's clock; null before the first, absent
+   * from an engine that gives none. A failed turn's card trusts only a look after the turn ended.
+   */
+  lookedAt?: number | null;
 };
 
 /** Where bots are brought over from. */

@@ -1,13 +1,29 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New" [disabled]
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - button "Otto, 14 tasks, home server operations" [expanded]: Otto home server operations
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot" [disabled]
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto, 14 tasks, home server operations": Otto home server operations
+        - listitem:
+          - button "Juniper, 3 tasks, research": Juniper research
+        - listitem:
+          - button "Marlow, editing": Marlow editing
+        - listitem:
+          - button "Pip, 4 tasks, planning": Pip planning
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+    - listitem:
+      - heading "Tasks" [level=2]
       - list "Otto's tasks":
         - listitem:
           - button "Rotate the logs on every machine in the rack before the disks fill up again"
@@ -22,16 +38,9 @@
         - listitem:
           - button "Printer offline again"
         - listitem:
-          - button "Show all 14"
-    - listitem:
-      - button "Juniper, 3 tasks, research": Juniper research
-    - listitem:
-      - button "Marlow, editing": Marlow editing
-    - listitem:
-      - button "Pip, 4 tasks, planning": Pip planning
-    - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "Show all 15"
   - status
+  - button "Routines"
   - button "studio, connecting to studio. Last synced at 5:35 PM."
   - button "Settings"
 - separator "Sidebar width"

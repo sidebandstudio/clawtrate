@@ -745,12 +745,13 @@ async function started(options: Parameters<typeof engine>[0] = {}) {
   return { ...made, port: made.engine.port };
 }
 
-/** The task's turns, once each has ended. */
-async function ended(peer: Peer, taskId: string, count: number): Promise<Frame> {
+/** The task's turns, once each has ended: finished, the last one as `last` says. */
+async function ended(peer: Peer, taskId: string, count: number, last = "finished"): Promise<Frame> {
   for (;;) {
     const shown = await snapshot(peer, taskId);
     const turns = shown.turns as Frame[];
-    if (turns.length === count && turns.every((turn) => turn.status === "finished")) return shown;
+    const done = turns.every((turn, n) => turn.status === (n === count - 1 ? last : "finished"));
+    if (turns.length === count && done) return shown;
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }
@@ -837,11 +838,9 @@ describe("the agent's files", () => {
     // The stored bytes are gone from under the engine.
     for (const name of listed(join(home, "files"))) rmSync(join(home, "files", name));
     release();
-    let turns: Frame[] = [];
-    await vi.waitFor(async () => {
-      turns = (await snapshot(peer, taskId)).turns as Frame[];
-      expect(turns.map((turn) => turn.status)).toEqual(["finished", "failed"]);
-    });
+    // Waits up to the test's own limit: a busy Windows runner has taken longer than waitFor's
+    // one second to end both turns.
+    const turns = (await ended(peer, taskId, 2, "failed")).turns as Frame[];
     expect(turns[1]?.failureMessage).toBe(
       "The files sent with this message could not be made ready for the bot.",
     );

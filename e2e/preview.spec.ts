@@ -63,8 +63,7 @@ function botRow(page: Page, bot: string) {
 }
 
 /**
- * Open a bot: its row opens its main conversation and lists its tasks under it. A click never
- * folds it (docs/design/bot-opens-main.md).
+ * Open a bot: its row opens it where it was left and lists its tasks under the bots.
  */
 async function openBot(page: Page, bot: string) {
   await botRow(page, bot).click();
