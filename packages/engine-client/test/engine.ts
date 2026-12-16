@@ -30,6 +30,7 @@ import {
   type EngineClient,
   type EngineClock,
   type EngineSocket,
+  type StartRecovery,
 } from "../src/index.ts";
 
 export const SECRET = "owner-secret-8d2e-41a7-b9c3-0f6e-5a1d";
@@ -191,6 +192,10 @@ export async function peer(
     reconnect?: boolean;
     fileLimits?: SendLimits;
     liveness?: boolean;
+    /** The host's starts for this viewer's window (`createStartRecovery`). */
+    recovery?: StartRecovery;
+    /** Frames recorded as sent that never reach the engine. */
+    withhold?: (frame: Record<string, unknown>) => boolean;
   } = {},
 ): Promise<Peer> {
   const clock = manualClock();
@@ -213,6 +218,7 @@ export async function peer(
         const frame = JSON.parse(data) as Record<string, unknown>;
         options.rewrite?.(frame);
         opened.sent.push(frame);
+        if (options.withhold?.(frame)) return;
         send(JSON.stringify(frame));
         if (cut.after?.(frame)) {
           cut.after = null;
@@ -223,7 +229,7 @@ export async function peer(
     },
   });
   onTestFinished(() => client.stop());
-  const session = createEngineSession(client, {}, clock);
+  const session = createEngineSession(client, {}, clock, options.recovery);
   await client.connect({ url: address });
   return {
     client,
