@@ -39,7 +39,7 @@ import {
   isReaction,
   type TaskLine,
 } from "../wire/frames.ts";
-import type { BotRow } from "../bots/record.ts";
+import { missingFolderLine, type BotRow } from "../bots/record.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
 import type {
   AgentRequest,
@@ -590,9 +590,9 @@ export function lateReply(
  * The reply of a finished first turn of a task another bot started with `message_bot` and did not
  * wait on, sent to the task that started it as a message from the bot it went to, keeping the task
  * it came from, which starts a turn there. Its words are the turn's own messages, cut as a waiting
- * call cuts them. One whose call's wait ended first comes back with no turn (`lateReply`). Nothing
- * for a turn with no words, a task that started it that is gone or archived, or one whose bot
- * can't run.
+ * call cuts them. If the wait ended first or the source folder is missing, the reply comes back
+ * with no turn (`lateReply`). Nothing for a turn with no words, a task that started it that is
+ * gone or archived, or one whose bot can't otherwise run.
  */
 function repliedBack(state: StateView, turn: Turn, status: string, newId: () => string): Decided {
   const none = { events: [], effects: [] };
@@ -603,6 +603,9 @@ function repliedBack(state: StateView, turn: Turn, status: string, newId: () => 
   if (!handoff.replyBack) return none;
   const source = state.task(handoff.sourceTaskId);
   if (source === undefined || source.archivedAt !== null) return none;
+  if (state.bot(source.botId)?.failure === "missing") {
+    return { events: lateReply(state, handoff, turn, newId), effects: [] };
+  }
   if (whyNotRunnable(state, source) !== undefined) return none;
   const reply = replyWords(state, turn);
   if (reply === "" || whyCommandRefused(state, source.botId, reply) !== undefined) return none;
@@ -958,10 +961,9 @@ export const noSubscriptionLine = (name: string): string =>
   `${name} needs a subscription chosen here before it can work.`;
 
 /**
- * Why a task's bot can't run a turn now, or undefined when it can: its agent isn't one this engine
- * offers (a record a newer build wrote), it came here from a machine with no subscription chosen
- * here, or it needs a chosen model and has none for the subscription it runs on, the task's own
- * aside.
+ * Why a task's bot can't run a turn now, or undefined when it can. Its folder is missing, its
+ * agent isn't offered here, it came from another machine with no subscription chosen here, or it
+ * needs a model and neither the task nor its bot has one for the subscription it runs on.
  */
 export function whyNotRunnable(
   state: StateView,
@@ -969,6 +971,8 @@ export function whyNotRunnable(
 ): string | undefined {
   const bot = state.bot(task.botId);
   if (bot === undefined) return undefined;
+  // Queued file work can keep a bot ready even while its folder is missing.
+  if (bot.failure === "missing") return "That bot is not ready.";
   if (!isOffered(bot.agent)) return NOT_OFFERED_LINE;
   if (needsSubscription(bot)) return noSubscriptionLine(bot.name);
   if (!CHOICE_REQUIRED[bot.agent] || task.model !== null) return undefined;
@@ -1000,13 +1004,14 @@ export function whyCommandRefused(
   return line;
 }
 
-/** `whyNotRunnable` for the task something is in, with that task's own model. */
+/** In the person's own task the refusal names the path, which another bot need not see. */
 export const whyTaskNotRunnable = (
   state: StateView,
   of: { taskId: string },
 ): string | undefined => {
   const task = state.task(of.taskId);
-  return task === undefined ? undefined : whyNotRunnable(state, task);
+  if (task === undefined) return undefined;
+  return missingFolderLine(state.bot(task.botId)) ?? whyNotRunnable(state, task);
 };
 
 /** The subscription a turn ran on, as its end repeats it: nothing when that is not known. */

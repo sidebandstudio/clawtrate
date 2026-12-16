@@ -1157,11 +1157,18 @@ describe("bots in the record", () => {
       // Put back before the queued writes run, with a link out of it where its agent looks.
       const folder = join(botsRoot, botId);
       createBot(botsRoot, { id: botId, name: "Bot", job: "", agent: "codex", at: 0 });
+      rmSync(join(folder, "CLAUDE.md"));
       const link = join(folder, ".claude", "skills", "alpha");
       mkdirSync(dirname(link), { recursive: true });
       symlinkSync(tempDir("elsewhere-"), link, "junction");
       const before = everyEntry(folder);
       const kept = row();
+      // A restart before the queued writes must not repair this folder first.
+      checkBots({ record, botsRoot });
+      const edit = botCallers({ record, botsRoot })["bot.file.write"]!;
+      expect(edit({ botId, name: "USER.md", text: "New", hash: null })).toEqual({
+        refused: "No such bot.",
+      });
       const again = await check();
       await record.startWorker({ handlers: botEffectHandlers(record, botsRoot) }).drain();
       expect({ kept, again, tree: everyEntry(folder), row: row() }).toEqual({

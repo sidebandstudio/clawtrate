@@ -662,6 +662,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       void step.then(done);
     });
 
+  // A folder can be reported missing during a skill step or a session open. Only the record's
+  // check or a queued write can clear that failure, even if the path exists again.
+  const missingFolder = (botId: string) =>
+    record.view((state) => missingFolderLine(state.bot(botId)));
+  const checkFolder = (botId: string): void => {
+    const missing = missingFolder(botId);
+    if (missing !== undefined) throw new LineError(missing);
+  };
+
   /**
    * Makes the links the bot's skills need; the turn's task is told what was left as it was. A bot's
    * steps run one after another, each after the one before it has ended, so a step before a session
@@ -674,6 +683,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const step = (linking.get(botId) ?? Promise.resolve()).then(async () => {
       if (signal?.aborted === true) return;
       try {
+        if (missingFolder(botId) !== undefined) return;
         const left = await skills.link(botId, stopLinks.signal);
         // Stopped as the runner closed: the places it says are the stop's, not the bot's.
         if (!stopLinks.signal.aborted) sayLeft(turn, botId, left);
@@ -1117,6 +1127,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       await until(pending, off);
       if (closing) throw new EngineClosingError();
       if (calledOff(turn, task.id)) return undefined;
+      checkFolder(task.botId);
     }
     // A new model, effort or speed goes with the turn; only a dropped one opens the session anew.
     const { model: _model, effort: _effort, fast: _fast, ...setup } = bot;
@@ -1139,6 +1150,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (closing) throw new EngineClosingError();
     // Stopped, or its task deleted, while it waited: no tools are granted and no session opens.
     if (calledOff(turn, task.id)) return undefined;
+    checkFolder(task.botId);
     // Read again after that wait, together and with nothing between them and the open: the folder
     // on disk, the folder confirmed now, and the conversation kept with the folder it was made in.
     // What was read before the wait may be of a folder replaced and confirmed meanwhile.
@@ -1191,11 +1203,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const gone = () => closing || deleted(task.id);
     // Held the moment it opens, so a close or a delete from then on closes it with the others.
     let held: Held | undefined;
+    let missingOnOpen: string | undefined;
     // Another folder confirmed while it opened: it is given nothing, and opened once more.
     let replaced = false;
     const settled = opened.then(
       (session) => {
-        if (gone()) {
+        // Subscribing can replace the task's saved conversation id immediately.
+        const lostTask = gone();
+        if (!lostTask) missingOnOpen = missingFolder(task.botId);
+        if (lostTask || missingOnOpen !== undefined) {
           granted?.revoke();
           return session.close().catch(() => {});
         }
@@ -1249,6 +1265,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     });
     // Closed already: the turn waits for the next start.
     if (closing) throw new EngineClosingError();
+    if (missingOnOpen !== undefined) {
+      if (calledOff(turn, task.id)) return undefined;
+      throw new LineError(missingOnOpen);
+    }
     if (replaced && !gone()) {
       if (reopened) throw new LineError(SETTINGS_CHANGED_LINE);
       checkHome(turn, bot);
@@ -1278,8 +1298,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const before = record.view((state) => settingsOf(state, task.id, botId));
       bot = await resolveBot(botId);
       if (bot === undefined) {
-        const missing = record.view((state) => missingFolderLine(state.bot(botId)));
-        const line = missing ?? resolveBot.missing?.(botId) ?? "This bot no longer exists.";
+        const line =
+          missingFolder(botId) ?? resolveBot.missing?.(botId) ?? "This bot no longer exists.";
         return finish(turn, "failed", { kind: "other" }, line);
       }
       const resolved = bot;
@@ -1345,11 +1365,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // None opened: the turn was stopped, or its task deleted, which ended it, before the open.
       if (opened === undefined) return finish(turn, "stopped");
       const held = (turn.session = opened);
-      if (turn.stopRequested) return finish(turn, "stopped");
+      if (calledOff(turn, task.id)) return finish(turn, "stopped");
       // Checked again once its session is open, before the program is given anything: the folder
       // on disk, and for a retry the folder it may run in. A changed one gives it nothing, and the
       // session opened on it is not kept.
       try {
+        checkFolder(task.botId);
         checkHome(turn, bot);
         // The folder its session was opened in, still the one confirmed: else it is given nothing.
         if (held.home !== confirmedHome(bot)) throw new LineError(SETTINGS_CHANGED_LINE);
@@ -1492,7 +1513,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (turn !== undefined) {
         await turn.whenStarted;
         try {
-          if (!turn.ended && turn.session !== undefined) {
+          if (
+            !turn.ended &&
+            turn.session !== undefined &&
+            missingFolder(turn.session.botId) === undefined
+          ) {
             // A steer carries its message's files and links into the turn: both agents take them
             // mid-turn.
             const message = record.view((state) => state.message(messageId));

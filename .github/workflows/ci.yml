@@ -529,8 +529,8 @@ jobs:
               process.exit(1);
             }
           ' "$RUNNER_TEMP/bot-skills-kept.json"
-          # A read or queued write can also bring a missing folder back while the engine runs.
-          pnpm exec vitest run ./packages/engine/test/bots/record.test.ts -t "F-762:" --reporter=verbose
+          # A missing folder blocks turns until a read or queued write confirms its return.
+          pnpm exec vitest run ./packages/engine/test/bots/record.test.ts ./packages/engine/test/bot-folder-recovery.test.ts -t "F-762:" --reporter=verbose
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - run: node -e "require('electron')"
         working-directory: apps/desktop

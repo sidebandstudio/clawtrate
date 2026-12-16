@@ -90,7 +90,7 @@ export interface BotRow {
   subscription: string;
   createdAt: number;
   status: BotStatus;
-  /** Null once a piece of work succeeds. */
+  /** A missing folder stays missing until a check or a write confirms its return. */
   failure: BotFailure | null;
   missingFolder?: string;
   /** The bot's entry in `.removed` while it is removed; null when it had no folder to move. */
@@ -132,7 +132,8 @@ export interface BotView {
 type Row = Record<string, unknown>;
 
 export function missingFolderLine(bot: BotRow | undefined): string | undefined {
-  if (bot?.missingFolder === undefined) return undefined;
+  if (bot?.failure !== "missing") return undefined;
+  if (bot.missingFolder === undefined) return "That bot is not ready.";
   const { title, reason } = missingFolderWords(bot.name, bot.missingFolder);
   return `${title} ${reason}`;
 }
@@ -551,13 +552,16 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     return { events: [...gone, { kind: "bot.purged", payload: { botId, ...went } }], effects: [] };
   }
   const patch: Payload = { botId, done: 1, failure: failed };
-  // A change finds the folder as it is, and `bot.folder` leaves a row with queued work to it. Gone,
-  // the bot is missing its folder, as a read or a turn would record; written, a bot that was
-  // missing it is ready again. Any other failure leaves a missing bot missing, so Check again works.
-  if (work === "change" && (row.status === "ready" || row.failure === "missing")) {
-    if (failed === "not-found") Object.assign(patch, { status: "failed", failure: "missing" });
-    else if (row.failure === "missing")
-      Object.assign(patch, ok ? { status: "ready" } : { failure: "missing" });
+  // A failed removal or a write that finished before the loss cannot confirm a return.
+  if (
+    work === "change" &&
+    failed === "not-found" &&
+    (row.status === "ready" || row.failure === "missing")
+  ) {
+    Object.assign(patch, { status: "failed", failure: "missing" });
+  } else if (row.failure === "missing") {
+    if (!ok || (work === "change" && command.payload.returned !== true)) patch.failure = "missing";
+    else if (work === "change") patch.status = "ready";
   }
   // The command the work was for, so what waits on it knows its own report.
   if (typeof requestId === "string") patch.requestId = requestId;
@@ -990,7 +994,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     for (const row of state.bots()) {
       const bot = unknown.get(row.id);
       unknown.delete(row.id);
-      if (state.botWorkWaiting(row.id)) continue;
+      if (state.botWorkWaiting(row.id)) {
+        // As for a read during queued work, keep the row for the write and the loss for turns.
+        if (row.status === "ready" && row.failure !== "missing" && !present.has(row.id)) {
+          events.push({ kind: "bot.settled", payload: { botId: row.id, failure: "missing" } });
+        }
+        continue;
+      }
       if (row.status === "removed") {
         if (bot === undefined) continue;
         const taken = (id: string) => idTaken(state, id) || present.has(id) || reserved.has(id);

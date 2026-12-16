@@ -151,13 +151,12 @@ export function botEffectHandlers(
         // Read again after the check: what the record holds now is what is written.
         if (back) row = record.view((state) => state.bot(botId));
         if (row === undefined) throw new BotError("not-found", "no such bot");
-        return write(payload, heldBot(row), seen);
+        const written = write(payload, heldBot(row), seen);
+        // The report can arrive after a read finds the folder gone. Only a write that
+        // checked a returning folder can report its recovery.
+        return back ? { ...written, returned: true } : written;
       } catch (error) {
-        if (
-          process.platform === "win32" &&
-          error instanceof BotError &&
-          error.code === "not-found"
-        ) {
+        if (error instanceof BotError && error.code === "not-found") {
           missing.add(botId);
           queueMicrotask(() => missing.delete(botId));
         }
@@ -292,7 +291,8 @@ function heldBack(
 ): boolean {
   if (process.platform !== "win32") return false;
   const row = record.view((state) => state.bot(id));
-  if (row?.status === "ready") return false;
+  // A queued write checks a missing folder itself. Leave it untouched until then.
+  if (row?.status === "ready") return row.failure === "missing";
   return carriesLinksOutSync(join(botsRoot, id), row?.status === "removed", seen);
 }
 
@@ -343,7 +343,7 @@ export type BotSettings = Pick<
  */
 export function botSettingsOf(state: StateView, botId: string): BotSettings | undefined {
   const bot = state.bot(botId);
-  if (bot?.status !== "ready") return undefined;
+  if (bot?.status !== "ready" || bot.failure === "missing") return undefined;
   const named = state.subscription(bot.subscription);
   const subscription = named?.agent === bot.agent ? named : undefined;
   return {
@@ -416,7 +416,9 @@ export function createBotResolver(options: {
 }
 
 export const isReady = (record: EngineRecord, botId: string): boolean =>
-  record.shell().bots.some((bot) => bot.id === botId && bot.status === "ready");
+  record
+    .shell()
+    .bots.some((bot) => bot.id === botId && bot.status === "ready" && bot.failure !== "missing");
 
 /** Answers one direct request, a read or a call, at once: its value, or why it was refused. */
 export type DirectRequest = (payload: Payload) => { value: unknown } | { refused: string };
