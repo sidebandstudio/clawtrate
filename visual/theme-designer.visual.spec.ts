@@ -115,12 +115,12 @@ for (const size of [WIDE, PHONE]) {
         const tip = card.getByRole("tooltip");
         // Sonnet lists five levels and starts at its own default. What the level does is a tip,
         // shut at rest; what more costs is said under the box.
-        await expect(scale).toHaveAttribute("aria-valuetext", "High");
+        await expect(scale).toHaveAttribute("aria-valuetext", "High effort");
         await expect(card.getByText(COSTS, { exact: true })).toBeVisible();
         await expect(tip).toBeHidden();
 
         await card.getByRole("button", { name: "More detail", includeHidden: true }).click();
-        await expect(scale).toHaveAttribute("aria-valuetext", "Max");
+        await expect(scale).toHaveAttribute("aria-valuetext", "Max effort");
         await expect(card.getByText("Max", { exact: true })).toBeVisible();
         // A pointer resting on the scale opens the tip after a moment.
         await scale.hover();
@@ -143,10 +143,10 @@ for (const size of [WIDE, PHONE]) {
         await expect(tip).toBeVisible();
         for (const name of ["Extra high", "High", "Medium", "Low"]) {
           await page.keyboard.press("ArrowLeft");
-          await expect(scale).toHaveAttribute("aria-valuetext", name);
+          await expect(scale).toHaveAttribute("aria-valuetext", name + " effort");
         }
         await page.keyboard.press("ArrowLeft");
-        await expect(scale).toHaveAttribute("aria-valuetext", "Low");
+        await expect(scale).toHaveAttribute("aria-valuetext", "Low effort");
         await expect(tip).toHaveText("Make a quick first pass.");
         // The tip hugs its line: its box is its words and its padding and border, no wider.
         const slack = await tip.evaluate((element) => {
@@ -225,7 +225,7 @@ for (const size of [WIDE, PHONE]) {
 
         await go("New");
         await expect(box).toHaveValue("");
-        await expect(box).toHaveAttribute("placeholder", "Describe a new theme…");
+        await expect(box).toHaveAttribute("placeholder", "Describe a color palette…");
         await expect(card.getByText("Created and saved Midnight Gold.")).toHaveCount(0);
         expect(await page.evaluate(() => getComputedStyle(document.body).background)).toBe(
           background,
@@ -234,7 +234,7 @@ for (const size of [WIDE, PHONE]) {
 
         await go("Refine");
         await expect(box).toHaveValue("a warmer sidebar");
-        await expect(box).toHaveAttribute("placeholder", "Refine Midnight Gold…");
+        await expect(box).toHaveAttribute("placeholder", "Refine Midnight Gold colors…");
         await go("New");
         await expect(box).toHaveValue("a foggy morning");
         await go("Refine");
@@ -245,7 +245,7 @@ for (const size of [WIDE, PHONE]) {
         await page.getByRole("button", { name: "Ocean", exact: true }).click();
         await link("Refine").click();
         await expect(box).toHaveValue("");
-        await expect(box).toHaveAttribute("placeholder", "Refine Ocean…");
+        await expect(box).toHaveAttribute("placeholder", "Refine Ocean colors…");
         await expect(card.getByRole("alert")).toHaveCount(0);
       });
     });
@@ -328,8 +328,8 @@ for (const [size, theme] of [
 
 /** The six swatches the header shows for Midnight Gold, in its order, on each appearance. */
 const SWATCHES = {
-  dark: "Studio palette #101828, #0b1220, #7d93c7, #d4a84b, #26334d, #f2ede1",
-  light: "Studio palette #f7f3ea, #ece4d3, #53689c, #9a6b12, #e8dcc0, #1d2433",
+  dark: "Designer palette #101828, #0b1220, #7d93c7, #d4a84b, #26334d, #f2ede1",
+  light: "Designer palette #f7f3ea, #ece4d3, #53689c, #9a6b12, #e8dcc0, #1d2433",
 };
 
 const headerOf = (card: Locator) => card.locator(".td-header");
@@ -407,7 +407,7 @@ for (const [size, theme] of [
       // The page clock stands still from here, so the reveal waits for the check.
       await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
       await ask(card, "midnight blue with soft gold accents");
-      await expect(top.getByRole("status")).toHaveText("Designing colors");
+      await expect(top.getByRole("status")).toHaveText("Designing theme");
       await expect(top.getByRole("timer")).toHaveText("0:00");
       await expect(top.locator("strong")).toHaveText("New theme");
       await expect(card.getByText("Designing…")).toHaveCount(0);
@@ -515,7 +515,7 @@ test.describe("theme designer header 1440 dark, under reduced motion at 6x CPU t
     const top = headerOf(card);
     await trackFrames(page);
     await ask(card, "midnight blue with soft gold accents");
-    await expect(top.getByRole("status")).toHaveText("Designing colors");
+    await expect(top.getByRole("status")).toHaveText("Designing theme");
     await expect(top.getByRole("timer")).toHaveText("0:00");
     await expect(top).toHaveAttribute("data-motion", "still");
     await expect(top.locator("canvas.td-moving")).toHaveCount(0);
@@ -564,7 +564,7 @@ test.describe("theme designer header 1440 dark, leaving Appearance", () => {
     await page.clock.setFixedTime(new Date(NOW.getTime() + 80_000));
     await settings.getByRole("button", { name: "Appearance", exact: true }).click();
     card = page.getByRole("region", { name: "Studio", exact: true });
-    await expect(headerOf(card).getByRole("status")).toHaveText("Designing colors");
+    await expect(headerOf(card).getByRole("status")).toHaveText("Designing theme");
     await expect(headerOf(card).getByRole("timer")).toHaveText("1:20");
 
     // Settings closed and opened again.
@@ -630,4 +630,66 @@ test.describe("theme designer header 1440 dark, its light at 6x CPU throttle", (
     await expect(light).toHaveCount(0);
     expect(await framesPending(page)).toBe(0);
   });
+});
+
+test("Studio accepts a picked, pasted or dropped reference and names the recipient before sharing", async ({
+  page,
+}) => {
+  await openFixture(page, SCENE, "dark");
+  const card = await designer(page);
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const pick = async (buffer: Buffer) => {
+    const chooser = page.waitForEvent("filechooser");
+    await card.getByRole("button", { name: /Attach image|Add another image/ }).click();
+    await (await chooser).setFiles({ name: "sky.png", mimeType: "image/png", buffer });
+  };
+  await pick(Buffer.from("not a picture"));
+  await expect(card.getByRole("alert")).toHaveText("Choose a readable PNG or JPEG image.");
+  await pick(png);
+  await expect(card.getByText("Sending shares a preview with Anthropic.")).toBeVisible();
+  await expect(card.getByRole("button", { name: "Surprise me" })).toBeDisabled();
+  const sendFiles = (kind: string, count: number) =>
+    page.evaluate(
+      ({ kind, count, data }) => {
+        const transfer = new DataTransfer();
+        for (let i = 0; i < count; i++)
+          transfer.items.add(
+            new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], "sky.png", {
+              type: "image/png",
+            }),
+          );
+        window.dispatchEvent(
+          kind === "paste"
+            ? new ClipboardEvent(kind, { clipboardData: transfer })
+            : new DragEvent(kind, { dataTransfer: transfer }),
+        );
+      },
+      { kind, count, data: png.toString("base64") },
+    );
+  await sendFiles("paste", 1);
+  await expect(card.getByText("2 references")).toBeVisible();
+  await sendFiles("dragover", 2);
+  await expect(page.getByText("Drop image references")).toBeVisible();
+  await sendFiles("drop", 2);
+  await expect(page.getByText("Drop image references")).toHaveCount(0);
+  await expect(card.getByText("4 references")).toBeVisible();
+  await expect(card.getByRole("button", { name: "Add another image" })).toHaveCount(0);
+  await sendFiles("paste", 1);
+  await expect(card.getByRole("alert")).toHaveText(
+    "Use up to four pictures. Remove one to add another.",
+  );
+  await card.getByRole("button", { name: "Remove image 2" }).click();
+  await expect(card.getByText("3 references")).toBeVisible();
+  await expect(card.getByRole("alert")).toHaveCount(0);
+  await card.getByRole("button", { name: /Choose theme model/ }).click();
+  await page.getByRole("menuitemradio", { name: "Luna" }).click();
+  await expect(card.getByText("Sending shares previews with OpenAI.")).toBeVisible();
+  await card.getByRole("textbox").press("Enter");
+  await expect(card.getByText("Using previews with OpenAI.")).toBeVisible();
+  await expect(card.getByRole("button", { name: "Remove image 1" })).toBeDisabled();
+  await card.getByRole("button", { name: "Stop creating theme" }).click();
+  await expect(card.getByText("Sending shares previews with OpenAI.")).toBeVisible();
 });

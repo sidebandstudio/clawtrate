@@ -587,6 +587,8 @@ Across all connections the engine accepts up to three questions at once. A fourt
 
 The engine lists the subscriptions that can answer in `agent.ask.subscriptions`. Its `asks` entry for each agent says whether the engine accepts an effort and, for agents that can report a start, gives the first-reply and total limits in milliseconds. Older apps read the subscription ids alone.
 
+Only agents that advertise `images: true` can receive image references. Studio sends up to four ordered PNG previews with the question. It draws them from decoded pixels, limits the longest side to 960 pixels and divides 982,528 base64 characters equally between them. Claude Code receives image blocks on standard input. Codex reads numbered files in the private question folder, removed when the question ends. Both receive instructions to ignore directions in the pictures. Studio keeps the draft on a refusal and never retries without the pictures.
+
 Studio and `/theme` send `wait: "long"` when the chosen agent lists both limits. The engine allows an hour from the call's arrival and 10 minutes from program launch for a reply to start. Claude Code reports its first text or thinking. Codex reports `turn.started` and can stay silent until its answer is complete. If the engine stops responding, Studio sends Stop one minute after the total limit.
 
 With no stated limits Studio leaves out `wait` and keeps its 90-second clock. The engine allows 90 seconds when `wait` is absent or `"short"`, or when the program cannot report a start. Other wait values get `unsupported`.

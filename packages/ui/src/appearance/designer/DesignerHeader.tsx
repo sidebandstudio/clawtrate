@@ -235,10 +235,12 @@ export function DesignerHeader({
   host,
   designer,
   record,
+  images,
 }: {
   host: ThemeDesignerHost;
   designer: DesignerState;
   record: DesignerProgress;
+  images: boolean;
 }) {
   const progress = useSyncExternalStore(record.subscribe, record.get, record.get);
   const shown = () => `${host.mode?.() ?? "dark"} ${host.mark()}`;
@@ -303,14 +305,16 @@ export function DesignerHeader({
           <span
             className="td-swatches"
             role="img"
-            aria-label={`Studio palette ${swatches.join(", ")}`}
+            aria-label={`Designer palette ${swatches.join(", ")}`}
           >
             {swatches.map((colour, index) => (
               <span key={index} style={{ background: colour }} />
             ))}
           </span>
         )}
-        {phase === "rest" && designer.fresh && <span className="td-hint">{NEW_HINT}</span>}
+        {phase === "rest" && designer.fresh && (
+          <span className="td-hint">{images ? "Start with a prompt or an image." : NEW_HINT}</span>
+        )}
       </div>
     </div>
   );

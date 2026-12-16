@@ -171,7 +171,11 @@ describe("a question asked of a subscription's agent", () => {
       onTestFinished(() => asker.close());
       return asker.callers["agent.ask.subscriptions"]!({}, new AbortController().signal);
     };
-    const both = { effort: true, long: { firstReplyMs: 600_000, totalMs: 3_600_000 } };
+    const both = {
+      images: true,
+      effort: true,
+      long: { firstReplyMs: 600_000, totalMs: 3_600_000 },
+    };
     expect(await list()).toMatchObject({ value: { asks: { codex: both, claude: both } } });
     agents.set(
       "claude",
@@ -181,7 +185,7 @@ describe("a question asked of a subscription's agent", () => {
       value: {
         subscriptions: expect.arrayContaining(["codex", "claude"]),
         asks: {
-          codex: { effort: true, long: { firstReplyMs: 60_000, totalMs: 120_000 } },
+          codex: { images: true, effort: true, long: { firstReplyMs: 60_000, totalMs: 120_000 } },
           claude: { effort: true },
         },
       },
@@ -1071,4 +1075,33 @@ describe("a question asked of a subscription's agent", () => {
       ]),
     );
   });
+});
+
+it("refuses unsupported, oversized or malformed previews before asking and removes the question folder", async () => {
+  const question = held();
+  const { codex, connection } = engine(question.askOnce);
+  const { ask } = connection();
+  const png =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  expect(await ask({ images: [png] })).toMatchObject({ kind: "unsupported" });
+  Object.assign(codex, { acceptsAskImages: true });
+  for (const images of [
+    null,
+    [],
+    [png, png, png, png, png],
+    [png.slice(0, -4)],
+    ["file:///image.png"],
+    [png.replace("42mNk", "42mNj")],
+    [png.repeat(3000), png, png, png],
+  ]) {
+    expect(await ask({ images })).toMatchObject({ kind: "bad-request" });
+  }
+  expect(question.asked).toHaveLength(0);
+  const asking = ask({ images: [png, png] });
+  await question.called();
+  const { input, answer } = question.asked[0]!;
+  expect(input.images).toEqual([png, png]);
+  answer({ answer: "Amber" });
+  expect(await asking).toEqual({ value: { answer: "Amber" } });
+  expect(existsSync(input.cwd)).toBe(false);
 });

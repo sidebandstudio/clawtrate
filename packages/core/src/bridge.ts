@@ -113,7 +113,12 @@ import {
   MAX_PHONE_CODE_ID_CHARS,
 } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
-import { ASK_AGENT_PROMPT_MAX_CHARS, ASK_AGENT_SCHEMA_MAX_CHARS } from "./types.ts";
+import {
+  ASK_AGENT_PROMPT_MAX_CHARS,
+  ASK_AGENT_SCHEMA_MAX_CHARS,
+  ASK_IMAGE_CHARS,
+  ASK_IMAGE_COUNT,
+} from "./types.ts";
 import type {
   AgentAskEnd,
   AskableSubscriptions,
@@ -675,6 +680,8 @@ export type BridgeCommand =
   | {
       type: "askAgent";
       wait?: "short" | "long";
+      /** PNG previews in the order shown, as base64 without a URL or file name. */
+      images?: string[];
       subscription: string;
       model: string;
       /** One of the levels the model lists; left out, the agent uses its own. */
@@ -2807,7 +2814,21 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "updateEngine":
       return command.now === true ? { type: command.type, now: true } : { type: command.type };
     case "askAgent": {
-      const { schema, wait, effort } = command;
+      const { schema, wait, effort, images } = command;
+      if (images !== undefined) {
+        if (!Array.isArray(images) || !images.length || images.length > ASK_IMAGE_COUNT)
+          throw new Error("invalid image count");
+        const limit = Math.floor(ASK_IMAGE_CHARS / images.length);
+        for (const image of images) {
+          if (
+            typeof image !== "string" ||
+            image.length > limit ||
+            image.length % 4 ||
+            !/^iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/.test(image)
+          )
+            throw new Error("invalid image preview");
+        }
+      }
       if (wait !== undefined && wait !== "short" && wait !== "long")
         throw new Error("invalid wait");
       if (
@@ -2825,6 +2846,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         model: id(command.model, "model"),
         ...(effort === undefined ? {} : { effort: id(effort, "effort") }),
         prompt: shortText(command.prompt, ASK_AGENT_PROMPT_MAX_CHARS, "question"),
+        ...(images === undefined ? {} : { images: [...images] }),
         ...(schema === undefined
           ? {}
           : { schema: JSON.parse(JSON.stringify(schema)) as Record<string, unknown> }),

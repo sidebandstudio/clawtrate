@@ -1,0 +1,124 @@
+import { ASK_IMAGE_CHARS, ASK_IMAGE_COUNT } from "@clawtrate/core";
+
+export const LIMIT_LINE = "Use up to four pictures. Remove one to add another.";
+export const UNREADABLE = "Choose a readable PNG or JPEG image.";
+const DEVICE_ERROR = "Couldn’t read the image on this device.";
+const MAX_FILE_BYTES = 12 * 1024 * 1024;
+const PNG = "data:image/png;base64,";
+
+function checkPixels(width: number, height: number) {
+  if (!width || !height || width > 16384 || height > 16384 || width * height > 32_000_000)
+    throw new Error("Choose a smaller image, up to 32 megapixels.");
+}
+
+/** Check dimensions before asking the device to allocate a bitmap. */
+export function inspectPicture(bytes: ArrayBuffer, mime: string) {
+  const data = new DataView(bytes);
+  const size = data.byteLength;
+  if (!size) throw new Error(UNREADABLE);
+  const type = mime || (data.getUint8(0) === 137 ? "image/png" : "image/jpeg");
+  if (
+    type === "image/png" &&
+    size >= 57 &&
+    data.getUint32(0) === 0x89504e47 &&
+    data.getUint32(4) === 0x0d0a1a0a &&
+    data.getUint32(8) === 13 &&
+    data.getUint32(12) === 0x49484452
+  ) {
+    checkPixels(data.getUint32(16), data.getUint32(20));
+    let pixels = false;
+    for (let at = 8; at + 12 <= size;) {
+      const length = data.getUint32(at);
+      const chunk = data.getUint32(at + 4);
+      if (chunk === 0x6163544c) throw new Error("Choose a still PNG or JPEG."); // acTL
+      if (chunk === 0x49444154 && length) pixels = true; // IDAT
+      at += length + 12;
+      if (chunk === 0x49454e44) {
+        // IEND
+        if (pixels && !length && at === size) return type;
+        break;
+      }
+    }
+  }
+  if (type === "image/jpeg" && size > 4 && data.getUint16(0) === 0xffd8) {
+    for (let at = 2; at + 4 <= size;) {
+      if (data.getUint8(at++) !== 255) break;
+      while (at < size && data.getUint8(at) === 255) at++;
+      if (at + 3 > size) break;
+      const marker = data.getUint8(at++);
+      const length = data.getUint16(at);
+      if (marker === 0xda || length < 2 || at + length > size) break;
+      if ([0xc0, 0xc1, 0xc2].includes(marker) && length >= 8) {
+        checkPixels(data.getUint16(at + 5), data.getUint16(at + 3));
+        return type;
+      }
+      at += length;
+    }
+  }
+  throw new Error(UNREADABLE);
+}
+
+/** Only the newly drawn pixels can leave this function. No file path, metadata or object URL. */
+export async function readPicture<T>(file: Blob, encode: (picture: ImageBitmap) => T): Promise<T> {
+  if (file.size > MAX_FILE_BYTES) throw new Error("Choose an image under 12 MB.");
+  const bytes = await file.arrayBuffer().catch(() => {
+    throw new Error(UNREADABLE);
+  });
+  const type = inspectPicture(bytes, file.type);
+  const picture = await createImageBitmap(new Blob([bytes], { type })).catch(() => {
+    throw new Error(UNREADABLE);
+  });
+  try {
+    checkPixels(picture.width, picture.height);
+    return encode(picture);
+  } finally {
+    picture.close();
+  }
+}
+
+export function drawPicture(picture: ImageBitmap, edge: number) {
+  const scale = Math.min(1, edge / Math.max(picture.width, picture.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(scale * picture.width));
+  canvas.height = Math.max(1, Math.round(scale * picture.height));
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error(DEVICE_ERROR);
+  context.imageSmoothingQuality = "high";
+  context.drawImage(picture, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+function preview(picture: ImageBitmap, limit: number) {
+  for (let edge = 960; edge > 164; edge = Math.floor(edge * 0.8)) {
+    const canvas = drawPicture(picture, edge);
+    const url = canvas.toDataURL("image/png");
+    canvas.width = canvas.height = 1;
+    if (!url.startsWith(PNG)) throw new Error(UNREADABLE);
+    if (url.length <= limit) return url.slice(PNG.length);
+  }
+  throw new Error("Choose a smaller photo.");
+}
+
+export type Reference = { preview: string; wire: string };
+
+/** Refit from the full local previews each time so removing one restores detail to the others. */
+export async function fitReferences(retained: Reference[], files: File[]): Promise<Reference[]> {
+  const count = retained.length + files.length;
+  if (count > ASK_IMAGE_COUNT) throw new Error(LIMIT_LINE);
+  const limit = Math.floor(ASK_IMAGE_CHARS / count);
+  const previews = retained.map((item) => item.preview);
+  for (const file of files)
+    previews.push(await readPicture(file, (picture) => preview(picture, 960 * 1024)));
+  const result: Reference[] = [];
+  for (const source of previews) {
+    let wire = source;
+    if (source.length > limit) {
+      const bytes = Uint8Array.from(atob(source), (char) => char.charCodeAt(0));
+      wire = await readPicture(new Blob([bytes], { type: "image/png" }), (picture) =>
+        preview(picture, limit),
+      );
+    }
+    result.push({ preview: source, wire });
+  }
+  return result;
+}

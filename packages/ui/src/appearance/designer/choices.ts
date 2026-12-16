@@ -29,6 +29,7 @@ export type Askable = {
   /** How the person knows it: its agent, and a named subscription's own name after it. */
   name: string;
   models: AskableModel[];
+  recipient?: string;
   long?: LongWait;
   /** The engine takes a quality level on a question to this subscription's agent. */
   effort?: true;
@@ -36,6 +37,7 @@ export type Askable = {
 export type Choice = {
   subscription: string;
   model: string;
+  recipient?: string;
   long?: LongWait;
   /** The quality level a question carries: one the model lists, on an engine that takes one. */
   effort?: string;
@@ -165,6 +167,16 @@ export function askableOf(
         {
           subscription: account.subscription!,
           name: pickerName(account),
+          ...(offer?.images
+            ? {
+                recipient:
+                  account.provider === "claude"
+                    ? "Anthropic"
+                    : account.provider === "codex"
+                      ? "OpenAI"
+                      : pickerName(account),
+              }
+            : {}),
           models,
           ...(offer?.long ? { long: offer.long } : {}),
           ...(offer?.effort ? { effort: true as const } : {}),
@@ -219,6 +231,7 @@ export function choiceOf(
   const effort = kept?.effort;
   return {
     subscription: current.subscription,
+    ...(current.recipient ? { recipient: current.recipient } : {}),
     model: model ? model.id : current.models[0]!.id,
     ...(current.long ? { long: current.long } : {}),
     ...(effort !== undefined && current.effort && model?.levels?.includes(effort)
