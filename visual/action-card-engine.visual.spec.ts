@@ -564,6 +564,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const ordinary = summary("read-instructions");
         await expect(ordinary.locator("img")).toHaveCount(0);
         await expect(ordinary).toHaveAccessibleName("Ran cat AGENTS.md, done");
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(
+          `engine-action-card-tool-marks-${theme}-${size.name}.png`,
+        );
         await summary("read").click();
         await expect(transcript(page).getByRole("tabpanel")).toContainText(
           "The task has three messages.",
