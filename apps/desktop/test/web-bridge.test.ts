@@ -451,7 +451,13 @@ describe("slow viewers (one snapshot per viewer beyond what its socket accepted)
     discovery: { ...initialState.discovery, error: marker },
   });
   const markers = (sent: string[]) =>
-    sent.map((each) => (JSON.parse(each) as { state: typeof initialState }).state.discovery.error);
+    sent.map((each) => {
+      const parsed = JSON.parse(each) as {
+        state?: typeof initialState;
+        patch?: { set?: { discovery?: typeof initialState.discovery } };
+      };
+      return (parsed.state?.discovery ?? parsed.patch?.set?.discovery)?.error;
+    });
 
   it("writes the next snapshot only once the socket accepted the last, and then only the newest", async () => {
     const viewer = fakeSocket();
@@ -589,7 +595,11 @@ describe("slow viewers (one snapshot per viewer beyond what its socket accepted)
       if (typeof data === "string" && data.startsWith('{"type":"hello"')) {
         control((this as unknown as { _socket: Socket })._socket);
       }
-      if (typeof data === "string" && data.startsWith('{"type":"state"')) written.push(data);
+      if (
+        typeof data === "string" &&
+        (data.startsWith('{"type":"state"') || data.startsWith('{"type":"patch"'))
+      )
+        written.push(data);
       return (send as (...args: unknown[]) => void).call(this, data, ...rest);
     } as typeof send;
     const socket = new WebSocket(`${base.replace("http", "ws")}/bridge`, {

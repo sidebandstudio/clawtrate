@@ -19,6 +19,7 @@ import {
 import { utf8Length } from "./encoding.ts";
 import type { WebSocketLike } from "./host.ts";
 import { instructionsTooLong } from "./instructions.ts";
+import { applyStatePatch } from "./state-patch.ts";
 import { ASK_IMAGE_CHARS, type ClawtrateState } from "./types.ts";
 
 /** The largest frame a renderer may send over the bridge socket, in UTF-8 bytes. The host enforces the same. */
@@ -167,6 +168,8 @@ export function createRemoteBridge(options: RemoteBridgeOptions): Promise<Clawtr
           if (first) resolveBridge(bridge(message.info));
         } else if (message.type === "state") {
           emit(message.state);
+        } else if (message.type === "patch") {
+          if (state) emit(applyStatePatch(state, message.patch));
         } else {
           const waiter = pending.get(message.id);
           pending.delete(message.id);

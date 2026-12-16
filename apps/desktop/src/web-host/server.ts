@@ -14,6 +14,7 @@ import {
   MAX_VIEWER_PENDING_COMMANDS,
   type ClawtrateState,
   createBridgeSession,
+  diffState,
   parseBridgeCommand,
   refusalFields,
   type BridgeServerMessage,
@@ -113,6 +114,7 @@ export function createViewerChannel(
 ) {
   const self = {};
   let latest: { state: ClawtrateState; hello: HostInfo | null } | null = null;
+  let lastSent: ClawtrateState | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let writtenAt = 0;
   let stopped = false;
@@ -169,13 +171,22 @@ export function createViewerChannel(
     }
     const { state, hello } = latest;
     latest = null;
+    const projected = view(state);
+    let message: BridgeServerMessage;
+    if (hello) {
+      lastSent = projected;
+      message = { type: "hello", info: hello, state: projected };
+    } else if (lastSent !== null) {
+      const patch = diffState(lastSent, projected);
+      if (patch === null) return;
+      lastSent = projected;
+      message = { type: "patch", patch };
+    } else {
+      message = { type: "state", state: projected };
+    }
     gate.holders.add(self);
     writtenAt = Date.now();
-    write(
-      hello
-        ? { type: "hello", info: hello, state: view(state) }
-        : { type: "state", state: view(state) },
-    );
+    write(message);
     schedule();
   };
   return {
@@ -200,6 +211,7 @@ export function createViewerChannel(
       if (timer) clearTimeout(timer);
       timer = null;
       latest = null;
+      lastSent = null;
       gate.holders.delete(self);
     },
   };

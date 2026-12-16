@@ -3,6 +3,7 @@
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
 import type { HelpSubject } from "./diagnostics-bot.ts";
+import type { StatePatch } from "./state-patch.ts";
 import type { LateChoice } from "./late-questions.ts";
 import { MAX_QUOTES, MAX_QUOTE_CHARS, type ReplyQuote } from "./quotes.ts";
 import { asRecord } from "./mapping.ts";
@@ -1773,6 +1774,7 @@ export const MAX_UNRESOLVED_STARTS = 3;
 export type BridgeServerMessage =
   | { type: "hello"; info: HostInfo; state: ClawtrateState }
   | { type: "state"; state: ClawtrateState }
+  | { type: "patch"; patch: StatePatch }
   | { type: "result"; id: string; ok: true; value?: unknown }
   /**
    * `taskId`: the one task the command named that its refusal is for (`refusedTaskId`); with it,
