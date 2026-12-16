@@ -386,7 +386,7 @@ describe("F-775: the conversation", () => {
     });
   });
 
-  it("is stopped: the engine is told, nothing is applied, and what was typed stays", async () => {
+  it("F-787: is stopped: the engine is told, nothing is applied, and what was typed stays", async () => {
     const { bridge, sent, answer } = heldBridge();
     const { host, did } = fakeHost();
     const session = createDesignerSession(bridge);
@@ -403,7 +403,7 @@ describe("F-775: the conversation", () => {
   const long = { firstReplyMs: 600_000, totalMs: 3_600_000 };
   const chosen = { ...CHOICE, long };
 
-  it("takes the chosen provider's current offer, never the remembered limits or a different provider's", () => {
+  it("F-787: takes the chosen provider's current offer, never the remembered limits or a different provider's", () => {
     const listed = {
       subscriptions: ["codex", "claude", "work"],
       asks: { claude: { effort: true as const, long } },
@@ -430,7 +430,7 @@ describe("F-775: the conversation", () => {
     ).not.toHaveProperty("long");
   });
 
-  it("uses the stated total plus a minute even if the bridge never settles, and drops a late answer", async () => {
+  it("F-787: uses the stated total plus a minute even if the bridge never settles, and drops a late answer", async () => {
     const { bridge, sent, answer } = heldBridge();
     const { clock, advance } = manualClock();
     const { host, did } = fakeHost();
@@ -461,7 +461,7 @@ describe("F-775: the conversation", () => {
     });
   });
 
-  it("keeps the previous theme and its Undo when a stopped refinement answers late", async () => {
+  it("F-787: keeps the previous theme and its Undo when a stopped refinement answers late", async () => {
     const { bridge, answer } = heldBridge();
     const { host, did } = fakeHost();
     const session = createDesignerSession(bridge);
@@ -482,7 +482,7 @@ describe("F-775: the conversation", () => {
     expect(session.get()).toEqual(before);
   });
 
-  it("uses the ending code and the chosen limits, preserving the prompt and theme", async () => {
+  it("F-787: uses the ending code and the chosen limits, preserving the prompt and theme", async () => {
     const { bridge, answer } = heldBridge();
     const { host, did } = fakeHost();
     const session = createDesignerSession(bridge);
@@ -560,7 +560,7 @@ describe("F-775: the conversation", () => {
     expect(did).toEqual([]);
   });
 
-  it("says it took too long at the time limit, keeps the words, and stops the question", async () => {
+  it("F-787: says it took too long at the time limit, keeps the words, and stops the question", async () => {
     const { bridge, sent, answer } = heldBridge();
     const { clock, advance } = manualClock();
     const session = createDesignerSession(bridge, clock);
@@ -579,7 +579,7 @@ describe("F-775: the conversation", () => {
     });
   });
 
-  it("shows the engine's plain refusal, and one line for an answer refused or missing", async () => {
+  it("F-787: shows the engine's plain refusal, and one line for an answer refused or missing", async () => {
     const { bridge, answer } = heldBridge();
     const { host, did } = fakeHost();
     const session = createDesignerSession(bridge);
@@ -615,7 +615,7 @@ describe("F-775: the conversation", () => {
     "program-limit",
   ];
 
-  it("keeps the same line for each ending with a code or just the older engine's sentence", async () => {
+  it("F-787: keeps the same line for each ending with a code or just the older engine's sentence", async () => {
     const lines: Record<
       Exclude<AskEndKind, "effort-not-offered" | "unsupported" | "timed-out-first-reply">,
       string
@@ -659,7 +659,7 @@ describe("F-775: the conversation", () => {
     expect(did).toEqual([]);
   });
 
-  it("uses the code when the sentence would suggest another ending", async () => {
+  it("F-787: uses the code when the sentence would suggest another ending", async () => {
     const { bridge, answer } = heldBridge();
     const session = createDesignerSession(bridge);
     session.type("midnight blue");
@@ -681,7 +681,7 @@ describe("F-775: the conversation", () => {
     expect(await ask("signed-out", "not allowed")).toEqual({ failure: NO_THEME });
   });
 
-  it("never shows a reason of the wire itself, only the engine's plain lines", async () => {
+  it("F-787: never shows a reason of the wire itself, only the engine's plain lines", async () => {
     const { bridge, answer } = heldBridge();
     const session = createDesignerSession(bridge);
     session.type("midnight blue");
@@ -693,7 +693,7 @@ describe("F-775: the conversation", () => {
     }
   });
 
-  it("says no theme came back when the call itself fails, with nothing of its error", async () => {
+  it("F-787: says no theme came back when the call itself fails, with nothing of its error", async () => {
     const invoke = vi.fn(() => Promise.reject(new Error("socket closed at /secret/path")));
     const session = createDesignerSession({ invoke } as unknown as ClawtrateBridge);
     session.type("midnight blue");
@@ -807,14 +807,14 @@ describe("F-775: the picker", () => {
 });
 
 it.each(subscriptionReplies)(
-  "shows the designer only for a usable subscription reply ($name)",
+  "F-775: shows the designer only for a usable subscription reply ($name)",
   async ({ reply, enabled }) => {
     const card = createElement(ThemeDesigner, { host: fakeHost().host });
     expect(await shownFor(card, reply, askableAccounts())).toBe(enabled);
   },
 );
 
-it("refreshes the open picker when a named subscription loses and gains models", async () => {
+it("F-775: refreshes the open picker when a named subscription loses and gains models", async () => {
   const card = createElement(ThemeDesigner, { host: fakeHost().host });
   const view = await mountTheme(card, askableAccounts(), ["old"]);
   try {
@@ -1079,7 +1079,7 @@ async function designed() {
   return { ...real, ...held, host, session, card };
 }
 
-describe("the theme designer's New and Refine drafts", () => {
+describe("F-775: the theme designer's New and Refine drafts", () => {
   it("New clears the card at once, and nothing on screen or in storage changes", async () => {
     const { store, style, storage, host, session, card } = await designed();
     session.type("a warmer sidebar");
@@ -1237,7 +1237,7 @@ describe("the theme designer's New and Refine drafts", () => {
 /** The line a `/theme` from a chat leaves where its remembered subscription can't be asked. */
 const LINE = unavailableLine("Claude Code · Work");
 
-describe("the line a /theme leaves when its subscription can't be asked", () => {
+describe("F-776: the line a /theme leaves when its subscription can't be asked", () => {
   it("has the exact words, in one place: one sentence, and with no name only what to do", () => {
     expect(LINE).toBe("Claude Code · Work isn't available now, so choose where to design this.");
     expect(unavailableLine()).toBe("Choose where to design this.");

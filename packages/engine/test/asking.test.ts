@@ -160,7 +160,7 @@ describe("a question asked of a subscription's agent", () => {
     refused: "That model doesn't offer this quality level. Choose another level.",
   };
 
-  it("states the long wait per agent, using the figures in force", async () => {
+  it("F-787: states the long wait per agent, using the figures in force", async () => {
     const record = testRecord(recordPath(), { newId: randomUUID });
     const agents = new Map<string, AgentAdapter>([
       ["codex", new CodexAdapter({ version: "1.0.0" })],
@@ -189,7 +189,7 @@ describe("a question asked of a subscription's agent", () => {
   });
 
   it.each([true, false])(
-    "waits for the start of the turn before allowing a silent exec to continue (started=%s)",
+    "F-787: waits for the start of the turn before allowing a silent exec to continue (started=%s)",
     async (starts) => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       onTestFinished(() => void vi.useRealTimers());
@@ -233,7 +233,7 @@ describe("a question asked of a subscription's agent", () => {
     },
   );
 
-  it("passes the listed effort to each program and reports its own refusal", async () => {
+  it("F-787: passes the listed effort to each program and reports its own refusal", async () => {
     const record = testRecord(recordPath(), { newId: randomUUID });
     const calls: string[][] = [];
     let refuse = false;
@@ -306,7 +306,7 @@ describe("a question asked of a subscription's agent", () => {
     }
   });
 
-  it("checks the exact effort on the named model before asking, including its length", async () => {
+  it("F-787: checks the exact effort on the named model before asking, including its length", async () => {
     const inputs: AskOnceInput[] = [];
     const { record, connection } = engine(async (input) => {
       inputs.push(input);
@@ -331,7 +331,7 @@ describe("a question asked of a subscription's agent", () => {
     expect(inputs.map((input) => input.effort)).toEqual(["x", longest]);
   });
 
-  it("uses the subscription's own efforts once listed, even if the agent offers others", async () => {
+  it("F-787: uses the subscription's own efforts once listed, even if the agent offers others", async () => {
     const inputs: AskOnceInput[] = [];
     const { record, connection } = engine(async (input) => {
       inputs.push(input);
@@ -354,7 +354,7 @@ describe("a question asked of a subscription's agent", () => {
     expect(inputs.map((input) => input.effort)).toEqual(["low", "high"]);
   });
 
-  it("refuses unknown fields before asking and accepts the released payload with or without a shape", async () => {
+  it("F-787: refuses unknown fields before asking and accepts the released payload with or without a shape", async () => {
     const inputs: AskOnceInput[] = [];
     const { ask } = engine(async (input) => {
       inputs.push(input);
@@ -402,7 +402,7 @@ describe("a question asked of a subscription's agent", () => {
     expect(await asking).toEqual({ value: { answer: { accent: "#d08a2c", dark: true } } });
   });
 
-  it("refuses an answer that doesn't fit the shape, or isn't JSON at all", async () => {
+  it("F-787: refuses an answer that doesn't fit the shape, or isn't JSON at all", async () => {
     for (const answer of ['{"accent":3}', '{"accent":"#fff","glow":1}', "Amber, I think."]) {
       const { connection } = engine(async () => ({ answer }));
       expect(await connection().ask({ schema: THEME })).toEqual({
@@ -412,7 +412,7 @@ describe("a question asked of a subscription's agent", () => {
     }
   });
 
-  it("keeps each sentence for a decline, a partial answer, a program limit or a cut read", async () => {
+  it("F-787: keeps each sentence for a decline, a partial answer, a program limit or a cut read", async () => {
     const cases: [AskOnceAnswer, string, string][] = [
       [
         { failure: { kind: "declined", answerChars: 3 } },
@@ -457,7 +457,7 @@ describe("a question asked of a subscription's agent", () => {
     expect(marked()).toBeNull();
   });
 
-  it("uses bounded lower-case codes for questions", () => {
+  it("F-787: uses bounded lower-case codes for questions", () => {
     for (const kind of ASK_END_KINDS) expect(kind).toMatch(/^[a-z-]{1,40}$/);
   });
 
@@ -496,7 +496,7 @@ describe("a question asked of a subscription's agent", () => {
     expect(question.asked).toHaveLength(0);
   });
 
-  it("refuses an answer too long to keep, never cutting it", async () => {
+  it("F-787: refuses an answer too long to keep, never cutting it", async () => {
     const { connection } = engine(async () => ({ answer: "a".repeat(32_001) }));
     expect(await connection().ask()).toEqual({
       refused: "The answer was too long.",
@@ -504,7 +504,7 @@ describe("a question asked of a subscription's agent", () => {
     });
   });
 
-  it("is stopped before the call or while its folder is being made", async () => {
+  it("F-787: is stopped before the call or while its folder is being made", async () => {
     const question = held();
     const one = engine(question.askOnce).connection();
     const stopped = { refused: "The question was stopped.", kind: "stopped" };
@@ -516,7 +516,7 @@ describe("a question asked of a subscription's agent", () => {
     expect(question.asked).toHaveLength(0);
   });
 
-  it("is stopped by its connection, and the program's signal aborts", async () => {
+  it("F-787: is stopped by its connection, and the program's signal aborts", async () => {
     const question = held();
     const { connection } = engine(question.askOnce);
     const one = connection();
@@ -529,7 +529,7 @@ describe("a question asked of a subscription's agent", () => {
     expect(await one.stop()).toEqual({ value: { result: "none" } });
   });
 
-  it("is stopped when its connection goes", async () => {
+  it("F-787: is stopped when its connection goes", async () => {
     const question = held();
     const { connection } = engine(question.askOnce);
     const one = connection();
@@ -540,7 +540,7 @@ describe("a question asked of a subscription's agent", () => {
     expect(question.asked[0]!.input.signal?.aborted).toBe(true);
   });
 
-  describe("how long the engine waits", () => {
+  describe("F-787: how long the engine waits", () => {
     function clocks() {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       onTestFinished(() => void vi.useRealTimers());
@@ -657,7 +657,7 @@ describe("a question asked of a subscription's agent", () => {
     );
   });
 
-  it("refuses a second question on a connection while one runs; another connection may ask", async () => {
+  it("F-787: refuses a second question on a connection while one runs; another connection may ask", async () => {
     const question = held();
     const { connection } = engine(question.askOnce);
     const one = connection();
@@ -860,7 +860,7 @@ describe("a question asked of a subscription's agent", () => {
     expect(question.asked).toHaveLength(0);
   });
 
-  it("refuses with plain words when the program fails or gives nothing", async () => {
+  it("F-787: refuses with plain words when the program fails or gives nothing", async () => {
     const failing = engine(() => Promise.reject(new Error("Codex ended with code 1")));
     expect(await failing.connection().ask()).toEqual({
       refused: "Codex gave no answer.",
@@ -883,7 +883,7 @@ describe("a question asked of a subscription's agent", () => {
     });
   });
 
-  describe("the limit across connections", () => {
+  describe("F-787: the limit across connections", () => {
     const full = {
       kind: "engine-busy",
       refused: "The engine is busy with 3 other requests. Try again when one finishes.",
@@ -1007,7 +1007,7 @@ describe("a question asked of a subscription's agent", () => {
     });
   });
 
-  it("uses the same socket again after stopping the third question and drops its late answer", async () => {
+  it("F-787: uses the same socket again after stopping the third question and drops its late answer", async () => {
     const question = held();
     const { record, asker } = engine(question.askOnce, { reportsFirstOutput: true });
     const server = await serve(record, { callers: asker.callers });

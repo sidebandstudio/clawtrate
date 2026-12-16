@@ -33,13 +33,13 @@ function Command() {
 }
 
 it.each(subscriptionReplies)(
-  "offers /theme only for a usable subscription reply ($name)",
+  "F-776: offers /theme only for a usable subscription reply ($name)",
   async ({ reply, enabled }) => {
     expect(await shownFor(createElement(Command), reply)).toBe(enabled);
   },
 );
 
-it("checks the remembered model against the current list and never silently switches accounts", async () => {
+it("F-776: checks the remembered model against the current list and never silently switches accounts", async () => {
   let command!: ReturnType<typeof useThemeCommand>;
   function Box() {
     const current = useThemeCommand();
@@ -176,7 +176,7 @@ async function chatAndCard(
   };
 }
 
-describe("/theme when the remembered subscription can't be asked now", () => {
+describe("F-776: /theme when the remembered subscription can't be asked now", () => {
   it("moves the words to the designer's box on New, unsent, and the card names the one remembered", async () => {
     const { view, open, session, send, lines } = await chatAndCard(["new"]);
     try {
@@ -261,7 +261,7 @@ describe("/theme when the remembered subscription can't be asked now", () => {
   });
 });
 
-it("uses the limits of the remembered subscription's agent for /theme and keeps its words on failure", async () => {
+it("F-776 F-787: uses the limits of the remembered subscription's agent for /theme and keeps its words on failure", async () => {
   const { view, send } = await chatAndCard(["old"]);
   const offer = { effort: true, long: { firstReplyMs: 120_000, totalMs: 7_200_000 } };
   try {

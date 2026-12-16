@@ -162,7 +162,7 @@ test("F-776: on a Copilot bot, /theme shows no refusal and saves the theme", asy
   expect(await heldBy(botId)).toEqual({ items: 0, runs: 0 });
 });
 
-test("F-776: Stop, the time limit and a refused answer each keep the words in the box", async ({
+test("F-787 F-776: Stop, the time limit and a refused answer each keep the words in the box", async ({
   page,
 }) => {
   engine = await startThemeEngine();
