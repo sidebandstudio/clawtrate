@@ -57,7 +57,7 @@ async function appearance(page: Page) {
   return settings;
 }
 
-const designer = (page: Page) => page.getByRole("region", { name: "Theme designer" });
+const designer = (page: Page) => page.getByRole("region", { name: "Studio", exact: true });
 const box = (page: Page) => designer(page).getByRole("textbox", { name: "Describe a theme" });
 const ground = (page: Page) =>
   page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());

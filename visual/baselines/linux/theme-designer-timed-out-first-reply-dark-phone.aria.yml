@@ -1,7 +1,7 @@
-- region "Theme designer":
+- region "Studio":
   - status: Current theme
   - strong: Clawtrate
-  - heading "Theme designer" [level=4]
+  - heading "Studio" [level=4]
   - button "New"
   - log "Theme conversation":
     - alert: The model didn't start a reply within 10 minutes. Your prompt and theme are unchanged.

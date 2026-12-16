@@ -88,7 +88,7 @@ test.describe("F-786: two windows on one device", () => {
     await other.evaluate(() => ((window as unknown as { held: boolean }).held = true));
 
     await appearance(page);
-    const card = page.getByRole("region", { name: "Theme designer" });
+    const card = page.getByRole("region", { name: "Studio", exact: true });
     const box = card.getByRole("textbox", { name: "Describe a theme" });
     await box.fill("midnight blue with soft gold accents");
     await box.press("Enter");
@@ -146,7 +146,7 @@ test.describe("F-786: two windows on one device", () => {
     await openFixture(page, SCENE);
     const settings = await appearance(page);
     await refuse(page);
-    const card = page.getByRole("region", { name: "Theme designer" });
+    const card = page.getByRole("region", { name: "Studio", exact: true });
     const box = card.getByRole("textbox", { name: "Describe a theme" });
     await box.fill("midnight blue with soft gold accents");
     await box.press("Enter");
