@@ -45,6 +45,11 @@ export type DesignerState = {
    * session: shown quietly, never as an error. "" when there is none.
    */
   note: string;
+  /**
+   * While the card says the subscription a `/theme` from a chat would have used can't be asked now:
+   * its name, where one is known. Null when the card doesn't. Only that command sets it.
+   */
+  unavailable: { name?: string } | null;
   /** New was pressed: the next question makes a new theme rather than refining one. */
   fresh: boolean;
   /** The themes this designer saved or changed, newest last, each with what puts back the one before. */
@@ -68,6 +73,7 @@ const EMPTY: DesignerState = {
   question: "",
   failure: "",
   note: "",
+  unavailable: null,
   fresh: false,
   kept: [],
 };
@@ -182,7 +188,7 @@ export function createDesignerSession(
     // Refining: the theme in use goes with the question, so only what is asked for changes.
     const current: DesignedTheme | undefined = refine ? host.current() : undefined;
     const about = refine ? host.inUse?.() : undefined;
-    change({ asking: true, failure: "", note: "" });
+    change({ asking: true, failure: "", note: "", unavailable: null });
     // The designer's own limit, so the person hears it in its words whatever the engine says.
     const cancel = clock.after(ASK_TIME_LIMIT_MS, () => {
       asked.late = true;
@@ -293,7 +299,30 @@ export function createDesignerSession(
       const question = state.fresh ? "" : parked.fresh;
       if (!state.fresh)
         parked = { fresh: "", refine: { text: state.question, mark: host?.mark() ?? "" } };
-      change({ turns: [], question, failure: "", note: "", fresh: true });
+      change({ turns: [], question, failure: "", note: "", unavailable: null, fresh: true });
+    },
+    /**
+     * A `/theme`'s words from a chat, whose remembered subscription (by `name`, where one is known)
+     * can't be asked now: on New, in the box, so the person picks and sends them here. They take the
+     * place of New's own words, since they were just typed; words written to refine the theme in
+     * use are parked as New parks them.
+     */
+    bring(host: ThemeDesignerHost, words: string, name?: string) {
+      if (out !== null) return;
+      if (refining(host))
+        parked = { fresh: "", refine: { text: state.question, mark: host.mark() } };
+      change({
+        turns: [],
+        question: words.slice(0, QUESTION_MAX_CHARS),
+        failure: "",
+        note: "",
+        unavailable: name === undefined ? {} : { name },
+        fresh: true,
+      });
+    },
+    /** The card no longer says the remembered subscription can't be asked. */
+    settle() {
+      if (state.unavailable !== null) change({ unavailable: null });
     },
     /**
      * Back from New to refining the theme in use. New's words are parked; Refine's own come back
@@ -305,7 +334,13 @@ export function createDesignerSession(
       const back = parked.refine;
       const same = back !== null && back.mark === (host?.mark() ?? "");
       parked = { fresh: state.question, refine: null };
-      change({ fresh: false, failure: "", note: "", question: same ? back.text : "" });
+      change({
+        fresh: false,
+        failure: "",
+        note: "",
+        unavailable: null,
+        question: same ? back.text : "",
+      });
     },
     /** Whether the next question refines the theme in use. */
     refining,

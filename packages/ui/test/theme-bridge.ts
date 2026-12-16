@@ -14,12 +14,17 @@ const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
   create(element: ReactElement): {
-    root: { findByProps(props: object): { props: Record<string, unknown> } };
+    root: {
+      findByProps(props: object): { props: Record<string, unknown> };
+      findAll(match: (node: TestNode) => boolean): TestNode[];
+    };
     toJSON(): unknown;
     unmount(): void;
   };
   act(work: () => void | Promise<void>): Promise<void>;
 };
+type TestNode = { type: unknown; props: Record<string, unknown>; children: (TestNode | string)[] };
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 export { act };
@@ -78,11 +83,11 @@ export async function mountTheme(
 ) {
   const listeners = new Set<() => void>();
   const asked: BridgeCommand[] = [];
-  const remember = (id: string) =>
+  const remember = (id: string, name?: string) =>
     vi.stubGlobal("localStorage", {
       getItem: (key: string) =>
         key === "clawtrate.themeDesigner"
-          ? JSON.stringify({ subscription: "work", model: id })
+          ? JSON.stringify({ subscription: "work", model: id, name })
           : null,
     });
   if (!fixed) remember("old");
@@ -118,8 +123,10 @@ export async function mountTheme(
   });
   return {
     tree,
+    bridge,
     asked,
     remember,
+    rememberNamed: (name: string) => remember("old", name),
     picker: () => tree.root.findByProps({ className: "td-model" }).props["aria-label"],
     refresh: (next: string[]) =>
       act(() => {
