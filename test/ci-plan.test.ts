@@ -96,6 +96,7 @@ describe("the plan", () => {
   it("F-792: runs Windows for agent installation, first run and the call's reconnect rules", () => {
     for (const path of [
       "packages/engine/src/agents/install-windows.ts",
+      "packages/engine/src/agents/install-job-windows.ts",
       "packages/engine/test/windows-install.test.ts",
       "packages/engine-client/test/first-run.test.ts",
       "packages/engine-client/src/commands/agents.ts",
@@ -104,6 +105,8 @@ describe("the plan", () => {
       "packages/ui/src/setup/first-run-words.ts",
     ])
       expect(pr([path]).windows, path).toBe(true);
+    // Windows setup's pictures read the engine's saved-installer line.
+    expect(pr(["packages/engine/src/agents/installers.ts"]).visual).toBe(true);
   });
 
   it("runs the Windows job for the desktop app's engine process and the suites of it that job runs", () => {
