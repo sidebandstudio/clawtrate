@@ -27,6 +27,7 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import * as taskFiles from "../src/turns/files.ts";
 import { createFileStore } from "../src/tools/files.ts";
 import { FILE_NOT_HERE } from "../src/tools/put.ts";
 import { servedType } from "../src/tools/send-file.ts";
@@ -772,6 +773,28 @@ async function ended(peer: Peer, taskId: string, count: number, last = "finished
 
 const sentId = (result: Frame): string => (result.made as string[])[0] as string;
 
+/** Hold the first handoff while another command or the end of the turn reaches the engine. */
+function deferFiles() {
+  const checking = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const create = taskFiles.createTaskFiles;
+  const spy = vi.spyOn(taskFiles, "createTaskFiles").mockImplementationOnce((...args) => {
+    const files = create(...args);
+    const give = files.give;
+    files.give = async (...input) => {
+      checking.resolve();
+      await resume.promise;
+      return give(...input);
+    };
+    return files;
+  });
+  onTestFinished(() => {
+    resume.resolve();
+    spy.mockRestore();
+  });
+  return { checking: checking.promise, resume: resume.resolve };
+}
+
 describe("the agent's files", () => {
   it("hands the turn its files by path and type, as copies under their own names", async () => {
     const { home, port, given, opened } = await started();
@@ -929,6 +952,48 @@ describe("the agent's files", () => {
       text: "Second",
       files: [{ mimeType: "text/plain", bytes: TEXT.toString("base64") }],
     });
+  });
+
+  it("F-097 Stop during a file check gives the agent nothing and records no handoff", async () => {
+    const { checking, resume } = deferFiles();
+    const { port, given } = await started();
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    const file = await putFile(peer, taskId, "notes.txt", TEXT);
+    await command(peer, "message.send", { taskId, text: "Read", files: [file] });
+    await checking;
+    const [turn] = (await snapshot(peer, taskId)).turns as Frame[];
+    expect(await command(peer, "turn.stop", { turnId: turn!.id })).toMatchObject({ ok: true });
+    resume();
+    await vi.waitFor(async () => {
+      const [last] = (await snapshot(peer, taskId)).turns as Frame[];
+      expect(last).toMatchObject({ status: "stopped", handed: false });
+    });
+    expect(given).toEqual([]);
+  });
+
+  it("F-096 a steer gets its own turn if the first turn ends during its file check", async () => {
+    const { checking, resume } = deferFiles();
+    const { port, given, steered, release } = await started({
+      turns: [HOLD, SAY],
+      capabilities: { canSteer: true },
+    });
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    await command(peer, "message.send", { taskId, text: "First" });
+    await vi.waitFor(() => expect(given).toHaveLength(1));
+    const file = await putFile(peer, taskId, "late.png", PICTURE);
+    await command(peer, "message.send", { taskId, text: "Also this", files: [file] });
+    await checking;
+    release();
+    await ended(peer, taskId, 1);
+    resume();
+    await ended(peer, taskId, 2);
+    expect(steered).toEqual([]);
+    expect(given).toMatchObject([
+      { text: "First" },
+      { text: "Also this", files: [{ bytes: PICTURE.toString("base64") }] },
+    ]);
   });
 
   it("carries a steered message's files into the running turn", async () => {
