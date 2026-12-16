@@ -670,7 +670,13 @@ export type SignInState = {
  * (`listed`), its first task, and the job New bot was given, in its instructions (`job`).
  */
 export type MissingStep =
-  "identity" | "job" | "preference" | "fallbacks" | "listed" | "task" | "account-model";
+  | "identity"
+  | "job"
+  | "preference"
+  | "fallbacks"
+  | "listed"
+  | "task"
+  | "account-model";
 
 export type BotCreationState = {
   name: string;
@@ -1888,7 +1894,13 @@ export function providerNotListed(provider: string): string {
 
 /** The word a bot's account row carries, from what was read. */
 export type AccountWord =
-  "bound" | "locked" | "stale" | "no-account" | "gateway" | "default-model" | "waiting";
+  | "bound"
+  | "locked"
+  | "stale"
+  | "no-account"
+  | "gateway"
+  | "default-model"
+  | "waiting";
 
 export function accountWord(binding: BotBinding): AccountWord {
   if (binding.mode === "waiting") return "waiting";

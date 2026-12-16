@@ -10,20 +10,11 @@ import { appEnv, debuggingPort } from "./desktop-driver.ts";
 // The check drives the window over the Chrome DevTools protocol on a port the
 // system picks: the shipped binary has Node's inspector turned off.
 //
-// The development gateway is an instance of this run's own, named `e2e-<run>`,
-// and is recorded, like the app, in the same run records `pnpm e2e` keeps, so
-// a run killed outright is cleaned up by the next `pnpm e2e` or launch check.
-//
 // What this run must leave alone is asserted: the processes listening on the
-// default instance's and the web preview's ports (19001, 19091, 5310, 5311),
-// and a sentinel instance, `e2e-<run>-other`, that it starts unseeded and never
-// touches. Other builders' instances come and go on a shared machine; a change
-// to them is printed as a note, not counted as a failure, since a snapshot
-// cannot show this run caused it.
+// default instance's and the web preview's ports (19001, 19091, 5310, 5311).
 //
-// On Windows no development gateway runs, so the run starts no instances and
-// keeps no run record: it launches the app, the tests that need a gateway are
-// skipped, and the teardown asks the app to close and checks it did.
+// On Windows the run keeps no run record: it launches the app, and the teardown
+// asks the app to close and checks it did.
 
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -43,8 +34,8 @@ import { join, win32 } from "node:path";
 import { APP_ID } from "../apps/desktop/src/main/identity.ts";
 import { gatedSpawn } from "../tools/dev-gateway/src/env.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
-import { newRunId, processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
-import { FORBIDDEN_PORTS, listInstances, runningOthers } from "../e2e/global-setup.ts";
+import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
+import { FORBIDDEN_PORTS } from "../e2e/global-setup.ts";
 import { askToClose, forceEnd, windowsProcesses } from "./windows.ts";
 import { exitOf, recordTeardownExit, type TeardownExit } from "./overlay-diagnostics.ts";
 import type { FullConfig } from "@playwright/test";
@@ -315,8 +306,7 @@ export const CHECKOUT = realpathSync(ROOT);
 function setupSandbox(dir: string, instance: string): { file: string; appData: string } {
   const parent = join(dir, "setup");
   mkdirSync(parent, { recursive: true });
-  const run = process.platform === "win32" ? { run: "0".repeat(48) } : {};
-  const sandbox = writeSandbox({ instance, parent, ...run });
+  const sandbox = writeSandbox({ instance, parent, run: "0".repeat(48) });
   // The app keeps its data in the sandbox's own folder; the check passes and reads that one.
   return { file: sandbox.file, appData: realpathSync.native(sandbox.appData) };
 }
@@ -388,16 +378,7 @@ async function macSetup(app: string, domain: string) {
   process.on("SIGTERM", onSignal);
   process.on("exit", () => void finish());
 
-  const sentinel = `${name}-other`;
-  const sentinelState = () => {
-    const row = listInstances().find((entry) => entry.name === sentinel);
-    return row
-      ? `running ${row.gatewayRunning}, gateway pid ${row.gatewayPid}, ports ${row.gatewayPort}/${row.providerPort}`
-      : "absent";
-  };
-  let sentinelBefore: string | null = null;
   const listenersBefore = protectedListeners();
-  const othersBefore = runningOthers([name, sentinel]);
   let appProcess: ChildProcess | null = null;
   const dir = mkdtempSync(join(tmpdir(), TEMP_PREFIX));
   record.dirs.push(dir);
@@ -419,9 +400,6 @@ async function macSetup(app: string, domain: string) {
     for (let i = 0; i < 50 && processesUsing(userData).length > 0; i += 1) await sleep(200);
     const left = processesUsing(userData);
     if (left.length > 0) problems.push(`app processes still running: ${left.join(", ")}`);
-    if (sentinelBefore !== null && sentinelState() !== sentinelBefore) {
-      problems.push(`the sentinel instance changed: ${sentinelBefore} -> ${sentinelState()}`);
-    }
     problems.push(...finish());
     const listenersAfter = protectedListeners();
     if (listenersAfter.join("\n") !== listenersBefore.join("\n")) {
@@ -430,49 +408,11 @@ async function macSetup(app: string, domain: string) {
           `before: ${listenersBefore.join("; ") || "none"}\nafter: ${listenersAfter.join("; ") || "none"}`,
       );
     }
-    const othersAfter = runningOthers([name, sentinel]);
-    const changed = othersBefore.filter((row) => !othersAfter.includes(row));
-    if (changed.length > 0) {
-      console.log(`Note: other instances changed during the run, not by it: ${changed.join(", ")}`);
-    }
-    if (listInstances().some((row) => row.name === name || row.name === sentinel)) {
-      problems.push(`instance ${name} or ${sentinel} was not removed`);
-    }
     if (problems.length > 0) throw new Error(problems.join("\n"));
-    console.log(
-      `Quit the packaged app, removed instances ${name} and ${sentinel} and ${dir}, and forgot ${domain}'s preferences`,
-    );
-  };
-
-  /** Start an instance, recording its name and run id first. */
-  const startInstance = (instance: string, ...flags: string[]) => {
-    const runId = newRunId();
-    record.instances.push({ name: instance, runId });
-    saveRecord(RECORDS, record);
-    execFileSync(
-      process.execPath,
-      [CLI, "start", "--run-id", runId, "--instance", instance, ...flags],
-      { cwd: ROOT, env: cliEnv(), stdio: ["ignore", "inherit", "inherit"] },
-    );
+    console.log(`Quit the packaged app, removed ${dir}, and forgot ${domain}'s preferences`);
   };
 
   try {
-    // Another gateway this run owns and never touches, listening the whole time.
-    startInstance(sentinel, "--no-seed");
-    sentinelBefore = sentinelState();
-    if (!sentinelBefore.startsWith("running true")) {
-      throw new Error(`sentinel ${sentinel} is not running`);
-    }
-    // With the scripted accounts and sign-ins, for the check that types a key into the app.
-    startInstance(name, "--with-accounts", "--with-plugin", "clawtrate-dev-signin");
-    const mine = listInstances().find((row) => row.name === name);
-    if (!mine?.gatewayRunning) throw new Error(`instance ${name} is not running`);
-    for (const port of [mine.gatewayPort, mine.providerPort]) {
-      if (port === null || FORBIDDEN_PORTS.includes(port)) {
-        throw new Error(`instance ${name} is on port ${port}, which this check never uses`);
-      }
-    }
-
     // What the app writes to its output, its log, kept beside its data folder for the checks.
     const log = join(dir, "app.log");
     const logFd = openSync(log, "a", 0o600);

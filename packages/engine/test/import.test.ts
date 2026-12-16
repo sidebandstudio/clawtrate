@@ -90,7 +90,8 @@ vi.mock("../src/wire/scopes.ts", async (importOriginal) => {
 const pulled = vi.hoisted(() => ({
   byChat: new Map<string, number>(),
   hold: undefined as
-    { chat: string; at: number; reached: () => void; until: Promise<void> } | undefined,
+    | { chat: string; at: number; reached: () => void; until: Promise<void> }
+    | undefined,
   /** The chat's reader fails before its `at`th message, once. */
   fail: undefined as { chat: string; at: number } | undefined,
 }));

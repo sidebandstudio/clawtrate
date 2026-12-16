@@ -101,7 +101,11 @@ export const PROOF_REFUSAL_LINES: Record<ProofRefusalKind, (port: number | null)
 
 /** The gateway's service, as the status reports it for this gateway. `none`: it reports no matching unit. */
 export type LookService =
-  "launchagent" | "launchagent-stopped" | "systemd" | "systemd-stopped" | "none";
+  | "launchagent"
+  | "launchagent-stopped"
+  | "systemd"
+  | "systemd-stopped"
+  | "none";
 
 export type SetupLook = {
   outcome: LookOutcome;
@@ -375,7 +379,14 @@ export type RemovalItemState = "removed" | "kept" | "left" | "trash" | "unknown"
  * (`lock`); or the install is another one than the person confirmed (`replaced`).
  */
 export type RemovalRefusal =
-  "record" | "program" | "profile" | "service" | "unreadable" | "busy" | "lock" | "replaced";
+  | "record"
+  | "program"
+  | "profile"
+  | "service"
+  | "unreadable"
+  | "busy"
+  | "lock"
+  | "replaced";
 
 /**
  * Why a removal stopped part way: OpenClaw's uninstall of the service failed; the service was
@@ -386,7 +397,14 @@ export type RemovalRefusal =
  * (`unconfirmed`).
  */
 export type RemovalFailure =
-  "uninstall" | "service" | "program" | "record" | "aside" | "profile" | "restore" | "unconfirmed";
+  | "uninstall"
+  | "service"
+  | "program"
+  | "record"
+  | "aside"
+  | "profile"
+  | "restore"
+  | "unconfirmed";
 
 /** Removing the OpenClaw Clawtrate set up (F-514), while it runs and after it. */
 export type SetupRemoval = {
@@ -447,7 +465,8 @@ export type SetupCodeRead =
  * `no-code`, no code is held for the read Connect named; `busy`, a code is already connecting.
  */
 export type SetupCodeAnswer =
-  { kind: "connected" | "cancelled" | "ended" | "no-code" | "busy" } | { kind: SetupCodeRefusal };
+  | { kind: "connected" | "cancelled" | "ended" | "no-code" | "busy" }
+  | { kind: SetupCodeRefusal };
 
 /** Why a pasted code's connect ended without a pairing, each said in fixed copy. */
 export type SetupCodeFailure =

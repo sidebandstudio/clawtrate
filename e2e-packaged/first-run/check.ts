@@ -13,7 +13,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import type { Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { userInfo } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -48,7 +47,6 @@ import {
 } from "./screens.ts";
 import { observeMac } from "./system-observation.ts";
 import { ENGINE_STEPS, forbiddenKind, STEPS, type Element, type Step } from "./verdict.ts";
-import { shownWhole, thisMacPhase } from "./this-mac.ts";
 
 // `out` is uploaded and gets only the sanitized result, the pictures of recognised screens and
 // the settings-read log. `raw` stays on the runner: the app's own output, the system
@@ -166,10 +164,6 @@ let saveTries: number | null = null;
 let installLogWatch: ReturnType<typeof setInterval> | undefined;
 let active = stepResults[0]!;
 let latest: Element[] = [];
-/** How the this-Mac job's phase sets this Mac up: through first run's offer, or the row's press. */
-const thisMacWay = process.env.FIRST_RUN_THIS_MAC_WAY === "offer" ? "offer" : "row";
-/** First run offered this Mac after the first bot was made. */
-let offered = false;
 let child: ChildProcess | undefined;
 let appData: string | undefined;
 let launchError: Error | undefined;
@@ -400,10 +394,7 @@ async function capture(file: string): Promise<boolean> {
   let before: Element[] | null = null;
   let after: Element[] | null = null;
   let bounds: string | null = null;
-  let whole = false;
   try {
-    // Kept only when it can show nothing but the app: in front, uncovered, on the screen.
-    whole = child?.pid ? await shownWhole(child.pid) : false;
     before = await readElements();
     bounds = await windowBounds();
     // Without the window's rectangle macOS would take the whole display: still kept, privately.
@@ -418,7 +409,7 @@ async function capture(file: string): Promise<boolean> {
     pictures.push({ file, screen: null, withheld: "capture-failed" });
     return false;
   }
-  const decision = pictureDecision(before, after, bounds !== null, whole);
+  const decision = pictureDecision(before, after, bounds !== null);
   if (decision.withheld === null) renameSync(staged, join(out, file));
   pictures.push({ file, ...decision });
   return decision.withheld === null;
@@ -829,9 +820,7 @@ try {
     if (checkingScreenObserved) await capture("06-checking-account.png");
     if (!offer()) await waitFor("new-conversation", () => newConversation() || offer(), 60);
     if (offer()) {
-      offered = true;
-      // The this-Mac job's "offer" way sets this Mac up through it; every other run skips it.
-      await press(thisMacWay === "offer" ? "Set up" : "Skip");
+      await press("Skip");
       await waitFor("the-offer-closes", () => !offer(), 30);
     }
     await waitFor("new-conversation", newConversation, 60);
@@ -994,50 +983,6 @@ try {
     const checked = assertPublic(publicResult(result));
     verdict = checked.verdict;
     writeFileSync(join(out, "result.json"), JSON.stringify(checked, null, 2) + "\n");
-    // The this-Mac job's last phase, once the walk itself passed (this-mac.ts): its steps and
-    // fixed check names, in a file of their own.
-    // On the engine the app sets up no gateway, which the phase gives this Mac to: not taken.
-    if (verdict === "passed" && process.env.FIRST_RUN_THIS_MAC === "1" && !ON_ENGINE) {
-      const phase = await thisMacPhase({
-        appPid: child!.pid!,
-        appPath: app,
-        way: thisMacWay,
-        offered,
-        providerUrl: `http://127.0.0.1:${(provider!.address() as AddressInfo).port}`,
-        testWindowLog: process.env.TEST_WINDOW_LOG ?? "",
-        testWindowPid: Number(process.env.TEST_WINDOW_PID),
-        raw,
-        press: (name) => press(name, "inspection"),
-        read: async () => parse(await ax("read")),
-        focus: async () => void (await ax("focus")),
-        compose: async () => void (await ax("compose")),
-        composerValue: async () => {
-          const said = await ax("composer-value");
-          return said.startsWith("value:") ? said.slice("value:".length) : null;
-        },
-        type: async (text) => void (await ax("type", text)),
-        enter: async () => void (await ax("enter")),
-        conversation: () => ax("conversation"),
-        alive: appAlive,
-        capture: async (file) =>
-          (await capture(file))
-            ? null
-            : (pictures.findLast((picture) => picture.file === file)?.withheld ?? "capture-failed"),
-        appOutput: () => (existsSync(appOutput) ? readFileSync(appOutput, "utf8") : ""),
-        outcomeOf: (error) => (error instanceof Stop ? error.outcome : null),
-        privately,
-      }).catch((error: unknown) => {
-        privately("this-mac", error);
-        console.log("this-mac: the phase stopped on an unexpected error");
-        return { steps: [], checks: [{ check: "the this-Mac phase ran to its end", ok: false }] };
-      });
-      writeFileSync(join(out, "this-mac.json"), JSON.stringify(phase, null, 2) + "\n");
-      const passed =
-        phase.steps.length > 0 &&
-        phase.steps.every(({ status }) => status === "passed") &&
-        phase.checks.every(({ ok }) => ok);
-      if (!passed) verdict = "failed";
-    }
     writeFileSync(
       join(out, "settings-read.log"),
       checked.settingsReads.lines.map((line) => `${line}\n`).join(""),

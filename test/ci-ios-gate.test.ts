@@ -103,27 +103,8 @@ describe("the iOS workflow's gate", () => {
     expect(workflow.on.schedule?.length).toBeGreaterThan(0);
   });
 
-  it("tells the newest-version nightly by its cron line, in the places that need it", () => {
-    const newest = "0 6 * * *";
-    expect(workflow.on.schedule!.map((entry) => entry.cron)).toEqual(["0 9 * * *", newest]);
-    const jobs = workflow.jobs as unknown as {
-      resolve: { steps: { env?: Record<string, string> }[] };
-      report: { concurrency: { group: string }; env: Record<string, string> };
-    };
-    // The version resolve picks, and the report's concurrency group and issue.
-    const places = [
-      jobs.resolve.steps[0]!.env!.SPEC!,
-      jobs.report.concurrency.group,
-      jobs.report.env.NEWEST!,
-    ];
-    const uses = [...TEXT.matchAll(/\$\{\{[^}]*\}\}/g)]
-      .map((match) => match[0])
-      .filter((expression) => expression.includes("github.event.schedule"));
-    expect(uses.sort()).toEqual(places.map((place) => place.match(/\$\{\{.*\}\}/)![0]).sort());
-    for (const use of uses)
-      expect(use.match(/github\.event\.schedule[^&|)}]*/g)!.map((part) => part.trim())).toEqual([
-        `github.event.schedule == '${newest}'`,
-      ]);
+  it("runs one daily nightly on main with no OpenClaw schedule", () => {
+    expect(workflow.on.schedule!.map((entry) => entry.cron)).toEqual(["0 9 * * *"]);
   });
 
   it("finds what the Simulator job runs", () => {
@@ -233,14 +214,9 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     expect(simulator["timeout-minutes"]).toBe("${{ matrix.job == 'pr' && 120 || 180 }}");
   });
 
-  it("installs no OpenClaw for a pull request or an engine job, whose checks start no development gateway", () => {
-    expect(resolve.steps.find((step) => step.id === "resolve")!.if).toBe(
-      "github.event_name != 'pull_request'",
-    );
+  it("installs no OpenClaw in any Simulator job", () => {
     const openclaw = steps.filter((step) => /openclaw|OPENCLAW/.test(step.run ?? ""));
-    expect(openclaw).toHaveLength(2);
-    for (const step of openclaw)
-      expect(step.if).toBe("matrix.job != 'pr' && !startsWith(matrix.job, 'engine-')");
+    expect(openclaw).toEqual([]);
     for (const entry of PR_CHECKS) expect(entry.startsWith("on the engine:"), entry).toBe(true);
   });
 

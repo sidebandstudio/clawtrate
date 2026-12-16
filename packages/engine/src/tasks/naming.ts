@@ -20,7 +20,8 @@ export const NAME_FROM_CHARS = 2000;
 
 export type NameFailure = "empty" | "noModel" | "renamed" | "notSaved";
 export type NameOutcome =
-  { status: "renamed" | "unchanged"; name: string } | { status: "failed"; reason: NameFailure };
+  | { status: "renamed" | "unchanged"; name: string }
+  | { status: "failed"; reason: NameFailure };
 
 export interface NamerOptions {
   record: EngineRecord;

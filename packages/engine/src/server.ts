@@ -193,7 +193,12 @@ export interface ServerOwner {
 }
 
 export type OwnerCall =
-  "device.code.create" | "sharing.off" | "tunnel.on" | "tunnel.off" | "lan.on" | "lan.off";
+  | "device.code.create"
+  | "sharing.off"
+  | "tunnel.on"
+  | "tunnel.off"
+  | "lan.on"
+  | "lan.off";
 
 /** The call by which a connection says what its app understands, before a task is sent to it. */
 const UNDERSTANDS = "connection.understands";
@@ -738,7 +743,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     deviceId: string | undefined,
     /** A new session's id and token, in the answer to a `pair` or a `join`. */
     session?:
-      { device: { id: string; token: string } } | { machine: { id: string; token: string } },
+      | { device: { id: string; token: string } }
+      | { machine: { id: string; token: string } },
   ): void => {
     raisePayloadLimit(connection.socket);
     connection.scopes = scopes;

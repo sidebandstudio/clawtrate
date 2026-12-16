@@ -207,7 +207,9 @@ type Pick =
 
 /** Removing a device already paired, after its approval left it with other access than shown. */
 type Removal =
-  { state: "removing" } | { state: "removed" } | { state: "failed"; error: string | null };
+  | { state: "removing" }
+  | { state: "removed" }
+  | { state: "failed"; error: string | null };
 
 /**
  * The list read again after a decision: under way, applied, or failed with why. While it is
