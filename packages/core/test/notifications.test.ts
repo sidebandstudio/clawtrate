@@ -1036,3 +1036,65 @@ describe("a task's own setting (section 8)", () => {
     expect(notifyTaskListed(target, state(now.tasksByBot, { gatewayId: null }))).toBe(false);
   });
 });
+
+describe("notifications on this device (F-786)", () => {
+  const choice = (key: string, on: boolean): TaskNotifyChoice => ({
+    gatewayId: GATEWAY,
+    taskKey: key,
+    sessionId: `s-${key}`,
+    on,
+  });
+
+  it("F-786 off silences every event for every bot and task, including tasks set to On", () => {
+    const before = state({
+      marlow: [running(A), running("agent:marlow:c")],
+      pip: [running(B), running("agent:pip:d")],
+    });
+    const after = state({
+      marlow: [
+        task(A, { status: "done" }),
+        task("agent:marlow:c", { status: "waiting", waitingFor: "question" }),
+      ],
+      pip: [
+        task(B, { status: "waiting", waitingFor: "approval" }),
+        task("agent:pip:d", { status: "failed" }),
+      ],
+    });
+    expect(
+      noticesBetween(before, after, {
+        ...VIEW,
+        enabled: false,
+        tasks: [choice(A, true), choice(B, true)],
+      }),
+    ).toEqual([]);
+  });
+
+  it("F-786 turning off suppresses held Finished. notices, replays nothing on re-enable, and resumes on the next move", () => {
+    let view: NoticeView = { ...VIEW, enabled: true };
+    const shown: TaskNotice[] = [];
+    const timers: (() => void)[] = [];
+    const notifier = createNotifier({
+      view: () => view,
+      show: (notice) => shown.push(notice),
+      setTimer: (run) => timers.push(run),
+      clearTimer: () => {},
+    });
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, task(A, { status: "done" }))), true);
+    // Turned off while Finished. waits its settle window: dropped.
+    view = { ...VIEW, enabled: false };
+    for (const run of timers.splice(0)) run();
+    expect(shown).toEqual([]);
+    // Events while off are silenced and not replayed when turned back on.
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, task(A, { status: "waiting", waitingFor: "approval" }))), true);
+    expect(shown).toEqual([]);
+    view = { ...VIEW, enabled: true };
+    notifier.update(state(one(A, task(A, { status: "waiting", waitingFor: "approval" }))), true);
+    expect(shown).toEqual([]);
+    // Next live move notifies again.
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, task(A, { status: "waiting", waitingFor: "question" }))), true);
+    expect(shown.map((each) => each.event)).toEqual(["question"]);
+  });
+});

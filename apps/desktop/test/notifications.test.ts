@@ -90,7 +90,7 @@ type Timer = { run: () => void; ms: number; cleared: boolean };
 
 /** The file's text for `off` and whatever else it keeps, as the host writes it. */
 const fileOf = (off: string[], rest: Partial<NotificationSettings> = {}) =>
-  notificationFileText({ off, quiet: QUIET_HOURS_DEFAULT, tasks: [], ...rest });
+  notificationFileText({ enabled: true, off, quiet: QUIET_HOURS_DEFAULT, tasks: [], ...rest });
 
 type Shown = {
   text: { title: string; body: string };
@@ -319,6 +319,7 @@ describe("the desktop host's notifications", () => {
     notifications.update(state([asking("agent:marlow:b")]), true);
     expect(shown).toEqual([]);
     expect(await notifications.get()).toEqual({
+      enabled: true,
       off: ["marlow"],
       system: "unknown",
       platform: "win32",
@@ -409,6 +410,7 @@ describe("the desktop host's notifications", () => {
     notifications.update(state([task("agent:marlow:a")]), true);
     notifications.update(state([asking("agent:marlow:a")]), true);
     expect(await notifications.get()).toEqual({
+      enabled: true,
       off: [],
       system: "on",
       platform: "darwin",
@@ -734,7 +736,7 @@ describe("the desktop host's notifications", () => {
     expect(writes).toEqual([fileOf(["marlow", "pip"])]);
   });
 
-  it("F-202 F-203 F-367 each of the six channels answers only the app's own page; anything else gets nothing", async () => {
+  it("F-202 F-203 F-367 F-786 each of the seven channels answers only the app's own page; anything else gets nothing", async () => {
     const run = await host({ focused: true });
     const handlers = new Map<string, (caller: string, ...args: unknown[]) => unknown>();
     serveNotifications(run.notifications, (caller: string) => caller === "app", {
@@ -744,6 +746,7 @@ describe("the desktop host's notifications", () => {
     const call = (channel: string, caller: string, ...args: unknown[]) =>
       handlers.get(`clawtrate:notifications:${channel}`)!(caller, ...args);
     expect([...handlers.keys()].sort()).toEqual([
+      "clawtrate:notifications:enabled",
       "clawtrate:notifications:get",
       "clawtrate:notifications:quiet",
       "clawtrate:notifications:set",
@@ -753,6 +756,7 @@ describe("the desktop host's notifications", () => {
     ]);
     // Another page: nothing read, nothing switched, nothing silenced, nothing taken.
     expect(call("get", "other")).toBeNull();
+    expect(call("enabled", "other", false)).toBeNull();
     expect(call("set", "other", "pip", false)).toBeNull();
     expect(call("quiet", "other", { ...QUIET_HOURS_DEFAULT, on: true })).toBeNull();
     expect(call("task", "other", TARGET_A, "off")).toBeNull();
@@ -765,6 +769,8 @@ describe("the desktop host's notifications", () => {
     expect(call("take", "other")).toBeNull();
     // The app's own page.
     expect(((await call("get", "app")) as NotificationsSnapshot).off).toEqual([]);
+    expect(((await call("enabled", "app", false)) as NotificationsSnapshot).enabled).toBe(false);
+    expect(((await call("enabled", "app", true)) as NotificationsSnapshot).enabled).toBe(true);
     expect(((await call("set", "app", "pip", false)) as NotificationsSnapshot).off).toEqual([
       "pip",
     ]);
@@ -987,7 +993,12 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     expect(after.quiet).toEqual(NIGHT);
     expect(run.changes.at(-1)?.quiet).toEqual(NIGHT);
     // Nothing but switches, times and ids.
-    expect(JSON.parse(run.written[0]!)).toEqual({ off: [], quiet: NIGHT, tasks: [] });
+    expect(JSON.parse(run.written[0]!)).toEqual({
+      enabled: true,
+      off: [],
+      quiet: NIGHT,
+      tasks: [],
+    });
   });
 
   it("F-203 only whole, valid times are taken from the window: two whole numbers in range", async () => {
@@ -1113,19 +1124,21 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     expect(run.shown.map((each) => each.text.title)).toEqual(["Marlow"]);
   });
 
-  it("F-203 an older file with only the bots' switches is quiet hours off and no task's own setting", () => {
+  it("F-203 F-786 an older file with only the bots' switches is enabled, quiet hours off and no task's own setting", () => {
     expect(readNotificationFile(JSON.stringify({ off: ["pip"] }))).toEqual({
+      enabled: true,
       off: ["pip"],
       quiet: QUIET_HOURS_DEFAULT,
       tasks: [],
     });
   });
 
-  it("F-203 F-367 the file is read field by field: what is unknown, of the wrong kind or out of range is as its default, never the whole file", () => {
+  it("F-203 F-367 F-786 the file is read field by field: what is unknown, of the wrong kind or out of range is as its default, never the whole file", () => {
     const good = { gateway: GATEWAY, key: "agent:marlow:a", session: "s-1", on: false };
     expect(
       readNotificationFile(
         JSON.stringify({
+          enabled: "no",
           off: ["pip", 7],
           colour: "blue",
           quiet: { on: true, from: { hour: 25, minute: 0 }, to: { hour: 7, minute: 30 }, extra: 1 },
@@ -1141,11 +1154,13 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
         }),
       ),
     ).toEqual({
+      enabled: true,
       off: ["pip"],
       quiet: { on: true, from: { hour: 22, minute: 0 }, to: { hour: 7, minute: 30 } },
       tasks: [{ gatewayId: GATEWAY, taskKey: "agent:marlow:a", sessionId: "s-1", on: false }],
     });
     expect(readNotificationFile(JSON.stringify({ off: ["pip"], quiet: "on", tasks: {} }))).toEqual({
+      enabled: true,
       off: ["pip"],
       quiet: QUIET_HOURS_DEFAULT,
       tasks: [],
@@ -1170,9 +1185,10 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     expect(run.written).toEqual([fileOf(["pip"], { quiet: NIGHT, tasks: own })]);
   });
 
-  it("F-203 F-367 the most the file can hold, at every bound at once, fits MAX_NOTIFICATION_FILE_BYTES", () => {
+  it("F-203 F-367 F-786 the most the file can hold, at every bound at once, fits MAX_NOTIFICATION_FILE_BYTES", () => {
     const longest = (n: number, size: number) => `${n}`.padStart(size, "~");
     const most = notificationFileText({
+      enabled: false,
       off: Array.from({ length: MAX_NOTIFICATIONS_OFF }, (_, n) =>
         longest(n, MAX_NOTIFY_BOT_ID_CHARS),
       ),
@@ -1185,6 +1201,7 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
       })),
     });
     expect(Buffer.byteLength(most)).toBeLessThanOrEqual(MAX_NOTIFICATION_FILE_BYTES);
+    expect(readNotificationFile(most)).toMatchObject({ enabled: false });
     expect(readNotificationFile(most).tasks).toHaveLength(MAX_TASK_NOTIFY_CHOICES);
   });
 });
@@ -1284,5 +1301,91 @@ describe("a task's own setting on the desktop host (docs/design/notifications.md
     expect((await run.notifications.get()).tasks).toEqual([kept, gone, elsewhere]);
     expect(run.written).toEqual([]);
     expect((await run.notifications.setBot("pip", false)).tasks).toEqual([kept, gone, elsewhere]);
+  });
+});
+
+describe("notifications on this Mac (F-786)", () => {
+  const NIGHT = { on: true, from: { hour: 22, minute: 0 }, to: { hour: 8, minute: 0 } };
+  const OWN = [{ ...TARGET_A, on: true }];
+
+  it("F-786 on by default; off silences every event, bot and task, even tasks set to On", async () => {
+    const run = await host({ file: fileOf(["marlow"], { tasks: OWN }) });
+    expect((await run.notifications.get()).enabled).toBe(true);
+    const off = await run.notifications.setEnabled(false);
+    expect(off.enabled).toBe(false);
+    expect(run.written).toEqual([fileOf(["marlow"], { enabled: false, tasks: OWN })]);
+    expect(run.changes.at(-1)?.enabled).toBe(false);
+    // Every event kind across bots and tasks (including Marlow's task explicitly set to On).
+    run.notifications.update(
+      state([
+        task("agent:marlow:a"),
+        task("agent:marlow:c"),
+        task("agent:pip:b"),
+        task("agent:pip:d"),
+      ]),
+      true,
+    );
+    run.notifications.update(
+      state([
+        task("agent:marlow:a", { status: "done" }),
+        task("agent:marlow:c", { status: "waiting", waitingFor: "question" }),
+        asking("agent:pip:b"),
+        task("agent:pip:d", { status: "failed" }),
+      ]),
+      true,
+    );
+    for (const timer of run.armed()) timer.run();
+    expect(run.shown).toEqual([]);
+  });
+
+  it("F-786 turning off keeps bots, tasks and quiet hours; turning back on restores them without replaying", async () => {
+    const run = await host({ file: fileOf(["pip"], { quiet: NIGHT, tasks: OWN }), at: at(12) });
+    await run.notifications.setEnabled(false);
+    expect(await run.notifications.get()).toMatchObject({
+      enabled: false,
+      off: ["pip"],
+      quiet: NIGHT,
+      tasks: OWN,
+    });
+    // Activity while off stays silent.
+    run.notifications.update(state([task("agent:marlow:a"), task("agent:pip:b")]), true);
+    run.notifications.update(state([asking("agent:marlow:a"), asking("agent:pip:b")]), true);
+    expect(run.shown).toEqual([]);
+    // Turned back on: settings intact, nothing replayed, next move follows them.
+    const on = await run.notifications.setEnabled(true);
+    expect(on).toMatchObject({
+      enabled: true,
+      off: ["pip"],
+      quiet: NIGHT,
+      tasks: OWN,
+    });
+    expect(run.shown).toEqual([]);
+    run.notifications.update(state([task("agent:marlow:a"), task("agent:pip:b")]), true);
+    run.notifications.update(state([asking("agent:marlow:a"), asking("agent:pip:b")]), true);
+    expect(run.shown.map((each) => each.text.title)).toEqual(["Marlow"]);
+  });
+
+  it("F-786 turning off while a Finished. waits suppresses it, and rejects non-boolean values", async () => {
+    const run = await host();
+    run.notifications.update(state([task("agent:marlow:a")]), true);
+    run.notifications.update(state([task("agent:marlow:a", { status: "done" })]), true);
+    await run.notifications.setEnabled(false);
+    for (const timer of run.armed()) timer.run();
+    expect(run.shown).toEqual([]);
+    for (const bad of [null, "false", 0, undefined, {}])
+      await expect(run.notifications.setEnabled(bad)).rejects.toThrow(
+        "invalid notification switch",
+      );
+    // Repeated same value does not rewrite the file.
+    const writes = run.written.length;
+    expect((await run.notifications.setEnabled(false)).enabled).toBe(false);
+    expect(run.written).toHaveLength(writes);
+  });
+
+  it("F-786 a failed write leaves enabled unchanged and fires no change event", async () => {
+    const run = await host({ write: () => Promise.reject(new Error("disk full")) });
+    await expect(run.notifications.setEnabled(false)).rejects.toThrow("disk full");
+    expect((await run.notifications.get()).enabled).toBe(true);
+    expect(run.changes).toEqual([]);
   });
 });
