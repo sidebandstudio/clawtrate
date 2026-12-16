@@ -23,7 +23,9 @@ const wrapLines = (page: Page) => reader(page).getByRole("button", { name: "Wrap
 async function openData(page: Page, theme: "dark" | "light" = "dark", extra = "") {
   await openFixture(page, `${FILES}&files=kinds${extra}`, theme);
   await listed(page);
-  await filesPanel(page).locator(".file-row", { hasText: "Otto's workspace" }).click();
+  await filesPanel(page)
+    .getByRole("button", { name: "Otto's workspace, all files, by folder" })
+    .click();
   await filesPanel(page).locator('[data-row="folder:data"]').click();
   await expect(page.getByRole("heading", { name: "data" })).toBeFocused();
 }

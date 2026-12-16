@@ -7,6 +7,7 @@ import {
   LINK_GONE,
   type ClientFrame,
   type Payload,
+  type RefusalKind,
   type ServerFrame,
 } from "@clawtrate/engine/wire";
 import { NotAvailable, OutcomeUnknownError, ReadCutOff } from "./errors.ts";
@@ -16,22 +17,29 @@ export const NOT_CONNECTED = "Not connected to the engine.";
 /**
  * The engine refused a command, a read or a call, in its own words; `taskId` when it was refused
  * for one task the command named (a link a message can't make), as the command named it, and with
- * it `linkState` when that task is archived or gone.
+ * it `linkState` when that task is archived or gone; `kind` when the engine said what the refusal
+ * is about (`RefusalKind`).
  */
 export class EngineRefusal extends Error {
   readonly reason: string;
   // Plain fields, not `declare`: the phone's bundler (Babel) refuses `declare` on a class field.
   readonly taskId: string | undefined;
   readonly linkState: RefusedLinkState | undefined;
+  readonly kind: RefusalKind | undefined;
 
-  constructor(reason: string, taskId?: string, linkState?: RefusedLinkState) {
+  constructor(reason: string, taskId?: string, linkState?: RefusedLinkState, kind?: RefusalKind) {
     super(reason);
     this.name = "EngineRefusal";
     this.reason = reason;
     this.taskId = taskId;
     this.linkState = taskId === undefined ? undefined : linkState;
+    this.kind = kind;
   }
 }
+
+/** A result frame's `kind`, only one this client knows: a newer engine's other kinds are dropped. */
+const kindOf = (kind: unknown): RefusalKind | undefined =>
+  kind === "active-run" ? kind : undefined;
 
 /** What has become of a task a link is refused for, by the engine's own sentence for it. */
 export const linkStateOf = (reason: string): RefusedLinkState | undefined =>
@@ -149,7 +157,10 @@ export function createRequests(prefix: string) {
         const unknown = frame.reason === `unknown ${entry.frame.t}`;
         if (unknown) return entry.reject(new NotAvailable());
         const taskId = frame.t === "result" ? frame.taskId : undefined;
-        return entry.reject(new EngineRefusal(frame.reason, taskId, linkStateOf(frame.reason)));
+        const kind = frame.t === "result" ? kindOf(frame.kind) : undefined;
+        return entry.reject(
+          new EngineRefusal(frame.reason, taskId, linkStateOf(frame.reason), kind),
+        );
       }
       if (frame.t === "answer") return entry.resolve(frame.value);
       entry.resolve({ sequence: frame.sequence, made: frame.made });

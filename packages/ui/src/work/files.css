@@ -263,11 +263,42 @@
   grid-column: 2;
 }
 
-/* The workspace row closes the task's list. */
-.files-workspace {
-  margin-top: 12px;
-  padding-top: 10px;
+/* "Workspace" at the Library's foot, whatever its length: the tab fills the pane's height, and the
+   foot is held at its bottom edge while the lists scroll above it. */
+#work-tabpanel-files:not([hidden]):has(> .files > .files-foot) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.work-sections:has(> #work-tabpanel-files:not([hidden]) > .files > .files-foot) {
+  scroll-padding-bottom: 80px;
+}
+
+.files:has(> .files-foot) {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+
+.files-foot {
+  position: sticky;
+  bottom: calc(-1 * var(--space-5));
+  z-index: 1;
+  margin: auto calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
+  padding: 8px calc(var(--space-5) - 10px);
   border-top: 1px solid var(--border);
+  background: var(--bg-pane);
+}
+
+/* One line: the folder, the word and the chevron, centred in the row. */
+.files-foot .file-row {
+  grid-template-rows: auto;
+  font-weight: var(--weight-medium);
+}
+
+.files-foot .file-row > :is(.file-icon, .chevron) {
+  grid-row: 1;
 }
 
 .skeleton-row {

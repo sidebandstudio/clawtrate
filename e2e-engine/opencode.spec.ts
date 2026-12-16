@@ -10,6 +10,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { REPLY, startOpenCodeEngine } from "./opencode-engine.ts";
 import { settingsPage } from "./settings-page.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const PICTURES = process.env.CLAWTRATE_OPENCODE_PICTURES;
 
@@ -170,7 +171,7 @@ test("F-754: a bot made on OpenCode starts on its own model, answers, and shows 
 
     if (!(await page.getByTestId("work-panel").isVisible()))
       await page.keyboard.press("ControlOrMeta+\\");
-    await page.getByRole("button", { name: "Bot settings" }).click();
+    await openBotSettings(page);
     const runsOn = page.getByTestId("bot-settings").locator('[data-bs="subscription"]');
     await expect(runsOn).toHaveAccessibleName(/^Runs on, OpenCode\b/);
     await picture(page, "runs-on-row");

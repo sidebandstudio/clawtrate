@@ -1,7 +1,7 @@
 // The Work pane's Instructions tab: AGENTS.md typed in and saved through the bot's file write, a
 // save that fails keeping what was typed, and what isn't the person's to edit drawn as text, never
 // as a field. Mounted through the real component on a stand-in bridge. Every name is made up.
-import type { ClawtrateBridge, InstructionRead } from "@clawtrate/core";
+import { GUIDES_SECTION, type ClawtrateBridge, type InstructionRead } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -196,6 +196,32 @@ describe("the Instructions tab", () => {
     await type("Plans my week.");
     await press("Save");
     expect(writes).toEqual([{ name: "AGENTS.md", content: `${GUIDE}Plans my week.` }]);
+  });
+
+  it("Clawtrate's part reads as formatted text, without its markers or notice", async () => {
+    guide = `${GUIDES_SECTION}\n`;
+    // Markdown listens for copies on the page; this test has no page.
+    vi.stubGlobal("document", { addEventListener: () => {}, activeElement: null });
+    await open();
+    const guidance = all((node) => node.props["data-testid"] === "instructions-guidance")[0]!;
+    await act(async () =>
+      (guidance.findAll((node) => node.type === "button")[0]!.props.onClick as () => void)(),
+    );
+    const words = (node: Instance): string =>
+      typeof node === "string"
+        ? node
+        : ((node as unknown as { children?: unknown[] }).children ?? [])
+            .map((child) => words(child as Instance))
+            .join("");
+    const text = words(guidance);
+    expect(text).toContain("Clawtrate keeps this part of AGENTS.md separate from your edits.");
+    expect(text).not.toContain("<!--");
+    expect(text).not.toContain("clawtrate:guides");
+    expect(guidance.findAll((node) => node.type === "pre")).toHaveLength(0);
+    const heading = guidance.findAll((node) => node.type === "h2")[0]!;
+    expect(words(heading)).toBe("How you talk to your person");
+    expect(guidance.findAll((node) => node.type === "textarea")).toHaveLength(0);
+    vi.stubGlobal("document", undefined);
   });
 
   it("with no part of Clawtrate's in the file (as on the engine), nothing read only is shown", async () => {

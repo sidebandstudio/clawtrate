@@ -945,8 +945,8 @@ test("F-234: a Usage page kept out of view asks for no recount, and asks once sh
           window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
         ).clawtrateFixture.sent.filter((each) => each.type === "refreshUsage").length,
     );
-  // Details shown, then another bot and back: Otto's Settings tab, out of view, keeps its page.
-  await page.getByRole("tab", { name: "Details" }).click();
+  // Back to a tab, then another bot and back: Otto's Settings page, out of view, keeps its page.
+  await page.getByRole("button", { name: "Back", exact: true }).click();
   const before = await recounts();
   await page
     .getByTestId("bot-list")

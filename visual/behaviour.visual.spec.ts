@@ -402,7 +402,8 @@ test.describe("the Work pane", () => {
     await expect(work).toBeVisible();
     await expect(work).not.toHaveAttribute("role", "dialog");
     const width = (await page.locator(".conversation").boundingBox())!.width;
-    expect(width).toBeGreaterThanOrEqual(600);
+    // Docked from a main pane of 960 px: the 392 px pane leaves the conversation 568 px.
+    expect(width).toBeGreaterThanOrEqual(568);
 
     await page.locator(".transcript").focus();
     await page.setViewportSize({ width: 1239, height: 800 });

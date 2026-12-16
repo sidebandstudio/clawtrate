@@ -121,6 +121,45 @@ export function fixtureBots(): Bot[] {
   ];
 }
 
+/** Names and roles for the bots `crowdBots` adds. Invented. */
+const CROWD = [
+  ["Ada", "finance"],
+  ["Bram", "travel"],
+  ["Clove", "recipes"],
+  ["Dex", "code review"],
+  ["Ember", "garden"],
+  ["Fable", "reading list"],
+  ["Gus", "fitness"],
+  ["Hazel", "school"],
+  ["Iris", "photos"],
+  ["Jett", "car upkeep"],
+  ["Kit", "inbox"],
+  ["Lumen", "news"],
+] as const;
+
+/**
+ * The scene's bots and more, to `total` bots in the list: the gateway's own `main` stays out of
+ * view beside the Main Bot (F-562), so it is not counted. A name repeats with a number after the
+ * first round. No pictures, no tasks.
+ */
+export function crowdBots(bots: readonly Bot[], total: number): Bot[] {
+  const listed = bots.filter((bot) => bot.id !== "main").length;
+  const extra = Array.from({ length: Math.max(0, total - listed) }, (_, index): Bot => {
+    const [name, theme] = CROWD[index % CROWD.length]!;
+    const round = Math.floor(index / CROWD.length);
+    return {
+      id: `crowd-${index + 1}`,
+      name: round === 0 ? name : `${name} ${round + 1}`,
+      emoji: null,
+      avatarUrl: null,
+      theme,
+      model: "scripted/dev-1",
+      isDefault: false,
+    };
+  });
+  return [...bots, ...extra];
+}
+
 type TaskSpec = {
   slug: string;
   title: string;

@@ -4,7 +4,13 @@
 // Settings page (`useInstructionsEditor`): a draft outlives the pane and the window, and a save is
 // held to the file as it was read, so a file changed elsewhere is shown, never overwritten unasked.
 
-import type { ConnectionState, HostInfo, InstructionFile, InstructionRead } from "@clawtrate/core";
+import {
+  guideReading,
+  type ConnectionState,
+  type HostInfo,
+  type InstructionFile,
+  type InstructionRead,
+} from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import {
   BackIcon,
@@ -178,9 +184,14 @@ export function InstructionsTab({
   );
 }
 
-/** Clawtrate's own part of the file: shown, folded, and never a field. */
+/**
+ * Clawtrate's own part of the file: shown, folded, and never a field. Its markers and notice are
+ * left out and the rest is drawn as a message's Markdown is; a section out of shape is shown as
+ * its text.
+ */
 function Guidance({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
+  const reading = guideReading(text);
   return (
     <div className="ins-guidance" data-testid="instructions-guidance">
       <button
@@ -196,8 +207,8 @@ function Guidance({ text }: { text: string }) {
       </button>
       {open && (
         <div id="instructions-guidance-text">
-          <p>Clawtrate keeps this part of AGENTS.md apart from your edits.</p>
-          <pre>{text.trimEnd()}</pre>
+          <p>Clawtrate keeps this part of AGENTS.md separate from your edits.</p>
+          {reading === null ? <pre>{text.trimEnd()}</pre> : <Markdown text={reading} />}
         </div>
       )}
     </div>
