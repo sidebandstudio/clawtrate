@@ -338,6 +338,8 @@ async function holdClosed(
         schema: held.schema,
         reads: SCHEMA_VERSION,
         detail: held.detail,
+        // Run by its own service: a restart of it, `service install`, tries again.
+        service: options.runsOnItsOwn === true,
       };
       control = await startControlSocket(
         home,

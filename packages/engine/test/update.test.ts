@@ -1718,7 +1718,7 @@ describe("an update that migrates the record", () => {
     );
     const [aside] = homeFiles(s).filter((name) => name.startsWith("record.after-"));
     expect(said).toBe(
-      `The new version did not come up, so the engine is back on 1.0.0, the version it ran before. Its record is as it was before the update, and the record 2.0.0 changed is kept in ${s.home} as ${aside} until ${readableDate(keptUntil(aside!)!)}.`,
+      `2.0.0 could not start, so the engine is back on 1.0.0, the version it ran before. Its record is as it was before the update. The record 2.0.0 changed is kept in ${s.home} as ${aside} until ${readableDate(keptUntil(aside!)!)}.`,
     );
   });
 
@@ -1873,7 +1873,7 @@ describe("after an update that migrated the record", () => {
     const copy = copyName(BEFORE, KEPT_MS);
     await expect(runUpdate(s.options(["--back"], { version: "2.0.0" }))).rejects.toThrow(
       new Refusal(
-        `1.0.0, the version kept from before, reads the engine's record only up to schema ${BEFORE}, and the update brought it to schema ${SCHEMA_VERSION}, so 1.0.0 could not open it. Nothing is changed; the engine stays on 2.0.0. To go on, update again when a newer version is out. The record from before the update is kept in ${s.home} as ${copy} until ${readableDate(KEPT_MS)}.`,
+        `Can't go back to 1.0.0: the update changed the engine's record, and 1.0.0 can't read it now. Nothing is changed; the engine stays on 2.0.0. To move off 2.0.0, update when a newer version is out. A copy of the record from before the update is kept in ${s.home} as ${copy} until ${readableDate(KEPT_MS)}.`,
         "record-newer",
       ),
     );

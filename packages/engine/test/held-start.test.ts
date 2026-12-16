@@ -268,7 +268,8 @@ describe("a start that migrates", () => {
     expect(await runStatus(asked)).toBe(1);
     const reason = (await status(home)).detail as string;
     expect(out.join("")).toBe(
-      `The engine 2.0.0 is not open to apps: its start failed 3 times in a row before it opened, so it stopped bringing its record to schema ${SCHEMA_VERSION}. The record is as it was before, at schema ${BEFORE}. Its last reason: ${reason} To go back to the version before: clawtrate-engine update --back\n`,
+      // Started by hand, not by its service: no command restarts it, so none is said.
+      `The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed and has left its record as it was before the update. The last failure: ${reason} To go back to the version before, run \`clawtrate-engine update --back\`.\n`,
     );
     out.length = 0;
     expect(await runStatus({ ...asked, argv: [...asked.argv, "--json"] })).toBe(1);
@@ -282,10 +283,52 @@ describe("a start that migrates", () => {
         schema: BEFORE,
         reads: SCHEMA_VERSION,
         detail: reason,
+        service: false,
       },
     });
     await held.close();
     expect(rowsAt(record)).toEqual(before);
+    // Its service restarting it, as `service install` does, tries again: the port free now, it
+    // migrates, stays closed, and opens.
+    const clock = manualClock();
+    const again = startEngine(options(home, { clock, port, runsOnItsOwn: true }));
+    await until(home, "settling");
+    expect((await status(home)).reason).toBe("settling");
+    out.length = 0;
+    expect(await runStatus(asked)).toBe(1);
+    expect(out.join("")).toBe(
+      "The engine 2.0.0 is starting. It has changed its record for the new version and opens to apps in a few seconds.\n",
+    );
+    clock.advance(CLOSED_MS);
+    const opened = await again;
+    await opened.close();
+    expect(markAt(record)).toBe(SCHEMA_VERSION);
+  });
+
+  it("held when run by its service, says the command that makes it try again", async () => {
+    const { home } = oldHome();
+    const taken = createServer();
+    const port = await freePort();
+    await new Promise<void>((resolve) => taken.listen(port, "127.0.0.1", resolve));
+    onTestFinished(() => new Promise<void>((resolve) => taken.close(() => resolve())));
+    for (let failure = 1; failure <= MAX_FAILED_STARTS; failure += 1) {
+      await expect(
+        startEngine(options(home, { clock: manualClock(), port, runsOnItsOwn: true })),
+      ).rejects.toThrow(PortTakenError);
+    }
+    const held = await startEngine(
+      options(home, { clock: manualClock(), port, runsOnItsOwn: true }),
+    );
+    onTestFinished(() => held.close());
+    const out: string[] = [];
+    const stdout = new Writable({
+      write: (chunk: Buffer, _encoding, done) => (out.push(chunk.toString("utf8")), done()),
+    });
+    expect(await runStatus({ argv: ["--home", home], personHome: home, platform, stdout })).toBe(1);
+    const reason = (await status(home)).detail as string;
+    expect(out.join("")).toBe(
+      `The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed and has left its record as it was before the update. The last failure: ${reason} To try again once the cause is fixed, run \`clawtrate-engine service install\`. To go back to the version before, run \`clawtrate-engine update --back\`.\n`,
+    );
   });
 
   it("puts the record back when it is stopped while closed", async () => {

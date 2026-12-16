@@ -517,22 +517,33 @@ export async function runStatus(options: ControlCommandOptions): Promise<number>
 function closedStatus(home: string, said: ControlAnswer & { ok: false }): object {
   const { version, schema } = said;
   if (said.reason === "settling") return { running: false, home, starting: true, version, schema };
-  const { why, failures, reads, detail } = said;
-  return { running: false, home, held: { why, version, failures, schema, reads, detail } };
+  const { why, failures, reads, detail, service } = said;
+  return {
+    running: false,
+    home,
+    held: { why, version, failures, schema, reads, detail, service: service === true },
+  };
 }
 
 /** What `status` says of an engine not open to apps. */
 function closedLine(said: ControlAnswer & { ok: false }): string {
-  const { version, schema, failures, reads, detail } = said as Record<string, unknown>;
+  const { version, failures, detail, service } = said as Record<string, unknown>;
   if (said.reason === "settling") {
-    return `The engine ${String(version)} is starting: it brought its record to schema ${String(schema)} and opens to apps in a few seconds.\n`;
+    return `The engine ${String(version)} is starting. It has changed its record for the new version and opens to apps in a few seconds.\n`;
   }
   const told = typeof detail === "string" && detail !== "" ? detail : "it ended before it said why";
   const why = /[.!?]$/.test(told) ? told : `${told}.`;
+  // A start after a hold tries again: for an engine its service runs, `service install` restarts
+  // it. One started any other way has no command that does, so none is said.
+  const again =
+    service === true
+      ? " To try again once the cause is fixed, run `clawtrate-engine service install`."
+      : "";
+  const back = " To go back to the version before, run `clawtrate-engine update --back`.";
   if (said.why === "no-copy") {
-    return `The engine ${String(version)} is not open to apps: it could not keep a copy of its record before bringing it to schema ${String(reads)} (${told}), so it changed nothing. The record is at schema ${String(schema)}. To go back to the version before: clawtrate-engine update --back\n`;
+    return `The engine ${String(version)} is not open to apps. It could not keep a copy of its record before changing it (${told}), so it is staying closed and has changed nothing.${again}${back}\n`;
   }
-  return `The engine ${String(version)} is not open to apps: its start failed ${String(failures)} times in a row before it opened, so it stopped bringing its record to schema ${String(reads)}. The record is as it was before, at schema ${String(schema)}. Its last reason: ${why} To go back to the version before: clawtrate-engine update --back\n`;
+  return `The engine ${String(version)} is not open to apps. It failed to start ${String(failures)} times in a row, so it is staying closed and has left its record as it was before the update. The last failure: ${why}${again}${back}\n`;
 }
 
 /**

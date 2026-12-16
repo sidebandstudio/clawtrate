@@ -1189,9 +1189,9 @@ async function goBackFrom(
     const record =
       aside === undefined
         ? ""
-        : ` Its record is as it was before the update, and the record ${to} changed is kept in ${pending.home} as ${aside.name} until ${readableDate(aside.until)}.`;
+        : ` The record ${to} changed is kept in ${pending.home} as ${aside.name} until ${readableDate(aside.until)}.`;
     throw new Refusal(
-      `The new version did not come up, so the engine is back on ${from}, the version it ran before.${record}`,
+      `${to} could not start, so the engine is back on ${from}, the version it ran before. Its record is as it was before the update.${record}`,
       "rolled-back",
     );
   }
@@ -1523,10 +1523,10 @@ async function goBack(
     const kept =
       service === undefined || copy === undefined
         ? ""
-        : ` The record from before the update is kept in ${service.home} as ${copy.name} until ${readableDate(copy.until)}.`;
+        : ` A copy of the record from before the update is kept in ${service.home} as ${copy.name} until ${readableDate(copy.until)}.`;
     throw refuse(
       "record-newer",
-      `${to}, the version kept from before, reads the engine's record only up to schema ${reads}, and the update brought it to schema ${schema}, so ${to} could not open it. Nothing is changed; the engine stays on ${from}. To go on, update again when a newer version is out.${kept}`,
+      `Can't go back to ${to}: the update changed the engine's record, and ${to} can't read it now. Nothing is changed; the engine stays on ${from}. To move off ${from}, update when a newer version is out.${kept}`,
     );
   }
   const { running } = await switchTo(options, root, from, to, waits, { back: true });
