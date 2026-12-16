@@ -3,7 +3,7 @@
 // in a temporary folder that nothing runs. No installer or agent program is ever started. On a
 // paired connection, Claude Code's sign-in by code is a stand-in that prints a made-up address and
 // takes what is written to it; Codex's device way answers a made-up page and code.
-import { chmodSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   CLAUDE_SIGN_IN,
@@ -24,13 +24,20 @@ import {
   type ClawtrateState,
   type EngineAgent,
 } from "@clawtrate/core";
-import { LOOK_AGAIN_MS, type AwayChild, type SetUpChild, type SetUpEnd } from "@clawtrate/engine";
+import {
+  LOOK_AGAIN_MS,
+  ownEnvironment,
+  type AwayChild,
+  type SetUpChild,
+  type SetUpEnd,
+} from "@clawtrate/engine";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { PROGRAM } from "../../agents/test/windows-host.ts";
+import { windowsPrepared } from "../../engine/test/setup-fixtures.ts";
 import { BridgeProvider } from "../../ui/src/bridge.tsx";
 import { RunEnding } from "../../ui/src/LiveTurn.tsx";
 import { FirstRun } from "../../ui/src/setup/FirstRun.tsx";
@@ -54,17 +61,30 @@ const PASTED = "made-up-pasted-code-91d2#state-4b";
 const DEVICE_PAGE = "https://auth.example.test/codex/device-made-up-page-5e1";
 const SHORT_CODE = "MADE-UP-0A9";
 
-/** Two scripted agents, the stand-ins the engine sets them up with, and the engine. */
-async function setUp(options: { claudeTurns?: (readonly ScriptStep[])[] } = {}) {
+/**
+ * Two scripted agents, the stand-ins the engine sets them up with, and the engine. With `windows`,
+ * the engine sets them up as on Windows: into the person's own folders, on its PATH, with the
+ * installer's preparation made by `windowsPrepared`.
+ */
+async function setUp(options: { claudeTurns?: (readonly ScriptStep[])[]; windows?: boolean } = {}) {
   const folder = tempDir("first-run-path-");
+  const windows = options.windows === true;
+  const person = tempDir("first-run-person-");
+  const home = windows ? realpathSync.native(person) : realpathSync(person);
+  const env = windows
+    ? ownEnvironment({ Path: "", USERPROFILE: home }, "win32", home)
+    : { PATH: folder };
   const signed: Record<Agent, boolean> = { claude: false, codex: false };
   let opened!: () => void;
   const firstLook = new Promise<void>((resolve) => (opened = resolve));
   // On Windows it starts as a program does; nothing runs it.
   const place = (agent: Agent) => {
     const text = process.platform === "win32" ? PROGRAM : "#!/bin/sh\nexit 3\n";
-    writeFileSync(join(folder, programFile(agent)), text);
-    chmodSync(join(folder, programFile(agent)), 0o755);
+    // Where its Windows installer puts it: Claude Code's folder, then Codex's.
+    const at = windows ? env.Path!.split(";")[agent === "claude" ? 0 : 1]! : folder;
+    mkdirSync(at, { recursive: true });
+    writeFileSync(join(at, programFile(agent)), text);
+    chmodSync(join(at, programFile(agent)), 0o755);
   };
   // Each agent finds its program as its sessions do, which is what the engine checks a sign-in by.
   const agentOf = (agent: Agent) =>
@@ -141,13 +161,13 @@ async function setUp(options: { claudeTurns?: (readonly ScriptStep[])[] } = {}) 
       ["claude", agentOf("claude")],
       ["codex", agentOf("codex")],
     ]),
-    env: { PATH: folder },
+    env,
     computer: { host: "studio", os: "macOS 26.1", arch: "arm64" },
     setUp: {
-      start,
+      start: windows ? windowsPrepared(start) : start,
       startAway,
-      platform: "darwin",
-      home: realpathSync(tempDir("first-run-person-")),
+      platform: windows ? "win32" : "darwin",
+      home,
       fetch: async () => ({
         status: 200,
         location: null,
@@ -281,7 +301,8 @@ describe("the first-run page on the engine", () => {
   });
 
   it("installs once for two presses, and Ready comes only from the look", async () => {
-    const run = await setUp();
+    // As this computer's engine installs: on Windows, its own way.
+    const run = await setUp({ windows: process.platform === "win32" });
     run.opened();
     await until(run.client, (state) => row(state, "claude")?.state === "not-found");
     const first = run.apply({ type: "installAgent", agent: "claude" });
@@ -316,7 +337,7 @@ describe("the first-run page on the engine", () => {
   });
 
   it("says how an install that ended badly ended", async () => {
-    const run = await setUp();
+    const run = await setUp({ windows: process.platform === "win32" });
     run.opened();
     await until(run.client, (state) => row(state, "codex")?.state === "not-found");
     const install = run.apply({ type: "installAgent", agent: "codex" });
