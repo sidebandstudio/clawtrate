@@ -163,6 +163,12 @@ export const isSettleId = (id: unknown): id is string =>
 /** The most of a call's input, as JSON, a work item keeps (`WorkItem.input`). */
 export const ITEM_INPUT_MAX_BYTES = 64 * 1024;
 
+/**
+ * The line earlier engines wrote in a task when a restart stopped its turn. The turn's own
+ * `engine-restarted` says it now, so apps leave this line out.
+ */
+export const RESTARTED_LINE = "Stopped because the engine restarted";
+
 export const MAX_REACTION_BYTES = 64;
 /** A message has at most this many different reactions. */
 export const MAX_MESSAGE_REACTIONS = 8;
@@ -656,14 +662,20 @@ export interface AgentRequest {
  * can stand in for it, and is otherwise refused (`NOT_OFFERED_LINE`): nothing lists, makes or runs
  * it.
  */
-export const KNOWN_AGENTS = ["codex", "claude", "opencode", "kiro"] as const;
+export const KNOWN_AGENTS = ["codex", "claude", "opencode", "kiro", "copilot"] as const;
 /** An agent kind this engine knows, offered or not. */
 export type KnownAgent = (typeof KNOWN_AGENTS)[number];
 /** An agent a bot can run on: one this engine knows. Whether it is offered is `isOffered`'s. */
 export type BotAgent = KnownAgent;
 
+/**
+ * The agent kinds an app reads when it names none as it connects (`connection.understands` with
+ * `agents`): every app released before it. Such an app is sent nothing of any other kind.
+ */
+export const KINDS_READ_UNNAMED: readonly KnownAgent[] = ["codex", "claude"];
+
 /** The agents a released build offers. Adding a kind here offers it everywhere. */
-const RELEASED: readonly BotAgent[] = ["codex", "claude"];
+const RELEASED: readonly BotAgent[] = ["codex", "claude", "opencode", "kiro"];
 
 /** The agents offered now, in `KNOWN_AGENTS`' order; changed only by `offerUnreleased`. */
 const offered: BotAgent[] = [...RELEASED];
@@ -722,6 +734,7 @@ export const CHOICE_REQUIRED: Readonly<Record<KnownAgent, boolean>> = {
   claude: false,
   opencode: true,
   kiro: true,
+  copilot: true,
 };
 
 /**
@@ -737,16 +750,25 @@ export const SIGN_IN_COMMANDS: Readonly<Record<KnownAgent, string>> = {
   codex: "codex login",
   opencode: "opencode auth login",
   kiro: "kiro-cli login",
+  copilot: "copilot login",
 };
 
 /** Why a message to a bot whose agent needs a chosen model, and has none, is not sent. */
 export const CHOICE_NEEDED_LINE = "Choose a model for this bot first.";
+/**
+ * Why a message to a bot is not sent when its first word is a slash command, for each agent whose
+ * program runs a command of its own from a message's start, where one could turn its asking off.
+ */
+export const SLASH_COMMAND_LINES: Readonly<Partial<Record<KnownAgent, string>>> = {
+  copilot: "Copilot bots don't take slash commands. Start your message with a word.",
+};
 /** Each agent's program as a person knows it: what a line in a task names it. */
 export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
   codex: "Codex",
   claude: "Claude Code",
   opencode: "OpenCode",
   kiro: "Kiro",
+  copilot: "GitHub Copilot",
 };
 /** `full`: the bot never asks. `ask`: it asks before acting. */
 export const PERMISSIONS = ["full", "ask"] as const;
@@ -1017,6 +1039,25 @@ export type AgentState =
 export type SignInEnd = "finished" | "not-finished" | "code-refused" | "expired" | "failed";
 
 /**
+ * `agent.ask`'s answer: one question's reply from a subscription's agent, outside any bot or task.
+ * Text, or, when a shape was asked for, the JSON value that fits it. Data for the app alone, never
+ * an instruction to it. Asked only by an app that calls it: nothing of it goes to any other.
+ */
+export interface AgentAskAnswer {
+  answer: unknown;
+}
+
+/** `agent.ask.stop`'s answer: this connection's question was stopped, or there was none. */
+export interface AgentAskStop {
+  result: "stopped" | "none";
+}
+
+/** `agent.ask.subscriptions`'s answer: the subscriptions whose agent can answer a question. */
+export interface AgentAskSubscriptions {
+  subscriptions: string[];
+}
+
+/**
  * A model an agent's program offers, as the program named it: text to show, never instructions.
  * Each text is one line of at most `MODEL_TEXT_MAX_CHARS` characters.
  */
@@ -1072,6 +1113,12 @@ export interface ShellAgent {
   modelsAt: number | null;
   /** When the last look at it ended; null before the first. */
   lookedAt: number | null;
+  /**
+   * Whether a bot on it can be held to ask first: false for an agent that asks only as its own
+   * settings say (its adapter's `ownPermissions`), whose bots the app shows no asks-first setting.
+   * Absent from an engine from before it.
+   */
+  canAskFirst?: boolean;
   /** Whether this engine may run `installCommand` and start the sign-in here. */
   canInstall: boolean;
   canSignIn: boolean;

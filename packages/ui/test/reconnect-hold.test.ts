@@ -66,8 +66,8 @@ describe("F-287: a task confirmed writable on the engine", () => {
 
 describe("F-287: Send while its engine connection comes back", () => {
   it("waits while offline on the engine the task was confirmed on", () => {
-    expect(hold()).toBe(OTHER_WORDS.holding);
-    expect(hold({ connection: connection({ status: "connecting" }) })).toBe(OTHER_WORDS.holding);
+    expect(hold()).toBe(OTHER_WORDS.away);
+    expect(hold({ connection: connection({ status: "connecting" }) })).toBe(OTHER_WORDS.away);
   });
 
   it("waits once back until this chat's catch-up has come, then lets go", () => {

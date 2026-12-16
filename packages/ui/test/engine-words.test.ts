@@ -128,6 +128,71 @@ describe("the not-run line on the engine", () => {
   });
 });
 
+describe("F-102: a failed turn's card on the engine words what its record says", () => {
+  const transcript = {
+    ...emptyActivity,
+    sessionKey: "agent:otto:task",
+    status: "ready",
+    items: [],
+    runs: [],
+    outbox: [],
+    error: null,
+    hasMore: false,
+  } as unknown as Transcript;
+  /** The card's reason for a turn handed to the agent that failed with `kind` and `message`. */
+  const reason = (
+    kind: string | null,
+    message: string,
+    /** Null: on a gateway. */
+    connection: { engine: true; computer: string } | null = MAC,
+  ) => {
+    const run: Run = {
+      ...newRun("run-1", { state: "running", origin: "local", bound: true }, NOW),
+      state: "failed",
+      outcomeKnown: true,
+      reportedStartAt: NOW,
+      endedAt: NOW + 300,
+      error: { message, kind },
+    };
+    const on = connection ?? undefined;
+    const ending = endingOf(run, transcript, on)!;
+    expect(ending.kind).toBe("failed");
+    return turnErrorOf(run, ending as never, transcript, "agent:otto:task", "Otto", on).reason;
+  };
+
+  it("says each kind as the record types it, never a refusal", () => {
+    expect(reason("process-ended", "claude exited with code 1")).toBe(
+      "The agent program stopped before the turn finished.",
+    );
+    expect(reason("usage-limit", "You've hit your limit")).toBe("This turn hit a usage limit.");
+    expect(reason("not-found", "spawn claude ENOENT")).toBe("The agent program isn't on this Mac.");
+    expect(reason("not-signed-in", "Invalid API key", { engine: true, computer: "studio" })).toBe(
+      "The agent program isn't signed in on studio.",
+    );
+    expect(reason("auth-required", "Authentication required")).toBe(
+      "This model needs a sign-in with its provider.",
+    );
+  });
+
+  it("says the reason is under Details for another failure, and none was given with no words", () => {
+    expect(reason("other", "Codex ended the turn early (max_tokens)")).toBe(
+      "The reason is under Details.",
+    );
+    expect(reason(null, "The agent's program ended.")).toBe("The reason is under Details.");
+    expect(reason("other", "")).toBe("No reason was given.");
+    // Words that say more still say it.
+    expect(reason("other", "Connection error: socket hang up")).toBe(
+      "The connection to the model's provider dropped.",
+    );
+  });
+
+  it("keeps a gateway's words", () => {
+    expect(reason("process-ended", "claude exited with code 1", null)).toBe(
+      "The model's provider refused the request.",
+    );
+  });
+});
+
 describe("the machine's name", () => {
   it("is this Mac, its name, or your machine; at a sentence's head, capitalised only as words", () => {
     expect(machineName({ computer: "this Mac" })).toBe("this Mac");
@@ -155,7 +220,7 @@ describe("each changed line, on the engine and on a gateway", () => {
     // Kept on disk, and still gone for the app: the keep list doesn't contradict the line above.
     const own = { ...read, workspace: null };
     expect(deleteLines("Otto", own, false, "this Mac").stays[0]).toBe(
-      "Its tasks and routines, on disk only; the app can't bring them back",
+      "Its tasks and routines stay on this computer's disk; the app can't bring them back",
     );
     expect(deleteLines("Otto", own, false).stays[0]).toBe(
       "Its workspace folder, with its files and memory",

@@ -30,16 +30,22 @@ export const AGENT_FACTS: Readonly<
   kiro: {
     name: "Kiro",
     maker: "Kiro",
-    plan: "Kiro",
+    plan: "Your Kiro plan",
     account: "Kiro sign-in",
+  },
+  copilot: {
+    name: "GitHub Copilot",
+    maker: "GitHub",
+    plan: "Your Copilot plan",
+    account: "GitHub account",
   },
 };
 
 /**
  * The agents a person installs and signs in to in a terminal of their own: their row shows the
- * command to run and Check again. The first run lists one only once it is on the computer.
+ * command to run and Check again.
  */
-export const BY_HAND: readonly EngineAgentKind[] = ["opencode"];
+export const BY_HAND: readonly EngineAgentKind[] = ["opencode", "kiro", "copilot"];
 
 /** How an install that didn't finish ended, first in its sentence. */
 export const INSTALL_ENDS: Partial<Record<Failure, (name: string, where: string) => string>> = {
@@ -52,8 +58,10 @@ export const INSTALL_ENDS: Partial<Record<Failure, (name: string, where: string)
 
 export const FIRST_RUN_WORDS = {
   welcome: "Welcome to Clawtrate",
-  lead: "Your bots run on Claude Code or Codex, on a plan you already pay for.",
+  lead: "Your bots run on an agent you already have, on your own plan.",
   part: "What your bots run on",
+  /** The row the agents that aren't on the computer fold under. */
+  moreAgents: "More agents",
   setUpBoth: "Set up both",
   looking: (where: string) => `Looking on ${where}…`,
   notHere: (where: string) => `Not on ${where}.`,

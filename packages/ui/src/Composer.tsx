@@ -98,6 +98,12 @@ import {
 } from "./work/reading-ask.ts";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
 import { draggedThread } from "./thread-links.ts";
+import {
+  THEME_ROW,
+  themeCommandOf,
+  useThemeCommand,
+  withThemeRow,
+} from "./appearance/designer/theme-command.ts";
 
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
 
@@ -535,6 +541,15 @@ export function Composer({
     [],
   );
   const [menuRows, setMenuRows] = useState<MenuState | null>(null);
+  // `/theme`: the app's own command where the engine can ask a question, and the theme it saved.
+  const themeCommand = useThemeCommand();
+  const [themeSaved, setThemeSaved] = useState<{ name: string; undo(): void } | null>(null);
+  // Whether it is the app's here is read only once the box needs to know.
+  const { check: checkTheme } = themeCommand;
+  const wantsTheme = picker?.trigger === "/" || text.startsWith("/the");
+  useEffect(() => {
+    if (wantsTheme) void checkTheme();
+  }, [wantsTheme, checkTheme]);
   // A read that answers after this composer is gone (another task or gateway) asks nothing more.
   useEffect(
     () => () => {
@@ -749,6 +764,29 @@ export function Composer({
    */
   const sendAs = useCallback(
     async (how: SendMode | "new-task") => {
+      // `/theme` at the very start of the box, with nothing else to send, where the engine can
+      // ask a question: never a message. Anywhere else it is sent as any message is.
+      const theme =
+        files.length === 0 &&
+        tokens.length === 0 &&
+        quotes.length === 0 &&
+        linked.length === 0 &&
+        reading === null
+          ? themeCommandOf(text)
+          : undefined;
+      const themeIds = theme ? await themeCommand.check() : null;
+      if (theme && themeIds !== null) {
+        // One question at a time: the box holds its words until it ends.
+        if (themeCommand.asking) return;
+        setThemeSaved(null);
+        const end = await themeCommand.run(theme.words, themeIds);
+        if ("saved" in end) setThemeSaved(end.saved);
+        if ("saved" in end || "opened" in end) setText("");
+        // A failure keeps the words in the box.
+        else if ("failure" in end) onNotice({ title: end.failure, reason: null });
+        focusRef.current?.focus();
+        return;
+      }
       if (!canSend) {
         // Waiting for the chat's own read: nothing is sent, and the draft stays as it is.
         if (holding !== null) return;
@@ -990,6 +1028,8 @@ export function Composer({
       }
     },
     [
+      themeCommand,
+      focusRef,
       reading,
       canSend,
       holding,
@@ -1174,9 +1214,14 @@ export function Composer({
       readMenu("/", live.query, false);
   };
   const queryTooLong = picker !== null && picker.query.length > MAX_MENU_QUERY_CHARS;
+  // The app's own `/theme` comes first among the "/" rows, ahead of any agent command so named.
+  const listedRows =
+    menuRows?.rows && menuRows.trigger === "/" && themeCommand.on
+      ? withThemeRow(menuRows.rows)
+      : menuRows?.rows;
   const matchedRows =
-    picker && !queryTooLong && menuRows?.trigger === picker.trigger && menuRows.rows
-      ? menuRows.rows.filter((row) => {
+    picker && !queryTooLong && menuRows?.trigger === picker.trigger && listedRows
+      ? listedRows.filter((row) => {
           // While Undo takes a skill off, nothing is attached: its late answer would undo that too.
           if (row.attach && detaching !== null) return false;
           return matches(row, picker.query);
@@ -1242,6 +1287,17 @@ export function Composer({
   };
   const choose = (row: MenuRow) => {
     if (!picker) return;
+    // `/theme` is words in the box, not a chip: the description is typed after it.
+    if (row === THEME_ROW) {
+      const caret = focusRef.current?.selectionStart ?? text.length;
+      const rest = (text.slice(0, picker.start) + text.slice(caret)).trim();
+      const chosen = `/theme ${rest}`;
+      setText(chosen);
+      caretAt.current = chosen.length;
+      setPicker(null);
+      focusRef.current?.focus();
+      return;
+    }
     // A skill attaches as it is chosen: while nothing is written (held, or offline), choosing it
     // changes nothing in the draft, its words and chips as they were.
     if (row.attach && !connected) {
@@ -1353,6 +1409,12 @@ export function Composer({
   // An "@" query that went on past a space (`menuAt`): a single word or a "/" never holds one.
   const continuedPhrase = picker?.trigger === "@" && /\s/.test(picker.query);
   const onFieldKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Escape" && themeCommand.asking && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      event.stopPropagation();
+      themeCommand.stop();
+      return;
+    }
     if (pickerOpen && !event.nativeEvent.isComposing) {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -1372,7 +1434,14 @@ export function Composer({
         }
         if (choosing) {
           event.preventDefault();
-          choose(shownRows[Math.min(active, shownRows.length - 1)]!);
+          const row = shownRows[Math.min(active, shownRows.length - 1)]!;
+          // `/theme` typed whole and sent with Enter is the command itself, not a pick from the list.
+          if (row === THEME_ROW && event.key === "Enter" && themeCommandOf(text)) {
+            setPicker(null);
+            void sendAs(view.mode);
+            return;
+          }
+          choose(row);
           return;
         }
       } else if (choosing && menuRereading && !isTypedStop(text) && !continuedPhrase) {
@@ -1697,6 +1766,39 @@ export function Composer({
           aria-label="Dismiss"
           title="Dismiss"
           onClick={() => act(() => setAttached(null))}
+        >
+          <CloseIcon />
+        </button>
+      </div>,
+    );
+  }
+  if (themeSaved) {
+    rows.push(
+      <div className="shelf-row" key="theme-saved" data-testid="theme-saved">
+        <span className="shelf-text" role="status">
+          Saved {themeSaved.name}
+        </span>
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          aria-label={`Undo: saved ${themeSaved.name}`}
+          onClick={() =>
+            act(() => {
+              themeSaved.undo();
+              setThemeSaved(null);
+            })
+          }
+        >
+          Undo
+        </button>
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label="Dismiss"
+          title="Dismiss"
+          onClick={() => act(() => setThemeSaved(null))}
         >
           <CloseIcon />
         </button>
@@ -2067,6 +2169,7 @@ export function Composer({
                 holding !== null ? holdingId : missingFiles.length ? missingId : undefined
               }
               data-testid="composer-input"
+              readOnly={themeCommand.asking || undefined}
               onChange={(event) => {
                 setText(event.target.value);
                 watchCaret(
@@ -2126,6 +2229,19 @@ export function Composer({
               </button>
             )}
             {view.stopping && <span className="composer-status">Stopping…</span>}
+            {themeCommand.asking && (
+              <>
+                <span className="composer-status">Designing…</span>
+                <button
+                  type="button"
+                  className="icon-button stop-button"
+                  aria-label="Stop creating theme"
+                  title="Stop creating theme"
+                  data-testid="theme-stop"
+                  onClick={() => act(() => themeCommand.stop())}
+                />
+              </>
+            )}
             {view.stoppable && (
               <button
                 type="button"
@@ -2143,7 +2259,7 @@ export function Composer({
               aria-label={sendLabel}
               aria-description={refusalReason ?? undefined}
               title={refusalReason ?? sendLabel}
-              disabled={!canSend}
+              disabled={!canSend || themeCommand.asking}
               data-testid="send"
               onClick={() => {
                 // The release that ends a long press is not a send.

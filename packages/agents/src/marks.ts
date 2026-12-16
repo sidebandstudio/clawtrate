@@ -18,6 +18,8 @@ export const MARKS = [
   "bot-instructions",
   // A task's conversation so far, handed to a new conversation of its agent.
   "task-history",
+  // A question asked of an agent once, outside any bot or task.
+  "question",
 ] as const;
 
 export type MarkName = (typeof MARKS)[number];

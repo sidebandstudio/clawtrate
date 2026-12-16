@@ -1,0 +1,110 @@
+// One question asked of a person's own agent outside any bot or task, from the app's side, against
+// a real engine in this process whose Codex is a scripted agent.
+import type { AgentLook, AgentModel, AskOnceAnswer, AskOnceInput } from "@clawtrate/agents";
+import { parseBridgeCommand, type ClawtrateState } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { engine, peer, until } from "./engine.ts";
+
+const MODELS: AgentModel[] = [
+  {
+    id: "gpt-a",
+    name: "GPT A",
+    isDefault: true,
+    efforts: ["low"],
+    defaultEffort: "low",
+    fast: false,
+  },
+];
+const look = async (): Promise<AgentLook> => ({ found: true, signedIn: true, models: MODELS });
+
+const SHAPE = {
+  type: "object",
+  properties: { accent: { type: "string" } },
+  required: ["accent"],
+  additionalProperties: false,
+};
+
+const listed = (state: ClawtrateState) =>
+  state.accounts.models.some((each) => each.provider === "codex" && each.id === "gpt-a");
+
+/** An engine whose Codex answers questions by `askOnce`, and a viewer once its models are listed. */
+async function asking(askOnce: (input: AskOnceInput) => Promise<AskOnceAnswer>) {
+  const { address } = await engine([], { agent: { askOnce }, look });
+  const me = await peer(address);
+  await until(me.client, listed);
+  return me;
+}
+
+const question = { type: "askAgent", subscription: "codex", model: "gpt-a" } as const;
+
+describe("a question asked of a subscription's agent, from the app", () => {
+  it("gets one answer, as text or as the JSON value of the shape asked for", async () => {
+    const asked: AskOnceInput[] = [];
+    const answers = ["Amber on charcoal.", '{"accent":"#d08a2c"}'];
+    const me = await asking(async (input) => {
+      asked.push(input);
+      return { answer: answers.shift()! };
+    });
+    expect(await me.apply({ ...question, prompt: "A warm theme?" })).toEqual({
+      answer: "Amber on charcoal.",
+    });
+    expect(await me.apply({ ...question, prompt: "As JSON?", schema: SHAPE })).toEqual({
+      answer: { accent: "#d08a2c" },
+    });
+    expect(asked.map((input) => [input.prompt, input.model, input.schema])).toEqual([
+      ["A warm theme?", "gpt-a", undefined],
+      ["As JSON?", "gpt-a", SHAPE],
+    ]);
+    // Nothing of it is kept: no task was made.
+    expect(Object.values(me.client.state.tasksByBot).flat()).toEqual([]);
+  });
+
+  it("gets the engine's plain words when there is no answer", async () => {
+    const me = await asking(async () => ({ answer: '{"accent":7}' }));
+    expect(await me.apply({ ...question, prompt: "As JSON?", schema: SHAPE })).toEqual({
+      refused: "The answer wasn't in the shape asked for.",
+    });
+    expect(await me.apply({ ...question, model: "gpt-z", prompt: "Hi?" })).toEqual({
+      refused: "Codex doesn't offer that model.",
+    });
+  });
+
+  it("stops a question it asked", async () => {
+    let started = false;
+    const me = await asking(
+      (input) =>
+        new Promise((_resolve, reject) => {
+          started = true;
+          input.signal?.addEventListener("abort", () => reject(new Error("stopped")));
+        }),
+    );
+    const answered = me.apply({ ...question, prompt: "A warm theme?" });
+    await expect.poll(() => started).toBe(true);
+    await me.apply({ type: "stopAskingAgent" });
+    expect(await answered).toEqual({ refused: "The question was stopped." });
+  });
+
+  it("lists the subscriptions that can answer", async () => {
+    const me = await asking(async () => ({ answer: "Hi." }));
+    expect(await me.apply({ type: "listAskableSubscriptions" })).toEqual({
+      subscriptions: ["codex"],
+    });
+    const { address } = await engine([], { look });
+    const other = await peer(address);
+    await until(other.client, listed);
+    expect(await other.apply({ type: "listAskableSubscriptions" })).toEqual({ subscriptions: [] });
+  });
+
+  it("takes only a bounded question and a plain object for a shape from a window", () => {
+    const valid = { ...question, prompt: "Hi?", schema: SHAPE };
+    expect(parseBridgeCommand(valid)).toEqual(valid);
+    expect(() => parseBridgeCommand({ ...valid, schema: [] })).toThrow("invalid shape");
+    expect(() => parseBridgeCommand({ ...valid, prompt: "a".repeat(32_001) })).toThrow(
+      "invalid question",
+    );
+    expect(() => parseBridgeCommand({ ...valid, model: "" })).toThrow("invalid model");
+    expect(parseBridgeCommand({ type: "stopAskingAgent", extra: 1 })).toEqual({
+      type: "stopAskingAgent",
+    });
+  });
+});

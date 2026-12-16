@@ -92,6 +92,32 @@ export interface NameTaskInput {
   readonly models?: readonly Pick<AgentModel, "id" | "isDefault" | "efforts">[];
 }
 
+/** One question asked of an agent's program outside any bot or task: `askOnce`'s input. */
+export interface AskOnceInput {
+  /** What is asked, as the person or the app wrote it: given to the program as words to answer. */
+  readonly prompt: string;
+  /** A JSON schema the answer must fit: the program is told it, and the caller checks the answer. */
+  readonly schema?: Readonly<Record<string, unknown>>;
+  /** The model the person chose: the call runs on it and on no other. */
+  readonly model: string;
+  /** The environment the agent's program runs with: nothing else reaches it. */
+  readonly env: Readonly<Record<string, string>>;
+  /** The folder the program keeps its settings and sign-in in, as for a session; none for its own. */
+  readonly home?: string;
+  /** The folder the program runs in: an empty one of the caller's, with nothing to read. */
+  readonly cwd: string;
+  /** How long the program has to answer; `ASK_DEADLINE_MS` when not given. */
+  readonly deadlineMs?: number;
+  /** Ends the program the call started and rejects. */
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * How one question ended: the program's answer as it gave it, untouched, which is data for the
+ * caller and never an instruction; or the program's own failure, as a turn's would be told.
+ */
+export type AskOnceAnswer = { readonly answer: string } | { readonly failure: TurnFailure };
+
 export interface AgentAdapter {
   readonly kind: string;
   capabilities(): AgentCapabilities;
@@ -103,6 +129,14 @@ export interface AgentAdapter {
    * aborts; the error never carries the environment or what the program printed.
    */
   nameTask?(input: NameTaskInput): Promise<string | undefined>;
+  /**
+   * One question asked of the agent's own program in one call, as `nameTask` asks: on the chosen
+   * model, with no tools of any kind (no files, commands, network or tool servers), nothing saved
+   * and no hooks, so it answers from the prompt alone. Resolves with its answer, or with the
+   * failure it reported; rejects when it gives neither in time, its signal aborts or it ends
+   * otherwise, and the error never carries the environment or what the program printed.
+   */
+  askOnce?(input: AskOnceInput): Promise<AskOnceAnswer>;
   /**
    * Whether the agent's program is on this computer, found as a session finds it, and signed in,
    * on `home` when one is given. Never rejects: a check that fails or is stopped could not look

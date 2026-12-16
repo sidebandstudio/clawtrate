@@ -202,10 +202,20 @@ describe("where new bots start, and a removal that moves its bots", () => {
     const { address } = await engine([]);
     const me = await peer(address);
     const work = await workAccount(me);
-    expect(startsHere(me.client.state)).toEqual(["codex:codex", "claude:claude"]);
+    expect(startsHere(me.client.state)).toEqual([
+      "codex:codex",
+      "claude:claude",
+      "opencode:opencode",
+      "kiro:kiro",
+    ]);
     await me.apply({ type: "setNewBotsStart", profileId: work });
     await until(me.client, (state) => startsHere(state).includes(work));
-    expect(startsHere(me.client.state)).toEqual(["claude:claude", work]);
+    expect(startsHere(me.client.state)).toEqual([
+      "claude:claude",
+      "opencode:opencode",
+      "kiro:kiro",
+      work,
+    ]);
     expect(kinds(me, "subscription.default.set")).toEqual([
       expect.objectContaining({ payload: { agent: "codex", subscription: work.slice(6) } }),
     ]);
@@ -226,7 +236,12 @@ describe("where new bots start, and a removal that moves its bots", () => {
     });
     await bindingWhen(me, botId, (binding) => binding.account === "codex:codex");
     await until(me.client, (state) => !state.accounts.accounts.some((each) => each.id === work));
-    expect(startsHere(me.client.state)).toEqual(["codex:codex", "claude:claude"]);
+    expect(startsHere(me.client.state)).toEqual([
+      "codex:codex",
+      "claude:claude",
+      "opencode:opencode",
+      "kiro:kiro",
+    ]);
     expect(kinds(me, "subscription.remove")).toEqual([
       expect.objectContaining({
         payload: { subscriptionId: work.slice(6), moveBotsTo: "codex" },

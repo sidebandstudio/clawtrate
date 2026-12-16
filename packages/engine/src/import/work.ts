@@ -564,7 +564,10 @@ export function importEffectHandlers(options: {
 
   return {
     async "import.run"(effect): Promise<EffectReport | undefined> {
-      const { importId, agent } = effect.payload as { importId: string; agent: string };
+      const { importId, agent } = effect.payload as {
+        importId: string;
+        agent: string | Record<string, string>;
+      };
       const chosen = new Set(effect.payload.bots as string[]);
       // The picture the list showed for a bot, for one that brings none of its own.
       const listed = (effect.payload.pictures ?? {}) as Record<string, string>;
@@ -905,7 +908,7 @@ export function importEffectHandlers(options: {
             source,
             name: cut(bot.name.trim(), TITLE_MAX_CHARS) || bot.id,
             label: labelOf(bot.theme),
-            agent,
+            agent: typeof agent === "string" ? agent : agent[source],
             picture:
               (await pictureOf(bot, result)) ??
               (Object.hasOwn(listed, source) ? { bytes: listed[source] } : null),

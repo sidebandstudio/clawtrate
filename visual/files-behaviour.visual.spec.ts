@@ -25,30 +25,47 @@ test.describe("the pane's tab bar", () => {
     page,
   }) => {
     await openFixture(page, `${FILES}&files=loaded`, "light");
-    await expect(tabs(page)).toHaveText(["Details", "Files", "Computer", "Settings"]);
+    await expect(tabs(page)).toHaveText(["Library", "Instructions", "Details", "Computer"]);
     await expect(bar(page)).toHaveAttribute("data-fit", "normal");
     await expect(bar(page)).not.toHaveAttribute("data-clip", /.*/);
     expect(
       await tabs(page)
         .first()
         .evaluate((tab) => getComputedStyle(tab).paddingLeft),
-    ).toBe("14px");
+    ).toBe("10px");
   });
 
   test("F-152: tabs never wrap or shorten; padding narrows first, then the row scrolls with the chosen tab in view and a fade only at a clipped edge", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=details`, "light");
+    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=files`, "light");
     const heights = async () => tabs(page).evaluateAll((all) => all.map((tab) => tab.clientHeight));
     const before = await heights();
-    // A text size at which narrower padding is enough.
-    await page.addStyleTag({ content: ".work-panel .tab { font-size: 17px; }" });
+    // A text size at which narrower padding is enough: the first, a quarter pixel at a time, at
+    // which the tabs no longer fit at their own padding. Which size that is depends on how the
+    // words are drawn (macOS and Linux differ by a fraction), so it is found, not written down.
+    const drawn = () =>
+      page.evaluate(
+        () =>
+          new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          ),
+      );
+    const own = await tabs(page)
+      .first()
+      .evaluate((tab) => parseFloat(getComputedStyle(tab).fontSize));
+    await expect(bar(page)).toHaveAttribute("data-fit", "normal");
+    for (let size = own + 0.25; size < 24; size += 0.25) {
+      await page.addStyleTag({ content: `.work-panel .tab { font-size: ${size}px; }` });
+      await drawn();
+      if ((await bar(page).getAttribute("data-fit")) !== "normal") break;
+    }
     await expect(bar(page)).toHaveAttribute("data-fit", "narrow");
     expect(
       await tabs(page)
         .first()
         .evaluate((tab) => getComputedStyle(tab).paddingLeft),
-    ).toBe("10px");
+    ).toBe("7px");
     await expect(bar(page)).not.toHaveAttribute("data-clip", /.*/);
     // Larger still: the row scrolls; the chosen tab, at the start, leaves only the end clipped.
     await page.addStyleTag({ content: ".work-panel .tab { font-size: 24px; }" });
@@ -60,11 +77,11 @@ test.describe("the pane's tab bar", () => {
       expect(await tab.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("nowrap");
     }
     expect((await heights()).every((height) => height === before[0])).toBe(true);
-    // End moves to Settings and scrolls it into view: only the start is clipped now.
+    // End moves to Computer and scrolls it into view: only the start is clipped now.
     await tabs(page).first().focus();
     await page.keyboard.press("End");
-    await expect(page.getByRole("tab", { name: "Settings" })).toBeFocused();
-    await expect(page.getByRole("tab", { name: "Settings" })).toHaveAttribute(
+    await expect(page.getByRole("tab", { name: "Computer" })).toBeFocused();
+    await expect(page.getByRole("tab", { name: "Computer" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -75,16 +92,16 @@ test.describe("the pane's tab bar", () => {
         const box = tab.getBoundingClientRect();
         return box.left >= row.left - 1 && box.right <= row.right + 1;
       });
-    expect(await inView("Settings")).toBe(true);
+    expect(await inView("Computer")).toBe(true);
     // Left moves back across all four, each kept in view; Home goes to the start.
-    for (const name of ["Computer", "Files", "Details"]) {
+    for (const name of ["Details", "Instructions", "Library"]) {
       await page.keyboard.press("ArrowLeft");
       await expect(page.getByRole("tab", { name })).toBeFocused();
       expect(await inView(name)).toBe(true);
     }
     await page.keyboard.press("End");
     await page.keyboard.press("Home");
-    await expect(page.getByRole("tab", { name: "Details" })).toBeFocused();
+    await expect(page.getByRole("tab", { name: "Library" })).toBeFocused();
     await expect(bar(page)).toHaveAttribute("data-clip", "end");
   });
 
@@ -92,10 +109,16 @@ test.describe("the pane's tab bar", () => {
     page,
   }) => {
     await openFixture(page, `${FILES}&files=loaded`, "light");
-    await expect(page.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "Library" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await page.getByRole("button", { name: "Close work panel" }).last().click();
     await page.getByRole("button", { name: "Show work panel" }).click();
-    await expect(page.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "Library" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 });
 
@@ -117,18 +140,16 @@ test.describe("the Files tab", () => {
     );
   });
 
-  test("F-152: past 12 files a filter narrows the files listed, and says it cannot reach those that didn't fit", async ({
+  test("F-152: the Library's search narrows the files listed, and says it cannot reach those that didn't fit", async ({
     page,
   }) => {
     await openFixture(page, `${FILES}&files=many`, "light");
     await listed(page);
     const note = filesPanel(page).locator(".files-note");
     await expect(note).toHaveText(
-      "7 more of this task's files didn't fit here. The filter searches only the files listed above.",
+      "7 more of this task's files didn't fit here. Search covers only the files listed above.",
     );
-    await filesPanel(page)
-      .getByRole("searchbox", { name: "Filter this task's files by name" })
-      .fill("rotate-0");
+    await filesPanel(page).getByRole("searchbox", { name: "Search library" }).fill("rotate-0");
     await expect(
       filesPanel(page).getByRole("list", { name: "Read" }).locator(".file-name"),
     ).toHaveCount(9);
@@ -683,7 +704,10 @@ test.describe("from a step to its file, and back", () => {
     const step = page.locator('.transcript [data-call="c6"]');
     await step.locator(":scope > summary").click();
     await step.getByRole("button", { name: "Open disk-2026-11-16.md in the Work pane" }).click();
-    await expect(page.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "Library" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await expect(page.getByRole("heading", { name: "disk-2026-11-16.md" })).toBeFocused();
     await expect(page.getByRole("tab", { name: "Changes" })).toHaveAttribute(
       "aria-selected",

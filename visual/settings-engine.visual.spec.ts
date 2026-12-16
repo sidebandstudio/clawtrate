@@ -189,11 +189,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`Settings on the engine at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("F-228: General and the machine menu share Theme and Your messages", async ({ page }) => {
-      const settings = await openSettings(page, "General");
-      const light = settings.getByRole("radio", { name: "Light" });
+    test("F-228: Appearance and the machine menu share light or dark and Your messages", async ({
+      page,
+    }) => {
+      const settings = await openSettings(page, "Appearance");
+      const light = page.getByRole("radiogroup", { name: "Appearance" }).getByRole("radio", {
+        name: "Light",
+      });
       await expect(light).toBeVisible();
-      await light.check();
+      await light.click();
       await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
       await escapeSettings(page);
       if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
@@ -201,7 +205,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByRole("menuitemradio", { name: "Light" })).toBeChecked();
       await page.getByRole("menuitemradio", { name: "Neutral" }).click();
       await page.keyboard.press("ControlOrMeta+,");
-      await settings.getByRole("button", { name: "General", exact: true }).click();
+      await settings.getByRole("button", { name: "Appearance", exact: true }).click();
       await expect(settings.getByRole("radio", { name: "Neutral" })).toBeChecked();
     });
 

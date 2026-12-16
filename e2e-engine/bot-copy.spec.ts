@@ -21,7 +21,7 @@ test("F-048: the copy has the source's picture, label, model, effort and files, 
     .click();
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
-  await pane.getByRole("tab", { name: "Settings" }).click();
+  await pane.getByRole("button", { name: "Bot settings" }).click();
   await pane.getByRole("button", { name: "Duplicate…", exact: true }).click();
   const dialog = page.getByTestId("duplicate-bot");
   await expect(dialog.getByTestId("copy-name")).toHaveValue("Umber copy");

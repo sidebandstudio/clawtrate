@@ -113,15 +113,16 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
+  - button "Bot settings"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"
   - paragraph: home server operations
   - tablist "Work":
+    - tab "Library"
+    - tab "Instructions"
     - tab "Details" [selected]
-    - tab "Files"
     - tab "Computer"
-    - tab "Settings"
   - tabpanel "Details":
     - paragraph: Disk almost full on the media box
     - heading "Model About this task's model" [level=3]:

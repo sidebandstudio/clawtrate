@@ -123,6 +123,15 @@ const BOT = {
   agent: "claude",
 } as unknown as BringRun["bots"][number];
 
+const SCOUT = { ...BOT, name: "Scout", source: "openclaw:home:scout", agent: "codex" as const };
+type Step = {
+  type: string;
+  bots?: string[];
+  sources?: string[];
+  importId?: string;
+  stamp?: unknown;
+};
+
 const ended = (status: ImportResult["status"]): ImportResult => ({
   id: "import-1",
   status,
@@ -284,42 +293,41 @@ describe("bringing bots over", () => {
     for (const answer of reads.slice(1)) answer(ended("done"));
     await settle();
     expect(hold.run?.current).toBeNull();
-    expect(hold.run?.results.map((result) => result.status)).toEqual(["done"]);
+    expect(hold.run?.result?.status).toBe("done");
   });
 });
 
-describe("two agents, the second import quick", () => {
+describe("two agents in one run", () => {
   it.each([true, false])(
-    "ends once the second import ends, whether or not the shell was drawn with it running (%s)",
+    "F-751: one press sends one start and ends with both bots, whether the shell shows progress or not (%s)",
     async (drawnRunning) => {
       vi.useFakeTimers();
       try {
-        const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
-        const scout = {
-          ...BOT,
-          name: "Scout",
-          source: "openclaw:home:scout",
-          agent: "codex" as const,
-        };
         let running: EngineImport | undefined;
         let hold!: ReturnType<typeof useBringOver>;
-        let secondDone = false;
-        const calls: string[] = [];
+        let done = false;
+        const starts: unknown[] = [];
+        let reads = 0;
         const bridge = {
           getState: () => connectedTo(1),
-          invoke(command: { type: string; agent?: string; importId?: string }) {
-            calls.push(`${command.type} ${command.agent ?? command.importId}`);
-            if (command.type === "importStart")
-              return Promise.resolve({
-                importId: command.agent === "claude" ? "import-1" : "import-2",
-              });
+          invoke(command: { type: string; importId?: string }) {
+            if (command.type === "importStart") {
+              starts.push(command);
+              return Promise.resolve({ importId: "import-1" });
+            }
             if (command.type !== "importResult") return Promise.reject(new Error(command.type));
-            if (command.importId === "import-1") return Promise.resolve(ended("done"));
+            reads += 1;
             return Promise.resolve({
-              id: "import-2",
-              status: secondDone ? "done" : "running",
-              bots: secondDone
-                ? [{ source: scout.source, botId: "scout", came: {}, left: {}, paused: 0 }]
+              id: command.importId,
+              status: done ? "done" : "running",
+              bots: done
+                ? [SCOUT, BOT].map(({ source, name }) => ({
+                    source,
+                    botId: name,
+                    came: {},
+                    left: {},
+                    paused: 0,
+                  }))
                 : [],
             });
           },
@@ -327,32 +335,39 @@ describe("two agents, the second import quick", () => {
         harness.run(() => {
           hold = useBringOver(bridge, running);
         });
-        hold.start("home", "openclaw", [BOT, scout]);
-        await tick();
-        // The first agent's import is done, and the second's has begun and been read once.
-        expect(hold.run?.current).toBe("import-2");
-        expect(calls).toContain("importResult import-2");
+        hold.start("home", "openclaw", [SCOUT, BOT]);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(starts).toMatchObject([
+          {
+            bots: [SCOUT.source, BOT.source],
+            agent: { [SCOUT.source]: "codex", [BOT.source]: "claude" },
+          },
+        ]);
         if (drawnRunning) {
           running = {
-            id: "import-2",
+            id: "import-1",
             product: "openclaw",
-            bots: { done: 0, total: 1 },
-            chats: { done: 0, total: 1 },
+            bots: { done: 1, total: 2 },
+            chats: { done: 1, total: 2 },
             messages: { done: 0 },
           };
           harness.redraw();
+          expect(botStates(hold.run!, running)).toEqual(["here", { done: 0, total: 1 }]);
         }
-        // It ends; the engine's shell no longer shows an import running, if it ever did.
-        secondDone = true;
+        done = true;
         running = undefined;
         harness.redraw();
-        await tick(RECHECK_MS);
+        await vi.advanceTimersByTimeAsync(RECHECK_MS);
         expect(hold.run?.current).toBeNull();
-        expect(botStates(hold.run!, running)).toEqual(["here", "here"]);
-        // Over, it reads nothing more.
-        const reads = calls.length;
-        await tick(10 * RECHECK_MS);
-        expect(calls).toHaveLength(reads);
+        expect(hold.run?.result?.bots).toHaveLength(2);
+        expect(noticeOf(hold.run)).toEqual({
+          text: "2 bots are here from OpenClaw.",
+          partway: false,
+        });
+        const last = reads;
+        await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
+        expect(reads).toBe(last);
+        expect(starts).toHaveLength(1);
       } finally {
         vi.useRealTimers();
       }
@@ -405,11 +420,8 @@ describe("two agents, the second import quick", () => {
 });
 
 describe("a bringing over bound to its engine and its run", () => {
-  const SCOUT = { ...BOT, name: "Scout", source: "openclaw:home:scout", agent: "codex" as const };
-  type Step = { type: string; agent?: string; importId?: string; stamp?: unknown };
-
   /**
-   * Two agents' bringing over on engine `machine-<on.at>`: each start answered at once, each read
+   * Two agents' bringing over on engine `machine-<on.at>`: the start answered at once, each read
    * as `read` says. `calls` records which engine each command was sent to.
    */
   function twoAgents(read: (step: Step, on: number) => Promise<ImportResult>) {
@@ -418,9 +430,8 @@ describe("a bringing over bound to its engine and its run", () => {
     const bridge = {
       getState: () => connectedTo(on.at, on.since),
       invoke(step: Step) {
-        calls.push(`${on.at} ${step.type} ${step.agent ?? step.importId}`);
-        if (step.type === "importStart")
-          return Promise.resolve({ importId: step.agent === "claude" ? "import-1" : "import-2" });
+        calls.push(`${on.at} ${step.type}${step.importId ? " " + step.importId : ""}`);
+        if (step.type === "importStart") return Promise.resolve({ importId: "import-1" });
         if (step.type === "importResult") return read(step, on.at);
         return Promise.resolve(undefined);
       },
@@ -462,8 +473,8 @@ describe("a bringing over bound to its engine and its run", () => {
       finished = true;
       await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
       expect(run.hold.run?.current).toBeNull();
-      expect(run.hold.run?.results).toHaveLength(2);
-      expect(starts(run.calls)).toEqual(["1 importStart claude", "1 importStart codex"]);
+      expect(run.hold.run?.result?.id).toBe("import-1");
+      expect(starts(run.calls)).toEqual(["1 importStart"]);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
@@ -492,7 +503,7 @@ describe("a bringing over bound to its engine and its run", () => {
       finished = true;
       release?.();
       await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
-      // Nothing reaches machine 2: no read, and above all no start of the second agent's run.
+      // Nothing reaches machine 2.
       expect(run.calls.slice(before)).toEqual([]);
       expect(vi.getTimerCount()).toBe(0);
       // An answer that came while the app was there was not taken: back on machine 1, the run
@@ -500,8 +511,8 @@ describe("a bringing over bound to its engine and its run", () => {
       run.on.at = 1;
       harness.redraw();
       await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
-      expect(run.hold.run?.results.map((each) => each.id)).toEqual(["import-1", "import-2"]);
-      expect(starts(run.calls)).toEqual(["1 importStart claude", "1 importStart codex"]);
+      expect(run.hold.run?.result?.id).toBe("import-1");
+      expect(starts(run.calls)).toEqual(["1 importStart"]);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
@@ -553,8 +564,8 @@ describe("a bringing over bound to its engine and its run", () => {
       await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
       if (scenario === "clear") expect(run.calls.slice(before)).toEqual([]);
       else {
-        expect(run.hold.run?.results).toHaveLength(2);
-        expect(starts(run.calls)).toHaveLength(2);
+        expect(run.hold.run?.result?.id).toBe("import-1");
+        expect(starts(run.calls)).toHaveLength(1);
       }
       expect(vi.getTimerCount()).toBe(0);
     } finally {
@@ -583,7 +594,7 @@ describe("a bringing over bound to its engine and its run", () => {
     hold.stop();
     started!({ importId: "import-1" });
     await settle();
-    expect(hold.run).toMatchObject({ stopped: true, queue: [], current: "import-1" });
+    expect(hold.run).toMatchObject({ stopped: true, current: "import-1" });
     expect(calls.filter((step) => step.type === "importStop")).toEqual([
       {
         type: "importStop",
@@ -606,7 +617,7 @@ describe("a bringing over bound to its engine and its run", () => {
       expect(run.calls.filter((call) => call.includes("importResult"))).toHaveLength(
         FAILED_READ_LIMIT,
       );
-      expect(starts(run.calls)).toEqual(["1 importStart claude"]);
+      expect(starts(run.calls)).toEqual(["1 importStart"]);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
@@ -635,7 +646,7 @@ describe("a bringing over bound to its engine and its run", () => {
       harness.redraw();
       await vi.advanceTimersByTimeAsync(0);
       expect(run.hold.run?.current).toBeNull();
-      expect(run.hold.run?.results.map((each) => each.status)).toEqual(["done"]);
+      expect(run.hold.run?.result?.status).toBe("done");
       expect(starts(run.calls)).toHaveLength(1);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
@@ -678,20 +689,21 @@ describe("a bringing over bound to its engine and its run", () => {
     await settle();
     await hold.undo();
     const stamp = { gatewayId: "machine-3", target: 3, connectedAt: 7 };
-    expect(steps.find((step) => step.type === "importStart")?.stamp).toEqual(stamp);
+    expect(steps.find((step) => step.type === "importStart")).toMatchObject({
+      agent: "claude",
+      stamp,
+    });
     expect(steps.find((step) => step.type === "importUndo")?.stamp).toEqual(stamp);
   });
 });
 
 describe("where a bringing over is shown, and what it says it did", () => {
-  const SCOUT = { ...BOT, name: "Scout", source: "openclaw:home:scout", agent: "codex" as const };
-  type Step = { type: string; agent?: string; importId?: string; stamp?: unknown };
   type Answer = (step: Step) => Promise<unknown> | undefined;
 
   /**
    * A bridge on engine `machine-<on.at>` (none while `on.at` is 0), connected since `on.since`.
    * Each command is answered by `answer` when it gives an answer, else at once: a start with its
-   * agent's import, a read as done, a stop or undo as all went. `calls` says where each went.
+   * import id, a read as done, a stop or undo as all went. `calls` says where each went.
    */
   function bridged(answer: Answer = () => undefined) {
     /**
@@ -729,15 +741,20 @@ describe("where a bringing over is shown, and what it says it did", () => {
         },
       };
     };
+    let sources: string[] = [];
+    let starts = 0;
     const bridge = {
       getState: state,
       invoke(step: Step) {
-        calls.push(`${on.at} ${step.type} ${step.agent ?? step.importId}`);
+        if (step.type === "importStart") {
+          sources = step.bots!;
+          starts++;
+        }
+        calls.push(`${on.at} ${step.type}${step.importId ? " " + step.importId : ""}`);
         const given = answer(step);
         if (given !== undefined) return given;
-        if (step.type === "importStart")
-          return Promise.resolve({ importId: step.agent === "claude" ? "import-1" : "import-2" });
-        if (step.type === "importResult") return Promise.resolve(doneAs(step.importId!));
+        if (step.type === "importStart") return Promise.resolve({ importId: `import-${starts}` });
+        if (step.type === "importResult") return Promise.resolve(doneAs(step.importId!, sources));
         if (step.type === "importUndo") return Promise.resolve({ removed: 1, notRemoved: 0 });
         return Promise.resolve(undefined);
       },
@@ -761,19 +778,16 @@ describe("where a bringing over is shown, and what it says it did", () => {
     };
   }
   const of = (calls: string[], type: string) => calls.filter((call) => call.includes(type));
-  /** A run that ended done: the first agent's made Pebble, the second's Scout. */
-  const doneAs = (importId: string): ImportResult => ({
-    ...ended("done"),
-    id: importId,
-    bots: [
-      {
-        source: importId === "import-1" ? BOT.source : SCOUT.source,
-        botId: importId === "import-1" ? "pebble" : "scout",
-        came: {},
-        left: {},
-        paused: 0,
-      },
-    ],
+  const doneAs = (id: string, sources = [BOT.source, SCOUT.source]): ImportResult => ({
+    id,
+    status: "done",
+    bots: sources.map((source) => ({
+      source,
+      botId: source === BOT.source ? "pebble" : "scout",
+      came: {},
+      left: {},
+      paused: 0,
+    })),
   });
   /** An answer the test gives when it chooses. */
   const held = <T>() => {
@@ -791,7 +805,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
     try {
       let reachable = false;
       const run = bridged((step) =>
-        step.type === "importStart" && step.agent === "codex" && !reachable
+        step.type === "importStart" && !reachable
           ? Promise.reject(new Error("refused"))
           : undefined,
       );
@@ -810,13 +824,8 @@ describe("where a bringing over is shown, and what it says it did", () => {
       expect(noticeOf(run.hold.run)?.partway).toBe(true);
       run.hold.retry();
       await vi.advanceTimersByTimeAsync(0);
-      expect(of(run.calls, "importStart")).toEqual([
-        "1 importStart claude",
-        "1 importStart codex",
-        "1 importStart claude",
-        "1 importStart codex",
-      ]);
-      expect(run.hold.run?.results).toHaveLength(2);
+      expect(of(run.calls, "importStart")).toEqual(["1 importStart", "1 importStart"]);
+      expect(run.hold.run?.result?.id).toBe("import-2");
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       harness.unmount();
@@ -831,9 +840,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
     vi.useFakeTimers();
     try {
       const start = held<{ importId: string }>();
-      const run = bridged((step) =>
-        step.type === "importStart" && step.agent === "claude" ? start.promise : undefined,
-      );
+      const run = bridged((step) => (step.type === "importStart" ? start.promise : undefined));
       run.hold.start("home", "openclaw", [BOT, SCOUT]);
       run.move(away);
       start.give({ importId: "import-1" });
@@ -842,9 +849,9 @@ describe("where a bringing over is shown, and what it says it did", () => {
       expect(run.calls.filter((call) => !call.startsWith("1 "))).toEqual([]);
       run.move(1, 2);
       await vi.advanceTimersByTimeAsync(0);
-      expect(run.hold.run).toMatchObject({ current: null, queue: [] });
-      expect(run.hold.run?.results.map((each) => each.id)).toEqual(["import-1", "import-2"]);
-      expect(of(run.calls, "importStart")).toEqual(["1 importStart claude", "1 importStart codex"]);
+      expect(run.hold.run).toMatchObject({ current: null });
+      expect(run.hold.run?.result?.id).toBe("import-1");
+      expect(of(run.calls, "importStart")).toEqual(["1 importStart"]);
       expect(noticeOf(run.hold.run)?.partway).toBe(false);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
@@ -857,21 +864,19 @@ describe("where a bringing over is shown, and what it says it did", () => {
     vi.useFakeTimers();
     try {
       const start = held<{ importId: string }>();
-      const run = bridged((step) =>
-        step.type === "importStart" && step.agent === "claude" ? start.promise : undefined,
-      );
+      const run = bridged((step) => (step.type === "importStart" ? start.promise : undefined));
       run.hold.start("home", "openclaw", [BOT, SCOUT]);
       run.move(0);
       start.refuse(new Error("the connection closed"));
       await vi.advanceTimersByTimeAsync(0);
       run.move(1, 2);
       await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
-      expect(run.hold.run).toMatchObject({ current: null, queue: [] });
+      expect(run.hold.run).toMatchObject({ current: null });
       expect(noticeOf(run.hold.run)).toEqual({
         text: "Bringing bots over stopped partway. 0 of 2 are here.",
         partway: true,
       });
-      expect(of(run.calls, "importStart")).toEqual(["1 importStart claude"]);
+      expect(of(run.calls, "importStart")).toEqual(["1 importStart"]);
     } finally {
       harness.unmount();
       vi.useRealTimers();
@@ -896,7 +901,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
         if (how === "answered") left.give({ ...ended("done"), id: "import-1" });
         else left.refuse(new Error("no answer"));
         await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
-        expect(run.hold.run?.results.map((each) => each.id)).toEqual(["import-2"]);
+        expect(run.hold.run?.result?.id).toBe("import-2");
         expect(run.hold.run?.current).toBeNull();
         expect(vi.getTimerCount()).toBe(0);
       } finally {
@@ -911,7 +916,9 @@ describe("where a bringing over is shown, and what it says it did", () => {
     async (how) => {
       const removing = held<{ removed: number; notRemoved: number }>();
       const run = bridged((step) =>
-        step.type === "importUndo" && step.importId === "import-1" ? removing.promise : undefined,
+        step.type === "importUndo" && step.sources?.[0] === BOT.source
+          ? removing.promise
+          : undefined,
       );
       run.hold.start("home", "openclaw", [BOT, SCOUT]);
       await settle();
@@ -929,10 +936,10 @@ describe("where a bringing over is shown, and what it says it did", () => {
     ["is refused", () => Promise.reject(new Error("That was asked on another connection."))],
     ["stops partway", () => Promise.resolve({ removed: 0, notRemoved: 1 })],
   ])(
-    "says how many bots went when the second run's Undo %s, and never that all did",
+    "says how many bots went when the second bot's removal %s, and never that all did",
     async (_, second) => {
       const run = bridged((step) =>
-        step.type === "importUndo" && step.importId === "import-2" ? second() : undefined,
+        step.type === "importUndo" && step.sources?.[0] === SCOUT.source ? second() : undefined,
       );
       run.hold.start("home", "openclaw", [BOT, SCOUT]);
       await settle();
@@ -946,7 +953,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
       expect(await whole.hold.undo()).toEqual({ kept: 0, changed: 0 });
       expect(of(whole.calls, "importUndo")).toEqual([
         "1 importUndo import-1",
-        "1 importUndo import-2",
+        "1 importUndo import-1",
       ]);
     },
   );
@@ -1005,7 +1012,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
           })),
         });
       if (step.type !== "importUndo") return undefined;
-      sent.push((step as { sources?: string[] }).sources);
+      sent.push(step.sources);
       return Promise.resolve(answers.shift());
     });
     run.hold.start("home", "openclaw", here);
@@ -1091,16 +1098,16 @@ describe("where a bringing over is shown, and what it says it did", () => {
     );
     run.hold.start("home", "openclaw", [BOT, SCOUT]);
     await settle();
-    expect(run.hold.run).toMatchObject({ unconfirmed: true, current: null, queue: [] });
+    expect(run.hold.run).toMatchObject({ unconfirmed: true, current: null });
     expect(run.hold.startUnsure).toBe(true);
-    // No Stop, Undo, Try again or next agent's run for it, and no notice of its own.
+    // No Stop, Undo or Try again for it, and no notice of its own.
     expect(noticeOf(run.hold.run)).toBeNull();
     run.hold.stop();
     run.hold.retry();
     expect(await run.hold.undo()).toBe(false);
     run.hold.clear();
     await settle();
-    expect(run.calls).toEqual(["1 importStart claude"]);
+    expect(run.calls).toEqual(["1 importStart"]);
     // Its notice stays on that machine after Done, and only there, until it is closed.
     expect(run.hold.startUnsure).toBe(true);
     run.move(2);
@@ -1113,13 +1120,13 @@ describe("where a bringing over is shown, and what it says it did", () => {
 
   it("goes on with a start whose answer came though the shell never confirmed it", async () => {
     const run = bridged((step) =>
-      step.type === "importStart" && step.agent === "claude"
+      step.type === "importStart"
         ? Promise.resolve({ importId: "import-1", unconfirmed: true })
         : undefined,
     );
     run.hold.start("home", "openclaw", [BOT, SCOUT]);
     await settle();
-    expect(run.hold.run?.results.map((each) => each.id)).toEqual(["import-1", "import-2"]);
+    expect(run.hold.run?.result?.id).toBe("import-1");
     expect(run.hold.startUnsure).toBe(false);
   });
 
@@ -1163,7 +1170,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
   it("stops an Undo when the connection changes while it removes, the same engine's included", async () => {
     const first = held<{ removed: number; notRemoved: number; unsure: number }>();
     const run = bridged((step) =>
-      step.type === "importUndo" && step.importId === "import-1" ? first.promise : undefined,
+      step.type === "importUndo" && step.sources?.[0] === BOT.source ? first.promise : undefined,
     );
     run.hold.start("home", "openclaw", [BOT, SCOUT]);
     await settle();
@@ -1179,7 +1186,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
   it("never removes again a bot an earlier press removed, even once it is put back", async () => {
     let presses = 0;
     const run = bridged((step) => {
-      if (step.type !== "importUndo" || step.importId !== "import-2") return undefined;
+      if (step.type !== "importUndo" || step.sources?.[0] !== SCOUT.source) return undefined;
       presses += 1;
       return Promise.resolve(
         presses === 1
@@ -1195,14 +1202,14 @@ describe("where a bringing over is shown, and what it says it did", () => {
     expect(await run.hold.undo()).toEqual({ kept: 0, changed: 0 });
     expect(of(run.calls, "importUndo")).toEqual([
       "1 importUndo import-1",
-      "1 importUndo import-2",
-      "1 importUndo import-2",
+      "1 importUndo import-1",
+      "1 importUndo import-1",
     ]);
   });
 
   it("says a removal the engine never confirmed, never sends it again, and counts it gone once the bot list no longer has it", async () => {
     const run = bridged((step) =>
-      step.type === "importUndo" && step.importId === "import-1"
+      step.type === "importUndo" && step.sources?.[0] === BOT.source
         ? Promise.resolve({ removed: 0, notRemoved: 0, unsure: 1 })
         : undefined,
     );
@@ -1217,7 +1224,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
     // No longer listed: it went, and Undo is done, sending nothing more.
     run.on.listed = [];
     expect(await run.hold.undo()).toEqual({ kept: 0, changed: 0 });
-    expect(of(run.calls, "importUndo")).toEqual(["1 importUndo import-1", "1 importUndo import-2"]);
+    expect(of(run.calls, "importUndo")).toEqual(["1 importUndo import-1", "1 importUndo import-1"]);
   });
 
   it.each([
@@ -1250,7 +1257,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
 
   it("settles an unconfirmed removal only from the bot list read on the connection live now", async () => {
     const run = bridged((step) =>
-      step.type === "importUndo" && step.importId === "import-1"
+      step.type === "importUndo" && step.sources?.[0] === BOT.source
         ? Promise.resolve({ removed: 0, notRemoved: 0, unsure: 1 })
         : undefined,
     );
@@ -1271,18 +1278,16 @@ describe("where a bringing over is shown, and what it says it did", () => {
 
   it("says a start whose answer the host lost is unconfirmed, on its machine, and goes no further", async () => {
     const run = bridged((step) =>
-      step.type === "importStart" && step.agent === "codex"
-        ? Promise.reject(new HostReplyLost())
-        : undefined,
+      step.type === "importStart" ? Promise.reject(new HostReplyLost()) : undefined,
     );
     run.hold.start("home", "openclaw", [BOT, SCOUT]);
     await settle();
-    expect(run.hold.run).toMatchObject({ unconfirmed: true, current: null, queue: [] });
+    expect(run.hold.run).toMatchObject({ unconfirmed: true, current: null });
     expect(run.hold.startUnsure).toBe(true);
     run.hold.retry();
     expect(await run.hold.undo()).toBe(false);
     await settle();
-    expect(of(run.calls, "importStart")).toEqual(["1 importStart claude", "1 importStart codex"]);
+    expect(of(run.calls, "importStart")).toEqual(["1 importStart"]);
     expect(of(run.calls, "importUndo")).toEqual([]);
   });
 
@@ -1315,47 +1320,46 @@ describe("where a bringing over is shown, and what it says it did", () => {
       try {
         let failing = true;
         const run = bridged((step) => {
-          if (step.type !== "importResult" || step.importId !== "import-2") return undefined;
+          if (step.type !== "importResult" || step.importId !== "import-1") return undefined;
           if (failing || now === "unreadable") return Promise.reject(new Error("no answer"));
           return Promise.resolve(
-            now === "running" ? { ...doneAs("import-2"), status: "running" } : doneAs("import-2"),
+            now === "running" ? { ...doneAs("import-1"), status: "running" } : doneAs("import-1"),
           );
         });
         run.hold.start("home", "openclaw", [BOT, SCOUT]);
         await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
-        // Its end unknown: one row shown, nothing undone, no start after it.
-        expect(run.hold.run).toMatchObject({ unsettled: "import-2", current: null });
-        expect(run.hold.run?.results.map((each) => each.id)).toEqual(["import-1"]);
+        expect(run.hold.run).toMatchObject({ unsettled: "import-1", current: null });
+        expect(run.hold.run?.result).toBeUndefined();
         expect(await run.hold.undo()).toBe(false);
         if (stopFirst) run.hold.stop();
         failing = false;
         run.hold.checkAgain();
         await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
         expect(of(run.calls, "importUndo")).toEqual([]);
-        expect(of(run.calls, "importStop")).toEqual(stopFirst ? ["1 importStop import-2"] : []);
+        expect(of(run.calls, "importStop")).toEqual(stopFirst ? ["1 importStop import-1"] : []);
         if (now === "running") {
           // Followed again, with Stop there to press.
-          expect(run.hold.run).toMatchObject({ current: "import-2" });
+          expect(run.hold.run).toMatchObject({ current: "import-1" });
           expect(run.hold.run?.unsettled).toBeUndefined();
           if (!stopFirst) {
             run.hold.stop();
-            expect(of(run.calls, "importStop")).toEqual(["1 importStop import-2"]);
+            expect(of(run.calls, "importStop")).toEqual(["1 importStop import-1"]);
           }
         } else if (now === "done") {
           // Its rows first; only a press made after them removes, and only what they list.
-          expect(run.hold.run?.results.map((each) => each.id)).toEqual(["import-1", "import-2"]);
+          expect(run.hold.run?.result?.id).toBe("import-1");
           expect(runEnded(run.hold.run!)).toBe(true);
           expect(of(run.calls, "importUndo")).toEqual([]);
           expect(await run.hold.undo()).toEqual({ kept: 0, changed: 0 });
           expect(of(run.calls, "importUndo")).toEqual([
             "1 importUndo import-1",
-            "1 importUndo import-2",
+            "1 importUndo import-1",
           ]);
         } else {
-          expect(run.hold.run).toMatchObject({ unsettled: "import-2", current: null });
+          expect(run.hold.run).toMatchObject({ unsettled: "import-1", current: null });
           expect(await run.hold.undo()).toBe(false);
         }
-        expect(of(run.calls, "importStart")).toHaveLength(2);
+        expect(of(run.calls, "importStart")).toHaveLength(1);
         run.hold.clear();
         await vi.advanceTimersByTimeAsync((RECHECK_LIMIT + 5) * RECHECK_MS);
         expect(vi.getTimerCount()).toBe(0);
@@ -1447,7 +1451,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
       failing = false;
       run.hold.checkAgain();
       await vi.advanceTimersByTimeAsync(RECHECK_MS);
-      expect(run.hold.run?.results.map((each) => each.id)).toEqual(["import-1"]);
+      expect(run.hold.run?.result?.id).toBe("import-1");
       expect(of(run.calls, "importStart")).toHaveLength(1);
     } finally {
       harness.unmount();
@@ -1465,48 +1469,32 @@ describe("where a bringing over is shown, and what it says it did", () => {
     expect(run.hold.run).toMatchObject({ undone: { removed: 0, total: 1 } });
   });
 
-  it.each([
-    ["its start is refused", (step: Step) => step.type === "importStart" && step.agent === "codex"],
-  ])(
-    "ends partway, offering Try again, when the second agent's run is missing because %s",
-    async (_, fails) => {
-      vi.useFakeTimers();
-      try {
-        const run = bridged((step) =>
-          fails(step) ? Promise.reject(new Error("no answer")) : undefined,
-        );
-        run.hold.start("home", "openclaw", [BOT, SCOUT]);
-        await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
-        expect(run.hold.run).toMatchObject({ current: null, queue: [] });
-        expect(noticeOf(run.hold.run)).toEqual({
-          text: "Bringing bots over stopped partway. 1 of 2 are here.",
-          partway: true,
-        });
-        expect(of(run.calls, "importStart")).toHaveLength(2);
-        expect(vi.getTimerCount()).toBe(0);
-      } finally {
-        harness.unmount();
-        vi.useRealTimers();
-      }
-    },
-  );
-
-  it("is not ended while a start it stopped is out, so Undo and Done wait for it", async () => {
-    const start = held<{ importId: string }>();
+  it("offers Try again when a mixed run fails after the first bot", async () => {
     const run = bridged((step) =>
-      step.type === "importStart" && step.agent === "codex" ? start.promise : undefined,
+      step.type === "importResult" ? Promise.resolve(ended("failed")) : undefined,
     );
     run.hold.start("home", "openclaw", [BOT, SCOUT]);
     await settle();
-    // The first agent's run has ended; the second's start is out.
+    expect(noticeOf(run.hold.run)).toEqual({
+      text: "Bringing bots over stopped partway. 1 of 2 are here.",
+      partway: true,
+    });
+    expect(of(run.calls, "importStart")).toHaveLength(1);
+  });
+
+  it("is not ended while a start it stopped is out, so Undo and Done wait for it", async () => {
+    const start = held<{ importId: string }>();
+    const run = bridged((step) => (step.type === "importStart" ? start.promise : undefined));
+    run.hold.start("home", "openclaw", [BOT, SCOUT]);
+    await settle();
     expect(run.hold.run).toMatchObject({ current: null, starting: true });
     run.hold.stop();
     expect(runEnded(run.hold.run!)).toBe(false);
     expect(noticeOf(run.hold.run)).toBeNull();
-    start.give({ importId: "import-2" });
+    start.give({ importId: "import-1" });
     await settle();
-    expect(of(run.calls, "importStop")).toEqual(["1 importStop import-2"]);
-    expect(of(run.calls, "importStart")).toHaveLength(2);
+    expect(of(run.calls, "importStop")).toEqual(["1 importStop import-1"]);
+    expect(of(run.calls, "importStart")).toHaveLength(1);
     // Once the stopped run is read as ended, the bringing over has ended.
     expect(run.hold.run).toMatchObject({ current: null, stopped: true, starting: false });
     expect(runEnded(run.hold.run!)).toBe(true);
@@ -1524,13 +1512,13 @@ describe("where a bringing over is shown, and what it says it did", () => {
     "keeps a Stop pressed while a start is out through %s (on another machine meanwhile: %s), and sends it once to that run on its engine",
     async (then, away) => {
       const start = held<{ importId: string }>();
-      // The second agent's run reads as running until it is asked to stop.
+      // The run reads as running until it is asked to stop.
       let stopped = false;
       const run = bridged((step) => {
-        if (step.type === "importStart" && step.agent === "codex") return start.promise;
+        if (step.type === "importStart") return start.promise;
         if (step.type === "importStop") stopped = true;
-        if (step.type === "importResult" && step.importId === "import-2" && !stopped)
-          return Promise.resolve({ ...doneAs("import-2"), status: "running" });
+        if (step.type === "importResult" && step.importId === "import-1" && !stopped)
+          return Promise.resolve({ ...doneAs("import-1"), status: "running" });
         return undefined;
       });
       run.hold.start("home", "openclaw", [BOT, SCOUT]);
@@ -1540,7 +1528,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
       const undone = then === "Undo" ? run.hold.undo() : undefined;
       if (then !== "Undo") run.hold.clear();
       if (away) run.move(2);
-      start.give({ importId: "import-2" });
+      start.give({ importId: "import-1" });
       await settle();
       if (away) {
         // Nothing goes to machine 2; back on machine 1, the Stop goes out there.
@@ -1549,16 +1537,16 @@ describe("where a bringing over is shown, and what it says it did", () => {
         run.move(1, 2);
         await settle();
       }
-      expect(of(run.calls, "importStop")).toEqual(["1 importStop import-2"]);
-      expect(of(run.calls, "importStart")).toHaveLength(2);
+      expect(of(run.calls, "importStop")).toEqual(["1 importStop import-1"]);
+      expect(of(run.calls, "importStart")).toHaveLength(1);
       if (then === "Undo") {
-        // Undo went only once the stopped run ended, and removed both runs' bots.
+        // Undo went only once the stopped run ended, and removed both bots.
         expect(await undone).toEqual({ kept: 0, changed: 0 });
         expect(of(run.calls, "importUndo")).toEqual([
           "1 importUndo import-1",
-          "1 importUndo import-2",
+          "1 importUndo import-1",
         ]);
-        expect(run.calls.indexOf("1 importStop import-2")).toBeLessThan(
+        expect(run.calls.indexOf("1 importStop import-1")).toBeLessThan(
           run.calls.indexOf("1 importUndo import-1"),
         );
       } else {

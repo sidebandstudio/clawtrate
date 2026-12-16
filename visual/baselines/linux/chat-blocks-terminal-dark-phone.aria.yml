@@ -75,9 +75,9 @@
     - group "You":
       - paragraph: how big is the cache?
     - toolbar "Actions for your message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - group "Otto":
       - paragraph: "Run this, then send me what it prints:"
       - group "Terminal":

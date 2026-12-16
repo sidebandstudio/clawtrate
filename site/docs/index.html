@@ -5185,26 +5185,37 @@
               >
             </h3>
             <p>
-              <b>Computer</b> shows recorded browser and command activity for this task. Once a task
-              has recorded computer use, a <b>Computer</b> button appears in the header and stays
-              there after the browser stops, showing an active indicator only while in use.
+              A bot on this Mac can see the main display, click and type while Clawtrate is open.
+              The first time it asks, choose <b>Allow for this task</b> to include later runs in the
+              same task, or <b>Always allow</b> for all of that bot’s tasks. To revoke access, turn
+              off <b>Can use this Mac</b> on the bot’s page.
+            </p>
+            <p>
+              If the chat asks for Accessibility or Screen Recording, choose
+              <b>Open System Settings</b> and turn on Clawtrate. The bot can’t use a locked Mac or a
+              Mac without a display.
+            </p>
+            <p>
+              In the task’s right panel, open <b>Computer</b> and select the thumbnail to watch the
+              desktop. Choose <b>Take control</b> to pause input from every bot on this Mac. Use the
+              Mac yourself, then choose <b>Watching</b> to let the bots continue.
             </p>
             <figure class="fig">
               <div class="fig-stage">
                 <img
                   class="shot shot-dark"
                   src="shots/computer-native-dark.webp"
-                  width="844"
-                  height="620"
-                  alt="Juniper's conversation with a waiting question beside Work open to Computer, showing a Live browser preview labeled The gateway's browser, shared by its bots: watching only, with expand and stop-watching buttons."
+                  width="1440"
+                  height="900"
+                  alt="A TextEdit document on the Mac desktop, with Watching selected beside Take control."
                   loading="lazy"
                   decoding="async"
                 /><img
                   class="shot shot-light"
                   src="shots/computer-native-light.webp"
-                  width="844"
-                  height="620"
-                  alt="Juniper's conversation with a waiting question beside Work open to Computer, showing a Live browser preview labeled The gateway's browser, shared by its bots: watching only, with expand and stop-watching buttons."
+                  width="1440"
+                  height="900"
+                  alt="A TextEdit document on the Mac desktop, with Watching selected beside Take control."
                   loading="lazy"
                   decoding="async"
                 /><button class="fig-open" type="button" aria-label="View larger picture">
@@ -5213,24 +5224,8 @@
                   </svg>
                 </button>
               </div>
-              <figcaption>
-                Juniper's conversation beside the Computer tab with a live, view-only preview of the
-                gateway's browser.
-              </figcaption>
+              <figcaption>Watching the Mac desktop. The back arrow returns to the task.</figcaption>
             </figure>
-            <p>
-              With admin access on a gateway supporting the native route, <b>Computer</b> shows a
-              live view of a tab the bot opened in this task inside the gateway's shared browser,
-              labeled "The gateway's browser, shared by its bots: watching only". Expand the preview
-              or choose <b>Stop watching</b> at any time. Read-only connections cannot watch the
-              live browser.
-            </p>
-            <div class="note note-soon">
-              <p>
-                Per-bot browser watching through the Computer plugin on ordinary gateways and
-                <b>Take control</b> for clicking, scrolling and typing are not in this Mac beta yet.
-              </p>
-            </div>
           </section>
           <section
             class="sec"
@@ -5575,7 +5570,12 @@
               <li><b>Delete…</b> removes the routine after confirmation.</li>
             </ul>
             <p>
-              Open <b>Runs</b> to inspect history. Active and completed runs appear as
+              On the desktop, a routine that needs an answer or approval shows
+              <b>Waiting for you</b> in the list and in <b>Runs</b>. Choose <b>Open chat</b> to
+              respond. If the next run was skipped while you were away, its row says why.
+            </p>
+            <p>
+              On a gateway, open <b>Runs</b> to inspect history. Active and completed runs appear as
               <b>Running</b> or <b>Succeeded</b>. Other runs appear as <b>Failed</b> or
               <b>Skipped</b>. Open any run to read its output, choose <b>Load older runs</b> for
               earlier history, and choose <b>Open conversation</b> when available.

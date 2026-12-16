@@ -37,6 +37,7 @@ export {
   type StartedProgram,
   type StartProgram,
 } from "./name.ts";
+export { ASK_DEADLINE_MS, askPrompt } from "./ask.ts";
 export { ScriptedAgent, type ScriptStep, type ScriptedAgentOptions } from "./scripted.ts";
 export {
   parseRecording,
@@ -61,6 +62,8 @@ export { ClaudeAdapter, type ClaudeAdapterOptions } from "./claude/adapter.ts";
 export { AcpAdapter, type AcpAdapterOptions } from "./acp/adapter.ts";
 export { OPENCODE } from "./acp/opencode.ts";
 export { KIRO } from "./acp/kiro.ts";
+export { COPILOT } from "./acp/copilot.ts";
+export { ownCommandIn } from "./acp/session.ts";
 export {
   CLAUDE_PLANS,
   KEYCHAIN_LIST_MAX_CHARS,

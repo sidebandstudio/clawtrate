@@ -136,7 +136,7 @@ describe("a file a bot hands over, on the engine", () => {
     expect(bytesOf(read.transfer)).toEqual(TEXT);
   });
 
-  it("never shows an SVG as a picture, and lists the files for Sent in chat, newest first", async () => {
+  it("F-635: Sent in chat lists pictures and other files newest first, with SVG kept as text", async () => {
     const { me, key } = await handedOver({
       "chart.png": PNG,
       "notes.txt": TEXT,
@@ -156,10 +156,11 @@ describe("a file a bot hands over, on the engine", () => {
     });
     expect(asPicture.status).toBe("failed");
     const listed = await me.apply({ type: "listHandedFiles", key, stamp: stamp(me.client) });
-    expect(listed.total).toBe(2);
+    expect(listed.total).toBe(3);
     expect(listed.files.map((entry) => [entry.name, entry.artifactId])).toEqual([
       ["plan.svg", svg.artifactId],
       ["notes.txt", files(me, key)[0]!.artifactId],
+      ["chart.png", pictures(me, key)[0]!.artifactId],
     ]);
   });
 

@@ -5,7 +5,7 @@
 import { isAbsolute, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
-import { AGENTS, checkPicture } from "../bots/bot.ts";
+import { checkPicture } from "../bots/bot.ts";
 import { botWorkWaitingSql, createBot, pictureInput, WORKING } from "../bots/record.ts";
 import { TASK_DECIDERS } from "../tasks/commands.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
@@ -407,8 +407,18 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     ) {
       return { refused: "Choose the bots to bring over." };
     }
-    if (!AGENTS.includes(agent as never)) {
-      return { refused: isKnown(agent) ? NOT_OFFERED_LINE : "Choose an agent for the bots." };
+    const sources = new Set(bots);
+    const bySource = agent !== null && typeof agent === "object" && !Array.isArray(agent);
+    if (
+      bySource &&
+      (Object.keys(agent).length !== sources.size ||
+        !bots.every((bot) => Object.hasOwn(agent, bot)))
+    ) {
+      return { refused: "Choose an agent for the bots." };
+    }
+    for (const choice of bySource ? Object.values(agent) : [agent]) {
+      if (!isOffered(choice))
+        return { refused: isKnown(choice) ? NOT_OFFERED_LINE : "Choose an agent for the bots." };
     }
     if (pictures !== undefined && !isListedPictures(pictures, bots)) {
       return { refused: "A bot's picture isn't one." };
@@ -426,7 +436,7 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
             importId,
             home,
             ...(path === undefined ? {} : { path }),
-            bots: [...new Set(bots)],
+            bots: [...sources],
             agent,
             ...(pictures === undefined ? {} : { pictures }),
           },

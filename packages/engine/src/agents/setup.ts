@@ -77,7 +77,10 @@ import { installedBy, installLine, signedInBy, signInCommand } from "./installer
 export const LOOK_DEADLINE_MS = 20_000;
 /** How recent a look at an agent must be for a client that follows the shell to get it without another. */
 export const FOLLOW_LOOK_MS = 60_000;
-/** How recent a look must be for `agents.look` to answer it again without another. */
+/**
+ * How recent a look must be for `agents.look` to answer it again without another: only for a look
+ * the app asks for by itself. One a person pressed for (`fresh`, Check again) always looks.
+ */
 export const LOOK_AGAIN_MS = 5_000;
 /**
  * How long the engine waits for an installer. Then it stops waiting and answers `timed-out`; the
@@ -568,6 +571,7 @@ export const SIGN_INS: Readonly<
   codex: { program: "codex", args: CODEX_SIGN_IN, homeVariable: CODEX_HOME_VARIABLE },
   opencode: { program: "opencode", args: ["auth", "login"], homeVariable: null },
   kiro: { program: "kiro-cli", args: ["login"], homeVariable: null },
+  copilot: { program: "copilot", args: ["login"], homeVariable: null },
 };
 
 const sameList = (a: readonly string[], b: readonly string[]): boolean =>
@@ -604,6 +608,12 @@ const AWAY_ELSEWHERE = { refused: "A sign-in from another computer is agent.sign
 
 /** Who started a call: a device session, or null for the owner. */
 const starterOf = (caller: Caller | undefined): string | null => caller?.deviceId ?? null;
+
+/**
+ * The kinds whose adapter can hold a bot to ask first, but whose asking hasn't been checked on the
+ * real program yet: a bot on one is offered no asks-first setting until it is.
+ */
+const ASK_FIRST_UNCHECKED: readonly string[] = ["copilot"];
 
 export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const { record, agents, env, cwd, clock, setUp } = options;
@@ -772,6 +782,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(looking || seen.version === undefined ? {} : { version: seen.version }),
         ...storedModels(agent),
         lookedAt: seen?.lookedAt ?? null,
+        // A stand-in with no capabilities says nothing of its own asks.
+        canAskFirst:
+          agents.get(agent)?.capabilities?.().ownPermissions !== true &&
+          !ASK_FIRST_UNCHECKED.includes(agent),
         // Only a kind whose line the engine runs; a person-run line is shown, never run here.
         canInstall: canInstallHere && known && installedBy(agent) === "engine",
         canSignIn: canSignInHere && canSignIn && known,
@@ -1484,11 +1498,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     callers: {
       async "agents.look"(payload) {
         if (closed) return CLOSING;
+        // A person's press looks afresh; a look the app asks for by itself may be answered with
+        // one from a moment ago.
+        const held = (target: Target) => (payload.fresh === true ? undefined : recent(target));
         if (payload.subscription === undefined) {
           // A target looked at a moment ago is answered as it is, with nothing started.
           await Promise.all(
             kinds
-              .filter((agent) => recent(defaultTarget(agent)) === undefined)
+              .filter((agent) => held(defaultTarget(agent)) === undefined)
               .map((agent) => look(defaultTarget(agent), true, true)),
           );
           if (closed) return CLOSING;
@@ -1496,8 +1513,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         }
         const target = targetOf(payload.subscription);
         if (typeof target === "string") return { refused: target };
-        const held = recent(target);
-        if (held !== undefined) return { value: subscriptionLook(target, held) };
+        const kept = held(target);
+        if (kept !== undefined) return { value: subscriptionLook(target, kept) };
         const looked = await look(target, true, true);
         if (closed) return CLOSING;
         // A look of a folder replaced while it ran: nothing of either folder is said.

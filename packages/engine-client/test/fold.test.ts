@@ -15,6 +15,7 @@ import {
 import {
   MAX_MESSAGE_COMMAND_ID_CHARS,
   MAX_STARTED_TASK_ID_CHARS,
+  RESTARTED_LINE,
   type AgentRequest,
   type Message,
   type ServerFrame,
@@ -266,6 +267,39 @@ describe("the task record", () => {
     ]);
     expect(record.live).toEqual({});
     expect(applyLive(record, { ...piece, text: "Hello" })).toBe(record);
+  });
+});
+
+describe("a turn the engine stopped when it restarted", () => {
+  const sent = (id: string, turnId: string, ordinal: number) =>
+    event("message.sent", {
+      messageId: id,
+      role: "person",
+      text: "Hi",
+      ordinal,
+      startsTurn: turnId,
+    });
+  const line = (id: string, text: string, ordinal: number) =>
+    event("message.sent", { messageId: id, role: "system", text, status: "whole", ordinal });
+
+  it("F-755: is a run that says so itself, and an earlier engine's line for it is left out", () => {
+    const record = applyEvents(empty, [
+      sent("m1", "u1", 1),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      event("turn.ended", { turnId: "u1", status: "stopped", failureKind: "engine-restarted" }),
+      // What an engine before this one wrote beside it.
+      line("s1", RESTARTED_LINE, 2),
+      sent("m2", "u2", 3),
+      event("turn.began", { turnId: "u2", canSteer: false }),
+      event("turn.ended", { turnId: "u2", status: "stopped" }),
+      line("s2", "Pip scheduled a routine.", 4),
+    ]);
+    const transcript = transcriptOf("t1", record, 5);
+    expect(transcript.runs.map((run) => [run.state, run.restarted])).toEqual([
+      ["stopped", true],
+      ["stopped", undefined],
+    ]);
+    expect(transcript.items.map((item) => item.id)).toEqual(["m1", "m2", "s2"]);
   });
 });
 

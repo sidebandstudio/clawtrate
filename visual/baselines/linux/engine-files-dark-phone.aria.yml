@@ -78,20 +78,23 @@
   - status
 - button "Close work panel"
 - dialog "Work":
+  - button "Bot settings"
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
+    - tab "Library" [selected]
+    - tab "Instructions"
     - tab "Details"
-    - tab "Files" [selected]
-    - tab "Settings"
-  - tabpanel "Files":
+  - tabpanel "Library":
     - text: Checked 5:36 PM
     - button "Refresh the file list"
-    - heading "Changed" [level=3]
-    - list "Changed":
+    - searchbox "Search library"
+    - button "Filter and sort"
+    - heading "Changed in this task" [level=3]
+    - list "Changed in this task":
       - listitem:
         - button "usage.png, in charts, 169 KB, changed 5:37 PM": usage.png 5:37 PM charts · 169 KB
       - listitem:

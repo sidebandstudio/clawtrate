@@ -419,7 +419,7 @@ export function Shell({
   // The chosen tab belongs to the pane: kept across tasks and bots, and across opening it.
   const [workTab, setWorkTabState] = useState<WorkTab>(() => {
     const stored = readPreference("workTab");
-    return isWorkTab(stored) ? stored : "details";
+    return isWorkTab(stored) ? stored : "files";
   });
   const setWorkTab = useCallback((next: WorkTab) => {
     setWorkTabState(next);
@@ -933,7 +933,7 @@ export function Shell({
   const broughtOver =
     brought !== null &&
     runEnded(brought) &&
-    brought.results.some((result) => result.bots.some((bot) => bot.botId !== null));
+    brought.result?.bots.some((bot) => bot.botId !== null) === true;
   useEffect(() => {
     if (broughtOver) gatewaySeen();
   }, [broughtOver, gatewaySeen]);

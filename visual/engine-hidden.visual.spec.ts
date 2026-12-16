@@ -28,7 +28,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=computer`);
       await onEngine(page);
       const pane = page.getByTestId("work-panel");
-      await expect(pane.getByRole("tab")).toHaveText(["Details", "Files", "Settings"]);
+      await expect(pane.getByRole("tab")).toHaveText(["Library", "Instructions", "Details"]);
       await expect(pane.getByRole("tab", { name: "Details" })).toHaveAttribute(
         "aria-selected",
         "true",

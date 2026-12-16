@@ -12,7 +12,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { BackIcon, ClockIcon } from "../icons.tsx";
 import { AccountChoices } from "./AccountChoices.tsx";
@@ -84,6 +84,7 @@ export function BotSettings({
   onMessage?: (() => void) | null;
 }) {
   const bridge = useBridge();
+  const { engineAgents } = useClawtrateState();
   const [view, setView] = useState<View>("main");
   const [pick, setPick] = useState<string | null>(null);
   const [pickModel, setPickModel] = useState<string | null>(null);
@@ -126,6 +127,10 @@ export function BotSettings({
     ? (accounts.accounts.find((a) => a.id === binding.account) ?? null)
     : null;
   const word = binding ? accountWord(binding) : null;
+  // An agent the engine can't hold to ask first: its bots show no such setting.
+  const asksFirst =
+    engineAgents?.find((each) => each.agent === binding?.provider)?.canAskFirst !== false;
+  const computerSwitch = bot.canUseMac !== undefined && connection.scopes.includes("owner");
   const name = bot.name;
   const nameChangesKey = JSON.stringify([connection.gatewayId, connection.target, bot.id]);
 
@@ -505,21 +510,23 @@ export function BotSettings({
         )}
         {/* The model and the list that limits it (#799): what was added, or why tasks can't start. */}
         <ModelAllowedLine botId={bot.id} botName={name} />
-        <h3 className="b-tabgroup">Permissions</h3>
-        <BotAskFirst
-          name={name}
-          permissions={bot.permissions}
-          admin={admin}
-          save={async (permissions) => {
-            await bridge.invoke({
-              type: "setBotPermissions",
-              botId: bot.id,
-              permissions,
-              stamp: await screenStamp(bridge, shownOn),
-            });
-            announce(permissions === "ask" ? "Ask before changes on" : "Ask before changes off");
-          }}
-        />
+        {(asksFirst || computerSwitch) && <h3 className="b-tabgroup">Permissions</h3>}
+        {asksFirst && (
+          <BotAskFirst
+            name={name}
+            permissions={bot.permissions}
+            admin={admin}
+            save={async (permissions) => {
+              await bridge.invoke({
+                type: "setBotPermissions",
+                botId: bot.id,
+                permissions,
+                stamp: await screenStamp(bridge, shownOn),
+              });
+              announce(permissions === "ask" ? "Ask before changes on" : "Ask before changes off");
+            }}
+          />
+        )}
         {bot.canUseMac !== undefined && connection.scopes.includes("owner") && (
           <ComputerSwitch
             key={bot.id}

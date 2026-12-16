@@ -37,7 +37,7 @@ export const CREDITS_SECTIONS: readonly CreditGroup[] = [
         url: "https://github.com/pingdotgg/t3code",
         license: "MIT",
         credit:
-          "T3 Tools Inc. builds T3 Code, and authored the DPoP register-proof code, thread title regeneration rules, and T3 Code card mark ported into Clawtrate.",
+          "T3 Tools Inc. builds T3 Code, and authored the DPoP register-proof code, thread title regeneration rules, theme palettes and colour contrast code, and T3 Code card mark ported into Clawtrate.",
       },
     ],
   },
@@ -206,6 +206,9 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
       "packages/agents/src/codex/account.ts (apps/server/src/provider/CodexCliAuth.ts (Codex's words when device code sign-in is off, commit c1c461d0))",
       "packages/engine/src/agents/installers.ts (packages/shared/src/vendorCliInstall.ts, packages/provider-core/src/server/instanceEnvironment.ts (the installers' lines and folders, commit c1c461d0))",
       "packages/engine/src/turns/handoff.ts (packages/provider-core/src/server/handoffBudget.ts, apps/server/src/orchestration-v2/ContextHandoffDelivery.ts (a context handoff's selection under a budget, the opening request kept, the count of what was left out with the tool that reads it, and its place ahead of the user's message, commit 9abb7287))",
+      "packages/ui/src/appearance/colour.ts (themePalette.ts (sRGB and OKLCH conversion, gamut mapping, WCAG contrast, lightness solving and the palette made from a background and an accent, commit c6ee9f78))",
+      "packages/ui/src/appearance/themes.ts (packages/shared/src/themePalettes.ts (the Iris, Ocean, Grove and Ember palettes, and the one named Blossom here, commit c6ee9f78))",
+      "packages/ui/src/appearance/preview.ts (themePreview.ts and ThemePreviewCircles.tsx (a theme's preview circle, commit c6ee9f78))",
     ],
     text: 'MIT License\n\nCopyright (c) 2025-2026 T3 Tools Inc.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
   },
@@ -291,6 +294,13 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
   },
   {
     name: "Kiro logo, from Lobe Icons (Kiro)",
+    category: "logos",
+    license: "MIT",
+    sourceUrl: "https://github.com/lobehub/lobe-icons",
+    text: 'MIT License\n\nCopyright (c) 2023-present LobeHub\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
+  },
+  {
+    name: "GitHub Copilot logo, from Lobe Icons (GitHub Copilot)",
     category: "logos",
     license: "MIT",
     sourceUrl: "https://github.com/lobehub/lobe-icons",

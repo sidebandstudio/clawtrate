@@ -1,5 +1,5 @@
-/** Internal until consent, watching and taking control ship together. */
-export const COMPUTER_USE: boolean = false;
+/** Keep Mac packaging, the desktop host and the standalone engine in sync. */
+export const COMPUTER_USE: boolean = true;
 
 export type Point = { x: number; y: number };
 

@@ -622,6 +622,7 @@ export const RUN: Bound = flagged<Run>()({
   unansweredInHistory: FLAG,
   answeredInHistory: FLAG,
   gaveBack: FLAG,
+  restarted: FLAG,
   anchorKeyed: FLAG,
   retryFiles: ENUM,
   retryGatewayChanged: FLAG,
@@ -1059,6 +1060,7 @@ const connection = object<ConnectionState>()({
   target: NUMBER,
   paired: FLAG,
   engine: FLAG,
+  bundledEngine: FLAG,
   computer: NAME,
   otherComputer: object<OtherComputer>()({
     name: NAME,
@@ -1997,6 +1999,7 @@ const routine = object<Routine>()({
   lastStatus: ENUM,
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
   lastTurn: ENUM,
+  waitingSessionKey: ID,
   madeBy: ENUM,
   pausedReason: ENUM,
   importedFrom: ENUM,
@@ -2080,11 +2083,13 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     expiresAt: NUMBER,
   }),
   turnLimitMinutes: NUMBER,
+  // One row for each agent kind the engine knows, with room for the ones still to come.
   engineAgents: list(
-    3,
+    8,
     object<EngineAgent>()({
       agent: ENUM,
       state: ENUM,
+      canAskFirst: FLAG,
       canInstall: FLAG,
       canSignIn: FLAG,
       installCommand: text(512),

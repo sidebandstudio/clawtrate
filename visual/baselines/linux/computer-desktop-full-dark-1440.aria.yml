@@ -61,15 +61,16 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
+  - button "Bot settings"
   - button "Close work panel"
   - heading "Juniper" [level=2]
   - button "About changing Juniper's name"
   - paragraph: research
   - tablist "Work":
+    - tab "Library"
+    - tab "Instructions"
     - tab "Details"
-    - tab "Files"
     - tab "Computer" [selected]
-    - tab "Settings"
   - tabpanel "Computer":
     - dialog "127.0.0.1:18789":
       - img "127.0.0.1:18789's screen"

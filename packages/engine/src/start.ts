@@ -34,6 +34,7 @@ import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server
 import { subscriptionEffectHandlers } from "./subscriptions/home.ts";
 import { subscriptionDeciders } from "./subscriptions/record.ts";
 import { checkMainTasks } from "./tasks/main.ts";
+import { createAsker, type Asker } from "./tasks/asking.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
 import { TOOLS_RULES } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
@@ -252,6 +253,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let record: EngineHomeRecord | undefined;
   let runner: TurnRunner | undefined;
   let namer: Namer | undefined;
+  let asker: Asker | undefined;
   let worker: Worker | undefined;
   let server: EngineServer | undefined;
   let tools: ToolEndpoint | undefined;
@@ -270,6 +272,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       const controlClosed = control?.close();
       // Name calls end first and at once: none is waited on, and none touches the record after.
       namer?.close();
+      // So do questions asked of an agent outside a task.
+      asker?.close();
       // Looks and sign-ins end with the engine; an install runs on to its end.
       const programsClosed = programs?.close();
       // All begin at once, so nothing new starts once the close has begun.
@@ -312,6 +316,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
     const resolveBot = createBotResolver({ record, botsRoot, rules });
     namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
+    asker = createAsker({ record, agents, env: { ...env }, now: clock.now });
     // The agents' tools, on the socket's listener; handed-over files and a person's are kept in
     // one store in the home. `serve`'s home on Windows is checked folder by folder, not each file
     // in them: there the store and the task's copies refuse a link, a folder or a file with another
@@ -412,6 +417,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...tools.computer,
         ...uploads.callers,
         ...namer.callers,
+        ...asker.callers,
         ...programs.callers,
         ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),
         ...(lan?.callers ?? LAN_UNAVAILABLE_CALLERS),

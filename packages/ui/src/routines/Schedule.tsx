@@ -1,0 +1,350 @@
+// The Schedule tab: every routine on the engine, or one bot's, grouped by the day it runs next,
+// then the ones with no run left and the paused ones; and the templates a new routine can start
+// from. A row opens the routine's page; with admin access it has its switch and its menu.
+
+import type { Bot, Routine } from "@clawtrate/core";
+import type { MouseEvent } from "react";
+import { Avatar } from "../Avatar.tsx";
+import { ChevronIcon, ClockIcon, MoreIcon, PlusIcon } from "../icons.tsx";
+import { RoutineSwitch, TimeZoneLine, type RoutineActions } from "./Actions.tsx";
+import { AT_A_TIME, draftOf } from "./draft.ts";
+import { ENGINE_RUN, scheduleWords, viewerZone, when } from "./schedule.ts";
+import { TemplateArt } from "./TemplateArt.tsx";
+import { ROUTINE_TEMPLATES, type RoutineTemplate } from "./templates.ts";
+import { ordered, zoneOf } from "./words.ts";
+
+const DAY = 86_400_000;
+
+/** "2026-12-15" in `tz`: the day a time falls on there. */
+const dayKey = (ms: number, tz: string) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: tz, dateStyle: "short" }).format(ms);
+
+/** "Today", "Tomorrow", else "Wed, Dec 16", in the viewer's zone. */
+export function dayHeading(ms: number, now: number): string {
+  const tz = viewerZone();
+  const key = dayKey(ms, tz);
+  if (key === dayKey(now, tz)) return "Today";
+  if (key === dayKey(now + DAY, tz)) return "Tomorrow";
+  if (key === dayKey(now - DAY, tz)) return "Yesterday";
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  }).format(ms);
+}
+
+/** "Dec 15", in the viewer's zone. */
+export const monthDay = (ms: number) =>
+  new Intl.DateTimeFormat("en-US", {
+    timeZone: viewerZone(),
+    month: "short",
+    day: "numeric",
+  }).format(ms);
+
+/** "6:00 PM" as its time and its half of the day, in `tz`. */
+function clockParts(ms: number, tz: string): [string, string] {
+  const words = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(ms);
+  const [time = words, half = ""] = words.split(/\s+/u);
+  return [time, half];
+}
+
+/**
+ * The time a row shows: its next run, in the viewer's zone; with none, the time of day its
+ * schedule names, in the routine's zone; nothing for one that repeats every few minutes or hours.
+ */
+function rowTime(routine: Routine, now: number): [string, string] | null {
+  if (routine.nextRunAt !== null) return clockParts(routine.nextRunAt, viewerZone());
+  const draft = draftOf(routine, now);
+  if (draft.locked || draft.cron || !(AT_A_TIME.has(draft.when) || draft.when === "once"))
+    return null;
+  const [hour, minute] = draft.time.split(":").map(Number);
+  return clockParts(Date.UTC(2000, 0, 1, hour ?? 0, minute ?? 0), "UTC");
+}
+
+/** How often it runs, in a few words; one with no plain form is a custom schedule. */
+function cadence(routine: Routine): string {
+  const words = scheduleWords(routine.schedule);
+  // The row's time says when; its zone is on the routine's page.
+  return words.written ? "Custom schedule" : words.text.replace(/ at \d{1,2}:\d{2}\s[AP]M$/u, "");
+}
+
+/** Its heading: the day of its next run, or Paused, or No next run. */
+function groupOf(routine: Routine, now: number): string {
+  if (!routine.enabled) return "Paused";
+  if (routine.nextRunAt === null) return "No next run";
+  return dayHeading(routine.nextRunAt, now);
+}
+
+/** Its last run, for a screen reader: "Last today, done", "No runs yet". */
+function lastWords(routine: Routine, now: number): string {
+  if (routine.lastRunAt === null) return "No runs yet";
+  const day = when(routine.lastRunAt, now, zoneOf(routine)).replace(/ \d+:\d+\s[AP]M$/u, "");
+  if (routine.waitingSessionKey && routine.lastStatus === "ok") return `Last ${day}`;
+  const outcome =
+    routine.lastStatus === "error"
+      ? "failed"
+      : routine.lastStatus === "skipped"
+        ? "skipped"
+        : ENGINE_RUN[routine.lastTurn ?? "started"].toLowerCase();
+  return `Last ${day}, ${outcome}`;
+}
+
+/** On the engine a run in progress is its last run's turn; on a gateway, the routine's own. */
+const runningNow = (routine: Routine) =>
+  routine.runningAt !== null || (routine.lastTurn === "running" && !routine.waitingSessionKey);
+
+/** A row's line under its name: who, how often, and what is happening now. */
+function RowLine({ routine, bot, now }: { routine: Routine; bot: string; now: number }) {
+  const who = routine.madeBy === "bot" ? `Made by ${bot}` : bot;
+  if (routine.runningAt !== null)
+    return (
+      <span className="r-row-line">
+        {who} · Running since{" "}
+        {when(routine.runningAt, now, zoneOf(routine)).replace(/^today /u, "")}
+      </span>
+    );
+  return (
+    <span className="r-row-line">
+      {who} · {cadence(routine)}
+      {runningNow(routine) && " · Running now"}
+      {routine.enabled && routine.lastStatus === "error" && (
+        <>
+          {" · "}
+          <span data-tone="danger">Last run failed</span>
+        </>
+      )}
+    </span>
+  );
+}
+
+/** The row's name for a screen reader: everything its two lines and its mark say. */
+export function rowLabel(routine: Routine, bot: string, now: number): string {
+  const waiting = routine.waitingSessionKey ? ", waiting for you" : "";
+  const made = routine.madeBy === "bot" ? `, made by ${bot}` : "";
+  if (routine.runningAt !== null) return `${routine.name}, ${bot}, running`;
+  const how = cadence(routine);
+  if (!routine.enabled) return `${routine.name}, ${bot}${waiting}, paused, ${how}${made}`;
+  const next =
+    routine.nextRunAt === null
+      ? ", no next run"
+      : `, next run ${when(routine.nextRunAt, now, viewerZone())}`;
+  return `${routine.name}, ${bot}${waiting}, ${how}${next}, ${lastWords(routine, now).toLowerCase()}${made}`;
+}
+
+function Mark({ routine }: { routine: Routine }) {
+  const state = routine.waitingSessionKey
+    ? "waiting"
+    : runningNow(routine)
+      ? "working"
+      : routine.enabled && routine.lastStatus === "error"
+        ? "failed"
+        : null;
+  return state && <span className="glyph" data-state={state} aria-hidden="true" />;
+}
+
+export function ScheduleList({
+  routines,
+  bot,
+  ownerOf,
+  now,
+  admin,
+  actions,
+  onOpen,
+  onOpenTask,
+  onMenu,
+  announce,
+}: {
+  routines: Routine[];
+  /** The bot the list is for, when one is chosen. */
+  bot: string | null;
+  ownerOf: (botId: string) => Bot;
+  now: number;
+  admin: boolean;
+  actions: RoutineActions;
+  onOpen: (id: string) => void;
+  onOpenTask: (botId: string, key: string) => void;
+  /** The row's menu, at a point or under its More button. */
+  onMenu: (routine: Routine, at: { x: number; y: number }, trigger?: HTMLElement) => void;
+  announce: (text: string) => void;
+}) {
+  const groups = new Map<string, Routine[]>();
+  for (const routine of ordered(routines)) {
+    const heading = groupOf(routine, now);
+    groups.set(heading, [...(groups.get(heading) ?? []), routine]);
+  }
+  const named = bot === null ? null : ownerOf(bot);
+  return (
+    <div className="r-schedule">
+      {[...groups].map(([heading, rows]) => (
+        <section key={heading} className="r-day" aria-label={heading}>
+          <div className="r-day-head">
+            <h2>{heading}</h2>
+            {(heading === "Today" || heading === "Tomorrow") && (
+              <span>{monthDay(rows[0]!.nextRunAt!)}</span>
+            )}
+          </div>
+          <ul className="r-rows">
+            {rows.map((routine) => {
+              const owner = ownerOf(routine.botId);
+              const time = rowTime(routine, now);
+              return (
+                <li key={routine.id} data-testid="routine-row">
+                  <div
+                    className="r-row"
+                    data-paused={!routine.enabled || routine.nextRunAt === null || undefined}
+                    data-routine={routine.id}
+                  >
+                    <button
+                      type="button"
+                      className="r-row-main"
+                      aria-label={rowLabel(routine, owner.name, now)}
+                      title={routine.name}
+                      onClick={() => onOpen(routine.id)}
+                      onContextMenu={(event: MouseEvent) => {
+                        if (!admin) return;
+                        event.preventDefault();
+                        onMenu(routine, { x: event.clientX, y: event.clientY });
+                      }}
+                      onKeyDown={(event) => {
+                        if (
+                          admin &&
+                          (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
+                        ) {
+                          event.preventDefault();
+                          const rect = event.currentTarget.getBoundingClientRect();
+                          onMenu(routine, { x: rect.left + 48, y: rect.bottom });
+                        }
+                      }}
+                    >
+                      <time className="r-row-time">
+                        {time ? (
+                          <>
+                            {time[0]} <small>{time[1]}</small>
+                          </>
+                        ) : (
+                          <ClockIcon />
+                        )}
+                      </time>
+                      <span className="r-face">
+                        <Avatar bot={owner} />
+                      </span>
+                      <span className="r-row-text">
+                        <span className="r-row-name">
+                          <Mark routine={routine} />
+                          {routine.name}
+                        </span>
+                        <RowLine routine={routine} bot={owner.name} now={now} />
+                      </span>
+                      {!admin && <ChevronIcon className="icon r-chevron r-row-chevron" />}
+                    </button>
+                    {admin && (
+                      <div className="r-row-actions">
+                        <RoutineSwitch routine={routine} actions={actions} />
+                        <button
+                          type="button"
+                          className="icon-button r-more"
+                          aria-label={`More for ${routine.name}`}
+                          aria-haspopup="menu"
+                          onClick={(event) => {
+                            const rect = event.currentTarget.getBoundingClientRect();
+                            onMenu(
+                              routine,
+                              { x: rect.right - 200, y: rect.bottom + 4 },
+                              event.currentTarget,
+                            );
+                          }}
+                        >
+                          <MoreIcon />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {routine.waitingSessionKey && (
+                    <div className="r-row-note r-run-status" role="status">
+                      <strong>Waiting for you</strong>
+                      <button
+                        type="button"
+                        className="button"
+                        data-size="sm"
+                        data-variant="primary"
+                        onClick={() => onOpenTask(routine.botId, routine.waitingSessionKey!)}
+                      >
+                        Open chat
+                      </button>
+                    </div>
+                  )}
+                  {actions.notes[routine.id] && (
+                    <p className="r-row-note" role="alert" data-testid="row-note">
+                      {actions.notes[routine.id]}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
+      {named && (
+        <TimeZoneLine
+          routines={routines}
+          botId={named.id}
+          botName={named.name}
+          admin={admin}
+          announce={announce}
+        />
+      )}
+    </div>
+  );
+}
+
+/** The templates a new routine starts from; the first-run version leads with what a routine is. */
+export function Templates({
+  first,
+  onUse,
+}: {
+  /** No routine on the engine yet: the templates are the page. */
+  first: boolean;
+  onUse: (template: RoutineTemplate) => void;
+}) {
+  return (
+    <section
+      className="r-templates"
+      data-first={first || undefined}
+      aria-labelledby="r-templates-title"
+      data-testid="routine-templates"
+    >
+      <h2 id="r-templates-title">
+        {first ? "Create your first routine" : "Start from a template"}
+      </h2>
+      {first && (
+        <p>
+          Give a bot a task and choose when it repeats. Start with a template or write your own.
+        </p>
+      )}
+      <div className="r-cards">
+        {ROUTINE_TEMPLATES.map((template) => (
+          <button
+            key={template.art}
+            type="button"
+            aria-label={`Use the ${template.title} template`}
+            onClick={() => onUse(template)}
+          >
+            <span className="r-frame">
+              <TemplateArt art={template.art} />
+            </span>
+            <span className="r-card-text">
+              <strong>{template.title}</strong>
+              <span>{template.caption}</span>
+            </span>
+            <PlusIcon />
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}

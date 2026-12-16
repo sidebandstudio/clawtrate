@@ -44,7 +44,7 @@
     - group "You":
       - paragraph: Make a page for the ridge loop, and its legs as JSON.
     - toolbar "Actions for your message":
-      - button "More"
+      - button "More for your message"
     - group "Otto":
       - paragraph: Here's the page, and the loop's legs.
     - button "ridge-loop.html, HTML, 1.2 KB. Open in the Work pane.": ridge-loop.html HTML · 1.2 KB
@@ -60,11 +60,11 @@
     - button "Copy the text of legs.json": Copy
     - button "Open legs.json in the Work pane": Open in the pane
     - toolbar "Actions for Otto's message":
-      - button "More"
+      - button "More for Otto's message"
     - group "You":
       - paragraph: And the atlas and the photos?
     - toolbar "Actions for your message":
-      - button "More"
+      - button "More for your message"
     - group "Otto":
       - paragraph: The atlas is large; the photos page didn't come through.
     - button "trail-atlas.html, HTML, 3.2 MB. Open in the Work pane.": trail-atlas.html HTML · 3.2 MB
@@ -88,18 +88,18 @@
     - paragraph:
       - button "Open map-tiles.html in the Work pane": Open in the pane
     - toolbar "Actions for Otto's message":
-      - button "More"
+      - button "More for Otto's message"
     - group "You":
       - paragraph: How do I use it for three legs?
     - toolbar "Actions for your message":
-      - button "More"
+      - button "More for your message"
     - group "Otto":
       - paragraph: "Import it and ask for three parts:"
       - group "Python":
         - button "Copy the code"
         - code: "from legs import STOPS, legs for leg in legs(STOPS, parts=3): print(\" → \".join(stop.name for stop in leg))"
     - toolbar "Actions for Otto's message":
-      - button "More"
+      - button "More for Otto's message"
     - status
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.

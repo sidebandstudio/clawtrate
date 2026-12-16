@@ -83,27 +83,36 @@ const sent = (page: Page) =>
     ).clawtrateFixture.sent.map((each) => each.type),
   );
 
+/** The Calendar tab, on its Day, 3 days or Week. */
+async function calendarOf(page: Page, span: "Day" | "3 days" | "Week") {
+  await view(page).getByRole("button", { name: "Calendar", exact: true }).click();
+  await view(page).getByRole("radio", { name: span }).click();
+}
+
 const dayHeads = (page: Page) =>
   page.locator(".r-cal-dayhead").evaluateAll((heads) => heads.map((head) => head.textContent));
 
 test.describe("1440", () => {
   test.use(contextFor(size("1440"), "light"));
 
-  test("F-191: lists every bot's routines with schedule, zone, next and last run, and Paused", async ({
+  test("F-191 F-758: lists every bot's routines with schedule, zone, next and last run, and Paused", async ({
     page,
   }) => {
     await open(page);
     const row = (name: string) => view(page).getByTestId("routine-row").filter({ hasText: name });
     await expect(view(page).getByTestId("routine-row")).toHaveCount(8);
-    await expect(row("Morning digest")).toContainText(
-      "Weekdays at 8:00 AM, New York · Next tomorrow 8:00 AM · Last today, done",
+    const main = (name: string) => row(name).locator(".r-row-main");
+    await expect(row("Morning digest")).toContainText("Marlow · Weekdays");
+    await expect(main("Morning digest")).toHaveAccessibleName(
+      /, Weekdays, next run tomorrow 8:00 AM, last today, done$/,
     );
-    await expect(row("Nightly backup check")).toContainText("Last today, failed");
-    await expect(row("Inbox tidy-up")).toContainText("Paused · Fridays at 4:00 PM, New York");
-    await expect(row("Send the draft to Sam")).toContainText("No runs yet");
+    await expect(row("Nightly backup check")).toContainText("Last run failed");
+    await expect(main("Nightly backup check")).toHaveAccessibleName(/last today, failed$/);
+    await expect(view(page).getByRole("region", { name: "Paused" })).toContainText("Inbox tidy-up");
+    await expect(row("Inbox tidy-up")).toContainText("Pip · Fridays");
+    await expect(main("Send the draft to Sam")).toHaveAccessibleName(/no runs yet$/);
     await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Otto" });
     await expect(view(page).getByTestId("routine-row")).toHaveCount(3);
-    await expect(view(page).getByTestId("routine-count")).toHaveText("3 routines");
   });
 
   test("F-191: the Routines button is there with no routines and after a failed read, with Try again", async ({
@@ -127,8 +136,10 @@ test.describe("1440", () => {
     await expect(view(page).getByTestId("routines-omitted")).toContainText(
       "This Mac has 12 more routines than Clawtrate keeps.",
     );
-    await expect(view(page).getByRole("heading", { name: "ledger" })).toBeVisible();
-    await view(page).getByTestId("routine-row").filter({ hasText: "Ledger export" }).click();
+    // Its bot, which the client does not hold, is named by its id.
+    const ledger = view(page).getByTestId("routine-row").filter({ hasText: "Ledger export" });
+    await expect(ledger).toContainText("ledger · ");
+    await ledger.locator(".r-row-main").click();
     await expect(view(page).getByRole("heading", { name: "Ledger export" })).toBeVisible();
     await view(page).getByRole("button", { name: "Back to routines" }).click();
     await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Otto" });
@@ -631,20 +642,20 @@ test.describe("1440", () => {
     page,
   }) => {
     await open(page);
-    await view(page).getByRole("radio", { name: "Week" }).click();
+    await calendarOf(page, "Week");
     const range = page.getByTestId("calendar-range");
     expect(await dayHeads(page)).toHaveLength(7);
     expect((await dayHeads(page))[0]).toBe("Today Nov 16");
-    await expect(range).toHaveText("Today Nov 16 to Sun Nov 22");
+    await expect(range).toHaveText("November 2026");
     await expect(range).toHaveRole("status");
     const next = page.getByRole("button", { name: "Next 7 days" });
     await next.click();
-    expect((await dayHeads(page))[0]).toBe("Mon Nov 23");
+    expect((await dayHeads(page))[0]).toBe("Monday Nov 23");
     await expect(next).toBeFocused();
     const previous = page.getByRole("button", { name: "Previous 7 days" });
     await previous.click();
     await previous.click();
-    expect((await dayHeads(page))[0]).toBe("Mon Nov 9");
+    expect((await dayHeads(page))[0]).toBe("Monday Nov 9");
     await expect(previous).toBeFocused();
     const today = page.getByRole("button", { name: "Today" });
     await today.click();
@@ -658,7 +669,7 @@ test.describe("1440", () => {
     page,
   }) => {
     await open(page);
-    await view(page).getByRole("radio", { name: "Week" }).click();
+    await calendarOf(page, "Week");
     const digest = (day: string) =>
       page.getByRole("button", { name: `Morning digest, Marlow, ${day} 8:00 AM` });
     await digest("Tue Nov 17").focus();
@@ -666,14 +677,14 @@ test.describe("1440", () => {
     await expect(digest("Wed Nov 18")).toBeFocused();
     await page.keyboard.press("ArrowLeft");
     await expect(digest("Tue Nov 17")).toBeFocused();
-    await expect(page.getByTestId("calendar-range")).toHaveText("Today Nov 16 to Sun Nov 22");
+    await expect(page.getByTestId("calendar-range")).toHaveText("November 2026");
   });
 
   test("F-197: the calendar is a group of lists named by their dates, with past runs of paused and frequent routines kept", async ({
     page,
   }) => {
     await open(page);
-    await view(page).getByRole("radio", { name: "Week" }).click();
+    await calendarOf(page, "Week");
     const group = page.getByRole("group", { name: "Routines by day" });
     const days = group.getByRole("list");
     await expect(days).toHaveCount(7);
@@ -706,7 +717,7 @@ test.describe("1440", () => {
     page,
   }) => {
     await open(page);
-    await view(page).getByRole("radio", { name: "Week" }).click();
+    await calendarOf(page, "Week");
     await change(
       page,
       `(routines) => {
@@ -747,21 +758,21 @@ test.describe("1440", () => {
       `(routines) => ({ ...routines, routines: routines.routines.filter((each) => each.id === "sweep") })`,
     );
     const days = page.getByRole("group", { name: "Routines by day" }).getByRole("list");
-    await expect(days.nth(3)).toHaveAccessibleName("Thu Nov 19");
-    await expect(days.nth(3)).toHaveAccessibleDescription("");
-    await expect(days.nth(5)).toHaveAccessibleDescription("Nothing scheduled");
+    await expect(days.nth(3)).toHaveAccessibleName("Thursday Nov 19");
+    await expect(days.nth(3)).not.toContainText("Nothing scheduled.");
+    await expect(days.nth(5)).toContainText("Nothing scheduled.");
   });
 
   test("F-197: a failed read of the days' runs says so with Try again, and a partial one says so", async ({
     page,
   }) => {
     await open(page, `${ROUTINES}&calendar=fail`);
-    await view(page).getByRole("radio", { name: "Week" }).click();
+    await calendarOf(page, "Week");
     const error = page.getByTestId("calendar-error");
     await expect(error).toContainText("Couldn't load the runs on these days.");
     await expect(error.getByRole("button", { name: "Try again" })).toBeVisible();
     await open(page, `${ROUTINES}&calendar=partial`);
-    await view(page).getByRole("radio", { name: "Week" }).click();
+    await calendarOf(page, "Week");
     await expect(page.getByTestId("calendar-partial")).toContainText(
       "Some runs on these days aren't shown.",
     );
@@ -802,10 +813,10 @@ test.describe("1100", () => {
   test.use(contextFor(size("1100"), "light"));
   test("F-197: the week keeps all seven days in view", async ({ page }) => {
     await open(page);
-    await view(page).getByRole("radio", { name: "Week" }).click();
+    await calendarOf(page, "Week");
     const columns = page.getByTestId("calendar-day");
     await expect(columns).toHaveCount(7);
-    const scroll = page.locator(".r-cal-scroll");
+    const scroll = page.getByRole("group", { name: "Routines by day" });
     expect(await scroll.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
       true,
     );
@@ -831,7 +842,7 @@ test.describe("resizing", () => {
     await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
     await expect(page.locator(".rail")).not.toHaveAttribute("inert");
     await expect(page.locator(".drawer-scrim")).toBeHidden();
-    await view(page).getByRole("radio", { name: "Week" }).click();
+    await calendarOf(page, "Week");
     await expect(view(page).getByRole("radio", { name: "Week" })).toBeChecked();
   });
 });
@@ -840,8 +851,10 @@ test.describe("phone", () => {
   test.use(contextFor(size("phone"), "light"));
   test("F-193: a run's title and time are both readable at phone width", async ({ page }) => {
     await open(page);
-    // The phone offers List and Day, and Back goes to the bots.
-    await expect(view(page).getByRole("radio")).toHaveCount(2);
+    // The phone has the three tabs, and Back goes to the bots.
+    await expect(
+      view(page).getByRole("group", { name: "Routine views" }).getByRole("button"),
+    ).toHaveCount(3);
     await expect(view(page).getByRole("button", { name: "Back to bots" })).toBeVisible();
     await view(page).getByTestId("routine-row").filter({ hasText: "Nightly backup check" }).click();
     await view(page).getByTestId("run-row").first().click();

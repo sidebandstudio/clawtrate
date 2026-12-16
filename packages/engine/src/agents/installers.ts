@@ -22,6 +22,10 @@ type InstallSystem = "posix" | "windows";
  * Kiro's are the person's too: its maker's own install script for each system, as Kiro's
  * installation page gives them (kiro.dev/docs/getting-started/installation, the CLI tab). The
  * engine never fetches or runs them.
+ *
+ * GitHub Copilot's is the person's, one line on every system, from its maker's npm package
+ * (docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli), pinned to the major version its
+ * adapter is built for, as OpenCode's is. It needs npm where the bot runs.
  */
 /** OpenCode's line, the same on macOS, Linux and Windows: copied by the person, never run here. */
 export const OPENCODE_LINE = "npm install -g opencode-ai@1";
@@ -31,6 +35,9 @@ export const KIRO_LINES: Readonly<Record<InstallSystem, string>> = {
   posix: "curl -fsSL https://cli.kiro.dev/install | bash",
   windows: "irm 'https://cli.kiro.dev/install.ps1' | iex",
 };
+
+/** GitHub Copilot's line, the same on every system: copied by the person, never run here. */
+export const COPILOT_LINE = "npm install -g @github/copilot@1";
 
 const INSTALLERS: Readonly<
   Record<KnownAgent, { by: "engine" | "person"; lines: Readonly<Record<InstallSystem, string>> }>
@@ -55,6 +62,7 @@ const INSTALLERS: Readonly<
     lines: { posix: OPENCODE_LINE, windows: OPENCODE_LINE },
   },
   kiro: { by: "person", lines: KIRO_LINES },
+  copilot: { by: "person", lines: { posix: COPILOT_LINE, windows: COPILOT_LINE } },
 };
 
 /**
@@ -62,13 +70,14 @@ const INSTALLERS: Readonly<
  * person, in a terminal of their own. OpenCode's sign-in asks its questions in the terminal it
  * runs in, which a program the engine starts never has, so the person runs it and then asks the
  * engine to look again. Kiro's opens a browser, or shows a code in its terminal where it can't,
- * so it is the person's too.
+ * so it is the person's too, as is GitHub Copilot's, which does the same.
  */
 const SIGNED_IN_BY: Readonly<Record<KnownAgent, "engine" | "person">> = {
   claude: "engine",
   codex: "engine",
   opencode: "person",
   kiro: "person",
+  copilot: "person",
 };
 
 /** Who starts `agent`'s sign-in: the engine, or the person, who then asks it to look again. */

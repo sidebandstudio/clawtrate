@@ -19,6 +19,7 @@ import { FolderNote } from "../import/BringBotsOver.tsx";
 import { foundByProduct, type ChosenNote, type Found } from "../import/run.ts";
 import { BRING_WORDS as B, foundWords } from "../import/words.ts";
 import { useBridge } from "../bridge.tsx";
+import { ChevronIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { CommandText } from "../CommandText.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
@@ -472,8 +473,34 @@ function AwaySignIn({
   );
 }
 
-/** The rows' order, as the page draws them. */
-const ORDER: readonly EngineAgentKind[] = ["claude", "codex", "opencode"];
+/** The rows' order within each group, installed and not, as the page draws them. */
+const ORDER: readonly EngineAgentKind[] = ["claude", "codex", "opencode", "kiro", "copilot"];
+
+/** The agents always listed. Any other is listed once it is on the computer, else folded. */
+const ALWAYS: readonly EngineAgentKind[] = ["claude", "codex"];
+
+/** A row under More agents: coming in as it opens, or going as it closes. */
+type Fold = "in" | "out";
+
+/** How long the folded rows take to go when More agents closes; none under reduced motion. */
+const FOLD_CLOSE_MS = 140;
+
+/**
+ * Which agents fold under More agents: any but `ALWAYS` that isn't on the computer, as its last
+ * finished look found it (`here`), or that hasn't been looked at yet. A look under way keeps
+ * where a row is.
+ */
+export function foldedAgents(
+  rows: readonly Pick<EngineAgent, "agent" | "state">[],
+  here: Partial<Record<EngineAgentKind, boolean>>,
+): EngineAgentKind[] {
+  return rows
+    .filter((row) => !ALWAYS.includes(row.agent))
+    .filter((row) =>
+      row.state === "looking" ? here[row.agent] !== true : row.state === "not-found",
+    )
+    .map((row) => row.agent);
+}
 
 /** A Set up the page pressed, as `Done` keeps it. */
 type SetUpPress = Pick<Done, "installerRan" | "command"> & { install?: string | undefined };
@@ -556,15 +583,39 @@ export function FirstRun({
   onClose: () => void;
 }) {
   const bridge = useBridge();
-  // The first run lists an agent set up by hand only once it is on the computer.
-  const agents = [...given]
-    .filter(
-      (each) =>
-        !first ||
-        !BY_HAND.includes(each.agent) ||
-        (each.state !== "not-found" && each.state !== "looking"),
-    )
-    .sort((a, b) => ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent));
+  // Installed ones first, then the rest. A row keeps the group the page first saw it in, so one
+  // set up here doesn't move while the person works on it.
+  const [placed, setPlaced] = useState<Partial<Record<EngineAgentKind, boolean>>>({});
+  const seen = given.filter((each) => each.state !== "looking" && placed[each.agent] === undefined);
+  const groups = { ...placed };
+  for (const each of seen) groups[each.agent] = each.state !== "not-found";
+  if (seen.length > 0) setPlaced(groups);
+  const missing = (agent: EngineAgentKind) => (groups[agent] === false ? 1 : 0);
+  // Each agent's last finished look: on the computer or not. A row that is found moves up out of
+  // More agents by itself; one that looks again stays where it is.
+  const [here, setHere] = useState<Partial<Record<EngineAgentKind, boolean>>>({});
+  const lookedAt = given.filter(
+    (each) => each.state !== "looking" && here[each.agent] !== (each.state !== "not-found"),
+  );
+  const hereNow = { ...here };
+  for (const each of lookedAt) hereNow[each.agent] = each.state !== "not-found";
+  if (lookedAt.length > 0) setHere(hereNow);
+  const folded = foldedAgents(given, hereNow);
+  const [more, setMore] = useState(false);
+  /** While the folded rows go, after More agents closed. */
+  const [closing, setClosing] = useState(false);
+  const toggleMore = () => {
+    if (!more) return setMore(true);
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+    setMore(false);
+    if (still) return;
+    setClosing(true);
+    window.setTimeout(() => setClosing(false), FOLD_CLOSE_MS);
+  };
+  const agents = [...given].sort(
+    (a, b) =>
+      missing(a.agent) - missing(b.agent) || ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent),
+  );
   const [open, setOpen] = useState<EngineAgentKind | null>(opened);
   /** After Set up both: the rows still to open, in order. */
   const [queue, setQueue] = useState<EngineAgentKind[]>([]);
@@ -655,22 +706,29 @@ export function FirstRun({
   };
   const checkAgain = (agent: EngineAgentKind) => {
     void bridge
-      .invoke({ type: "refreshAccounts" })
+      .invoke({ type: "refreshAccounts", fresh: true })
       .catch(() => {})
       .then(() => mark(agent, { install: undefined, signIn: undefined }));
   };
-  const bothAtOnce = agents.filter((each) => each.state === "not-found" && each.canInstall);
+  // The rows listed, and those folded under More agents.
+  const listed = agents.filter((each) => !folded.includes(each.agent));
+  const tucked = agents.filter((each) => folded.includes(each.agent));
+  const bothAtOnce = listed.filter((each) => each.state === "not-found" && each.canInstall);
   const setUpBoth = () => {
     setQueue(bothAtOnce.map((each) => each.agent));
     for (const each of bothAtOnce) install(each.agent);
     setOpen(bothAtOnce[0]!.agent);
   };
 
-  const ready = agents.some((each) => each.state === "ready");
+  // One that can run a bot: ready, or one set up by hand that is there with nothing said of its
+  // sign-in, which its row shows as Installed.
+  const ready = agents.some(
+    (each) => each.state === "ready" || (BY_HAND.includes(each.agent) && each.state === "unknown"),
+  );
   /** The one white button before one is Ready: the open row's step, else the first row's. */
   const lead = ready
     ? null
-    : (open ?? agents.find((each) => each.state !== "looking" && each.state !== "ready")?.agent);
+    : (open ?? listed.find((each) => each.state !== "looking" && each.state !== "ready")?.agent);
 
   // Bring your bots over: shown when bots are found; also when OpenClaw there has none, on a
   // machine's ready page or with Choose folder on this Mac. It opens once one agent is ready.
@@ -927,7 +985,7 @@ export function FirstRun({
    * An agent set up by hand: not on the computer, or signed out, its row says what to run and
    * shows that command, with Check again; there and usable, it is ready.
    */
-  const byHandRow = (row: EngineAgent) => {
+  const byHandRow = (row: EngineAgent, fold?: Fold) => {
     const { agent, state } = row;
     const facts = AGENT_FACTS[agent];
     const command =
@@ -959,7 +1017,7 @@ export function FirstRun({
         </Button>
       );
     return (
-      <li key={agent} className="fr-agent" data-agent={agent} data-state={state}>
+      <li key={agent} className="fr-agent" data-agent={agent} data-state={state} data-fold={fold}>
         <div className="fr-row">
           <AgentLogo logo={ENGINE_AGENT_LOGOS[agent]} className="fr-mark" />
           <div className="fr-grow">
@@ -977,9 +1035,10 @@ export function FirstRun({
     );
   };
 
-  const rowOf = (row: EngineAgent) => {
+  /** A row; `fold` marks one under More agents, coming in or going. */
+  const rowOf = (row: EngineAgent, fold?: Fold) => {
     const { agent, state } = row;
-    if (BY_HAND.includes(agent)) return byHandRow(row);
+    if (BY_HAND.includes(agent)) return byHandRow(row, fold);
     const facts = AGENT_FACTS[agent];
     const mine = done[agent] ?? {};
     // A row with nothing under way and nothing to say shows its Set up again.
@@ -1029,7 +1088,7 @@ export function FirstRun({
       );
     }
     return (
-      <li key={agent} className="fr-agent" data-agent={agent} data-state={state}>
+      <li key={agent} className="fr-agent" data-agent={agent} data-state={state} data-fold={fold}>
         <div className="fr-row">
           <AgentLogo logo={ENGINE_AGENT_LOGOS[agent]} className="fr-mark" />
           <div className="fr-grow">
@@ -1084,7 +1143,23 @@ export function FirstRun({
             </Button>
           )}
         </div>
-        <ul className="fr-card">{agents.map(rowOf)}</ul>
+        <ul className="fr-card">
+          {listed.map((row) => rowOf(row))}
+          {tucked.length > 0 && (
+            <li className="fr-more" data-testid="more-agents">
+              <button
+                type="button"
+                className="fr-more-toggle"
+                aria-expanded={more}
+                onClick={toggleMore}
+              >
+                <span className="fr-grow">{W.moreAgents}</span>
+                <ChevronIcon aria-hidden="true" />
+              </button>
+            </li>
+          )}
+          {(more || closing) && tucked.map((row) => rowOf(row, more ? "in" : "out"))}
+        </ul>
         {bring}
         <div className="fr-foot">
           {!first ? null : bringLeads ? null : ready ? (

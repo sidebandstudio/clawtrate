@@ -44,7 +44,6 @@ import {
 import { UsedUp } from "../src/bots/UsedUp.tsx";
 import { RunEnding } from "../src/LiveTurn.tsx";
 import { Settings } from "../src/Settings.tsx";
-import { appearance } from "./settings-fixtures.ts";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
 
 // Drawn once on the server: a store's snapshot is its current one.
@@ -399,7 +398,6 @@ describe("Settings › Providers", () => {
     return draw(
       state,
       createElement(Settings, {
-        ...appearance,
         connection,
         info,
         accounts: state.accounts,
@@ -442,7 +440,6 @@ describe("Settings › Providers", () => {
     const html = draw(
       { ...state, accounts: { ...state.accounts, accounts: noPlan } },
       createElement(Settings, {
-        ...appearance,
         connection,
         info,
         accounts: { ...state.accounts, accounts: noPlan },
@@ -464,7 +461,6 @@ describe("Settings › Providers", () => {
     const html = draw(
       { ...state, accounts: none },
       createElement(Settings, {
-        ...appearance,
         connection,
         info,
         accounts: none,
@@ -500,7 +496,6 @@ describe("Settings › Providers", () => {
     draw(
       state,
       createElement(Settings, {
-        ...appearance,
         connection: on,
         info,
         accounts: state.accounts,
@@ -598,7 +593,6 @@ describe("where new bots start, and where a removed one's bots move", () => {
     const html = draw(
       { ...state, accounts },
       createElement(Settings, {
-        ...appearance,
         connection,
         info,
         accounts,
@@ -626,7 +620,6 @@ describe("where new bots start, and where a removed one's bots move", () => {
     const html = draw(
       { ...state, accounts },
       createElement(Settings, {
-        ...appearance,
         connection,
         info,
         accounts,
@@ -724,7 +717,6 @@ describe("a subscription whose folder moved or changed", () => {
     draw(
       state,
       createElement(Settings, {
-        ...appearance,
         connection: on,
         info,
         accounts: state.accounts,
@@ -1246,7 +1238,6 @@ describe("the agent's own and a named one of the same name (#2631)", () => {
       ...draw(
         state,
         createElement(Settings, {
-          ...appearance,
           connection,
           info,
           accounts: state.accounts,

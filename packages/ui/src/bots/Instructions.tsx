@@ -17,7 +17,7 @@ import {
   type InstructionRead,
   type InstructionWrite,
 } from "@clawtrate/core";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Personality } from "./Personality.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -56,6 +56,18 @@ export const instructionsAbout = (
   agent === undefined
     ? `What ${bot} was told: how it works (AGENTS.md) and its personality (SOUL.md), as the gateway has them. The gateway decides when it loads these files and how much of them it includes. Memory is separate, under Memory.`
     : `What ${bot} was told: how it works (AGENTS.md) and its personality (SOUL.md). ${agent} decides when it reads these files and how much of them it uses. Memory is separate, under Memory.`;
+
+/**
+ * Where the files are, in words: the machine by its name; without one, the bot's computer on the
+ * engine and the gateway on a gateway. `where` goes mid-sentence, `Where` starts one, and `theirs`
+ * is the button that takes the file as it is there.
+ */
+export function placeOf(engine: boolean, on: string | undefined) {
+  if (on !== undefined) return { where: on, Where: atStart(on), theirs: `Use ${on}'s` };
+  return engine
+    ? { where: "the bot's computer", Where: "The bot's computer", theirs: "Use the computer's" }
+    : { where: "the gateway", Where: "The gateway", theirs: "Use the gateway's" };
+}
 
 /** A file's draft: the text typed, and the read it was typed over. */
 type Draft = { text: string; base: InstructionRead };
@@ -103,7 +115,13 @@ function store(key: string, drafts: Drafts | null): void {
     // Storage may be unavailable; the draft still lives for this page.
   }
 }
+/** Who is told when a bot's kept drafts change (the Instructions tab's "unsaved" mark). */
+const watchers = new Set<() => void>();
+const told = () => {
+  for (const watcher of watchers) watcher();
+};
 function keep(key: string, name: InstructionFile, draft: Draft | null): void {
+  const had = keptOf(key) !== undefined;
   const drafts = { ...keptOf(key) };
   if (draft && draft.text !== draft.base.text) drafts[name] = draft;
   else delete drafts[name];
@@ -116,16 +134,26 @@ function keep(key: string, name: InstructionFile, draft: Draft | null): void {
     kept.delete(oldest);
     store(oldest, null);
   }
+  if (had !== any) told();
 }
 /** Drops what was typed for a deleted bot, so no later bot of its id opens on it. */
 export function forgetInstructions(gatewayId: string | null, botId: string): void {
   const key = draftKey(gatewayId, botId);
   kept.delete(key);
   store(key, null);
+  told();
 }
 /** Whether this bot has text typed and not saved. */
 export const hasUnsaved = (gatewayId: string | null, botId: string) =>
   keptOf(draftKey(gatewayId, botId)) !== undefined;
+const watch = (change: () => void) => {
+  watchers.add(change);
+  return () => void watchers.delete(change);
+};
+/** `hasUnsaved`, drawn again as soon as a draft starts or ends. */
+export function useHasUnsaved(gatewayId: string | null, botId: string | undefined): boolean {
+  return useSyncExternalStore(watch, () => botId !== undefined && hasUnsaved(gatewayId, botId));
+}
 
 /** The settings tab's row: what the files hold, and "Not saved" while a draft waits. */
 export function InstructionsRow({
@@ -197,32 +225,30 @@ type Outcome =
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export function BotInstructions({
+/**
+ * A bot's two instruction files as one editor works on them: the reads, what the person typed
+ * (kept by gateway and bot, as `keep` keeps it), and each file's save and what it came to. The
+ * Settings page and the Work pane's Instructions tab both edit through it, on the same drafts.
+ */
+export function useInstructionsEditor({
   botId,
-  name,
   connection,
   info,
   visible,
   announce,
-  onBack,
-  personalityFirst = false,
 }: {
   botId: string;
-  name: string;
   connection: ConnectionState;
   info: HostInfo;
   visible: boolean;
   announce: (text: string) => void;
-  onBack: () => void;
-  personalityFirst?: boolean;
 }) {
-  const [preview, setPreview] = useState(personalityFirst);
   const bridge = useBridge();
-  const title = useRef<HTMLHeadingElement>(null);
   const state = useClawtrateState();
   const online = connection.status === "connected";
   // On the engine, the machine the bot lives on and the agent it runs on, named where the gateway was.
   const on = engineMachine(connection);
+  const place = placeOf(connection.engine === true, on);
   const provider = state.accounts.bindings.find((each) => each.botId === botId)?.provider;
   const agent =
     on === undefined ? undefined : ((provider && ENGINE_AGENT_NAMES[provider]) ?? "Its agent");
@@ -258,8 +284,6 @@ export function BotInstructions({
       live.current = false;
     };
   }, []);
-  useEffect(() => title.current?.focus(), []);
-
   useEffect(() => {
     if (!online || !visible || !stamp) return;
     let active = true;
@@ -339,7 +363,7 @@ export function BotInstructions({
         ...current,
         [file]: { kind: "changed", now: result.file, again },
       }));
-      announce(`${FILE_TITLE[file]}: changed on ${on ?? "the gateway"}`);
+      announce(`${FILE_TITLE[file]}: changed on ${place.where}`);
       return false;
     }
     setOutcomes((current) => ({ ...current, [file]: { kind: "unknown", error: result.error } }));
@@ -394,6 +418,98 @@ export function BotInstructions({
         }));
     }
   };
+
+  /** Save one file alone, as Save saves each changed one. */
+  const saveOne = async (file: InstructionFile) => {
+    const read = changed.find((each) => each.name === file);
+    if (saving || !canEdit || !read || outcomes[file]?.kind === "changed") return;
+    setSaving(true);
+    const draft = draftOf(read);
+    const done = await saveFile(file, draft.text, draft.base, false);
+    if (!live.current) return;
+    setSaving(false);
+    if (done) announce(`${FILE_TITLE[file]} saved`);
+  };
+  /** Drop what was typed in one file: it shows the file as last read. */
+  const discard = (file: InstructionFile) => {
+    const read = reads?.find((each) => each.name === file);
+    if (!read) return;
+    setDraft(file, { text: read.text, base: read });
+    setOutcomes((current) => ({ ...current, [file]: undefined }));
+  };
+  return {
+    announce,
+    on,
+    place,
+    agent,
+    online,
+    canEdit,
+    needsAdmin,
+    granted,
+    reads,
+    readError,
+    retry: () => setRevision((n) => n + 1),
+    draftOf,
+    setDraft,
+    outcomes,
+    setOutcomes,
+    saving,
+    setSaving,
+    changed,
+    live,
+    saveFile,
+    save,
+    saveOne,
+    discard,
+    checkAgain,
+  };
+}
+
+export function BotInstructions({
+  botId,
+  name,
+  connection,
+  info,
+  visible,
+  announce,
+  onBack,
+  personalityFirst = false,
+}: {
+  botId: string;
+  name: string;
+  connection: ConnectionState;
+  info: HostInfo;
+  visible: boolean;
+  announce: (text: string) => void;
+  onBack: () => void;
+  personalityFirst?: boolean;
+}) {
+  const [preview, setPreview] = useState(personalityFirst);
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => title.current?.focus(), []);
+  const editor = useInstructionsEditor({ botId, connection, info, visible, announce });
+  const {
+    place,
+    agent,
+    online,
+    canEdit,
+    needsAdmin,
+    granted,
+    reads,
+    readError,
+    retry,
+    draftOf,
+    setDraft,
+    outcomes,
+    setOutcomes,
+    saving,
+    setSaving,
+    changed,
+    live,
+    saveFile,
+    save,
+    checkAgain,
+  } = editor;
 
   const field = (read: InstructionRead) => {
     const draft = draftOf(read);
@@ -489,14 +605,14 @@ export function BotInstructions({
         {outcome?.kind === "changed" && (
           <>
             <p className="b-hint">
-              {FILE_TITLE[read.name]}: changed on {on ?? "the gateway"}
+              {FILE_TITLE[read.name]}: changed on {place.where}
             </p>
             <Note tone="warn" testId={`instructions-changed-${read.name}`}>
               <b>
-                {FILE_TITLE[read.name]} changed on {on ?? "the gateway"}{" "}
+                {FILE_TITLE[read.name]} changed on {place.where}{" "}
                 {outcome.again ? "again." : "while you were editing."}
               </b>{" "}
-              Your text is kept here. {on === undefined ? "The gateway" : atStart(on)} now has:
+              Your text is kept here. {place.Where} now has:
               <pre className="instructions-text">{outcome.now.missing ? "" : outcome.now.text}</pre>
               <span className="b-actions">
                 <button
@@ -524,7 +640,7 @@ export function BotInstructions({
                     setOutcomes((current) => ({ ...current, [read.name]: undefined }));
                   }}
                 >
-                  {on === undefined ? "Use the gateway's" : `Use ${on}'s`}
+                  {place.theirs}
                 </button>
               </span>
             </Note>
@@ -556,14 +672,12 @@ export function BotInstructions({
         {needsAdmin ? ` Changing ${name}'s instructions needs admin access.` : ""}
       </InfoCard>
       {granted && <GrantedBar />}
-      {!online && (
-        <p className="b-hint">Connect to {on ?? "the gateway"} to read the instructions.</p>
-      )}
+      {!online && <p className="b-hint">Connect to {place.where} to read the instructions.</p>}
       {online && !reads && !readError && <p role="status">Loading instructions…</p>}
       {readError && !reads && (
         <p role="alert">
           Couldn't read the instructions. {readError}{" "}
-          <button type="button" className="button" onClick={() => setRevision((n) => n + 1)}>
+          <button type="button" className="button" onClick={retry}>
             Try again
           </button>
         </p>

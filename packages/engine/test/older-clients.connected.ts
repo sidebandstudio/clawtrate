@@ -31,16 +31,21 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { EngineRecord } from "../src/index.ts";
+import { offerUnreleased } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { SECRET, serve } from "./socket.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const RESET = 50_000;
 
-/** The latest release when this was written, and an older one, by tag and full commit. */
-const RELEASES = JSON.parse(
+/**
+ * The latest release when this was written, an older one, and the first the engine still accepts,
+ * by tag and full commit. `kindsOnly`: checked only for the agent kinds it is sent.
+ */
+const PINNED = JSON.parse(
   readFileSync(new URL("./older-releases.json", import.meta.url), "utf8"),
-) as { tag: string; commit: string }[];
+) as { tag: string; commit: string; kindsOnly?: true }[];
+const RELEASES = PINNED.filter((each) => each.kindsOnly !== true);
 
 /**
  * A release's own packages, as `older-clients-prepare.sh` read them from its commit alone, copied
@@ -134,7 +139,7 @@ async function app(dir: string, port: number, taskId: string) {
       await new Promise((done) => setTimeout(done, 25));
     }
   };
-  return { ask, look };
+  return { ask, look, errors: () => errors };
 }
 
 /** A record with Ada on Codex's own subscription, and each command as its maker commits it. */
@@ -188,7 +193,7 @@ function engine(path = recordPath()) {
     record = testRecord(path, { newId: randomUUID });
     return record;
   };
-  return { record: () => record, ok, turns, stopOnLimit, failed, retry, written, reopen };
+  return { record: () => record, ok, turns, stopOnLimit, failed, retry, written, reopen, path };
 }
 
 const once = (ids: string[], id: string) => ids.filter((each) => each === id).length;
@@ -294,6 +299,218 @@ describe.each(RELEASES)(
       expect(await frames()).toBe(commands);
       expect(e.written()).toBe(written);
       expect(once(ended.history, f.messageId)).toBe(1);
+    });
+  },
+);
+
+/** What the app holds of the bots, as the driver's `state` line says it. */
+interface Held {
+  bots: string[];
+  accounts: string[];
+  tasks: Record<string, string[]>;
+  agents: string[];
+  thrown: string[];
+}
+
+/** What a conversation holds that names another task or bot, as the driver's `details` says it. */
+interface Details {
+  calls: { tool: string; card: boolean; messaged: unknown }[];
+  links: { key: string; title: string; state: string }[];
+  senders: { label: string | null; agent: string | null; from: string | null }[];
+  listedUnder: string | null;
+  thrown: string[];
+}
+
+type App = Awaited<ReturnType<typeof app>>;
+
+/** What the app holds of the bots once it holds the shell: a bot listed, or something thrown. */
+async function holding(older: App): Promise<Held> {
+  for (let tries = 0; ; tries++) {
+    const { state } = (await older.ask("state")) as { state: Held };
+    if (state.bots.length > 0 || state.thrown.length > 0 || tries > 200) return state;
+    await new Promise((done) => setTimeout(done, 25));
+  }
+}
+
+/** The conversation's details once `ready` holds of them, or something thrown. */
+async function details(older: App, ready: (got: Details) => boolean): Promise<Details> {
+  for (let tries = 0; ; tries++) {
+    const got = ((await older.ask("details")) as { details: Details }).details;
+    if (ready(got) || got.thrown.length > 0) return got;
+    if (tries > 200) throw new Error(`Never held as wanted: ${JSON.stringify(got)}`);
+    await new Promise((done) => setTimeout(done, 25));
+  }
+}
+
+/** A ready bot of `agent`, on that agent's own subscription with a model chosen, as a newer app made it. */
+function addBot(path: string, id: string, agent: string) {
+  const db = new DatabaseSync(path);
+  db.prepare(
+    `INSERT INTO bots (id, name, picture_json, agent, model, model_subscription, permissions,
+       created_at, status, subscription)
+     VALUES (?, ?, 'null', ?, 'bravo/small', ?, 'full', 0, 'ready', ?)`,
+  ).run(id, id, agent, agent, agent);
+  db.close();
+}
+
+// No app released before the engine named the kinds it reads knows any but Codex and Claude Code:
+// on an engine offering every kind it knows, with a bot of each, such an app is sent nothing of the
+// others and goes on with its own bots: it lists them, opens one and sends in it, and throws nothing.
+describe.each(PINNED)(
+  "the app released as $tag, on an engine offering every agent it knows",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("lists, opens and sends on its own bots, and is sent nothing of a kind it can't read", async () => {
+      offerUnreleased(true);
+      onTestFinished(() => offerUnreleased(false));
+      const dir = release(tag, commit);
+      const e = engine();
+      const db = new DatabaseSync(e.path);
+      for (const [id, agent] of [
+        ["otto", "opencode"],
+        ["kira", "kiro"],
+        ["cody", "copilot"],
+      ] as const)
+        db.prepare(
+          `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+           VALUES (?, ?, 'null', ?, 'full', 0, 'ready', ?)`,
+        ).run(id, id, agent, agent);
+      db.close();
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      for (const botId of ["otto", "kira", "cody"]) e.ok("task.create", { botId });
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+
+      // Once it holds the shell: its own bot listed, or something thrown.
+      let state: Held | undefined;
+      for (let tries = 0; tries < 200; tries++) {
+        state = ((await older.ask("state")) as { state: Held }).state;
+        if (state.bots.length > 0 || state.thrown.length > 0) break;
+        await new Promise((done) => setTimeout(done, 25));
+      }
+      state = state!;
+      expect(state.thrown).toEqual([]);
+      expect(state.bots).toContain("ada");
+      for (const left of ["otto", "kira", "cody"]) expect(state.bots).not.toContain(left);
+      expect(state.accounts).toEqual(["codex:codex", "claude:claude"]);
+      for (const left of ["otto", "kira", "cody"]) expect(state.tasks).not.toHaveProperty(left);
+      expect(state.tasks.ada).toContain(own);
+      expect(state.agents.every((agent) => agent === "codex" || agent === "claude")).toBe(true);
+
+      // It opens its own bot's task and sends in it, as ever.
+      await older.look(() => true);
+      const answered = (await older.ask("send Hello there")) as { sent?: { messageId: string } };
+      expect(answered.sent?.messageId).toEqual(expect.any(String));
+      const messages = e
+        .record()
+        .snapshot(own)
+        .messages.map((message) => message.text);
+      expect(messages).toContain("Hello there");
+      expect(((await older.ask("state")) as { state: Held }).state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+
+    it("a bot of its own closed to a bot it isn't sent: nothing thrown, its own bot listed and used, the rule kept", async () => {
+      offerUnreleased(true);
+      onTestFinished(() => offerUnreleased(false));
+      const dir = release(tag, commit);
+      const e = engine();
+      addBot(e.path, "otto", "opencode");
+      // Ada is closed to Otto alone.
+      e.ok("bot.update", { botId: "ada", closedTo: ["otto"] });
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      const state = await holding(older);
+      expect(state.thrown).toEqual([]);
+      expect(state.bots).toContain("ada");
+      expect(state.bots).not.toContain("otto");
+      const answered = (await older.ask("send Still here")) as { sent?: { messageId: string } };
+      expect(answered.sent?.messageId).toEqual(expect.any(String));
+      // The rule is kept as it was, never opened to everyone by what the app is sent.
+      expect(
+        e
+          .record()
+          .shell()
+          .bots.find((bot) => bot.id === "ada")?.closedTo,
+      ).toEqual(["otto"]);
+      expect(((await older.ask("state")) as { state: Held }).state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+
+    it("a task of a bot it isn't sent, reached from its own: no card or chip opens it; opened anyway, it follows, sends and stops, nothing thrown", async () => {
+      offerUnreleased(true);
+      onTestFinished(() => offerUnreleased(false));
+      const dir = release(tag, commit);
+      const e = engine();
+      addBot(e.path, "otto", "opencode");
+      // Ada messages Otto with message_bot, which starts Otto's task, and the reply comes back.
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId: own, text: "Ask Otto" });
+      const adaTurn = e.turns(own)[0]!.id;
+      e.ok("turn.begin", { turnId: adaTurn, subscriptionId: "codex" });
+      const startedBy = { botId: "ada", taskId: own, turnId: adaTurn, tool: "message_bot" };
+      const left = String(
+        e.ok("task.start", { botId: "otto", text: "Help", startedBy, replyBack: true }).events[0]
+          ?.taskId,
+      );
+      e.ok("turn.item", {
+        turnId: adaTurn,
+        itemId: "call-1",
+        kind: "tool_call",
+        status: "completed",
+        title: "message_bot",
+        startedTaskId: left,
+      });
+      e.ok("turn.end", { turnId: adaTurn, status: "finished" });
+      // A person's message linking Otto's task, answered.
+      e.ok("message.send", { taskId: own, text: "See that one", links: [left] });
+      const linking = e.turns(own).at(-1)!.id;
+      e.ok("turn.begin", { turnId: linking, subscriptionId: "codex" });
+      e.ok("turn.end", { turnId: linking, status: "finished" });
+      const ottoTurn = e.turns(left)[0]!.id;
+      e.ok("turn.begin", { turnId: ottoTurn, subscriptionId: "opencode" });
+      e.ok("turn.message", { turnId: ottoTurn, messageId: "otto-1", text: "Done.", whole: true });
+      e.ok("turn.end", { turnId: ottoTurn, status: "finished" });
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      await holding(older);
+      const seen = await details(older, (got) => got.links.length > 0);
+      expect(seen.thrown).toEqual([]);
+      // The call is drawn as an ordinary call, never as a Messaged card.
+      expect(seen.calls.length).toBeGreaterThan(0);
+      for (const call of seen.calls) expect(call.card).toBe(false);
+      // The link names Otto's task as the engine served it; the app lists no such task, so its
+      // chip opens nothing.
+      expect(seen.links).toEqual([expect.objectContaining({ key: left })]);
+      const listed = ((await older.ask("state")) as { state: Held }).state.tasks;
+      expect(Object.values(listed).flat()).not.toContain(left);
+      // A reply that came back is never named as a bot the app has.
+      expect(seen.senders.every((each) => each.label === null)).toBe(true);
+
+      // Opened anyway, by its id: it follows, sends and stops, and throws nothing.
+      const opened = await app(dir, port, left);
+      const shown = await opened.look((got) => got.history.length > 0);
+      expect(shown.history.length).toBeGreaterThan(0);
+      const there = await details(opened, () => true);
+      expect(there.listedUnder).toBeNull();
+      expect(there.thrown).toEqual([]);
+      const sent = (await opened.ask("send One more thing")) as { sent?: { messageId: string } };
+      expect(sent.sent?.messageId).toEqual(expect.any(String));
+      expect(
+        e
+          .record()
+          .snapshot(left)
+          .messages.map((each) => each.text),
+      ).toContain("One more thing");
+      const queued = e.turns(left).at(-1)!;
+      e.ok("turn.begin", { turnId: queued.id, subscriptionId: "opencode" });
+      await opened.look((got) => got.runs.some((run) => run.id === queued.id));
+      expect(await opened.ask("stopall")).toEqual({ stopped: [queued.id] });
+      expect(e.turns(left).find((turn) => turn.id === queued.id)?.stopRequested).toBe(true);
+      expect((await details(opened, () => true)).thrown).toEqual([]);
+      expect(older.errors() + opened.errors()).not.toMatch(/TypeError|is not a function/);
     });
   },
 );

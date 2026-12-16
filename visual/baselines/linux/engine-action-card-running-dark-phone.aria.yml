@@ -10,9 +10,9 @@
     - group "You":
       - paragraph: Read your instructions
     - toolbar "Actions for your message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - group:
       - text: Ran cat AGENTS.md
       - tablist "Detail view":

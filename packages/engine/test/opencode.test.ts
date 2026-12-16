@@ -1,5 +1,4 @@
-// OpenCode on an engine that offers it: the check-only switch turns it on here, as no released
-// build does yet. Its row has its own install line and sign-in command, never another program's;
+// OpenCode on an engine, which every build offers. Its row has its own install line and sign-in command, never another program's;
 // the engine never runs that install or starts that sign-in; it runs on one subscription; and a
 // bot on it runs on the model the person chose, given no permission mode, its session opened anew
 // on the same conversation when the model changes. No program is started: the adapter here is a
@@ -12,7 +11,7 @@ import {
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { OPENCODE_LINE } from "../src/agents/installers.ts";
 import { startEngine, type ShellAgent } from "../src/index.ts";
@@ -22,7 +21,7 @@ import {
   CHOICE_NEEDED_LINE,
   isOffered,
   KNOWN_AGENTS,
-  NOT_OFFERED_LINE,
+  offeredBy,
   offerUnreleased,
   signInNeededLine,
   type ShellSubscription,
@@ -122,41 +121,37 @@ const settled = (frame: Frame) => {
   return row !== undefined && row.state !== "looking";
 };
 
-describe("the switch", () => {
-  it("offers only the released agents until a check turns it on, and again after", () => {
-    expect([...AGENTS]).toEqual(["codex", "claude"]);
-    expect(isOffered("opencode")).toBe(false);
+describe("released", () => {
+  it("is offered by every build, with no check's switch, and the switch leaves it on", () => {
+    expect([...AGENTS]).toEqual(["codex", "claude", "opencode", "kiro"]);
+    expect(isOffered("opencode")).toBe(true);
     offerUnreleased(true);
     expect([...AGENTS]).toEqual([...KNOWN_AGENTS]);
-    expect(isOffered("opencode")).toBe(true);
     offerUnreleased(false);
-    expect([...AGENTS]).toEqual(["codex", "claude"]);
-    expect(isOffered("opencode")).toBe(false);
+    expect([...AGENTS]).toEqual(["codex", "claude", "opencode", "kiro"]);
+    expect(isOffered("opencode")).toBe(true);
+    expect(offeredBy({})("opencode")).toBe(true);
   });
 
-  it("off, an engine with OpenCode's adapter lists no row for it and makes no bot on it", async () => {
+  it("an engine with OpenCode's adapter lists its row and its subscription, and makes a bot on it", async () => {
     const { adapter } = openCode({ found: true, models: MODELS }, []);
     const { peer } = await engineWith(adapter);
-    const shell = await until(peer, (frame) => frame.t === "shell");
-    // The shell says what this engine offers: the released agents only.
-    expect(shell.offered).toEqual(["codex", "claude"]);
-    expect(rowOf(shell)).toBeUndefined();
+    const shell = await shellWith(peer, settled);
+    expect(shell.offered).toEqual(["codex", "claude", "opencode", "kiro"]);
+    expect(rowOf(shell)).toMatchObject({ agent: "opencode", state: "unknown" });
     expect(
       (shell.subscriptions as ShellSubscription[]).some((each) => each.agent === "opencode"),
-    ).toBe(false);
+    ).toBe(true);
     const made = await send(peer, "command", "bot.create", {
       name: "Otto",
       job: "Helps.",
       agent: "opencode",
     });
-    expect(made).toMatchObject({ ok: false, reason: NOT_OFFERED_LINE });
+    expect(made).toMatchObject({ ok: true });
   });
 });
 
 describe("OpenCode, offered", () => {
-  beforeEach(() => offerUnreleased(true));
-  afterEach(() => offerUnreleased(false));
-
   it("not on this computer: its own install line to copy, which the engine never runs", async () => {
     const { adapter } = openCode({ found: false }, []);
     const { peer, setUp, fetched } = await engineWith(adapter);
@@ -209,7 +204,7 @@ describe("OpenCode, offered", () => {
     const { adapter } = openCode({ found: true, signedIn: true, models: MODELS }, []);
     const { peer } = await engineWith(adapter);
     const shell = await shellWith(peer, settled);
-    expect(shell.offered).toEqual([...KNOWN_AGENTS]);
+    expect(shell.offered).toEqual(["codex", "claude", "opencode", "kiro"]);
     const row = rowOf(shell)!;
     expect(row.modelsListed).toBe(true);
     expect(row.models.map(({ id, isDefault }) => ({ id, isDefault }))).toEqual([

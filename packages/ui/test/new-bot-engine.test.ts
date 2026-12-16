@@ -255,7 +255,7 @@ describe("New bot on the engine", () => {
     expect(html).toContain(">Runs on</h2>");
     expect(html).toContain("Choose the subscription Ada runs on.");
     expect(html).toContain(">No subscriptions yet</h4>");
-    expect(html).toContain("To run Ada, set up Claude Code or Codex on this Mac.");
+    expect(html).toContain("To run Ada, set up an agent on this Mac.");
     expect(html).not.toContain("Connect an account");
   });
 
@@ -304,7 +304,7 @@ describe("New bot on the engine", () => {
 
   it("says why no subscription can be chosen", () => {
     expect(createLine(draw({ engine: true }, [CLAUDE, WORK]))).toBe(
-      "Neither Claude Code nor Codex is ready on this Mac yet.",
+      "No agent is ready on this Mac yet.",
     );
   });
 
@@ -454,7 +454,7 @@ describe("first-bot setup on the engine", () => {
   it("never shows an empty body: looking for the agents, no manage, or reconnecting", () => {
     const said = (more: Parameters<typeof draw>[2]) =>
       wait(draw({ engine: true, first: true }, undefined, more));
-    expect(said({ accounts: { status: "loading" } })).toBe("Looking for Claude Code and Codex…");
+    expect(said({ accounts: { status: "loading" } })).toBe("Looking for your agents…");
     expect(said({ connection: { canAdmin: false, computer: "studio" } })).toBe(
       "This Mac can't make bots on studio. To change that, add it again there with a new setup code.",
     );
@@ -477,7 +477,7 @@ describe("first-bot setup on the engine", () => {
       ["Your Claude plan, Through Claude Code on this Mac, Not on this Mac", true],
     ]);
     expect(create(html)).toContain("disabled");
-    expect(createLine(html)).toBe("Neither Claude Code nor Codex is ready on this Mac yet.");
+    expect(createLine(html)).toBe("No agent is ready on this Mac yet.");
     // A keyboard reaches the first row, to read its state.
     expect(tabStops(html)).toBe(1);
     expect(html).not.toContain("No account is ready");

@@ -79,9 +79,9 @@
         - button "Unlink Log cleanup on every machine in the rack before the disks fill up"
         - text: Old backups · No longer there Seed order · No longer linked
     - toolbar "Actions for your message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - status
   - button "Attach files"
   - textbox "Message Otto"

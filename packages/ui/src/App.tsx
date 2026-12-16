@@ -6,9 +6,10 @@ import {
   TailscaleCheckProvider,
   WaitPressProvider,
 } from "./OtherComputer.tsx";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
+import { appearanceStore } from "./appearance/store.ts";
 import { readPreference, useBubbles, useTheme } from "./preferences.ts";
 import { screenFor, setupHolds } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
@@ -19,6 +20,7 @@ import { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { Shell } from "./Shell.tsx";
 import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
+import { OpenSettings } from "./settings-close.ts";
 import { GetHelp, HelpProvider } from "./GetHelp.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
@@ -60,6 +62,23 @@ function firstControl(): HTMLElement | undefined {
  * delivered anything, the shell stays mounted through reconnects, keeping
  * scroll position and open details, with a status strip on top.
  */
+/** What the shell's screens reach without a prop: OpenClaw's updates, and Settings on a section. */
+function ShellContexts({
+  openClaw,
+  openSettings,
+  children,
+}: {
+  openClaw: () => void;
+  openSettings: (section?: SettingsSection) => void;
+  children: ReactNode;
+}) {
+  return (
+    <OpenOpenClawUpdates.Provider value={openClaw}>
+      <OpenSettings.Provider value={openSettings}>{children}</OpenSettings.Provider>
+    </OpenOpenClawUpdates.Provider>
+  );
+}
+
 export function App({
   info,
   onUnreadCount,
@@ -70,7 +89,7 @@ export function App({
 }) {
   const state = useClawtrateState();
   const { desktopUpdates } = useBridge();
-  const updated = useDesktopUpdateSnapshot(desktopUpdates);
+  const updated = useDesktopUpdateSnapshot(desktopUpdates, state.connection, info);
   const [openSection, setOpenSection] = useState<SettingsSection | null>(null);
   const [atOpenClaw, setAtOpenClaw] = useState(false);
   // With Providers: the subscription whose page it opens on.
@@ -79,6 +98,8 @@ export function App({
   const [openMachine, setOpenMachine] = useState<Machine["kind"] | null>(null);
   useInputAndMotion();
   useOpenOverWindow();
+  // The chosen theme painted over the page, following the system where that is chosen.
+  useLayoutEffect(() => appearanceStore().start(), []);
   const [theme, setTheme] = useTheme();
   const [bubbles, setBubbles] = useBubbles();
   // Settings opens on either screen, with the gear, Cmd/Ctrl+, or the gateway menu: in the shell it
@@ -211,10 +232,6 @@ export function App({
   const settings = settingsOpen && (
     <Settings
       key={settingsOpened}
-      theme={theme}
-      onTheme={setTheme}
-      bubbles={bubbles}
-      onBubbles={setBubbles}
       connection={state.connection}
       info={info}
       accounts={state.accounts}
@@ -265,7 +282,7 @@ export function App({
               )}
               {drawn !== "shell" && settings}
               {drawn === "shell" ? (
-                <OpenOpenClawUpdates.Provider value={openOpenClawUpdates}>
+                <ShellContexts openClaw={openOpenClawUpdates} openSettings={openSettings}>
                   <Shell
                     // While the other computer's bots aren't there to show, the app's frame stays
                     // with none listed, and the card where a chat would be.
@@ -308,7 +325,7 @@ export function App({
                     inert={helpOpen}
                     botLinkRef={botLink}
                   />
-                </OpenOpenClawUpdates.Provider>
+                </ShellContexts>
               ) : (
                 <ConnectScreen
                   connection={state.connection}

@@ -365,3 +365,41 @@ export const LinkIcon = (props: IconProps) => (
     <path d="M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2-2a2.75 2.75 0 0 0-3.9-3.9l-.75.75M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2 2a2.75 2.75 0 0 0 3.9 3.9l.75-.75" />
   </Icon>
 );
+
+/** Settings › Appearance: a painter's palette. */
+export const PaletteIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M8 1.75a6.25 6.25 0 1 0 0 12.5c1.05 0 1.4-.9.85-1.75-.8-1.2.05-2.6 1.45-2.6h1.8c1.35 0 2.15-.9 2.15-2.4C14.25 4.3 11.25 1.75 8 1.75Z" />
+    <circle cx="4.9" cy="8.9" r=".55" fill="currentColor" />
+    <circle cx="5.9" cy="5.75" r=".55" fill="currentColor" />
+    <circle cx="9" cy="4.85" r=".55" fill="currentColor" />
+    <circle cx="11.45" cy="6.85" r=".55" fill="currentColor" />
+  </Icon>
+);
+
+export const SunIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="8" cy="8" r="2.75" />
+    <path d="M8 1.5v1.25M8 13.25v1.25M1.5 8h1.25M13.25 8h1.25M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9" />
+  </Icon>
+);
+
+export const MoonIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M13.75 9.6A6 6 0 1 1 6.4 2.25a4.75 4.75 0 0 0 7.35 7.35Z" />
+  </Icon>
+);
+
+/** A saved theme's mark. */
+export const BookmarkIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M4.25 2.75h7.5v10.5L8 10.75l-3.75 2.5Z" />
+  </Icon>
+);
+
+/** Bring a file in: an arrow up out of a tray. */
+export const UploadIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M8 10.25v-7.5M4.75 6 8 2.75 11.25 6M3 13.25h10" />
+  </Icon>
+);

@@ -78,9 +78,9 @@
     - button "Save disk-report.md": Save
     - status
     - toolbar "Actions for Otto's message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - status
   - button "Attach files"
   - textbox "Message Otto"
@@ -88,16 +88,17 @@
   - status
 - button "Close work panel"
 - dialog "Work":
+  - button "Bot settings"
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
+    - tab "Library" [selected]
+    - tab "Instructions"
     - tab "Details"
-    - tab "Files" [selected]
-    - tab "Settings"
-  - tabpanel "Files":
+  - tabpanel "Library":
     - button "Back to this task's files"
     - heading "disk-report.md" [level=3]
     - button "About disk-report.md"

@@ -10,9 +10,9 @@
     - group "You":
       - paragraph: Clear the old logs on the media box first.
     - toolbar "Actions for your message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - group "Otto":
       - paragraph: Cleared 9 GB of old logs on the media box. Checking the other machines next.
     - group "Otto, thinking.": Thinking

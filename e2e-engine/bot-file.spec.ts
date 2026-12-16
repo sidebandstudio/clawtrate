@@ -24,7 +24,7 @@ test("F-049 F-265: a bot exported to a file holding exactly what it showed is im
     .click();
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
-  await pane.getByRole("tab", { name: "Settings" }).click();
+  await pane.getByRole("button", { name: "Bot settings" }).click();
   await pane.getByRole("button", { name: "Export…", exact: true }).click();
   const dialog = page.getByTestId("export-bot");
   await expect(dialog.getByTestId("export-facts")).toContainText("codex/gpt-5");

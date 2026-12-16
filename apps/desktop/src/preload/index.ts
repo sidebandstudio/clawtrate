@@ -31,6 +31,8 @@ export type DesktopHostApi = {
   onState(listener: (state: ClawtrateState) => void): () => void;
   /** The number of waiting or unread tasks, for the dock or taskbar badge. */
   setBadge(count: number): void;
+  /** The page's background, `#rrggbb`, for the window to show before the page draws. */
+  setBackground(color: string): void;
   /** Hand a file's bytes to the main process for a later message. */
   attach(file: { name: string; type: string; data: ArrayBuffer }): Promise<AttachmentInfo>;
   /** Save bytes the Work pane holds to a file the person chooses in the system's save dialog. */
@@ -212,6 +214,7 @@ const api: DesktopHostApi = {
     return () => ipcRenderer.removeListener("clawtrate:state", handler);
   },
   setBadge: (count) => ipcRenderer.send("clawtrate:badge", count),
+  setBackground: (color) => ipcRenderer.send("clawtrate:background", color),
   onMenuShortcut(listener) {
     const handler = (_event: IpcRendererEvent, shortcut: MenuShortcut) => listener(shortcut);
     ipcRenderer.on("clawtrate:shortcut", handler);

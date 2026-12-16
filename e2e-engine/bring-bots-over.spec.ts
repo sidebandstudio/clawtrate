@@ -21,21 +21,15 @@ const signedIn = () =>
     ]),
   );
 
-/**
- * The window's bridge, its state frames passed on except those that show an import running other
- * than the first: as a busy window's bridge, which writes only the newest state, can skip them.
- */
-async function missingSecondImport(page: Page) {
-  let first: string | null = null;
+/** A busy window can miss every state that showed the import running. */
+async function missingProgress(page: Page) {
   await page.routeWebSocket(/\/bridge/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((message) => server.send(message));
     server.onMessage((message) => {
       if (typeof message === "string") {
         const frame = JSON.parse(message) as { state?: { engineImport?: { id: string } } };
-        const id = frame.state?.engineImport?.id;
-        if (id !== undefined) first ??= id;
-        if (id !== undefined && id !== first) return;
+        if (frame.state?.engineImport !== undefined) return;
       }
       ws.send(message);
     });
@@ -91,11 +85,24 @@ async function bringsBoth(
     await sheet.getByRole("button", { name: "Bring over" }).click();
     await expect(sheet.getByRole("heading", { name: "From OpenClaw" })).toBeVisible();
     await expect(sheet.getByTestId("bring-bot")).toHaveText([/^Pebble/, /^Scout/]);
+    await sheet.getByRole("combobox", { name: "Runs on, Pebble" }).selectOption("codex");
+    await sheet.getByRole("combobox", { name: "Runs on, Scout" }).selectOption("claude");
     await sheet.getByRole("button", { name: "Bring 2 bots over" }).click();
     await expect(sheet.getByRole("heading", { name: "2 bots are here" })).toBeVisible({
       timeout: 30_000,
     });
     await expect(sheet.getByTestId("bring-here")).toHaveText([/^Pebble.*Open$/, /^Scout.*Open$/]);
+    const { bots, accounts } = runtime.client.state;
+    expect(
+      bots.map((bot) => [
+        bot.name,
+        accounts.bindings.find((each) => each.botId === bot.id)?.provider,
+      ]),
+    ).toEqual([
+      ["Pebble", "codex"],
+      ["Scout", "claude"],
+    ]);
+    await expect(sheet.getByRole("button", { name: "Undo" })).toHaveCount(1);
     await landed?.(sheet);
     await sheet.getByTestId("bring-here").first().getByRole("button", { name: "Open" }).click();
     await expect(sheet).toHaveCount(0);
@@ -115,8 +122,19 @@ async function bringsBoth(
   }
 }
 
-test("brings a home's two bots over, and the main chat ends in its line", async ({ page }) => {
+test("F-751: brings two bots over on different agents in one run and keeps the main chat's closing line", async ({
+  page,
+}) => {
+  let starts = 0;
+  page.on("websocket", (socket) => {
+    if (!socket.url().includes("/bridge")) return;
+    socket.on("framesent", ({ payload }) => {
+      const frame = JSON.parse(payload.toString()) as { command?: { type: string } };
+      if (frame.command?.type === "importStart") starts++;
+    });
+  });
   await bringsBoth(page);
+  expect(starts).toBe(1);
 });
 
 test("F-727: shows every item that stayed behind, where it was, under why", async ({ page }) => {
@@ -150,8 +168,6 @@ test("F-727: shows every item that stayed behind, where it was, under why", asyn
   });
 });
 
-test("ends the bringing over when the window never sees the second bot's import running", async ({
-  page,
-}) => {
-  await bringsBoth(page, missingSecondImport);
+test("ends the bringing over when the window never sees the import running", async ({ page }) => {
+  await bringsBoth(page, missingProgress);
 });

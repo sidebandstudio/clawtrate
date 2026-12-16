@@ -92,7 +92,7 @@ SOFTWARE.
 
 ### T3 Code
 
-Source: https://github.com/pingdotgg/t3code, commit 18d1c4db and thread title logic. Licence: MIT.
+Source: https://github.com/pingdotgg/t3code, commits 18d1c4db and c6ee9f78, and thread title logic. Licence: MIT.
 
 | File in this repository                                                                  | Ported from                                                                                                                                                                                                                                                                                                       |
 | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -124,6 +124,9 @@ Source: https://github.com/pingdotgg/t3code, commit 18d1c4db and thread title lo
 | `packages/agents/test/recordings/message_steering/claude_transcript.ndjson`              | `apps/server/src/orchestration-v2/testkit/fixtures/message_steering/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                                                                                    |
 | `packages/agents/test/recordings/usage_limit/claude_transcript.ndjson`                   | `apps/server/src/orchestration-v2/testkit/fixtures/usage_limit/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped; the name of the proxy it was recorded through replaced by a placeholder, in two places)`                                                 |
 | `packages/agents/test/recordings/claude_result_is_error/claude_transcript.ndjson`        | `apps/server/src/orchestration-v2/testkit/fixtures/claude_result_is_error/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped; the id of the run it was transcribed from replaced by a placeholder)`                                                         |
+| `packages/ui/src/appearance/colour.ts`                                                   | `themePalette.ts (sRGB and OKLCH conversion, gamut mapping, WCAG contrast, lightness solving and the palette made from a background and an accent, commit c6ee9f78)`                                                                                                                                              |
+| `packages/ui/src/appearance/themes.ts`                                                   | `packages/shared/src/themePalettes.ts (the Iris, Ocean, Grove and Ember palettes, and the one named Blossom here, commit c6ee9f78)`                                                                                                                                                                               |
+| `packages/ui/src/appearance/preview.ts`                                                  | `themePreview.ts and ThemePreviewCircles.tsx (a theme's preview circle, commit c6ee9f78)`                                                                                                                                                                                                                         |
 
 ```text
 MIT License
@@ -312,6 +315,7 @@ packages/ui/src/setup/machine-icons.tsx draws three of Rune Icons' outline icons
 | Anthropic logo, from Rune Icons (https://github.com/Runeicons/runeicons)               | Anthropic                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
 | OpenCode logo, from Simple Icons (https://simpleicons.org)                             | OpenCode                                                 | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
 | Kiro logo, from Lobe Icons (https://github.com/lobehub/lobe-icons)                     | Kiro                                                     | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
+| GitHub Copilot logo, from Lobe Icons (https://github.com/lobehub/lobe-icons)           | GitHub Copilot                                           | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
 | OpenClaw logo (https://github.com/openclaw/openclaw)                                   | OpenClaw                                                 | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
 
 ### Klaviyo wordmark
@@ -461,6 +465,34 @@ Simple Icons distributes its icon paths under CC0 1.0. The mark remains its owne
 ### Kiro logo, from Lobe Icons
 
 Source: https://github.com/lobehub/lobe-icons (@lobehub/icons-static-svg 1.106.0 (icons/kiro.svg), its one path unchanged).
+
+```text
+MIT License
+
+Copyright (c) 2023-present LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### GitHub Copilot logo, from Lobe Icons
+
+Source: https://github.com/lobehub/lobe-icons (@lobehub/icons-static-svg 1.106.0 (icons/githubcopilot.svg), its one path unchanged).
 
 ```text
 MIT License

@@ -186,6 +186,7 @@ export const ENGINE_AGENT_NAMES: Readonly<Record<string, string>> = {
   claude: "Claude Code",
   opencode: "OpenCode",
   kiro: "Kiro",
+  copilot: "GitHub Copilot",
 };
 
 /**
@@ -198,9 +199,7 @@ export function engineCreateLine(
   computer: string,
 ): string | null {
   if (chosen === null)
-    return anyReady
-      ? "Choose what this bot runs on."
-      : `Neither Claude Code nor Codex is ready on ${computer} yet.`;
+    return anyReady ? "Choose what this bot runs on." : `No agent is ready on ${computer} yet.`;
   const agent = ENGINE_AGENT_NAMES[chosen.provider] ?? providerName(chosen.provider);
   if (chosen.status === "missing")
     return `${agent} isn't signed in on ${computer}, so it can't run this bot.`;
@@ -584,7 +583,7 @@ export function engineWaitLine(
   platform: string | null,
 ): string {
   const where = computer ?? "this computer";
-  if (why === "looking") return "Looking for Claude Code and Codex…";
+  if (why === "looking") return "Looking for your agents…";
   if (why === "reconnecting")
     return where.startsWith("this ")
       ? "Reconnecting. This carries on by itself."

@@ -78,16 +78,17 @@
   - status
 - button "Close work panel"
 - dialog "Work":
+  - button "Bot settings"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"
   - paragraph: home server operations
   - tablist "Work":
+    - tab "Library" [selected]
+    - tab "Instructions"
     - tab "Details"
-    - tab "Files" [selected]
     - tab "Computer"
-    - tab "Settings"
-  - tabpanel "Files":
+  - tabpanel "Library":
     - heading "Couldn't load this task's files" [level=3]
     - paragraph: The gateway did not answer in time.
     - button "Try again"

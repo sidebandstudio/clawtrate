@@ -12,6 +12,7 @@ import {
   type BudgetInput,
   type BudgetPeriod,
   type DateRange,
+  type EngineAgent,
   type LimitWindow,
   type TaskContext,
   type UsageCost,
@@ -102,12 +103,37 @@ export const LIMITS_LOADING = "Reading the providers' limits…";
 export const LIMITS_ERROR = "Couldn't read the providers' limits from the gateway.";
 /** On the engine, the machine its limits are read from named. */
 export const limitsErrorOn = (on: string) => `Couldn't read the limits from ${on}.`;
-/** The engine's agents that never report their limits: each has a row that says so, with no bar. */
-export const NO_LIMITS: readonly string[] = ["opencode"];
+/** The engine's agents that never report their limits: one line names them all, with no bar. */
+export const NO_LIMITS: readonly string[] = ["opencode", "kiro", "copilot"];
 
-/** Such an agent's line. */
-export const noLimitsLine = (agent: string): string =>
-  `${ENGINE_AGENT_NAMES[agent] ?? agent} doesn't report its limits.`;
+/**
+ * Of the agents that never report their limits, those installed on the engine's computer, each
+ * once, in the order Usage lists them: only these are named. One not there, or not yet looked at,
+ * is not mentioned at all.
+ */
+export function quietAgents(
+  providers: readonly { provider: string }[],
+  agents: readonly Pick<EngineAgent, "agent" | "state">[],
+): string[] {
+  const installed = (provider: string) =>
+    agents.some(
+      (each) =>
+        each.agent === provider &&
+        (each.state === "ready" || each.state === "unknown" || each.state === "not-signed-in"),
+    );
+  const named = providers
+    .map((each) => each.provider)
+    .filter((provider) => NO_LIMITS.includes(provider) && installed(provider));
+  return [...new Set(named)];
+}
+
+/** The line naming such agents: "OpenCode doesn't…", "OpenCode and Kiro don't…". */
+export function noLimitsLine(agents: readonly string[]): string {
+  const names = agents.map((agent) => ENGINE_AGENT_NAMES[agent] ?? agent);
+  if (names.length === 1) return `${names[0]} doesn't report its limits.`;
+  const listed = `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return `${listed} don't report their limits.`;
+}
 
 export const limitsNone = (updatedAt: number | null) =>
   `No limits reported${updatedAt === null ? "" : `, ${asOf(updatedAt)}`}.`;

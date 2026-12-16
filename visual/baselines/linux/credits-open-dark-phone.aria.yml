@@ -15,7 +15,7 @@
         - link "T3 Code":
           - /url: https://github.com/pingdotgg/t3code
         - text: MIT
-        - paragraph: T3 Tools Inc. builds T3 Code, and authored the DPoP register-proof code, thread title regeneration rules, and T3 Code card mark ported into Clawtrate.
+        - paragraph: T3 Tools Inc. builds T3 Code, and authored the DPoP register-proof code, thread title regeneration rules, theme palettes and colour contrast code, and T3 Code card mark ported into Clawtrate.
   - region "Viewers, parsers, and cryptography":
     - heading "Viewers, parsers, and cryptography" [level=4]
     - list:
@@ -116,6 +116,7 @@
     - group: Anthropic logo, from Rune Icons (Anthropic) CC0 1.0
     - group: OpenCode logo, from Simple Icons (OpenCode) CC0 1.0
     - group: Kiro logo, from Lobe Icons (Kiro) MIT
+    - group: GitHub Copilot logo, from Lobe Icons (GitHub Copilot) MIT
     - group: OpenClaw logo (OpenClaw) MIT
     - group: Figtree (@fontsource-variable/figtree 5.3.0) OFL-1.1
     - group: JetBrains Mono (@fontsource-variable/jetbrains-mono 5.3.0) OFL-1.1

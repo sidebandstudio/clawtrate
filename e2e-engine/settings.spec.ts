@@ -1,9 +1,12 @@
 // Settings on the engine: General's Show thinking and Show commands, this device's own, bring a
 // running turn's reasoning and its actions into the conversation at once and stay on after a
 // reload, and the turn keeps them in place once it has ended; the
-// Turn time limit is the engine's, read back by another page and kept across a restart; and the
-// theme chosen in the rail's menu is kept on this device from before the page draws.
+// Turn time limit is the engine's, read back by another page and kept across a restart; the
+// theme chosen in the rail's menu is kept on this device from before the page draws; a theme
+// chosen in Appearance repaints the whole window and is still chosen after a reload; and a theme
+// made there is kept, exports and imports back, and comes back from Delete with Undo.
 
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test, type Page } from "@playwright/test";
@@ -215,4 +218,131 @@ test("the theme chosen in the rail's menu opens from the keyboard and is kept on
     ).toHaveAttribute("aria-checked", "true");
     await page.keyboard.press("Escape");
   }
+});
+
+test("a theme chosen in Settings › Appearance repaints the whole window at once and is still chosen after a reload", async ({
+  page,
+}) => {
+  await page.goto(URL);
+  const trigger = page.locator(".rail-footer .gateway-pill");
+  await expect(trigger).toBeVisible();
+  const html = page.locator("html");
+  const colours = () =>
+    page.evaluate(() => ({
+      ground: getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(),
+      rail: getComputedStyle(document.querySelector(".rail-footer")!.closest(".rail")!)
+        .backgroundColor,
+    }));
+  const before = await colours();
+  expect(before.ground).toBe("#101112");
+
+  const open = async () => {
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = settingsPage(page);
+    await settings.getByRole("button", { name: "Appearance", exact: true }).click();
+    return settings;
+  };
+  let settings = await open();
+  await settings.getByRole("button", { name: "Ocean", exact: true }).click();
+  await expect(html).toHaveAttribute("data-palette", "ocean");
+  await expect(settings.getByRole("button", { name: "Ocean", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  // The page and the rail behind Settings both took the theme's colours.
+  const chosen = await colours();
+  expect(chosen.ground).not.toBe(before.ground);
+  expect(chosen.rail).not.toBe(before.rail);
+
+  await page.reload();
+  await expect(trigger).toBeVisible();
+  await expect(html).toHaveAttribute("data-palette", "ocean");
+  expect(await colours()).toEqual(chosen);
+  settings = await open();
+  await expect(settings.getByRole("button", { name: "Ocean", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  // Light keeps the theme: its light colours, and still after a reload.
+  await page
+    .getByRole("radiogroup", { name: "Appearance" })
+    .getByRole("radio", { name: "Light" })
+    .click();
+  await expect(html).toHaveAttribute("data-theme", "light");
+  const light = await colours();
+  expect(light.ground).not.toBe(chosen.ground);
+  await page.reload();
+  await expect(trigger).toBeVisible();
+  await expect(html).toHaveAttribute("data-theme", "light");
+  await expect(html).toHaveAttribute("data-palette", "ocean");
+  expect(await colours()).toEqual(light);
+});
+
+test("a theme made in Add theme is kept across a reload, exports and imports back as the same theme, and Delete has Undo", async ({
+  page,
+}) => {
+  await page.goto(URL);
+  const trigger = page.locator(".rail-footer .gateway-pill");
+  await expect(trigger).toBeVisible();
+  const html = page.locator("html");
+  const open = async () => {
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = settingsPage(page);
+    await settings.getByRole("button", { name: "Appearance", exact: true }).click();
+    return settings;
+  };
+  let settings = await open();
+  await settings.getByRole("button", { name: "Add theme" }).click();
+  let dialog = page.getByRole("dialog", { name: "Add theme" });
+  await dialog.getByRole("textbox", { name: "Theme name" }).fill("Harbour");
+  await dialog.getByLabel("Background color").fill("#0e1a26");
+  await dialog.getByLabel("Accent color").fill("#e0b040");
+  await dialog.getByRole("button", { name: "Save theme" }).click();
+  await expect(settings.getByRole("status").filter({ hasText: "Saved Harbour" })).toBeVisible();
+  const id = await html.getAttribute("data-palette");
+  expect(id).toMatch(/^custom-[0-9a-f]{16}$/);
+  const ground = () =>
+    page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
+  const chosen = await ground();
+  expect(chosen).toBe("#0e1a26");
+
+  await page.reload();
+  await expect(trigger).toBeVisible();
+  await expect(html).toHaveAttribute("data-palette", id!);
+  expect(await ground()).toBe(chosen);
+
+  // Export, then import the same file: a second theme with the same colours.
+  settings = await open();
+  const card = (name: string) =>
+    settings.getByRole("listitem").filter({ has: page.getByRole("button", { name, exact: true }) });
+  await card("Harbour").getByRole("button", { name: "Options for Harbour" }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: "Export JSON" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("harbour.json");
+  const text = readFileSync((await file.path())!, "utf8");
+  expect(JSON.parse(text)).toMatchObject({ version: 1, name: "Harbour", appearance: "dark" });
+  await settings.getByRole("button", { name: "Add theme" }).click();
+  dialog = page.getByRole("dialog", { name: "Add theme" });
+  await dialog.getByRole("button", { name: "Import JSON" }).click();
+  await dialog.getByRole("textbox", { name: "Theme JSON" }).fill(text);
+  await dialog.getByRole("button", { name: "Import and apply" }).click();
+  await expect(
+    settings.getByRole("status").filter({ hasText: "Imported Harbour 2." }),
+  ).toBeVisible();
+  await expect(
+    card("Harbour 2").getByRole("button", { name: "Harbour 2", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  expect(await ground()).toBe(chosen);
+
+  // Delete asks nothing; the mode it was used for goes back to Clawtrate, and Undo brings both back.
+  await card("Harbour 2").getByRole("button", { name: "Options for Harbour 2" }).click();
+  await page.getByRole("menuitem", { name: "Delete theme" }).click();
+  await expect(card("Harbour 2")).toHaveCount(0);
+  await expect(html).toHaveAttribute("data-palette", "clawtrate");
+  const removed = settings.getByRole("status").filter({ hasText: "Removed Harbour 2" });
+  await removed.getByRole("button", { name: "Undo" }).click();
+  await expect(card("Harbour 2")).toHaveCount(1);
+  await expect(html).not.toHaveAttribute("data-palette", "clawtrate");
+  expect(await ground()).toBe(chosen);
 });

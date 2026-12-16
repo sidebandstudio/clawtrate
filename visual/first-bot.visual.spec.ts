@@ -162,7 +162,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
       // The job set in Settings, in the first conversation still.
       await page.keyboard.press("ControlOrMeta+\\");
-      await page.getByRole("tab", { name: "Settings" }).click();
+      await page.getByRole("button", { name: "Bot settings" }).click();
       const row = page.getByTestId("bot-job");
       await row.getByRole("button", { name: "What it's for: Not set yet. Change" }).click();
       const field = page.getByRole("textbox", { name: "What Juniper is for" });

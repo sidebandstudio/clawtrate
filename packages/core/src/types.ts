@@ -175,6 +175,8 @@ export type ConnectionState = {
   sendLimits: SendLimits | null;
   /** The connection is to Clawtrate's own engine rather than a gateway. Present and true only then. */
   engine?: true;
+  /** The host started this engine from its own build. A separately installed service has no mark. */
+  bundledEngine?: true;
   /**
    * On the engine, the computer its bots run on, as the app says it: "this Mac" or "this PC" to
    * the engine's owner, the computer's name to a paired app, "this computer" when not told.
@@ -727,7 +729,7 @@ export type AnsweredQuestion = {
  * the engine offers are listed, offered or run; a record that names another shows its bot as
  * unavailable.
  */
-export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro";
+export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro" | "copilot";
 
 /** Every agent kind the engine knows, offered or not yet: the same kinds. */
 export type KnownEngineAgentKind = EngineAgentKind;
@@ -742,6 +744,11 @@ export type EngineAgent = {
   state: "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
   /** Why the last look didn't finish, while it is the last; it says nothing of the sign-in. */
   checkFailed?: "timed-out" | "failed" | "could-not-look";
+  /**
+   * False for an agent that can't be held to ask first: a bot on it shows no asks-first setting.
+   * Absent from an engine from before it.
+   */
+  canAskFirst?: boolean;
   canInstall: boolean;
   canSignIn: boolean;
   /** The one line an install runs, as text to show. */
@@ -856,6 +863,18 @@ export type AgentInstallEnd =
         | "download-failed"
         | "cannot-start";
     };
+
+/** The longest question `askAgent` takes, as the engine bounds it. */
+export const ASK_AGENT_PROMPT_MAX_CHARS = 32_000;
+/** The longest answer shape `askAgent` takes, as JSON. */
+export const ASK_AGENT_SCHEMA_MAX_CHARS = 16_000;
+
+/**
+ * How `askAgent` ended: the agent's one answer (text, or with a shape asked for, the JSON value
+ * that fits it), which is data to show or check and never an instruction; or the engine's plain
+ * words for why there is none.
+ */
+export type AgentAskEnd = { answer: unknown } | { refused: string };
 
 /**
  * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's

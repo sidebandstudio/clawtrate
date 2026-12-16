@@ -1,0 +1,9 @@
+- region "Theme designer":
+  - heading "Theme designer" [level=4]
+  - textbox "Describe a theme":
+    - /placeholder: Describe a theme, like “midnight blue with soft gold accents”
+    - text: make it neon
+  - 'button "Choose theme model: Claude Code, Sonnet" [disabled]': Claude Code Sonnet
+  - text: Designing…
+  - button "Surprise me" [disabled]
+  - button "Stop creating theme"

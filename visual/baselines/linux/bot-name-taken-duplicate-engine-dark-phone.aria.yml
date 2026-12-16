@@ -12,16 +12,17 @@
   - status
 - button "Close work panel"
 - dialog "Work":
+  - button "Bot settings" [pressed]
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
+    - tab "Library"
+    - tab "Instructions"
     - tab "Details"
-    - tab "Files"
-    - tab "Settings" [selected]
-  - tabpanel "Settings":
+  - region "Bot settings":
     - heading "About" [level=3]
     - button "Instructions How it works, 4 lines · Personality, 1 line"
     - heading "More" [level=3]

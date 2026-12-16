@@ -295,7 +295,7 @@ test.describe("the gateway's own bot", () => {
       .filter({ hasText: "Plan the week" })
       .locator(".r-row-main")
       .click();
-    await view.getByTestId("routine-actions").getByRole("button", { name: "Edit" }).click();
+    // With admin a routine's row opens its editor.
     const editor = page.getByTestId("routine-editor");
     await expect(editor.getByRole("heading", { name: "Edit routine" })).toBeVisible();
     // Deleted elsewhere while it is edited.

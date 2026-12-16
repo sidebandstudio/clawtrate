@@ -270,14 +270,14 @@ for (const size of [WIDE, PHONE, { name: "200%", width: 720, height: 450 }]) {
     test.use(contextFor(size));
 
     for (const scene of ["approval-plugin", "question-single"]) {
-      test(`F-292: Review and ⌘J show the title and focus the first control of ${scene}`, async ({
+      test(`F-292: Review and ⌘J show the title and focus the first decision of ${scene}`, async ({
         page,
       }) => {
         await openFixture(page, `scene=${scene}&panel=closed&gatewayName=Home`);
         const card = page.getByTestId(testIdOf(scene));
         const control =
           scene === "approval-plugin"
-            ? card.locator(".request-full summary")
+            ? card.locator('.request-actions[data-row="main"] > button').first()
             : card.getByRole("radio").first();
         const header = page.locator(".conversation-header");
         for (const key of ["Review", "ControlOrMeta+j"]) {

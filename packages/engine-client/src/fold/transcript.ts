@@ -18,6 +18,7 @@ import {
   type TranscriptItem,
 } from "@clawtrate/core";
 import type { AgentRequest, Message, Task, TaskFile, Turn, WorkItem } from "@clawtrate/engine/wire";
+import { RESTARTED_LINE } from "@clawtrate/engine/wire";
 import { answerWords, approvalCard, cardId, drawnAs, questionCard } from "./cards.ts";
 import type { TaskRecord } from "./record.ts";
 import { type Messaged, runOf } from "./runs.ts";
@@ -567,6 +568,8 @@ export function transcriptOf(
     // A system line is drawn from its fields, in place: one of a kind this build does not draw
     // is left out (`drawnLine`).
     else if (message.line && drawnLine(message.line) === null) continue;
+    // The run an earlier engine's restart stopped says so itself (`restarted`).
+    else if (message.role === "system" && message.text === RESTARTED_LINE) continue;
     else if (message.role !== "bot" || message.status !== "streaming")
       shown.push(
         itemOf(

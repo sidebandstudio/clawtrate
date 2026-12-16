@@ -97,16 +97,17 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
+  - button "Bot settings" [pressed]
   - button "Close work panel"
   - button "Change Pip's picture"
   - heading "Pip" [level=2]:
     - button "Pip. Rename": Pip
   - button "Change Pip's label, planning": planning
   - tablist "Work":
+    - tab "Library"
+    - tab "Instructions"
     - tab "Details"
-    - tab "Files"
-    - tab "Settings" [selected]
-  - tabpanel "Settings":
+  - region "Bot settings":
     - button "Back to settings"
     - heading "Pip's memory" [level=3]
     - button "About Pip's memory"

@@ -22,7 +22,6 @@ import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { AccountChoices } from "../src/bots/AccountChoices.tsx";
 import { Settings } from "../src/Settings.tsx";
-import { appearance } from "./settings-fixtures.ts";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
 
 // Drawn once on the server: a store's snapshot is its current one.
@@ -251,7 +250,6 @@ describe("Usage's limits", () => {
     return draw(
       state,
       createElement(Settings, {
-        ...appearance,
         connection,
         info,
         accounts,
