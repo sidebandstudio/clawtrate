@@ -22,6 +22,7 @@ import {
   type IpcMainInvokeEvent,
   Menu,
   MessageChannelMain,
+  nativeTheme,
   Notification,
   type WebFrameMain,
   nativeImage,
@@ -70,6 +71,13 @@ import {
   windowBackgroundOf,
   writeWindowBackground,
 } from "./window-background.ts";
+import {
+  captionColors,
+  contrastColors,
+  menuAt,
+  windowFrame,
+  type CaptionColors,
+} from "./window-frame.ts";
 import { windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
 import { fromFramedPage } from "./framed.ts";
@@ -329,6 +337,8 @@ function createWindow(): BrowserWindow {
     // x 13 starts them 14 px in, as far as they sit from the top, 14.5 px clear of the mark at
     // 80. hiddenInset's own placement put the centre line at 18.75.
     ...(process.platform === "darwin" ? { trafficLightPosition: { x: 13, y: 12 } } : {}),
+    // Windows: no system title bar or menu bar; its caption buttons over the title row's right end.
+    ...windowFrame(process.platform),
     ...(process.platform === "darwin" ? {} : { icon: join(RESOURCES, "icon.png") }),
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),
@@ -343,6 +353,7 @@ function createWindow(): BrowserWindow {
     win.webContents.setIgnoreMenuShortcuts(isMenuShortcut(input));
   });
   rememberWindowBounds(win, boundsPath);
+  if (process.platform === "win32") followCaptionColors(win);
   win.on("closed", () => {
     if (window === win) window = null;
   });
@@ -354,6 +365,30 @@ function createWindow(): BrowserWindow {
 
   void win.loadURL(APP_PAGE);
   return win;
+}
+
+/**
+ * Windows' caption buttons in the title row's colours, which the page names as its theme colour
+ * (renderer/caption-color.ts), or in the system's own while Windows uses a high-contrast theme.
+ */
+function followCaptionColors(win: BrowserWindow): void {
+  let row: CaptionColors | null = null;
+  const apply = () => {
+    if (win.isDestroyed()) return;
+    const colors = nativeTheme.inForcedColorsMode
+      ? contrastColors(
+          systemPreferences.getColor("window"),
+          systemPreferences.getColor("window-text"),
+        )
+      : row;
+    if (colors) win.setTitleBarOverlay(colors);
+  };
+  win.webContents.on("did-change-theme-color", (_event, color) => {
+    row = captionColors(color);
+    apply();
+  });
+  nativeTheme.on("updated", apply);
+  win.on("closed", () => nativeTheme.off("updated", apply));
 }
 
 /**
@@ -848,6 +883,13 @@ async function main(): Promise<void> {
       },
       count,
     );
+  });
+  // The window's menu, from the title row's menu button or Alt or F10: Windows shows no menu bar.
+  ipcMain.on("clawtrate:window-menu", (event, raw: unknown) => {
+    if (process.platform !== "win32" || !fromAppPage(event)) return;
+    const at = menuAt(raw, event.sender.getZoomFactor());
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    if (at && owner) Menu.getApplicationMenu()?.popup({ window: owner, ...at });
   });
   // System notifications (docs/design/notifications.md): made here from the engine's state, so
   // they come with the window closed too. Choosing one brings the window, which takes its task.

@@ -44,6 +44,7 @@ import { botDeleteParams } from "./bot-delete.ts";
 import { searchParams } from "./search.ts";
 import { fixtureNotifications } from "./notifications.ts";
 import { withThemeDesigner } from "./theme-designer.ts";
+import { keepCaptionColor } from "../renderer/caption-color.ts";
 
 const params = new URLSearchParams(location.search);
 
@@ -100,6 +101,28 @@ if (params.get("host") === "mac") {
   document.documentElement.dataset.host = "desktop";
   document.documentElement.dataset.platform = "darwin";
   document.documentElement.style.setProperty("--window-zoom", params.get("zoom") ?? "1");
+}
+// The Windows app's title row at the zoom `zoom` names: its caption buttons, 137 × 40 DIP at the
+// right as Chromium reports them, in CSS px as env(titlebar-area-*) gives them; `caption=none` for a full-screen window,
+// which has none, and `caption=system` for a window that has them, whose env() is left to say.
+// Each request for the window's menu is kept in `windowMenus`, and the caption buttons' colour is
+// named in the theme-color meta tag, as the app names it.
+const windowMenus: { x: number; y: number; keyboard: boolean }[] = [];
+const keepWindowMenu = (at: (typeof windowMenus)[number]) => void windowMenus.push(at);
+const onWindows = params.get("host") === "windows";
+if (onWindows) {
+  const zoom = Number(params.get("zoom") ?? "1");
+  const caption = params.get("caption");
+  document.documentElement.dataset.host = "desktop";
+  document.documentElement.dataset.platform = "win32";
+  keepCaptionColor();
+  if (caption !== "system") {
+    document.documentElement.style.setProperty("--caption-height", `${40 / zoom}px`);
+    document.documentElement.style.setProperty(
+      "--caption-width",
+      `${caption === "none" ? 0 : 137 / zoom}px`,
+    );
+  }
 }
 const sceneName = params.get("scene");
 const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
@@ -178,6 +201,7 @@ Object.assign(window, {
   clawtrateDesigner: designer,
   releaseRoutineReads,
   clawtrateNotifications: notifications,
+  windowMenus,
 });
 
 // The sheet has no app around it to apply the theme from the address.
@@ -189,7 +213,11 @@ createRoot(document.getElementById("root")!).render(
       {params.get("sheet") === "avatars" ? (
         <AvatarSheet />
       ) : (
-        <App info={bridge.info} onUnreadCount={(count) => (bridge.badge = count)} />
+        <App
+          info={bridge.info}
+          onUnreadCount={(count) => (bridge.badge = count)}
+          windowMenu={onWindows ? keepWindowMenu : undefined}
+        />
       )}
     </BridgeProvider>
   </StrictMode>,

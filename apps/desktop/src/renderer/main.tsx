@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createDesktopBridge } from "./bridge-desktop.ts";
 import { createWebBridge } from "./bridge-web.ts";
+import { keepCaptionColor } from "./caption-color.ts";
 
 async function boot() {
   const root = createRoot(document.getElementById("root")!);
@@ -20,6 +21,7 @@ async function boot() {
     });
     // The window opens on the chosen theme's background next time, and shows it while resizing.
     appearanceStore().onBackground((color) => api.setBackground(color));
+    if (api.platform === "win32") keepCaptionColor();
   }
   try {
     const bridge = api ? await createDesktopBridge(api) : await createWebBridge();
@@ -29,6 +31,7 @@ async function boot() {
           <App
             info={bridge.info}
             onUnreadCount={api ? (count) => api.setBadge(count) : undefined}
+            windowMenu={api?.platform === "win32" ? api.windowMenu : undefined}
           />
         </BridgeProvider>
       </StrictMode>,

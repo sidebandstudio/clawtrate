@@ -254,7 +254,8 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // shown, `setBadge` gives it the number of
   // unread tasks for the dock badge, `onChatLink` hears each Clawtrate link the main process
   // validated, never the raw link, `onMenuShortcut` hears a menu choice,
-  // `zoomFactor` reads the page's zoom for the title row (titlebar.css), and
+  // `zoomFactor` reads the page's zoom for the title row (titlebar.css),
+  // `windowMenu` asks for the window's menu at a point, on Windows only, and
   // `notifications` keeps each bot's switch and hears the
   // notification the person chose; anything else here is a regression.
   expect(page_.host).toEqual([
@@ -275,6 +276,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "send",
     "setBackground",
     "setBadge",
+    "windowMenu",
     "zoomFactor",
   ]);
   expect(page_.csp).toContain("default-src 'self'");
@@ -493,6 +495,44 @@ test("names its window Clawtrate, as Windows sees it", async () => {
   test.skip(!WINDOWS, "on macOS the page's title above is the window's title");
   // The window is shown once its page has painted; until then Windows reports no title.
   await expect.poll(() => mainWindowTitle(APP_PID), { timeout: 20_000 }).toBe("Clawtrate");
+});
+
+test("F-523: on Windows the caption buttons stand over the title row's end, in its colour", async () => {
+  test.skip(!WINDOWS, "only the Windows window draws its caption buttons over the page");
+  // Windows' own buttons, where Chromium's Window Controls Overlay says they are, in CSS px.
+  const frame = () =>
+    page.evaluate(() => {
+      const overlay = (
+        navigator as Navigator & {
+          windowControlsOverlay?: { visible: boolean; getTitlebarAreaRect(): DOMRect };
+        }
+      ).windowControlsOverlay;
+      const area = overlay?.getTitlebarAreaRect();
+      const row = document.querySelector<HTMLElement>(".titlebar");
+      return {
+        visible: overlay?.visible ?? null,
+        // The room left of the buttons: from the window's left edge, as tall as they are.
+        area: area ? { x: area.x, y: area.y, height: area.height } : null,
+        caption: area ? innerWidth - area.x - area.width : null,
+        row: row
+          ? {
+              height: row.getBoundingClientRect().height,
+              padding: parseFloat(getComputedStyle(row).paddingRight),
+              fill: getComputedStyle(row).backgroundColor,
+              menu: row.querySelector('button[aria-label="Menu"]') !== null,
+            }
+          : null,
+        named: document.querySelector('meta[name="theme-color"]')?.getAttribute("content") ?? null,
+      };
+    });
+  await expect.poll(async () => (await frame()).visible).toBe(true);
+  const { area, caption, row, named } = await frame();
+  expect(area).toEqual({ x: 0, y: 0, height: 40 });
+  // Three buttons, 137 DIP in all on Windows 11, at the page's zoom of 100%.
+  expect(caption).toBeGreaterThanOrEqual(130);
+  expect(row).toMatchObject({ height: 40, menu: true });
+  expect(row!.padding).toBeCloseTo(caption! + 12, 1);
+  expect(named).toBe(row!.fill);
 });
 
 test("shows tasks needing attention as an overlay on its taskbar button, and clears it at zero", async () => {

@@ -33,6 +33,8 @@ export type DesktopHostApi = {
   setBadge(count: number): void;
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
   setBackground(color: string): void;
+  /** Open the window's menu at a point in the page's CSS px; on Windows only, where no menu bar shows. */
+  windowMenu(at: { x: number; y: number; keyboard: boolean }): void;
   /** Hand a file's bytes to the main process for a later message. */
   attach(file: { name: string; type: string; data: ArrayBuffer }): Promise<AttachmentInfo>;
   /** Save bytes the Work pane holds to a file the person chooses in the system's save dialog. */
@@ -215,6 +217,7 @@ const api: DesktopHostApi = {
   },
   setBadge: (count) => ipcRenderer.send("clawtrate:badge", count),
   setBackground: (color) => ipcRenderer.send("clawtrate:background", color),
+  windowMenu: (at) => ipcRenderer.send("clawtrate:window-menu", at),
   onMenuShortcut(listener) {
     const handler = (_event: IpcRendererEvent, shortcut: MenuShortcut) => listener(shortcut);
     ipcRenderer.on("clawtrate:shortcut", handler);

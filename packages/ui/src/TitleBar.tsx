@@ -5,7 +5,7 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type JSX } from "react";
 import logoUrl from "./assets/logo-mark.png";
 import { Confirm } from "./bots/Dialog.tsx";
-import { ClockIcon, DownloadIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
+import { ClockIcon, DownloadIcon, MoreIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { keepWorkingLine, restartCapability } from "./update-restart.ts";
 import { versionLabel } from "./version-label.ts";
@@ -237,27 +237,110 @@ export function UpdateAnnouncer({ reading }: { reading: Reading }) {
   );
 }
 
-/** The two-pane layout's title row. It drags the window everywhere but its button. */
+/** Opens the window's menu at a point in the page, under the menu button; `keyboard` when a key asked. */
+export type WindowMenu = (at: { x: number; y: number; keyboard: boolean }) => void;
+
+/**
+ * The window's menu on Windows, which shows no menu bar: this button at the start of the title
+ * row opens it under itself, and so do F10 and Alt pressed and let go on its own, from anywhere.
+ */
+function WindowMenuButton({ open }: { open: WindowMenu }) {
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const under = (keyboard: boolean) => {
+      const box = button.current!.getBoundingClientRect();
+      open({ x: Math.max(0, box.left), y: Math.max(0, box.bottom), keyboard });
+    };
+    // Alt opens the menu only when it is let go with nothing pressed while it was held.
+    let alone = false;
+    const down = (event: KeyboardEvent) => {
+      const plain = !event.ctrlKey && !event.shiftKey && !event.metaKey;
+      if (event.key === "Alt") {
+        if (!event.repeat) alone = plain && !event.isComposing;
+        return;
+      }
+      alone = false;
+      if (event.key === "F10" && plain && !event.altKey && !event.defaultPrevented) {
+        event.preventDefault();
+        under(true);
+      }
+    };
+    const up = (event: KeyboardEvent) => {
+      if (event.key === "Alt" && alone && !event.defaultPrevented) {
+        event.preventDefault();
+        under(true);
+      }
+      alone = false;
+    };
+    const forget = () => {
+      alone = false;
+    };
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("pointerdown", forget, true);
+    window.addEventListener("blur", forget);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("pointerdown", forget, true);
+      window.removeEventListener("blur", forget);
+    };
+  }, [open]);
+  return (
+    <button
+      ref={button}
+      type="button"
+      className="icon-button window-menu"
+      data-variant="quiet"
+      aria-label="Menu"
+      aria-haspopup="menu"
+      title="Menu (Alt)"
+      onClick={(event) => {
+        const box = event.currentTarget.getBoundingClientRect();
+        // A press by Enter or Space is a click with no pointer: the menu opens with its first item.
+        open({ x: box.left, y: box.bottom, keyboard: event.detail === 0 });
+      }}
+    >
+      <MoreIcon />
+    </button>
+  );
+}
+
+/**
+ * The two-pane layout's title row. It drags the window everywhere but its buttons. On Windows it
+ * starts with the menu button, and stands over the connection screens too, `bare`, with that alone.
+ */
 export function TitleBar({
   reading,
   waitingMessages,
   onOpenUpdates,
   inert = false,
+  windowMenu,
+  bare = false,
 }: {
   reading: Reading;
   waitingMessages: string;
   onOpenUpdates: () => void;
   /** Set while Settings covers the window. */
   inert?: boolean;
+  /** The host's window menu, where it shows no menu bar of its own (Windows). */
+  windowMenu?: WindowMenu | undefined;
+  /** Without the brand and the update button: over a screen that isn't the app's frame. */
+  bare?: boolean;
 }) {
   return (
     <header className="titlebar" data-testid="titlebar" inert={inert}>
-      <Brand reading={reading} />
-      <UpdateButton
-        reading={reading}
-        waitingMessages={waitingMessages}
-        onOpenUpdates={onOpenUpdates}
-      />
+      {windowMenu && <WindowMenuButton open={windowMenu} />}
+      {!bare && (
+        <>
+          <Brand reading={reading} />
+          <UpdateButton
+            reading={reading}
+            waitingMessages={waitingMessages}
+            onOpenUpdates={onOpenUpdates}
+          />
+        </>
+      )}
     </header>
   );
 }
