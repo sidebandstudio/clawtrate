@@ -135,14 +135,9 @@ async function dropThread(page: Page, link: string): Promise<void> {
   }, link);
 }
 
-/** New task at the head of `bot`'s tasks: the new task open, its composer focused. */
+/** New task beside `bot`: the new task open, its composer focused. */
 async function newTaskFromPlus(page: Page, bot: string): Promise<void> {
-  // New task is the open bot's, at the head of its tasks.
-  await expect(page.getByTestId("new-task-row")).toHaveAttribute(
-    "title",
-    new RegExp(`^New task for ${bot} `),
-  );
-  await page.getByTestId("new-task-row").click();
+  await page.getByRole("button", { name: `New task with ${bot}`, exact: true }).click();
   await expect(page.locator(".title-pill-task")).toHaveText("New task");
   await expect(field(page)).toBeFocused();
 }
@@ -318,8 +313,7 @@ test("F-015 F-017 F-019 F-031 F-425: the rail lists the engine's bots by recent 
   await expect(tasks.locator(".task-time")).toHaveText(
     Array(await tasks.count()).fill(/^\d{1,2}:\d{2}\s[AP]M$/),
   );
-  await botRow(page, "Sanderling").focus();
-  await page.keyboard.press("ArrowRight");
+  await botRow(page, "Sanderling").press("Enter");
   await expect(tasksOf(page, "Sanderling")).toBeVisible();
   await page.reload();
   await expect(botRow(page, "Sanderling")).toHaveAttribute("aria-current", "true");
@@ -382,6 +376,7 @@ test("the conversation keeps its width and the work panel becomes a drawer", asy
   const tasks = tasksOf(page, "Curlew");
   await expect(tasks).toBeVisible();
   await expect(page.locator(".conversation")).toBeHidden();
+  await tasks.getByRole("button", { name: "Show 1 more" }).click();
   await tasks.getByTestId("task").filter({ hasText: "Weekly backup check" }).click();
   await expect(page.locator(".task-line")).toHaveText("Weekly backup check");
   await expect(tasks).toBeHidden();
@@ -448,7 +443,7 @@ test("the rail names every bot", async ({ page }) => {
   await expect(page.getByTestId("rail-tooltip")).toHaveCount(0);
 });
 
-test("on one pane a bot's first press shows its tasks under the list, and a second opens it; Back shows its tasks", async ({
+test("on one pane a bot's first press shows its tasks under its name, and a second opens it; Back shows its tasks", async ({
   page,
 }) => {
   const { botId } = await botWithTask(page, "Merlin", "Disk almost full");
@@ -460,7 +455,7 @@ test("on one pane a bot's first press shows its tasks under the list, and a seco
   await page.setViewportSize({ width: 600, height: 700 });
   await page.getByRole("button", { name: "Back to bots" }).click();
   await botRow(page, "Hobby").click();
-  // Its tasks show under the list; nothing opens yet.
+  // The tasks appear under the bot while the list stays open.
   const hobbyTasks = tasksOf(page, "Hobby").getByTestId("task");
   await expect(hobbyTasks.first()).toBeVisible();
   await expect(page.locator(".conversation")).toBeHidden();
@@ -963,7 +958,7 @@ test("F-669: a bot's draft for somewhere else is a card whose Copy copies it exa
   await other.close();
 });
 
-test("F-054 F-012: New task from the + at the top right creates an empty task on the engine, selects it and focuses its composer", async ({
+test("F-054 F-012: New task from the + beside a bot creates an empty task on the engine, selects it and focuses its composer", async ({
   page,
 }) => {
   const botId = await seedBot(own.url, "Stonechat");
