@@ -181,6 +181,7 @@ type UpdateRefusal = Extract<
   | "no-previous"
   | "no-room"
   | "no-copy"
+  | "record-newer"
   | "usage"
   | "failed"
 >;
@@ -202,6 +203,8 @@ const LINES: Readonly<Record<UpdateRefusal, string>> = {
     "The new version changes the engine's record, and there is not room to keep a copy of it first; nothing is changed.",
   "no-copy":
     "The new version changes the engine's record, and a copy of it could not be made first; nothing is changed.",
+  "record-newer":
+    "The version kept from before can't open the engine's record as the update left it; nothing is changed.",
   usage: "Use: clawtrate-engine update [--back | --check] [--json]",
   failed:
     "The update could not be finished: a file or folder of the engine's could not be changed.",
@@ -814,6 +817,28 @@ async function checkTeam(run: UpdateRun, node: string, team: string, deadline: n
   if ((await run(command, { deadline, env: SYSTEM_ENV })).code !== 0) throw refuse("bad-package");
 }
 
+/** What the engine in a version's `folder` answers to `--version --json`; undefined for nothing. */
+async function versionAnswer(
+  run: UpdateRun,
+  folder: string,
+  deadline: number,
+): Promise<Record<string, unknown> | undefined> {
+  const lib = join(folder, "lib");
+  const command = [join(lib, "node"), join(lib, "engine.mjs"), "--version", "--json"];
+  const ran = await run(command, { deadline, env: {}, cwd: folder });
+  let said: unknown;
+  try {
+    said = JSON.parse(ran.stdout);
+  } catch {
+    // Said nothing a program reads.
+  }
+  return ran.code === 0 && isObject(said) ? said : undefined;
+}
+
+/** The record schema in a `--version --json` answer; undefined when it says none. */
+const schemaIn = (said: Record<string, unknown>): number | undefined =>
+  Number.isSafeInteger(said.schema) ? (said.schema as number) : undefined;
+
 /**
  * Refuses `bad-package` unless the package's own engine says it is `version`. Gives the record
  * schema it says it reads, undefined when it says none.
@@ -824,17 +849,9 @@ async function checkVersion(
   version: string,
   deadline: number,
 ): Promise<number | undefined> {
-  const lib = join(folder, "lib");
-  const command = [join(lib, "node"), join(lib, "engine.mjs"), "--version", "--json"];
-  const ran = await run(command, { deadline, env: {}, cwd: folder });
-  let said: unknown;
-  try {
-    said = JSON.parse(ran.stdout);
-  } catch {
-    // Said nothing a program reads.
-  }
-  if (ran.code !== 0 || !isObject(said) || said.version !== version) throw refuse("bad-package");
-  return Number.isSafeInteger(said.schema) ? (said.schema as number) : undefined;
+  const said = await versionAnswer(run, folder, deadline);
+  if (said?.version !== version) throw refuse("bad-package");
+  return schemaIn(said);
 }
 
 /**
@@ -1290,6 +1307,18 @@ async function goBack(
     !isFile(join(lib, "engine.mjs"))
   ) {
     throw refuse("no-previous");
+  }
+  // A version that reads only an older record than this one's can't open it: going back to it
+  // would leave no engine running, and putting a copy from before back would lose everything
+  // since. Neither is done.
+  const said = await versionAnswer(options.run, join(root, to), waits.version);
+  const reads = said?.version === to ? schemaIn(said) : undefined;
+  if (reads === undefined) throw refuse("no-previous");
+  if (reads < options.schema) {
+    throw refuse(
+      "record-newer",
+      `${to}, the version kept from before, reads the engine's record only up to schema ${reads}, and the update brought it to schema ${options.schema}, so ${to} could not open it. Nothing is changed; the engine stays on ${from}.`,
+    );
   }
   const running = await switchTo(options, root, from, to, waits, { back: true });
   say(

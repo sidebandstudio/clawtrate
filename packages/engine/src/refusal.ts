@@ -58,6 +58,8 @@ export type RefusalReason =
   | "no-room"
   /** `update`: the new version migrates the record, and it could not be copied first. */
   | "no-copy"
+  /** `update --back`: the version kept reads only an older record than the update left. */
+  | "record-newer"
   /** Anything else. */
   | "failed";
 

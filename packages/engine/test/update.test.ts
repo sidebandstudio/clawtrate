@@ -13,6 +13,7 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  rmSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -199,7 +200,9 @@ function layout(versions: readonly string[]) {
   for (const version of versions) {
     mkdirSync(join(root, version, "lib"), { recursive: true });
     mkdirSync(join(root, version, "bin"));
-    writeFileSync(join(root, version, "lib", "node"), standInNode(version), { mode: 0o755 });
+    writeFileSync(join(root, version, "lib", "node"), standInNode(version, SCHEMA_VERSION), {
+      mode: 0o755,
+    });
     writeFileSync(join(root, version, "lib", "engine.mjs"), "");
   }
   symlinkSync(versions[0]!, join(root, "current"));
@@ -1521,6 +1524,8 @@ async function migrating(schema = SCHEMA_VERSION) {
   const s = stand();
   s.reads.set("1.0.0", BEFORE);
   s.reads.set("2.0.0", schema);
+  // 1.0.0's own program says the schema it reads, as `--back` asks it.
+  writeFileSync(join(s.root, "1.0.0", "lib", "node"), standInNode("1.0.0", BEFORE));
   const path = seedRecord(s.home);
   const before = rowsAt(path);
   await installService(s);
@@ -1701,3 +1706,66 @@ describe("an engine judged running", () => {
     expect(s.engine).toBe("1.0.0");
   });
 });
+
+describe("after an update that migrated the record", () => {
+  it("--back refuses record-newer, changing nothing, and puts no copy back", async () => {
+    const { s, path } = await migrating();
+    expect(await s.update(["--json"])).toBeUndefined();
+    s.service.length = 0;
+    const tree0 = tree(s.root);
+    const files = homeFiles(s);
+    expect(await s.update(["--back", "--json"], { version: "2.0.0" })).toBe("record-newer");
+    expect(s.service).toEqual([]);
+    expect(s.engine).toBe("2.0.0");
+    expect(tree(s.root)).toEqual(tree0);
+    expect(homeFiles(s)).toEqual(files);
+    await expect(runUpdate(s.options(["--back"], { version: "2.0.0" }))).rejects.toThrow(
+      new Refusal(
+        `1.0.0, the version kept from before, reads the engine's record only up to schema ${BEFORE}, and the update brought it to schema ${SCHEMA_VERSION}, so 1.0.0 could not open it. Nothing is changed; the engine stays on 2.0.0.`,
+        "record-newer",
+      ),
+    );
+    s.held?.close();
+    s.held = undefined;
+    expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+  });
+
+  it("keeps the new version while the old one does not come up on the record put back", async () => {
+    const { s, path, before } = await migrating();
+    s.up = () => false;
+    expect(await s.update(["--json"])).toBe("not-running");
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    // Not known to run on a record it reads: the version that reads the newer one stays.
+    expect(readlinkSync(join(s.root, "previous"))).toBe("2.0.0");
+    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+    expect(rowsAt(path)).toEqual(before);
+  });
+
+  it("stays on the new version when the record it migrated can't be put back", async () => {
+    const { s, path } = await migrating();
+    s.up = (version) => version === "1.0.0";
+    // The copy is gone by the time it is needed.
+    s.onOpen = (_db, version) => {
+      if (version === "2.0.0") removeCopiesForTest(s.home);
+    };
+    await expect(runUpdate(s.options())).rejects.toThrow(
+      new Refusal(
+        "The new version did not come up, and the record it changed could not be put back as it was, so the engine stays on 2.0.0, the version that reads it; it is not running. Nothing was removed.",
+        "not-running",
+      ),
+    );
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
+    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+    // 1.0.0 was never started on a record it can't open.
+    expect(s.refusedNewer).toEqual([]);
+    expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+  });
+});
+
+/** Removes the copies in `home`, as something other than the update might. */
+function removeCopiesForTest(home: string): void {
+  for (const name of readdirSync(home)) {
+    if (name.startsWith("record.before-schema-")) rmSync(join(home, name));
+  }
+}
