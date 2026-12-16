@@ -2,6 +2,7 @@
 // question as the check says: a theme asked for and put in use across the app, refined, undone,
 // a question stopped, one past the time limit, and an engine from before the call, which shows no
 // designer at all.
+import { fullDesign, interfaceDesign } from "../test/studio-design.ts";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { command } from "./seed.ts";
@@ -25,7 +26,12 @@ const colours = (background: string, accent: string) => ({
   secondary: "#7d93c7",
 });
 const PALE = { ...colours("#f7f3ea", "#9a6b12"), text: "#1d2433" };
-const MIDNIGHT = { name: "Midnight Gold", light: PALE, dark: colours("#101828", "#d4a84b") };
+const MIDNIGHT = {
+  ...fullDesign,
+  name: "Midnight Gold",
+  light: PALE,
+  dark: colours("#101828", "#d4a84b"),
+};
 
 /**
  * Settings › Appearance, opened as a person would, once the window can take the shortcut. A bot is
@@ -110,7 +116,14 @@ test("F-775: a theme asked for in words is put in use at once, refined, and undo
   // Refine: the theme in use goes with the question, and the answer is saved over it.
   const second = await ask(page, "keep the gold, darken the background", 2);
   expect(second.input.prompt).toContain("The theme in use now:");
-  second.answer(JSON.stringify({ ...MIDNIGHT, dark: colours("#2a0f3d", "#d4a84b") }));
+  second.answer(
+    JSON.stringify({
+      ...MIDNIGHT,
+      ...interfaceDesign,
+      art: undefined,
+      dark: colours("#2a0f3d", "#d4a84b"),
+    }),
+  );
   await expect(card.getByText("Updated and saved Midnight Gold.")).toBeVisible();
   await expect.poll(() => ground(page)).not.toBe(designed);
   await expect(gallery.getByRole("button", { name: "Use Midnight Gold", exact: true })).toHaveCount(
@@ -126,6 +139,69 @@ test("F-775: a theme asked for in words is put in use at once, refined, and undo
   await card.getByRole("button", { name: "Undo" }).click();
   await expect.poll(() => ground(page)).toBe(before);
   await expect(card.getByRole("button", { name: "Undo" })).toHaveCount(0);
+});
+
+test("Studio draws checked layers, edits the typeface independently and keeps the drawing after reload", async ({
+  page,
+}) => {
+  await appearance(page);
+  const request = async (words: string, allowed: string[], answer: unknown) => {
+    const count = engine.asked.length + 1;
+    const asked = await ask(page, words, count);
+    expect(engine.questions[count - 1]).toMatchObject({
+      schema: { properties: { change: { enum: allowed } } },
+    });
+    asked.answer(JSON.stringify(answer));
+    await expect(box(page)).toHaveValue("");
+    return asked.input.prompt;
+  };
+  await request("A golden inlet", ["both"], MIDNIGHT);
+  const art = {
+    ...MIDNIGHT.art,
+    layers: [...MIDNIGHT.art.layers, "fill #fb4030 #fb4030 100 M0 0 H100 V100 H0 Z"],
+  };
+  const before = await ground(page);
+  const prompt = await request("Add a red square to the drawing", ["art"], {
+    ...MIDNIGHT,
+    change: "art",
+    art,
+    dark: colours("#543210", "#112233"),
+    style: { ...MIDNIGHT.style, font: "mono" },
+  });
+  expect(prompt).toContain(MIDNIGHT.art.layers[0]);
+  expect(await ground(page)).toBe(before);
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-look-font", "rounded");
+  const refine = await request("Use a mono typeface", ["ui"], {
+    ...MIDNIGHT,
+    ...interfaceDesign,
+    art: undefined,
+    style: { ...MIDNIGHT.style, font: "mono" },
+  });
+  expect(refine).toContain("fill #fb4030");
+  expect(refine).not.toContain("scatter");
+  await expect(html).toHaveAttribute("data-look-font", "mono");
+  await request("Make it quieter", ["art", "ui", "both"], {
+    ...MIDNIGHT,
+    ...interfaceDesign,
+    art: undefined,
+    style: { ...MIDNIGHT.style, font: "mono", density: "compact" },
+  });
+  await expect(html).toHaveAttribute("data-look-density", "compact");
+  await page.keyboard.press("Escape");
+  const drawing = page.locator(".conversation .chat-landscape canvas");
+  async function pixel() {
+    await expect(drawing).toBeVisible();
+    return drawing.evaluate((node: HTMLCanvasElement) =>
+      Array.from(node.getContext("2d")!.getImageData(70, 70, 1, 1).data),
+    );
+  }
+  const square = await pixel();
+  expect(square[0]).toBeGreaterThan(220);
+  expect(square[1]).toBeLessThan(90);
+  await page.reload();
+  await expect(html).toHaveAttribute("data-look-font", "mono");
+  expect(await pixel()).toEqual(square);
 });
 
 test("F-787 F-775: an answer that isn't a theme is refused and nothing changes", async ({
@@ -206,7 +282,14 @@ test("F-787: a stopped refinement cannot repaint, save or add an Undo when its a
   expect(refinement.input.prompt).toContain("The theme in use now:");
   await card.getByRole("button", { name: "Stop creating theme" }).click();
   await expect.poll(() => refinement.stopped()).toBe(true);
-  refinement.answer(JSON.stringify({ ...MIDNIGHT, dark: colours("#481f14", "#fffefe") }));
+  refinement.answer(
+    JSON.stringify({
+      ...MIDNIGHT,
+      ...interfaceDesign,
+      art: undefined,
+      dark: colours("#481f14", "#fffefe"),
+    }),
+  );
   await expect(box(page)).toHaveValue("a warmer sidebar");
   await expect(card.getByRole("alert")).toHaveCount(0);
   expect(await appearanceState(page)).toEqual(before);

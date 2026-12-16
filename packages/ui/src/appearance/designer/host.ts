@@ -20,7 +20,6 @@ export type ThemeColours = {
 /** A theme the designer read from an answer, or the one in use, for a question that refines it. */
 export type DesignedTheme = Pick<ThemeSettings, "scene" | "look" | "layout" | "art"> & {
   artwork?: ThemeSettings;
-  drawingOnly?: boolean;
   name: string;
   light: ThemeColours;
   dark: ThemeColours;

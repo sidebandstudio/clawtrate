@@ -76,7 +76,17 @@ export const THEME_SCHEMA: Record<string, unknown> = {
 export function themeQuestion(words: string, refining?: DesignedTheme): string {
   const asked = words.trim();
   if (refining === undefined) return asked;
-  return `${asked}\n\nThe theme in use now:\n${JSON.stringify(refining)}`;
+  const { name, light, dark, scene, look, layout, art } = refining;
+  const reference = {
+    name,
+    light,
+    dark,
+    scene,
+    style: look,
+    layout,
+    art: art && { top: art.top, bottom: art.bottom, layers: art.layers },
+  };
+  return `${asked}\n\nThe theme in use now:\n${JSON.stringify(reference)}`;
 }
 
 /** `#rgb` or `#rrggbb`, with or without its `#`, as `#rrggbb` written here; else undefined. */
@@ -215,7 +225,7 @@ export function extendedThemeSchema(request: DesignRequest = "both") {
   };
   return {
     type: "object",
-    description: `Design a chat theme in at most ${DESIGN_BYTES} UTF-8 bytes. Keep everything the question does not ask to change. Include art exactly when change is art or both.`,
+    description: `Design a chat theme in at most ${DESIGN_BYTES} UTF-8 bytes. Copy every field the question does not ask to change from the current theme. Return complete palettes, style and layout. For art or both include the entire drawing, copying unchanged layers exactly. For ui omit art.`,
     properties,
     required: Object.keys(properties).filter(
       (key) => key !== "art" || request === "both" || request === "art",

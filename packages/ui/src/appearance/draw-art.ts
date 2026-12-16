@@ -22,25 +22,41 @@ export function keepDetails(previous: Drawing, next: Drawing): Drawing {
     entries.push(seeds[index]!);
     known.set(line, entries);
   });
-  const scatter = next.layers.map((line, index) =>
-    known.get(line)?.shift() ?? seedFor(line + "|" + index),
+  const scatter = next.layers.map(
+    (line, index) => known.get(line)?.shift() ?? seedFor(line + "|" + index),
   );
   scatter.push(seeds.at(-1)!);
   return { ...next, scatter };
 }
 
 function strokeOrFill(ctx: Context, layer: Extract<DrawingLayer, { path: unknown }>) {
-  let x = 0, y = 0, top = Infinity, bottom = -Infinity;
+  let x = 0,
+    y = 0,
+    top = Infinity,
+    bottom = -Infinity;
   ctx.beginPath();
   for (const { command, values: v } of layer.path) {
+    if (command === "Z") {
+      ctx.closePath();
+      continue;
+    }
+    if (command !== "V") x = command === "H" ? v[0]! : v.at(-2)!;
+    if (command !== "H") y = v.at(-1)!;
     switch (command) {
-      case "Z": ctx.closePath(); continue;
-      case "M": ctx.moveTo(x = v[0]!, y = v[1]!); break;
-      case "V": ctx.lineTo(x, y = v[0]!); break;
-      case "H": ctx.lineTo(x = v[0]!, y); break;
-      case "L": ctx.lineTo(x = v[0]!, y = v[1]!); break;
-      case "Q": ctx.quadraticCurveTo(v[0]!, v[1]!, x = v[2]!, y = v[3]!); break;
-      case "C": ctx.bezierCurveTo(v[0]!, v[1]!, v[2]!, v[3]!, x = v[4]!, y = v[5]!); break;
+      case "M":
+        ctx.moveTo(x, y);
+        break;
+      case "V":
+      case "H":
+      case "L":
+        ctx.lineTo(x, y);
+        break;
+      case "Q":
+        ctx.quadraticCurveTo(v[0]!, v[1]!, x, y);
+        break;
+      case "C":
+        ctx.bezierCurveTo(v[0]!, v[1]!, v[2]!, v[3]!, x, y);
+        break;
     }
     top = Math.min(y, top);
     bottom = Math.max(y, bottom);
@@ -63,9 +79,10 @@ function gradient(ctx: Context, y: number, end: number, first: string, last: str
 
 function brush(ctx: Context | undefined, layer: Brush, random: Random) {
   const { x, y, width, height, count, kind, opacity } = layer;
-  const columns = Math.max(1, Math.round(Math.sqrt(count * width / Math.max(height, 1))));
+  const columns = Math.max(1, Math.round(Math.sqrt((count * width) / Math.max(height, 1))));
   for (let i = 0; i < count; i++) {
-    const u = x + random() * width, v = y + random() * height;
+    const u = x + random() * width,
+      v = y + random() * height;
     const size = 0.25 + random() ** 2;
     const alpha = opacity * (0.45 + 0.55 * random());
     if (ctx) {
@@ -74,7 +91,7 @@ function brush(ctx: Context | undefined, layer: Brush, random: Random) {
     }
     switch (kind) {
       case "pines": {
-        const centre = x + (i + random()) * width / count;
+        const centre = x + ((i + random()) * width) / count;
         const h = height * (0.36 + 0.64 * random());
         const crown = y + height - h;
         if (ctx) {
@@ -107,15 +124,21 @@ function brush(ctx: Context | undefined, layer: Brush, random: Random) {
       }
       case "lights": {
         if (random() > 0.79) break;
-        const w = 2.1 + random() * 3, h = 3.4 + random() * 3.5;
-        ctx?.fillRect(x + (i % columns + 0.5) * width / columns,
-          y + (Math.floor(i / columns) + 0.5) * height / Math.ceil(count / columns), w, h);
+        const w = 2.1 + random() * 3,
+          h = 3.4 + random() * 3.5;
+        ctx?.fillRect(
+          x + (((i % columns) + 0.5) * width) / columns,
+          y + ((Math.floor(i / columns) + 0.5) * height) / Math.ceil(count / columns),
+          w,
+          h,
+        );
         break;
       }
-      case "ripples":
-        ctx?.fillRect(u, v, Math.min(0.09 * width, 64) * size, 0.8 + random() * 1.7);
-        if (!ctx) random();
+      case "ripples": {
+        const h = 0.8 + random() * 1.7;
+        ctx?.fillRect(u, v, Math.min(0.09 * width, 64) * size, h);
         break;
+      }
       case "leaves": {
         const angle = random() * 4;
         ctx?.beginPath();
@@ -149,7 +172,8 @@ function paintLayers(art: Drawing, ctx?: Context) {
   const seeds = art.layers.map((line, index) => {
     const layer = readLayer(line);
     if (!layer) throw new Error("Invalid drawing layer");
-    const start = seed = art.scatter?.[index] ?? seed;
+    seed = art.scatter?.[index] ?? seed;
+    const start = seed;
     if (!ctx) {
       if ("count" in layer) brush(undefined, layer, random);
       return start;
@@ -205,7 +229,14 @@ export function drawArt(ctx: Context, art: Drawing) {
   const { width, height } = ctx.canvas;
   const scale = Math.max(width / 1200, height / 800);
   ctx.save();
-  ctx.setTransform(scale, 0, 0, scale, (width - 1200 * scale) * 0.71, (height - 800 * scale) * 0.525);
+  ctx.setTransform(
+    scale,
+    0,
+    0,
+    scale,
+    (width - 1200 * scale) * 0.71,
+    (height - 800 * scale) * 0.525,
+  );
   ctx.fillStyle = gradient(ctx, 0, 700, art.top, art.bottom);
   ctx.fillRect(0, 0, 1200, 800);
   ctx.lineJoin = ctx.lineCap = "round";

@@ -7,6 +7,7 @@
 // Appearance, and the moving light's frame loop, which runs only while it is seen and never after
 // the answer. A scene without `designer=on` answers none of its commands,
 // so its Appearance offers only the local wallpaper picker.
+import { fullDesign, interfaceDesign } from "../test/studio-design.ts";
 import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -26,6 +27,7 @@ const PHONE = SIZES.find((size) => size.name === "phone")!;
 const SCENE = `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`;
 
 const MIDNIGHT = {
+  ...fullDesign,
   name: "Midnight Gold",
   light: {
     background: "#f7f3ea",
@@ -269,7 +271,12 @@ test.describe("F-775: theme designer 1440 dark, its other states", () => {
     await ocean.click();
     await expect(ocean).toHaveAttribute("aria-pressed", "true");
     const chosen = await themeInUse(page);
-    await answer(page, { ...MIDNIGHT, dark: { ...MIDNIGHT.dark, sidebar: "#05080f" } });
+    await answer(page, {
+      ...MIDNIGHT,
+      ...interfaceDesign,
+      art: undefined,
+      dark: { ...MIDNIGHT.dark, sidebar: "#05080f" },
+    });
     await expect(card.getByText("The selection changed. I kept your latest theme.")).toBeVisible();
     await expect(box).toHaveValue("");
     await expect(box).toBeEditable();
@@ -760,7 +767,12 @@ for (const size of [WIDE, PHONE]) {
       await expect(history).toHaveCount(0);
       await card.getByRole("slider", { name: "Quality" }).press("Home");
       await ask(card, "warmer accents");
-      await answer(page, { ...MIDNIGHT, dark: { ...MIDNIGHT.dark, accent: "#ffaa00" } });
+      await answer(page, {
+        ...MIDNIGHT,
+        ...interfaceDesign,
+        art: undefined,
+        dark: { ...MIDNIGHT.dark, accent: "#ffaa00" },
+      });
       await expect(history).toHaveAttribute("aria-pressed", "false");
       await expect(inspect).toHaveText("Sonnet · Low effort");
       await expect(log.getByText("midnight blue")).toHaveCount(0);

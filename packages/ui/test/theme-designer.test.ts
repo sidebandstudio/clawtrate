@@ -1,6 +1,7 @@
 // The theme designer: the question it asks, how it reads the answer (untrusted, like an imported
 // file), its conversation's states, and the card as each state draws it. The appearance store is a
 // stand-in here (`host`): the designer works out no colours and keeps no themes of its own.
+import { scriptedAnswer } from "../../../test/studio-design.ts";
 import {
   initialAccountsState,
   initialState,
@@ -247,7 +248,10 @@ function heldBridge() {
   const waiting: ((end: AgentAskEnd) => void)[] = [];
   const invoke = vi.fn((command: BridgeCommand) => {
     sent.push(command);
-    if (command.type === "askAgent") return new Promise((resolve) => waiting.push(resolve));
+    if (command.type === "askAgent")
+      return new Promise((resolve) =>
+        waiting.push((end) => resolve(scriptedAnswer(command.schema, end))),
+      );
     return Promise.resolve(undefined);
   });
   const answer = (end: AgentAskEnd) => waiting.shift()!(end);

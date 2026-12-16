@@ -32,7 +32,13 @@ import { collectPictures } from "./wallpaper-storage.ts";
 import type { ArtContrast } from "./art-contrast.ts";
 import { SELECTION_CHANGED } from "./designer/host.ts";
 import { landscape } from "./landscape.ts";
-import { DEFAULT_LOOK, LOOK_FIELDS, themeSettings, type Look, type ThemeSettings } from "./theme-settings.ts";
+import {
+  DEFAULT_LOOK,
+  LOOK_FIELDS,
+  themeSettings,
+  type Look,
+  type ThemeSettings,
+} from "./theme-settings.ts";
 import { DEFAULT_THEME_ID, THEMES, type Theme } from "./themes.ts";
 import { checkScene, hasScene } from "./scene.ts";
 
@@ -1265,7 +1271,8 @@ export function createAppearanceStore(host: AppearanceHost) {
       const result = saveTheme({ id: "", ...file, ...picture });
       if ("refused" in result) return { ok: false, line: result.refused, full: true };
       const { theme, kept } = result;
-      const colorsOnly = file.extras && !picture && !file.scene && !file.look && !file.layout && !file.art;
+      const colorsOnly =
+        file.extras && !picture && !file.scene && !file.look && !file.layout && !file.art;
       return { ok: true, theme, line: THEME_FILE_LINES.imported(theme.name, colorsOnly), kept };
     },
   };

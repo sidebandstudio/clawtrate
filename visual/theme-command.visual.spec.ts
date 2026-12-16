@@ -3,6 +3,7 @@
 // theme is saved, with Undo. No message goes to the bot. And where the
 // subscription the designer last used can't be asked now: Appearance opens with the words in the
 // designer's box and a line saying why, the chat's box is cleared, and nothing is asked.
+import { fullDesign } from "../test/studio-design.ts";
 import { test, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -28,7 +29,12 @@ const SIX = {
   text: "#f2ede1",
   secondary: "#7d93c7",
 };
-const MIDNIGHT = { name: "Midnight Gold", light: { ...SIX, background: "#f7f3ea" }, dark: SIX };
+const MIDNIGHT = {
+  ...fullDesign,
+  name: "Midnight Gold",
+  light: { ...SIX, background: "#f7f3ea" },
+  dark: SIX,
+};
 
 const answer = (page: Page, value: unknown) =>
   page.evaluate(

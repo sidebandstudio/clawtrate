@@ -1,0 +1,267 @@
+import type { BridgeCommand, ClawtrateBridge } from "@clawtrate/core";
+import { expect, it, vi } from "vitest";
+import { fullDesign, interfaceDesign } from "../../../test/studio-design.ts";
+import { THEME_SCHEMA, extendedThemeSchema } from "../src/appearance/designer/answer.ts";
+import { createDesignerSession, NO_THEME } from "../src/appearance/designer/session.ts";
+import { storeHost } from "../src/appearance/designer/store-host.ts";
+import { createAppearanceStore } from "../src/appearance/store.ts";
+import { readThemeFile, themeFileText } from "../src/appearance/theme-file.ts";
+import { DRAW_FAILURE } from "../src/appearance/scene.ts";
+
+const palette = {
+  name: "Inlet",
+  dark: {
+    background: "#101828",
+    sidebar: "#0b1220",
+    accent: "#d4a84b",
+    messages: "#26334d",
+    text: "#f2ede1",
+    secondary: "#7d93c7",
+  },
+  light: {
+    background: "#f7f3ea",
+    sidebar: "#ece4d3",
+    accent: "#9a6b12",
+    messages: "#e8dcc0",
+    text: "#1d2433",
+    secondary: "#53689c",
+  },
+};
+const design = { ...palette, ...fullDesign };
+const redrawn = {
+  ...design,
+  name: "Unexpected",
+  change: "art",
+  scene: "desert",
+  art: { ...design.art, layers: ["leaves #d99a38 90 120 20 100 80 20", ...design.art.layers] },
+  dark: { ...palette.dark, background: "#111111" },
+  style: { ...design.style, font: "mono", shape: "angular" },
+  layout: { ...design.layout, shot: "wide" },
+};
+const { art: _drawing, ...ui } = { ...redrawn, change: "ui" };
+
+function device() {
+  const values = new Map<string, string>();
+  const checkScene = vi.fn((_theme: unknown, _mode: string): string | undefined => undefined);
+  const open = () =>
+    createAppearanceStore({
+      read: (key) => values.get(key) ?? null,
+      write(key, value) {
+        if (value === null) values.delete(key);
+        else values.set(key, value);
+      },
+      search: () => "",
+      root: () => null,
+      systemLight: () => false,
+      onSystemChange: () => () => {},
+      checkScene,
+    });
+  const store = open();
+  const host = storeHost(store);
+  const sent: Extract<BridgeCommand, { type: "askAgent" }>[] = [];
+  let reply: unknown;
+  const invoke = async (command: BridgeCommand) => {
+    if (command.type !== "askAgent") throw Error("Unexpected command");
+    sent.push(command);
+    return { answer: reply };
+  };
+  const session = createDesignerSession({ invoke: invoke as ClawtrateBridge["invoke"] });
+  const ask = (words: string, answer: unknown) => {
+    reply = answer;
+    if (session.get().question !== words) session.type(words);
+    return session.ask(host, { subscription: "script", model: "test" });
+  };
+  return { values, open, checkScene, store, host, sent, session, ask };
+}
+
+it("asks for a complete new design and checks the actual drawing on both sides before saving", async () => {
+  const { ask, sent, open, store, checkScene, values } = device();
+  checkScene.mockImplementationOnce(() => {
+    expect(values.has("saved-themes")).toBe(false);
+    return undefined;
+  });
+  await expect(ask("an inlet at dusk", design)).resolves.toHaveProperty("kept");
+  expect(sent[0]).toMatchObject({
+    prompt: "an inlet at dusk",
+    schema: extendedThemeSchema("both"),
+  });
+  const saved = store.shownTheme();
+  expect(saved).toMatchObject({
+    art: design.art,
+    layout: design.layout,
+    look: design.style,
+    scene: "harbor",
+  });
+  expect(checkScene.mock.calls).toEqual(
+    expect.arrayContaining([
+      [saved, "dark"],
+      [saved, "light"],
+    ]),
+  );
+  expect(open().shownTheme()).toEqual(saved);
+  expect(readThemeFile(themeFileText(saved, "light"))).toMatchObject({
+    art: design.art,
+    layout: saved.layout,
+    look: saved.look,
+  });
+  const record = JSON.parse(values.get("saved-themes")!);
+  delete record[0].art;
+  values.set("saved-themes", JSON.stringify(record));
+  expect(open().shownTheme().art).toEqual(design.art);
+});
+
+it("an art critique keeps both palettes, layout, name and every unchanged brush and grain through reload and Undo", async () => {
+  const { ask, sent, open, store, session } = device();
+  await ask("an inlet", design);
+  const before = store.shownTheme();
+  await expect(ask("add leaves to the drawing", redrawn)).resolves.toHaveProperty("kept");
+  const after = open().shownTheme();
+  expect(sent[1]?.schema).toEqual(extendedThemeSchema("art"));
+  expect(JSON.parse(sent[1]!.prompt.split("\n").at(-1)!)).toMatchObject({
+    art: design.art,
+    style: design.style,
+    layout: design.layout,
+  });
+  expect(after).toEqual({ ...before, art: { ...redrawn.art, scatter: expect.any(Array) } });
+  expect(after.art!.scatter).toHaveLength(redrawn.art.layers.length + 1);
+  const fewer = { ...redrawn, art: design.art };
+  await ask("redraw the trees", fewer);
+  expect(sent[2]!.prompt).not.toContain("scatter");
+  expect(open().shownTheme().art?.scatter).toEqual(after.art!.scatter!.slice(1));
+  session.undo();
+  expect(open().shownTheme()).toEqual(after);
+  session.undo();
+  expect(open().shownTheme()).toEqual(before);
+});
+
+it("a specific interface edit keeps the drawing, unrequested control values and untouched colours", async () => {
+  const { ask, sent, open, store } = device();
+  await ask("an inlet", design);
+  const before = store.shownTheme();
+  const mono = { ...palette, ...interfaceDesign, style: { ...design.style, font: "mono" } };
+  await ask("change only the font", mono);
+  expect(sent[1]?.schema).toEqual(extendedThemeSchema("ui"));
+  expect(open().shownTheme()).toEqual({ ...before, look: { ...before.look, font: "mono" } });
+  await ask("a darker sidebar in dark mode only", {
+    ...mono,
+    dark: { ...mono.dark, sidebar: "#030405" },
+  });
+  expect(open().shownTheme()).toEqual({
+    ...before,
+    look: { ...before.look, font: "mono" },
+    dark: { ...before.dark, sidebar: "#030405" },
+  });
+  await ask("make it more serene", ui);
+  expect(sent[3]?.schema).toEqual(extendedThemeSchema("refine"));
+  expect(open().shownTheme()).toMatchObject({ art: before.art, look: ui.style, layout: ui.layout });
+});
+
+it("refuses a mismatched change, a malformed drawing and an unchanged art answer without replacing the draft", async () => {
+  const { ask, values, session } = device();
+  await ask("an inlet", design);
+  const before = new Map(values);
+  for (const [words, bad, line] of [
+    ["change only the drawing", ui, NO_THEME],
+    ["make the sidebar darker", design, NO_THEME],
+    [
+      "add a moon",
+      { ...redrawn, art: { ...design.art, layers: [...design.art.layers, "<path/>"] } },
+      NO_THEME,
+    ],
+    [
+      "redraw the moon",
+      { ...design, change: "art" },
+      "The drawing didn’t change. Try asking for a specific improvement.",
+    ],
+  ] as const) {
+    await expect(ask(words, bad)).resolves.toEqual({ failure: line });
+    expect(values).toEqual(before);
+    expect(session.get()).toMatchObject({ question: words, failure: line });
+    expect(session.get().turns).toHaveLength(1);
+  }
+});
+
+it("Undo removes the first drawing, scene, style and layout from both stores", async () => {
+  const { ask, session, host, store, open, values } = device();
+  host.keep(palette);
+  const before = store.shownTheme();
+  session.refine(host);
+  await ask("make it more serene", design);
+  expect(open().shownTheme().art).toEqual(design.art);
+  session.undo();
+  expect(open().shownTheme()).toEqual(before);
+  expect(values.has("theme-settings")).toBe(false);
+});
+
+it("a failed drawing never reaches storage and retrying in Colors only keeps just its colours", async () => {
+  const { store, sent, ask, checkScene, open } = device();
+  checkScene.mockReturnValueOnce(DRAW_FAILURE);
+  await expect(ask("an inlet", design)).resolves.toEqual({ failure: DRAW_FAILURE });
+  expect(open().get().saved).toEqual([]);
+  store.chooseExtended(false);
+  await expect(ask("an inlet", null)).resolves.toHaveProperty("kept");
+  expect(sent).toHaveLength(1);
+  const saved = open().shownTheme();
+  for (const field of ["art", "look", "scene", "layout"]) expect(saved).not.toHaveProperty(field);
+});
+
+it("Colors only asks for six colours without sharing or replacing the existing drawing", async () => {
+  const { store, sent, ask, open } = device();
+  await ask("an inlet", design);
+  store.chooseExtended(false);
+  await ask("warmer", { ...palette, dark: redrawn.dark });
+  expect(sent[1]?.schema).toEqual(THEME_SCHEMA);
+  expect(JSON.parse(sent[1]!.prompt.split("\n").at(-1)!)).toEqual(palette);
+  expect(open().shownTheme()).toMatchObject({
+    art: design.art,
+    dark: { canvas: redrawn.dark.background },
+  });
+});
+
+it("a palette edit merges the six checked roles without resetting custom roles the answer cannot set", async () => {
+  const { store, ask, session, host, open } = device();
+  const result = store.importTheme(
+    JSON.stringify({
+      version: 1,
+      name: "Imported",
+      art: design.art,
+      colors: {
+        ...palette.dark,
+        raised: "#223355",
+        muted: "#777777",
+        warning: "#cc8800",
+        error: "#ff1122",
+      },
+      variants: { light: palette.light },
+    }),
+  );
+  expect(result.ok).toBe(true);
+  const before = store.shownTheme();
+  session.refine(host);
+  await ask("make the accent warmer", {
+    ...palette,
+    ...interfaceDesign,
+    dark: { ...palette.dark, accent: "#ffaa88" },
+  });
+  expect(open().shownTheme().dark).toEqual({ ...before.dark, accent: "#ffaa88" });
+  expect(open().shownTheme().art).toEqual(before.art);
+  session.undo();
+  expect(open().shownTheme()).toEqual(before);
+});
+
+it("rejects unchecked art on save and drops it alone from an unfamiliar theme file", () => {
+  const { store, values } = device();
+  const theme = store.shownTheme();
+  const invalid = {
+    ...theme,
+    art: { ...design.art, layers: [...design.art.layers, "image https://invalid.example"] },
+  };
+  const before = new Map(values);
+  expect(() => store.saveTheme(invalid)).toThrow("Invalid theme drawing");
+  expect(() => themeFileText(invalid, "dark")).toThrow("Invalid theme drawing");
+  expect(values).toEqual(before);
+  const file = JSON.parse(themeFileText(theme, "dark"));
+  const read = readThemeFile(JSON.stringify({ ...file, art: invalid.art, scene: "night" }));
+  expect(read).toMatchObject({ ok: true, scene: "night", dark: theme.dark });
+  expect(read).not.toHaveProperty("art");
+});

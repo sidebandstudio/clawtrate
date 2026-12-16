@@ -1,3 +1,4 @@
+import { interfaceDesign } from "../../../test/studio-design.ts";
 import type { ClawtrateBridge } from "@clawtrate/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -435,7 +436,7 @@ describe("local application", () => {
     const earlier = store.shownTheme();
     const check = vi.spyOn(host, "checkRefinement").mockResolvedValue("opaque");
     const session = createDesignerSession({
-      invoke: vi.fn().mockResolvedValue({ answer: host.current() }),
+      invoke: vi.fn().mockResolvedValue({ answer: { ...host.current(), ...interfaceDesign } }),
     });
     session.type("cooler accents");
     const result = await session.ask(host, {
@@ -459,10 +460,12 @@ describe("local application", () => {
     expect(store.shownTheme().id).toBe("ocean");
     expect(store.get().saved).toEqual([]);
   });
-  it("refines with colors alone and leaves the theme intact if checking the wallpaper fails or stops", async () => {
+  it("refines without sending the local picture and leaves the theme intact if checking the wallpaper fails or stops", async () => {
     drawing();
     const { store, host } = device();
-    const invoke = vi.fn().mockImplementation(async () => ({ answer: host.current() }));
+    const invoke = vi
+      .fn()
+      .mockImplementation(async () => ({ answer: { ...host.current(), ...interfaceDesign } }));
     const session = createDesignerSession({ invoke: invoke as ClawtrateBridge["invoke"] });
     const choice = { subscription: "claude", model: "sonnet", recipient: "Claude Code" };
     session.type("cooler accents");
@@ -476,7 +479,7 @@ describe("local application", () => {
     await expect(session.ask(host, choice)).resolves.toEqual({ failure: RENDER_ERROR });
     const [command] = invoke.mock.calls[0]!;
     expect(command).not.toHaveProperty("images");
-    expect(command.prompt).toContain(JSON.stringify(host.current()));
+    expect(JSON.parse(command.prompt.split("\n").at(-1))).toMatchObject(host.current());
     expect(command.prompt).not.toContain(wallpaper);
     expect(command.prompt).not.toContain(photo);
     expect(store.shownTheme()).toBe(before);
