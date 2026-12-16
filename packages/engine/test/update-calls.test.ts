@@ -9,6 +9,7 @@ import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import {
   outcomeOf,
   TURNS_RUNNING,
+  IN_APP_UPDATE,
   updateCallers,
   updateStarter,
   type StartUpdate,
@@ -224,7 +225,33 @@ describe("the program's start", () => {
     expect(readdirSync(home)).toEqual([]);
   });
 
-  it("runs it as a scope of its own on Linux, and starts nothing where it can't", async () => {
+  it("starts nothing on Linux, where an update from the app is not on yet", async () => {
+    const home = tempDir("update-home-");
+    const commands: string[][] = [];
+    const spawn = ((command: string, args: readonly string[]) => {
+      commands.push([command, ...args]);
+      throw new Error("Not started.");
+    }) as unknown as typeof nodeSpawn;
+    expect(IN_APP_UPDATE).toEqual({ darwin: true, linux: false });
+    expect(
+      await updateStarter("/lib/node", "/lib/engine.mjs", "linux", spawn)(["--json"], home),
+    ).toBe(undefined);
+    expect(commands).toEqual([]);
+    expect(readdirSync(home)).toEqual([]);
+    // Which an app is answered as a system that can't: it says to run the command there.
+    const calls = updateCallers({
+      record: { turnsRunning: () => false },
+      home,
+      start: updateStarter("/lib/node", "/lib/engine.mjs", "linux", spawn),
+    });
+    for (const call of ["engine.update.check", "engine.update"]) {
+      expect(await calls[call]!({}, signal)).toEqual({
+        value: { result: "failed", reason: "not-supported" },
+      });
+    }
+  });
+
+  it("runs it as a scope of its own on Linux once on, and starts nothing where it can't", async () => {
     const home = tempDir("update-home-");
     const commands: string[][] = [];
     // `systemd-run` as a program that is not there: nothing starts, and that is what is said.
@@ -233,7 +260,10 @@ describe("the program's start", () => {
       return nodeSpawn(join(home, "not-there"), args, options);
     }) as typeof nodeSpawn;
     expect(
-      await updateStarter("/lib/node", "/lib/engine.mjs", "linux", spawn)(["--json"], home),
+      await updateStarter("/lib/node", "/lib/engine.mjs", "linux", spawn, { linux: true })(
+        ["--json"],
+        home,
+      ),
     ).toBe(undefined);
     expect(commands).toEqual([
       [
