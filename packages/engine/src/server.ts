@@ -38,6 +38,7 @@ import {
   type ServerFrame,
 } from "./wire/protocol.ts";
 import type {
+  AskEndKind,
   BotPurged,
   DevicePaired,
   Sharing,
@@ -159,7 +160,7 @@ export interface EngineServerOptions {
   push?: { url: string; log?: (line: string) => void };
 }
 
-type Answered = { value: unknown } | { refused: string };
+type Answered = { value: unknown } | { refused: string; kind?: AskEndKind };
 /** A call answered once its work ends; `signal` aborts when its socket closes first. */
 export type DirectCall = (
   payload: Payload,
@@ -527,7 +528,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     };
     const framed = (answered: Answered): ServerFrame =>
       "refused" in answered
-        ? { t: "answer", id, ok: false, reason: answered.refused }
+        ? {
+            t: "answer",
+            id,
+            ok: false,
+            reason: answered.refused,
+            ...(answered.kind !== undefined && { kind: answered.kind }),
+          }
         : { t: "answer", id, ok: true, value: answered.value };
     try {
       const answered = (answer as DirectCall)(payload, gone, caller);

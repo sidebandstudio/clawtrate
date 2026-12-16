@@ -1061,6 +1061,28 @@ export type AgentState =
  */
 export type SignInEnd = "finished" | "not-finished" | "code-refused" | "expired" | "failed";
 
+/** Why `agent.ask` ended without an answer. Released clients still read the sentence. */
+export const ASK_END_KINDS = [
+  "stopped",
+  "busy",
+  "closing",
+  "timed-out",
+  "answer-too-long",
+  "wrong-shape",
+  "no-answer",
+  "failed",
+  "signed-out",
+  "usage-limit",
+  "model-not-offered",
+  "no-models",
+  "no-subscription",
+  "cannot-answer",
+  "home-changed",
+  "question-too-long",
+  "bad-request",
+] as const;
+export type AskEndKind = (typeof ASK_END_KINDS)[number];
+
 /**
  * `agent.ask`'s answer: one question's reply from a subscription's agent, outside any bot or task.
  * Text, or, when a shape was asked for, the JSON value that fits it. Data for the app alone, never
@@ -1463,7 +1485,7 @@ export type ServerFrame =
    */
   | { t: "result"; id: string; ok: false; reason: string; taskId?: string; kind?: RefusalKind }
   | { t: "answer"; id: string; ok: true; value: unknown }
-  | { t: "answer"; id: string; ok: false; reason: string }
+  | { t: "answer"; id: string; ok: false; reason: string; kind?: string }
   | ({ t: "shell" } & Shell)
   | { t: "task.events"; taskId: string; events: StoredEvent[] }
   | {
