@@ -433,6 +433,24 @@ async function startWith(
   return recorded.windows[0]!;
 }
 
+it("F-523: Alt with a click in an isolated preview leaves the menu closed", async () => {
+  const { webContents } = await startWith("win32", []);
+  const send = vi.spyOn(webContents, "send");
+  const event = { preventDefault: vi.fn() };
+  const alt = (type: string) => webContents.emit("before-input-event", event, { type, key: "Alt" });
+  alt("keyDown");
+  // A frame in its own process sends before-mouse-event without input-event.
+  webContents.emit("before-mouse-event", event, { type: "mouseDown" });
+  webContents.emit("before-mouse-event", event, { type: "mouseUp" });
+  alt("keyUp");
+  expect(event.preventDefault).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+
+  alt("keyDown");
+  alt("keyUp");
+  expect(send.mock.calls).toEqual([["clawtrate:window-menu-key"]]);
+});
+
 it("F-735: the installed menu sends one shortcut per click and leaves typed commands to the page", async () => {
   const { webContents } = await startWith("darwin", []);
   const send = vi.spyOn(webContents, "send");

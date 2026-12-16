@@ -408,8 +408,12 @@ function followMenuKeys(win: BrowserWindow): void {
     event.preventDefault();
     win.webContents.send("clawtrate:window-menu-key");
   });
+  // Only before-mouse-event sees a click in a frame that runs in its own process.
+  win.webContents.on("before-mouse-event", (_event, mouse) => {
+    if (mouse.type === "mouseDown") keys.forget();
+  });
   win.webContents.on("input-event", (_event, input) => {
-    if (input.type === "mouseDown" || input.type === "touchStart") keys.forget();
+    if (input.type === "touchStart") keys.forget();
   });
   win.on("blur", keys.forget);
 }
