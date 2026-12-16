@@ -10,10 +10,14 @@ import type { Handlers } from "../session.ts";
 
 export const ASK_COMMANDS = {
   // The engine's refusal is its plain words for the screen: the one other way a question ends.
-  async askAgent({ subscription, model, prompt, schema, wait }, { client }): Promise<AgentAskEnd> {
+  async askAgent(
+    { subscription, model, effort, prompt, schema, wait },
+    { client },
+  ): Promise<AgentAskEnd> {
     const payload = {
       subscription,
       model,
+      ...(effort === undefined ? {} : { effort }),
       prompt,
       ...(wait === undefined ? {} : { wait }),
       ...(schema === undefined ? {} : { schema }),

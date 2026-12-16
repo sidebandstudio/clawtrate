@@ -266,6 +266,9 @@ test.describe("settings sections, how they move and where they open", () => {
     const [conversation, notifications] = [cards.nth(0), cards.nth(1)];
     await expect(conversation.getByRole("switch")).toHaveCount(2);
     await expect(conversation.getByRole("spinbutton", { name: "Turn time limit" })).toBeVisible();
+    await expect(
+      notifications.getByRole("switch", { name: "Notifications on this Mac" }),
+    ).toBeVisible();
     await expect(notifications.getByRole("switch", { name: "Quiet hours" })).toBeVisible();
     const thinking = conversation.getByRole("switch", { name: "Show thinking" });
     // Each row with an "i" has one grey line, said once.
@@ -273,6 +276,7 @@ test.describe("settings sections, how they move and where they open", () => {
       ["Show thinking", "A bot's reasoning, when its model shares it."],
       ["Show commands", "Each action a bot takes, as its own card."],
       ["Turn time limit", "Stops a turn started on this device when it runs this long."],
+      ["Notifications on this Mac", "System alerts for every bot and task."],
       ["Quiet hours", "No notifications on this device between two times."],
     ];
     const rows = conversation

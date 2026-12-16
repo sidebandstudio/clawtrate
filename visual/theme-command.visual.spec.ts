@@ -13,6 +13,7 @@ import {
   settingsPage,
   SIZES,
 } from "./fixture.ts";
+import { endThemeQuestion, THEME_ENDINGS, themeInUse } from "./theme-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -56,6 +57,7 @@ for (const [size, theme] of [
       await field.press("Enter");
       await expect(composer.getByRole("button", { name: "Stop creating theme" })).toBeVisible();
       await expect(field).toHaveAttribute("readonly", "");
+      await expect(composer.getByAltText("Clawtrate")).toHaveCount(0);
       await picture(composer, `theme-command-asking-${theme}-${size.name}.png`);
       await answer(page, MIDNIGHT);
       await expect(page.getByTestId("theme-saved")).toContainText("Saved Midnight Gold");
@@ -145,3 +147,30 @@ test.describe("F-776: theme command where its subscription is gone and nothing n
     await expect(card.getByRole("button", { name: "Stop creating theme" })).toHaveCount(0);
   });
 });
+
+for (const [size, theme] of [
+  [WIDE, "dark"],
+  [PHONE, "dark"],
+  [WIDE, "light"],
+] as const) {
+  test.describe(`theme command endings ${size.name} ${theme}`, () => {
+    test.use(contextFor(size, theme));
+
+    for (const [kind, line] of Object.entries(THEME_ENDINGS)) {
+      test(`${kind} keeps the prompt and theme`, async ({ page }) => {
+        await openFixture(page, SCENE, theme);
+        await endThemeQuestion(page, kind);
+        const composer = page.getByTestId("composer");
+        const box = page.getByTestId("composer-input");
+        const before = await themeInUse(page);
+        const words = "/theme midnight blue with soft gold accents";
+        await box.fill(words);
+        await box.press("Enter");
+        await expect(composer.getByRole("alert")).toHaveText(line);
+        await expect(box).toHaveValue(words);
+        expect(await themeInUse(page)).toEqual(before);
+        await picture(composer, `theme-command-${kind}-${theme}-${size.name}.png`);
+      });
+    }
+  });
+}

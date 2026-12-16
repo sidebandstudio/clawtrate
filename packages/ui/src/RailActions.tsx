@@ -424,9 +424,13 @@ export function ArchivedGroup({
   // a list that overflows it opens below what shows, and the block brings it into view, and closes
   // to the foot at once, as before.
   const movesFrom = useRef<number | null>(null);
+  /** Whether the list overflowed its block as the group was pressed, closed or open. */
+  const overflowed = useRef(false);
   const toggle = () => {
-    movesFrom.current =
-      groupRef.current && !stillMotion() ? groupRef.current.getBoundingClientRect().top : null;
+    const group = groupRef.current;
+    const block = group?.closest<HTMLElement>(".rail-tasks");
+    overflowed.current = !!block && block.scrollHeight > block.clientHeight + 1;
+    movesFrom.current = group && !stillMotion() ? group.getBoundingClientRect().top : null;
     onToggle();
   };
   useLayoutEffect(() => {
@@ -440,8 +444,9 @@ export function ArchivedGroup({
     const by = from - group.getBoundingClientRect().top;
     const block = group.closest<HTMLElement>(".rail-tasks");
     const overflows = !!block && block.scrollHeight > block.clientHeight + 1;
-    // Opening rises; closing goes down, onto a list that fits.
-    if (open ? by < 0.5 : by > -0.5 || overflows) return;
+    // Opening rises from the foot of a list that fit; closing goes down, onto a list that fits. Over
+    // a list that overflowed, its rows already loaded, the block's reveal has moved it: no move.
+    if (open ? by < 0.5 || overflowed.current : by > -0.5 || overflows) return;
     group.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], {
       id: SETTLED_MOVE,
       duration: 240,

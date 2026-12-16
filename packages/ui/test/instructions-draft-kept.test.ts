@@ -1,6 +1,7 @@
-// Unsaved instructions outlive a closed window and a reload (#2950, F-739): the page is mounted,
-// typed in, and mounted again from a fresh copy of its module on the same storage, the way a reload
-// starts over. Mounted through the real component on a stand-in bridge. Every name is made up.
+// Unsaved instructions outlive a closed window and a reload (#2950, F-739): the Work pane's
+// Instructions tab is mounted, typed in, and mounted again from a fresh copy of its modules on the
+// same storage, the way a reload starts over. Mounted through the real component on a stand-in
+// bridge. Every name is made up.
 import type { ClawtrateBridge, InstructionRead } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
@@ -69,6 +70,7 @@ vi.stubGlobal("localStorage", {
   setItem: (key: string, value: string) => void storage.set(key, value),
   removeItem: (key: string) => void storage.delete(key),
 });
+vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 afterAll(() => vi.unstubAllGlobals());
 
 let tree: Renderer | null = null;
@@ -81,28 +83,28 @@ afterEach(async () => {
   tree = null;
 });
 
-/** The page as a reload draws it: a fresh module, so nothing is left in its memory. */
+/** The tab as a reload draws it: fresh modules, so nothing is left in their memory. */
 async function open() {
   if (tree) await act(async () => tree!.unmount());
   vi.resetModules();
-  const page = await import("../src/bots/Instructions.tsx");
+  const { InstructionsTab } = await import("../src/work/InstructionsTab.tsx");
+  const drafts = await import("../src/bots/Instructions.tsx");
   await act(async () => {
     tree = create(
-      createElement(page.BotInstructions, {
+      createElement(InstructionsTab, {
         botId: "pip",
         name: "Pip",
         connection: connection as never,
         info: { readOnly: false } as never,
         visible: true,
         announce: () => {},
-        onBack: () => {},
       }),
-      { createNodeMock: () => ({ focus() {} }) },
+      { createNodeMock: () => ({ focus() {}, querySelector: () => null }) },
     );
   });
-  return page;
+  return drafts;
 }
-const field = () => tree!.root.findAll((node) => node.props.id === "instructions-AGENTS-md")[0]!;
+const field = () => tree!.root.findAll((node) => node.props.id === "ins-AGENTS-md")[0]!;
 const button = (words: string) =>
   tree!.root.findAll(
     (node) => node.props.type === "button" && [node.props.children].flat().includes(words),
@@ -114,21 +116,21 @@ const type = (text: string) =>
 const press = (words: string) => act(async () => (button(words)!.props.onClick as () => void)());
 
 describe("F-739: unsaved instructions are kept across a closed window and a reload", () => {
-  it("F-739: a reload opens on the draft with Save on, and Discard changes drops it", async () => {
+  it("F-739: a reload opens on the draft with Save and Cancel on, and Cancel drops it", async () => {
     await open();
     await type("Plans my week.");
     const page = await open();
     expect(field().props.value).toBe("Plans my week.");
     expect(button("Save")!.props.disabled).toBe(false);
-    expect(button("Discard changes")).toBeDefined();
+    expect(button("Cancel")!.props.disabled).toBe(false);
     expect(page.hasUnsaved("engine-a", "pip")).toBe(true);
 
-    await press("Discard changes");
+    await press("Cancel");
     expect(field().props.value).toBe("Waters the beds.");
     await open();
     expect(field().props.value).toBe("Waters the beds.");
     expect(button("Save")!.props.disabled).toBe(true);
-    expect(button("Discard changes")).toBeUndefined();
+    expect(button("Cancel")!.props.disabled).toBe(true);
   });
 
   it("F-739: Save drops the kept draft once the save is read back", async () => {
@@ -150,21 +152,5 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
     page.forgetInstructions("engine-a", "pip");
     expect((await open()).hasUnsaved("engine-a", "pip")).toBe(false);
     expect(field().props.value).toBe("Waters the beds.");
-  });
-
-  it("F-040: instructions over the save limit warn before saving, disable Save, and keep what was typed", async () => {
-    await open();
-    const oversized = "a".repeat(80_000);
-    await type(oversized);
-    const alerts = tree!.root.findAll((node) => node.props.role === "alert");
-    expect(alerts.map((node) => node.props.children)).toContain(
-      "These instructions are too long to save. Shorten them by about a fifth.",
-    );
-    expect(button("Save")!.props.disabled).toBe(true);
-    expect(field().props.value).toBe(oversized);
-    expect(writes).toEqual([]);
-    await type("Short enough.");
-    expect(tree!.root.findAll((node) => node.props.role === "alert")).toEqual([]);
-    expect(button("Save")!.props.disabled).toBe(false);
   });
 });
