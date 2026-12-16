@@ -15,8 +15,7 @@ import {
 } from "./first-run-sign-in.ts";
 
 /**
- * The page's next start of a sign-in, refused as the engine's client refuses a call that went
- * before its connection ended (`OutcomeUnknownError`); each start after it waits, held as before.
+ * Lose the start's answer, then lose the next connection before its stop can go out.
  */
 async function cutOffNextStart(page: Page) {
   await page.evaluate(() => {
@@ -25,14 +24,16 @@ async function cutOffNextStart(page: Page) {
       agentCut: (() => void) | undefined;
     };
     const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
-    let cut = false;
+    const cuts = ["signInAgent", "stopAgentSignIn"];
     host.clawtrateFixture.invoke = (command) => {
-      if (command.type !== "signInAgent" || cut) return invoke(command);
-      cut = true;
+      if (command.type !== cuts[0]) return invoke(command);
+      cuts.shift();
       // Through the held answer, so the call is kept as the others are.
       void invoke(command);
       return new Promise((_resolve, reject) => {
         host.agentCut = () => {
+          if (command.type === "stopAgentSignIn")
+            return reject(new Error("Not connected to the engine."));
           const error = new Error("The engine didn't confirm it.");
           error.name = "OutcomeUnknownError";
           reject(error);
@@ -97,7 +98,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
     });
 
-    test("a Codex sign-in on another computer whose start a drop cut off waits, and the same engine's next welcome stops it there before one more starts", async ({
+    test("F-474: a Codex sign-in waits through two drops until the same engine confirms a stop", async ({
       page,
     }) => {
       const shown = await firstRun(
@@ -118,11 +119,18 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(codex.getByRole("button", { name: "Try again" })).toHaveCount(0);
       const stamp = await engineStamp(page);
       const start = { type: "signInAgent", agent: "codex", away: true, stamp };
+      const stop = { type: "stopAgentSignIn", agent: "codex", away: true, stamp };
       expect(await calls(page)).toEqual([start]);
       await welcome(page, ["read", "operate", "manage"], "studio");
-      await expect
-        .poll(() => calls(page))
-        .toEqual([start, { type: "stopAgentSignIn", agent: "codex", away: true, stamp }, start]);
+      await expect.poll(() => calls(page)).toEqual([start, stop]);
+      await drop(page);
+      await page.evaluate(() => (window as unknown as { agentCut(): void }).agentCut());
+      await expect(shown).toContainText("Reconnecting to studio");
+      await expect(codex.getByRole("button", { name: "Sign in" })).toBeDisabled();
+      await expect(codex.locator("code")).toHaveCount(0);
+      expect(await calls(page)).toEqual([start, stop]);
+      await welcome(page, ["read", "operate", "manage"], "studio");
+      await expect.poll(() => calls(page)).toEqual([start, stop, stop, start]);
       await page.evaluate(
         (expiresAt) =>
           (window as unknown as { agentHeld: Record<string, (answer: unknown) => void> }).agentHeld

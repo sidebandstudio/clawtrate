@@ -39,6 +39,7 @@ import { CopyFace, useCopied } from "../copied.tsx";
 import { AGENT_FACTS, BY_HAND, FIRST_RUN_WORDS as W, INSTALL_ENDS } from "./first-run-words.ts";
 import { ServerIcon } from "./machine-icons.tsx";
 import { MACHINE_WORDS } from "./machine-words.ts";
+import { pendingStop, signInTarget, stillHere, stopAway, unconfirmed } from "./sign-in-recovery.ts";
 import { Welcome } from "./Welcome.tsx";
 import "./first-run.css";
 
@@ -194,15 +195,6 @@ const endedOf = (row: EngineAgent | undefined, id: string | undefined) =>
 const engineAgentOf = (bridge: ClawtrateBridge, agent: EngineAgentKind) =>
   bridge.getState().engineAgents?.find((each) => each.agent === agent);
 
-/**
- * The engine client's word that a call went and its connection ended before the answer came, so
- * whether it took effect there isn't known (its `OutcomeUnknownError`): by the error's name where it
- * arrives whole, else by its fixed sentence, as it arrives over the desktop's IPC and the web host.
- */
-const unconfirmed = (error: unknown) =>
-  error instanceof Error &&
-  (error.name === "OutcomeUnknownError" || error.message.includes("The engine didn't confirm it."));
-
 type Held =
   | { way: "paste"; url: string; expiresAt: number; hello: number; opened: boolean; sent: boolean }
   | { way: "device"; url: string; code: string; expiresAt: number; hello: number };
@@ -262,7 +254,7 @@ function AwaySignIn({
   const [end, setEnd] = useState<"refused" | "expired" | "failed" | null>(null);
   const [code, setCode] = useState("");
   /** The engine a sign-in this step started may still run on, and its stamp; null when none may. */
-  const live = useRef<{ on: string; stamp: GatewayStamp | null } | null>(null);
+  const live = useRef<{ on: string; target: ReturnType<typeof signInTarget> } | null>(null);
   /** Whether the step is drawn: an answer after it went is not its own. */
   const shown = useRef(false);
   /** Set the moment a code goes: a second submit in the same frame sends nothing. */
@@ -278,7 +270,7 @@ function AwaySignIn({
    */
   const pending = useRef<number | null>(null);
   /** A sign-in being replaced after a new connection: the hello it is replaced for, until it is. */
-  const replacing = useRef<number | null>(null);
+  const replacing = useRef<{ hello: number; stop: ReturnType<typeof stopAway> } | null>(null);
   const [starting, setStarting] = useState(false);
   /** This step's sign-in has ended there: leaving stops nothing. */
   const [over, setOver] = useState(false);
@@ -286,14 +278,12 @@ function AwaySignIn({
     if (over) live.current = null;
   }, [over]);
   /** The stamp of the engine this step's sign-in started on, else the one it is drawn for. */
-  const startedOn = () => (live.current === null ? stamp : live.current.stamp);
+  const startedOn = () => live.current?.target ?? signInTarget(bridge, stamp);
   // Only to that engine, even once the page has gone with another taking its place.
   const stop = () => {
     const on = startedOn();
     live.current = null;
-    return bridge
-      .invoke({ type: "stopAgentSignIn", agent, away: true, ...stamped(on) })
-      .catch(() => {});
+    return stopAway(bridge, agent, on, bridge.getState().connection?.hello ?? hello);
   };
   /** Ends what is held: what was typed goes with it. */
   const drop = () => {
@@ -310,12 +300,13 @@ function AwaySignIn({
   }
   // Nor is a start it was asked waited for, or replaced: one press goes to the engine now.
   const engineWas = useRef(engine);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (engineWas.current === engine) return;
     engineWas.current = engine;
     tries.current += 1;
     pending.current = null;
     replacing.current = null;
+    live.current = null;
   }, [engine]);
   /**
    * Whether an answer to what was asked of the engine this render is drawn for comes too late to
@@ -326,6 +317,23 @@ function AwaySignIn({
   const liveHere = () => live.current !== null && live.current.on === engineNow.current;
   const start = (open: boolean) => {
     if (pending.current !== null) return;
+    const target = signInTarget(bridge, stamp);
+    const previous = pendingStop(bridge, agent, target);
+    if (previous) {
+      const mine = ++tries.current;
+      replacing.current = null;
+      setStarting(true);
+      void previous.done.then((stopped) => {
+        if (tries.current !== mine || late()) return;
+        setStarting(false);
+        const { connection } = bridge.getState();
+        if (!stillHere(bridge, target)) return;
+        if (!stopped) return setEnd("failed");
+        if (!connection || (connection.hello === hello && connection.status === "connected"))
+          start(open);
+      });
+      return;
+    }
     replacing.current = null;
     pending.current = hello;
     setStarting(true);
@@ -333,7 +341,7 @@ function AwaySignIn({
     setEnd(null);
     drop();
     sending.current = false;
-    live.current = { on: engine, stamp };
+    live.current = { on: engine, target };
     const attempt = ++tries.current;
     /**
      * This start's own answer, while it is still this step's on the engine it asked: the start is
@@ -412,17 +420,29 @@ function AwaySignIn({
   // only while the step is still here, on that engine, and nothing since (leaving, another welcome,
   // a press) has taken its place. Another engine's holds nothing; none starts once another takes
   // its place.
-  useEffect(() => {
-    const before = held?.hello ?? pending.current ?? replacing.current;
+  useLayoutEffect(() => {
+    const before = held?.hello ?? pending.current ?? replacing.current?.hello ?? null;
     if (before === null || before === hello) return;
     const mine = ++tries.current;
     pending.current = null;
-    replacing.current = hello;
-    setStarting(false);
+    const cleanup = replacing.current?.stop ?? stop();
+    replacing.current = { hello, stop: cleanup };
+    cleanup.retry(hello);
     drop();
-    void stop().then(() => {
+    void cleanup.done.then((stopped) => {
       if (!shown.current || tries.current !== mine || engineNow.current !== engine) return;
+      const { connection } = bridge.getState();
+      if (connection && (connection.hello !== hello || connection.status !== "connected")) return;
       replacing.current = null;
+      if (!stillHere(bridge, cleanup.target)) {
+        setStarting(false);
+        return;
+      }
+      if (!stopped) {
+        setStarting(false);
+        setEnd("failed");
+        return;
+      }
       start(false);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on a new connection only
@@ -481,7 +501,7 @@ function AwaySignIn({
     setHeld({ ...held, sent: true });
     const attempt = tries.current;
     bridge
-      .invoke({ type: "sendAgentSignInCode", agent, code: given, ...stamped(startedOn()) })
+      .invoke({ type: "sendAgentSignInCode", agent, code: given, ...stamped(startedOn().stamp) })
       .catch(() => {
         // A later start's sign-in is its own, as is another engine's: nothing of this one stops or
         // clears it.

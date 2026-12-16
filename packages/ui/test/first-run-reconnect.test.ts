@@ -96,12 +96,36 @@ type Sent = { type: string; agent?: string; away?: boolean; stamp?: GatewayStamp
 function mount(away: boolean, first: EngineAgent, on: Engine = ENGINE_A) {
   let hello = 1;
   let engine = on;
+  let offline = false;
+  let deviceId = "fixture-device";
+  const listeners = new Set<() => void>();
+  const state = () => ({
+    engineAgents: [first],
+    connection: {
+      ...engine.stamp,
+      deviceId,
+      hello,
+      engine: true,
+      scopes: ["read", "operate", "manage"],
+      status: offline ? "reconnecting" : "connected",
+    },
+  });
+  let hold = false;
+  const stops: { resolve(): void; reject(error: Error): void }[] = [];
   const starts: { resolve(answer: AgentSignInStart): void; reject(error: Error): void }[] = [];
   const sent: Sent[] = [];
   bridge = {
-    getState: () => ({ engineAgents: [first] }),
+    getState: state,
+    subscribe: (listener: (next: ReturnType<typeof state>) => void) => {
+      const update = () => listener(state());
+      listeners.add(update);
+      return () => listeners.delete(update);
+    },
     invoke: (command: Sent) => {
       sent.push(command);
+      if (offline) return Promise.reject(new Error(NOT_CONNECTED));
+      if (command.type === "stopAgentSignIn" && hold)
+        return new Promise<void>((resolve, reject) => stops.push({ resolve, reject }));
       if (command.type === "signInAgent")
         return new Promise<AgentSignInStart>((resolve, reject) => starts.push({ resolve, reject }));
       return Promise.resolve(undefined);
@@ -114,6 +138,7 @@ function mount(away: boolean, first: EngineAgent, on: Engine = ENGINE_A) {
       computer: "Fixture",
       away,
       hello,
+      offline,
       engine: engine.engine,
       stamp: engine.stamp,
       onClose: () => {},
@@ -122,8 +147,25 @@ function mount(away: boolean, first: EngineAgent, on: Engine = ENGINE_A) {
   let tree: Renderer | undefined;
   const buttonOf = (words: string) =>
     tree!.root.findAllByType("button").find((each) => each.children.includes(words));
+  const update = async () => {
+    await act(async () => {
+      for (const notify of [...listeners]) notify();
+      tree?.update(view());
+    });
+  };
   return {
     sent,
+    listeners,
+    holdStops() {
+      hold = true;
+    },
+    async settleStop(index: number, error?: Error) {
+      await act(async () => (error ? stops[index]!.reject(error) : stops[index]!.resolve()));
+    },
+    async drop() {
+      offline = true;
+      await update();
+    },
     async open() {
       await act(() => {
         tree = create(view());
@@ -142,11 +184,12 @@ function mount(away: boolean, first: EngineAgent, on: Engine = ENGINE_A) {
       await act(async () => starts[index]!.reject(error));
     },
     /** A new hello: on the same engine, or on `to`. Waits for a stop's answer and what follows. */
-    async reconnect(to?: Engine) {
+    async reconnect(to?: Engine, device?: string) {
       hello += 1;
+      offline = false;
       if (to !== undefined) engine = to;
-      await act(() => tree!.update(view()));
-      await act(async () => {});
+      if (device !== undefined) deviceId = device;
+      await update();
     },
     /** The code shown, if any (`CommandText` stands in empty here). */
     codeShown() {
@@ -205,6 +248,120 @@ const stop = (stamp: GatewayStamp): Sent => ({
 });
 
 describe("a sign-in by code whose start a drop left unanswered", () => {
+  const begin = start(ENGINE_A.stamp);
+  const cancel = stop(ENGINE_A.stamp);
+  async function lost() {
+    const page = await mounted(true, row());
+    await page.press(W.signIn);
+    await page.drop();
+    await page.refuse(0, UNCONFIRMED.ipc());
+    return page;
+  }
+
+  for (const error of [new Error(NOT_CONNECTED), UNCONFIRMED.web()]) {
+    it(`F-474: a second drop keeps the replacement waiting for a confirmed stop, ${error.message}`, async () => {
+      const page = await lost();
+      page.holdStops();
+      await page.reconnect();
+      await page.drop();
+      await page.settleStop(0, error);
+      expect(page.sent).toEqual([begin, cancel]);
+      expect(page.disabled(W.signIn)).toBe(true);
+      expect(page.codeShown()).toBeNull();
+      await page.reconnect();
+      expect(page.sent).toEqual([begin, cancel, cancel]);
+      await page.settleStop(1);
+      expect(page.sent).toEqual([begin, cancel, cancel, begin]);
+      await page.answer(1, device("NEW", "replacement"));
+      expect(page.codeShown()).toBe("NEW");
+    });
+  }
+
+  it("F-474: a refused stop never authorizes a replacement, even on the next welcome", async () => {
+    const page = await lost();
+    page.holdStops();
+    await page.reconnect();
+    await page.settleStop(0, new Error("No sign-in of yours is running."));
+    await page.reconnect();
+    expect(page.sent).toEqual([begin, cancel]);
+    expect(page.seen()).toEqual({ failed: true, retry: true });
+  });
+
+  it("F-474: a stop confirmed after the next drop waits until connected to replace the code", async () => {
+    const page = await lost();
+    page.holdStops();
+    await page.reconnect();
+    await page.drop();
+    await page.settleStop(0);
+    expect(page.sent).toEqual([begin, cancel]);
+    await page.reconnect();
+    expect(page.sent).toEqual([begin, cancel, begin]);
+  });
+
+  it("F-474: a different device on the same engine cannot stop or replace the lost start", async () => {
+    const page = await lost();
+    await page.reconnect(ENGINE_A, "other");
+    expect(page.sent).toEqual([begin]);
+  });
+
+  it("F-474: switching engines while a stop waits leaves both rows alone", async () => {
+    const page = await lost();
+    page.holdStops();
+    await page.reconnect();
+    await page.reconnect(ENGINE_B);
+    await page.settleStop(0);
+    expect(page.sent).toEqual([begin, cancel]);
+    expect(page.codeShown()).toBeNull();
+  });
+
+  it("F-474: leaving offline retries the rejected stop after the page is gone, without starting again", async () => {
+    const page = await lost();
+    await page.leave();
+    expect(page.sent).toEqual([begin, cancel]);
+    await page.reconnect();
+    await page.reconnect();
+    expect(page.sent).toEqual([begin, cancel, cancel]);
+    expect(page.listeners.size).toBe(0);
+  });
+
+  it("F-474: reopening waits for cleanup before a fresh press starts one sign-in", async () => {
+    const page = await lost();
+    await page.leave();
+    await page.open();
+    page.holdStops();
+    await page.reconnect();
+    await page.press(W.signIn);
+    expect(page.sent).toEqual([begin, cancel, cancel]);
+    await page.settleStop(0);
+    expect(page.sent).toEqual([begin, cancel, cancel, begin]);
+    await page.answer(1, device("REOPENED", "new"));
+    expect(page.codeShown()).toBe("REOPENED");
+  });
+
+  it("F-474: leaving during a stop that loses its reply still cleans up on the next welcome", async () => {
+    const page = await lost();
+    page.holdStops();
+    await page.reconnect();
+    await page.drop();
+    await page.leave();
+    await page.settleStop(0, UNCONFIRMED.whole());
+    await page.reconnect();
+    expect(page.sent).toEqual([begin, cancel, cancel]);
+    await page.settleStop(1);
+    expect(page.sent).toEqual([begin, cancel, cancel]);
+  });
+
+  for (const to of ["engine", "device"]) {
+    it(`F-474: another ${to} never inherits the closed page's offline stop`, async () => {
+      const page = await lost();
+      await page.leave();
+      if (to === "engine") await page.reconnect(ENGINE_B);
+      else await page.reconnect(ENGINE_A, "other");
+      expect(page.sent).toEqual([begin, cancel]);
+      expect(page.listeners.size).toBe(0);
+    });
+  }
+
   for (const [how, error] of Object.entries(UNCONFIRMED)) {
     it(`waits, then the next welcome on that engine stops it there and starts one, whose code alone shows (${how})`, async () => {
       const page = await mounted(true, row());
