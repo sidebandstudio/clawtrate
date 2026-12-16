@@ -2,7 +2,7 @@
 // a real engine in this process whose Codex is a scripted agent.
 import type { AgentLook, AgentModel, AskOnceAnswer, AskOnceInput } from "@clawtrate/agents";
 import { parseBridgeCommand, type ClawtrateState } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { engine, peer, until } from "./engine.ts";
 
 const MODELS: AgentModel[] = [
@@ -161,10 +161,79 @@ describe("a question asked of a subscription's agent, from the app", () => {
     expect(await answered).toEqual({ refused: "The question was stopped.", kind: "stopped" });
   });
 
+  it("reads the stated limits and passes only the requested wait over the socket", async () => {
+    const { address, agent } = await engine([], {
+      look,
+      agent: { askOnce: async () => ({ answer: "Amber" }) },
+    });
+    Object.assign(agent, { reportsFirstOutput: true });
+    const me = await peer(address);
+    await until(me.client, listed);
+    expect(await me.apply({ type: "listAskableSubscriptions" })).toEqual({
+      subscriptions: ["codex"],
+      asks: { codex: { effort: true, long: { firstReplyMs: 600_000, totalMs: 3_600_000 } } },
+    });
+    await me.apply({ ...question, prompt: "Hi?", wait: "long" });
+    expect(me.sockets[0]!.sent.find((frame) => frame.kind === "agent.ask")?.payload).toEqual({
+      subscription: "codex",
+      model: "gpt-a",
+      prompt: "Hi?",
+      wait: "long",
+    });
+  });
+
+  it("ignores malformed offers one agent at a time, including invalid or reversed clocks", async () => {
+    const me = await asking(async () => ({ answer: "Amber" }));
+    const call = vi.spyOn(me.client, "call");
+    const valid = { effort: true, long: { firstReplyMs: 60_000, totalMs: 7_200_000 } };
+    for (const bad of [
+      null,
+      [],
+      {},
+      { effort: false, long: valid.long },
+      { effort: true, long: null },
+      ...[
+        [59_999, 70_000],
+        [60_000, 7_200_001],
+        [60_000.5, 70_000],
+        [60_000, 70_000.5],
+        [70_000, 60_000],
+        ["60000", 70_000],
+        [60_000, undefined],
+        [NaN, Infinity],
+      ].map(([firstReplyMs, totalMs]) => ({ effort: true, long: { firstReplyMs, totalMs } })),
+    ]) {
+      call.mockResolvedValueOnce({
+        subscriptions: ["codex", "claude"],
+        asks: { codex: bad, claude: valid },
+      });
+      expect(await me.apply({ type: "listAskableSubscriptions" })).toEqual({
+        subscriptions: ["codex", "claude"],
+        asks: { claude: valid },
+      });
+    }
+    for (const asks of [null, undefined, [], false, { codex: { effort: true, long: {} } }]) {
+      call.mockResolvedValueOnce({ subscriptions: ["codex"], asks });
+      expect(await me.apply({ type: "listAskableSubscriptions" })).toEqual({
+        subscriptions: ["codex"],
+      });
+    }
+    call.mockRestore();
+  });
+
+  it("identifies a connection lost after the question went out", async () => {
+    const me = await asking(() => new Promise<never>(() => {}));
+    me.cut.after = (frame) => frame.kind === "agent.ask";
+    expect(await me.apply({ ...question, prompt: "Hi?" })).toMatchObject({
+      kind: "connection-lost",
+    });
+  });
+
   it("lists the subscriptions that can answer", async () => {
     const me = await asking(async () => ({ answer: "Hi." }));
     expect(await me.apply({ type: "listAskableSubscriptions" })).toEqual({
       subscriptions: ["codex"],
+      asks: { codex: { effort: true } },
     });
     const { address } = await engine([], { look });
     const other = await peer(address);
@@ -175,6 +244,9 @@ describe("a question asked of a subscription's agent, from the app", () => {
   it("takes only a bounded question and a plain object for a shape from a window", () => {
     const valid = { ...question, prompt: "Hi?", schema: SHAPE };
     expect(parseBridgeCommand(valid)).toEqual(valid);
+    for (const wait of ["short", "long"])
+      expect(parseBridgeCommand({ ...valid, wait })).toEqual({ ...valid, wait });
+    expect(() => parseBridgeCommand({ ...valid, wait: "forever" })).toThrow("invalid wait");
     expect(() => parseBridgeCommand({ ...valid, schema: [] })).toThrow("invalid shape");
     expect(() => parseBridgeCommand({ ...valid, prompt: "a".repeat(32_001) })).toThrow(
       "invalid question",

@@ -879,10 +879,34 @@ export const ASK_AGENT_PROMPT_MAX_CHARS = 32_000;
 /** The longest answer shape `askAgent` takes, as JSON. */
 export const ASK_AGENT_SCHEMA_MAX_CHARS = 16_000;
 
+export type LongWait = { firstReplyMs: number; totalMs: number };
+export type AskCapabilities = Record<string, { effort: true; long?: LongWait }>;
+
+/** A bad entry is as good as absent for that agent alone. Check both the wire and the bridge. */
+export function readAskCapabilities(value: unknown): AskCapabilities | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const valid = (ms: unknown): ms is number =>
+    typeof ms === "number" && Number.isInteger(ms) && ms >= 60_000 && ms <= 7_200_000;
+  const entries: [string, AskCapabilities[string]][] = [];
+  for (const [agent, offer] of Object.entries(value)) {
+    if (!offer || typeof offer !== "object" || Array.isArray(offer) || offer.effort !== true)
+      continue;
+    const { long } = offer;
+    if (long === undefined) entries.push([agent, { effort: true }]);
+    else if (long && typeof long === "object" && !Array.isArray(long)) {
+      const { firstReplyMs, totalMs } = long;
+      if (valid(firstReplyMs) && valid(totalMs) && firstReplyMs <= totalMs)
+        entries.push([agent, { effort: true, long: { firstReplyMs, totalMs } }]);
+    }
+  }
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
 /** The subscriptions that can answer questions, with any lists specific to them from the shell. */
 export type AskableSubscriptions = {
   subscriptions: string[];
   ownModels?: Record<string, CatalogModel[]>;
+  asks?: AskCapabilities;
 };
 
 /** A reason the engine can give alongside its sentence when a question has no answer. */
@@ -917,7 +941,8 @@ export type AskEndKind =
  * that fits it), which is data to show or check and never an instruction; or the engine's plain
  * words for why there is none.
  */
-export type AgentAskEnd = { answer: unknown } | { refused: string; kind?: AskEndKind };
+export type AgentAskEnd =
+  { answer: unknown } | { refused: string; kind?: AskEndKind | "connection-lost" };
 
 /**
  * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's
