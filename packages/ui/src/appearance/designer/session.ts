@@ -361,6 +361,16 @@ export function createDesignerSession(
     }
     const theme = readTheme(end.answer);
     if (theme === undefined) return failed(long ? MALFORMED : NO_THEME);
+    if (refine && revision() === started) {
+      try {
+        const checked = host.checkRefinement?.(theme);
+        if (checked) await checked;
+      } catch (error) {
+        if (out !== asked) return { stopped:true };
+        return failed(error instanceof Error ? error.message : NO_THEME);
+      }
+      if (out !== asked) return {stopped:true};
+    }
     // Both New and Refine put their result in use. Leave a later choice or edit alone.
     if (revision() !== started) return failed(SELECTION_CHANGED);
     // The host applies and saves in one synchronous operation.
@@ -429,6 +439,13 @@ export function createDesignerSession(
     },
     attach(references: Reference[]) {
       if (!out) change({ references, failure: "", note: "" });
+    },
+    installed(kept: KeptTheme) {
+      unsaved = undefined;
+      change({
+        references:[], fresh:false, turns:[], failure:"", unavailable:null, note:"",
+        kept:[...state.kept,{...kept,turn:++serial}],
+      });
     },
     ask,
     /** A named suggestion starts a new theme. */

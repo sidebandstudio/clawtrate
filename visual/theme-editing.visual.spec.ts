@@ -65,7 +65,7 @@ for (const size of [WIDE, PHONE]) {
         const dialog = page.getByRole("dialog", { name: "Add theme" });
         await dialog.getByRole("button", { name: "Import JSON" }).click();
         await expect(
-          dialog.getByText("Import a Clawtrate theme. Only its colors and name are used."),
+          dialog.getByText("Studio themes include the wallpaper and style. Photos are included in exported JSON. Other compatible themes import their name and colors."),
         ).toBeVisible();
         await picture(page, `theme-add-import-${theme}-${size.name}.png`);
         await dialog.getByRole("textbox", { name: "Theme JSON" }).fill(

@@ -45,6 +45,10 @@ export interface ThemeDesignerHost {
    * them does. Words parked for refining it come back only while this is the same.
    */
   mark(): string;
+  hasWallpaper?(): boolean;
+  /** The picture stays on this device. Commit only while its draft is still current. */
+  wallpaper?(url: string, active: () => boolean): Promise<KeptTheme | {refused:string} | undefined>;
+  checkRefinement?(theme: DesignedTheme): Promise<void> | undefined;
   /** Whether the theme in use is one the designer made, as the store keeps it. */
   designed?(): boolean;
   /** The picks Undo can step back through, oldest first; the same list until one is made. */

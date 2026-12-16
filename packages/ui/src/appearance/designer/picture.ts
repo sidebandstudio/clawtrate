@@ -99,18 +99,43 @@ function preview(picture: ImageBitmap, limit: number) {
   throw new Error("Choose a smaller photo.");
 }
 
-export type Reference = { preview: string; wire: string };
+export const WALLPAPER_LIMIT = 880_000;
+export const WALLPAPER_EDGE = 2200;
+
+export function encodeWallpaper(picture: ImageBitmap): string {
+  for (let edge = WALLPAPER_EDGE; edge > 164; edge = Math.floor(edge * 0.8)) {
+    const canvas = drawPicture(picture, edge);
+    let url = canvas.toDataURL("image/png");
+    if (url.length > WALLPAPER_LIMIT) {
+      const context = canvas.getContext("2d")!;
+      context.globalCompositeOperation = "destination-over";
+      context.fillStyle = "#101316";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      url = canvas.toDataURL("image/jpeg", 0.91);
+    }
+    canvas.width = canvas.height = 1;
+    if (!url.startsWith(PNG) && !url.startsWith("data:image/jpeg;base64,")) throw new Error(UNREADABLE);
+    if (url.length <= WALLPAPER_LIMIT) return url;
+  }
+  throw new Error("Choose a smaller photo.");
+}
+
+/** The larger drawing is local only. The question takes just wire. */
+export type Reference = { preview: string; wire: string; wallpaper?: string };
 
 /** Refit from the full local previews each time so removing one restores detail to the others. */
 export async function fitReferences(retained: Reference[], files: File[]): Promise<Reference[]> {
   const count = retained.length + files.length;
   if (count > ASK_IMAGE_COUNT) throw new Error(LIMIT_LINE);
   const limit = Math.floor(ASK_IMAGE_CHARS / count);
-  const previews = retained.map((item) => item.preview);
+  const previews: Omit<Reference, "wire">[] = [...retained];
   for (const file of files)
-    previews.push(await readPicture(file, (picture) => preview(picture, 960 * 1024)));
+    previews.push(await readPicture(file, (picture) => ({
+      preview: preview(picture, 960 * 1024), wallpaper: encodeWallpaper(picture),
+    })));
   const result: Reference[] = [];
-  for (const source of previews) {
+  for (const item of previews) {
+    const source = item.preview;
     let wire = source;
     if (source.length > limit) {
       const bytes = Uint8Array.from(atob(source), (char) => char.charCodeAt(0));
@@ -118,7 +143,7 @@ export async function fitReferences(retained: Reference[], files: File[]): Promi
         preview(picture, limit),
       );
     }
-    result.push({ preview: source, wire });
+    result.push({ ...item, wire });
   }
   return result;
 }
