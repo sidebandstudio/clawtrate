@@ -32,7 +32,7 @@ import { collectPictures } from "./wallpaper-storage.ts";
 import type { ArtContrast } from "./art-contrast.ts";
 import { SELECTION_CHANGED } from "./designer/host.ts";
 import { landscape } from "./landscape.ts";
-import { DEFAULT_LOOK, LOOK_FIELDS, themeSettings, type Look } from "./theme-settings.ts";
+import { DEFAULT_LOOK, LOOK_FIELDS, themeSettings, type Look, type ThemeSettings } from "./theme-settings.ts";
 import { DEFAULT_THEME_ID, THEMES, type Theme } from "./themes.ts";
 import { checkScene, hasScene } from "./scene.ts";
 
@@ -1201,7 +1201,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       return { ok: true as const };
     },
     /** A draft kept as a new saved theme and used; Undo with `undoKeep`. Every colour is checked here. */
-    keepDraft(draft: ThemeDraft, side?: Mode, made?: { designed: true }) {
+    keepDraft(draft: ThemeDraft, side?: Mode, made?: { designed: true } & ThemeSettings) {
       const checked = draftPalettes(draft);
       if (!checked.ok) return checked;
       const kept = saveTheme(
@@ -1265,7 +1265,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       const result = saveTheme({ id: "", ...file, ...picture });
       if ("refused" in result) return { ok: false, line: result.refused, full: true };
       const { theme, kept } = result;
-      const colorsOnly = file.extras && !picture && !file.scene && !file.look && !file.layout;
+      const colorsOnly = file.extras && !picture && !file.scene && !file.look && !file.layout && !file.art;
       return { ok: true, theme, line: THEME_FILE_LINES.imported(theme.name, colorsOnly), kept };
     },
   };

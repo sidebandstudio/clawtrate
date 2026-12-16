@@ -2,20 +2,23 @@
 // (`keepDraft`), and a refinement is saved over the theme in use as Edit theme saves it, or over a
 // copy of a built-in theme, made first as Customize a copy makes one. Nothing is stored here.
 
-import { contrastOf, paletteFrom, type Mode } from "../colour.ts";
+import { contrastOf, paletteFrom, type Mode, type Palette } from "../colour.ts";
 import { appearanceStore, coloursOf, SESSION_LINE, type AppearanceStore } from "../store.ts";
 import { themeTokens } from "../paint.ts";
 import { artworkPreview } from "./picture.ts";
 import { wasGenerated, rememberGeneration } from "./image-plan.ts";
-import { themeSettings } from "../theme-settings.ts";
+import { themeSettings, type ThemeSettings } from "../theme-settings.ts";
 import { loadWallpaper, saveWallpaper, photoFile } from "../wallpaper.ts";
+import { landscape } from "../landscape.ts";
 import { SELECTION_CHANGED } from "./session.ts";
 import { NAME_LIMIT } from "../theme-file.ts";
 import type { ThemeColours, ThemeDesignerHost } from "./host.ts";
 
-/** Six colours as a palette, as the store makes one from a theme's six. */
-const paletteOf = (side: Mode, six: ThemeColours) =>
+// An Extended edit receives six roles. Preserve the other four, including
+// any custom colours from an imported theme, in the check and the save.
+const paletteOf = (side: Mode, six: ThemeColours, existing?: Palette) =>
   paletteFrom(side, {
+    ...existing,
     canvas: six.background,
     sidebar: six.sidebar,
     accent: six.accent,
@@ -24,13 +27,36 @@ const paletteOf = (side: Mode, six: ThemeColours) =>
     second: six.secondary,
   });
 
+// A newly generated picture replaces the drawing. Keep the previous settings
+// intact so Undo can restore the exact drawing.
+function inheritedSettings(source: ThemeSettings | undefined, replacement?: ThemeSettings) {
+  const settings = source ? themeSettings(source, "read") : {};
+  if (replacement?.wallpaper) delete settings.art;
+  return settings;
+}
+
 /** The host on `given`, or on the window's store, which is asked for only when it is used. */
 export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
   const of = () => given ?? appearanceStore();
   return {
-    current() {
-      const theme = of().shownTheme();
-      return { name: theme.name, light: coloursOf(theme.light), dark: coloursOf(theme.dark) };
+    current(extended) {
+      const store = of();
+      const theme = store.shownTheme();
+      const palette = {
+        name: theme.name,
+        light: coloursOf(theme.light),
+        dark: coloursOf(theme.dark),
+      };
+      if (!extended) return palette;
+      return {
+        ...palette,
+        ...(theme.scene || !theme.saved
+          ? { scene: theme.scene ?? landscape(theme, store.shownMode()).scene }
+          : {}),
+        ...(theme.look && { look: theme.look }),
+        ...(theme.layout && { layout: theme.layout }),
+        ...(theme.art && { art: theme.art }),
+      };
     },
     mark() {
       const theme = of().shownTheme();
@@ -71,8 +97,8 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
         {
           ...(source?.look ? { look: source.look } : {}),
           ...theme.artwork,
-          light: paletteOf("light", theme.light),
-          dark: paletteOf("dark", theme.dark),
+          light: paletteOf("light", theme.light, source?.light),
+          dark: paletteOf("dark", theme.dark, source?.dark),
         },
         () => {
           if (!active()) throw new Error(SELECTION_CHANGED);
@@ -127,13 +153,14 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
     saveAside(theme, source, pictureContrast) {
       const kept = of().saveTheme(
         {
-          ...source,
+          ...inheritedSettings(source, theme.artwork),
+          ...themeSettings(theme, "write"),
           ...theme.artwork,
           id: "",
           name: theme.name,
           designed: true,
-          light: paletteOf("light", theme.light),
-          dark: paletteOf("dark", theme.dark),
+          light: paletteOf("light", theme.light, source?.light),
+          dark: paletteOf("dark", theme.dark, source?.dark),
           ...(pictureContrast ? { wallpaperContrast: pictureContrast } : {}),
         },
         "gallery",
@@ -144,12 +171,15 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
       return { target: kept.theme.id, name: kept.theme.name, session: !kept.kept };
     },
     checkRefinement(theme, current = of().shownTheme()) {
+      const store = of();
       if (!current.wallpaper) return;
+      const extended = store.get().extended;
       return loadWallpaper(current.wallpaper, {
         ...current,
         ...theme.artwork,
-        light: paletteOf("light", theme.light),
-        dark: paletteOf("dark", theme.dark),
+        ...(theme.look && { look: theme.look }),
+        light: paletteOf("light", theme.light, extended ? current.light : undefined),
+        dark: paletteOf("dark", theme.dark, extended ? current.dark : undefined),
       }).then(({ wallpaperContrast }) => wallpaperContrast);
     },
     designed: () => of().shownTheme().designed === true,
@@ -189,7 +219,10 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
           live: store.savedVersion(kept.theme),
         };
       }
-      const kept = store.keepDraft(theme, store.shownMode(), { designed: true });
+      const kept = store.keepDraft(theme, store.shownMode(), {
+        designed: true,
+        ...themeSettings(theme, "write"),
+      });
       if (!kept.ok) return { refused: kept.line };
       return {
         name: kept.theme.name,
@@ -202,9 +235,11 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
       const store = of();
       const side = store.shownMode();
       const inUse = store.shownTheme();
+      const extended = store.get().extended;
       const colours = {
-        light: paletteOf("light", theme.light),
-        dark: paletteOf("dark", theme.dark),
+        light: paletteOf("light", theme.light, extended ? inUse.light : undefined),
+        dark: paletteOf("dark", theme.dark, extended ? inUse.dark : undefined),
+        ...themeSettings(theme, "write"),
       };
       if (!inUse.saved) {
         const stem = `${[...inUse.name]
@@ -235,7 +270,9 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
       };
       const kept = store.saveTheme(
         {
-          ...earlier,
+          id: earlier.id,
+          name: earlier.name,
+          ...inheritedSettings(earlier, theme.artwork),
           ...colours,
           ...theme.artwork,
           ...(pictureContrast ? { wallpaperContrast: pictureContrast } : {}),

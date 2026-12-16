@@ -18,8 +18,9 @@ export type ThemeColours = {
 };
 
 /** A theme the designer read from an answer, or the one in use, for a question that refines it. */
-export type DesignedTheme = {
+export type DesignedTheme = Pick<ThemeSettings, "scene" | "look" | "layout" | "art"> & {
   artwork?: ThemeSettings;
+  drawingOnly?: boolean;
   name: string;
   light: ThemeColours;
   dark: ThemeColours;
@@ -47,7 +48,7 @@ export const SELECTION_CHANGED = "The selection changed. I kept your latest them
 
 export interface ThemeDesignerHost {
   /** The theme in use now, on the appearance shown, as six colours for each appearance. */
-  current(): DesignedTheme;
+  current(extended?: boolean): DesignedTheme;
   /**
    * The theme in use as one string, its id, name and saved colours, which changes whenever any of
    * them does. Words parked for refining it come back only while this is the same.

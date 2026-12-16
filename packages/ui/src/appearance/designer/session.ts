@@ -7,7 +7,15 @@ import type { AgentAskEnd, ClawtrateBridge, LongWait } from "@clawtrate/core";
 import { haptic } from "../../haptics.ts";
 import type { ArtContrast } from "../art-contrast.ts";
 import { illustrateTheme, type ArtworkProgress } from "./illustration.ts";
-import { artworkSchema, readTheme, THEME_SCHEMA, themeQuestion } from "./answer.ts";
+import { applyDesign, designRequest, UNCHANGED_ART } from "./design-request.ts";
+import {
+  artworkSchema,
+  extendedThemeSchema,
+  readExtendedTheme,
+  readTheme,
+  THEME_SCHEMA,
+  themeQuestion,
+} from "./answer.ts";
 import type { Reference } from "./picture.ts";
 import type { Choice } from "./choices.ts";
 import { SELECTION_CHANGED } from "./host.ts";
@@ -281,7 +289,7 @@ export function createDesignerSession(
   // A checked design the store refused stays in this window. Sending the same draft again
   // retries the save without asking the agent for a different design.
   let unsaved:
-    | { key: string; theme: DesignedTheme; galleryOnly: boolean; mark: string }
+    | { key: string; theme: DesignedTheme; extended: boolean; galleryOnly: boolean; mark: string }
     | undefined;
   let previousSuggestion = "";
   let explicitRefine = false;
@@ -378,7 +386,9 @@ export function createDesignerSession(
     const asked = { stop: () => finish("stopped") };
     out = asked;
     // Refining: the theme in use goes with the question, so only what is asked for changes.
-    const current: DesignedTheme | undefined = refine ? host.current() : undefined;
+    const extended = host.extended?.() === true && !artwork;
+    const current = refine ? host.current(extended) : undefined;
+    const request = extended ? designRequest(text, current, host.hasWallpaper?.()) : undefined;
     const source = refine ? host.source?.() : undefined;
     const key = JSON.stringify([
       text,
@@ -390,7 +400,7 @@ export function createDesignerSession(
       artwork,
       refine ? host.mark() : null,
     ]);
-    const retry = unsaved?.key === key ? unsaved : undefined;
+    const retry = unsaved?.key === key && (!extended || unsaved.extended) ? unsaved : undefined;
     unsaved = undefined;
     change({
       asking: true,
@@ -426,7 +436,7 @@ export function createDesignerSession(
                 ...(choice.effort === undefined ? {} : { effort: choice.effort }),
                 prompt: themeQuestion(text, current),
                 ...(images.length ? { images } : {}),
-                schema: artwork ? artworkSchema(artwork.edit ? "revise" : "paint") : THEME_SCHEMA,
+                schema: artwork ? artworkSchema(artwork.edit ? "revise" : "paint") : request ? extendedThemeSchema(request) : THEME_SCHEMA,
                 ...(long ? { wait: "long" as const } : {}),
               })
               .then(async (first) => {
@@ -479,8 +489,17 @@ export function createDesignerSession(
       return failed(failureOf(end, long, choice.effort));
     }
     if (artFailure) return failed(artFailure);
-    const theme = retry?.theme ?? prepared ?? readTheme(end.answer);
-    if (theme === undefined) return failed(long ? MALFORMED : NO_THEME);
+    let theme: DesignedTheme | undefined;
+    if (request && !retry) {
+      const reply = readExtendedTheme(end.answer, request);
+      if (!reply) return failed(long ? MALFORMED : NO_THEME);
+      theme = applyDesign(reply, current);
+      if (!theme) return failed(UNCHANGED_ART);
+    } else {
+      // Turning Extended off after a refusal lets the same draft save its colours.
+      theme = prepared ?? (request || artwork ? retry?.theme : readTheme(end.answer));
+      if (!theme) return failed(long ? MALFORMED : NO_THEME);
+    }
     let checkedPicture: ArtContrast | undefined;
     if (refine && !theme.artwork?.wallpaper && (source || revision() === started)) {
       try {
@@ -508,7 +527,7 @@ export function createDesignerSession(
         ? host.refine(theme, checkedPicture)
         : host.keep(theme);
     if ("refused" in kept) {
-      unsaved = { key, theme, galleryOnly: changed, mark: host.mark() };
+      unsaved = { key, theme, extended, galleryOnly: changed, mark: host.mark() };
       return failed(kept.refused, theme.name);
     }
     const updated = refine && "copied" in kept && !kept.copied;
