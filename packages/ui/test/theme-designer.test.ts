@@ -32,7 +32,15 @@ import {
   UNNAMED_THEME,
 } from "../src/appearance/designer/answer.ts";
 import { themeCommandOf } from "../src/appearance/designer/theme-command.ts";
-import { askableOf, choiceOf } from "../src/appearance/designer/choices.ts";
+import { askableOf, choiceOf, remembered, scaleOf } from "../src/appearance/designer/choices.ts";
+import {
+  FASTER,
+  HIGHER_COSTS,
+  levelLine,
+  levelName,
+  MORE_DETAIL,
+  QUALITY_LABEL,
+} from "../src/appearance/designer/EffortScale.tsx";
 import type {
   DesignedTheme,
   ThemeColours,
@@ -50,6 +58,7 @@ import {
 } from "../src/appearance/designer/session.ts";
 import {
   COST_LINE,
+  costLine,
   DesignerCard,
   ThemeDesigner,
   NO_AGENT_LINE,
@@ -771,7 +780,7 @@ const askableAccounts = (): AccountsState => ({
 describe("F-775: the picker", () => {
   it("uses a subscription's own models even when none are listed, else its agent's", () => {
     const accounts = askableAccounts();
-    const own = { ...accounts.models[1]!, id: "small", name: "Small", levels: ["low"] };
+    const own = { ...accounts.models[1]!, id: "small", name: "Small", levels: ["low", "high"] };
     const subscriptions = ["claude", "work"];
     const ownModels = { work: [accounts.models[0]!, own] };
     const shared = {
@@ -784,7 +793,7 @@ describe("F-775: the picker", () => {
       {
         subscription: "work",
         name: "Claude Code · Work",
-        models: [{ id: "small", name: "Small" }],
+        models: [{ id: "small", name: "Small", levels: ["low", "high"] }],
       },
     ]);
     expect(askableOf(accounts, { subscriptions, ownModels: { work: [] } })).toEqual([shared]);
@@ -1392,6 +1401,412 @@ describe("F-776: the line a /theme leaves when its subscription can't be asked",
       expect(session.get()).toMatchObject({ unavailable: null, question: "a stormy sea" });
     } finally {
       await view.close();
+    }
+  });
+});
+
+describe("the theme designer's Quality scale", () => {
+  const FIVE = ["low", "medium", "high", "xhigh", "max"];
+  const asks = { claude: { effort: true as const } };
+  /** Claude Code's Sonnet listing `levels`, on an engine stating effort for `stated`'s agents. */
+  const rows = (
+    levels: string[] | undefined,
+    stated: Record<string, { effort: true }> | null = asks,
+    defaultLevel?: string,
+  ) => {
+    const accounts = askableAccounts();
+    accounts.models = accounts.models.map((model) =>
+      model.id === "sonnet" && levels
+        ? { ...model, levels, defaultLevel: defaultLevel ?? null }
+        : model,
+    );
+    return askableOf(accounts, {
+      subscriptions: ["claude", "codex"],
+      ...(stated ? { asks: stated } : {}),
+    });
+  };
+
+  it("offers exactly the levels the model lists, in the model's order, starting at its own default", () => {
+    const listed = ["max", "low", "minimal", "high"];
+    expect(scaleOf(rows(listed, asks, "low"), CHOICE)).toEqual({ levels: listed, level: "low" });
+    expect(scaleOf(rows(FIVE, asks, "high"), CHOICE)).toEqual({ levels: FIVE, level: "high" });
+    // A model naming no default starts at Medium where it lists that, else at its lowest level.
+    expect(scaleOf(rows(FIVE), CHOICE)?.level).toBe("medium");
+    expect(scaleOf(rows(["high", "low", "medium"]), CHOICE)?.level).toBe("medium");
+    expect(scaleOf(rows(["high", "max"]), CHOICE)?.level).toBe("high");
+    expect(scaleOf(rows(["low", "xhigh"], asks, "ultra"), CHOICE)?.level).toBe("low");
+    // Each level once, plain text only.
+    expect(scaleOf(rows(["low", "low", "", "x".repeat(101), "high"]), CHOICE)?.levels).toEqual([
+      "low",
+      "high",
+    ]);
+  });
+
+  it("shows no scale for a model that lists none or one, or where the engine doesn't state effort for its agent", () => {
+    expect(scaleOf(rows([]), CHOICE)).toBeNull();
+    expect(scaleOf(rows(["high"], asks, "high"), CHOICE)).toBeNull();
+    expect(choiceOf(rows(["high"]), { ...CHOICE, effort: "high" })).not.toHaveProperty("effort");
+    expect(scaleOf(rows(undefined), CHOICE)).toBeNull();
+    expect(scaleOf(rows(FIVE, null), CHOICE)).toBeNull();
+    expect(scaleOf(rows(FIVE, { codex: { effort: true } }), CHOICE)).toBeNull();
+    // Without a scale, nothing is sent: the choice carries no level, even one kept for it.
+    expect(choiceOf(rows(FIVE, null), { ...CHOICE, effort: "max" })).not.toHaveProperty("effort");
+    expect(choiceOf(rows([]), { ...CHOICE, effort: "max" })).not.toHaveProperty("effort");
+    expect(choiceOf(rows(FIVE), { ...CHOICE, effort: "max" })).toMatchObject({ effort: "max" });
+    expect(choiceOf(rows(FIVE), { ...CHOICE, effort: "ultra" })).not.toHaveProperty("effort");
+  });
+
+  it("names each level and what it does in one place, and says under the box what a higher level costs", () => {
+    expect(FIVE.map(levelName)).toEqual(["Low", "Medium", "High", "Extra high", "Max"]);
+    expect(FIVE.map(levelLine)).toEqual([
+      "Make a quick first pass.",
+      "Balance speed and detail.",
+      "Check the colors and contrast.",
+      "Compare designs and refine the details.",
+      "Take extra time to review the whole design.",
+    ]);
+    expect(costLine(true)).toBe(
+      "Uses your plan, like any message. Higher effort can take longer and cost more.",
+    );
+    expect(costLine(false)).toBe(COST_LINE);
+    // A level the design has no name for goes by the model's own, as a bot's Effort menu shows it,
+    // with no tip.
+    expect(levelName("minimal")).toBe("Minimal");
+    expect(levelLine("minimal")).toBeUndefined();
+    expect(levelName("toString")).toBe("ToString");
+  });
+
+  it("shows the engine's refusal of a level as it comes, and keeps the words", async () => {
+    const { bridge, sent, answer } = heldBridge();
+    const { host, did } = fakeHost();
+    const session = createDesignerSession(bridge);
+    session.type("midnight blue");
+    const asking = session.ask(host, { ...CHOICE, effort: "max" });
+    expect(sent.at(-1)).toMatchObject({ type: "askAgent", effort: "max" });
+    const line = "That model doesn't offer this quality level. Choose another level.";
+    answer({ kind: "effort-not-offered", refused: line });
+    expect(await asking).toEqual({ failure: line });
+    expect(session.get()).toMatchObject({ failure: line, question: "midnight blue" });
+    expect(did).toEqual([]);
+  });
+
+  /** Storage of the test's own, holding `kept` as the designer's remembered choice. */
+  const storage = (kept?: object) => {
+    const items = new Map<string, string>();
+    if (kept) items.set("clawtrate.themeDesigner", JSON.stringify(kept));
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => void items.set(key, value),
+      removeItem: (key: string) => void items.delete(key),
+    });
+    return () => JSON.parse(items.get("clawtrate.themeDesigner") ?? "null") as unknown;
+  };
+
+  /** The card on Work's models; each of `levels` by model id; the engine states effort. */
+  async function card(
+    levels: Record<string, { levels: string[]; defaultLevel?: string }>,
+    kept?: object,
+    stated: unknown = asks,
+  ) {
+    const { host, did } = fakeHost();
+    const view = await mountTheme(createElement(ThemeDesigner, { host }), askableAccounts(), [
+      "old",
+      "new",
+    ]);
+    const stored = storage(kept ?? { subscription: "work", model: "old" });
+    view.question.levels = levels;
+    view.question.asks = stated;
+    await view.refresh(["old", "new"]);
+    const find = (match: (node: { type: unknown; props: Record<string, unknown> }) => boolean) =>
+      view.tree.root.findAll(match)[0];
+    const slider = () => find((node) => node.type === "input" && node.props.type === "range");
+    const text = () => JSON.stringify(view.tree.toJSON());
+    return {
+      view,
+      did,
+      stored,
+      slider,
+      text,
+      /** The level the scale stands at, by its value as a reader hears it. */
+      shown: () => slider()?.props["aria-valuetext"],
+      /** The line under the box. */
+      under: () =>
+        view.tree.root
+          .findAll((node) => node.type === "p" && node.props.className === "td-cost")
+          .map((node) => node.children.join(""))[0],
+      stops: () => Number(slider()?.props.max) + 1,
+      move: (index: number) =>
+        act(() =>
+          (slider()!.props.onChange as (event: unknown) => void)({
+            target: { value: String(index) },
+          }),
+        ),
+      press: (name: string) =>
+        act(() =>
+          (
+            find((node) => node.type === "button" && node.props.children === name)!.props
+              .onClick as () => void
+          )(),
+        ),
+      choose: (model: string) =>
+        act(() =>
+          (
+            find((node) => typeof node.props.onChoose === "function")!.props.onChoose as (
+              choice: object,
+            ) => void
+          )({ subscription: "work", model }),
+        ),
+      async send(words: string) {
+        const session = designerSession(view.bridge);
+        await act(() => session.type(words));
+        await act(async () => {
+          (find((node) => node.type === "form")!.props.onSubmit as (event: object) => void)({
+            preventDefault() {},
+          });
+          await flush();
+        });
+        return view.asked.at(-1);
+      },
+    };
+  }
+
+  it("is one slider named Quality, its value the level shown, with the stops the model lists", async () => {
+    const at = await card({ old: { levels: FIVE, defaultLevel: "medium" } });
+    try {
+      const slider = at.slider()!;
+      expect(at.stops()).toBe(5);
+      expect(slider.props.value).toBe(1);
+      expect(at.shown()).toBe("Medium");
+      const named = at.view.tree.root.findAll(
+        (node) => node.props.id === slider.props["aria-labelledby"],
+      );
+      expect(named.map((node) => node.children.join(""))).toEqual([QUALITY_LABEL]);
+      // The level's line is its tip, which describes the slider; the cost goes under the box.
+      const tip = at.view.tree.root.findAll(
+        (node) => node.props.id === slider.props["aria-describedby"],
+      );
+      expect(tip.map((node) => [node.props.role, node.children.join("")])).toEqual([
+        ["tooltip", "Balance speed and detail."],
+      ]);
+      expect(at.under()).toBe(costLine(true));
+      // It sits in the bar, between the model and Surprise me.
+      type Drawn = { props: { className?: string }; children: (Drawn | string)[] | null };
+      const find = (node: Drawn | string, name: string): Drawn | undefined =>
+        typeof node === "string"
+          ? undefined
+          : node.props.className === name
+            ? node
+            : (node.children ?? []).map((child) => find(child, name)).find(Boolean);
+      const bar = find(at.view.tree.toJSON() as Drawn, "td-bar")!;
+      expect(bar.children!.map((child) => (child as Drawn).props.className).slice(0, 3)).toEqual([
+        "td-pick",
+        "td-quality",
+        "td-link td-surprise",
+      ]);
+      // The ends are for a pointer: hidden from readers and out of the order of keys.
+      for (const end of [FASTER, MORE_DETAIL]) {
+        const button = at.view.tree.root.findAll(
+          (node) => node.type === "button" && node.props.children === end,
+        )[0]!;
+        expect(button.props).toMatchObject({ tabIndex: -1, "aria-hidden": "true" });
+      }
+      await at.press(MORE_DETAIL);
+      expect(at.shown()).toBe("Max");
+      await at.press(FASTER);
+      expect(at.shown()).toBe("Low");
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("sends the level on the scale as each question is sent: New, then a refinement at another level", async () => {
+    const at = await card({ old: { levels: FIVE, defaultLevel: "high" } });
+    try {
+      // Never moved: the level shown, the model's own default.
+      at.view.question.end = { answer: MIDNIGHT };
+      expect(await at.send("midnight blue")).toMatchObject({
+        type: "askAgent",
+        model: "old",
+        effort: "high",
+      });
+      expect(at.did).toEqual(["keep Midnight Gold"]);
+      // A refinement uses the level on the scale now, not the one that made the theme.
+      await at.move(4);
+      expect(at.stored()).toMatchObject({ subscription: "work", model: "old", effort: "max" });
+      expect(await at.send("a warmer sidebar")).toMatchObject({ effort: "max" });
+      expect(at.did.at(-1)).toBe("refine Midnight Gold");
+      await at.move(0);
+      expect(await at.send("cooler")).toMatchObject({ effort: "low" });
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("shows no scale and sends no level for a model that lists one level, or none", async () => {
+    const at = await card(
+      { new: { levels: FIVE }, old: { levels: ["high"], defaultLevel: "high" } },
+      { subscription: "work", model: "new" },
+    );
+    try {
+      expect(at.stops()).toBe(5);
+      await at.choose("old");
+      expect(at.slider()).toBeUndefined();
+      expect(at.under()).toBe(COST_LINE);
+      expect(await at.send("midnight blue")).not.toHaveProperty("effort");
+      at.view.question.levels = { new: { levels: FIVE } };
+      await at.view.refresh(["old", "new"]);
+      expect(at.slider()).toBeUndefined();
+      expect(at.text()).not.toContain(QUALITY_LABEL);
+      expect(at.text()).not.toContain(HIGHER_COSTS);
+      expect(await at.send("midnight blue")).not.toHaveProperty("effort");
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("shows no scale and sends no level where the engine doesn't state effort for the agent", async () => {
+    const at = await card(
+      { old: { levels: FIVE } },
+      { subscription: "work", model: "old", effort: "max" },
+    );
+    try {
+      expect(at.shown()).toBe("Max");
+      for (const stated of [undefined, { codex: { effort: true } }]) {
+        at.view.question.asks = stated;
+        await at.view.refresh(["old", "new"]);
+        expect(at.slider()).toBeUndefined();
+        expect(await at.send("midnight blue")).not.toHaveProperty("effort");
+      }
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("forgets, without a word, a kept level the model no longer lists, and starts at its default", async () => {
+    const at = await card(
+      { old: { levels: ["low", "medium", "high"], defaultLevel: "medium" } },
+      { subscription: "work", model: "old", name: "Claude Code · Work", effort: "max" },
+    );
+    try {
+      expect(at.shown()).toBe("Medium");
+      expect(at.stored()).toEqual({
+        subscription: "work",
+        model: "old",
+        name: "Claude Code · Work",
+      });
+      expect(remembered()).not.toHaveProperty("effort");
+      expect(at.view.tree.root.findAll((node) => node.props.role === "alert")).toEqual([]);
+      expect(await at.send("midnight blue")).toMatchObject({ effort: "medium" });
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("never brings back a level kept for a model the card no longer shows", async () => {
+    // The saved model is gone: the card falls back to Sonnet, at its own default, Medium.
+    const at = await card(
+      {
+        sonnet: { levels: ["low", "medium"], defaultLevel: "medium" },
+        new: { levels: ["low", "high", "max"], defaultLevel: "low" },
+      },
+      { subscription: "work", model: "gone", name: "Claude Code · Work", effort: "max" },
+    );
+    try {
+      expect(at.view.picker()).toBe("Choose theme model: Claude Code, Sonnet");
+      expect(at.shown()).toBe("Medium");
+      await at.choose("new");
+      // The new model's own default, not the Max kept for the gone one.
+      expect(at.shown()).toBe("Low");
+      expect(at.stored()).toEqual({
+        subscription: "work",
+        model: "new",
+        name: "Claude Code · Work",
+      });
+      expect(await at.send("midnight blue")).toMatchObject({ model: "new", effort: "low" });
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("with the saved model missing and the card fallen back, choosing a model offering Low and Max doesn't bring back the hidden Max", async () => {
+    const at = await card(
+      {
+        sonnet: { levels: ["low", "high"], defaultLevel: "high" },
+        new: { levels: ["low", "max"], defaultLevel: "low" },
+      },
+      { subscription: "work", model: "gone", effort: "max" },
+    );
+    try {
+      expect(at.shown()).toBe("High");
+      await at.choose("new");
+      expect(at.shown()).toBe("Low");
+      expect(at.stored()).not.toHaveProperty("effort");
+      expect(await at.send("midnight blue")).toMatchObject({ model: "new", effort: "low" });
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("still carries a level the person chose to a model that lists it, and keeps it", async () => {
+    const at = await card({
+      old: { levels: FIVE, defaultLevel: "medium" },
+      new: { levels: ["low", "max"], defaultLevel: "low" },
+    });
+    try {
+      await at.press(MORE_DETAIL);
+      expect(at.stored()).toMatchObject({ model: "old", effort: "max" });
+      await at.choose("new");
+      expect(at.shown()).toBe("Max");
+      expect(at.stored()).toMatchObject({ model: "new", effort: "max" });
+      expect(await at.send("midnight blue")).toMatchObject({ model: "new", effort: "max" });
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("doesn't carry a level the scale only started at: the next model shows and sends its own default", async () => {
+    const at = await card({
+      old: { levels: FIVE, defaultLevel: "high" },
+      new: { levels: ["low", "high"], defaultLevel: "low" },
+    });
+    try {
+      expect(at.shown()).toBe("High");
+      await at.choose("new");
+      // High was never chosen, though the next model lists it.
+      expect(at.shown()).toBe("Low");
+      expect(await at.send("midnight blue")).toMatchObject({ model: "new", effort: "low" });
+      expect(at.stored()).not.toHaveProperty("effort");
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("re-reads the levels when the model changes: the level chosen stays where it is listed, else the model's default", async () => {
+    const at = await card({
+      old: { levels: FIVE, defaultLevel: "high" },
+      new: { levels: ["low", "medium", "max"], defaultLevel: "medium" },
+    });
+    try {
+      await at.move(4);
+      await at.choose("new");
+      expect(at.stops()).toBe(3);
+      expect(at.shown()).toBe("Max");
+      expect(at.stored()).toMatchObject({ model: "new", effort: "max" });
+      await at.choose("old");
+      await at.move(3);
+      expect(at.shown()).toBe("Extra high");
+      await at.choose("new");
+      // Extra high isn't offered there: the scale starts at that model's own default, and nothing
+      // is kept for it.
+      expect(at.shown()).toBe("Medium");
+      expect(at.stored()).toEqual({
+        subscription: "work",
+        model: "new",
+        name: "Claude Code · Work",
+      });
+      expect(await at.send("midnight blue")).toMatchObject({ model: "new", effort: "medium" });
+    } finally {
+      await at.view.close();
     }
   });
 });
