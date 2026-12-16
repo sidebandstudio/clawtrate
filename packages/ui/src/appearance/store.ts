@@ -54,6 +54,9 @@ export type InUse = Pick<Appearance, "mode" | "light" | "dark">;
 /** A theme picked in the gallery, or a mode chosen, with what was in use before it. */
 export type ThemePick = { kind: "theme" | "mode"; before: InUse };
 
+/** Each mode as the switch names it. */
+const MODE_WORDS: Record<ModeChoice, string> = { system: "System", light: "Light", dark: "Dark" };
+
 /** The most picks Undo can step back through. */
 const PICK_LIMIT = 24;
 
@@ -407,6 +410,18 @@ export function createAppearanceStore(host: AppearanceHost) {
     },
     /** The picks Undo can step back through, oldest first. */
     picks: () => picks,
+    /**
+     * What undoing the last pick brings back, in words already on screen: the mode it returns to,
+     * or the name of the theme shown then. Undefined with no pick.
+     */
+    backTo(): string | undefined {
+      const last = picks.at(-1);
+      if (!last) return undefined;
+      if (last.kind === "mode") return MODE_WORDS[last.before.mode];
+      const side: Mode =
+        last.before.mode === "system" ? (host.systemLight() ? "light" : "dark") : last.before.mode;
+      return (find(read(), last.before[side]) ?? builtIn(DEFAULT_THEME_ID)!).name;
+    },
     /** The last pick undone: what was in use before it, in one write. */
     undoPick() {
       const last = picks.at(-1);

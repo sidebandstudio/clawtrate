@@ -700,9 +700,18 @@ describe("the card after a pick, and after the window opens again", () => {
     const bridge = heldBridge().bridge;
     expect(render(bridge, ["claude"], host)).not.toContain("Undo");
     store.chooseTheme("ocean");
-    expect(render(bridge, ["claude"], host)).toContain('title="Undo theme switch"');
+    // Its tooltip says what comes back: the theme shown before, then the mode before.
+    expect(render(bridge, ["claude"], host)).toContain('title="Back to Clawtrate"');
+    store.chooseTheme("ember");
+    expect(render(bridge, ["claude"], host)).toContain('title="Back to Ocean"');
     store.chooseMode("light");
-    expect(render(bridge, ["claude"], host)).toContain('title="Undo appearance change"');
+    expect(render(bridge, ["claude"], host)).toContain('title="Back to Dark"');
+    store.chooseMode("system");
+    expect(render(bridge, ["claude"], host)).toContain('title="Back to Light"');
+    host.undoPick!();
+    expect(render(bridge, ["claude"], host)).toContain('title="Back to Dark"');
+    host.undoPick!();
+    expect(store.get()).toMatchObject({ mode: "dark", light: "ember", dark: "ember" });
     host.undoPick!();
     expect(store.get()).toMatchObject({ mode: "dark", light: "ocean", dark: "ocean" });
     host.undoPick!();

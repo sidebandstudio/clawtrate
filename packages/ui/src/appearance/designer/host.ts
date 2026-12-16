@@ -34,6 +34,8 @@ export interface ThemeDesignerHost {
   designed?(): boolean;
   /** The picks Undo can step back through, oldest first; the same list until one is made. */
   picks?(): readonly HostPick[];
+  /** What undoing the last pick brings back: the theme's name, or the mode's ("Dark"). */
+  backTo?(): string | undefined;
   /** The last pick undone: what was in use before it. */
   undoPick?(): void;
   /** Called as the picks or the theme in use change. */

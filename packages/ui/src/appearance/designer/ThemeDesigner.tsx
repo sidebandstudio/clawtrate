@@ -70,10 +70,6 @@ function useSession(session: DesignerSession) {
 
 const NO_PICKS: readonly HostPick[] = [];
 const NO_SUBSCRIBE = () => () => {};
-const UNDO_TITLES: Record<HostPick["kind"], string> = {
-  theme: "Undo theme switch",
-  mode: "Undo appearance change",
-};
 
 /** The picks in the gallery and the mode switch that Undo can step back through. */
 function usePicks(host: ThemeDesignerHost): readonly HostPick[] {
@@ -197,10 +193,10 @@ export function DesignerCard({
   // A theme this designer made is in use: made now, or kept from before the window opened again.
   const made = studio.kept.length > 0 || host.designed?.() === true;
   // Undo steps back through the last thing done here: a pick made after a theme was made comes
-  // off first, since making a theme clears the picks before it.
+  // off first, since making a theme clears the picks before it. Its tooltip says what comes back.
   const lastPick = picks.at(-1);
   const undoTitle = lastPick
-    ? UNDO_TITLES[lastPick.kind]
+    ? `Back to ${host.backTo?.() ?? ""}`.trim()
     : studio.kept.length > 0
       ? `Undo ${studio.kept.at(-1)!.name}`
       : null;

@@ -28,6 +28,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
     },
     designed: () => of().shownTheme().designed === true,
     picks: () => of().picks(),
+    backTo: () => of().backTo(),
     undoPick: () => of().undoPick(),
     subscribe: (listener) => of().subscribe(listener),
     keep(theme) {
