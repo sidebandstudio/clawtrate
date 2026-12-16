@@ -75,6 +75,7 @@ import {
   captionColors,
   contrastColors,
   menuAt,
+  menuKeys,
   windowFrame,
   type CaptionColors,
 } from "./window-frame.ts";
@@ -355,6 +356,7 @@ function createWindow(): BrowserWindow {
   rememberWindowBounds(win, boundsPath);
   if (process.platform === "win32") {
     followCaptionColors(win);
+    followMenuKeys(win);
     followFullScreen(win);
   }
   win.on("closed", () => {
@@ -392,6 +394,24 @@ function followCaptionColors(win: BrowserWindow): void {
   });
   nativeTheme.on("updated", apply);
   win.on("closed", () => nativeTheme.off("updated", apply));
+}
+
+/**
+ * F10, and Alt pressed and let go alone, open the window's menu (window-frame.ts). The window
+ * takes those keys before its page does, wherever the keyboard is, and asks the page to open the
+ * menu under its menu button, the way the button itself does.
+ */
+function followMenuKeys(win: BrowserWindow): void {
+  const keys = menuKeys();
+  win.webContents.on("before-input-event", (event, input) => {
+    if (!keys.press(input)) return;
+    event.preventDefault();
+    win.webContents.send("clawtrate:window-menu-key");
+  });
+  win.webContents.on("input-event", (_event, input) => {
+    if (input.type === "mouseDown" || input.type === "touchStart") keys.forget();
+  });
+  win.on("blur", keys.forget);
 }
 
 /**

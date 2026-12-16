@@ -175,6 +175,40 @@ test.describe("Windows window menu", () => {
     expect(await asked(page)).toHaveLength(2);
   });
 
+  test("F-523: F10 and Alt open the window's menu once from an expanded page, which keeps its keys", async ({
+    page,
+  }) => {
+    await openFixture(page, onWindows(`scene=page-study&${OTTO_DISK}&access=admin&panel=closed`));
+    const sheet = page.getByTestId("interactive-page");
+    await sheet.getByRole("button", { name: "Expand page" }).click();
+    await expect(sheet.locator("dialog:modal")).toBeVisible();
+    const close = sheet.getByRole("button", { name: "Close expanded page" });
+    await expect(close).toBeFocused();
+    const under = { x: 4, y: 36, keyboard: true };
+    await page.keyboard.press("F10");
+    await page.keyboard.press("Alt");
+    expect(await asked(page)).toEqual([under, under]);
+    // The dialog stops each key it gets itself from going further: the window takes these first.
+    const dialog = sheet.locator("dialog:modal");
+    await dialog.focus();
+    await expect(dialog).toBeFocused();
+    await page.keyboard.press("F10");
+    await page.keyboard.press("Alt");
+    expect(await asked(page)).toEqual([under, under, under, under]);
+    await page.keyboard.down("Alt");
+    await page.keyboard.press("KeyK");
+    await page.keyboard.up("Alt");
+    await page.keyboard.press("Shift+F10");
+    await page.keyboard.press("Control+Alt");
+    expect(await asked(page)).toHaveLength(4);
+    // The keyboard stays where it was, and the dialog still closes on Escape.
+    await expect(dialog).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(sheet.locator("dialog:modal")).toHaveCount(0);
+    await expect(sheet.getByRole("button", { name: "Expand page" })).toBeFocused();
+    expect(await asked(page)).toHaveLength(4);
+  });
+
   test("F-523: the Mac app and a browser have no menu button", async ({ page }) => {
     for (const host of ["mac", "web"]) {
       await openFixture(page, `${CHAT}&host=${host}`);

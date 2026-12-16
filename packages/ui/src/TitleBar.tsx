@@ -237,55 +237,32 @@ export function UpdateAnnouncer({ reading }: { reading: Reading }) {
   );
 }
 
-/** Opens the window's menu at a point in the page, under the menu button; `keyboard` when a key asked. */
-export type WindowMenu = (at: { x: number; y: number; keyboard: boolean }) => void;
+/** The host's window menu, where it shows no menu bar of its own (Windows). */
+export type WindowMenu = {
+  /** Opens it at a point in the page, under the menu button; `keyboard` when a key asked. */
+  open(at: { x: number; y: number; keyboard: boolean }): void;
+  /**
+   * Hears each time F10, or Alt pressed and let go alone, asks for it. The host takes those keys
+   * before the page and every frame in it, so a dialog that keeps its keys can't hide them.
+   */
+  onKey(listener: () => void): () => void;
+};
 
 /**
  * The window's menu on Windows, which shows no menu bar: this button at the start of the title
  * row opens it under itself, and so do F10 and Alt pressed and let go on its own, from anywhere.
  */
-function WindowMenuButton({ open }: { open: WindowMenu }) {
+function WindowMenuButton({ menu }: { menu: WindowMenu }) {
   const button = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const under = (keyboard: boolean) => {
-      const box = button.current!.getBoundingClientRect();
-      open({ x: Math.max(0, box.left), y: Math.max(0, box.bottom), keyboard });
-    };
-    // Alt opens the menu only when it is let go with nothing pressed while it was held.
-    let alone = false;
-    const down = (event: KeyboardEvent) => {
-      const plain = !event.ctrlKey && !event.shiftKey && !event.metaKey;
-      if (event.key === "Alt") {
-        if (!event.repeat) alone = plain && !event.isComposing;
-        return;
-      }
-      alone = false;
-      if (event.key === "F10" && plain && !event.altKey && !event.defaultPrevented) {
-        event.preventDefault();
-        under(true);
-      }
-    };
-    const up = (event: KeyboardEvent) => {
-      if (event.key === "Alt" && alone && !event.defaultPrevented) {
-        event.preventDefault();
-        under(true);
-      }
-      alone = false;
-    };
-    const forget = () => {
-      alone = false;
-    };
-    window.addEventListener("keydown", down);
-    window.addEventListener("keyup", up);
-    window.addEventListener("pointerdown", forget, true);
-    window.addEventListener("blur", forget);
-    return () => {
-      window.removeEventListener("keydown", down);
-      window.removeEventListener("keyup", up);
-      window.removeEventListener("pointerdown", forget, true);
-      window.removeEventListener("blur", forget);
-    };
-  }, [open]);
+  useEffect(
+    () =>
+      menu.onKey(() => {
+        const box = button.current?.getBoundingClientRect();
+        if (box)
+          menu.open({ x: Math.max(0, box.left), y: Math.max(0, box.bottom), keyboard: true });
+      }),
+    [menu],
+  );
   return (
     <button
       ref={button}
@@ -298,7 +275,7 @@ function WindowMenuButton({ open }: { open: WindowMenu }) {
       onClick={(event) => {
         const box = event.currentTarget.getBoundingClientRect();
         // A press by Enter or Space is a click with no pointer: the menu opens with its first item.
-        open({ x: box.left, y: box.bottom, keyboard: event.detail === 0 });
+        menu.open({ x: box.left, y: box.bottom, keyboard: event.detail === 0 });
       }}
     >
       <MoreIcon />
@@ -330,7 +307,7 @@ export function TitleBar({
 }) {
   return (
     <header className="titlebar" data-testid="titlebar" inert={inert}>
-      {windowMenu && <WindowMenuButton open={windowMenu} />}
+      {windowMenu && <WindowMenuButton menu={windowMenu} />}
       {!bare && (
         <>
           <Brand reading={reading} />

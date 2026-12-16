@@ -45,6 +45,7 @@ import { searchParams } from "./search.ts";
 import { fixtureNotifications } from "./notifications.ts";
 import { withThemeDesigner } from "./theme-designer.ts";
 import { keepCaptionColor } from "../renderer/caption-color.ts";
+import { menuKeys } from "../main/window-frame.ts";
 
 const params = new URLSearchParams(location.search);
 
@@ -107,10 +108,18 @@ if (params.get("host") === "mac") {
 // for a window laid out right to left, which has them at the left, and `caption=system` for a
 // window whose env() is left to say. `fullScreen=true` opens in full screen, where Windows still
 // gives the buttons' place, and `windowFullScreen` enters and leaves it, as the main process
-// tells the page. Each request for the window's menu is kept in `windowMenus`, and the caption
-// buttons' colour is named in the theme-color meta tag, as the app names it.
+// tells the page. Each request for the window's menu is kept in `windowMenus`. The window's own
+// watch on F10 and Alt, before the page (main/index.ts), is the first listener here, and the
+// caption buttons' colour is named in the theme-color meta tag, as the app names it.
 const windowMenus: { x: number; y: number; keyboard: boolean }[] = [];
-const keepWindowMenu = (at: (typeof windowMenus)[number]) => void windowMenus.push(at);
+const menuKeyListeners = new Set<() => void>();
+const windowMenu = {
+  open: (at: (typeof windowMenus)[number]) => void windowMenus.push(at),
+  onKey(listener: () => void) {
+    menuKeyListeners.add(listener);
+    return () => void menuKeyListeners.delete(listener);
+  },
+};
 const windowFullScreen = (full: boolean) =>
   document.documentElement.toggleAttribute("data-full-screen", full);
 const onWindows = params.get("host") === "windows";
@@ -127,6 +136,28 @@ if (onWindows) {
     root.style.setProperty("--titlebar-area-height", `${40 / zoom}px`);
   }
   windowFullScreen(params.get("fullScreen") === "true");
+  const keys = menuKeys();
+  const watch = (type: "keyDown" | "keyUp") => (event: KeyboardEvent) => {
+    const key = {
+      type,
+      key: event.key,
+      isAutoRepeat: event.repeat,
+      isComposing: event.isComposing,
+      shift: event.shiftKey,
+      control: event.ctrlKey,
+      alt: event.altKey,
+      meta: event.metaKey,
+    };
+    if (!keys.press(key)) return;
+    // The window keeps the key from the page.
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    for (const listener of menuKeyListeners) listener();
+  };
+  window.addEventListener("keydown", watch("keyDown"), true);
+  window.addEventListener("keyup", watch("keyUp"), true);
+  window.addEventListener("pointerdown", keys.forget, true);
+  window.addEventListener("blur", keys.forget);
 }
 const sceneName = params.get("scene");
 const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
@@ -221,7 +252,7 @@ createRoot(document.getElementById("root")!).render(
         <App
           info={bridge.info}
           onUnreadCount={(count) => (bridge.badge = count)}
-          windowMenu={onWindows ? keepWindowMenu : undefined}
+          windowMenu={onWindows ? windowMenu : undefined}
         />
       )}
     </BridgeProvider>

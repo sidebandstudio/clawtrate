@@ -255,9 +255,9 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // unread tasks for the dock badge, `onChatLink` hears each Clawtrate link the main process
   // validated, never the raw link, `onMenuShortcut` hears a menu choice,
   // `zoomFactor` reads the page's zoom for the title row (titlebar.css),
-  // `windowMenu` asks for the window's menu at a point, on Windows only, `onFullScreen` hears the
-  // window enter and leave full screen, on Windows only, and `notifications` keeps each bot's
-  // switch and hears the
+  // `windowMenu` asks for the window's menu at a point, on Windows only, `onWindowMenuKey` hears
+  // F10 or Alt alone ask for it and `onFullScreen` hears the window enter and leave full screen,
+  // both on Windows only, and `notifications` keeps each bot's switch and hears the
   // notification the person chose; anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
@@ -270,6 +270,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "onFullScreen",
     "onMenuShortcut",
     "onState",
+    "onWindowMenuKey",
     "openPicture",
     "pasteSetupLink",
     "platform",

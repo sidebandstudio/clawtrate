@@ -29,6 +29,8 @@ async function boot() {
       );
     }
   }
+  const windowMenu =
+    api?.platform === "win32" ? { open: api.windowMenu, onKey: api.onWindowMenuKey } : undefined;
   try {
     const bridge = api ? await createDesktopBridge(api) : await createWebBridge();
     root.render(
@@ -37,7 +39,7 @@ async function boot() {
           <App
             info={bridge.info}
             onUnreadCount={api ? (count) => api.setBadge(count) : undefined}
-            windowMenu={api?.platform === "win32" ? api.windowMenu : undefined}
+            windowMenu={windowMenu}
           />
         </BridgeProvider>
       </StrictMode>,
