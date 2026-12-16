@@ -16,7 +16,7 @@ const sentChips = (page: Page) => page.getByTestId("transcript").locator(".threa
 async function openBot(page: Page, bot: string): Promise<void> {
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
     .click();
 }
 

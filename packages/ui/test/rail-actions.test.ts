@@ -103,10 +103,12 @@ describe("the rail's sections and task states", () => {
     const ordered = sortTasksPinnedFirst([
       task("agent:o:newest", { updatedAt: 30 }),
       task("agent:o:older-pin", { updatedAt: 10, pinned: true }),
+      task("agent:o:main", { updatedAt: 5, isMain: true }),
       task("agent:o:mid", { updatedAt: 20 }),
       task("agent:o:newer-pin", { updatedAt: 25, pinned: true }),
     ]);
     expect(ordered.map((each) => each.key)).toEqual([
+      "agent:o:main",
       "agent:o:newer-pin",
       "agent:o:older-pin",
       "agent:o:newest",

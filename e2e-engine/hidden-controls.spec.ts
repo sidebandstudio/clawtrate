@@ -13,7 +13,7 @@ test("a task on the engine has no Computer tab and no gateway menu item", async 
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Iris\b/ })
+    .getByRole("button", { name: /^Iris(,|$)/ })
     .click();
   await expect(page.getByTestId("transcript")).toBeVisible();
 
@@ -42,7 +42,7 @@ test("a message on the engine takes a file: Attach files, and a pasted one goes 
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Wren\b/ })
+    .getByRole("button", { name: /^Wren(,|$)/ })
     .click();
   const field = page.getByTestId("composer-input");
   await expect(field).toBeVisible();
@@ -70,7 +70,7 @@ test("a message on the engine takes the engine's file limits: a 7 MB picture, an
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Moss\b/ })
+    .getByRole("button", { name: /^Moss(,|$)/ })
     .click();
   const field = page.getByTestId("composer-input");
   await expect(field).toBeVisible();
@@ -123,7 +123,7 @@ test("a bot on the engine is copied, exported and imported from its four places"
 }) => {
   await seedBot(URL, "Juno");
   await page.goto(URL);
-  const row = page.getByTestId("bot-list").getByRole("button", { name: /^Juno\b/ });
+  const row = page.getByTestId("bot-list").getByRole("button", { name: /^Juno(,|$)/ });
   await row.click();
   await expect(page.getByTestId("transcript")).toBeVisible();
   const item = (menu: Locator, name: string) => menu.getByRole("menuitem", { name, exact: true });
@@ -166,6 +166,6 @@ test("a bot on the engine is copied, exported and imported from its four places"
   await dialog.getByTestId("copy-send").click();
   await expect(dialog).toHaveCount(0);
   await expect(
-    page.getByTestId("bot-list").getByRole("button", { name: /^Juno copy\b/ }),
+    page.getByTestId("bot-list").getByRole("button", { name: /^Juno copy(,|$)/ }),
   ).toHaveAttribute("aria-current", "true");
 });

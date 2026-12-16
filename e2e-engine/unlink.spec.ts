@@ -17,7 +17,7 @@ async function sentWithChip(page: Page, bot: string, title: string): Promise<voi
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
     .click();
   await field(page).fill(`@${title.split(" ")[0]}`);
   await page.getByRole("option", { name: new RegExp(title) }).click();

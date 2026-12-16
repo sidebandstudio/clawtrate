@@ -15,7 +15,7 @@ async function openInstructions(page: Page, name: string) {
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${name}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
     .click();
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");

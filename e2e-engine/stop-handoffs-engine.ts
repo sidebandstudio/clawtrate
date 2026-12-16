@@ -443,7 +443,7 @@ export async function openMain(page: Page, e: StopEngine, bot: string) {
   await page.goto(e.url);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
     .click();
   // The bot opens where it was left; Main in its tasks is its main conversation.
   await page

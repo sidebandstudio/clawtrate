@@ -163,10 +163,10 @@ const SCENES: Scene[] = [
     query: `scene=main&${OTTO_DISK}`,
     prepare: async (page) => {
       // Fourteen tasks and Main.
-      if (!(await page.getByRole("button", { name: "Show all 15" }).isVisible())) {
+      if (!(await page.getByRole("button", { name: "Show 11 more" }).isVisible())) {
         await page.getByRole("button", { name: "Back to bots" }).click();
       }
-      await page.getByRole("button", { name: "Show all 15" }).click();
+      await page.getByRole("button", { name: "Show 11 more" }).click();
     },
   },
   { name: "work docked", query: `scene=main&${OTTO_DISK}&panel=open` },

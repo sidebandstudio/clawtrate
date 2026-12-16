@@ -28,7 +28,7 @@ test("a taken name, in another case, is refused under the rail's rename, New bot
   await seedBot(URL, "Larch");
   await seedBot(URL, "Fennel");
   await page.goto(URL);
-  const row = page.getByTestId("bot-list").getByRole("button", { name: /^Fennel\b/ });
+  const row = page.getByTestId("bot-list").getByRole("button", { name: /^Fennel(,|$)/ });
 
   // The rail's rename.
   await row.click();
