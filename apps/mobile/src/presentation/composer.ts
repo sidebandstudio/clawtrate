@@ -1,6 +1,5 @@
-// The composer's words and sizes on iPhone (visual-language.md, sections 8 and 12;
-// conversation.md, section 15): the desktop's composer as `composerFor` reads a run, with the
-// iPhone's placeholder, "Ask <Bot>", and a field that grows to a limit at every text size. Where
+// The iPhone uses the same `composerFor` as desktop with its own "Ask <Bot>" placeholder
+// and a field that grows to a limit at every text size. Where
 // the desktop says "Answer above", the phone says so too when it draws a question it can answer
 // there (`answersHere`); otherwise, an approval or a question it can't answer, it says to answer
 // on the computer. Send, Resend and Send again go only to the gateway the screen was opened on,

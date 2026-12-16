@@ -2458,7 +2458,7 @@ test.describe("the phone", () => {
 
 /**
  * The buttons with no fill that share no line with a filled one: rule 8 of
- * docs/design/standard.md says a button with no fill on a card never stands alone.
+ * AGENTS.md#ui-standard says a button with no fill on a card never stands alone.
  */
 const quietAlone = (card: Locator) =>
   card.locator(".turn-error-actions button").evaluateAll((all) => {

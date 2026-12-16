@@ -1,4 +1,4 @@
-// F-471 and visual-language.md section 13: no rendered text is smaller than
+// F-471: no rendered text is smaller than
 // 12 px, and every text colour reaches 4.5:1 on the surface it sits on, with
 // translucent fills composited over their real parents. Text behind the Work
 // drawer's scrim is inert and deliberately concealed, so it is not measured.

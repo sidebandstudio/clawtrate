@@ -1,5 +1,4 @@
-// Bot avatars (docs/design/visual-language.md, section 5): Clawtrate's three
-// creature families on one 40-unit grid, Clawlings, Shellfolk and Lanterns.
+// Clawlings, Shellfolk and Lanterns share one 40-unit grid.
 //
 // Platform-neutral on purpose. Shapes are plain data (path data, circles,
 // ellipses, rects and groups), motion is keyframe data, and the choice a person
@@ -7,8 +6,7 @@
 // (`packages/ui/src/Avatar.tsx`) turns a scene into SVG and the keyframes into
 // CSS; the iOS app can turn the same scene into `react-native-svg` elements.
 //
-// This file imports nothing, so the design prototype can load it with its
-// types stripped (`docs/design/prototype/js/creatures.js`).
+// The static site loads this file with its types stripped, so it must stay import-free.
 
 // Families, parts and colours ----------------------------------------------------------
 

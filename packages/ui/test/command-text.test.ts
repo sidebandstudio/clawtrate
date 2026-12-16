@@ -1,4 +1,4 @@
-// A copyable command wraps only between words (docs/design/standard.md, rule 25): each word is drawn
+// A copyable command wraps only between words (AGENTS.md#ui-standard, rule 25): each word is drawn
 // whole, the spaces between them stay plain text. That Copy copies the command exactly is in
 // copied.test.ts, with its check.
 import { createElement } from "react";

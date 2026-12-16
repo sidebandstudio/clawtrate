@@ -1,7 +1,3 @@
-// The app's few building blocks, in the design's tokens (visual-language.md,
-// sections 3 and 4): text in one family and two weights, pill buttons, round
-// icon buttons and the status dot.
-
 import type { ComponentProps, ComponentRef, ReactNode, Ref } from "react";
 import {
   Pressable,

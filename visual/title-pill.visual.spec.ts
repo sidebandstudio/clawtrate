@@ -1,4 +1,4 @@
-// The chat's title pill (visual-language.md, section 8) with a task whose title is long enough to
+// The chat's title pill with a task whose title is long enough to
 // be cut: as wide as its words up to 480 px, and inside a narrow pane, between the header's two
 // sides. The bot's name never shrinks.
 import { test, type Page } from "@playwright/test";

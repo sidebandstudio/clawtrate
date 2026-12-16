@@ -1,4 +1,4 @@
-/* Creatures (visual-language.md, section 5). Each part's pose and motion come
+/* Creatures. Each part's pose and motion come
    from the shared spec as inline styles; the keyframes are added once by
    `Avatar.tsx`. This file holds what the spec leaves to the page. */
 

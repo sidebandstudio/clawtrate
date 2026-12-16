@@ -1,7 +1,7 @@
 // What a task's menu offers and says, apart from how it is drawn: the desktop's rail draws it
 // (Rail.tsx, RailActions.tsx) and so does the iPhone's task list (apps/mobile). Which actions
 // apply, in their order, their words, the questions before archiving a working task and before
-// deleting one, and the words of the Archived group (visual-language.md, section 7; F-022, F-056,
+// deleting one, and the words of the Archived group (F-022, F-056,
 // F-277, F-278, F-424).
 
 import { ACTIVE_RUN_MESSAGE, type Task } from "@clawtrate/core";

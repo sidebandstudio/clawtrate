@@ -1,6 +1,5 @@
-// Where the iPhone app puts its screens (docs/decisions.md, The iOS app;
-// visual-language.md, section 12). Every iPhone, and iPhone Duo folded, shows
-// one screen at a time. iPhone Duo unfolded, its inner display, shows the list
+// Every iPhone, including a folded iPhone Duo, shows one screen at a time
+// (docs/decisions.md, The iOS app). On its inner display iPhone Duo shows the list
 // (Home or a bot's tasks) and the chat side by side. Pure, so the unit tests
 // cover each shape of window.
 

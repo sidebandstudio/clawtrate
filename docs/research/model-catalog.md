@@ -1,6 +1,6 @@
 # The model list: where it comes from and how it gets newer
 
-Why a bot's Model menu can miss models a provider already offers, checked against OpenClaw 2026.10.6, the version `docs/decisions.md` names, and against OpenClaw 2026.11.6, the newest release on npm when this was written. It is the evidence behind parity rows F-478, F-533 and F-534 and the Model menu of `docs/design/bots.md` section 9.
+Why a bot's Model menu can miss models a provider already offers, checked against OpenClaw 2026.10.6, the version `docs/decisions.md` names, and against OpenClaw 2026.11.6, the newest release on npm when this was written. It is the evidence behind parity rows F-478, F-533 and F-534.
 
 How to read the citations, as in `steer-stop.md`:
 

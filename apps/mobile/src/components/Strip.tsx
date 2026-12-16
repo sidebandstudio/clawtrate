@@ -1,4 +1,4 @@
-// The status strip (visual-language.md, section 11): one compact pill that says
+// The status strip: one compact pill that says
 // what happened to the connection while the shell keeps what it has. Its state
 // and words are defined in `presentation/strip.ts`. On the phone it sits
 // under the top controls of every shell screen, so a dropped connection is said

@@ -167,7 +167,7 @@ describe("F-563: a link to a task", () => {
   });
 });
 
-describe("a bot's row opens its main conversation (docs/design/bot-opens-main.md)", () => {
+describe("a bot's row opens its main conversation", () => {
   const main = task("agent:otto:main", 50, { isMain: true });
   const disk = task("agent:otto:disk", 300);
   const logs = task("agent:otto:logs", 200);

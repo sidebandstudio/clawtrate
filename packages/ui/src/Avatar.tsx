@@ -16,7 +16,7 @@ import {
 import { useId, useInsertionEffect, useState, type CSSProperties, type ReactElement } from "react";
 import "./styles/avatars.css";
 
-// Bot avatars (visual-language.md, section 5): Clawtrate's creatures, drawn as
+// Bot avatars: Clawtrate's creatures, drawn as
 // inline SVG from the shared spec in `@clawtrate/core` (`avatar.ts`). A bot
 // that chose none gets the Clawling its id gives; a bot whose gateway identity
 // carries its own picture shows the picture in a circle.

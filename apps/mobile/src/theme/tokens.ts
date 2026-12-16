@@ -1,8 +1,5 @@
-// The design's tokens for React Native (docs/design/visual-language.md, section
-// 2). React Native does not read CSS, so the values are written here under the
-// same names as `packages/ui/src/styles/tokens.css`. A unit test checks those
-// shared values. Mobile-only colors are declared separately. Sizes are the
-// touch sizes of section 12 where the design gives one.
+// React Native cannot read CSS. The design test compares every shared value
+// with the same name in packages/ui/src/styles/tokens.css.
 
 export const SHARED_COLOR_TOKENS = [
   "bg",
@@ -128,7 +125,7 @@ export const SIZE_TOKENS = {
   "avatar-pill": 22,
 } as const;
 
-/** The phone's own sizes (section 12): rows and avatars at touch size, text one step larger. */
+/** The phone's own sizes: rows and avatars at touch size, text one step larger. */
 export const TOUCH = {
   /** A bot row. */
   row: 68,
@@ -140,11 +137,11 @@ export const TOUCH = {
   bodyText: 17,
   /** Round buttons. */
   roundButton: 40,
-  /** The connection screens' buttons and fields (section 4, `data-size="lg"`). */
+  /** The connection screens' buttons and fields. */
   large: 48,
   /** The connection screens' column. */
   column: 360,
-  /** A search result's row, at least, and its avatar (search.md §11). */
+  /** A search result's row, at least, and its avatar. */
   searchRow: 56,
   avatarSearch: 32,
   /** The search field's pill. */

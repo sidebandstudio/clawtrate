@@ -83,7 +83,7 @@ describe("text contrast (C6)", () => {
   for (const [name, tokens] of Object.entries(themes)) {
     it(`${name} secondary text reaches 4.5:1 on the selected task inside an open bot`, () => {
       // The open bot's block is 55% of the hover fill over the rail; the current
-      // task's fill sits on that (visual-language.md, section 13).
+      // task's fill sits on that.
       const rail = parse(tokens["bg-rail"]!, [0, 0, 0]);
       const hover = /^rgba\((.+),\s*([\d.]+)\)$/.exec(tokens["bg-hover"]!)!;
       const group = parse(`rgba(${hover[1]}, ${Number(hover[2]) * 0.55})`, rail);

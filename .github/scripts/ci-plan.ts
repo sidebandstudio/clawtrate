@@ -48,6 +48,7 @@ export const KNOWN = [
   ".prettierignore",
   ".prettierrc.json",
   "AGENTS.md",
+  "CLAUDE.md",
   "CONTRIBUTING.md",
   "CREDITS.md",
   "LICENSE",

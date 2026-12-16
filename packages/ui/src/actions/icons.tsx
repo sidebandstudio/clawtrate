@@ -1,6 +1,3 @@
-// The icon of each kind of action, drawn for this app on the 16 px grid of
-// `icons.tsx` (the design's own marks, docs/design/prototype/js/icons.js).
-
 import type { ActionIcon } from "@clawtrate/core";
 import { KIND_ICON_PATHS as PATHS } from "./icon-paths.ts";
 

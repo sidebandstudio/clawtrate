@@ -1,7 +1,4 @@
-// The path of each kind of action's icon, drawn for this app on the 16 px grid of
-// `icons.tsx` (the design's own marks, docs/design/prototype/js/icons.js), apart from the
-// component, so the desktop and the iPhone draw the same marks.
-
+// The iPhone and desktop render these paths on the same 16 px grid.
 import type { ActionIcon } from "@clawtrate/core";
 
 export const KIND_ICON_PATHS: Record<ActionIcon, string> = {

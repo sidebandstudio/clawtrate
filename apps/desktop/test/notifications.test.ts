@@ -955,7 +955,7 @@ describe("the desktop host's notifications", () => {
   });
 });
 
-describe("quiet hours on the desktop host (docs/design/notifications.md, section 7)", () => {
+describe("quiet hours on the desktop host", () => {
   const NIGHT = { on: true, from: { hour: 22, minute: 0 }, to: { hour: 8, minute: 0 } };
   const night = fileOf([], { quiet: NIGHT });
   // Marlow's `a` asks while Pip's `b` runs; then `b` is answered (running again), and `c` ends.
@@ -1189,7 +1189,7 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
   });
 });
 
-describe("a task's own setting on the desktop host (docs/design/notifications.md, section 8)", () => {
+describe("a task's own setting on the desktop host", () => {
   const listed = () => state([task("agent:marlow:a"), task("agent:pip:b")]);
 
   async function listedHost(options: Parameters<typeof host>[0] = {}) {

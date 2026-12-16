@@ -24,4 +24,4 @@ Closes #
 
 ## How it was checked
 
-<!-- The checks you ran and what they showed, and anything you could not check. Interface changes need before and after screenshots at desktop and phone width. -->
+<!-- The checks you ran and what they showed, and anything you could not check. For an interface change, run `pnpm design:check` and compare before and after screenshots at desktop and phone width against AGENTS.md#ui-standard. -->

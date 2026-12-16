@@ -34,25 +34,7 @@ Every document in the repository, by what you want to do.
 
 ## Design
 
-- [The UI standard](design/standard.md): the one list every screen is built and checked against, on the desktop and the iPhone.
-- [Visual language](design/visual-language.md): tokens, type, surfaces, the rail and the plain transcript.
-- [Conversation](design/conversation.md): how a running turn looks, moves and reads.
-- [Work pane](design/work-pane.md): what sits beside the conversation, a task's files and what a bot made.
-- [A bot's main conversation](design/bot-opens-main.md): a bot's row opens its main conversation, with its other tasks under it.
-- [Bots](design/bots.md): creating a bot on an account, a bot's settings and its account.
-- [Controls](design/controls.md): what each bot may do, what it remembers, where it runs and what it uses.
-- [Machines](design/machines.md): one home for every bot, each working on a machine the person chooses, and what happens while that machine is away.
-- [Routines](design/automation.md): a bot's scheduled messages, their runs, the calendar and the editor.
-- [Search](design/search.md): the Cmd/Ctrl+K palette, what each source covers, opening a result in its place, and the iPhone's scopes.
-- [Links into a bot's chat](design/links.md): a Clawtrate link that opens a bot's chat with text ready to send.
-- [Bots in Clawtrate](design/bots-in-clawtrate.md): what a bot knows about the app it lives in, the tools it has to change things there, and what happens to each change.
-- [Doing, not asking](design/doing-not-asking.md): every place Clawtrate asks a person, and what each becomes under the rule that only something destructive asks.
-- [Title bar](design/titlebar.md): the mark, wordmark and Beta pill, the update button's states and the gear for Settings.
-- [Notifications on the desktop](design/notifications.md): when a bot finishes or waits for the person, and what choosing the notification opens.
-- [Notifications on the iPhone](design/push.md): how a notification reaches a closed phone, what it may say, asking for permission, opening the right task, the badge, quiet hours and Live Activities.
-- [Prototype](design/prototype/README.md): static pages that show the design working.
-
-Many design documents were written for the gateway path and still name its facts. Where one disagrees with the engine, the engine and [The engine](engine-v2.md) win.
+The [UI standard](../AGENTS.md#ui-standard) applies across the repository. Run `pnpm design:check` for the design tests and see [the behavior checklist](parity.md) for individual flows.
 
 ## Research
 
@@ -61,7 +43,7 @@ Many design documents were written for the gateway path and still name its facts
 - [Addresses handed to the client](research/remote-content.md): every picture, link, file, page and sign-in address the app can be handed, and what Electron, the browser and iOS can enforce.
 - [The model list](research/model-catalog.md): where the gateway's model list came from and how it got newer.
 
-The research and designs for the gateway path alone (setting up and connecting to OpenClaw, its plugins, its settings, the development gateway) were removed from `docs/` once the app ran on its engine. Git history keeps them. Clawtrate is an independent project and is not affiliated with OpenClaw.
+Git history keeps the retired feature notes cited in older code comments and the research specific to the gateway. Clawtrate is an independent project and is not affiliated with OpenClaw.
 
 ## Writing docs
 

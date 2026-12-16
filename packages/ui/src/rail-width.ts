@@ -124,7 +124,7 @@ export function writeRailUnfolded(width: number | null): void {
 
 /**
  * At every width a bot's name keeps its letters longest: its label gives way first, down to a few
- * letters, and is taken out of view once the name would be cut too (docs/design/standard.md, 7).
+ * letters, and is taken out of view once the name would be cut too (AGENTS.md#ui-standard, 7).
  * A label out of view stays in its row's accessible name. Measured whenever the sidebar's width or
  * its rows change, a drag included, without a render.
  */

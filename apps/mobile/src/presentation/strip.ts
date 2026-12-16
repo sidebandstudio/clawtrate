@@ -1,6 +1,3 @@
-// The status strip's state and words (docs/design/visual-language.md, section 11),
-// derived from state the shell already has.
-
 import {
   LIVE_UPDATES_NOT_STARTED,
   type BridgeCommand,
@@ -215,7 +212,7 @@ export const STRIP_DETAIL_LABEL = "Gateway's message";
 export const detailLabel = (on?: string) =>
   on === undefined ? STRIP_DETAIL_LABEL : `Message from ${on}`;
 
-/** The strip's height at the usual text size (visual-language.md, section 11), in points. */
+/** The strip's height at the usual text size, in points. */
 export const STRIP_HEIGHT = 34;
 /** The strip's buttons are 26 points tall; each one's touch reaches 44 (`tap-min`). */
 export const STRIP_BUTTON_HEIGHT = 26;

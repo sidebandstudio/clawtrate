@@ -1,6 +1,5 @@
 /* Design tokens. Neutral greys with no tint; the accent comes from the logo's
-   mint (#3ee6c1), with a deeper shade in light theme so text keeps contrast.
-   docs/design/visual-language.md, section 2, explains every value. */
+   mint (#3ee6c1), with a deeper shade in light theme so text keeps contrast. */
 
 :root {
   --font-ui: "Figtree Variable", "Figtree", ui-sans-serif, system-ui, sans-serif;

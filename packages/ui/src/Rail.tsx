@@ -738,16 +738,13 @@ export function Rail({
   onOpenSettings: (section?: SettingsSection) => void;
   /** Settings' keys as this platform names them, for the gear's tooltip. */
   settingsKeys?: string;
-  /**
-   * "New bot" in the "+" menu (visual-language.md section 7, bots.md section
-   * 3); absent, with the "+" itself, when the connection may not write.
-   */
+  /** Hide the "+" menu and New bot when the connection cannot write. */
   onNewBot: (() => void) | null;
-  /** "Duplicate…" in a bot's menu (bots.md section 24); absent where the host offers no copy. */
+  /** Hide Duplicate… where the host offers no copy. */
   onDuplicateBot?: ((bot: Bot) => void) | null;
   /** Why Duplicate… isn't offered on this connection, for a bot of this name; null when it is. */
   duplicateReason?: (name: string) => string | null;
-  /** "Export…" in a bot's menu (section 26): it only reads, so every tier has it. */
+  /** Export… only reads, so every tier has it. */
   onExportBot?: ((bot: Bot) => void) | null;
   /** "Import a bot…" in the gateway menu and the "+" menu (section 26). */
   onImportBot?: (() => void) | null;

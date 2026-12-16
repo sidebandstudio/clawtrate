@@ -1,8 +1,5 @@
-// What the rail does to tasks and to its arrangement (visual-language.md,
-// section 7; parity F-054 to F-060, F-277, F-278, F-424, F-014, F-016, F-022):
-// new, rename in place, pin, mark unread or read, settle into the bot's
-// Settled group (the engine's archive), reopen (its restore), delete, and the
-// dialogs that confirm or name.
+// The rail calls the engine's archive and restore actions Settle and Reopen
+// (parity F-054 to F-060, F-277, F-278, F-424, F-014, F-016, F-022).
 // Every action is the engine's (`task-actions.ts`), asked only when the person
 // chooses it; on a read-only connection the rail offers none of them.
 

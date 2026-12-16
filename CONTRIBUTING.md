@@ -36,6 +36,8 @@ Never point a check or a development run at your own agent programs, their homes
 
 ## Checks
 
+For any visible change, follow the [UI standard](AGENTS.md#ui-standard). Run `pnpm design:check` for the design tests alone and review the before and after pictures against the standard.
+
 All of these must pass before work is handed over:
 
 ```bash

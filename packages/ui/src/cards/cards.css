@@ -1,10 +1,3 @@
-/* The cards in the transcript: approvals, questions, and the Messaged cards
-   for bots and for T3 Code (conversation.md sections 9 to 13). Taken from the
-   design's prototype (docs/design/prototype/css/conversation.css), on the
-   tokens in styles/tokens.css. Rules are scoped to the cards, so the rest of
-   the conversation keeps its own. State lives in attributes: data-state on a
-   card, the open attribute on anything that expands. */
-
 /* Shared parts ------------------------------------------------------------- */
 
 .card {

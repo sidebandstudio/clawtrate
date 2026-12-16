@@ -1882,7 +1882,7 @@ test.describe("Messaged T3 Code cards", () => {
       /^T3 Code· the call returned\d+:\d\d [AP]M$/,
     );
     // The heading says Call made once; what the return can't show sits behind its "i"
-    // (docs/design/standard.md, 16 and 20).
+    // (AGENTS.md#ui-standard, 16 and 20).
     const reply = card.locator(".exchange-item").nth(1);
     await expect(reply.locator(".exchange-note")).toHaveCount(0);
     const behind = reply.getByText("Its return doesn't show that the work is finished.");
@@ -1929,7 +1929,7 @@ test.describe("Messaged T3 Code cards", () => {
     const card = page.getByTestId("t3-card");
     await expect(card.locator("summary .state")).toHaveText("Call made");
     await card.locator("summary").click();
-    // The outcome is the heading's alone (docs/design/standard.md, 16).
+    // The outcome is the heading's alone (AGENTS.md#ui-standard, 16).
     await expect(card.locator(".exchange-continue")).toHaveText([
       "Work handed to T3 Code may continue there.",
     ]);

@@ -1,5 +1,5 @@
 // The routine editor reads cron expressions with croner, the gateway's own parser, so its checks
-// and its preview say what the gateway will do (docs/design/automation.md, section 9). That holds
+// and its preview say what the gateway will do. That holds
 // only while `@clawtrate/ui` pins the croner version every OpenClaw the project tests against
 // runs (#751).
 import { existsSync, readFileSync } from "node:fs";
@@ -47,7 +47,7 @@ it("@clawtrate/ui pins the croner version every listed OpenClaw runs", () => {
     ui,
     `${runs.join(", ")}, and packages/ui/package.json pins croner ${ui}. ` +
       `Pin croner to exactly ${croners[0]} there, run pnpm install, and update the croner version in ` +
-      `docs/design/automation.md and docs/decisions.md. Croner moves only with the OpenClaw versions.`,
+      `docs/decisions.md. Croner moves only with the OpenClaw versions.`,
   ).toBe(croners[0]);
 });
 

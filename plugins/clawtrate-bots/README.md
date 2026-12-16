@@ -1,6 +1,6 @@
 # clawtrate-bots
 
-Clawtrate's plugin for bots. Two designs: `docs/design/main-bot-onboarding.md`, sections 5 to 10 (the records), and `docs/design/bots-in-clawtrate.md` (#669: where a run came from, the read tools and the holds).
+Clawtrate's plugin for bot records, tools and permissions (#669).
 
 So far:
 
@@ -43,7 +43,7 @@ Three keyed stores in the gateway's database (`lib/records.js`): the ledger in a
 - **Cleanup** runs at startup and hourly. Proposals expire after 24 hours. The ledger retains settled proposals and revoked grants for 30 days. A stored version can be reclaimed once the sweep has observed it without a ledger reference for a full hour.
 - **The journal** (`lib/apply.js`, design §9) holds one immutable entry per confirmed effect, keyed by proposal or Undo, claim attempt and field, written right after the gateway confirms the write and then attached to the claim in the ledger. A claim reserves one space per field (at most 1,000, entries and reservations together), and settling releases the rest. A step is applied only when its entry is attached; one that may have been written without an entry is `unknown`, and the steps after it aren't written. At startup, recovery settles claims a stopped process left `committing`: it finds their entries by key and attaches them, before retention runs. Entries leave after 90 days, or sooner, oldest first, when a claim needs room and their Undo is no longer offered. The orphan sweep scans only the versions, so it never sees an entry still waiting for its reference.
 - **Undo** has its own version, by an id derived from the entry it undoes, so a retry finds the first. It reads the field once and writes the journaled value back under that read's token only when the field still holds the journaled result. It's offered for 7 days, until the next change to the same field.
-- **When the store fills,** new records are refused with `records-full` until cleanup frees a slot. Active grants can keep the store full beyond 30 days. The cleanup protocol and capacity estimates are in [design §9](../../docs/design/main-bot-onboarding.md#9-for-the-avatar-studio-describe-and-proposal-records).
+- **When the store fills,** new records are refused with `records-full` until cleanup frees a slot. Active grants can keep the store full beyond 30 days.
 
 ## Where a run came from
 

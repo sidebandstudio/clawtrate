@@ -1,8 +1,3 @@
-// The connection screens (visual-language.md, section 10, at phone size): the
-// welcome and setup-code screens, the engine's connecting and can't-reach screens,
-// the notice for an engine on another version, and the ended session. The row of
-// creatures stands at the foot.
-
 import type { ConnectionState } from "@clawtrate/core";
 import { ENSEMBLE, showEnsemble } from "../presentation/ensemble.ts";
 import {

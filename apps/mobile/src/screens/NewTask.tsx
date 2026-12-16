@@ -1,6 +1,5 @@
-// A new task's chat before the task exists (visual-language.md, section 8, "A new task with no
-// messages"): the bot's avatar and name and what Send does, with the composer ready where
-// the connection writes, and the read-only line with its request for access where it doesn't.
+// Before a task exists, the chat offers the composer if the connection can write
+// and a request for access otherwise.
 // The first message creates the task by core's rules (`createTask`): one task however often Send
 // is pressed. While core creates it, the message shows with what became of it
 // (`creationRow`): refused, Send again under the same key or Dismiss; not known, core's warning

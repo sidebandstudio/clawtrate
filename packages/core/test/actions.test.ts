@@ -1,8 +1,4 @@
-// The reading of an action (docs/design/conversation.md, sections 7 and 8).
-// Envelopes are cut from the scenario check's records (docs/decisions.md,
-// "What each kind of tool call looks like") and from the design's samples
-// (docs/design/prototype/js/samples.js); every name and text is invented.
-
+// The scenarios in docs/decisions.md use invented names and text.
 import { describe, expect, it } from "vitest";
 import {
   retentionAccount,

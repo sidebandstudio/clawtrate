@@ -1,4 +1,4 @@
-// visual-language.md section 5: every creature family in every state at every
+// Every creature family in every state at every
 // size the app draws avatars at, with the state ring and badge, in dark (the
 // default) and light; the fine detail dropped below 21 px; and a still pose
 // per state, never a frame from the middle, when motion is reduced.

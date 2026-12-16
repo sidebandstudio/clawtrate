@@ -11,6 +11,7 @@
     "format": "prettier --write .",
     "typecheck": "node tools/typecheck.ts",
     "test": "vitest run",
+    "design:check": "vitest run test/ui-standard.test.ts packages/ui/test/contrast.test.ts packages/ui/test/appearance-contrast.test.ts apps/mobile/test/design.test.ts",
     "test:older-clients": "vitest run -c vitest.older-clients.config.ts",
     "ci:plan": "node .github/scripts/ci-plan.ts",
     "bounds": "vitest run apps/desktop/test/documented-bounds.test.ts",

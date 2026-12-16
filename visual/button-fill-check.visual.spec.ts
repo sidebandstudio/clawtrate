@@ -1,4 +1,4 @@
-// The fixture's rule 8 check (docs/design/standard.md): a button that is not `quiet` has a fill
+// The fixture's rule 8 check (AGENTS.md#ui-standard): a button that is not `quiet` has a fill
 // that shows on its surface. Each case is a card of its own; the check compares colours as they
 // land, so a fill that lets the card through is no fill.
 import { expect, test, type Page } from "@playwright/test";

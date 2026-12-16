@@ -1,4 +1,4 @@
-// The shell's behaviour on fixed state (visual-language.md, section 14, step 9).
+// The shell's behaviour on fixed state.
 // These need no gateway; e2e/preview.spec.ts checks the same shell against one.
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { STARTER_BOTS } from "../packages/core/src/starter-bots.ts";

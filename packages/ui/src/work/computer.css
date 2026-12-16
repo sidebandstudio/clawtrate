@@ -1,8 +1,3 @@
-/* The Work pane's Computer tab (docs/design/work-pane.md, Part 3): the tile,
-   the full view and its control bar, and
-   commands. The prototype's rules (docs/design/prototype/css/work.css), on
-   the app's tokens. */
-
 /* The tile and the full view are dark in either theme: the dark theme's tokens. */
 .computer-dark {
   color-scheme: dark;

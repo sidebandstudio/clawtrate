@@ -1,12 +1,9 @@
 // Your message while core's outbox holds it (presentation/outbox.ts), or while core creates the
 // task it starts: right-aligned, in the raised fill until the gateway accepts it and in your
 // colour then, with the line about its delivery, the gateway's words when it refused it, and
-// its buttons (Resend and Delete, and the like) under it, aligned to the right as
-// visual-language.md, section 8 has it, and why the last press on one did nothing (`note`). Its
-// files are under its words. VoiceOver reads the
-// message with its state; a message that is files alone has its state read from the line, which
-// says Sent too once the gateway takes it. Its
-// ">" lines read as block quotes, as they will once sent (`SentText`).
+// the reason an action failed (`note`) above the buttons. VoiceOver reads the message with
+// its state. When a message has only files, the delivery line supplies the state, including
+// Sent once the gateway accepts it. Quoted lines use the same `SentText` as sent messages.
 
 import type { ReactNode } from "react";
 import { View } from "react-native";

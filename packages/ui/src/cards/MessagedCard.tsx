@@ -488,7 +488,7 @@ export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRa
   if (key === "call-made") {
     const replied = !!card.result && card.result.text.trim() !== "";
     // The heading already says Call made, and the sent side may carry the card's one grey
-    // sentence (docs/design/standard.md, 16 and 20): what the return can't show sits behind an "i".
+    // sentence (AGENTS.md#ui-standard, 16 and 20): what the return can't show sits behind an "i".
     cameBack = (
       <li className="exchange-item">
         {agent}

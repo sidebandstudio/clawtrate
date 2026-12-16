@@ -86,7 +86,7 @@ const one = (key: string, each: Task) => ({ [key.split(":")[1]!]: [each] });
 const between = (before: Task, after: Task, view: NoticeView = VIEW) =>
   noticesBetween(state(one(before.key, before)), state(one(after.key, after)), view);
 
-describe("what notifies (docs/design/notifications.md, section 3)", () => {
+describe("what notifies", () => {
   it("F-204 a run that ends says Finished., under the bot's name, with the task's name", () => {
     const [notice, ...rest] = between(running(), task(A, { status: "done" }));
     expect(rest).toEqual([]);

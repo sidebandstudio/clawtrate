@@ -1,5 +1,4 @@
-// The composer at the foot of a chat (visual-language.md, sections 8 and 12; conversation.md,
-// section 15): one rounded bar with the field, "Ask <Bot>", that grows to a limit, Stop beside
+// The chat composer holds the growing "Ask <Bot>" field, Stop beside
 // Send while a run this device can stop goes on, "Stopping…" once it is asked, and the Send
 // arrow once there is text. Send is the one send operation, as the desktop's: it takes the words
 // at once and leaves the field to the next ones; if core refuses them, they come back, ahead of

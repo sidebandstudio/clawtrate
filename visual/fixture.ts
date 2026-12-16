@@ -51,7 +51,7 @@ export const expect = baseExpect.extend({
 });
 
 /**
- * Breaks of the UI standard (docs/design/standard.md) that a picture can show and a page can
+ * Breaks of the UI standard (AGENTS.md#ui-standard) that a picture can show and a page can
  * measure, checked in every picture. Rule 6: inside a card a value that wraps goes under its
  * name, left-aligned; beside its name it sits at the row's right end on one line.
  */
@@ -141,7 +141,7 @@ async function shoot(
 
 /**
  * Scenes whose pictures hold a button, not the ordinary one, with no fill of its own on its
- * surface (rule 8 of docs/design/standard.md), each with what is broken. A prefix of the
+ * surface (rule 8 of AGENTS.md#ui-standard), each with what is broken. A prefix of the
  * picture's name.
  */
 const BARE_BUTTON_SCENES: Record<string, string> = {};

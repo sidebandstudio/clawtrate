@@ -1,4 +1,4 @@
-// A creature (visual-language.md, section 5) from core's `avatarScene`, drawn
+// A creature from core's `avatarScene`, drawn
 // with react-native-svg as `packages/ui/src/Avatar.tsx` draws it with SVG and
 // CSS. Each moving part plays its keyframes from `AVATAR_MOTIONS`; with iOS's
 // Reduce Motion on, nothing moves and a part with a still pose holds it.

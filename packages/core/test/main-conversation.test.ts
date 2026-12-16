@@ -13,7 +13,7 @@ function task(key: string, extra: Record<string, unknown> = {}): Task {
   return mapSessionRow({ key, updatedAt: 1, ...extra })!;
 }
 
-describe("a bot's main conversation (docs/design/bot-opens-main.md)", () => {
+describe("a bot's main conversation", () => {
   it("is the row the gateway marks main", () => {
     const main = task("agent:marlow:main");
     const tasks = [task("agent:marlow:dashboard:0001"), main];

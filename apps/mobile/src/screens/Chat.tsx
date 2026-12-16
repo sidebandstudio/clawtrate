@@ -1,5 +1,4 @@
-// A task's chat (visual-language.md, sections 8 and 12; conversation.md,
-// section 18). The bot's face and floating controls stay above the transcript.
+// The bot's face and floating controls stay above the transcript.
 // The status strip sits above the transcript, in its own space. A task opens
 // at its end, its name kept in the header under the bot's. The
 // stamps, your messages and the bot's as bubbles, the files you sent under your

@@ -1,4 +1,4 @@
-// The shared avatar spec (avatar.ts; visual-language.md section 5).
+// The shared avatar spec (avatar.ts).
 import { describe, expect, it } from "vitest";
 import {
   AVATAR_CHOICE_VERSION,

@@ -1,5 +1,4 @@
-/* Clawtrate's site. Colours, type and shapes come from docs/design/visual-language.md.
-   Dark is the default; light applies when a visitor chooses it (data-theme="light"). */
+/* Dark is the default; light applies when a visitor chooses it (data-theme="light"). */
 
 @font-face {
   font-family: "Figtree";

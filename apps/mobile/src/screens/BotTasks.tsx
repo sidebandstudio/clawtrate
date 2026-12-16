@@ -1,4 +1,4 @@
-// A bot's task list (visual-language.md, section 12): the bot's avatar and name,
+// A bot's task list: the bot's avatar and name,
 // then its task rows at touch size with the title, the time and at most one
 // mark. Back returns to the bot’s conversation. "New task", shown only where the connection
 // writes, opens the bot's empty chat. Beside the chat (iPhone Duo unfolded),

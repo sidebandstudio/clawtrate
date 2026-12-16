@@ -1,4 +1,4 @@
-// The shell's top band (visual-language.md, sections 8 and 12): no bar, round
+// The shell's top band: no bar, round
 // controls that float, and in a bot's screens the title pill with its avatar
 // and name between them; then the status strip.
 
