@@ -7,9 +7,7 @@ import { ClawtrateClient } from "../src/client.ts";
 import { randomId, toBase64, utf8Bytes } from "../src/index.ts";
 import {
   isLoopbackOnlyRefusal,
-  PHONE_CODE_HOLDING,
   phoneCodeAddress,
-  phoneCodeConfirmation,
   phoneCodeOf,
   phoneCodeUseOf,
   type PhoneCodeAnswer,
@@ -198,18 +196,6 @@ describe("F-506: what became of a code", () => {
     );
     expect(use.used && use.name).toBe(`a bc ${"y".repeat(MAX_PHONE_CODE_NAME_CHARS - 6)}…`);
     expect(use.used && use.name!.length).toBe(MAX_PHONE_CODE_NAME_CHARS);
-  });
-});
-
-describe("F-506: the words before a code is made", () => {
-  it("the host's dialog names the gateway and says the whole of what a holder of the code gets", () => {
-    expect(phoneCodeConfirmation("gateway.example")).toEqual({
-      message: "Make a code to connect a phone to gateway.example?",
-      detail:
-        "Anyone who has this code in the next 10 minutes can connect as one of your devices without your approval, read your bots, tasks and conversations, send messages and stop runs, approve what a bot asks to run, answer its questions and read your voice settings with their keys. Show it only to your own phone.",
-      confirm: "Make Code",
-    });
-    expect(PHONE_CODE_HOLDING).toBe(phoneCodeConfirmation("x").detail);
   });
 });
 

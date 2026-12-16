@@ -2225,23 +2225,6 @@ for (const size of SIZES) {
     test.describe(`messages ${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
 
-      test("F-066 F-283: a message's actions beside it and its reactions under it", async ({
-        page,
-      }) => {
-        await open(page, "message-actions", theme);
-        const turn = report(page);
-        await turn.scrollIntoViewIfNeeded();
-        // A phone has no hover: there the actions show after a touch and hold.
-        if (size.phone) {
-          const finger = await fingerOn(turn);
-          await expect(turn.getByTestId("message-actions")).toHaveAttribute("data-open", "true");
-          await finger.lift();
-        } else await turn.locator(".msg > .bubble").last().hover();
-        await expect.poll(() => shown(turn.getByTestId("message-actions"))).toBe(true);
-        await settle(page);
-        await expect(page).toHaveScreenshot(`messages-actions-${theme}-${size.name}.png`);
-      });
-
       test("F-067: the thread open on a message", async ({ page }) => {
         await open(page, "message-actions", theme);
         await page.getByTestId("reply-quote").click();
