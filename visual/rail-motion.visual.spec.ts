@@ -424,6 +424,19 @@ test.describe("the bot list's motion", () => {
     ONLY_TRANSFORM_AND_OPACITY((await seenMotion(page)).properties);
   });
 
+  test("F-624: opening chats above a held row cancels the drag", async ({ page }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await press(page, bot(page, "Marlow"));
+    const pip = (await bot(page, "Pip").boundingBox())!;
+    await page.mouse.move(pip.x + pip.width / 2, pip.y + pip.height / 2, { steps: 8 });
+    await expect.poll(() => standingAside(page)).toBeGreaterThan(0);
+    await bot(page, "Juniper").press("ArrowRight");
+    await expect(page.locator("[data-dragged]")).toHaveCount(0);
+    await page.mouse.up();
+    await allStill(page);
+    expect(await listOrder(page)).toEqual(LIST);
+  });
+
   test("F-624: a move by key glides the rows to their places, and keys pressed again mid-glide land every move", async ({
     page,
   }) => {

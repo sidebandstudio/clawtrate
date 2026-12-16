@@ -129,7 +129,7 @@ export function useRowDrag(options: {
   });
   const pending = useRef<Pending | null>(null);
   const detach = useRef<(() => void) | null>(null);
-  // Presses Escape put back while their pointer is still down, each waiting for its own release.
+  // Presses put back while their pointer is still down, each waiting for its own release.
   const putBack = useRef(new Set<() => void>());
   useEffect(() => {
     const waiting = putBack.current;
@@ -187,6 +187,7 @@ export function useRowDrag(options: {
       let scroller: HTMLElement = item;
       let view = { top: 0, bottom: 0, left: 0, right: 0 };
       let scrolledFrom = 0;
+      let expansion: MutationObserver | undefined;
 
       /** Lift the row: measure every row of its group where it stands now. */
       const lift = (): boolean => {
@@ -218,6 +219,9 @@ export function useRowDrag(options: {
         });
         press.from = press.to = rows.indexOf(item);
         if (press.from === -1) return false;
+        // Opening chats can shift the measured places without changing the order of the rows.
+        expansion = new MutationObserver(cancelDrag);
+        expansion.observe(scroller, { subtree: true, attributeFilter: ["aria-expanded"] });
         press.active = true;
         item.setAttribute("data-dragged", "");
         root.setAttribute("data-sorting", "");
@@ -331,11 +335,7 @@ export function useRowDrag(options: {
       const cancel = (event: globalThis.PointerEvent) => {
         if (event.pointerId === press.pointerId) end();
       };
-      const key = (pressed: KeyboardEvent) => {
-        if (pressed.key !== "Escape") return;
-        if (!press.active) return end();
-        pressed.preventDefault();
-        pressed.stopPropagation();
+      const cancelDrag = () => {
         end();
         // The row is back, but the pointer is still down: letting go is no click on the row either.
         // Only this pointer ends the wait, let go, cancelled, or pressed again (the release was
@@ -352,6 +352,13 @@ export function useRowDrag(options: {
         };
         for (const type of RELEASE) window.addEventListener(type, released, true);
         putBack.current.add(stop);
+      };
+      const key = (pressed: KeyboardEvent) => {
+        if (pressed.key !== "Escape") return;
+        if (!press.active) return end();
+        pressed.preventDefault();
+        pressed.stopPropagation();
+        cancelDrag();
       };
       // A held touch that drags doesn't also scroll the list.
       const touchMove = (touched: TouchEvent) => {
@@ -375,6 +382,7 @@ export function useRowDrag(options: {
       window.addEventListener("resize", lost);
       window.addEventListener("scroll", scrolled, true);
       detach.current = () => {
+        expansion?.disconnect();
         cancelAnimationFrame(frame);
         frame = 0;
         window.removeEventListener("pointermove", move);
