@@ -1,5 +1,6 @@
 // The rail's parts around its two lists: the bots on top and the open bot's tasks below them.
-// The bot list shows a few rows and scrolls; "All N bots" gives it the whole rail, with a filter.
+// The bot list takes the room there is and scrolls past it; "All N bots", offered when not every
+// bot fits, gives it the whole rail, with a filter.
 
 import type { Bot } from "@clawtrate/core";
 import {
@@ -12,9 +13,13 @@ import {
   type SVGProps,
 } from "react";
 import { Avatar } from "./Avatar.tsx";
+import { scrollToShow } from "./rail-room.ts";
 import { ChevronIcon, CloseIcon, SearchIcon } from "./icons.tsx";
 
-/** "All N bots" is offered from this many bots on: the list shows fewer rows than that before it scrolls. */
+/**
+ * Where the list can't be measured (nothing laid out), "All N bots" is offered from this many bots
+ * on. Laid out, it is offered when not every bot fits (rail-room.ts).
+ */
 export const ALL_BOTS_FROM = 5;
 
 function Icon({ children, className, ...props }: SVGProps<SVGSVGElement>) {
@@ -100,12 +105,14 @@ export type AllBots = ReturnType<typeof useAllBots>;
 
 /**
  * Keep the open bot's row in the bot list's view when the open bot changes, and say whether it is
- * scrolled out of view (`away`), so the tasks' heading can name the bot and bring it back.
+ * scrolled out of view (`away`), so the tasks' heading can name the bot and bring it back. `all`:
+ * every bot's view is open; closing it on the same open bot leaves the list as it was.
  */
 export function useOpenBotInView(
   roster: RefObject<HTMLElement | null>,
   botId: string | null,
   enabled: boolean,
+  all: boolean,
 ): { away: boolean; reveal: () => void } {
   // Said for the bot it was measured for: another bot open starts in view.
   const [away, setAway] = useState<{ bot: string; away: boolean } | null>(null);
@@ -113,20 +120,16 @@ export function useOpenBotInView(
     const scroller = roster.current;
     const row = scroller?.querySelector<HTMLElement>('[data-bot][aria-current="true"]');
     if (!scroller || !row) return;
-    const at = row.getBoundingClientRect();
-    const box = scroller.getBoundingClientRect();
-    const by =
-      at.top < box.top - 1
-        ? Math.floor(at.top - box.top)
-        : at.bottom > box.bottom + 1
-          ? Math.ceil(at.bottom - box.bottom)
-          : 0;
+    const by = scrollToShow(scroller, row);
     if (!by) return;
     const still = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? true;
     scroller.scrollBy({ top: by, behavior: smooth && !still ? "smooth" : "instant" });
   };
+  const last = useRef({ bot: botId, all });
   useLayoutEffect(() => {
-    if (enabled) reveal();
+    const back = last.current.all && last.current.bot === botId;
+    last.current = { bot: botId, all };
+    if (enabled && !back) reveal();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new open bot scrolls
   }, [botId, enabled]);
   useEffect(() => {

@@ -9,7 +9,15 @@
 // parse to its worker takes under 50 ms, and the press only compares the text with the form kept.
 // A page that draws such a file is too busy, on a slow machine, to take a press steadily.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  pressFileRow,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 
@@ -90,8 +98,7 @@ const readAs = (page: Page, text: string) =>
 
 async function openFile(page: Page, scene: string, name: string, body: string) {
   await openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed`, "dark");
-  await opener(page, name).scrollIntoViewIfNeeded();
-  await opener(page, name).click();
+  await pressFileRow(page, opener(page, name));
   await expect(reader(page)).toHaveAttribute("data-body", body);
   await settle(page);
 }

@@ -21,8 +21,6 @@
         - listitem:
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
     - listitem:
-      - button "Show all 5 bots": All 5 bots
-    - listitem:
       - heading "Tasks" [level=2]
       - button "New task"
       - list "Otto's tasks":
@@ -132,20 +130,15 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
-  - button "Bot settings" [pressed]
+  - button "Back"
+  - heading "Settings" [level=2]
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
-  - tablist "Work":
-    - tab "Library"
-    - tab "Instructions"
-    - tab "Details"
-    - tab "Computer"
   - region "Bot settings":
     - heading "About" [level=3]
-    - button "Instructions How it works, 4 lines · Personality, 1 line"
     - term: What it's for
     - definition:
       - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.

@@ -26,8 +26,6 @@
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
           - button "More for Quartermaster of the Family Calendar and Errands"
     - listitem:
-      - button "Show all 5 bots": All 5 bots
-    - listitem:
       - heading "Tasks" [level=2]
       - list "Otto's tasks":
         - listitem:

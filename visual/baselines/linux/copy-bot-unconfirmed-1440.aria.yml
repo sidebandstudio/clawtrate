@@ -23,8 +23,6 @@
         - listitem:
           - button "Pip copy, planning": Pip copy planning
     - listitem:
-      - button "Show all 6 bots": All 6 bots
-    - listitem:
       - heading "Tasks" [level=2]
       - button "New task"
       - list "Pip's tasks":
@@ -61,19 +59,15 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
-  - button "Bot settings" [pressed]
+  - button "Back"
+  - heading "Settings" [level=2]
   - button "Close work panel"
   - button "Change Pip's picture"
   - heading "Pip" [level=2]:
     - button "Pip. Rename": Pip
   - button "Change Pip's label, planning": planning
-  - tablist "Work":
-    - tab "Library"
-    - tab "Instructions"
-    - tab "Details"
   - region "Bot settings":
     - heading "About" [level=3]
-    - button "Instructions How it works, 4 lines · Personality, 1 line"
     - term: What it's for
     - definition:
       - 'button "What it''s for: Plans my week and reminds me of what''s coming up.. Change"': Plans my week and reminds me of what's coming up.

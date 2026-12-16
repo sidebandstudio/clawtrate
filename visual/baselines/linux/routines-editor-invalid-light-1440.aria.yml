@@ -21,8 +21,6 @@
         - listitem:
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
     - listitem:
-      - button "Show all 5 bots": All 5 bots
-    - listitem:
       - heading "Tasks" [level=2]
       - button "New task"
       - list "Otto's tasks":
@@ -158,14 +156,14 @@
         - text: Weekly reading list
       - text: Bot
       - combobox "Bot":
-        - option "Juniper" [selected]
+        - option "Juniper"
         - option "Marlow"
-        - option "Otto"
+        - option "Otto" [selected]
         - option "Pip"
         - option "Quartermaster of the Family Calendar and Errands"
       - text: Instructions
       - textbox "Instructions":
-        - /placeholder: What should Juniper do each time?
+        - /placeholder: What should Otto do each time?
         - text: Collect the articles I saved this week and list the three worth reading first.
       - text: Repeats
       - combobox "Repeats" [invalid]:

@@ -1847,15 +1847,16 @@ export function frame(): { width: number; data: Uint8Array; pointsWide: number |
 }
 
 // How `moves` tells motion from stillness (#500). Every creature's working pose loops every
-// WORKING_LOOP_MS and never holds a pose (`AVATAR_MOTIONS`), so a frame looks like the first only
-// when it lands at about the same point of the loop, or its mirror. By Marlow's bob alone, 4 px at
+// WORKING_LOOP_MS, and its typing body never holds a pose (`AVATAR_MOTIONS`), so a frame looks like
+// the first only when it lands at about the same point of the loop, or its mirror. Measured by the
+// bob the typing replaced (#3128), which moved about as far: by Marlow's bob alone, 4 px at
 // the iPhone's 3x, where a quarter pixel changes an edge's pixels by more than MOTION_TOLERANCE,
 // that is about one frame in seven. A frame is a whole-screen screenshot, decoded here. On a hosted
 // runner the first of a look took 8 to 19 s and each one after it 3 to 13 s, so the eight seconds
 // `moves` used to look could compare only one frame with the first.
 
 /** A creature's working pose repeats this often, in milliseconds. */
-export const WORKING_LOOP_MS = 600;
+export const WORKING_LOOP_MS = 2650;
 /** More than this in any channel of any pixel of the region is motion. */
 export const MOTION_TOLERANCE = 24;
 /**
@@ -1865,7 +1866,7 @@ export const MOTION_TOLERANCE = 24;
 export const MOVES_FRAMES = 6;
 /**
  * How long `moves` looks at the least after its first frame before it says still, as it did
- * before: thirteen loops, so a hitch in the app shorter than this isn't taken for a still avatar.
+ * before: three loops, so a hitch in the app shorter than this isn't taken for a still avatar.
  */
 export const MOVES_MIN_MS = 8_000;
 /**

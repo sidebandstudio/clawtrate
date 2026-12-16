@@ -901,6 +901,7 @@ export type OutgoingMessage = {
   attachments: OutgoingAttachmentInfo[];
   /** The gateway's id of the message this one replies to (`chat.send` `replyToId`, F-067). */
   replyToId?: string;
+  quotes?: TranscriptItem["quotes"];
   /**
    * The gateway's id of the session its task's history came from when it was written
    * (`TaskActivity.sessionId`), kept through this client's own sends of it, and set anew when the

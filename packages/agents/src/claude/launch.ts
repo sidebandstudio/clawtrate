@@ -61,7 +61,6 @@ import type {
   NameTaskInput,
   OpenSessionInput,
   PermissionMode,
-  TurnFailure,
 } from "../adapter.ts";
 import { askPrompt } from "../ask.ts";
 import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
@@ -336,20 +335,22 @@ export function claudeAskCall(
 }
 
 function claudePrintCall(
-  input: Pick<NameTaskInput, "env" | "home" | "cwd">,
+  input: NameTaskInput | AskOnceInput,
   executable: string,
   options: { readonly managedToolServers: boolean; readonly saveless: boolean },
   model: string,
   stdin: string,
 ): ProgramCall {
+  const question = "prompt" in input ? input : undefined;
   return {
     command: executable,
     args: [
       "-p",
       "--output-format",
-      "json",
+      ...(question ? ["stream-json", "--verbose", "--include-partial-messages"] : ["json"]),
       "--model",
       model,
+      ...(question?.effort === undefined ? [] : ["--effort", question.effort]),
       "--tools",
       "",
       "--settings",
@@ -365,6 +366,9 @@ function claudePrintCall(
     stdin,
   };
 }
+
+/** Which launch option Claude Code refused, when it names one on standard error. */
+export const refusedOption = (stderr: string) => /option '--(model|effort)\b/.exec(stderr)?.[1];
 
 /** The reply in a print-mode call's JSON: its result, or nothing when it failed or printed none. */
 export function claudeNameOf(stdout: string): string | undefined {
@@ -382,32 +386,36 @@ export function claudeNameOf(stdout: string): string | undefined {
 }
 
 /**
- * A question's end in a print-mode call's JSON: its answer, or the failure its result reports, told
- * by the API's status as a turn's is (429 a usage limit, 401 a sign-in, 404 the model); undefined
- * when it printed no result.
+ * The result event's stop_reason comes from the Messages API. An API error has its own
+ * status, even on subtype "success".
  */
-export function claudeAskOf(stdout: string): AskOnceAnswer | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout);
-  } catch {
-    return undefined;
+export function claudeAskOf(fields: Record<string, unknown>): AskOnceAnswer {
+  const answer =
+    fields.is_error !== true && typeof fields.result === "string" ? fields.result : undefined;
+  if (answer === undefined && fields.api_error_status != null) {
+    switch (fields.api_error_status) {
+      case 429:
+        return { failure: { kind: "usage_limit" } };
+      case 401:
+        return { failure: { kind: "not_signed_in" } };
+      case 404:
+        return { failure: { kind: "model_refused" } };
+      default:
+        return { failure: { kind: "other" } };
+    }
   }
-  const result: unknown = Array.isArray(parsed) ? parsed.at(-1) : parsed;
-  if (typeof result !== "object" || result === null) return undefined;
-  const fields = result as Record<string, unknown>;
-  if (fields.type !== "result") return undefined;
-  if (fields.is_error !== true && typeof fields.result === "string")
-    return { answer: fields.result };
-  const status = fields.api_error_status;
-  const kind: "usage_limit" | "not_signed_in" | "model_refused" | "other" =
-    status === 429
-      ? "usage_limit"
-      : status === 401
-        ? "not_signed_in"
-        : status === 404
-          ? "model_refused"
-          : "other";
-  const failure: TurnFailure = { kind };
-  return { failure };
+  switch (fields.subtype) {
+    case "error_max_turns":
+    case "error_max_budget_usd":
+    case "error_max_structured_output_retries":
+      return { failure: { kind: "program_limit" } };
+  }
+  if (fields.stop_reason === "refusal" || fields.stop_reason === "max_tokens") {
+    const kind = fields.stop_reason === "refusal" ? "declined" : "incomplete";
+    return {
+      failure: { kind, ...(answer === undefined ? {} : { answerChars: answer.trim().length }) },
+    };
+  }
+  if (answer !== undefined) return { answer };
+  return { failure: { kind: fields.is_error === true ? "incomplete" : "other" } };
 }

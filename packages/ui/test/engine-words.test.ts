@@ -27,7 +27,6 @@ import {
   removesHeading,
   resultView,
 } from "../src/bots/delete-words.ts";
-import { instructionsAbout } from "../src/bots/Instructions.tsx";
 import { approvalView, resolvedView } from "../src/cards/model.ts";
 import { rawPlace } from "../src/cards/raw-format.ts";
 import { settlingRaw } from "../src/cards/raw.ts";
@@ -320,13 +319,6 @@ describe("each changed line, on the engine and on a gateway", () => {
       "Couldn't confirm creation. This Mac lists a bot called Otto. Open it to review it.",
     );
     expect(elsewhereLine("gateway")).toMatch(/another machine/);
-  });
-
-  it("a bot's instructions name its agent", () => {
-    expect(instructionsAbout("Otto", "Claude Code")).toBe(
-      "What Otto was told: how it works (AGENTS.md) and its personality (SOUL.md). Claude Code decides when it reads these files and how much of them it uses. Memory is separate, under Memory.",
-    );
-    expect(instructionsAbout("Otto")).toMatch(/as the gateway has them/);
   });
 
   it("a message read whole", async () => {

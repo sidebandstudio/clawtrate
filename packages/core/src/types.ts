@@ -1,12 +1,13 @@
 // View models the interface renders. Gateway payloads are mapped into these in
 // mapping.ts and runs.ts; nothing outside core needs to know the wire shapes.
 
+import type { ReplyQuote } from "./quotes.ts";
 import type { HelpState } from "./diagnostics.ts";
 import type { NewBotLine } from "./bot-requests.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OpenClawUpdateState } from "./openclaw-update.ts";
 import type { DeviceRequestsState } from "./device-approval.ts";
-import { initialAccountsState, type AccountsState } from "./accounts.ts";
+import { initialAccountsState, type AccountsState, type CatalogModel } from "./accounts.ts";
 import { initialRoutinesState, type RoutinesState } from "./routines.ts";
 import type { ApprovalCard } from "./approvals.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
@@ -127,6 +128,9 @@ export type ConnectionState = {
   requestedScopes: string[];
   /** True while the connection holds `operator.write`, so sending and stopping work. */
   canWrite: boolean;
+  replyQuotes?: boolean;
+  /** The engine's `device.push.set` takes `offKinds` (its welcome's `pushKinds`). */
+  pushKinds?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */
@@ -313,6 +317,8 @@ export type SendLimits = {
 };
 
 export type Bot = {
+  /** Where its folder should be on the engine's machine, only while the folder is missing. */
+  missingFolder?: string;
   id: string;
   name: string;
   emoji: string | null;
@@ -615,6 +621,7 @@ export type TranscriptItem = {
    * with its preview of it. A bot's turn carries none here: each of its bubbles has its own.
    */
   replyTo?: ReplyReference;
+  quotes?: ReplyQuote[];
   /**
    * The key the gateway stored this user row under (`__openclaw.idempotencyKey`): what ties it to a
    * message this client sent (`namesOutgoing`).
@@ -793,6 +800,56 @@ export type EngineImport = {
 };
 
 /**
+ * Why the engine's update was not made: one of the words of the engine's `update` (docs/engine-v2.md,
+ * "Brought up to date"); `not-supported`, its computer can't run an update outside the engine's
+ * service; `not-available`, an engine from before updates from the app; `not-allowed`, a connection
+ * without `manage`; `not-connected`, the press never reached the engine; `not-running`, the engine
+ * did not come back after the restart its update made.
+ */
+export type EngineUpdateFailure =
+  | "not-packaged"
+  | "no-feed"
+  | "bad-signature"
+  | "bad-feed"
+  | "no-file"
+  | "not-newer"
+  | "bad-download"
+  | "bad-package"
+  | "busy"
+  | "root"
+  | "not-supported"
+  | "not-available"
+  | "not-allowed"
+  | "not-connected"
+  | "not-running"
+  | "failed";
+
+/**
+ * The engine's own update from the app (`engine.update`), kept by the engine's client across the
+ * restart the update makes; absent until a check or an update, and once dismissed.
+ * - `checking`: the check is out; `available` or `current` is its answer.
+ * - `waiting`: the person chose to update once the bots finish: it goes once no task is running,
+ *   queued or waiting on the person.
+ * - `updating`: the update is out. `restarting`: the connection dropped while it was, as the engine's
+ *   restart drops it; the apps show "Engine restarting…" in place of their lost connection.
+ * - `updated`: the engine came back on a newer version. With `atNextStart` it was not restarted, as
+ *   no service runs it, and runs `to` once it next starts. `rolled-back`: it came back on `version`,
+ *   the one it ran, as the new one did not come up.
+ * - `failed`: the update was not made, for `reason`.
+ * `current` and `failed` with `asked` answer an update the person asked for, not a check.
+ */
+export type EngineUpdateState =
+  | { phase: "checking" }
+  | { phase: "available"; current: string; newest: string }
+  | { phase: "current"; current: string; asked?: true }
+  | { phase: "waiting" }
+  | { phase: "updating" }
+  | { phase: "restarting" }
+  | { phase: "updated"; from: string; to: string; atNextStart?: true }
+  | { phase: "rolled-back"; version: string }
+  | { phase: "failed"; reason: EngineUpdateFailure; asked?: true };
+
+/**
  * A home of another product the engine found on its computer (`import.homes`), `name` its folder's;
  * one it can't read says `why`: its folder can't be listed, or its settings can't be read.
  */
@@ -874,12 +931,70 @@ export const ASK_AGENT_PROMPT_MAX_CHARS = 32_000;
 /** The longest answer shape `askAgent` takes, as JSON. */
 export const ASK_AGENT_SCHEMA_MAX_CHARS = 16_000;
 
+export type LongWait = { firstReplyMs: number; totalMs: number };
+export type AskCapabilities = Record<string, { effort: true; long?: LongWait }>;
+
+/** A bad entry is as good as absent for that agent alone. Check both the wire and the bridge. */
+export function readAskCapabilities(value: unknown): AskCapabilities | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const valid = (ms: unknown): ms is number =>
+    typeof ms === "number" && Number.isInteger(ms) && ms >= 60_000 && ms <= 7_200_000;
+  const entries: [string, AskCapabilities[string]][] = [];
+  for (const [agent, offer] of Object.entries(value)) {
+    if (!offer || typeof offer !== "object" || Array.isArray(offer) || offer.effort !== true)
+      continue;
+    const { long } = offer;
+    if (long === undefined) entries.push([agent, { effort: true }]);
+    else if (long && typeof long === "object" && !Array.isArray(long)) {
+      const { firstReplyMs, totalMs } = long;
+      if (valid(firstReplyMs) && valid(totalMs) && firstReplyMs <= totalMs)
+        entries.push([agent, { effort: true, long: { firstReplyMs, totalMs } }]);
+    }
+  }
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
+/** The subscriptions that can answer questions, with any lists specific to them from the shell. */
+export type AskableSubscriptions = {
+  subscriptions: string[];
+  ownModels?: Record<string, CatalogModel[]>;
+  asks?: AskCapabilities;
+};
+
+/** A reason the engine can give alongside its sentence when a question has no answer. */
+export type AskEndKind =
+  | "stopped"
+  | "busy"
+  | "engine-busy"
+  | "closing"
+  | "timed-out"
+  | "timed-out-first-reply"
+  | "answer-too-long"
+  | "wrong-shape"
+  | "declined"
+  | "incomplete"
+  | "program-limit"
+  | "no-answer"
+  | "failed"
+  | "signed-out"
+  | "usage-limit"
+  | "model-not-offered"
+  | "effort-not-offered"
+  | "unsupported"
+  | "no-models"
+  | "no-subscription"
+  | "cannot-answer"
+  | "home-changed"
+  | "question-too-long"
+  | "bad-request";
+
 /**
  * How `askAgent` ended: the agent's one answer (text, or with a shape asked for, the JSON value
  * that fits it), which is data to show or check and never an instruction; or the engine's plain
  * words for why there is none.
  */
-export type AgentAskEnd = { answer: unknown } | { refused: string };
+export type AgentAskEnd =
+  { answer: unknown } | { refused: string; kind?: AskEndKind | "connection-lost" };
 
 /**
  * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's
@@ -1102,6 +1217,8 @@ export type ClawtrateState = {
   engineAgents?: EngineAgent[];
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
+  /** On the engine, its own update from the app (`EngineUpdateState`). */
+  engineUpdate?: EngineUpdateState;
   /**
    * "Show external channel chats": whether `tasksByBot` lists chats that came in
    * through Discord, Telegram and other channels. Off by default, kept by the host.

@@ -95,6 +95,7 @@ export interface Message {
   reactions: string[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
   replyTo?: MessageReply;
+  quotes?: MessageQuote[];
   /**
    * On a person's answer to a bot's question (`request.answer`): that question, by its turn and its
    * id. An answer while its turn runs is kept in the turn, `sent`, at the time it was given, and
@@ -117,6 +118,21 @@ export interface Message {
    * (schema 42).
    */
   callsBefore?: number;
+}
+
+export interface MessageQuote {
+  /** The bot reply in this task that the person quoted. */
+  messageId: string;
+  /** Start in the rendered reply's visible text, in UTF-16 units. */
+  at: number;
+  /** The selected words, up to `MAX_QUOTE_CHARS`. */
+  text: string;
+  /** The person's words about this passage, empty if they added none. */
+  comment: string;
+  /** The bot's name when the person sent the quote. */
+  from: string;
+  /** The selection continued past the words kept here. */
+  cut: boolean;
 }
 
 /** A reply's reference to the message it answers, kept with the reply. */
@@ -258,6 +274,12 @@ export interface TaskLink {
  * they were when it was sent.
  */
 export type LinkState = "open" | "archived" | "gone" | "unlinked";
+
+export const MAX_MESSAGE_QUOTES = 5;
+/** Each passage and each comment has its own limit. */
+export const MAX_QUOTE_CHARS = 1_000;
+export const QUOTE_TOO_MANY = `A message quotes at most ${MAX_MESSAGE_QUOTES} passages.`;
+export const QUOTE_COMMENT_TOO_LONG = `Shorten the comment to ${MAX_QUOTE_CHARS.toLocaleString("en-US")} characters.`;
 
 /** A message links at most this many tasks. */
 export const MAX_MESSAGE_LINKS = 8;
@@ -451,6 +473,11 @@ export interface FolderFilePiece {
   bytes: string | null;
   done: boolean;
 }
+
+/** Why reading a file in a bot's folder was refused: plain words, no bot id or error code. */
+export const FILE_NOT_ALLOWED = "The bot isn't allowed to read this file.";
+export const FILE_GONE = "This file is gone.";
+export const FILE_UNREADABLE = "The bot can't read this file.";
 
 export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
 /** `not-found`: the bot's agent program is not on the engine's computer. */
@@ -797,7 +824,7 @@ export type BotStatus = "creating" | "ready" | "failed" | "removed";
 
 /**
  * Why the last work on a bot's folder or `bot.json` failed: the file work's own code, `missing`
- * when its folder was gone at start, or `interrupted` when the engine stopped before a create made
+ * when its folder was gone, or `interrupted` when the engine stopped before a create made
  * the folder.
  */
 export type BotFailure = BotErrorCode | "missing" | "interrupted";
@@ -839,8 +866,16 @@ export const INSTRUCTIONS_CONTROL_REFUSED =
 export const SOUL_CONTROL_REFUSED =
   "A bot's soul cannot hold a control character other than a tab or a line break.";
 
+export function missingFolderWords(name: string, path: string) {
+  const title = `${name}'s folder is missing.`;
+  const reason = `Put it back at ${path}, or remove ${name}.`;
+  return { title, reason };
+}
+
 /** What the shell carries of a bot. */
 export interface ShellBot {
+  /** The expected path on the engine's machine, only while the bot's folder is missing. */
+  missingFolder?: string;
   canUseMac?: boolean;
   id: string;
   name: string;
@@ -1039,6 +1074,35 @@ export type AgentState =
  */
 export type SignInEnd = "finished" | "not-finished" | "code-refused" | "expired" | "failed";
 
+/** Why `agent.ask` ended without an answer. Released clients still read the sentence. */
+export const ASK_END_KINDS = [
+  "stopped",
+  "busy",
+  "engine-busy",
+  "closing",
+  "timed-out",
+  "timed-out-first-reply",
+  "answer-too-long",
+  "wrong-shape",
+  "declined",
+  "incomplete",
+  "program-limit",
+  "no-answer",
+  "failed",
+  "signed-out",
+  "usage-limit",
+  "model-not-offered",
+  "effort-not-offered",
+  "unsupported",
+  "no-models",
+  "no-subscription",
+  "cannot-answer",
+  "home-changed",
+  "question-too-long",
+  "bad-request",
+] as const;
+export type AskEndKind = (typeof ASK_END_KINDS)[number];
+
 /**
  * `agent.ask`'s answer: one question's reply from a subscription's agent, outside any bot or task.
  * Text, or, when a shape was asked for, the JSON value that fits it. Data for the app alone, never
@@ -1056,6 +1120,8 @@ export interface AgentAskStop {
 /** `agent.ask.subscriptions`'s answer: the subscriptions whose agent can answer a question. */
 export interface AgentAskSubscriptions {
   subscriptions: string[];
+  /** By agent, shared by all of its subscriptions. Older engines give only the ids. */
+  asks?: Record<string, { effort: true; long?: { firstReplyMs: number; totalMs: number } }>;
 }
 
 /**
@@ -1404,6 +1470,9 @@ export type RefusalKind = "active-run";
 export type ServerFrame =
   | {
       t: "welcome";
+      replyQuotes?: true;
+      /** `device.push.set` takes `offKinds`: an engine without it refuses the whole set. */
+      pushKinds?: true;
       protocol: number;
       engineId: string;
       startId: string;
@@ -1440,7 +1509,7 @@ export type ServerFrame =
    */
   | { t: "result"; id: string; ok: false; reason: string; taskId?: string; kind?: RefusalKind }
   | { t: "answer"; id: string; ok: true; value: unknown }
-  | { t: "answer"; id: string; ok: false; reason: string }
+  | { t: "answer"; id: string; ok: false; reason: string; kind?: string }
   | ({ t: "shell" } & Shell)
   | { t: "task.events"; taskId: string; events: StoredEvent[] }
   | {

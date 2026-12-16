@@ -87,7 +87,7 @@ describe("a refused command, through the desktop's IPC", () => {
     await expect(bridge.invoke(create)).rejects.toBe(alone);
   });
 
-  it("reaches the window marked when it is an archive refused for a working task, never by its words", async () => {
+  it("F-770: reaches the window marked when it is an archive refused for a working task, never by its words", async () => {
     const bridge = await windowBridge([new ActiveRunError(), new Error(ACTIVE_RUN_MESSAGE)]);
     const archive: BridgeCommand = {
       type: "archiveTask",

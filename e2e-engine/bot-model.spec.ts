@@ -7,6 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { keptBot } from "./bot-folder.ts";
 import { seedBot } from "./seed.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 
@@ -19,7 +20,7 @@ async function botSettings(page: Page, name: string) {
     .click();
   if (!(await page.getByTestId("work-panel").isVisible()))
     await page.keyboard.press("ControlOrMeta+\\");
-  await page.getByRole("button", { name: "Bot settings" }).click();
+  await openBotSettings(page);
   const settings = page.getByTestId("bot-settings");
   await expect(settings).toBeVisible();
   return settings;

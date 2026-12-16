@@ -21,8 +21,6 @@
         - listitem:
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
     - listitem:
-      - button "Show all 5 bots": All 5 bots
-    - listitem:
       - heading "Tasks" [level=2]
       - button "New task"
       - list "Otto's tasks":
@@ -148,9 +146,8 @@
     - button "Refresh the file list"
     - heading "No files yet" [level=3]
     - paragraph: Files Otto reads or writes in this task appear here.
-    - heading "Workspace" [level=3]
     - list:
       - listitem:
-        - button "Otto's workspace, all files, by folder": Otto's workspace All files, by folder
+        - button "Otto's workspace, all files, by folder": Workspace
   - status: Couldn't rename
 - status

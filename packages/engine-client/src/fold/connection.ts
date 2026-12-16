@@ -53,6 +53,8 @@ export function welcomed(
     protocol: frame.protocol,
     scopes: [...frame.scopes],
     canWrite: operate,
+    replyQuotes: frame.replyQuotes === true,
+    pushKinds: frame.pushKinds === true,
     canAnswer: operate,
     canApprove: operate,
     canAdmin: frame.scopes.includes("manage"),

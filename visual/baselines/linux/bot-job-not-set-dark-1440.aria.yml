@@ -21,8 +21,6 @@
         - listitem:
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
     - listitem:
-      - button "Show all 5 bots": All 5 bots
-    - listitem:
       - heading "Tasks" [level=2]
       - button "New task"
       - list "Marlow's tasks":
@@ -54,19 +52,15 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
-  - button "Bot settings" [pressed]
+  - button "Back"
+  - heading "Settings" [level=2]
   - button "Close work panel"
   - button "Change Marlow's picture"
   - heading "Marlow" [level=2]:
     - button "Marlow. Rename": Marlow
   - button "Change Marlow's label, editing": editing
-  - tablist "Work":
-    - tab "Library"
-    - tab "Instructions"
-    - tab "Details"
   - region "Bot settings":
     - heading "About" [level=3]
-    - button "Instructions How it works, 4 lines · Personality, 1 line"
     - term: What it's for
     - definition:
       - textbox "What Marlow is for":

@@ -3,5 +3,8 @@
   - textbox "Describe a theme":
     - /placeholder: Describe a theme, like “midnight blue with soft gold accents”
   - 'button "Choose theme model: Claude Code, Sonnet"': Sonnet
+  - text: Quality High
+  - slider "Quality": "2"
   - button "Surprise me"
   - button "Apply and save theme" [disabled]
+  - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.

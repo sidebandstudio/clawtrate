@@ -2,6 +2,7 @@
 import {
   callFromStep,
   cutRow,
+  HELD_MARK,
   initialState,
   isPersonsOwn,
   lineOf,
@@ -25,7 +26,14 @@ import {
 import { describe, expect, it } from "vitest";
 import { approvalCard, drawnAs, optionFor } from "../src/fold/cards.ts";
 import { refusal, welcomed } from "../src/fold/connection.ts";
-import { applyEvents, applyLive, fromSnapshot, type TaskRecord } from "../src/fold/record.ts";
+import {
+  applyEvents,
+  applyLive,
+  fromSnapshot,
+  shownRecord,
+  withoutOwn,
+  type TaskRecord,
+} from "../src/fold/record.ts";
 import { stepOf } from "../src/fold/runs.ts";
 import { foldShell } from "../src/fold/shell.ts";
 import { transcriptOf } from "../src/fold/transcript.ts";
@@ -76,6 +84,33 @@ const event = (kind: string, payload: Record<string, unknown>): StoredEvent => (
 });
 
 describe("the task record", () => {
+  it("F-778 masks the device credential in waiting and sent quotes without changing the record", () => {
+    const own = "example-device-credential";
+    const quote = { messageId: "reply", at: 0, text: own, comment: own, from: own, cut: false };
+    const queued = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        ordinal: 1,
+        text: "",
+        startsTurn: "u1",
+        quotes: [quote],
+      }),
+    ]);
+    const sent = applyEvents(queued, [event("turn.began", { turnId: "u1", canSteer: false })]);
+    const shown = (record: TaskRecord) =>
+      transcriptOf(
+        "t1",
+        shownRecord(record, (text) => withoutOwn(text, own)),
+        5,
+      );
+    const masked = [{ ...quote, text: HELD_MARK, comment: HELD_MARK, from: HELD_MARK }];
+    expect(shown(queued).outbox[0]?.quotes).toEqual(masked);
+    expect(shown(sent).items[0]?.quotes).toEqual(masked);
+    expect(sent.messages[0]?.quotes?.[0]?.text).toBe(own);
+    expect(shownRecord(sent, (text) => text)).toBe(sent);
+  });
+
   it("applies each event once, and ends what a turn left open with it", () => {
     const sent = event("message.sent", {
       messageId: "m1",
@@ -712,7 +747,11 @@ describe("the shell and the connection", () => {
       canAdmin: false,
       connectedAt: 9,
       hello: 1,
+      pushKinds: false,
     });
+    expect(
+      welcomed(initialState.connection, { ...welcome, scopes: [], pushKinds: true }, 9).pushKinds,
+    ).toBe(true);
     expect(refusal("protocol")).toMatchObject({
       code: "PROTOCOL_MISMATCH",
       protocol: { gateway: null, client: 1 },

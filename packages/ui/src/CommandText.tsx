@@ -7,12 +7,15 @@ import { Fragment } from "react";
 export function CommandText({ command }: { command: string }) {
   return (
     <>
-      {command.split(" ").map((word, index) => (
-        <Fragment key={index}>
-          {index > 0 && " "}
-          <span className="command-word">{word}</span>
-        </Fragment>
-      ))}
+      {command.split(/([ \t]+)/).map((part, index) =>
+        !part ? null : /^[ \t]+$/.test(part) ? (
+          <Fragment key={index}>{part}</Fragment>
+        ) : (
+          <span key={index} className="command-word">
+            {part}
+          </span>
+        ),
+      )}
     </>
   );
 }

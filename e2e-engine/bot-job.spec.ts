@@ -8,6 +8,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { JOB_CHANGED, type InstructionRead } from "../packages/core/src/index.ts";
 import { botFile, botNamed } from "./bot-folder.ts";
 import { command, seedBot } from "./seed.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 const JOB = "Keeps my reading list and tells me what to read next.";
@@ -24,7 +25,7 @@ const replies = (page: Page) => page.getByTestId("transcript").getByText(HELLO, 
 async function openSettings(page: Page) {
   if (!(await page.getByTestId("work-panel").isVisible()))
     await page.keyboard.press("ControlOrMeta+\\");
-  await page.getByRole("button", { name: "Bot settings" }).click();
+  await openBotSettings(page);
 }
 
 /** The bot's `SOUL.md` saved as Personality saves it, from another window. */
@@ -115,15 +116,18 @@ test("F-627: a bot whose Personality was cleared has no job, and its Settings ro
   const botId = await seedBot(URL, "Medlar");
   await page.goto(URL);
   await botRow(page, "Medlar").click();
-  await openSettings(page);
-  await page.locator("[data-bs='instructions']").click();
-  const instructions = page.getByTestId("instructions-page");
-  const soul = instructions.getByRole("textbox", { name: "Personality" });
+  // Personality, in the Work pane's Instructions tab, emptied and saved.
+  const pane = page.getByTestId("work-panel");
+  if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
+  await pane.getByRole("tab", { name: /^Instructions/ }).click();
+  const instructions = pane.getByRole("tabpanel", { name: /^Instructions/ });
+  await instructions.getByRole("button", { name: /^Personality/ }).click();
+  const soul = instructions.getByRole("textbox", { name: "Edit SOUL.md" });
   await expect(soul).toHaveValue("Looks after the garden.\n");
   await soul.fill("");
   await instructions.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(instructions.getByTestId("instructions-SOUL.md").getByRole("status")).toContainText(
-    "Personality: saved",
+  await expect(instructions.getByTestId("instructions-SOUL.md").getByRole("status")).toHaveText(
+    "Saved",
   );
   expect(botFile(botId, "SOUL.md")).toBe("");
 

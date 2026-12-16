@@ -91,9 +91,8 @@
   - tabpanel "Library":
     - text: Checking…
     - button "Refresh the file list" [disabled]
-    - heading "Workspace" [level=3]
     - list:
       - listitem:
-        - button "Otto's workspace, all files, by folder": Otto's workspace All files, by folder
+        - button "Otto's workspace, all files, by folder": Workspace
   - status
 - status

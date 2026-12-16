@@ -106,22 +106,21 @@
         - text: Weekly reading list
       - text: Bot
       - combobox "Bot":
-        - option "Juniper" [selected]
+        - option "Juniper"
         - option "Marlow"
-        - option "Otto"
+        - option "Otto" [selected]
         - option "Pip"
         - option "Quartermaster of the Family Calendar and Errands"
       - text: Instructions
       - textbox "Instructions":
-        - /placeholder: What should Juniper do each time?
+        - /placeholder: What should Otto do each time?
         - text: Collect the articles I saved this week and list the three worth reading first.
       - text: Repeats
       - paragraph: Set by the cron expression under More.
       - button "Use schedule picker"
       - text: Time zone
       - combobox "Time zone":
-        - option "Auto-detect (New York)" [selected]
-      - paragraph: This routine stays on New York time if you travel.
+        - option "Auto-detect (New York)"
       - group:
         - text: More Cron expression
         - textbox "Cron expression" [invalid]:

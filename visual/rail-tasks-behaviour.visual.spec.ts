@@ -327,7 +327,7 @@ type Fixture = {
   getState: () => { tasksByBot: Record<string, Array<{ key: string; unread: boolean }>> };
 };
 
-test("Settle: a task that starts working as Settle goes out gets the Stop and settle question, not an error", async ({
+test("F-769: Settle: a task that starts working as Settle goes out gets the Stop and settle question, not an error", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
@@ -364,7 +364,7 @@ test("Settle: a task that starts working as Settle goes out gets the Stop and se
   await expect(taskRow(page, "Certificate renewal")).toHaveCount(0);
 });
 
-test("Settle: the circle on a running, waiting or queued task settles nothing, stops nothing and asks nothing; it says why", async ({
+test("F-769: Settle: the circle on a running, waiting or queued task settles nothing, stops nothing and asks nothing; it says why", async ({
   page,
 }) => {
   for (const [botId, botName, title] of [
@@ -414,7 +414,7 @@ test("Settle: the circle on a running, waiting or queued task settles nothing, s
   }
 });
 
-test("Settle: a task that starts working as the circle's settle goes out says why in the ordinary notice, and nothing stops", async ({
+test("F-769 F-770: Settle: a task that starts working as the circle's settle goes out says why in the ordinary notice, and nothing stops", async ({
   page,
 }) => {
   await page.clock.install({ time: NOW });
@@ -468,7 +468,7 @@ test("Settle: a task that starts working as the circle's settle goes out says wh
   await expect(notice).toHaveCount(0);
 });
 
-test("Settle: a settle that really fails keeps the red notice with the task's name, and the row stays", async ({
+test("F-769: Settle: a settle that really fails keeps the red notice with the task's name, and the row stays", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
@@ -486,7 +486,7 @@ test("Settle: a settle that really fails keeps the red notice with the task's na
   await expect(taskRow(page, "Certificate renewal")).toHaveCount(1);
 });
 
-test("Settle: the menu's note says the run ends while one runs, waits or is queued, and where the task goes otherwise", async ({
+test("F-769: Settle: the menu's note says the run ends while one runs, waits or is queued, and where the task goes otherwise", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
@@ -501,7 +501,7 @@ test("Settle: the menu's note says the run ends while one runs, waits or is queu
   ).toHaveAccessibleDescription("Find it again under Settled.");
 });
 
-test("Settle: when the settle stopped a run that had just started, the notice says so, with Undo", async ({
+test("F-769: Settle: when the settle stopped a run that had just started, the notice says so, with Undo", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
@@ -1121,7 +1121,7 @@ test("F-014: a task's Pin puts it first under its bot with a pin, and Unpin puts
   await expect(tasksOf(page, "Otto").first()).not.toHaveAccessibleName(/^Router firmware/);
 });
 
-test("F-021 F-057: a waiting bot's avatar shows the waiting badge in the warning colour with no words on its row, its waiting task says it needs you, and a stopped or queued task its own mark", async ({
+test("F-021 F-057: a waiting creature asks with a question beside it, with no words on its row, its waiting task says it needs you, and a stopped or queued task its own mark", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-waiting&${OTTO}`, "light");
@@ -1129,18 +1129,9 @@ test("F-021 F-057: a waiting bot's avatar shows the waiting badge in the warning
   await expect(marlow).toHaveAccessibleName(/^Marlow, waiting for you/);
   await expect(marlow.locator(".bot-line")).not.toContainText("Waiting");
   await expect(marlow.locator(".presence")).toHaveAttribute("data-state", "waiting");
-  await expect(marlow.locator(".presence > .glyph")).toHaveAttribute("data-state", "waiting");
-  const warn = await page.evaluate(() => {
-    const probe = document.createElement("span");
-    probe.style.backgroundColor = "var(--warn)";
-    document.body.append(probe);
-    return getComputedStyle(probe).backgroundColor;
-  });
-  expect(
-    await marlow
-      .locator(".presence > .glyph")
-      .evaluate((el) => getComputedStyle(el).backgroundColor),
-  ).toBe(warn);
+  // The question stands in for the badge, which would cover it.
+  await expect(marlow.locator('.presence [data-part="question"]')).toBeVisible();
+  await expect(marlow.locator(".presence > .glyph")).toBeHidden();
   await expect(bot(page, "Pip")).toHaveAccessibleName(/^Pip, waiting for you/);
 
   await bot(page, "Pip").focus();
@@ -1252,7 +1243,7 @@ test.describe("on a phone", () => {
     expect(first.y).toBeGreaterThan((await bot(page, "Otto").boundingBox())!.y);
     // A visible control for every bot's and every task's menu, at least 44 px, read once the task
     // block's own entrance is over: a box read through a moving transform comes back a hair short.
-    for (const moving of await page.locator(".rail-tasks, .rail-tasks > .task-list").all())
+    for (const moving of await page.locator(".rail-tasks, .rail-tasks > .task-list > li").all())
       await moving.evaluate((element) =>
         Promise.all(element.getAnimations().map((animation) => animation.finished)),
       );

@@ -17,6 +17,7 @@ import { useBridge } from "../bridge.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
 import { knowsHeading, remembersHeading } from "../bots/file-words.ts";
 import { fullDate, machineName } from "../format.ts";
+import type { FolderWords } from "../live.ts";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 
@@ -117,6 +118,7 @@ export function MemoryList({ rows, facts = false }: { rows: ReactNode[]; facts?:
 /** What the memory page draws from what it holds; `BotMemory` holds it. */
 export function MemoryView({
   name,
+  missingFolder,
   where,
   online,
   canEdit,
@@ -133,6 +135,7 @@ export function MemoryView({
   on,
 }: {
   name: string;
+  missingFolder?: FolderWords | undefined;
   /** The machine the bot lives on. */
   where: string;
   online: boolean;
@@ -162,12 +165,13 @@ export function MemoryView({
     confirmRemove: () => void;
   };
 }) {
+  const locked = busy || !!missingFolder;
   const form = (current: Draft) => (
     <form
       className="b-note memory-item"
       onSubmit={(event) => {
         event.preventDefault();
-        if (canEdit && !busy && !changed && current.text.trim()) on.save();
+        if (canEdit && !locked && !changed && current.text.trim()) on.save();
       }}
     >
       <label>
@@ -175,7 +179,7 @@ export function MemoryView({
         <textarea
           className="input"
           ref={editor}
-          readOnly={busy}
+          readOnly={locked}
           required
           rows={4}
           value={current.text}
@@ -194,7 +198,7 @@ export function MemoryView({
           type="submit"
           className="button"
           data-variant="primary"
-          disabled={busy || !canEdit || changed || !current.text.trim()}
+          disabled={locked || !canEdit || changed || !current.text.trim()}
         >
           Save memory
         </button>
@@ -214,7 +218,7 @@ export function MemoryView({
               type="button"
               className="button"
               data-size="sm"
-              disabled={busy || draft !== null}
+              disabled={locked || draft !== null}
               onClick={() => on.edit(entry)}
             >
               Edit
@@ -223,7 +227,7 @@ export function MemoryView({
               type="button"
               className="button"
               data-size="sm"
-              disabled={busy || draft !== null}
+              disabled={locked || draft !== null}
               onClick={() => on.remove(entry)}
             >
               Delete
@@ -244,6 +248,7 @@ export function MemoryView({
         className="button"
         data-size="sm"
         aria-label={add}
+        disabled={locked}
         onClick={() => on.add(path)}
       >
         Add
@@ -297,6 +302,11 @@ export function MemoryView({
 
   return (
     <div data-testid="memory-page">
+      {missingFolder && (
+        <p role="alert">
+          {missingFolder.title} {missingFolder.reason}
+        </p>
+      )}
       <div className="b-subhead">
         <button
           type="button"
@@ -315,7 +325,7 @@ export function MemoryView({
       </div>
       <InfoCard id="memory-info">{memoryInfo(name)}</InfoCard>
       {!online && <p className="b-hint">Connect to {where} to read memory.</p>}
-      {online && !data && <p role="status">Loading memory…</p>}
+      {online && !missingFolder && !data && <p role="status">Loading memory…</p>}
       {data && (
         <>
           {part("USER.md", knowsHeading(name), `Add something ${name} knows about you`)}
@@ -345,7 +355,7 @@ export function MemoryView({
           title="Delete this memory?"
           text={<>“{deleting.item.text}” will be removed. Past conversations stay as they are.</>}
           action="Delete"
-          busy={busy}
+          busy={locked}
           onCancel={on.keep}
           onAction={on.confirmRemove}
         />
@@ -356,6 +366,7 @@ export function MemoryView({
 
 export function BotMemory({
   botId,
+  missingFolder,
   name,
   connection,
   info,
@@ -366,6 +377,7 @@ export function BotMemory({
   connection: ConnectionState;
   info: HostInfo;
   botId: string;
+  missingFolder: FolderWords | undefined;
   visible: boolean;
   name: string;
   announce: (message: string) => void;
@@ -389,7 +401,7 @@ export function BotMemory({
   const editing = draft !== null;
   useEffect(() => editor.current?.focus(), [editing]);
   useEffect(() => {
-    if (!online || !visible) return;
+    if (!online || !visible || missingFolder) return;
     let active = true;
     void Promise.all([
       // Each root file stands alone: one failing read keeps the other usable.
@@ -416,7 +428,7 @@ export function BotMemory({
     return () => {
       active = false;
     };
-  }, [bridge, botId, online, revision, visible, connection.connectedAt]);
+  }, [bridge, botId, online, revision, visible, connection.connectedAt, missingFolder]);
 
   // An edit that began from an older revision of its file: the gateway would refuse it.
   const file = draft?.item?.file;
@@ -469,6 +481,7 @@ export function BotMemory({
   return (
     <MemoryView
       name={name}
+      missingFolder={missingFolder}
       where={machineName(connection)}
       online={online}
       canEdit={canEdit}

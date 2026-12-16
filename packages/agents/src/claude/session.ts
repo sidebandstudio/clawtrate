@@ -36,14 +36,18 @@ import { cleanText } from "../text.ts";
 import { Asks } from "./asks.ts";
 import { engineServer } from "../engine-tools.ts";
 import { failureOf, limitWindow, stampOf, Translator } from "./events.ts";
-import { queryOptions, TOOL_SERVER_NAME, type QueryLike, type RunQuery } from "./launch.ts";
+import {
+  queryOptions,
+  refusedOption,
+  TOOL_SERVER_NAME,
+  type QueryLike,
+  type RunQuery,
+} from "./launch.ts";
 import { AsyncQueue } from "./queue.ts";
 import type { Clock } from "../clock.ts";
 
 /** What Claude Code writes to standard error when a conversation to resume is gone. */
 const NOT_FOUND = "No conversation found with session ID:";
-/** What Claude Code writes to standard error when it refuses the model or effort it was started with. */
-const REFUSED_OPTION = /option '--(model|effort)\b/;
 /** How long Claude Code has to take a change of model, effort or speed before a turn. */
 export const CHANGE_DEADLINE_MS = 30_000;
 /**
@@ -583,7 +587,7 @@ export class ClaudeSession implements AgentSession {
     }
     this.#prompts.end();
     if (turn) {
-      const kind = REFUSED_OPTION.test(this.#stderr) ? "model_refused" : "process_ended";
+      const kind = refusedOption(this.#stderr) ? "model_refused" : "process_ended";
       this.#endTurn(
         turn,
         turn.stopping ? { outcome: "stopped" } : { outcome: "failed", failure: { kind } },

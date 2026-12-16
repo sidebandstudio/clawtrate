@@ -359,11 +359,11 @@ test("the conversation keeps its width and the work panel becomes a drawer", asy
     const conversation = await page.locator(".conversation").boundingBox();
     expect(conversation!.width, `conversation width at ${width}px`).toBeGreaterThanOrEqual(440);
   }
-  // Work docks when the conversation keeps 600px: from a 1240px window.
+  // Work docks when the conversation keeps 568px beside its 392px: from a 1240px window.
   await page.setViewportSize({ width: 1240, height: 800 });
   await expect(page.getByTestId("work-panel")).not.toHaveAttribute("role", "dialog");
   const docked = await page.locator(".conversation").boundingBox();
-  expect(docked!.width, "conversation beside docked Work").toBeGreaterThanOrEqual(600);
+  expect(docked!.width, "conversation beside docked Work").toBeGreaterThanOrEqual(568);
   await page.setViewportSize({ width: 1239, height: 800 });
   await expect(page.getByTestId("work-panel")).toHaveAttribute("role", "dialog");
   // Narrow: Escape closes the drawer.
@@ -1414,7 +1414,7 @@ test("F-649: a task dragged into another bot's chat is given to that bot as a li
   await expect(said(page, SAID.readTask)).toBeVisible();
   const read = transcript(page).locator('details.card.action[data-call="read"]');
   await expect(read.locator(":scope > summary")).toHaveAccessibleName(
-    /^Call to clawtrate: read task, (done|\S+ seconds)/,
+    /^Read a task · Clawtrate, (done|\S+ seconds)/,
   );
   expect(
     await recorded(key, (state) =>
@@ -1719,4 +1719,40 @@ test.describe("on an agent that steers", () => {
     await expect(steer).toHaveCount(1);
     await expect(steer.locator(".msg-caption")).toHaveCount(0);
   });
+});
+
+test("F-778: a quote and comment reach the agent once and survive a reconnect", async ({
+  page,
+}) => {
+  const { key } = await botWithTask(page, "Tern", "Reply quote");
+  await send(page, "Hello");
+  const reply = said(page, HELLO);
+  await expect(reply).toBeVisible();
+  const messageId = await reply.evaluate((el) => {
+    const node = el.firstChild!;
+    getSelection()!.setBaseAndExtent(node, 6, node, 14);
+    return el.closest<HTMLElement>("[data-message]")!.dataset.message;
+  });
+  await page.getByRole("button", { name: "Quote", exact: true }).click();
+  const comment = page.getByPlaceholder("Add an optional comment…");
+  await comment.fill("Keep this line");
+  await comment.press("Control+Enter");
+  await expect
+    .poll(() => own.turns.at(-1)?.text)
+    .toBe("> Quoting Tern:\n> from the\n\nKeep this line");
+  const quotes = await recorded(
+    key,
+    (state) => state.transcripts[key]!.items.find((item) => item.quotes)?.quotes,
+  );
+  expect(quotes).toEqual([
+    { messageId, at: 6, text: "from the", comment: "Keep this line", from: "Tern", cut: false },
+  ]);
+  await openTask(page, "Tern", "Reply quote");
+  const sent = transcript(page).locator(".quoted-passage");
+  await expect(sent).toHaveCount(1);
+  await expect(sent).toContainText("Keep this line");
+  await sent.getByRole("button").click();
+  await expect(
+    transcript(page).locator("..").getByRole("button", { name: "Back", exact: true }),
+  ).toBeVisible();
 });

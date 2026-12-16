@@ -35,6 +35,7 @@ import type {
 import { createWorker, type Worker, type WorkerOptions } from "./worker.ts";
 
 export interface RecordOptions {
+  botsRoot?: string;
   /** Added to the built-in deciders, by command kind. */
   deciders?: Record<string, Decider>;
   /** Added to the built-in projectors, by event kind. */
@@ -73,6 +74,7 @@ export class EngineRecord {
   /** Made when the record was created and kept with it. */
   readonly engineId: string;
   readonly #db: DatabaseSync;
+  readonly #botsRoot: string | undefined;
   readonly #deciders: Record<string, Decider>;
   readonly #projectors: Record<string, Projector>;
   readonly #newId: () => string;
@@ -84,6 +86,7 @@ export class EngineRecord {
 
   constructor(db: DatabaseSync, options: RecordOptions) {
     this.#db = db;
+    this.#botsRoot = options.botsRoot;
     this.#deciders = { ...DECIDERS, ...options.deciders };
     this.#projectors = { ...PROJECTORS, ...options.projectors };
     this.#newId = options.newId ?? randomUUID;
@@ -169,7 +172,7 @@ export class EngineRecord {
           this.#db,
           withCheckIns(
             this.#db,
-            listBotRows(this.#db).map((bot) => ({
+            listBotRows(this.#db, this.#botsRoot).map((bot) => ({
               ...toShellBot(bot),
               ...(computer && bot.worksOn === null && { canUseMac: bot.canUseMac }),
             })),
@@ -196,6 +199,15 @@ export class EngineRecord {
   /** The device sessions and the sharing switch, which no command or event touches. */
   deviceRows(): DeviceRows {
     return deviceRows(this.#db);
+  }
+
+  /** Whether a turn is running or queued: what an engine's restart would stop. */
+  turnsRunning(): boolean {
+    return (
+      this.#db
+        .prepare("SELECT 1 FROM turns WHERE status IN ('queued', 'running') LIMIT 1")
+        .get() !== undefined
+    );
   }
 
   /** The machines bots work on that some bot works on, by their sessions' ids. */
@@ -238,7 +250,7 @@ export class EngineRecord {
 
   /** Reads the state as a decider sees it, in one read. */
   view<T>(read: (state: StateView) => T): T {
-    return transaction(this.#db, () => read(stateView(this.#db)), "DEFERRED");
+    return transaction(this.#db, () => read(stateView(this.#db, this.#botsRoot)), "DEFERRED");
   }
 
   follow(cursor: FollowCursor): FollowResult {
@@ -307,7 +319,7 @@ export class EngineRecord {
     if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
     // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
     const made: string[] = [];
-    const decision = decide(stateView(db), command, () => {
+    const decision = decide(stateView(db, this.#botsRoot), command, () => {
       const id = this.#newId();
       made.push(id);
       return id;

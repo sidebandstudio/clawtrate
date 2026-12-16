@@ -131,6 +131,7 @@ import {
 import { deviceNameOf, sealedComputerStore, withOtherComputer } from "../host/other-computer.ts";
 import { sealedMachineStore, withMachines, type MachinesRuntime } from "../host/machines.ts";
 import { savedViews } from "../host/saved-view.ts";
+import { windowRecovery } from "../host/window-recovery.ts";
 import { engineAgents, engineHome, engineReachesHome } from "../engine/mode.ts";
 import { markGatewayWelcomeSeen, readGatewayBefore } from "../host/gateway-before.ts";
 import {
@@ -791,7 +792,8 @@ async function main(): Promise<void> {
     const contents = event.sender;
     let session = sessions.get(contents.id);
     if (!session) {
-      const created = engine!.session(policy);
+      // The window's starts of bringing bots over whose answer never came are its document's.
+      const created = engine!.session(policy, windowRecovery(contents));
       sessions.set(contents.id, created);
       contents.once("destroyed", () => {
         created.dispose();

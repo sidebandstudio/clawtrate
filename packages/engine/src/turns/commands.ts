@@ -1,4 +1,6 @@
 import { cleanText, COPILOT, ownCommandIn } from "@clawtrate/agents";
+import { runsCommand } from "../bots/agent-commands.ts";
+import { messageQuotes } from "./quotes.ts";
 import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
 import { isId as isModelId } from "../agents/models.ts";
 import {
@@ -29,6 +31,7 @@ import {
   MAX_MESSAGE_LINKS,
   MAX_MESSAGE_REACTIONS,
   type MessageReply,
+  type MessageQuote,
   REACTION_NOT_ONE,
   REACTION_TOO_MANY,
   REPLY_PREVIEW_CHARS,
@@ -203,6 +206,7 @@ export function sendToTask(
     links?: TaskLink[];
     byClient?: true;
     replyTo?: MessageReply;
+    quotes?: MessageQuote[];
   } = {},
   task: Pick<Task, "id" | "titleSource"> | undefined = state.task(taskId),
 ): Decided {
@@ -407,7 +411,7 @@ function messageLinks(
 
 /**
  * A message a command gives for `taskId`, checked as every message is, whoever sends it: its words
- * (none only beside a file), the files put for that task and the tasks it links. With `holds`
+ * (none only beside a file or quote), the files put for that task and the tasks it links. With `sending`
  * (`message.send`'s), a file may also be one the task holds (`messageFiles`). What it carries, or
  * why it is refused, with the link refused when it is one.
  */
@@ -415,16 +419,18 @@ export function checkedMessage(
   state: StateView,
   taskId: string,
   payload: Payload,
-  holds = false,
+  sending?: Task,
 ):
-  | { body: string; carries: { files?: NamedFile[]; links?: TaskLink[] } }
+  | { body: string; carries: { files?: NamedFile[]; links?: TaskLink[]; quotes?: MessageQuote[] } }
   | { refused: string; refusedFor?: string } {
-  const carried = messageFiles(state, taskId, payload.files, holds);
+  const carried = messageFiles(state, taskId, payload.files, sending !== undefined);
   if ("refused" in carried) return carried;
   const { files } = carried;
+  const quotes = sending ? messageQuotes(state, sending, payload.quotes) : [];
+  if (typeof quotes === "string") return { refused: quotes };
   const given = payload.text;
   const words = typeof given === "string" && given.trim() !== "" ? given : undefined;
-  const body = words ?? (files.length > 0 ? "" : undefined);
+  const body = words ?? (files.length > 0 || quotes.length > 0 ? "" : undefined);
   if (body === undefined) return { refused: "A message needs text or a file." };
   const linked = messageLinks(state, taskId, payload.links);
   if ("refused" in linked) return linked;
@@ -432,6 +438,7 @@ export function checkedMessage(
   const carries = {
     ...(files.length === 0 ? {} : { files }),
     ...(links.length === 0 ? {} : { links }),
+    ...(quotes.length === 0 ? {} : { quotes }),
   };
   return { body, carries };
 }
@@ -680,9 +687,13 @@ const PERSON: Record<string, Decider> = {
     const unsendable =
       whyNotRunnable(state, task) ?? whyCommandRefused(state, task.botId, command.payload.text);
     if (unsendable !== undefined) return { refused: unsendable };
-    const checked = checkedMessage(state, taskId, command.payload, true);
+    const checked = checkedMessage(state, taskId, command.payload, task);
     if ("refused" in checked) return checked;
     const { body } = checked;
+    if (checked.carries.quotes && runsCommand(state, task.botId, body))
+      return {
+        refused: "This command doesn't take quotes. Remove the command or the quotes to send it.",
+      };
     const replyTo = repliedTo(state, task, command.payload.replyTo);
     if (replyTo === null) return { refused: NOT_IN_TASK };
     // Sent by a client: the one kind of message that can run one of the agent's commands.
@@ -775,6 +786,8 @@ const PERSON: Record<string, Decider> = {
     const message = turn === undefined ? undefined : state.message(turn.messageId);
     if (turn?.status !== "queued" || message === undefined) return { refused: NOT_WAITING };
     if (!state.personWrote(message.id)) return { refused: NOT_YOURS_TO_CHANGE };
+    if (message.quotes?.length && command.payload.replyQuotes !== true)
+      return { refused: "Edit this message on a device that supports reply quotes." };
     const bytes = message.files.reduce((sum, file) => sum + file.size, 0);
     if (bytes > 0 && state.unsentFileBytes() + bytes > MAX_UNSENT_FILE_BYTES) {
       return { refused: TOO_MUCH_WAITING };

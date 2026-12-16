@@ -10,6 +10,7 @@ import type {
   Transcript,
   TranscriptItem,
 } from "@clawtrate/core";
+import { QuoteNavigation, SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { OTHER_WORDS, SavedWait, syncHold, useWait, WayInRow } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
 import { confirmedNow, reconnectHold, type Confirmations } from "./reconnect-hold.ts";
@@ -101,6 +102,7 @@ import { takeCardArrival } from "./notify.ts";
 import {
   callsWithoutRow,
   currentRun,
+  folderExplains,
   heldByEngine,
   earlierPlace,
   historyEnding,
@@ -112,6 +114,8 @@ import {
   statusLineFor,
   steersOutside,
   withOpenQuestions,
+  folderWords,
+  type FolderWords,
   type StatusLineView,
 } from "./live.ts";
 import { IncompleteCaption, OutgoingBubble, RunEnding, RunReply } from "./LiveTurn.tsx";
@@ -194,7 +198,9 @@ function Turn({
       data-item={item.id}
       // A turn with words: one a machine's kept view keeps, so a reader's place can be held by it.
       data-words={
-        item.blocks.some((block) => block.kind === "text" && block.text !== "") || undefined
+        !!item.quotes?.length ||
+        item.blocks.some((block) => block.kind === "text" && block.text !== "") ||
+        undefined
       }
       data-testid="transcript-turn"
     >
@@ -218,6 +224,9 @@ function Turn({
               : null
           }
         >
+          {item.quotes && (
+            <SentReplyQuotes messageKey={item.idempotencyKey ?? item.id} quotes={item.quotes} />
+          )}
           <SentLinksContext.Provider
             value={{ links: item.links ?? [], messageId: item.messageId ?? null, taskKey }}
           >
@@ -693,6 +702,7 @@ function TranscriptView({
   );
   const live = buildLive(bot, task, transcript, {
     ...liveOptions,
+    engine: connection.engine === true,
     reading,
     quiet: !commandsShown,
     thinking: thinkingShown,
@@ -736,9 +746,17 @@ function TranscriptView({
   // event in the next frame, before the resize observer has followed the change;
   // if the content grew again in between, it read as the reader moving up and
   // following stopped short of the end (#219).
+  // Only a place the view can rest at becomes the floor. An elastic bounce reports scroll
+  // positions past either end; kept as the floor, one past the end would make itself reachable,
+  // and every bounce would add empty space below the last message.
   const pinAt = useCallback((top: number | null) => {
-    followTop.current = top;
-    scroller.current?.style.setProperty("--follow-floor", `${top ?? 0}px`);
+    const element = scroller.current;
+    const held =
+      top === null || !element
+        ? top
+        : Math.min(Math.max(top, 0), element.scrollHeight - element.clientHeight);
+    followTop.current = held;
+    element?.style.setProperty("--follow-floor", `${held ?? 0}px`);
   }, []);
   const holdingQuestion = useRef(false);
   const toEnd = useCallback(() => {
@@ -828,10 +846,15 @@ function TranscriptView({
   const firstShown = itemIdentity(items[0]?.id);
   const lastShown = itemIdentity(items.at(-1)?.id);
   const askEarlier = useCallback(
-    (byItself: boolean) => {
+    (source: "scroll" | "auto" | "quote") => {
       const element = scroller.current;
-      if (!element || asking.current || !wantsEarlier(transcript, element.scrollTop)) return;
-      if (byItself && askedFor.current === firstShown) return;
+      if (
+        !element ||
+        asking.current ||
+        !wantsEarlier(transcript, source === "quote" ? 0 : element.scrollTop)
+      )
+        return false;
+      if (source === "auto" && askedFor.current === firstShown) return false;
       askedFor.current = firstShown;
       asking.current = true;
       setLoadingEarlier(true);
@@ -841,6 +864,7 @@ function TranscriptView({
           asking.current = false;
           setLoadingEarlier(false);
         });
+      return true;
     },
     [send, task.key, transcript, firstShown],
   );
@@ -853,7 +877,7 @@ function TranscriptView({
     if (top !== null) element.scrollTop = top;
   }, [firstShown, lastShown, loadingEarlier]);
   useEffect(() => {
-    if (!loadingEarlier) askEarlier(true);
+    if (!loadingEarlier) askEarlier("auto");
   }, [askEarlier, loadingEarlier]);
 
   // On another machine's engine, where the reader is goes to the host once they stop scrolling: the
@@ -926,7 +950,7 @@ function TranscriptView({
     if (!element) return;
     keepPlace();
     fromEnd.current = element.scrollHeight - element.scrollTop;
-    askEarlier(false);
+    askEarlier("scroll");
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
     const kept =
       following.current && followTop.current !== null && element.scrollTop >= followTop.current - 1;
@@ -1134,10 +1158,16 @@ function TranscriptView({
               <TaskContext task={task} />
               {note}
               <EarlierNotShown transcript={transcript} loading={loadingEarlier} />
-              {rows}
-              <BudgetLine bot={bot} />
-              <TrailingCards except={live.drawsCards} />
-              {live.foot}
+              <QuoteNavigation
+                transcript={transcript}
+                loadingEarlier={loadingEarlier}
+                askEarlier={askEarlier}
+              >
+                {rows}
+                <BudgetLine bot={bot} />
+                <TrailingCards except={live.drawsCards} />
+                {live.foot}
+              </QuoteNavigation>
               {/* Where this view is in the task's transcript: never drawn, never read. */}
               <span hidden ref={mark} />
             </MessageProvider>
@@ -1364,6 +1394,7 @@ type LiveParts = {
 };
 
 type LiveOptions = {
+  engine?: boolean;
   /** What the reading needs beyond each call, as the cards read it. */
   reading?: ReadingContext;
   /** "Show commands" is off (7.11). */
@@ -1679,6 +1710,64 @@ function needsYouOf(
   return null;
 }
 
+function MissingFolder({
+  botId,
+  words,
+  onRemove,
+}: {
+  botId: string;
+  words: FolderWords;
+  onRemove: (() => void) | null;
+}) {
+  const bridge = useBridge();
+  const { connection } = useClawtrateState();
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const online = connection.status === "connected";
+  const check = async () => {
+    setChecking(true);
+    setError(null);
+    try {
+      await bridge.invoke({ type: "readBotInstructions", botId, stamp: gatewayStamp(connection) });
+    } catch (error) {
+      const line = error instanceof Error ? error.message : String(error);
+      if (!folderExplains(words, line)) setError(line);
+    } finally {
+      setChecking(false);
+    }
+  };
+  return (
+    <div className="card fr-notice" role="alert" data-testid="missing-folder">
+      <p className="fr-name">{words.title}</p>
+      <p className="fr-line">{words.reason}</p>
+      {error && <p className="fr-line">{error}</p>}
+      <div className="fr-acts">
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          data-variant="primary"
+          disabled={!online || checking}
+          onClick={() => void check()}
+        >
+          {checking ? "Checking…" : "Check again"}
+        </button>
+        {onRemove && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            disabled={!online || checking}
+            onClick={onRemove}
+          >
+            Remove bot…
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function Conversation({
   task,
   bot,
@@ -1691,6 +1780,7 @@ export function Conversation({
   onOpenPanel,
   onBack,
   onReload,
+  onDeleteBot,
   toggleRef,
   strip,
   refreshNote,
@@ -1739,6 +1829,7 @@ export function Conversation({
   onBack: () => void;
   /** Reload the open task's transcript. */
   onReload: () => void;
+  onDeleteBot?: (bot: Bot) => void;
   toggleRef?: RefObject<HTMLButtonElement | null>;
   /** The status strip, rendered first so it is centred on the conversation. */
   strip: ReactNode;
@@ -2163,6 +2254,7 @@ export function Conversation({
     (transcript.outbox.length > 0 ||
       transcript.runs.some((run) => run.state !== "queued" && run.state !== "cancelled"));
 
+  const folder = folderWords(bot);
   let body: ReactNode;
   // With a task open, what its transcript holds: its messages, its loading, or a state of its own.
   let transcriptState: "normal" | "loading" | null = null;
@@ -2286,6 +2378,9 @@ export function Conversation({
         </button>
       </EmptyState>
     );
+  } else if (itemCount === 0 && !hasLive && bot.missingFolder) {
+    transcriptState = "normal";
+    body = null;
   } else if (itemCount === 0 && !hasLive && setupAsk?.state === "unasked") {
     body = (
       <EmptyState
@@ -2373,6 +2468,15 @@ export function Conversation({
       >
         <ReplyFiles taskKey={task.key} transcript={transcript} connection={connection}>
           {body}
+          {folder && (
+            <MissingFolder
+              botId={bot.id}
+              words={folder}
+              onRemove={
+                onDeleteBot && connection.canAdmin && !info.readOnly ? () => onDeleteBot(bot) : null
+              }
+            />
+          )}
         </ReplyFiles>
       </TaskTranscript>
     );
@@ -2519,6 +2623,7 @@ export function Conversation({
               key={`composer:${draftScope ?? ""}:${task.key}`}
               bot={bot}
               notesHost={notesHost}
+              quoteWrap={connection.replyQuotes ? transcriptWrap : null}
               gateway={draftScope}
               gatewayId={connection.gatewayId}
               taskKey={task.key}

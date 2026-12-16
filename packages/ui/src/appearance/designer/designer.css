@@ -148,6 +148,11 @@
   font-size: 14px;
 }
 
+/* A quiet line under the conversation, spaced as its error line is. */
+.td-thread .td-none {
+  margin-top: 10px;
+}
+
 .td-composer {
   margin: 0;
   padding: 14px 12px 11px 15px;
@@ -240,9 +245,13 @@
   min-width: 220px;
 }
 
+/* Under the box: the plan line, with what a higher level costs while a scale shows. */
 .td-cost {
-  color: var(--text-faint);
+  margin: 8px 4px 0;
+  color: var(--text-muted);
   font-size: 12px;
+  line-height: 1.4;
+  text-wrap: pretty;
 }
 
 .td-surprise {
@@ -255,6 +264,7 @@
 }
 
 .td-show {
+  flex: none;
   margin-left: auto;
 }
 
@@ -350,10 +360,6 @@
     font-size: 16px;
   }
 
-  .td-cost {
-    display: none;
-  }
-
   .td-model .td-agent {
     display: none;
   }
@@ -404,5 +410,313 @@
 
   .td-reply {
     flex-wrap: wrap;
+  }
+
+  /* The reply's words give way first: View in chat stays beside them while they still have room
+     for a few words, and goes under them only after that. */
+  .td-reply > span {
+    flex: 1 1 0;
+    min-width: 9em;
+  }
+}
+
+/* The Quality scale, in the bar between the model and Surprise me: its head ("Quality · High"),
+   the slider between its two ends, and the level's tip above it. */
+.td-bar:has(.td-quality) {
+  gap: 14px;
+}
+
+.td-bar:has(.td-quality) .td-surprise {
+  margin-left: 0;
+}
+
+.td-bar:has(.td-quality) :is(.td-pick, .td-surprise) {
+  flex: none;
+}
+
+.td-quality {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  flex: 0 1 312px;
+  min-width: 226px;
+  margin-inline: auto;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+.td-quality:has(input:disabled) {
+  opacity: 0.64;
+}
+
+.td-quality-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.td-quality-level {
+  color: var(--text);
+  font-weight: 560;
+}
+
+.td-quality-level::before {
+  content: "·" / "";
+  margin-inline-end: 6px;
+  color: var(--text-faint);
+  font-weight: 400;
+}
+
+.td-quality-scale {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.td-quality-scale button {
+  min-height: 29px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.td-quality-scale button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.td-quality-scale button:disabled {
+  cursor: default;
+}
+
+.td-quality-track {
+  position: relative;
+  display: block;
+  flex: 1;
+  min-width: 86px;
+  height: 29px;
+  isolation: isolate;
+}
+
+/* The line, its accent up to the thumb, and one dot a level, centred under where the thumb stands
+   at it. */
+.td-quality-stops {
+  position: absolute;
+  inset: 0 7px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.td-quality-stops::before,
+.td-quality-stops::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  height: 3px;
+  border-radius: 6px;
+}
+
+.td-quality-stops::before {
+  width: 100%;
+  background: color-mix(in srgb, var(--text) 21%, transparent);
+}
+
+.td-quality-stops::after {
+  width: var(--td-reached);
+  background: var(--accent);
+}
+
+.td-quality-stops i {
+  position: relative;
+  z-index: 1;
+  width: 5px;
+  height: 5px;
+  margin: 0 -2.5px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+.td-quality-stops i[data-reached] {
+  background: var(--accent);
+}
+
+.td-quality-track input {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border-radius: 7px;
+  background: transparent;
+  appearance: none;
+  cursor: pointer;
+  touch-action: pan-y;
+  outline-offset: 1px;
+}
+
+.td-quality-track input:disabled {
+  cursor: default;
+}
+
+.td-quality-track input:focus-visible {
+  outline: 2px solid var(--accent-line);
+}
+
+.td-quality-track input::-webkit-slider-runnable-track {
+  height: 16px;
+  background: transparent;
+}
+
+.td-quality-track input::-webkit-slider-thumb {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow:
+    0 0 0 2px var(--bg-raised),
+    0 1px 4px #0003;
+}
+
+.td-quality-track input::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg-raised);
+}
+
+/* What the level does: above the control, on hover after a moment, on keyboard focus and while
+   pressed. Never while a question is out. */
+.td-quality-tip {
+  position: absolute;
+  z-index: 8;
+  bottom: calc(100% + 5px);
+  left: 50%;
+  /* As wide as its line, and no wider than 258px. */
+  width: max-content;
+  max-width: min(258px, 78cqi);
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: center;
+  text-wrap: pretty;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(-50%);
+}
+
+.td-quality:has(:is(input:focus-visible, input:active)) .td-quality-tip,
+.td-quality:has(.td-quality-track:hover):not(:has(input:disabled)) .td-quality-tip {
+  opacity: 1;
+  visibility: visible;
+}
+
+.td-quality:has(.td-quality-track:hover):not(:has(input:focus-visible, input:active))
+  .td-quality-tip {
+  transition-delay: 0.3s;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .td-quality-tip {
+    transform: translate(-50%, 3px);
+    transition:
+      opacity 0.13s ease,
+      transform 0.15s ease,
+      visibility 0.13s;
+  }
+
+  .td-quality:has(:is(input:focus-visible, input:active)) .td-quality-tip,
+  .td-quality:has(.td-quality-track:hover):not(:has(input:disabled)) .td-quality-tip {
+    transform: translate(-50%, 0);
+  }
+
+  .td-quality-track input::-webkit-slider-thumb {
+    transition: transform 0.16s ease;
+  }
+
+  .td-quality-track input:active::-webkit-slider-thumb {
+    transform: scale(1.16);
+  }
+
+  .td-quality-track input:active::-moz-range-thumb {
+    transform: scale(1.16);
+  }
+}
+
+/* Under reduced motion the tip may appear and go after its moment, but never moves. */
+@media (prefers-reduced-motion: reduce) {
+  .td-quality-tip {
+    transition: visibility 0s;
+  }
+}
+
+@media (forced-colors: active) {
+  .td-quality-track input {
+    appearance: auto;
+  }
+
+  .td-quality-stops {
+    display: none;
+  }
+}
+
+@container td (width < 685px) {
+  .td-bar:has(.td-quality) {
+    gap: 9px;
+  }
+
+  .td-bar:has(.td-quality) .td-surprise span {
+    display: none;
+  }
+
+  .td-quality-scale {
+    gap: 7px;
+  }
+}
+
+/* A narrow card: the scale takes its own full row under the bar. */
+@container td (width < 550px) {
+  .td-bar:has(.td-quality) {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+
+  .td-bar:has(.td-quality) .td-surprise {
+    margin-left: auto;
+  }
+
+  .td-quality {
+    order: 1;
+    flex-basis: 100%;
+    min-width: 0;
+    margin: 3px 0 0;
+  }
+
+  .td-quality-scale {
+    gap: 12px;
+  }
+
+  .td-quality-track {
+    height: 34px;
   }
 }

@@ -23,8 +23,6 @@
         - listitem:
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
     - listitem:
-      - button "Show all 6 bots": All 6 bots
-    - listitem:
       - heading "Tasks" [level=2]
       - button "New task"
       - list "Johnny's tasks":
@@ -81,20 +79,14 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
-  - button "Bot settings" [pressed]
+  - button "Back"
+  - heading "Settings" [level=2]
   - button "Close work panel"
   - button "Change Johnny's picture"
   - heading "Johnny" [level=2]:
     - button "Johnny. Rename": Johnny
   - button "Add a label to Johnny": Add a label
-  - tablist "Work":
-    - tab "Library"
-    - tab "Instructions"
-    - tab "Details"
-    - tab "Computer"
   - region "Bot settings":
-    - heading "About" [level=3]
-    - button "Instructions How it works, 4 lines · Personality, 1 line"
     - heading "More" [level=3]
     - button "Memory"
     - 'button "Usage: 0 tokens this week. Open."': Usage 0 tokens this week

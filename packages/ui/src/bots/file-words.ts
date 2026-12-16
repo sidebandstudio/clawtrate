@@ -81,7 +81,7 @@ export function exportFacts(
 }
 
 /** A file's line under its box. */
-/** What a person calls each instruction file, as the bot's Instructions page does. */
+/** What a person calls each instruction file. */
 export const INSTRUCTION_NAMES = {
   "AGENTS.md": "How it works",
   "SOUL.md": "Personality",

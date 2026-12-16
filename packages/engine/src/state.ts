@@ -114,6 +114,9 @@ const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message =>
   line: row.line_json == null ? lineOf(row) : (JSON.parse(String(row.line_json)) as TaskLine),
   reactions: row.reactions_json == null ? [] : (JSON.parse(String(row.reactions_json)) as string[]),
   commandId: row.command_id == null ? null : String(row.command_id),
+  ...(row.quotes_json == null
+    ? {}
+    : { quotes: JSON.parse(String(row.quotes_json)) as NonNullable<Message["quotes"]> }),
   ...(row.reply_json == null
     ? {}
     : { replyTo: JSON.parse(String(row.reply_json)) as MessageReply }),
@@ -126,7 +129,7 @@ const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message =>
 });
 
 /** Reads the state rows; it has no way to write them. */
-export function stateView(db: DatabaseSync): StateView {
+export function stateView(db: DatabaseSync, botsRoot?: string): StateView {
   return {
     task(id) {
       const row = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
@@ -239,7 +242,7 @@ export function stateView(db: DatabaseSync): StateView {
     },
     ...turnView(db),
     ...retryView(db),
-    ...botView(db),
+    ...botView(db, botsRoot),
     ...makeView(db),
     ...importView(db),
     ...toolView(db),
@@ -303,8 +306,8 @@ export const PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
-         reply_json, calls_before, from_task, answers_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         reply_json, calls_before, from_task, answers_json, quotes_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -327,6 +330,7 @@ export const PROJECTORS: Record<string, Projector> = {
       typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
       typeof event.payload.fromTask === "string" ? event.payload.fromTask : null,
       answersOf(event.payload.answers),
+      event.payload.quotes == null ? null : JSON.stringify(event.payload.quotes),
     );
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);

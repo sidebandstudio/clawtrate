@@ -1,7 +1,8 @@
 // The rail folding to its pictures and back, moved: the width changes once, so the conversation
 // wraps its text once; the rail's edge slides, each bot's picture travels to its place, and the
 // rest of the rail fades, by transform and opacity alone. Pressed again mid-way it turns round from
-// where it is drawn. Under reduced motion it changes at once. With 100 bots it stays quick.
+// where it is drawn. Under reduced motion it changes at once. Folded, it shows more pictures than
+// the open rail has rows: those fade in. With 100 bots it stays quick.
 // Nothing here depends on how fast the runner draws: a move is held where the test puts it, and
 // what moves is read from each animation as it is made, not from frames that happen to be drawn.
 import { expect, test, type Page } from "@playwright/test";
@@ -178,7 +179,7 @@ const flying = (page: Page) =>
     }),
   );
 
-test.describe("the rail folding to its pictures", () => {
+test.describe("F-626: the rail folding to its pictures", () => {
   test.use(contextFor(WIDE, "dark"));
 
   test("folding and unfolding move only transform and opacity, on the design's timing; the width is written once and the conversation's text wraps at most once each way; it ends as the rail rests", async ({
@@ -312,10 +313,146 @@ test.describe("the rail folding to its pictures", () => {
   });
 });
 
+/**
+ * The bots' pictures the rail's list shows whole now, by bot; `partly`: any part of them, as the
+ * top of the row at a crowded list's faded foot shows.
+ */
+const shownPictures = (page: Page, partly = false) =>
+  page.locator(".rail-roster").evaluate((roster, partly) => {
+    const view = roster.getBoundingClientRect();
+    return [...roster.querySelectorAll<HTMLElement>("[data-bot]")]
+      .filter((button) => {
+        const at = button.querySelector(".presence")?.getBoundingClientRect();
+        if (!at || !at.width) return false;
+        return partly
+          ? at.bottom > view.top + 2 && at.top < view.bottom - 2
+          : at.top >= view.top - 1 && at.bottom <= view.bottom + 1;
+      })
+      .map((button) => button.dataset.bot!);
+  }, partly);
+
+test.describe("F-626: sixteen bots, folded", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("folded, the rail shows as many pictures as fit, after the fold button and Search, with Routines, the machine and Settings under them; the rest scroll into view", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=bots-16&${OTTO_DISK}`);
+    const open = await shownPictures(page);
+    await foldButton(page).click();
+    await atRest(page);
+    const folded = await shownPictures(page);
+    expect(folded.length).toBeGreaterThan(open.length);
+    expect(folded.slice(0, open.length)).toEqual(open);
+    // The rest are in the list, under the ones shown.
+    const roster = page.locator(".rail-roster");
+    expect(await roster.evaluate((list) => list.scrollHeight > list.clientHeight)).toBe(true);
+    await expect(roster.locator("[data-bot]")).toHaveCount(16);
+    // In order: the fold button, Search, the pictures, Routines, the machine, Settings.
+    const names = await rail(page)
+      .locator("button")
+      .evaluateAll((buttons) =>
+        buttons
+          .filter((button) => button.getBoundingClientRect().width > 0)
+          .map((button) => button.getAttribute("aria-label") ?? button.textContent ?? ""),
+      );
+    const at = (name: string) => names.indexOf(name);
+    expect(at("Expand sidebar")).toBe(0);
+    expect(at("Search")).toBe(1);
+    const firstBot = names.findIndex((name) => name.startsWith("Otto"));
+    expect(firstBot).toBeGreaterThan(at("Search"));
+    expect(at("Routines")).toBeGreaterThan(firstBot);
+    expect(names.at(-1)).toBe("Settings");
+    expect(names.length - 2).toBeGreaterThan(at("Routines"));
+    // A hairline over the machine, as in the open rail.
+    const footer = page.locator(".rail-footer");
+    expect(await footer.evaluate((element) => getComputedStyle(element).borderTopWidth)).toBe(
+      "1px",
+    );
+    await expect(footer.locator(".gateway-pill > .icon")).toBeVisible();
+  });
+
+  test("a picture with no row to travel from fades in with the rest, by opacity alone; the others travel", async ({
+    page,
+  }) => {
+    await page.clock.install({ time: NOW });
+    await openFixture(page, `scene=bots-16&${OTTO_DISK}`);
+    // Each picture in view travels, the top of one at the list's faded foot included.
+    const open = await shownPictures(page, true);
+    // Held at its start: every copy's own animations are there to read, however slow the runner.
+    await holdAt(page, 0);
+    await foldButton(page).click();
+    await expect(rail(page)).toHaveAttribute("data-folding", "in");
+    const moves = await page.locator(".rail-fold-picture").evaluateAll((copies) =>
+      copies.map((copy) => {
+        const properties = new Set<string>();
+        const timings: string[] = [];
+        for (const animation of copy.getAnimations()) {
+          const effect = animation.effect as KeyframeEffect;
+          for (const frame of effect.getKeyframes())
+            for (const key of Object.keys(frame))
+              if (!["offset", "computedOffset", "easing", "composite"].includes(key))
+                properties.add(key);
+          const timing = effect.getComputedTiming();
+          timings.push(
+            `${Math.round(Number(timing.duration))}|${Math.round(Number(timing.delay))}|${effect.getTiming().easing}`,
+          );
+        }
+        return { properties: [...properties].sort(), timings };
+      }),
+    );
+    await letGo(page);
+    await atRest(page);
+    const folded = await shownPictures(page);
+    const arriving = moves.filter((each) => !each.properties.includes("transform"));
+    expect(arriving.length).toBe(folded.length - open.length);
+    for (const each of arriving) {
+      expect(each.properties).toEqual(["opacity"]);
+      // The rail's own fade as it folds, on the design's timing: after the edge has passed most
+      // of the way.
+      expect(each.timings).toEqual(["158|180|ease-out"]);
+    }
+    expect(moves.length - arriving.length).toBe(open.length);
+  });
+
+  test.describe("under reduced motion", () => {
+    test.use({ reducedMotion: "reduce" });
+
+    test("folded with more pictures than rows, nothing moves", async ({ page }) => {
+      await openFixture(page, `scene=bots-16&${OTTO_DISK}`);
+      await watchFold(page);
+      await foldButton(page).click();
+      await expect(rail(page)).toHaveAttribute("data-width", "pictures");
+      await expect(page.locator(".rail-fold-stage, .rail-fold-picture")).toHaveCount(0);
+      await foldButton(page).click();
+      await atRest(page);
+      expect((await seenFold(page)).most).toBe(0);
+    });
+  });
+
+  test("with the app's own Reduce motion setting, nothing moves either", async ({ page }) => {
+    await openFixture(page, `scene=bots-16&${OTTO_DISK}&motion=reduce`);
+    await watchFold(page);
+    await foldButton(page).click();
+    await expect(rail(page)).toHaveAttribute("data-width", "pictures");
+    await expect(page.locator(".rail-fold-stage, .rail-fold-picture")).toHaveCount(0);
+    await foldButton(page).click();
+    await atRest(page);
+    expect((await seenFold(page)).most).toBe(0);
+  });
+});
+
 /** Bring the list to `total` bots, each made from one of the scene's own. */
 async function crowd(page: Page, total: number): Promise<void> {
-  const label = await page.locator(".rail-all-bots").getAttribute("aria-label");
-  const shown = Number(/\d+/.exec(label ?? "")?.[0] ?? 0);
+  // The bots listed now: the gateway's own `main` is not in the list.
+  const shown = await page.evaluate(
+    () =>
+      (
+        window as unknown as { clawtrateFixture: { getState(): { bots: { id: string }[] } } }
+      ).clawtrateFixture
+        .getState()
+        .bots.filter((each) => each.id !== "main").length,
+  );
   await page.evaluate((count) => {
     const fixture = (
       window as unknown as {
@@ -338,7 +475,7 @@ async function crowd(page: Page, total: number): Promise<void> {
   await expect(page.getByRole("button", { name: `Show all ${total} bots` })).toBeVisible();
 }
 
-test.describe("a hundred bots", () => {
+test.describe("F-626: a hundred bots", () => {
   test.use(contextFor(WIDE, "dark"));
 
   test("with 100 bots, the fold and the unfold start in the press's own turn, move only the shell's parts and the pictures in view, and write nothing until they rest", async ({

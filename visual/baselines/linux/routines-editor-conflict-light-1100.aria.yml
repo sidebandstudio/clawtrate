@@ -21,8 +21,6 @@
         - listitem:
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
     - listitem:
-      - button "Show all 5 bots": All 5 bots
-    - listitem:
       - heading "Tasks" [level=2]
       - button "New task"
       - list "Otto's tasks":
@@ -114,7 +112,7 @@
         - option "Once"
       - text: Time New York
       - textbox "Time": 08:00
-      - paragraph: "Runs weekdays at 8:00 AM, New York time. Next: Tue Nov 17, 8:00 AM, then Wed Nov 18, Thu Nov 19."
+      - paragraph: Next run · Tue Nov 17 at 8:00 AM
       - text: Time zone
       - combobox "Time zone":
         - option "Auto-detect (New York)"
