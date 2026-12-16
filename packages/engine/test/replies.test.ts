@@ -3,7 +3,13 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { EVENT_RETENTION_MS, type EngineRecord } from "../src/index.ts";
 import { SCHEMA_VERSION } from "../src/schema.ts";
 import { NOT_IN_TASK } from "../src/turns/commands.ts";
-import { REPLY_PREVIEW_CHARS } from "../src/wire/frames.ts";
+import {
+  MAX_MESSAGE_QUOTES,
+  MAX_QUOTE_CHARS,
+  QUOTE_COMMENT_TOO_LONG,
+  QUOTE_TOO_MANY,
+  REPLY_PREVIEW_CHARS,
+} from "../src/wire/frames.ts";
 import {
   BEFORE_HANDOFFS,
   BEFORE_QUOTES,
@@ -57,12 +63,18 @@ describe("passages quoted from a reply", () => {
       [{ ...quote, at: -1 }],
       [{ ...quote, at: 0.5 }],
       [{ ...quote, text: " " }],
-      [{ ...quote, comment: "x".repeat(1_001) }],
-      Array(6).fill(quote),
       null,
     ]) {
       expect(run(record, "message.send", { taskId, text: "Keep", quotes }).events).toEqual([]);
     }
+    const tooMany = Array(MAX_MESSAGE_QUOTES + 1).fill(quote);
+    const tooLong = [{ ...quote, comment: "x".repeat(MAX_QUOTE_CHARS + 1) }];
+    expect(run(record, "message.send", { taskId, quotes: tooMany }).receipt.error).toBe(
+      QUOTE_TOO_MANY,
+    );
+    expect(run(record, "message.send", { taskId, quotes: tooLong }).receipt.error).toBe(
+      QUOTE_COMMENT_TOO_LONG,
+    );
     expect(
       run(record, "message.send", { taskId: other, text: "Keep", quotes: [quote] }).events,
     ).toEqual([]);
@@ -71,7 +83,7 @@ describe("passages quoted from a reply", () => {
   it("opens schema 50 and cuts long passages without splitting a character", () => {
     const path = recordPath();
     const before = testRecord(path);
-    const text = "a".repeat(999) + "\u{1f600}";
+    const text = "a".repeat(MAX_QUOTE_CHARS - 1) + "\u{1f600}";
     const { taskId, answer } = answered(before, text);
     before.close();
     const db = new DatabaseSync(path);
@@ -85,7 +97,7 @@ describe("passages quoted from a reply", () => {
       quotes: [{ messageId: answer, at: 0, text, comment: "" }],
     });
     expect(after.snapshot(taskId).messages.at(-1)?.quotes).toMatchObject([
-      { text: "a".repeat(999), cut: true },
+      { text: "a".repeat(MAX_QUOTE_CHARS - 1), cut: true },
     ]);
   });
 });

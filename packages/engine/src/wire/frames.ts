@@ -121,11 +121,17 @@ export interface Message {
 }
 
 export interface MessageQuote {
+  /** The bot reply in this task that the person quoted. */
   messageId: string;
+  /** Start in the rendered reply's visible text, in UTF-16 units. */
   at: number;
+  /** The selected words, up to `MAX_QUOTE_CHARS`. */
   text: string;
+  /** The person's words about this passage, empty if they added none. */
   comment: string;
+  /** The bot's name when the person sent the quote. */
   from: string;
+  /** The selection continued past the words kept here. */
   cut: boolean;
 }
 
@@ -268,6 +274,12 @@ export interface TaskLink {
  * they were when it was sent.
  */
 export type LinkState = "open" | "archived" | "gone" | "unlinked";
+
+export const MAX_MESSAGE_QUOTES = 5;
+/** Each passage and each comment has its own limit. */
+export const MAX_QUOTE_CHARS = 1_000;
+export const QUOTE_TOO_MANY = `A message quotes at most ${MAX_MESSAGE_QUOTES} passages.`;
+export const QUOTE_COMMENT_TOO_LONG = `Shorten the comment to ${MAX_QUOTE_CHARS.toLocaleString("en-US")} characters.`;
 
 /** A message links at most this many tasks. */
 export const MAX_MESSAGE_LINKS = 8;

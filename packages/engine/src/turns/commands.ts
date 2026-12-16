@@ -27,9 +27,13 @@ import {
   LINK_TWICE,
   LINK_UNLINKED,
   MAX_MESSAGE_LINKS,
+  MAX_MESSAGE_QUOTES,
   MAX_MESSAGE_REACTIONS,
+  MAX_QUOTE_CHARS,
   type MessageReply,
   type MessageQuote,
+  QUOTE_COMMENT_TOO_LONG,
+  QUOTE_TOO_MANY,
   REACTION_NOT_ONE,
   REACTION_TOO_MANY,
   REPLY_PREVIEW_CHARS,
@@ -409,8 +413,7 @@ function messageLinks(
 
 function messageQuotes(state: StateView, task: Task, value: unknown): MessageQuote[] | string {
   if (value === undefined) return [];
-  if (!Array.isArray(value) || value.length > 5)
-    return "One message can quote up to five passages.";
+  if (!Array.isArray(value) || value.length > MAX_MESSAGE_QUOTES) return QUOTE_TOO_MANY;
   const from = state.bot(task.botId)?.name ?? "Bot";
   const quotes: MessageQuote[] = [];
   for (const entry of value as unknown[]) {
@@ -428,8 +431,8 @@ function messageQuotes(state: StateView, task: Task, value: unknown): MessageQuo
       typeof comment !== "string"
     )
       return "That quote is incomplete.";
-    if (comment.length > 1_000) return "Shorten the comment to 1,000 characters.";
-    const passage = text.slice(0, 1_000).replace(/[\ud800-\udbff]$/, "");
+    if (comment.length > MAX_QUOTE_CHARS) return QUOTE_COMMENT_TOO_LONG;
+    const passage = text.slice(0, MAX_QUOTE_CHARS).replace(/[\ud800-\udbff]$/, "");
     quotes.push({
       messageId: source.id,
       at,
