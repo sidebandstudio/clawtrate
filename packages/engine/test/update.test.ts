@@ -56,13 +56,7 @@ import {
 } from "../src/update.ts";
 import { UPDATE_KEYS } from "../src/update-keys.ts";
 import { openRecord } from "../src/record.ts";
-import {
-  copyName,
-  KEPT_MS,
-  keptUntil,
-  SWITCH_FILE,
-  WRITTEN_FILE,
-} from "../src/record-copy.ts";
+import { copyName, KEPT_MS, keptUntil, SWITCH_FILE, WRITTEN_FILE } from "../src/record-copy.ts";
 import { BEFORE_QUOTES, createTask, sendMessage, taskIdOf } from "./helpers.ts";
 
 const FEED = "https://feed.example/engine/feed.json";
