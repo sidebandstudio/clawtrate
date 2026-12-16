@@ -1201,7 +1201,12 @@ test.describe("on a phone", () => {
     const first = (await tasksOf(page, "Otto").first().boundingBox())!;
     expect(first.y + first.height).toBeLessThanOrEqual(PHONE.height);
     expect(first.y).toBeGreaterThan((await bot(page, "Otto").boundingBox())!.y);
-    // A visible control for every bot's and every task's menu, at least 44 px.
+    // A visible control for every bot's and every task's menu, at least 44 px, read once the task
+    // block's own entrance is over: a box read through a moving transform comes back a hair short.
+    for (const moving of await page.locator(".rail-tasks, .rail-tasks > .task-list").all())
+      await moving.evaluate((element) =>
+        Promise.all(element.getAnimations().map((animation) => animation.finished)),
+      );
     for (const control of await page.locator(".row-more").all()) {
       const size = (await control.boundingBox())!;
       expect(size.width).toBeGreaterThanOrEqual(44);
