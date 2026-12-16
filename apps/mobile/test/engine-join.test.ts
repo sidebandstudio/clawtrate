@@ -45,6 +45,7 @@ import type { Runtime } from "../src/runtime.ts";
 import { keptMachine } from "../src/kept-machine.ts";
 import { loadFolded, toggleFolded, UNFOLDED_KEY } from "../src/folded.ts";
 import { READS_STORE } from "../src/reads-store.ts";
+import { READS_KEY } from "../src/reads.ts";
 
 /** A dotted address from its parts: test spellings, never a real computer's. */
 const dotted = (...parts: (string | number)[]) => parts.join(".");
@@ -623,6 +624,38 @@ describe("joining an engine by its link", () => {
       (await import("../src/runtime.ts")).shownRuntime.get().client.stop();
     } finally {
       runtime.client.stop();
+      host.opened = [];
+      host.settings.clear();
+      vi.resetModules();
+    }
+  });
+
+  it.each([
+    ["Forget", true],
+    ["the engine ending it", false],
+  ])("lets go of a session whose saved reads can't be read, on %s", async (_, forgets) => {
+    const { setup, joined } = codes();
+    expect(await redeem(setup, await newLink())).toBe("paired");
+    host.session = joined[0]!;
+    const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    const runtime = startRuntime();
+    try {
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      READS_STORE.set(READS_KEY, "{not json");
+      if (forgets) {
+        await runtime.engineSession!.forget();
+        expect(shownRuntime.get().engine).toBeUndefined();
+        shownRuntime.get().client.stop();
+      } else {
+        await asOwner((owner) => owner.call("device.revoke", { deviceId: joined[0]!.id }));
+        await whenState(runtime.client.store, (state) => state.connection.error);
+      }
+      await vi.waitFor(() => expect(host.session).toBeNull());
+      // The damaged value is left as it was, not written over.
+      expect(READS_STORE.get(READS_KEY)).toBe("{not json");
+    } finally {
+      runtime.client.stop();
+      host.session = null;
       host.opened = [];
       host.settings.clear();
       vi.resetModules();
