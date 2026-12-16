@@ -2,9 +2,10 @@
 // line and sign-in command, never another program's, and tells the app it can't hold asks first;
 // the engine never runs that install or starts that sign-in; it runs on one subscription; and a
 // bot on it starts on Kiro's own model, is given no permission mode and isn't told it asks first,
-// as Kiro asks as its own settings say. No program is started: the adapter here is a stand-in with
-// the Kiro adapter's own capabilities, and the look's answer is the test's.
+// as Kiro asks as its own settings say. Only the cancellation check starts a child,
+// Node running the scripted ACP fixture.
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   AcpAdapter,
   KIRO,
@@ -17,6 +18,7 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { spawnCodex } from "../../agents/src/codex/transport.ts";
 import { ScriptedAcp } from "../../agents/test/acp/scripted.ts";
 import { KIRO_LINES } from "../src/agents/installers.ts";
 import { startEngine, type ShellAgent } from "../src/index.ts";
@@ -317,6 +319,72 @@ describe("Kiro, offered", () => {
     (frame.events as { kind: string; payload: Frame }[]).find(
       (event) => event.kind === "turn.ended",
     )!.payload;
+
+  it("F-097: Stop on Kiro leaves the first reply and no second reply when the task reopens", async () => {
+    const file = fileURLToPath(new URL("../../agents/test/acp/fake-kiro.mjs", import.meta.url));
+    const exits: Promise<void>[] = [];
+    const program = new AcpAdapter({
+      agent: KIRO,
+      version: "1",
+      start(launch) {
+        const child = spawnCodex({
+          ...launch,
+          command: process.execPath,
+          args: [file, ...launch.args],
+        });
+        exits.push(new Promise((resolve) => child.transport.onExit(() => resolve())));
+        return child;
+      },
+    });
+    const { adapter } = kiro({ found: true, signedIn: true, models: MODELS }, []);
+    const { peer, engine } = await engineWith(
+      {
+        ...adapter,
+        openSession: (input) => program.openSession(input),
+      },
+      { PATH: "" },
+    );
+    await shellWith(peer, settled);
+    const { taskId } = await botOn(peer);
+    const message = async (text: string) => {
+      expect(await send(peer, "command", "message.send", { taskId, text })).toMatchObject({
+        ok: true,
+      });
+    };
+    await message("Hello");
+    expect(endOf(await ended(peer)).status).toBe("finished");
+    await message("Ask before running the shell");
+    // Wait for the prompt to reach the child before pressing Stop.
+    const asking = (frame: Frame) =>
+      (frame.events as { kind: string; payload: Frame }[]).find(
+        ({ kind, payload }) => kind === "request.changed" && payload.status === "open",
+      );
+    const shown = await until(peer, (frame) => frame.t === "task.events" && !!asking(frame));
+    const turnId = asking(shown)!.payload.turnId;
+    expect(await send(peer, "command", "turn.stop", { turnId })).toMatchObject({ ok: true });
+    expect(endOf(await ended(peer)).status).toBe("stopped");
+
+    peer.socket.terminate();
+    const reopened = await owner(engine.port);
+    reopened.send({ t: "follow", stream: "task", taskId });
+    const history = await until(
+      reopened,
+      (frame) => frame.t === "task.snapshot" && frame.taskId === taskId,
+    );
+    expect(history.turns).toMatchObject([
+      { status: "finished" },
+      { id: turnId, status: "stopped" },
+    ]);
+    expect((history.messages as Frame[]).map((row) => row.text)).toEqual([
+      "Hello",
+      "On auto.",
+      "Ask before running the shell",
+    ]);
+    reopened.socket.terminate();
+    await engine.close();
+    expect(exits).toHaveLength(1);
+    await Promise.all(exits);
+  });
 
   it("a new bot starts on Kiro's own model, is given no permission mode and isn't told it asks first", async () => {
     const { adapter, opened, agent } = kiro({ found: true, signedIn: true, models: MODELS }, [
