@@ -96,9 +96,9 @@
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
-    - tab "Details"
     - tab "Library" [selected]
     - tab "Instructions"
+    - tab "Details"
   - tabpanel "Library":
     - text: Checked 5:36 PM
     - button "Refresh the file list"
@@ -111,9 +111,8 @@
       - listitem:
         - button "disk-chart.png, sent 5:37 PM, Picture · 47 KB": disk-chart.png 5:37 PM Picture · 47 KB
     - paragraph: 7 more of this task's files didn't fit here. Search covers only the files listed above.
-    - heading "Workspace" [level=3]
     - list:
       - listitem:
-        - button "Otto's workspace, all files, by folder": Otto's workspace All files, by folder
+        - button "Otto's workspace, all files, by folder": Workspace
   - status
 - status

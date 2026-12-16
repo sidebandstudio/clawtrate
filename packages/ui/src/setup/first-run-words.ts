@@ -129,6 +129,8 @@ export const FIRST_RUN_WORDS = {
   cantAnswer: (bot: string) => `${bot} can't answer yet`,
   notSignedInOn: (name: string, where: string) => `${name} isn't signed in on ${where}.`,
   notOn: (name: string, where: string) => `${name} isn't on ${where}.`,
+  // Its agent ready since: the turn can go again.
+  readyOn: (name: string, where: string) => `${name} is ready on ${where}.`,
   // Settings' row that opens the page again, and its end once the first run is past.
   again: "What your bots run on",
   done: "Done",

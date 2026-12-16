@@ -75,7 +75,7 @@
     - group "You":
       - paragraph: Check these against the disk report
       - paragraph:
-        - text: Log cleanup on every machine in the rack before the disks fill up · Archived
+        - text: Log cleanup on every machine in the rack before the disks fill up · Settled
         - button "Unlink Log cleanup on every machine in the rack before the disks fill up"
         - text: Old backups · No longer there
     - toolbar "Actions for your message":

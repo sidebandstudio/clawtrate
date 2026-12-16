@@ -1,12 +1,28 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+        - listitem:
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+        - listitem:
+          - button "Marlow, editing": Marlow editing
+        - listitem:
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+    - listitem:
+      - heading "Tasks" [level=2]
       - list "Otto's tasks":
         - listitem:
           - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
@@ -21,16 +37,9 @@
         - listitem:
           - button "Printer offline again"
         - listitem:
-          - button "Show all 14"
-    - listitem:
-      - button "Juniper, 3 tasks, unread, research": Juniper research
-    - listitem:
-      - button "Marlow, editing": Marlow editing
-    - listitem:
-      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
-    - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "Show all 15"
   - status
+  - button "Routines"
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
 - separator "Sidebar width"
@@ -117,7 +126,7 @@
       - listitem "Page 1 of 40": "Lake and Ridge Loops: a field guide 1. Before you set out Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. 1"
       - listitem "Page 2 of 40": "Lake and Ridge Loops: a field guide 2. Reading the trail markers Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. 2"
       - listitem "Page 3 of 40": "Lake and Ridge Loops: a field guide 3. Water and where to find it A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. 3"
-      - listitem "Page 4 of 40": "Lake and Ridge Loops: a field guide 4. Weather on the ridge Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. 4"
+      - listitem "Page 4 of 40"
       - listitem "Page 5 of 40"
       - listitem "Page 6 of 40"
       - listitem "Page 7 of 40"

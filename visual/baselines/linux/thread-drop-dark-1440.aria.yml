@@ -1,42 +1,56 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New"
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
-      - button "Hide Otto's tasks"
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+        - listitem:
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+        - listitem:
+          - button "Marlow, editing": Marlow editing
+        - listitem:
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+    - listitem:
+      - heading "Tasks" [level=2]
+      - button "New task"
       - list "Otto's tasks":
         - listitem:
           - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+          - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
         - listitem:
           - button "Disk almost full on the media box"
+          - button "Settle Disk almost full on the media box"
         - listitem:
           - button "Weekly backup check, unread": Weekly backup check
+          - button "Settle Weekly backup check"
         - listitem:
           - button "Certificate renewal warning"
+          - button "Settle Certificate renewal warning"
+          - button "More for Certificate renewal warning"
         - listitem:
           - button "Router firmware"
+          - button "Settle Router firmware"
         - listitem:
           - button "Printer offline again"
+          - button "Settle Printer offline again"
         - listitem:
-          - button "Show all 14"
+          - button "Show all 15"
         - listitem:
-          - button "New task"
-        - listitem:
-          - button "Archived"
-    - listitem:
-      - button "Juniper, 3 tasks, unread, research": Juniper research
-    - listitem:
-      - button "Marlow, editing": Marlow editing
-    - listitem:
-      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
-    - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "Settled"
   - status
+  - button "Routines"
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
 - separator "Sidebar width"

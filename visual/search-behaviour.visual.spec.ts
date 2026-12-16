@@ -437,7 +437,7 @@ test("F-033: from Settings, a message in the task under it and a routine while R
   await expect(turn).toBeFocused();
   await expect(turn).toContainText("Yes, clear the transcode cache.");
 
-  await page.locator(".rail-top").getByRole("button", { name: "Routines" }).click();
+  await page.locator(".rail-routines").getByRole("button", { name: "Routines" }).click();
   await expect(page.getByTestId("routines-view")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+,");
   await expect(settingsPage(page).first()).toBeVisible();

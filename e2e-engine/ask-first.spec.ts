@@ -3,6 +3,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 import { seedBot } from "./seed.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 
@@ -15,7 +16,7 @@ async function askFirst(page: Page, name: string) {
   await expect(page.getByTestId("transcript")).toBeVisible();
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
-  await pane.getByRole("button", { name: "Bot settings" }).click();
+  await openBotSettings(page);
   return pane.getByTestId("bot-settings").getByRole("switch", { name: "Ask before changes" });
 }
 

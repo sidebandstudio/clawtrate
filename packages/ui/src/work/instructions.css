@@ -219,6 +219,12 @@
   margin: 0 0 8px;
 }
 
+/* The guide drawn as Markdown: its headings a step above the text, not the size of a message's. */
+.ins-guidance .md :is(h1, h2, h3, h4) {
+  font-size: var(--text-md);
+  color: var(--text);
+}
+
 .ins-guidance pre {
   margin: 0;
   font: inherit;

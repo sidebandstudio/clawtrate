@@ -581,6 +581,8 @@ A client draws the message from the request it names, never from its words: the 
 
 `message.send` and `task.create` take `links`: the ids of up to `MAX_MESSAGE_LINKS` (8) tasks. Only these ids link a task; the engine never reads a message's words for a link. Each link is refused, and the whole message with it, when it is not an id, is named twice, is the message's own task, is gone (`LINK_GONE`) or is archived (`LINK_ARCHIVED`). When the refusal is about one id (named twice, the message's own task, gone, archived), the `result` carries that `taskId` beside the `reason`, and a repeat of the command answers the same. A refusal of the list as a whole (not ids, more than 8) names none, and neither does `LINK_NOT_YOURS`, which a caller without `read` gets for any link.
 
+`task.archive` without `stop` is refused for a task that has a turn running ("That task has a turn running.") or a question open ("That task has a question open."). Both refusals carry `kind: "active-run"` beside the `reason` (`RefusalKind`; migration 50, `receipts.refused_kind`), and a repeat of the command answers the same. A client reads the kind, never the sentence, and drops a kind it doesn't know. An engine from before sends the sentence alone, which an app reads as a fallback until every engine it can meet sends the kind.
+
 Each link in a message is `{ taskId, name, state }`, with `unlinkedAt` once it is unlinked. `state` is worked out when the message is served, never stored: `unlinked` once the person unlinked it from that message, whatever became of the task since; else `gone` once the task is deleted or its bot is removed or deleted for good, `archived` while it is archived, else `open` (`linkStateOf` and `linkStates` in `state.ts`). A `message.sent` event's links are as they were when it was sent.
 
 The agent is told each linked task's name and id. `read_task` (`tools/read-task.ts`) then reads a linked task the bot could not otherwise read, from the record at each call, while all of these hold (`linkReach` in `state.ts`):
@@ -842,7 +844,7 @@ What a turn runs on is the task's choice over the bot's, field by field (`choice
 
 Fast is off unless a client turned it on, with `bot.create`, `bot.update` or `task.model.set`; no tool of a bot's agent sets it. Even then it goes to the agent only when the kept list says the model can run fast; when it can't, the task's `fastUnavailable` says so.
 
-A program that will not run the turn's model, effort or speed fails the turn with `failureKind` `model-refused` and `failureMessage` `MODEL_REFUSED_LINE`, the line a person reads. When the program gave its own words, the turn also has `failureDetail`: those words on one line, a path in them named only as one, cut to `FAILURE_TEXT_MAX_CHARS` (300), so a wrong reading of them can be seen (schema 26). No other failure has it.
+A program that will not run the turn's model, effort or speed fails the turn with `failureKind` `model-refused` and `failureMessage` `MODEL_REFUSED_LINE`, the line a person reads. When the program gave its own words, the turn also has `failureDetail`: those words on one line, a path in them named only as one, cut to `FAILURE_TEXT_MAX_CHARS` (300), so a wrong reading of them can be seen (schema 26). No other failure has it. Such a turn also has `failureChoice`: the model the turn asked its program for, when it named one, so an app can name it.
 
 ### Subscriptions
 
