@@ -1209,11 +1209,11 @@ test("F-558: a bot another client makes, renames and deletes shows, takes its ne
   await second.close();
 });
 
-test("F-424: a bot's main conversation stays, listed as Main and never as a task; a bot whose last task is archived or deleted opens its one main conversation, however many clients act", async ({
+test("F-424: a bot's main conversation stays, listed as Main and never as a task; a bot whose last task is settled or deleted opens its one main conversation, however many clients act", async ({
   page,
 }) => {
   for (const [bot, verb] of [
-    ["Gadwall", "Archive"],
+    ["Gadwall", "Settle"],
     ["Wigeon", "Delete…"],
   ] as const) {
     const botId = await seedBot(own.url, bot);
@@ -1240,13 +1240,13 @@ test("F-424: a bot's main conversation stays, listed as Main and never as a task
     await expect(page.locator(".title-pill-task")).toHaveCount(0);
     await expect(field(page)).toBeVisible();
     expect(await mains(botId)).toEqual(made);
-    // The main conversation is Main, not a task row, and can be neither archived nor deleted.
+    // The main conversation is Main, not a task row, and can be neither settled nor deleted.
     await expect(page.locator(`[data-testid="task"][data-key="${made[0]}"]`)).toHaveCount(0);
     await expect(page.locator(`[data-testid="main-task"][data-key="${made[0]}"]`)).toHaveCount(1);
     await botRow(page, bot).focus();
     await page.keyboard.press("Shift+F10");
     const items = await page.getByRole("menu").getByRole("menuitem").allInnerTexts();
-    expect(items.filter((item) => /^(Archive|Delete)/.test(item))).toEqual([]);
+    expect(items.filter((item) => /^(Settle|Delete)/.test(item))).toEqual([]);
     await page.keyboard.press("Escape");
     await expect(
       seedCommand(own.url, (stamp) => ({ type: "archiveTask", key: made[0], stop: false, stamp })),

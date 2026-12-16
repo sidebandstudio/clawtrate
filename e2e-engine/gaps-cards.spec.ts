@@ -325,7 +325,7 @@ test.describe("a message to another bot", () => {
     await expect(messaged).toHaveAttribute("open", "");
   });
 
-  test("F-119 F-124: a Messaged card keeps the send when its task is archived or deleted, live and after a reload", async ({
+  test("F-119 F-124: a Messaged card keeps the send when its task is settled or deleted, live and after a reload", async ({
     page,
   }) => {
     await seedBot(own.url, "Skimmer");
@@ -360,7 +360,7 @@ test.describe("a message to another bot", () => {
       await check(state);
     };
     await seedArchive(own.url, key);
-    await checkAgain("Archived");
+    await checkAgain("Settled");
     await seedCommand(own.url, (stamp) => ({ type: "restoreTask", key, stamp }));
     await expect(open).toBeVisible();
     await seedDelete(own.url, key);
