@@ -111,16 +111,46 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(filled(surface)).toHaveCount(0);
       await picture(surface, shot("waiting"));
       await surface.getByRole("button", { name: "Cancel" }).click();
-      expect(await sent(page)).toEqual([{ type: "dismissEngineUpdate" }]);
       await expect(button(page)).toBeFocused();
       surface = await openPanel(page);
       await expect(surface).toContainText("Engine 0.0.9 is behind Clawtrate 0.1.0");
+      // With the wait put away, the engine is asked again before Update now is offered.
+      await expect(surface.getByRole("button", { name: "Update now" })).toBeVisible();
+      const [first, ...after] = await sent(page);
+      expect(first).toEqual({ type: "dismissEngineUpdate" });
+      expect(after.map(({ type }) => type)).toContain("checkEngineUpdate");
+      expect(after.every(({ type }) => type === "checkEngineUpdate")).toBe(true);
       await surface.getByRole("button", { name: "Update now" }).click();
       expect((await sent(page)).at(-1)).toEqual({ type: "updateEngine", now: true });
       await updating(page);
       // Settings › Updates shows the same card.
       await openUpdates(page);
       await expect(card(page)).toContainText("Updating the engine on Devbox…");
+    });
+
+    test("older: an engine without the calls is asked, and offered only the command", async ({
+      page,
+    }) => {
+      await open(page, "older");
+      await expect(button(page)).toHaveAccessibleName("Engine update");
+      const surface = await openPanel(page);
+      const row = surface.locator(".engine-update");
+      await expect(row.locator(".settings-card-title")).toHaveText(
+        "Engine 0.0.9 is behind Clawtrate 0.1.0",
+      );
+      await expect(row.locator("small")).toHaveText(["Run clawtrate-engine update on Devbox."]);
+      await expect(row.getByRole("button")).toHaveCount(0);
+      await picture(surface, shot("older"));
+      // Settings › Updates says the same, and nothing but the check was ever sent.
+      await page.keyboard.press("Escape");
+      await openUpdates(page);
+      await expect(card(page).locator("small")).toHaveText([
+        "Run clawtrate-engine update on Devbox.",
+      ]);
+      await expect(card(page).getByRole("button")).toHaveCount(0);
+      const types = (await sent(page)).map(({ type }) => type);
+      expect(types).toContain("checkEngineUpdate");
+      expect(types.every((type) => type === "checkEngineUpdate")).toBe(true);
     });
 
     test("F-790: updating: busy, with nothing to press", async ({ page }) => {
