@@ -125,7 +125,9 @@ test("F-775: a theme asked for in words is put in use at once, refined, and undo
   await expect(card.getByRole("button", { name: "Undo" })).toHaveCount(0);
 });
 
-test("F-775: an answer that isn't a theme is refused and nothing changes", async ({ page }) => {
+test("F-787 F-775: an answer that isn't a theme is refused and nothing changes", async ({
+  page,
+}) => {
   await appearance(page);
   const before = await ground(page);
   const asked = await ask(page, "midnight blue", 1);
@@ -141,7 +143,7 @@ test("F-775: an answer that isn't a theme is refused and nothing changes", async
   expect(await ground(page)).toBe(before);
 });
 
-test("F-775: Stop ends the question and keeps the words", async ({ page }) => {
+test("F-787 F-775: Stop ends the question and keeps the words", async ({ page }) => {
   await appearance(page);
   const asked = await ask(page, "midnight blue", 1);
   await designer(page).getByRole("button", { name: "Stop creating theme" }).click();
@@ -151,7 +153,9 @@ test("F-775: Stop ends the question and keeps the words", async ({ page }) => {
   await expect(designer(page).getByRole("alert")).toHaveCount(0);
 });
 
-test("F-775: a question past the time limit says so and keeps the words", async ({ page }) => {
+test("F-787 F-775: a question past the time limit says so and keeps the words", async ({
+  page,
+}) => {
   engine.forgetLimits();
   // The clock is the page's own only once Appearance is open: opening it under a held clock can
   // leave the app waiting on a timer that never fires. The question's limit is set after this.
@@ -183,7 +187,7 @@ const appearanceState = (page: Page) =>
     };
   });
 
-test("a stopped refinement cannot repaint, save or add an Undo when its answer arrives", async ({
+test("F-787: a stopped refinement cannot repaint, save or add an Undo when its answer arrives", async ({
   page,
 }) => {
   await appearance(page);
@@ -226,7 +230,7 @@ for (const [reason, line, end] of [
     () => engine.reconnect(),
   ],
 ] as const) {
-  test(`keeps the words and theme when ${reason}`, async ({ page }) => {
+  test(`F-787: keeps the words and theme when ${reason}`, async ({ page }) => {
     await appearance(page);
     const before = await appearanceState(page);
     const asked = await ask(page, "midnight blue", 1);

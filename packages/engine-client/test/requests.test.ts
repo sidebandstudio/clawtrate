@@ -59,7 +59,7 @@ describe("a refused command", () => {
   });
 });
 
-describe("a refused question", () => {
+describe("F-787: a refused question", () => {
   it("keeps the first-reply timeout on the answer frame", async () => {
     const requests = createRequests("client");
     let id = "";

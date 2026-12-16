@@ -188,7 +188,7 @@ function shortfalls(tokens: Record<string, string>, bubbles: Bubbles): string[] 
 
 const cases = [...HARD, ...ORDINARY];
 
-describe("a theme's contrast, whatever its colours", () => {
+describe("F-774: a theme's contrast, whatever its colours", () => {
   it("covers the hard cases and a fixed seeded set", () => {
     expect(cases).toHaveLength(HARD.length + SEEDED);
     // The same set on every run.

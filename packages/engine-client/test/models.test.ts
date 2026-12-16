@@ -330,7 +330,7 @@ describe("models on the engine", () => {
       return made.botId;
     };
 
-    it("gives the designer only the named lists a subscription has supplied", async () => {
+    it("F-775: gives the designer only the named lists a subscription has supplied", async () => {
       const { address } = await engine([], {
         look,
         agent: { askOnce: async () => ({ answer: "Amber" }) },
