@@ -6,6 +6,8 @@
     - radio "System"
     - radio "Light" [checked]
     - radio "Dark"
+  - text: Drop a picture for a local wallpaper.
+  - button "Attach image"
   - heading "Themes" [level=4]
   - button "Add theme"
   - list "Themes":

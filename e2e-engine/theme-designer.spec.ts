@@ -313,7 +313,7 @@ test("an engine that doesn't state which questions take a level shows no scale a
   expect(engine.questions[0]).not.toHaveProperty("images");
 });
 
-test("F-775: an engine from before the call shows no designer, and Appearance is as it was", async ({
+test("F-775: an older engine still allows a local wallpaper without a question", async ({
   page,
 }) => {
   engine.forgetTheCall();

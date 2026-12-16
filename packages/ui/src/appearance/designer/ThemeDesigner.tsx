@@ -1,6 +1,6 @@
 // The theme designer, at the top of Settings › Appearance: a theme described in words, asked of one
 // of the person's own agents, and put in use across the app at once, with Refine, New and Undo.
-// An engine without the question call (an older one) shows no card at all.
+// Without the question call, Appearance still offers the local wallpaper picker.
 
 import type { AskableSubscriptions } from "@clawtrate/core";
 import {

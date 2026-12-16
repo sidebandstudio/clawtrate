@@ -6,7 +6,7 @@
 // a refinement, the answer's name and swatches, a stop, reduced motion, the timer across leaving
 // Appearance, and the moving light's frame loop, which runs only while it is seen and never after
 // the answer. A scene without `designer=on` answers none of its commands,
-// so its Appearance shows no card.
+// so its Appearance offers only the local wallpaper picker.
 import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -320,6 +320,7 @@ for (const [size, theme] of [
         await expect(card.getByRole("alert")).toHaveText(line);
         await expect(box).toHaveValue(words);
         expect(await themeInUse(page)).toEqual(before);
+        await expect(card.getByRole("button", { name: "Attach image" })).toBeVisible();
         await picture(card, `theme-designer-${kind}-${theme}-${size.name}.png`);
       });
     }
