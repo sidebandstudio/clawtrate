@@ -26,6 +26,25 @@ test.describe("rail rows at 1440", () => {
     ),
   );
 
+  test("the last bot has room for its open task once its list unfolds", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 640 });
+    await openFixture(page, "scene=bots-16&bot=otto&task=agent:otto:disk-space");
+    const last = page.getByTestId("bot").last();
+    await last.click();
+    await expect(last).toHaveAttribute("aria-current", "true");
+    await settled(page);
+    await expect(page.locator('.task[aria-current="true"]')).toBeInViewport({ ratio: 1 });
+  });
+
+  test("opening Show more by key continues at the first added task", async ({ page }) => {
+    await openFixture(page, OTTO);
+    const list = tasks(page);
+    await list.locator(".show-all").press("Enter");
+    await expect(list.getByTestId("task").nth(3)).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(botItem(page, "Otto").getByTestId("bot")).toBeFocused();
+  });
+
   test("F-768: a task row's and a bot row's '…' takes the place of their dot while it shows, by hover, by focus and with its menu open", async ({
     page,
   }) => {

@@ -1,7 +1,6 @@
 // The bot list's motion: rows glide to their new places when the order changes, and the list
-// eases in when "All N bots" opens or closes. Transform and opacity only, measured first and last
-// and played as the difference, never by animating layout. Under reduced motion nothing plays:
-// every state is reached at once.
+// eases in when "All N bots" opens or closes. Only unfolding a list changes its height.
+// Under reduced motion every state is reached at once.
 
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
@@ -252,6 +251,9 @@ export function useChatMotion(open: boolean, expanded: boolean, all: boolean) {
     );
     motion.onfinish = () => {
       if (!open) setPresent(false);
+      // At the end of the roster the new row had no scroll space until its list grew.
+      else if (!from)
+        box.querySelector('.task[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
     };
     return () => {
       if (motion.playState === "running") previous.current = box.getBoundingClientRect().height;

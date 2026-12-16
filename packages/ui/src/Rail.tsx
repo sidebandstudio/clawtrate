@@ -605,7 +605,16 @@ function TaskRows({
             type="button"
             className="task task-more show-all"
             aria-expanded={all}
-            onClick={() => selection.toggleShowAll(bot.id)}
+            onClick={(event) => {
+              selection.toggleShowAll(bot.id);
+              // The button moves to the end. By key, continue at the first newly shown row.
+              if (!all && event.detail === 0) {
+                const next = rows.findIndex((row) => !visible.includes(row));
+                requestAnimationFrame(() =>
+                  list.current?.children[next]?.querySelector<HTMLElement>(".task")?.focus(),
+                );
+              }
+            }}
           >
             <ChevronIcon />
             <span className="task-title">
