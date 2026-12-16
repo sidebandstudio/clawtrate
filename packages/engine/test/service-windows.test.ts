@@ -2033,6 +2033,20 @@ async function registered(name: string) {
 }
 
 /**
+ * What `tasks` finds once its last run has ended, when `installed` says the engine is not running:
+ * a run Task Scheduler starts again in between shows no result until it ends too.
+ */
+async function settled(tasks: WindowsTasks, installed: unknown) {
+  let look = await tasks.look();
+  const stopped = (installed as { running?: unknown } | null)?.running === false;
+  for (let tries = 0; stopped && tries < 20 && taskEnded(look.found) === undefined; tries++) {
+    await sleep(500);
+    look = await tasks.look();
+  }
+  return look;
+}
+
+/**
  * On a runner whose tasks Task Scheduler runs elevated, as it runs every task of an administrator
  * when User Account Control is off: what install said, that the launcher started nothing, and that
  * uninstall removes the task and the launcher. Then it fails, as nothing of the engine's own run
@@ -2174,7 +2188,7 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       };
 
       const installed = await said(["install", "--home", home, "--json"]);
-      const { name, me, found } = await tasks.look();
+      const { name, me, found } = await settled(tasks, installed);
       const launcher = join(home, LAUNCHER_FILE);
       if (taskEnded(found) === LAUNCHER_EXIT.elevated) {
         await elevatedRun({
@@ -2433,7 +2447,7 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       };
       const { name, me } = await real.look();
       const install = await cli(["service", "install", "--home", home, "--json"]);
-      if (taskEnded((await real.look()).found) === LAUNCHER_EXIT.elevated) {
+      if (taskEnded((await settled(real, install.json)).found) === LAUNCHER_EXIT.elevated) {
         await elevatedRun({
           installed: install.json,
           name,
