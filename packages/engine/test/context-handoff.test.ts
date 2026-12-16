@@ -14,11 +14,13 @@ import {
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type * as Bots from "../src/bots/index.ts";
 import {
+  addSkillFile,
   carriedOnLine,
   FRESH_CONVERSATION_LINE,
   SESSION_IDLE_MS,
@@ -361,12 +363,22 @@ describe("a task's new agent conversation", () => {
     expect(claude.prompts[0]?.endsWith("try again")).toBe(true);
   });
 
-  it("F-723: is handed the conversation so far once the step on the bot's skills it waited for has ended, and only once", async () => {
+  it("F-723: the new agent reads the bot's skill at session open and gets the conversation once", async () => {
     const codex = agent("codex", [[say("Here is the stats page.")]], { capabilities: RESUMES });
     const claude = agent("claude", [[say("Redoing the chart now.")], [say("Added the legend.")]], {
       capabilities: RESUMES,
     });
-    const e = await engine({ codex: codex.adapter, claude: claude.adapter });
+    let skillAtOpen: string | undefined;
+    const e = await engine({
+      codex: codex.adapter,
+      claude: {
+        ...claude.adapter,
+        async openSession(input) {
+          skillAtOpen = readFileSync(join(input.cwd, ".claude/skills/chart/SKILL.md"), "utf8");
+          return claude.adapter.openSession(input);
+        },
+      },
+    });
     await e.send("Make a stats page for the team");
     await command(e.peer, "bot.update", { botId: e.botId, agent: "claude" });
 
@@ -376,9 +388,13 @@ describe("a task's new agent conversation", () => {
       // While the new session's step waits, no session opens and nothing is said.
       expect(claude.opened).toEqual([]);
       expect(await e.lines()).toEqual([]);
+      // Only the pending step can link this skill before the new agent opens.
+      const root = dirname(codex.opened[0]!.cwd);
+      addSkillFile(root, e.botId, ["skills", "chart", "SKILL.md"], Buffer.from("Label each axis."));
       letGo();
     });
 
+    expect(skillAtOpen).toBe("Label each axis.");
     expect(claude.opened).toHaveLength(1);
     expect(claude.opened[0]).not.toHaveProperty("resumeSessionId");
     const prompt = claude.prompts[0]!;
