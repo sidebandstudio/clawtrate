@@ -8,7 +8,7 @@ import { createDrafts } from "../src/drafts.ts";
 import { engineCodes } from "../src/engine-join.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
 import { App } from "../src/App.tsx";
-import { SwipeBack } from "../src/components/SwipeBack.tsx";
+import { SwipeBack, type BackReveal } from "../src/components/SwipeBack.tsx";
 import { ThreadLinksContext } from "../src/thread-links.ts";
 import type { Tap } from "../src/host/push.ts";
 import type { WindowShape } from "../src/presentation/panes.ts";
@@ -670,6 +670,36 @@ describe("F-618: the left-edge back gesture", () => {
       expect(onBack).not.toHaveBeenCalled();
     },
   );
+
+  it("#3220: a page swiped back stays off screen until React has taken it away", async () => {
+    native.reduce = false;
+    let atBack: number | undefined;
+    const revealed: (BackReveal | null)[] = [];
+    const { root } = await draw(
+      createElement(SwipeBack, {
+        page: "front",
+        // Read once the gesture's own work is done, before React draws the route Back changed.
+        onBack: () =>
+          void Promise.resolve().then(() => {
+            atBack = front.props.style.transform[0].translateX.value;
+          }),
+        onPreview: (reveal: BackReveal | null) => void revealed.push(reveal),
+        preview: createElement("Previous"),
+        children: createElement("Current"),
+      }),
+    );
+    const front = swipeHandlers(root)[0]!;
+    await goBack(front);
+    expect(atBack).toBe(390);
+    // Still drawn after Back (nothing took it away here), it comes back only after that commit.
+    expect(front.props.style.transform[0].translateX.value).toBe(0);
+    // The layer the gesture uncovered may stay tied to its value: nothing moves that value again.
+    const uncovered = revealed.at(-2)!.offset as unknown as { value: number };
+    expect(uncovered.value).toBe(390);
+    expect(front.props.style.transform[0].translateX).not.toBe(uncovered);
+    await (await startSwipe(front, { dx: 45 })).release(45);
+    expect(uncovered.value).toBe(390);
+  });
 
   it("goes from a task to its list, back to the same main chat, and then Home", async () => {
     const { root } = await shell();

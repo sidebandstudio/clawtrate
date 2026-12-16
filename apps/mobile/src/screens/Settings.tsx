@@ -27,6 +27,7 @@ import {
 } from "../presentation/gateway-state.ts";
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -93,6 +94,7 @@ import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.t
 import { useReduceMotion, useSheetAnimation } from "../components/motion.ts";
 import { FONTS, S, stacked, type BubblePreference, useTheme } from "../theme/index.ts";
 
+const STILL: { direction: 1 | -1; animate: boolean } = { direction: 1, animate: false };
 const LICENSES_TITLE = "Licenses";
 const NOTIFICATIONS = "Notifications";
 /** Clawtrate's own notification page in iOS Settings (`openNotificationSettingsURLString`). */
@@ -544,8 +546,7 @@ export function Settings({
     overview?: UsageSnapshot;
   } | null>(null);
   const [settingsReveal, setSettingsReveal] = useState<BackReveal | null>(null);
-  const [progress] = useState(() => new Animated.Value(1));
-  const [direction, setDirection] = useState(1);
+  const [turn, setTurn] = useState(STILL);
   const reduceMotion = useReduceMotion(visible);
   const sheet = useSheetAnimation();
   const vertical = useVerticalBar();
@@ -554,6 +555,7 @@ export function Settings({
   const railActions = vertical && (indexUsesBar || usage !== null);
   if (!visible && (usage || page)) {
     setPage(null);
+    setTurn(STILL);
     setUsage(null);
   }
   const update = state.engineUpdate;
@@ -592,6 +594,10 @@ export function Settings({
   const seen = () => {
     if (result) void send({ type: "dismissEngineUpdate" }).catch(() => {});
   };
+  // A new value for each page: its first frame comes with the page that React mounts. Setting one
+  // value back to 0 would reach the native view a frame or more before the page did, moving the
+  // page that was leaving instead.
+  const progress = useMemo(() => new Animated.Value(turn.animate ? 0 : 1), [page, turn]);
   useEffect(() => {
     if (!visible || reduceMotion) {
       progress.setValue(1);
@@ -605,7 +611,7 @@ export function Settings({
     });
     animation.start();
     return () => animation.stop();
-  }, [page, progress, reduceMotion, visible]);
+  }, [progress, reduceMotion, visible]);
   const split = layout?.kind === "split" && usage !== null ? layout : null;
   const leftCovered = usage !== null && !split;
   const settingsShown = page === null && !leftCovered;
@@ -624,19 +630,18 @@ export function Settings({
   }, [headingShown, settingsShown, visible]);
   const close = () => {
     setPage(null);
+    setTurn(STILL);
     setUsage(null);
     setBubbleSaveFailed(false);
     seen();
     onClose();
   };
   const openPage = (next: Page) => {
-    progress.setValue(reduceMotion ? 1 : 0);
-    setDirection(1);
+    setTurn({ direction: 1, animate: !reduceMotion });
     setPage(next);
   };
   const goBack = (animate = true) => {
-    progress.setValue(animate && !reduceMotion ? 0 : 1);
-    setDirection(-1);
+    setTurn({ direction: -1, animate: animate && !reduceMotion });
     setPage(under);
   };
   const backFromUsage = () => {
@@ -908,7 +913,7 @@ export function Settings({
               {
                 translateX: progress.interpolate({
                   inputRange: [0, 1],
-                  outputRange: [8 * direction, 0],
+                  outputRange: [8 * turn.direction, 0],
                 }),
               },
             ],

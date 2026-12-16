@@ -88,6 +88,7 @@ import {
   displays,
   env,
   expectNoLogTokens,
+  film,
   frame,
   holdUntilShown,
   homeRow,
@@ -4445,6 +4446,115 @@ describe("the iOS app", () => {
         waitFor({ id: "chat-more" }),
         swipeBack,
         waitFor({ id: "home" }),
+      ]);
+    },
+  );
+
+  it(
+    "on the engine: #3220: on iPhone, moving between screens, sheets and Settings' pages arrives where it should, filmed frame by frame with pictures on",
+    { tags: ["engine"] },
+    async () => {
+      const { otto, disk } = await engineGarden();
+      const swipeBack = { swipe: { start: "1%,50%", end: "80%,50%", duration: 400 } };
+      const pill = { id: "title-pill", text: "Otto" };
+      const filmed = (name: string, commands: Step[]) =>
+        film(name, async () => void (await steps(name, commands)));
+      launch({ fresh: true, engine: true });
+      await steps("move-start", [waitFor({ id: "home" }, 120_000), homeRow({ id: `bot-${otto}` })]);
+      await filmed("move-home-chat", [tap({ id: `bot-${otto}` }), waitFor(pill), still]);
+      await filmed("move-chat-home", [
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: "home" }),
+        still,
+      ]);
+      await filmed("move-chat-profile", [
+        tap({ id: `bot-${otto}` }),
+        waitFor(pill),
+        still,
+        tap(pill),
+        waitFor({ id: "profile-name", text: "Otto" }),
+        still,
+      ]);
+      await filmed("move-profile-chat", [
+        tap({ id: "back", text: "Back to chat" }),
+        waitFor(pill),
+        still,
+      ]);
+      await filmed("move-chat-menu", [
+        tap({ id: "chat-more" }),
+        waitFor("Other tasks \\(\\d+\\)"),
+        still,
+        tap("Other tasks \\(\\d+\\)"),
+        waitFor({ id: `bot-tasks-${otto}` }),
+        still,
+      ]);
+      await filmed("move-list-task", [
+        tap({ id: `task-${disk}` }),
+        waitFor({ id: "transcript" }),
+        still,
+      ]);
+      await filmed("move-task-list", [
+        tap({ id: "back" }),
+        waitFor({ id: `bot-tasks-${otto}` }),
+        still,
+      ]);
+      await filmed("move-task-held", [
+        { longPressOn: { id: `task-${disk}` } },
+        waitFor("Cancel", 10_000),
+        still,
+        tap("Cancel"),
+        waitGone("Cancel"),
+        still,
+      ]);
+      await steps("move-task-again", [
+        tap({ id: `task-${disk}` }),
+        waitFor({ id: "transcript" }),
+        still,
+      ]);
+      await filmed("move-swipe-short", [
+        { swipe: { start: "1%,50%", end: "22%,50%", duration: 650 } },
+        still,
+        see({ id: "transcript" }),
+      ]);
+      await filmed("move-swipe-back", [swipeBack, waitFor({ id: `bot-tasks-${otto}` }), still]);
+      await filmed("move-swipe-home", [
+        swipeBack,
+        waitFor({ id: "chat-more" }),
+        still,
+        swipeBack,
+        waitFor({ id: "home" }),
+        still,
+      ]);
+      await filmed("move-search", [
+        tap({ id: "search-button" }),
+        waitFor({ id: "search-field" }),
+        still,
+        tap({ id: "search-cancel" }),
+        waitFor({ id: "home" }),
+        still,
+      ]);
+      await filmed("move-new-bot", [
+        tap({ id: "new-bot-open" }),
+        waitFor({ id: "new-bot-close" }),
+        still,
+        tap({ id: "new-bot-close" }),
+        waitGone({ id: "new-bot-close" }),
+        still,
+      ]);
+      await filmed("move-settings", [...openSettings, still]);
+      await filmed("move-settings-page", [
+        scrollTo({ id: "bubbles-open" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "bubbles-open" }),
+        waitFor({ id: "messages-settings-back" }),
+        still,
+        tap({ id: "messages-settings-back" }),
+        waitFor({ id: "bubbles-open" }),
+        still,
+      ]);
+      await filmed("move-settings-close", [
+        tap({ id: "settings-close" }),
+        waitFor({ id: "home" }),
+        still,
       ]);
     },
   );

@@ -1326,8 +1326,12 @@ export function Chat({
     rows.some((row) =>
       ["bot", "outgoing", "question", "approval-card", "late-question", "asked"].includes(row.kind),
     );
+  // Until its messages come, the engine's preview says whether there are any: the large header
+  // drawn for the first frames would otherwise snap to the compact one when they arrive.
   const hasMessages =
-    items > 0 || shownRows.some((row) => row.kind === "bot" || row.kind === "outgoing");
+    items > 0 ||
+    shownRows.some((row) => row.kind === "bot" || row.kind === "outgoing") ||
+    (!ready && task.preview !== null);
   // The large creature is the face of an empty task; once there are messages, they get the room.
   const compactHeader =
     hasMessages ||
