@@ -57,7 +57,7 @@ export default function Agenda(){
       .row:hover{color:#12705b}
       .row time{font:14px/1 monospace;color:#62685f}
       .row span{margin-left:auto;font-size:14px;color:#505c54}
-      aside{border-left:3px solid #9ab0a1;padding:8px 12px}
+      aside{background:#ebece8;padding:8px 12px}
     \`}</style>
     <header><h1>Studio bookings</h1><input aria-label="Find a guest" placeholder="Find a guest" value={query} onChange={e=>setQuery(e.target.value)}/></header>
     <nav>{["All","Booked","Pending"].map(name=><button key={name} aria-pressed={filter===name} onClick={()=>{setFilter(name);select(null)}}>{name}</button>)}</nav>

@@ -110,7 +110,6 @@ export function ThoughtLine({
   cards: ActionCards;
   onToggle: (open: boolean) => void;
 }) {
-  const { c } = useTheme();
   const { thought } = row;
   const [open, setOpen] = useView<boolean>(
     cards.thoughtScope,
@@ -137,8 +136,6 @@ export function ThoughtLine({
             gap: S["space-2"],
             paddingHorizontal: S["space-3"],
             paddingBottom: S["space-2"],
-            borderLeftWidth: 2,
-            borderColor: c.border,
           }}
         >
           {thought.segments.map((segment) => (

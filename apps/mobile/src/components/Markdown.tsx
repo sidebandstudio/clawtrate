@@ -1,4 +1,4 @@
-// The bot's markdown inside its bubble (visual-language.md, section 8):
+// The bot's markdown inside its bubble:
 // paragraphs, headings at the message size in the strong weight, lists, inline
 // code on the code fill, code blocks on the stage, tables with row rules, and
 // links in the accent that open in the system browser. In a bubble that can be
@@ -303,14 +303,7 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
             );
           case "quote":
             return (
-              <View
-                key={index}
-                style={{
-                  borderLeftWidth: 2,
-                  borderLeftColor: c["border-strong"],
-                  paddingLeft: S["space-3"],
-                }}
-              >
+              <View key={index} style={{ paddingLeft: S["space-3"] }}>
                 <Blocks blocks={block.children} caret={tail} />
               </View>
             );

@@ -1384,7 +1384,6 @@ button.thread-link:hover {
 
 .md blockquote {
   padding-left: 12px;
-  border-left: 2px solid var(--border-strong);
   color: var(--text-muted);
 }
 
@@ -3761,9 +3760,7 @@ button.settings-card-open:hover {
 }
 
 /* ---------------------------------------------------------------------------
-   The rail's task actions and the user's sections (visual-language.md,
-   section 7): New task, rename in place, pins, the Archived group, sections,
-   the waiting preview, the rail's notice and its dialogs.
+   The rail's task actions and the user's sections
    --------------------------------------------------------------------------- */
 
 /* A pinned task's small pin before its title. */
@@ -4096,11 +4093,9 @@ button.settings-card-open:hover {
 /* Plain ws:// to another computer, said above Connect before any token goes. */
 .form-warning {
   margin: var(--space-3) 0 0;
-  padding-left: 10px;
-  border-left: 2px solid var(--warn);
   font-size: var(--text-sm);
   text-align: left;
-  color: var(--text-muted);
+  color: var(--warn);
 }
 
 /* What Clawtrate asks for at a plain ws:// address, as one grey line with its "i": on the address

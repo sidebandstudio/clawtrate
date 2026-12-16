@@ -178,8 +178,7 @@
 }
 .incoming {
   align-self: center;
-  border-left: 2px solid var(--signal);
-  padding-left: 16px;
+  padding-left: 18px;
 }
 .incoming strong {
   font-size: max(0.88em, 13px);

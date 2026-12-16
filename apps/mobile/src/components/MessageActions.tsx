@@ -993,8 +993,6 @@ function QuoteLine({
       <View
         style={{
           flexShrink: 1,
-          borderLeftWidth: 2,
-          borderLeftColor: c["border-strong"],
           paddingLeft: S["space-2"],
         }}
       >
@@ -1042,8 +1040,6 @@ export function ReplyBar({
         accessibilityLabel={text === undefined ? title : `${title}: ${text}`}
         style={{
           flex: 1,
-          borderLeftWidth: answer ? 0 : 2,
-          borderLeftColor: c["accent-line"],
           paddingLeft: answer ? 0 : S["space-2"],
         }}
       >
@@ -1101,38 +1097,17 @@ export function SentText({
     <View style={{ gap: S["space-2"] }}>
       {parts.map((part, index) =>
         part.quote ? (
-          <View key={index} testID="sent-quote">
-            <QuotedBody text={part.text} color={color} selectable={selectable} />
+          <View
+            key={index}
+            testID="sent-quote"
+            style={{ paddingLeft: S["space-3"], opacity: 0.85 }}
+          >
+            <SentTextBody text={part.text} color={color} selectable={selectable} />
           </View>
         ) : (
           <SentTextBody key={index} text={part.text} color={color} selectable={selectable} />
         ),
       )}
-    </View>
-  );
-}
-
-/** A block quote inside your bubble: a rule in the bubble's text colour, the words beside it. */
-function QuotedBody({
-  text,
-  color,
-  selectable,
-}: {
-  text: string;
-  color: ColorToken;
-  selectable: boolean;
-}) {
-  const { c } = useTheme();
-  return (
-    <View
-      style={{
-        borderLeftWidth: 2,
-        borderLeftColor: c[color],
-        paddingLeft: S["space-3"],
-        opacity: 0.85,
-      }}
-    >
-      <SentTextBody text={text} color={color} selectable={selectable} />
     </View>
   );
 }

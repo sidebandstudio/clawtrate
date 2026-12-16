@@ -60,7 +60,6 @@
 
 .md[data-reply] > blockquote {
   padding: 0.12em 0 0.12em 1em;
-  border-left: 3px solid var(--accent-line);
   color: var(--text-muted);
 }
 
