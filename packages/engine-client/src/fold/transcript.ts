@@ -229,6 +229,7 @@ function itemOf(
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
+    ...(message.quotes && { quotes: message.quotes }),
     ...(message.replyTo === undefined ? {} : { replyTo: answered(message.replyTo) }),
     ...handedOf(message),
     // A line is drawn from its fields alone, never its fallback text.
@@ -394,6 +395,7 @@ function outgoing(
     createdAt: message.createdAt,
     error: null,
     attachments: attachmentsOf(message),
+    ...(message.quotes && { quotes: message.quotes }),
     ...(message.replyTo && { replyToId: message.replyTo.messageId }),
   };
 }

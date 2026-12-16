@@ -5,6 +5,7 @@
 // `docs/decisions.md` states the same numbers. All lengths are JSON
 // characters (`bounds.ts`).
 
+import { MAX_QUOTES, MAX_QUOTE_CHARS, type ReplyQuote } from "./quotes.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OtherComputer } from "./other-computer.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
@@ -661,6 +662,17 @@ const attachmentInfo = object<OutgoingAttachmentInfo>()({
   mimeType: text(MAX_FILE_NAME_CHARS),
   sizeBytes: NUMBER,
 });
+const replyQuotes = list(
+  MAX_QUOTES,
+  object<ReplyQuote>()({
+    messageId: ID,
+    at: NUMBER,
+    text: text(MAX_QUOTE_CHARS * 6 + 2),
+    comment: text(MAX_MESSAGE_JSON_CHARS),
+    cut: FLAG,
+    from: NAME,
+  }),
+);
 export const OUTGOING: Bound = object<OutgoingMessage>()({
   id: ID,
   retryGatewayId: ID,
@@ -675,6 +687,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   error: text(MAX_ERROR_JSON_CHARS),
   attachments: list(MAX_FILES_PER_MESSAGE, attachmentInfo),
   replyToId: ID,
+  quotes: replyQuotes,
   sessionId: ID,
   steer: ENUM,
   earlierDelivery: ENUM,
@@ -911,6 +924,7 @@ const item = flagged<TranscriptItem>()({
   files: list(MAX_FILES_PER_ITEM, chatFile, { pool: "files" }),
   attachments: list(MAX_ATTACHMENTS_PER_ITEM, sentAttachment, { pool: "attachments" }),
   links: list(MAX_SENT_LINKS_PER_ITEM, sentLink),
+  quotes: replyQuotes,
   truncated: FLAG,
   messageId: ID,
   replyTo: object<ReplyReference>()({
@@ -1045,6 +1059,7 @@ const connection = object<ConnectionState>()({
   scopes: list(MAX_SCOPES, NAME),
   requestedScopes: list(MAX_SCOPES, NAME),
   canWrite: FLAG,
+  replyQuotes: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canAdmin: FLAG,

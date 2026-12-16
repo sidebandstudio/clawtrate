@@ -1,5 +1,5 @@
 // The connection, tasks and chat: each command as the engine's own.
-import { unansweredSend, type QuestionAnswer } from "@clawtrate/core";
+import { type ReplyQuote, unansweredSend, type QuestionAnswer } from "@clawtrate/core";
 import type { AgentRequest } from "@clawtrate/engine/wire";
 import { arrivedSend, type EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
@@ -41,12 +41,19 @@ function send(
   text: string,
   linkKeys?: readonly string[],
   replyTo?: string,
+  quotes?: ReplyQuote[],
 ): Promise<string> {
   const reply = replyTo === undefined ? {} : { replyTo };
-  const shown = { text, attachments: [], files: [], ...(replyTo && { replyToId: replyTo }) };
+  const shown = {
+    text,
+    attachments: [],
+    files: [],
+    ...(quotes && { quotes }),
+    ...(replyTo && { replyToId: replyTo }),
+  };
   return client.sending(taskId, shown, async (outgoing) => {
     const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
-    const payload = { taskId, text, ...links, ...reply };
+    const payload = { taskId, text, ...links, ...reply, ...(quotes && { quotes }) };
     const { made } = await client.command("message.send", payload, outgoing);
     return made[0]!;
   });
@@ -137,10 +144,27 @@ export const TASK_COMMANDS = {
     const key = viewer.mine(command.key);
     const { attachmentIds: ids, linkKeys, replyToId } = command;
     if (ids.length === 0) {
-      return { messageId: await send(viewer.client, key, command.text, linkKeys, replyToId) };
+      return {
+        messageId: await send(
+          viewer.client,
+          key,
+          command.text,
+          linkKeys,
+          replyToId,
+          command.quotes,
+        ),
+      };
     }
     return {
-      messageId: await sendWithFiles(viewer, key, command.text, ids, linkKeys, replyToId),
+      messageId: await sendWithFiles(
+        viewer,
+        key,
+        command.text,
+        ids,
+        linkKeys,
+        replyToId,
+        command.quotes,
+      ),
     };
   },
   // New bot's ask to set up, and the one a job's offer makes: a message in the bot's main task,

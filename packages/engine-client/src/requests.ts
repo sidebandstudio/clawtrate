@@ -126,9 +126,14 @@ export function createRequests(prefix: string) {
       });
     },
     /** On a new connection: everything still waiting goes (again). */
-    resend(send: (frame: Request) => void) {
+    resend(send: (frame: Request) => void, replyQuotes: boolean) {
       for (const entry of pending.values()) {
         if (entry.once) continue;
+        if (!replyQuotes && entry.frame.kind === "message.send" && entry.frame.payload.quotes) {
+          pending.delete(entry.frame.id);
+          entry.reject(new OutcomeUnknownError());
+          continue;
+        }
         send(entry.frame);
         entry.went.sends += 1;
       }

@@ -77,6 +77,7 @@ export type Shown = {
   files: readonly ({ content: string } | { fileId: string })[];
   /** The message it replies to, so its thread shows it while it goes. */
   replyToId?: string;
+  quotes?: OutgoingMessage["quotes"];
 };
 
 /** The row a message on its way shows in, which the command that sends it names (`command`). */
@@ -472,7 +473,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         for (const taskId of follows.keys()) send(followFrame(taskId));
         // What waits goes again before anything sees the connection, so a request a listener of
         // the connected state makes is sent once, never again with it.
-        requests.resend(send);
+        requests.resend(send, frame.replyQuotes === true);
         // Connected, and in the same state each task followed behind until its follow on this
         // connection is answered: nothing reads it as in sync in between.
         update((state) => {
@@ -892,6 +893,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       address = null;
     },
     command(kind, payload, outgoing) {
+      if (kind === "message.send" && payload.quotes && !store.get().connection.replyQuotes)
+        return Promise.reject(new Error("Update the engine to send quotes from replies."));
       const going = outgoing === undefined ? undefined : sendings.get(outgoing.id);
       const went = going?.went;
       const asked = requests.add("command", kind, payload, sender(), went) as Promise<Committed>;
@@ -930,6 +933,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         createdAt: clock.now(),
         error: null,
         attachments: shown.attachments,
+        ...(shown.quotes && { quotes: shown.quotes }),
         ...(shown.replyToId && { replyToId: shown.replyToId }),
         onItsWay: true,
       };

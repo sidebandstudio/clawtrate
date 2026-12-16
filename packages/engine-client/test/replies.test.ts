@@ -17,6 +17,40 @@ const replyTo = (me: Peer, key: string, messageId: string) =>
   me.client.state.transcripts[key]?.items.find((item) => item.messageId === messageId)?.replyTo;
 
 describe("a reply in a thread, on the engine", () => {
+  it("F-767: carries a quote without message text through a fresh read", async () => {
+    const { address } = await engine([
+      [{ type: "say", pieces: ["Again again."] }],
+      [{ type: "say", pieces: ["Done."] }],
+    ]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    expect(me.client.state.connection.replyQuotes).toBe(true);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Start", label: null });
+    const answer = await until(me.client, (state) =>
+      state.transcripts[key]?.items.find((item) => item.role === "assistant"),
+    );
+    const quotes = [{ messageId: answer.messageId!, at: 6, text: "again", comment: "Keep it." }];
+    const { messageId } = await me.apply({
+      type: "sendMessage",
+      key,
+      text: "",
+      quotes,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    const read = (client: Peer["client"]) =>
+      until(
+        client,
+        (state) =>
+          state.transcripts[key]?.items.find((item) => item.messageId === messageId)?.quotes,
+      );
+    const kept = [{ ...quotes[0], from: "Ada", cut: false }];
+    expect(await read(me.client)).toEqual(kept);
+    const other = await peer(address);
+    await other.apply({ type: "openSession", key });
+    expect(await read(other.client)).toEqual(kept);
+  });
+
   it("names the message it answers, with its words and its bot, live and after a fresh read", async () => {
     const turns = Array.from({ length: 2 }, () => [{ type: "say" as const, pieces: ["Read it."] }]);
     const { address } = await engine(turns);
