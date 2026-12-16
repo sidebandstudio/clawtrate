@@ -38,6 +38,7 @@
         - listitem:
           - button "Certificate renewal warning"
           - button "Settle Certificate renewal warning"
+          - button "More for Certificate renewal warning"
         - listitem:
           - button "Router firmware"
           - button "Settle Router firmware"

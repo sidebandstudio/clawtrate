@@ -18,7 +18,6 @@
           - button "Marlow, editing": Marlow editing
         - listitem:
           - textbox "Rename Pip": Pip
-          - button "More for Pip"
         - listitem:
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
     - listitem:

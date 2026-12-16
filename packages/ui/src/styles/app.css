@@ -4008,7 +4008,8 @@ button.settings-card-open:hover {
 }
 
 [data-input="touch"] .bot-group > .row-more {
-  top: 12px;
+  /* Centred on the row, as a task row's is. */
+  top: calc(50% - var(--tap-min) / 2);
   right: 2px;
 }
 
@@ -4878,7 +4879,8 @@ button.settings-card-open:hover {
   flex: 1 1 0;
   min-height: calc(var(--rail-task-row) * 2.4 + 48px);
   margin-top: 12px;
-  padding-bottom: 12px;
+  /* Room after the last row, so its furthest scroll is a row boundary (task-block-scroll.ts). */
+  padding-bottom: calc(12px + var(--task-block-end, 0px));
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -4945,6 +4947,18 @@ button.settings-card-open:hover {
 
 .rail-tasks .task-list {
   padding: 0;
+}
+
+/* More rows below than the block shows: its foot fades, so the list plainly goes on instead of
+   cutting a row through its letters. Gone at the end of the list. */
+.rail-tasks[data-more-below] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+}
+
+/* The block's rows reach its edges, so their focus ring is drawn just inside them, where the
+   scroll box and the heading over it never cut it. */
+.rail-tasks :is(.task, .task-settle):focus-visible {
+  outline-offset: -2px;
 }
 
 .rail-tasks .task-list > li {
@@ -5269,7 +5283,15 @@ button.settings-card-open:hover {
     transform: translateY(-50%);
   }
 
-  .rail:not([data-width="pictures"]) :is(.bot-group, .task-list > li):hover > .row-more {
+  /* Shown while the row itself is hovered, focused by key, or has its menu open; never while
+     the row is being renamed. */
+  .rail:not([data-width="pictures"])
+    .bot-group:not(:has(> .bot-renaming)):is(:hover, :has(> .bot:focus-visible), [data-menu-open])
+    > .row-more,
+  .rail:not([data-width="pictures"])
+    .task-list
+    > li:not(:has(> .task-rename)):is(:hover, :has(> .task:focus-visible), [data-menu-open])
+    > .row-more {
     display: grid;
   }
 
@@ -5278,8 +5300,19 @@ button.settings-card-open:hover {
     color: var(--text);
   }
 
-  .rail:not([data-width="pictures"]) .bot-group:has(> .row-more):hover .bot-label,
-  .rail:not([data-width="pictures"]) .task-list > li:has(> .row-more):hover .task-time {
+  /* While the "…" shows, it takes the place of the row's role, time and mark: never drawn over a
+     dot. The row's name still says unread or working. */
+  .rail:not([data-width="pictures"])
+    .bot-group:has(> .row-more):not(:has(> .bot-renaming)):is(
+      :hover,
+      :has(> .bot:focus-visible),
+      [data-menu-open]
+    )
+    :is(.bot-label, .bot-line > .unread-dot),
+  .rail:not([data-width="pictures"])
+    .task-list
+    > li:has(> .row-more):is(:hover, :has(> .task:focus-visible), [data-menu-open])
+    :is(.task-time, .task-mark) {
     visibility: hidden;
   }
 }

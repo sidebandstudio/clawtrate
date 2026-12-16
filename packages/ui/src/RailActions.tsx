@@ -22,6 +22,7 @@ import { useBridge, useClawtrateState } from "./bridge.tsx";
 import type { ShownStamp } from "./stamp.ts";
 import { rowTime } from "./format.ts";
 import { CheckIcon, ChevronIcon, RestoreIcon } from "./icons.tsx";
+import { revealInTaskBlock } from "./task-block-scroll.ts";
 import { couldnt, NOTICE_MS, SETTLED_WORDS } from "./task-menu.ts";
 
 export { isActive, neighbour } from "./task-menu.ts";
@@ -389,7 +390,8 @@ export function ArchivedGroup({
     );
   };
 
-  // Opened, the group comes into view with its rows, at once (no scroll motion), once per opening.
+  // Opened, the group comes into view with its rows whole, at once (no scroll motion), once per
+  // opening.
   const groupRef = useRef<HTMLLIElement>(null);
   const revealed = useRef(false);
   useLayoutEffect(() => {
@@ -399,7 +401,7 @@ export function ArchivedGroup({
     }
     if (revealed.current || list === null) return;
     revealed.current = true;
-    groupRef.current?.scrollIntoView({ block: "nearest" });
+    if (groupRef.current) revealInTaskBlock(groupRef.current);
   }, [open, list]);
 
   // How many the bot has settled: the engine's count, and while the group is open, its rows.
