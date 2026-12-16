@@ -20,6 +20,10 @@ async function start(page: Page, studio = true) {
   await adjust(page).click();
   await expect(sheet(page)).toBeVisible();
 }
+const feedback = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { clawtrateHaptics: string[] }).clawtrateHaptics.splice(0),
+  );
 const saved = (page: Page) => page.evaluate(() => localStorage.getItem("clawtrate.saved-themes"));
 const rows = [
   ["Wallpaper", ["Quiet", "Balanced", "Vivid"], "Balanced"],
@@ -152,7 +156,9 @@ test("a refused save keeps the draft open and a later change from another window
   await other.locator('[data-theme-id="iris"] .ap-choose').click();
   await page.bringToFront();
   await expect(page.locator("html")).toHaveAttribute("data-palette", "iris");
+  await feedback(page);
   await press(page, "Save copy");
+  expect(await feedback(page)).toEqual([]);
   await expect(sheet(page).getByRole("alert")).toHaveText(
     "The selection changed. I kept your latest theme.",
   );
@@ -174,7 +180,9 @@ test("Apply says when the adjusted copy can only last for this session", async (
   });
   await start(page);
   await press(page, "Airy");
+  await feedback(page);
   await press(page, "Apply");
+  expect(await feedback(page)).toEqual(["confirm"]);
   await expect(page.getByRole("alert")).toHaveText(
     "Changes last for this session. Export a theme to keep a copy.",
   );
@@ -269,7 +277,9 @@ test("a full gallery leaves an unsaved adjustment open with all 200 themes uncha
   await appearance(page);
   await adjust(page).click();
   await press(page, "Quiet");
+  await feedback(page);
   await press(page, "Save copy");
+  expect(await feedback(page)).toEqual([]);
   await expect(sheet(page).getByRole("alert")).toHaveText(
     "Couldn't save Clawtrate copy: you already have 200 themes, the most Clawtrate keeps. Delete one, then try again.",
   );

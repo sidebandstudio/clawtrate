@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useBridge } from "../bridge.tsx";
+import { haptic } from "../haptics.ts";
 import { CloseIcon, DownloadIcon } from "../icons.tsx";
 import {
   canKeepLook,
@@ -113,6 +114,7 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
     if (!check?.step) return;
     const result = store.adjustTheme(look, revision, theme.wallpaper ? check.step : undefined);
     if ("refused" in result) return setError(result.refused);
+    haptic("confirm");
     close(result.kept ? undefined : SESSION_LINE);
   }
   const problem = error || check?.line || (picture && !image ? IMAGE_FAILURE : "");
@@ -180,6 +182,7 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
                     aria-pressed={look[field] === value}
                     onClick={() => {
                       setLook({ ...look, [field]: value });
+                      haptic("align");
                       setError("");
                     }}
                   >
