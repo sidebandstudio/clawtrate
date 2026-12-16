@@ -242,7 +242,7 @@ describe("a bot's profile on the engine", () => {
     expect(toggle().props.disabled).toBe(true);
   });
 
-  it("F-790: a Notifications switch, on until switched, shows once iOS lets notifications through and sends the bot's choice", async () => {
+  it("F-795: a Notifications switch, on until switched, shows once iOS lets notifications through and sends the bot's choice", async () => {
     const chosen = await pip();
     const permission = createStore<Permission | null>("undetermined");
     const choices = createStore<PushChoices>({ offKinds: [], off: [] });

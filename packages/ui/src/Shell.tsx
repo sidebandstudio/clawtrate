@@ -129,6 +129,7 @@ import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
 import { SettingsSlotsContext, type SettingsSection } from "./Settings.tsx";
 import { DeviceRequestPrompt, DevicesAsking } from "./DeviceApproval.tsx";
+import { EngineUpdatedNotice } from "./Updates.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { DialogsWait } from "./bots/Dialog.tsx";
 import { onQuotes } from "./quotes.ts";
@@ -1842,14 +1843,16 @@ export function Shell({
           notice={
             cover && onePane ? (
               <div className="rail-cover">{cover}</div>
+            ) : state.connection.engine ? (
+              // Another engine's welcome puts away a notice of the one before.
+              <EngineUpdatedNotice key={state.connection.gatewayId} />
             ) : (
-              !state.connection.engine && (
-                <DevicesAsking onReview={() => onOpenSettings("gateway")} />
-              )
+              <DevicesAsking onReview={() => onOpenSettings("gateway")} />
             )
           }
           onOpenSettings={onOpenSettings}
           updating={updating}
+          engineRestarting={state.engineUpdate?.phase === "restarting"}
           settingsKeys={mac ? "⌘," : "Ctrl+,"}
           onNewBot={interactive ? openNewBot : null}
           onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}

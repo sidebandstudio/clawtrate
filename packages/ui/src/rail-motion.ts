@@ -1,7 +1,7 @@
-// The bot list's motion: rows glide to their new places when the order changes, and the list
-// eases in when "All N bots" opens or closes. Transform and opacity only, measured first and last
-// and played as the difference, never by animating layout. Under reduced motion nothing plays:
-// every state is reached at once.
+// The bot list's motion: rows glide to their new places when the order changes, and the rows
+// "All N bots" brings in fade in under those on screen, which stay. Transform and opacity only,
+// measured first and last and played as the difference, never by animating layout. Under reduced
+// motion nothing plays: every state is reached at once.
 
 import { useLayoutEffect, useRef, type RefObject } from "react";
 
@@ -20,10 +20,9 @@ const SETTLE_EASE = "cubic-bezier(.18,.91,.23,1.04)";
 const settleMs = (distance: number) => Math.min(SETTLE_MAX_MS, 205 + distance * 0.88);
 const SETTLE_MAX_MS = 360;
 
-/** The list easing in as "All N bots" opens or closes, row by row. */
+/** The rows that come in as "All N bots" opens, together. */
 const REVEAL_EASE = "cubic-bezier(.19,.84,.22,1)";
 const REVEAL_MS = 205;
-const REVEAL_STEP_MS = 10;
 /** The open bot's tasks coming back under the list as every bot's view closes. */
 const TASKS_EASE = "cubic-bezier(.18,.83,.2,1)";
 const TASKS_MS = 240;
@@ -182,11 +181,23 @@ export function useRowMoves(root: RefObject<HTMLElement | null>): void {
   });
 }
 
+/** Where the bot list's view ended, by list, as "All N bots" is pressed. */
+const shownTo = new WeakMap<HTMLElement, number>();
+
 /**
- * "All N bots" opening or closing: the rows in view ease in, a few at a time, and on closing the
- * open bot's tasks rise back under the list as one block. Opening, the first rows stay still: they
- * are where they were. `quiet`: the change came with another (the rail turning to pictures), which
- * moves nothing of this.
+ * Note where the list's view ends just before every bot's view opens: the rows past it are the
+ * ones that come in. The row whose top showed, faded, was on screen: it stays as it is.
+ */
+export function noteShownRows(roster: HTMLElement | null): void {
+  if (roster) shownTo.set(roster, roster.getBoundingClientRect().bottom);
+}
+
+/**
+ * "All N bots" opening or closing. Opening, the rows on screen stay as they are, where they are,
+ * and those that come in under them fade in together, as one. Closing, the open bot's tasks rise
+ * back under the list as one block, and the rows on screen stay. A press again mid-way starts each
+ * row still fading from where it is drawn. `quiet`: the change came with another (the rail turning
+ * to pictures), which moves nothing of this.
  */
 export function useAllBotsMotion(
   roster: RefObject<HTMLElement | null>,
@@ -201,8 +212,6 @@ export function useAllBotsMotion(
     was.current = open;
     const scroller = roster.current;
     if ((!opened && !closed) || !scroller) return;
-    // A press again mid-way starts from where each row is drawn, still in its delay included: the
-    // last easing ends first.
     const all = [...scroller.querySelectorAll<HTMLElement>(".bot-group")];
     const drawn = new Map<HTMLElement, Keyframe>();
     for (const row of all) {
@@ -214,29 +223,25 @@ export function useAllBotsMotion(
     }
     const tasks = closed ? list.current?.querySelector<HTMLElement>(".rail-tasks") : null;
     if (tasks) stop(tasks, REVEAL);
+    const from = shownTo.get(scroller);
+    shownTo.delete(scroller);
     if (quiet || stillMotion()) return;
     const view = scroller.getBoundingClientRect();
-    const rows = all.filter((row) => {
+    for (const row of all) {
       const at = row.getBoundingClientRect();
-      return at.bottom > view.top && at.top < view.bottom;
-    });
-    rows.forEach((row, index) => {
-      const from = drawn.get(row);
-      if (opened && index < 3 && !from) return;
-      row.animate(
-        [
-          from ?? { opacity: opened ? 0.2 : 0.77, transform: `translateY(${opened ? -8 : 4}px)` },
-          { opacity: 1, transform: "none" },
-        ],
-        {
-          id: REVEAL,
-          duration: REVEAL_MS,
-          delay: Math.max(0, index - 2) * REVEAL_STEP_MS,
-          easing: REVEAL_EASE,
-          fill: "backwards",
-        },
-      );
-    });
+      if (at.bottom <= view.top || at.top >= view.bottom) continue;
+      const still = drawn.get(row);
+      // Opening, a row comes in when it starts past the view's old end; one still fading carries
+      // on from where it is either way.
+      const comes = opened && from !== undefined && at.top >= from - 0.5;
+      if (!comes && !still) continue;
+      row.animate([still ?? { opacity: 0 }, { opacity: 1, transform: "none" }], {
+        id: REVEAL,
+        duration: REVEAL_MS,
+        easing: REVEAL_EASE,
+        fill: "backwards",
+      });
+    }
     if (tasks)
       tasks.animate(
         [

@@ -5,6 +5,8 @@ import { selectContents, type CopyResult } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { CommandText } from "./CommandText.tsx";
 import { Confirm } from "./bots/Dialog.tsx";
+import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { engineCard } from "./engine-update.ts";
 import {
   downloadBlocked,
   handoffLocked,
@@ -16,7 +18,7 @@ import {
   inspectionFailureLine,
   cleanupLine,
 } from "./update-restart.ts";
-import { ChevronIcon, WarnIcon } from "./icons.tsx";
+import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import { versionLabel } from "./version-label.ts";
 import "./styles/updates.css";
 
@@ -255,7 +257,8 @@ function FailureDetails({
 function focusResultOnRemoval(button: HTMLButtonElement | null) {
   if (button)
     return () => {
-      if (document.activeElement === button) button.closest<HTMLElement>(".update-result")?.focus();
+      if (document.activeElement === button)
+        button.closest<HTMLElement>(".update-result, .engine-update")?.focus();
     };
 }
 
@@ -336,26 +339,104 @@ function BuildDetails({
   );
 }
 
+/**
+ * The engine's own update, in the title bar's panel and in Settings › Updates: where it stands and
+ * what can be done. `quiet` beside the app's own filled button, as a card has one (rule 9).
+ */
 export function EngineUpdate({
   engine,
+  quiet = false,
 }: {
   engine: ReturnType<typeof useDesktopUpdateSnapshot>["engine"];
+  quiet?: boolean;
 }) {
-  if (!engine) return null;
+  const state = useClawtrateState();
+  const bridge = useBridge();
+  const card = engineCard(engine, state);
+  if (!card) return null;
   return (
-    <div className="settings-card-row engine-update">
+    <div
+      className="settings-card-row engine-update"
+      aria-busy={card.busy}
+      tabIndex={-1}
+      role="group"
+      aria-label="Engine update"
+    >
       <div className="settings-card-text">
-        <span className="settings-card-title">
-          Engine {engine.version} is behind Clawtrate {engine.app}
-        </span>
-        <small>
-          Run{" "}
-          <code>
-            <CommandText command="clawtrate-engine update" />
-          </code>{" "}
-          on {engine.computer}.
-        </small>
+        {/* What it says changes as the update goes, with the buttons outside what is read out. */}
+        <div className="settings-card-text" role="status">
+          <span className="settings-card-title">{card.title}</span>
+          {typeof card.line === "string" && <small>{card.line}</small>}
+          {typeof card.line === "object" && (
+            <small>
+              {card.line[0]}
+              <code>
+                <CommandText command="clawtrate-engine update" />
+              </code>
+              {card.line[1]}
+            </small>
+          )}
+        </div>
+        {card.actions.length > 0 && (
+          <div className="settings-actions">
+            {card.actions.map(({ label, send, filled }) => (
+              <button
+                ref={focusResultOnRemoval}
+                key={label}
+                type="button"
+                className="button"
+                data-variant={filled && !quiet ? "primary" : undefined}
+                onClick={(event) => {
+                  // In the panel: it closes first, so focus goes back to the title bar's button.
+                  (event.currentTarget.closest("[popover]") as HTMLElement | null)?.hidePopover();
+                  void bridge
+                    .invoke(
+                      send === "dismiss"
+                        ? { type: "dismissEngineUpdate" }
+                        : send === "now"
+                          ? { type: "updateEngine", now: true }
+                          : { type: "updateEngine" },
+                    )
+                    .catch(() => {});
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * "Engine updated to …" in the rail's notice once the engine came back on its new version. The
+ * state it came from is put away at once; the notice stays until it is closed.
+ */
+export function EngineUpdatedNotice() {
+  const { engineUpdate } = useClawtrateState();
+  const bridge = useBridge();
+  const to =
+    engineUpdate?.phase === "updated" && !engineUpdate.atNextStart ? engineUpdate.to : null;
+  const [shown, setShown] = useState<string | null>(null);
+  if (to !== null && to !== shown) setShown(to);
+  useEffect(() => {
+    if (to !== null) void bridge.invoke({ type: "dismissEngineUpdate" }).catch(() => {});
+  }, [to, bridge]);
+  if (shown === null) return null;
+  return (
+    <div className="rail-notice" data-tone="info" role="status" data-testid="engine-updated">
+      <span>Engine updated to {shown}.</span>
+      <button
+        type="button"
+        className="icon-button"
+        data-variant="quiet"
+        aria-label="Dismiss"
+        onClick={() => setShown(null)}
+      >
+        <CloseIcon />
+      </button>
     </div>
   );
 }
@@ -572,7 +653,7 @@ export function Updates({
             </button>
           )}
         </div>
-        <EngineUpdate engine={engine} />
+        <EngineUpdate engine={engine} quiet={filled} />
         {(tracks || saving || nextSource) && (
           <div className="settings-card-row update-track">
             <span className="settings-card-text">

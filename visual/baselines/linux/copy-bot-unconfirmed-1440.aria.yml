@@ -23,8 +23,6 @@
         - listitem:
           - button "Pip copy, planning": Pip copy planning
     - listitem:
-      - button "Show all 6 bots": All 6 bots
-    - listitem:
       - heading "Tasks" [level=2]
       - button "New task"
       - list "Pip's tasks":
