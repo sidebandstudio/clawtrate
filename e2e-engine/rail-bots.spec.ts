@@ -73,7 +73,8 @@ test("F-027: a hidden bot keeps working: a run shows in the Hidden bots section,
   await page.getByRole("button", { name: /^Hidden bots/ }).click();
   const hidden = page.getByRole("list", { name: "Hidden bots" });
   await hidden.getByRole("button", { name: /^Tansy\b/ }).click();
-  const task = hidden.locator(`[data-key="${key}"]`);
+  // Its tasks show under the bot list, as any open bot's.
+  const task = page.getByRole("list", { name: "Tansy's tasks" }).locator(`[data-key="${key}"]`);
   await expect(task).toHaveAttribute("data-status", "idle");
 
   // Another window runs the task: its rail shows Tansy, which this device hid.
@@ -114,6 +115,8 @@ test("F-027: a hidden bot keeps working: a run shows in the Hidden bots section,
     page.getByTestId("transcript").getByText("Hello from the scripted bot.", { exact: true }),
   ).toHaveCount(1);
   // It stayed hidden throughout.
-  await expect(page.locator(`.bot-list > .bot-group > .bot[data-bot="${botId}"]`)).toHaveCount(0);
+  await expect(page.locator(`.rail-roster > .bot-group > .bot[data-bot="${botId}"]`)).toHaveCount(
+    0,
+  );
   await expect(hidden.getByRole("button", { name: /^Tansy\b/ })).toHaveCount(1);
 });

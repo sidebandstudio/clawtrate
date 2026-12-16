@@ -404,6 +404,9 @@ export const PROJECT: Record<string, Projector> = {
       ...(typeof payload.failureChoice === "string" && payload.failureChoice !== ""
         ? { failureChoice: payload.failureChoice }
         : {}),
+      ...(typeof payload.failureDetail === "string" && payload.failureDetail !== ""
+        ? { failureDetail: payload.failureDetail }
+        : {}),
       ...ranOn(payload, turn),
       handed: handedBy(payload, turn),
       stopReason: payload.stopReason === "limit" ? "limit" : null,

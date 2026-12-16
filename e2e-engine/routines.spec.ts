@@ -67,6 +67,10 @@ async function openRoutines(page: Page): Promise<void> {
 
 async function openPage(page: Page, name: string): Promise<void> {
   await row(page, name).locator(".r-row-main").click();
+  await page
+    .getByTestId("routine-editor")
+    .getByRole("button", { name: "Runs and details" })
+    .click();
   await expect(view(page).getByRole("heading", { name })).toBeVisible();
 }
 
@@ -305,7 +309,8 @@ test("F-193: a routine's latest run and the bot's tasks share the sidebar cap in
   for (let index = 0; index < 6; index += 1) await seedTask(url(), botId, `Woad task ${index}`);
   await page.goto(url());
   await botRow(page, "Woad").click();
-  const tasks = tasksOf(page, "Woad").getByTestId("task");
+  // Its main conversation is one of the rows, as Main.
+  const tasks = tasksOf(page, "Woad").locator('[data-testid="task"], [data-testid="main-task"]');
   await expect(tasks).toHaveCount(6);
   await expect(tasks.filter({ hasText: made.name })).toHaveCount(0);
   await runNow(made.id);

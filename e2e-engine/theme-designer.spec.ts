@@ -3,8 +3,9 @@
 // a question stopped, one past the time limit, and an engine from before the call, which shows no
 // designer at all.
 import { expect, test, type Page } from "@playwright/test";
+import { command } from "./seed.ts";
 import { settingsPage } from "./settings-page.ts";
-import { startThemeEngine, type ThemeEngine } from "./theme-engine.ts";
+import { MODELS, startThemeEngine, type ThemeEngine } from "./theme-engine.ts";
 
 let engine: ThemeEngine;
 test.beforeEach(async () => {
@@ -25,11 +26,33 @@ const colours = (background: string, accent: string) => ({
 const PALE = { ...colours("#f7f3ea", "#9a6b12"), text: "#1d2433" };
 const MIDNIGHT = { name: "Midnight Gold", light: PALE, dark: colours("#101828", "#d4a84b") };
 
+/**
+ * Settings › Appearance, opened as a person would, once the window can take the shortcut. A bot is
+ * made first, so no first run's welcome opens over the window. The shortcut reaches the app only
+ * once its shell has drawn and attached its keys, which on a slow machine can be well after the
+ * page has loaded: it waits for the shell's own Settings button, then presses until Settings shows.
+ */
 async function appearance(page: Page) {
+  await command(engine.url, ({ connection }) => ({
+    type: "createBot",
+    name: "Fern",
+    avatar: null,
+    account: null,
+    provider: "codex",
+    model: MODELS.codex!.id,
+    effort: null,
+    job: "Looks after the garden.",
+    stamp: { gatewayId: connection.gatewayId, target: connection.target },
+  }));
   await page.goto(engine.url);
-  await page.keyboard.press("ControlOrMeta+,");
+  await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
   const settings = settingsPage(page);
-  await settings.getByRole("button", { name: "Appearance", exact: true }).click();
+  const section = settings.getByRole("button", { name: "Appearance", exact: true });
+  await expect(async () => {
+    if (!(await section.isVisible())) await page.keyboard.press("ControlOrMeta+,");
+    await expect(section).toBeVisible({ timeout: 3_000 });
+  }).toPass();
+  await section.click();
   await expect(settings.locator("#b-section-title")).toHaveText("Appearance");
   return settings;
 }
@@ -125,8 +148,10 @@ test("Stop ends the question and keeps the words", async ({ page }) => {
 });
 
 test("a question past the time limit says so and keeps the words", async ({ page }) => {
-  await page.clock.install();
+  // The clock is the page's own only once Appearance is open: opening it under a held clock can
+  // leave the app waiting on a timer that never fires. The question's limit is set after this.
   await appearance(page);
+  await page.clock.install();
   const asked = await ask(page, "midnight blue", 1);
   await page.clock.fastForward(90_000);
   await expect.poll(() => asked.stopped()).toBe(true);

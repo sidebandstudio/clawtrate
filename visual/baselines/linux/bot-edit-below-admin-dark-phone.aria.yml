@@ -86,15 +86,18 @@
   - note: Changing Otto's name and label needs admin access.
   - paragraph: home server operations
   - tablist "Work":
-    - tab "Details" [selected]
-    - tab "Library"
+    - tab "Library" [selected]
     - tab "Instructions"
+    - tab "Details"
     - tab "Computer"
-  - tabpanel "Details":
-    - paragraph: Disk almost full on the media box
-    - term: Model
-    - definition: scripted/dev-1
-    - term: Last activity
-    - definition: Today 5:36 PM
+  - tabpanel "Library":
+    - text: Checked 5:36 PM
+    - button "Refresh the file list"
+    - heading "No files yet" [level=3]
+    - paragraph: Files Otto reads or writes in this task appear here.
+    - heading "Workspace" [level=3]
+    - list:
+      - listitem:
+        - button "Otto's workspace, all files, by folder": Otto's workspace All files, by folder
   - status
 - status

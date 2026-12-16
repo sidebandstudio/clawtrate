@@ -11,11 +11,15 @@ import { onEngine } from "./routines-helpers.ts";
 const ROUTINES = "scene=main&routines=on&others=show";
 const size = (name: string) => SIZES.find((each) => each.name === name)!;
 const view = (page: Page) => page.getByTestId("routines-view");
+/** A bot's routine runs, listed with its tasks while it is the open bot. */
 const rail = (page: Page, bot: string) =>
+  page.getByRole("list", { name: `${bot}'s tasks` }).getByTestId("routine-task");
+/** Open a bot from its row, so its tasks and routine runs are listed. */
+const openBot = (page: Page, bot: string) =>
   page
-    .locator(".bot-group")
-    .filter({ has: page.getByTestId("bot").getByText(bot, { exact: true }) })
-    .getByTestId("routine-task");
+    .getByTestId("bot-list")
+    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .click();
 
 async function open(page: Page, query = ROUTINES) {
   await openFixture(page, query, "light");
@@ -95,7 +99,7 @@ const dayHeads = (page: Page) =>
 test.describe("1440", () => {
   test.use(contextFor(size("1440"), "light"));
 
-  test("F-191: lists every bot's routines with schedule, zone, next and last run, and Paused", async ({
+  test("F-191 F-758: lists every bot's routines with schedule, zone, next and last run, and Paused", async ({
     page,
   }) => {
     await open(page);
@@ -461,7 +465,7 @@ test.describe("1440", () => {
     await expect(rows).toHaveCount(27);
   });
 
-  test("F-193: a routine's latest run in the last day is a row under its bot that opens that run, and stays on it", async ({
+  test("F-193: a routine's latest run in the last day is a row in its bot's tasks that opens that run, and stays on it", async ({
     page,
   }) => {
     await openFixture(page, ROUTINES, "light");
@@ -472,7 +476,10 @@ test.describe("1440", () => {
       "data-state",
       "failed",
     );
+    await openBot(page, "Juniper");
+    await expect(page.getByRole("list", { name: "Juniper's tasks" })).toBeVisible();
     await expect(rail(page, "Juniper")).toHaveCount(0);
+    await openBot(page, "Marlow");
     await rail(page, "Marlow").click();
     await expect(view(page).getByRole("heading", { name: "Morning digest" })).toBeVisible();
     await expect(view(page).getByTestId("scheduled-message")).toBeVisible();
@@ -502,6 +509,7 @@ test.describe("1440", () => {
             ? { ...each, lastRunAt: Date.now() - ${startedAgo}, lastEndedAt: Date.now() - ${endedAgo} }
             : each) })`,
       );
+    await openBot(page, "Marlow");
     await ran(25 * hour, 23 * hour);
     await expect(rail(page, "Marlow")).toHaveCount(1);
     await ran(26 * hour, 25 * hour);
@@ -591,8 +599,10 @@ test.describe("1440", () => {
   }) => {
     await openFixture(page, `${ROUTINES}&routinehold=routine-backup`, "light");
     await onEngine(page);
+    await openBot(page, "Marlow");
     await rail(page, "Marlow").click();
     await expect(view(page).getByTestId("scheduled-message")).toContainText("Summarise the notes");
+    await openBot(page, "Otto");
     await rail(page, "Otto").filter({ hasText: "Nightly backup check" }).click();
     await expect(view(page).getByRole("heading", { name: "Nightly backup check" })).toBeVisible();
     await expect(view(page)).toContainText("Loading this run…");
@@ -612,8 +622,10 @@ test.describe("1440", () => {
     await openFixture(page, `${ROUTINES}&routinefail=routine-backup`, "light");
 
     await onEngine(page);
+    await openBot(page, "Marlow");
     await rail(page, "Marlow").click();
     await expect(view(page).getByTestId("scheduled-message")).toBeVisible();
+    await openBot(page, "Otto");
     await rail(page, "Otto").filter({ hasText: "Nightly backup check" }).click();
     const error = view(page).getByTestId("read-error");
     await expect(error).toContainText("Couldn't load this run.");
@@ -778,7 +790,7 @@ test.describe("1440", () => {
     );
   });
 
-  test("F-193: the bot shortcut opens the selected bot's main conversation from Routines", async ({
+  test("F-193: the bot shortcut opens the selected bot where it was left from Routines", async ({
     page,
   }) => {
     await openFixture(page, "scene=main&bot=otto&task=agent:otto:disk-space&routines=on", "light");
@@ -788,10 +800,10 @@ test.describe("1440", () => {
     // The rail's order is recent activity, so ⌘1 targets the selected bot itself.
     await page.keyboard.press("ControlOrMeta+1");
     await expect(view(page)).toHaveCount(0);
-    // A bot shortcut opens the bot's main conversation, also the open bot's
-    // (docs/design/bot-opens-main.md): Otto has none yet, so it is empty.
-    await expect(page.locator(".title-pill")).toHaveAccessibleName("Otto. Show details.");
-    await expect(page.getByRole("heading", { level: 2 })).toHaveText("Nothing here yet");
+    // A bot shortcut opens the bot where it was left: the task it had open.
+    await expect(page.locator(".title-pill")).toHaveAccessibleName(
+      "Otto, Disk almost full on the media box. Show details.",
+    );
   });
 
   test("the view has Back to the conversation, closes Work, and returns focus to the Routines button", async ({

@@ -789,13 +789,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               .bots.filter((bot) => !connection.kinds.has(bot.agent))
               .map((bot) => bot.id),
           );
+        // Each subscription's agent, by its id, looked up only when needed.
+        const agentOf = () =>
+          new Map(
+            record.shell(clock.now(), false).subscriptions.map((each) => [each.id, each.agent]),
+          );
         const viewed = (answer: ServerFrame): ServerFrame =>
           history && !connection.retries && answer.t === "answer" && answer.ok
             ? { ...answer, value: olderTurns(answer.value as { turns: Turn[] }) }
             : listed && answer.t === "answer" && answer.ok
               ? {
                   ...answer,
-                  value: answerForKinds(frame.kind, answer.value, connection.kinds, left),
+                  value: answerForKinds(frame.kind, answer.value, connection.kinds, left, agentOf),
                 }
               : answer;
         const reply = (answer: ServerFrame): void => {

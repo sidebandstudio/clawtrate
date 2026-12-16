@@ -17,7 +17,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BotFiles, hostReadsSave } from "../src/BotFiles.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { placeIn, placeOf } from "../src/work/reader-steps.ts";
+import { noteRow, placeIn, placeOf, rowOf } from "../src/work/reader-steps.ts";
 import { sentCut, sentList, sentRowKey, type SentList } from "../src/work/sent-in-chat.ts";
 import { SentInChat } from "../src/work/SentInChat.tsx";
 import { listedHere, type Read } from "../src/work/useSentInChat.ts";
@@ -215,5 +215,24 @@ describe("F-635: the Files tab lists what the bot handed over in this task", () 
     expect(row).toContain('aria-label="Save trail-photos.zip"');
     // On a gateway the line is as it was.
     expect(html(list)).toContain("Too large to save here: Clawtrate saves files up to 5 MB.");
+  });
+
+  it("F-635: a picture is listed at its own sent time, as the same file each time, so Show in chat finds its row", () => {
+    const picture = {
+      artifactId: "artifact_managed_media_chart",
+      alt: "chart.png",
+      prompt: null,
+      mimeType: "image/png",
+      width: 640,
+      height: 480,
+      sizeBytes: 40_960,
+      sentAt: NOW - 30_000,
+    };
+    const run = { ...item("t4", NOW - 600_000, []), pictures: [picture] };
+    const first = sentList(transcript([run]), null).rows[0]!;
+    expect(first.sentAt).toBe(NOW - 30_000);
+    expect(first.file.name).toBe("chart.png");
+    noteRow(first.file, "picture-r1");
+    expect(rowOf(sentList(transcript([run]), null).rows[0]!.file)).toBe("picture-r1");
   });
 });

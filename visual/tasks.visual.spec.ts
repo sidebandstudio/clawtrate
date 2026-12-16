@@ -12,7 +12,7 @@ const tasksOf = (page: Page, name: string) =>
 
 test.use(contextFor(WIDE, "light"));
 
-test("F-425: a bot's disclosure shows its tasks with title, status and time, and stays as it was left after a restart", async ({
+test("F-425: the open bot's tasks show their title, status and time, and another bot's take their place when it opens", async ({
   page,
 }) => {
   await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
@@ -40,45 +40,34 @@ test("F-425: a bot's disclosure shows its tasks with title, status and time, and
   await expect(otto.nth(0)).toHaveAccessibleDescription("Last activity now");
   await expect(otto.nth(2).locator(".unread-dot")).toHaveCount(1);
   await expect(otto.nth(4)).toHaveAccessibleDescription("Last activity Sat");
-  await page.getByRole("button", { name: "Show all 14" }).click();
+  // Fourteen tasks and Main.
+  await page.getByRole("button", { name: "Show all 15" }).click();
   await expect(otto).toHaveCount(14);
   await expect(otto.nth(13).locator(".task-time")).toHaveText("Oct 28");
 
-  // Fold Otto (the open bot) and unfold Pip, both by hand; a restart keeps both. Otto's row opens
-  // its main conversation, so Left on it folds it.
-  await bot(page, "Otto").focus();
-  await page.keyboard.press("ArrowLeft");
-  await expect(bot(page, "Otto")).toHaveAttribute("aria-expanded", "false");
+  // The open bot's tasks are the ones shown; another bot opened shows its own.
   await bot(page, "Pip").focus();
   await page.keyboard.press("ArrowRight");
-  await expect(bot(page, "Pip")).toHaveAttribute("aria-expanded", "true");
-  await page.reload();
-  await expect(bot(page, "Otto")).toHaveAttribute("aria-expanded", "false");
-  await expect(bot(page, "Pip")).toHaveAttribute("aria-expanded", "true");
   await expect(tasksOf(page, "Pip").locator(".task-title")).toHaveText([
     "Plan the week",
     "Trip to the coast in March",
     "Birthday dinner",
     "Reading list for the spring",
   ]);
+  await expect(bot(page, "Pip")).toHaveAttribute("aria-current", "true");
   await expect(tasksOf(page, "Pip").nth(1).locator(".glyph")).toHaveAttribute(
     "data-state",
     "failed",
   );
   await expect(tasksOf(page, "Otto")).toHaveCount(0);
-  // And unfolding Otto again, by opening it, is remembered too.
-  await bot(page, "Otto").click();
-  await page.reload();
-  await expect(bot(page, "Otto")).toHaveAttribute("aria-expanded", "true");
 });
 
 test("F-057: each task row shows its own state as a mark", async ({ page }) => {
   await openFixture(page, "scene=task-states&bot=pip", "light");
   const mark = async (name: string, title: string) => {
-    if ((await bot(page, name).getAttribute("aria-expanded")) === "false") {
-      await bot(page, name).focus();
-      await page.keyboard.press("ArrowRight");
-    }
+    // The bot's tasks show while it is the open bot.
+    if ((await bot(page, name).getAttribute("aria-current")) !== "true")
+      await bot(page, name).click();
     const row = tasksOf(page, name).filter({ hasText: title });
     const glyph = row.locator(".task-mark .glyph");
     return {

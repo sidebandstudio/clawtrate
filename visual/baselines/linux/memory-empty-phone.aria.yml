@@ -71,9 +71,9 @@
     - button "Pip. Rename": Pip
   - button "Change Pip's label, planning": planning
   - tablist "Work":
-    - tab "Details"
     - tab "Library"
     - tab "Instructions"
+    - tab "Details"
   - region "Bot settings":
     - button "Back to settings"
     - heading "Pip's memory" [level=3]

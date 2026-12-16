@@ -474,7 +474,7 @@ function AwaySignIn({
 }
 
 /** The rows' order within each group, installed and not, as the page draws them. */
-const ORDER: readonly EngineAgentKind[] = ["claude", "codex", "opencode", "kiro"];
+const ORDER: readonly EngineAgentKind[] = ["claude", "codex", "opencode", "kiro", "copilot"];
 
 /** The agents always listed. Any other is listed once it is on the computer, else folded. */
 const ALWAYS: readonly EngineAgentKind[] = ["claude", "codex"];

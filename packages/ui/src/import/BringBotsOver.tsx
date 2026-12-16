@@ -1022,21 +1022,48 @@ export function BringNotice({
   startUnsureOn?: string | null;
   onCloseStartUnsure?: () => void;
 }) {
-  if (startUnsureOn !== null)
-    return (
-      <div className="bring-notice" role="status" data-testid="bring-notice">
-        <p>{W.startUnsure(startUnsureOn)}</p>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={W.close}
-          title={W.close}
-          onClick={onCloseStartUnsure}
-        >
-          <CloseIcon />
-        </button>
-      </div>
-    );
+  const unsure = startUnsureOn !== null && (
+    <div className="bring-notice" role="status" data-testid="bring-notice">
+      <p>{W.startUnsure(startUnsureOn)}</p>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label={W.close}
+        title={W.close}
+        onClick={onCloseStartUnsure}
+      >
+        <CloseIcon />
+      </button>
+    </div>
+  );
+  const front = runNotice({ run, onShow, onRetry, onClose, where, onCheckAgain, onDismiss });
+  if (front === null && !unsure) return null;
+  // A start left unconfirmed is never hidden by a later run: that run's notice goes above it.
+  return (
+    <div className="bring-notices">
+      {front}
+      {unsure}
+    </div>
+  );
+}
+
+function runNotice({
+  run,
+  onShow,
+  onRetry,
+  onClose,
+  where,
+  onCheckAgain,
+  onDismiss,
+}: {
+  run: BringRun | null;
+  onShow: () => void;
+  onRetry: () => void;
+  onClose: () => void;
+  where: string;
+  onCheckAgain: () => void;
+  onDismiss: () => void;
+}) {
   // A run whose end couldn't be read: said, with Check again, until it is known or put away.
   if (run?.unsettled !== undefined) {
     if (run.noticeHidden === true) return null;

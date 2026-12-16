@@ -452,6 +452,7 @@ textarea {
 .rail-top {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
@@ -464,10 +465,13 @@ textarea {
 }
 
 .bot-list {
-  flex: 1;
-  overflow-y: auto;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
   margin: 0;
-  padding: 0 8px 12px;
+  padding: 0 12px;
   list-style: none;
 }
 
@@ -479,13 +483,6 @@ textarea {
 
 .bot-group + .bot-group {
   margin-top: 2px;
-}
-
-/* An unfolded bot: a faint fill holds the bot and its tasks together. Only
-   the current task inside it is strongly filled. */
-.bot-group[data-open="true"] {
-  padding-bottom: 6px;
-  background: color-mix(in srgb, var(--bg-hover) 55%, transparent);
 }
 
 /* A bot's row is its picture and its name (#790): the picture carries the state,
@@ -510,14 +507,9 @@ textarea {
   background: var(--bg-hover);
 }
 
-/* A bot with one task is selected as a whole. */
+/* The open bot. */
 .bot[aria-current="true"] {
   background: var(--bg-selected);
-}
-
-.bot-group[data-open="true"] > .bot,
-.bot-group[data-open="true"] > .bot:hover {
-  background: transparent;
 }
 
 .bot-line {
@@ -546,35 +538,6 @@ textarea {
   flex: none;
   border-radius: 50%;
   background: var(--accent-line);
-}
-
-/* new: fold or unfold a bot's tasks without opening the bot. It shows at the
-   row's right end, which the row keeps free, while the row is hovered or focused. */
-.bot-toggle {
-  position: absolute;
-  top: 21px;
-  right: 8px;
-  display: none;
-  width: 22px;
-  height: 22px;
-  background: transparent;
-  box-shadow: none;
-  color: var(--text-muted);
-}
-
-.bot-group:hover > .bot-toggle,
-.bot-group:focus-within > .bot-toggle {
-  display: grid;
-}
-
-.bot-toggle .icon {
-  width: 12px;
-  height: 12px;
-  transition: transform var(--dur-quick) var(--ease-out);
-}
-
-.bot-group[data-open="true"] > .bot-toggle .icon {
-  transform: rotate(90deg);
 }
 
 /* Tasks: one-line rows under an unfolded bot, indented a little from the
@@ -1950,7 +1913,7 @@ button.thread-link:hover {
 
 .work-close {
   position: absolute;
-  top: 12px;
+  top: 14px;
   right: 12px;
   z-index: 1;
 }
@@ -1958,7 +1921,7 @@ button.thread-link:hover {
 /* The bot's settings, beside Close. */
 .work-gear {
   position: absolute;
-  top: 12px;
+  top: 14px;
   right: 52px;
   z-index: 1;
 }
@@ -1968,16 +1931,32 @@ button.thread-link:hover {
   color: var(--text);
 }
 
-/* new: who this is. Compact, so the pane reaches its content quickly. */
+/* new: who this is, in one row: the picture, then the name over its label, left of the gear and
+   Close. Compact, so the pane reaches its content quickly. */
 .work-hero {
+  display: grid;
   flex: none;
-  padding: 20px var(--space-5) 12px;
-  text-align: center;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+  min-height: 63px;
+  padding: 12px 96px 8px var(--space-5);
+  box-sizing: border-box;
+  text-align: left;
+}
+
+/* The picture spans the name's and the label's lines; everything else stands in the second column. */
+.work-hero > :first-child {
+  grid-row: 1 / span 3;
+}
+
+.work-hero > :not(:first-child) {
+  grid-column: 2;
 }
 
 .work-hero .avatar {
-  width: var(--avatar-hero);
-  height: var(--avatar-hero);
+  width: 36px;
+  height: 36px;
 }
 
 /* new: on admin the picture is a button that opens Edit picture (bots.md section 8). */
@@ -1995,14 +1974,15 @@ button.thread-link:hover {
 }
 
 .work-hero h2 {
-  margin: 8px 0 0;
+  margin: 0;
   font-size: var(--text-lg);
-  font-weight: var(--weight-medium);
-  line-height: 1.25;
+  font-weight: var(--weight-strong);
+  line-height: 1.28;
+  overflow-wrap: anywhere;
 }
 
 .work-hero p {
-  margin: 1px 0 0;
+  margin: 0;
   font-size: var(--text-sm);
   color: var(--text-faint);
 }
@@ -2013,9 +1993,8 @@ button.thread-link:hover {
 .work-name-row {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 4px;
-  margin-top: 8px;
 }
 
 .work-name-row h2 {
@@ -2024,7 +2003,8 @@ button.thread-link:hover {
 
 .work-name,
 .work-label {
-  max-width: 100%;
+  max-width: calc(100% + 6px);
+  margin-left: -6px;
   padding: 1px 6px;
   border: 0;
   border-radius: var(--radius-sm);
@@ -2041,44 +2021,45 @@ button.thread-link:hover {
 }
 
 .work-label {
-  margin: 1px 0 0;
+  justify-self: start;
+  margin: 0 0 0 -6px;
   font-size: var(--text-sm);
   color: var(--text-faint);
 }
 
 .work-name-field,
 .work-label-field {
-  margin: 6px auto 0;
+  margin: 2px 0 0;
   max-width: 320px;
 }
 
 .work-name-field .in-place-input {
   font-size: var(--text-lg);
-  font-weight: var(--weight-medium);
-  text-align: center;
+  font-weight: var(--weight-strong);
+  text-align: left;
 }
 
 .work-label-field .in-place-input {
   height: 28px;
   font-size: var(--text-sm);
-  text-align: center;
+  text-align: left;
 }
 
 .work-hero .info-tip-card {
-  margin: 6px auto 6px;
+  margin: 6px 0;
   max-width: 320px;
   text-align: left;
 }
 
-/* The hero's own text rule is for its label line: a field's lines keep their own colour, centred
-   under the centred field. */
+/* The hero's own text rule is for its label line: a field's lines keep their own colour, under
+   the field. */
 .work-hero .in-place-error {
   color: var(--danger);
-  text-align: center;
+  text-align: left;
 }
 
 .work-hero .in-place-note {
-  text-align: center;
+  text-align: left;
 }
 
 /* new: tabs are plain words on one hairline; the chosen one is underlined in the text's colour. */
@@ -2653,17 +2634,9 @@ button.thread-link:hover {
   height: 18px;
 }
 
-[data-input="touch"] .bot {
-  min-height: 68px;
-}
-
 [data-input="touch"] .bot-name {
   font-size: var(--text-lg);
   line-height: 22px;
-}
-
-[data-input="touch"] .bot-toggle {
-  display: none;
 }
 
 [data-input="touch"] .task {
@@ -2899,11 +2872,6 @@ button.thread-link:hover {
   background: var(--bg-selected);
 }
 
-/* A pinned bot whose tasks are showing but which is not the open bot. */
-.pin[aria-expanded="true"]:not([aria-current="true"]) {
-  background: color-mix(in srgb, var(--bg-hover) 55%, transparent);
-}
-
 .pin .presence {
   --size: var(--avatar-pin);
 }
@@ -2922,31 +2890,6 @@ button.thread-link:hover {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-
-/* The pin grid has one task block. It belongs to one pinned bot at a time and
-   says whose it is. */
-.pin-tasks {
-  margin-bottom: 6px;
-  padding: 4px 0 6px;
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--bg-hover) 55%, transparent);
-}
-
-.pin-tasks-label {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 30px;
-  margin: 0;
-  padding: 0 26px;
-  font-size: var(--text-sm);
-  color: var(--text-faint);
-}
-
-.pin-tasks-label .avatar {
-  width: 16px;
-  height: 16px;
 }
 
 /* Hidden bots: a small grey word at the foot of the list that folds them away. */
@@ -2993,74 +2936,70 @@ button.thread-link:hover {
   list-style: none;
 }
 
-/* Your order (F-624): where a dragged bot will land. */
-.bot-group[data-drop]::before,
-.pin-grid > li[data-drop]::before {
-  content: "";
-  position: absolute;
-  /* Over the row being dragged (z-index 2), which can cover the place it will land. */
-  z-index: 3;
-  right: 12px;
-  left: 12px;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--accent-line);
-}
-
-.bot-group[data-drop="before"]::before {
-  top: -2px;
-}
-
-.bot-group[data-drop="after"]::before {
-  bottom: -2px;
-}
-
-/* Beside a pinned picture in the grid; between the pictures in the rail of pictures. */
+/* Your order (F-624): the row in hand lifts and follows the pointer, and the others make room. */
 .pin-grid > li {
   position: relative;
 }
 
-.pin-grid > li[data-drop]::before {
-  top: 8px;
-  right: auto;
-  bottom: 8px;
-  left: auto;
-  width: 2px;
-  height: auto;
+.bot-list[data-sorting] [data-drag-item] {
+  pointer-events: none;
 }
 
-.pin-grid > li[data-drop="before"]::before {
-  left: -2px;
+.bot-list[data-sorting] [data-drag-item]:not([data-dragged]) {
+  transition: transform 240ms cubic-bezier(0.18, 0.88, 0.24, 1.045);
 }
 
-.pin-grid > li[data-drop="after"]::before {
-  right: -2px;
+.bot-list[data-sorting] .row-more {
+  display: none;
 }
 
-.rail[data-width="pictures"] .pin-grid > li[data-drop]::before {
-  top: auto;
-  right: 12px;
-  bottom: auto;
-  left: 12px;
-  width: auto;
-  height: 2px;
-}
-
-.rail[data-width="pictures"] .pin-grid > li[data-drop="before"]::before {
-  top: -2px;
-}
-
-.rail[data-width="pictures"] .pin-grid > li[data-drop="after"]::before {
-  bottom: -2px;
-}
-
-/* The row being dragged follows the pointer, raised over the others. */
+/* The row in hand, raised over the others: its shadow comes up as it lifts, its picture tilts. */
 [data-drag-item][data-dragged] {
   z-index: 2;
+  isolation: isolate;
   border-radius: var(--radius-lg);
-  background: var(--bg-raised);
-  box-shadow: var(--shadow-raised);
+}
+
+[data-drag-item][data-dragged] > :is(.bot, .pin) {
+  background: color-mix(in srgb, var(--bg-raised) 94%, var(--accent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+[data-drag-item][data-dragged]::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow:
+    0 3px 13px rgba(0, 0, 0, 0.2),
+    0 8px 24px rgba(0, 0, 0, 0.13);
   pointer-events: none;
+  animation: row-lift 150ms ease-out;
+}
+
+@keyframes row-lift {
+  from {
+    opacity: 0;
+  }
+}
+
+[data-drag-item] .presence {
+  transition: transform 240ms cubic-bezier(0.18, 0.92, 0.2, 1.08);
+}
+
+[data-drag-item][data-dragged] .presence {
+  transform: scale(1.105) rotate(-3deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-drag-item][data-dragged] .presence {
+    transform: none;
+  }
+}
+
+[data-motion="reduce"] [data-drag-item][data-dragged] .presence {
+  transform: none;
 }
 
 .bot-list[data-dragging] {
@@ -3784,13 +3723,6 @@ button.settings-card-open:hover {
    the waiting preview, the rail's notice and its dialogs.
    --------------------------------------------------------------------------- */
 
-/* The last row of an unfolded bot's tasks: a plus and the words, faint. */
-.task-new .icon {
-  flex: none;
-  width: 12px;
-  height: 12px;
-}
-
 /* A pinned task's small pin before its title. */
 .task-pin {
   flex: none;
@@ -4085,11 +4017,6 @@ button.settings-card-open:hover {
 
 /* Touch menus show no keyboard shortcuts. */
 [data-input="touch"] .menu-hint {
-  display: none;
-}
-
-/* The bot-toggle's place belongs to the menu control on touch. */
-[data-input="touch"] .bot-group > .bot-toggle {
   display: none;
 }
 
@@ -4493,6 +4420,71 @@ button.settings-card-open:hover {
 
 /* Its edge: 8 px to grab, a 2 px line while hovered, dragged or focused. It sits over the
    seam, above the title bar's drag region. */
+/* The rail folding to its pictures and back (F-626): its edge slides, the pictures travel on
+   copies drawn over it, and what the rail held before fades as the edge passes. */
+.shell[data-folding] {
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--bg-pane);
+}
+
+.shell[data-folding] > .main-pane {
+  overflow: visible;
+}
+
+.shell[data-folding] > .rail-edge {
+  z-index: 10;
+}
+
+.rail[data-folding] {
+  z-index: 7;
+}
+
+/* Folding, the narrow rail is drawn from the old edge: the rail's colour fills in behind it. */
+.rail[data-folding="in"]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: calc(100% - 1px);
+  bottom: 0;
+  width: 100vw;
+  background: var(--bg-rail);
+}
+
+.rail[data-folding="out"] {
+  overflow: hidden;
+}
+
+:is(.rail[data-folding], .rail-fold-mask) .rail-roster [data-bot] .presence {
+  opacity: 0;
+}
+
+.rail-fold-stage {
+  --presence-surface: var(--bg-rail);
+  position: absolute;
+  z-index: 9;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.rail-fold-mask {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  overflow: hidden;
+}
+
+.rail-fold-mask > .rail {
+  height: 100%;
+}
+
+.rail-fold-picture {
+  margin: 0;
+  transform-origin: 0 0;
+}
+
 .rail-edge {
   position: absolute;
   z-index: 3;
@@ -4591,29 +4583,648 @@ button.settings-card-open:hover {
   pointer-events: none;
 }
 
+/* The rail's structure: the bots on top, a few rows that scroll, "All N bots" under them, then the
+   open bot's tasks in a block of their own, and Routines at the foot. */
+.rail {
+  --rail-row: 46px;
+  --rail-task-row: 39px;
+  /* Bot rows shown before the list scrolls: fewer on a short window. */
+  --rail-peek: 5;
+}
+
+.rail-find-row {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rail-find-row button {
+  -webkit-app-region: no-drag;
+}
+
+.rail-find {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font-size: var(--text-md);
+  color: var(--text-muted);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.rail-find .icon {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+
+.rail-find kbd {
+  margin-left: auto;
+  font: inherit;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  color: var(--text-faint);
+}
+
+.rail-find:hover {
+  background-color: var(--bg-selected);
+  color: var(--text);
+}
+
+.rail-find-row .rail-search,
+.rail-filter {
+  flex: 1;
+  min-width: 0;
+}
+
+.rail-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 4px 0 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text-muted);
+  -webkit-app-region: no-drag;
+}
+
+.rail-filter:focus-within {
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+.rail-filter > .icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.rail-filter input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  font: inherit;
+  font-size: var(--text-md);
+  color: var(--text);
+}
+
+.rail-filter input::placeholder {
+  color: var(--text-faint);
+}
+
+.rail-filter input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.rail-fold .icon {
+  width: 18px;
+  height: 18px;
+  transform: scaleX(-1);
+}
+
+/* The heads of the two lists: "Bots" with sort and add, "Tasks" with New task. */
+.rail-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 38px;
+  margin: 4px 0;
+  padding: 0 0 0 12px;
+}
+
+.rail-head h2 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+  line-height: 20px;
+  color: var(--text-muted);
+}
+
+.rail-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: auto;
+}
+
+.rail-head-tools .icon-button[aria-expanded="true"] {
+  background: var(--bg-selected);
+  color: var(--text);
+}
+
+.rail-all-back,
+.rail-all-bots,
+.rail-locate,
+.rail-new-task,
+.rail-routines > button {
+  display: flex;
+  align-items: center;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.rail-all-back {
+  gap: 5px;
+  min-height: 34px;
+  margin-left: -12px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.rail-all-back .icon {
+  width: 17px;
+  height: 17px;
+}
+
+/* The bots' own list: a few rows, then it scrolls; all of the rail while every bot is shown. */
+.rail-roster-view {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.rail-roster {
+  position: relative;
+  min-height: 0;
+  max-height: calc((var(--rail-row) + 2px) * var(--rail-peek) - 2px);
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  outline: none;
+  list-style: none;
+  scrollbar-width: none;
+}
+
+.rail-roster::-webkit-scrollbar {
+  display: none;
+}
+
+.rail:is([data-all], [data-width="pictures"]) .rail-roster-view {
+  flex: 1 1 0;
+}
+
+.rail:is([data-all], [data-width="pictures"]) .rail-roster {
+  flex: 1 1 auto;
+  max-height: none;
+}
+
+.rail-roster > .bot-group:last-child {
+  margin-bottom: 0;
+}
+
+/* A bot's row: its picture, its name, and its role at the right. */
+.rail .bot {
+  --avatar-row: 36px;
+  gap: 10px;
+  min-height: var(--rail-row);
+  padding: 4px 12px 4px 7px;
+  border-radius: var(--radius-md);
+}
+
+.rail .bot .bot-line {
+  max-width: 100%;
+}
+
+.rail .bot[aria-current="true"] .bot-name {
+  font-weight: var(--weight-strong);
+}
+
+.rail .bot .bot-label {
+  flex: 0 100000 auto;
+  min-width: 0;
+  max-width: none;
+  margin-left: auto;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+.rail-all-bots {
+  gap: 12px;
+  width: 100%;
+  min-height: 36px;
+  margin-top: 3px;
+  padding: 0 12px 0 17px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-muted);
+}
+
+.rail-all-bots > .icon:first-child {
+  width: 16px;
+  height: 16px;
+  opacity: 0.8;
+}
+
+.rail-all-bots > .icon:last-child {
+  width: 14px;
+  height: 14px;
+  margin-left: auto;
+  color: var(--text-faint);
+}
+
+.rail-all-row {
+  flex: none;
+}
+
+/* The open bot's tasks: a block of their own under the bots, scrolling under a heading that stays. */
+.rail-tasks {
+  flex: 1 1 0;
+  min-height: calc(var(--rail-task-row) * 2.4 + 48px);
+  margin-top: 12px;
+  padding-bottom: 12px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: 58px;
+  scrollbar-width: thin;
+}
+
+.rail-tasks-head {
+  position: sticky;
+  z-index: 3;
+  top: 0;
+  min-height: 52px;
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-rail);
+}
+
+.rail-new-task {
+  gap: 7px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-button);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.rail-new-task .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.rail-new-task:hover {
+  background-color: var(--bg-selected);
+}
+
+.rail-locate {
+  gap: 7px;
+  min-width: 0;
+  min-height: 32px;
+  margin-left: -6px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.rail-locate .avatar {
+  width: 23px;
+  height: 23px;
+  flex: none;
+}
+
+.rail-locate span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.rail-tasks .task-list {
+  padding: 0;
+}
+
+.rail-tasks .task-list > li {
+  position: relative;
+  margin: 1px 0;
+}
+
+.rail-tasks .task {
+  gap: 11px;
+  min-height: var(--rail-task-row);
+  padding: 0 12px;
+}
+
+.rail-tasks .task-pin {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--text-faint);
+}
+
+.rail-tasks .task[aria-current="true"] .task-pin {
+  color: var(--accent);
+}
+
+.rail-tasks .task-more {
+  font-size: var(--text-sm);
+}
+
+.rail-tasks .archived-group {
+  margin-top: 6px;
+}
+
+/* A new open bot's tasks come in: opacity and a small rise, still under reduced motion. */
+.rail-tasks > .task-list {
+  animation: rail-tasks-in var(--dur-quick) var(--ease-out) both;
+}
+
+@keyframes rail-tasks-in {
+  from {
+    opacity: 0.55;
+    transform: translateY(2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail-tasks > .task-list {
+    animation: none;
+  }
+}
+
+/* While Routines covers the conversation, the open bot's task is no longer on screen. */
+.rail:has(.rail-routines [aria-current="page"]) .rail-tasks .task[aria-current="true"]:not(:hover) {
+  background: none;
+  color: var(--text-muted);
+}
+
+.rail-routines {
+  flex: none;
+  padding: 6px 12px;
+}
+
+.rail-routines > button {
+  gap: 11px;
+  width: 100%;
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.rail-routines .icon {
+  width: 18px;
+  height: 18px;
+  color: var(--text-muted);
+}
+
+.rail-routines > button[aria-current="page"] {
+  background: var(--bg-selected);
+}
+
+.rail-footer {
+  margin: 0 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+@media (hover: hover) {
+  .rail-all-back:hover,
+  .rail-all-bots:hover,
+  .rail-locate:hover,
+  .rail-routines > button:hover {
+    background-color: var(--bg-hover);
+    color: var(--text);
+  }
+
+  /* A row's menu at its right while it is hovered, in place of its role or time. */
+  .rail:not([data-width="pictures"]) :is(.bot-group, .task-list > li) > .row-more {
+    position: absolute;
+    top: 50%;
+    right: 4px;
+    z-index: 1;
+    place-items: center;
+    width: 29px;
+    height: 29px;
+    border-radius: var(--radius-sm);
+    color: var(--text-muted);
+    transform: translateY(-50%);
+  }
+
+  .rail:not([data-width="pictures"]) :is(.bot-group, .task-list > li):hover > .row-more {
+    display: grid;
+  }
+
+  .rail:not([data-width="pictures"]) :is(.bot-group, .task-list > li) > .row-more:hover {
+    background-color: var(--bg-selected);
+    color: var(--text);
+  }
+
+  .rail:not([data-width="pictures"]) .bot-group:has(> .row-more):hover .bot-label,
+  .rail:not([data-width="pictures"]) .task-list > li:has(> .row-more):hover .task-time {
+    visibility: hidden;
+  }
+}
+
+[data-input="touch"] .rail {
+  --rail-row: 52px;
+  --rail-task-row: 46px;
+}
+
+[data-input="touch"]
+  :is(
+    .rail-new-task,
+    .rail-all-bots,
+    .rail-all-back,
+    .rail-find,
+    .rail-filter,
+    .rail-routines > button
+  ) {
+  min-height: var(--tap-min);
+}
+
+[data-input="touch"] .rail-new-task {
+  padding: 0 14px;
+}
+
+[data-input="touch"] .rail-filter input {
+  font-size: 16px;
+}
+
+@media (max-height: 860px) {
+  .rail {
+    --rail-peek: 4;
+  }
+
+  .rail-tasks {
+    margin-top: 8px;
+  }
+}
+
+@media (max-height: 740px) {
+  .rail {
+    --rail-peek: 3;
+  }
+
+  .rail-tasks-head {
+    min-height: 45px;
+    padding-top: 5px;
+  }
+}
+
+@media (max-height: 620px) {
+  .rail {
+    --rail-peek: 2;
+  }
+}
+
+/* A very short window: the whole rail scrolls instead of each list. */
+@media (max-height: 550px) {
+  .rail:not([data-width="pictures"]) {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .rail:not([data-width="pictures"]) :is(.bot-list, .rail-tasks, .rail-roster-view) {
+    flex: none;
+    overflow: visible;
+  }
+
+  .rail-tasks-head {
+    position: relative;
+  }
+}
+
+/* One pane: the brand on a row of its own, search under it at full width. */
+@container app (max-width: 687px) {
+  .rail-top {
+    height: auto;
+    padding: 0 16px 4px;
+  }
+
+  .rail-top > .brand,
+  .rail-top > .update-button {
+    height: 54px;
+  }
+
+  .rail-find-row {
+    flex-basis: 100%;
+  }
+
+  .rail-find {
+    font-size: 16px;
+  }
+
+  .rail-find kbd {
+    display: none;
+  }
+
+  .bot-list {
+    padding: 0 16px;
+  }
+
+  .rail-routines {
+    padding: 2px 16px 4px;
+  }
+
+  .rail-footer {
+    margin: 0 16px;
+    padding: 6px 0;
+  }
+
+  .rail .bot .bot-name {
+    font-size: 16px;
+  }
+
+  .rail-tasks .task {
+    font-size: 15px;
+  }
+}
+
+/* The rail of pictures: the same parts, each a picture in one column. */
+.rail[data-width="pictures"] :is(.rail-find, .rail-routines > button) {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  flex: none;
+  border-radius: var(--radius-md);
+  background: none;
+  box-shadow: none;
+}
+
+.rail[data-width="pictures"] .rail-head {
+  justify-content: center;
+  margin: 0 0 4px;
+  padding: 0;
+}
+
+.rail[data-width="pictures"] .rail-head-tools {
+  margin: 0;
+}
+
+.rail[data-width="pictures"] .rail-routines {
+  display: grid;
+  place-items: center;
+  padding: 6px 8px;
+}
+
+.rail[data-width="pictures"] .rail-footer {
+  margin: 0 8px;
+  border-top: 0;
+}
+
 /* A label whose bot's name is cut is taken out of view (useNamesFirst, rail-width.ts). */
 .rail .bot-label[data-out] {
   display: none;
 }
 
 /* The rail of pictures: each bot is its picture, with its state on it and the unread dot at its
-   top left; the buttons stack at the bottom, above the gateway's dot and Settings. */
+   top left; the buttons stack in a column, the gateway's dot and Settings at the foot. */
 .rail[data-width="pictures"] .bot-list {
-  order: 0;
-  padding: 8px 8px 4px;
+  padding: 0 8px;
 }
 
 .rail[data-width="pictures"] .rail-top {
-  order: 1;
-  flex-direction: column;
-  justify-content: flex-start;
   height: auto;
-  padding: 8px 0;
+  padding: 8px 0 4px;
   -webkit-app-region: no-drag;
 }
 
+.rail[data-width="pictures"] .rail-find-row {
+  flex-direction: column;
+  gap: 4px;
+}
+
 .rail[data-width="pictures"] .rail-footer {
-  order: 2;
   flex-direction: column;
   padding: 0 0 12px;
 }
@@ -4634,7 +5245,6 @@ button.settings-card-open:hover {
 
 .rail[data-width="pictures"] .bot-line,
 .rail[data-width="pictures"] .pin-name,
-.rail[data-width="pictures"] .bot-toggle,
 .rail[data-width="pictures"] .row-more,
 .rail[data-width="pictures"] .gateway-pill-text {
   display: none;

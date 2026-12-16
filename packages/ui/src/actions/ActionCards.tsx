@@ -3,7 +3,7 @@
 // says is the engine's reading (`@clawtrate/core`, `actions.ts`); these
 // components only draw it and keep what the reader opened (`view-state.ts`).
 
-import { StepFileLinks } from "../work/links.tsx";
+import { StepFileLinks, WorkLinksContext } from "../work/links.tsx";
 import {
   actionsLineOf,
   actionWords,
@@ -218,6 +218,7 @@ function LineSummary({
 
 function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
   const view = readableOf(call, env.ctx);
+  const links = useContext(WorkLinksContext);
   const truncated = env.stepOf(call.id)?.step.truncated ? "text" : undefined;
   // The line says the gateway can't control a screen (#1780); Help checks what it has that could.
   const refused = screenControlRefusal(call);
@@ -233,11 +234,11 @@ function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
         </p>
       )}
       <Fields
-        rows={view.rows.map((row) => ({
-          label: row.label,
-          value: row.value,
-          ...(row.mono ? { mono: true } : {}),
-        }))}
+        rows={view.rows.filter(
+          (row) =>
+            row.label !== actionWords.LABELS.file ||
+            !links?.pathsOf(call.id).paths.includes(row.value),
+        )}
       />
       {view.sentence && <p className="action-note">{view.sentence}</p>}
       {view.note && (
