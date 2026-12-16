@@ -17,6 +17,7 @@ import {
   type HomeFactsReader,
   type HomeItem,
 } from "../src/home-windows.ts";
+import { LAUNCHER_FILE } from "../src/service-windows.ts";
 
 const ME = "S-1-5-21-1000-2000-3000-1001";
 const OTHER = "S-1-5-21-1000-2000-3000-1002";
@@ -170,7 +171,7 @@ describe("the Windows home check's judgement", () => {
         "serve.json",
         "control.json",
         "control.json.new",
-        "service.env",
+        LAUNCHER_FILE,
         "service.log",
         "service.log.1",
       ].map((name) => win32.join(HOME, name)),

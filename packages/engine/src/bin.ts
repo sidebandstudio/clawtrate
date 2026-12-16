@@ -33,14 +33,7 @@ import {
   runTunnelOff,
   runTunnelOn,
 } from "./serve.ts";
-import {
-  applyWindowsServiceEnvironment,
-  runBounded,
-  runService,
-  SERVICE_ENV,
-  windowsTasks,
-  type ServiceStarter,
-} from "./service.ts";
+import { runBounded, runService, windowsTasks, type ServiceStarter } from "./service.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
@@ -224,19 +217,6 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
     if (platform === "win32") {
       process.once("SIGBREAK", () => stop.abort());
       process.once("SIGHUP", () => stop.abort());
-    }
-    // Started by its task on Windows, where the task gives the person's whole environment: only
-    // what `service install` chose and what Windows needs is kept (`service.env`).
-    if (
-      platform === "win32" &&
-      process.env[SERVICE_ENV] === "1" &&
-      !applyWindowsServiceEnvironment(process.env)
-    ) {
-      fail(
-        new Error(
-          "The service's service.env can't be read; run clawtrate-engine service install again.",
-        ),
-      );
     }
     const real = realEngineOptions(process.env);
     const { closed } = await runServe({

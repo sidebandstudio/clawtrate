@@ -1,10 +1,13 @@
-// `clawtrate-engine service` on Windows (#2109). What reads and writes the task's definition, its
-// arguments and `service.env` runs on every system. The commands run on Windows with a stand-in for
+// `clawtrate-engine service` on Windows (#2109). What reads and writes the task's definition and
+// the launcher's arguments runs on every system. The commands run on Windows with a stand-in for
 // Task Scheduler that keeps its one task in memory, in homes inside a temporary folder of the
-// test's own that the real home check makes private. Task Scheduler itself is asked only to check
-// a definition, which registers nothing, and to look at a name nothing uses. With
-// CLAWTRATE_WINDOWS_SERVICE_TESTS set, and on a disposable GitHub-hosted runner alone, a task of the
-// test's own runs the engine with the scripted agent, and is removed at the end, pass or fail.
+// test's own that the real home check makes private, where the real launcher is built and removed.
+// The launcher itself, and the script that stops a task's run and sees it end, run against real
+// processes the test starts, with a stand-in for the task. Task Scheduler itself is asked only to
+// check a definition, which registers nothing, and to look at a name nothing uses. With
+// CLAWTRATE_WINDOWS_SERVICE_TESTS set, and on a disposable GitHub-hosted runner alone, tasks of the
+// test's own run the engine, and are removed at the end, pass or fail.
+import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   copyFileSync,
@@ -13,7 +16,10 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
@@ -22,8 +28,9 @@ import { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ScriptedAgent } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { buildEngine } from "../scripts/build.ts";
 import { NoEngineError, type ControlAnswer } from "../src/control.ts";
 import { askWindowsControl, CONTROL_FILE, runWindowsPowerShell } from "../src/control-windows.ts";
 import { DEVICE_SCOPES } from "../src/devices/devices.ts";
@@ -31,29 +38,32 @@ import { checkWindowsHome } from "../src/home-windows.ts";
 import { Refusal, refusalOf } from "../src/refusal.ts";
 import { runPair, runServe } from "../src/serve.ts";
 import {
-  applyWindowsServiceEnvironment,
   MARKER,
   runService,
   SERVICE_ENV,
   SERVICE_LOG,
-  SERVICE_VALUE_NAMES,
+  windowsLaunchers,
   type ServiceOptions,
 } from "../src/service.ts";
 import {
+  holdWindowsLock,
+  LAUNCHER_FILE,
+  LAUNCHER_TEMPLATE,
+  LAUNCHER_VERSION,
+  launcherArgs,
+  launcherSource,
+  parseLauncherArgs,
   parseTaskLook,
   powerShellTasks,
-  SERVICE_ENV_FILE,
-  SERVICE_VALUES,
-  serviceEnvOurs,
-  serviceEnvText,
-  serviceValues,
+  STOP_LINES,
   TASK_PREFIX,
   taskEnded,
   taskProgram,
   taskXml,
   windowsArg,
   windowsArgs,
-  windowsServiceEnvironment,
+  WINDOWS_KEPT,
+  type LauncherSpec,
   type TaskDone,
   type TaskFound,
   type WindowsTasks,
@@ -75,7 +85,6 @@ describe("a task's arguments on Windows", () => {
       'back\\\\"slash',
       "",
       "Zoë ü 東京 🙂",
-      "--env-file=C:\\Users\\Zoë Q\\.clawtrate-engine\\service.env",
       "tab\there",
     ];
     expect(windowsArgs(words.map(windowsArg).join(" "))).toEqual(words);
@@ -93,16 +102,14 @@ describe("a task's arguments on Windows", () => {
 
   it("make a definition that names no user, with every value written as XML text", () => {
     const xml = taskXml(MARKER, {
-      node: "C:\\Program Files\\node & co\\node.exe",
-      args: ["--env-file=C:\\h <1>\\service.env", "C:\\e\\bin.ts", "serve", "--home", "C:\\h <1>"],
-      folder: "C:\\Users\\Zoë",
+      program: "C:\\h <1>\\clawtrate-service-00000000.exe",
+      args: ["pQzpc", "a b"],
+      folder: "C:\\Users\\Zoë & co",
     });
     expect(xml).toContain(`<Description>${MARKER}</Description>`);
-    expect(xml).toContain('<Command>"C:\\Program Files\\node &amp; co\\node.exe"</Command>');
-    expect(xml).toContain(
-      '<Arguments>"--env-file=C:\\h &lt;1&gt;\\service.env" C:\\e\\bin.ts serve --home "C:\\h &lt;1&gt;"</Arguments>',
-    );
-    expect(xml).toContain("<WorkingDirectory>C:\\Users\\Zoë</WorkingDirectory>");
+    expect(xml).toContain('<Command>"C:\\h &lt;1&gt;\\clawtrate-service-00000000.exe"</Command>');
+    expect(xml).toContain('<Arguments>pQzpc "a b"</Arguments>');
+    expect(xml).toContain("<WorkingDirectory>C:\\Users\\Zoë &amp; co</WorkingDirectory>");
     // The person is named by the script, by SID: never by the definition.
     expect(xml).not.toContain("<UserId>");
     for (const line of [
@@ -110,76 +117,58 @@ describe("a task's arguments on Windows", () => {
       "<RunLevel>LeastPrivilege</RunLevel>",
       "<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
       "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>",
+      "<AllowHardTerminate>true</AllowHardTerminate>",
       "<Interval>PT1M</Interval>",
       "<LogonTrigger>",
       "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
     ]) {
       expect(xml).toContain(line);
     }
-    expect(taskProgram('"C:\\Program Files\\node.exe"', '"C:\\h 1\\x" serve')).toEqual([
-      "C:\\Program Files\\node.exe",
+    expect(taskProgram('"C:\\Program Files\\x.exe"', '"C:\\h 1\\x" serve')).toEqual([
+      "C:\\Program Files\\x.exe",
       "C:\\h 1\\x",
       "serve",
     ]);
   });
 });
 
-describe("service.env", () => {
-  it("carries the marker, the service's variable and the values install chose, read back whole", () => {
-    const values = { HOME: "C:\\Users\\Zoë", PATH: 'C:\\a;C:\\b "c"\\d;C:\\%X%\n# not a comment' };
-    const text = serviceEnvText(MARKER, SERVICE_ENV, values);
-    expect(text.split("\n")).toEqual([
-      `# ${MARKER}`,
-      `${SERVICE_ENV}=1`,
-      expect.stringMatching(new RegExp(`^${SERVICE_VALUES}=[A-Za-z0-9_-]+$`)),
-      "",
-    ]);
-    expect(serviceEnvOurs(MARKER, text)).toBe(true);
-    expect(serviceEnvOurs(MARKER, "PATH=C:\\x\n")).toBe(false);
-    const encoded = text.split("\n")[2]!.slice(SERVICE_VALUES.length + 1);
-    expect(serviceValues(encoded, SERVICE_VALUE_NAMES)).toEqual(values);
-    // Only the names install chooses, with text values, in base64url.
-    const of = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
-    expect(serviceValues(of({ NODE_OPTIONS: "--x" }), SERVICE_VALUE_NAMES)).toBeUndefined();
-    expect(serviceValues(of({ PATH: 3 }), SERVICE_VALUE_NAMES)).toBeUndefined();
-    expect(serviceValues(of(["PATH"]), SERVICE_VALUE_NAMES)).toBeUndefined();
-    expect(serviceValues("not+base64url", SERVICE_VALUE_NAMES)).toBeUndefined();
-    expect(serviceValues(undefined, SERVICE_VALUE_NAMES)).toBeUndefined();
+describe("the launcher's arguments", () => {
+  it("carry the exact program, its arguments, the names kept and the values given, in base64url alone", () => {
+    const spec: LauncherSpec = {
+      program: "C:\\Program Files\\nodejs\\node.exe",
+      args: ["C:\\Zoë Q\\bin.ts", "serve", "--home", 'C:\\a "b"\\', ""],
+      kept: ["SystemRoot", "TEMP"],
+      values: {
+        HOME: "C:\\Users\\Zoë",
+        PATH: "C:\\a;C:\\b %X%\n# not a comment",
+        [SERVICE_ENV]: "1",
+      },
+    };
+    const args = launcherArgs(spec);
+    for (const arg of args) expect(arg).toMatch(/^[pake][A-Za-z0-9_-]*$/);
+    // No quoting can change one: each is one word as Task Scheduler passes it on.
+    expect(windowsArgs(args.map(windowsArg).join(" "))).toEqual(args);
+    expect(parseLauncherArgs(args)).toEqual(spec);
+    // Anything else is no launcher's: another letter, padding, a value with no name, no program.
+    expect(parseLauncherArgs([...args, "xAA"])).toBeUndefined();
+    expect(parseLauncherArgs(["pQQ=="])).toBeUndefined();
+    expect(
+      parseLauncherArgs([args[0]!, `e${Buffer.from("=x").toString("base64url")}`]),
+    ).toBeUndefined();
+    expect(parseLauncherArgs(args.slice(1))).toBeUndefined();
   });
 
-  it("is what serve keeps of the task's environment, with the names Windows needs and nothing else", () => {
-    const chosen = { HOME: "C:\\Users\\p", PATH: "C:\\tools", OPENCLAW_STATE_DIR: "C:\\oc" };
-    const encoded = Buffer.from(JSON.stringify(chosen)).toString("base64url");
-    const given = {
-      Path: "C:\\person's own path",
-      SystemRoot: "C:\\Windows",
-      USERPROFILE: "C:\\Users\\p",
-      localappdata: "C:\\Users\\p\\AppData\\Local",
-      NODE_OPTIONS: "--require C:\\x.js",
-      SECRET_TOKEN: "kept out",
-      [SERVICE_ENV]: "1",
-      [SERVICE_VALUES]: encoded,
-    };
-    expect(windowsServiceEnvironment(given, SERVICE_ENV, SERVICE_VALUE_NAMES)).toEqual({
-      SystemRoot: "C:\\Windows",
-      USERPROFILE: "C:\\Users\\p",
-      localappdata: "C:\\Users\\p\\AppData\\Local",
-      ...chosen,
-      [SERVICE_ENV]: "1",
-    });
-    const env: NodeJS.ProcessEnv = { ...given };
-    expect(applyWindowsServiceEnvironment(env)).toBe(true);
-    expect(env).toEqual({
-      SystemRoot: "C:\\Windows",
-      USERPROFILE: "C:\\Users\\p",
-      localappdata: "C:\\Users\\p\\AppData\\Local",
-      ...chosen,
-      [SERVICE_ENV]: "1",
-    });
-    // Values that can't be read leave the environment as it was, and serve does not start.
-    const garbled: NodeJS.ProcessEnv = { ...given, [SERVICE_VALUES]: "x!" };
-    expect(applyWindowsServiceEnvironment(garbled)).toBe(false);
-    expect(garbled).toEqual({ ...given, [SERVICE_VALUES]: "x!" });
+  it("are read by a launcher whose text says whose it is and which text it is", () => {
+    const source = launcherSource(MARKER);
+    expect(source).toContain(`AssemblyDescription("${MARKER}")`);
+    expect(source).toContain(`AssemblyInformationalVersion("${LAUNCHER_VERSION}")`);
+    expect(LAUNCHER_VERSION).toBe(
+      createHash("sha256").update(LAUNCHER_TEMPLATE).digest("hex").slice(0, 16),
+    );
+    expect(LAUNCHER_FILE).toBe(`clawtrate-service-${LAUNCHER_VERSION.slice(0, 8)}.exe`);
+    // No window, its program suspended until it is held in a job that ends with the launcher.
+    expect(source).toContain("0x4 | 0x400 | 0x08000000");
+    expect(source).toContain("limits.flags = 0x2000 | 0x400;");
   });
 });
 
@@ -198,27 +187,25 @@ describe("what the task script prints", () => {
       found: { kind: "other", what: "not-ours" },
       done: "taken",
     });
-    const exec = `exec|${b64('"C:\\n ü\\node.exe"')}|${b64('--env-file=C:\\h\\service.env "C:\\e f\\bin.ts" serve --home C:\\h')}|${b64("C:\\Users\\p")}`;
+    const exec = `exec|${b64('"C:\\h ü\\clawtrate-service-00000000.exe"')}|${b64("pQQ aQg")}|${b64("C:\\Users\\p")}`;
     expect(
       parseTaskLook(
-        `${head}task|ours\nstate|4\nenabled|1\nresult|267009\nactions|1\n${exec}\nsame|1\n`,
-      )?.found,
+        `${head}task|ours\nstate|4\nenabled|1\nresult|267009\nactions|1\n${exec}\nsame|1\ndone|unsure\n`,
+      ),
     ).toEqual({
-      kind: "ours",
-      state: 4,
-      enabled: true,
-      result: 267009,
-      program: [
-        "C:\\n ü\\node.exe",
-        "--env-file=C:\\h\\service.env",
-        "C:\\e f\\bin.ts",
-        "serve",
-        "--home",
-        "C:\\h",
-      ],
-      folder: "C:\\Users\\p",
-      actions: 1,
-      same: true,
+      me: "S-1-5-21-1-2-3-1001",
+      name: "Clawtrate engine S-1-5-21-1-2-3-1001",
+      found: {
+        kind: "ours",
+        state: 4,
+        enabled: true,
+        result: 267009,
+        program: ["C:\\h ü\\clawtrate-service-00000000.exe", "pQQ", "aQg"],
+        folder: "C:\\Users\\p",
+        actions: 1,
+        same: true,
+      },
+      done: "unsure",
     });
   });
 
@@ -265,6 +252,12 @@ function output() {
   return Object.assign(out, { stream });
 }
 
+/**
+ * How long a case on Windows may take: each runs Windows PowerShell several times, and the launcher
+ * is built with the C# compiler, which takes seconds on a slow computer.
+ */
+const WINDOWS_MS = 60_000;
+
 const ME = "S-1-5-21-1111-2222-3333-1001";
 const NAME = `${TASK_PREFIX}${ME}`;
 const unXml = (value: string) =>
@@ -278,9 +271,12 @@ interface StandTask {
   result: number;
 }
 
-/** A person's folders, a program and an engine's home in a folder of the test's own, with Task Scheduler and the engine stood in. */
+/**
+ * A person's folders, a program and an engine's home in a folder of the test's own, with Task
+ * Scheduler and the engine stood in. The launcher is this computer's: built, read and removed.
+ */
 function stand() {
-  const base = join(tempDir("service-windows-"), "Zoë svc ü");
+  const base = join(realpathSync.native(tempDir("service-windows-")), "Zoë svc ü");
   const person = join(base, "person");
   const program = join(base, "prog ü");
   mkdirSync(person, { recursive: true });
@@ -290,6 +286,7 @@ function stand() {
   writeFileSync(node, "");
   writeFileSync(entry, "");
   const out = output();
+  let chain = Promise.resolve();
   const s = {
     base,
     person,
@@ -302,11 +299,20 @@ function stand() {
     other: undefined as "denied" | "not-ours" | undefined,
     /** Whether a stop leaves the task running, past its wait. */
     stuck: false,
+    /** Whether a run of the task can't be told apart from another program. */
+    unsure: false,
+    /** Whether something else takes the task's name just before it is put there. */
+    takenOnPut: false,
+    /** Whether another install or uninstall holds the service past the wait. */
+    busy: false,
     /** Whether the person has no session the task could start in. */
     noSession: false,
     /** How a run the stand-in starts goes: on, or ended with this exit code. */
     runs: "on" as "on" | number,
     answer: undefined as ControlAnswer | undefined,
+    launcher(home?: string): string {
+      return win32.join(home ?? s.home, LAUNCHER_FILE);
+    },
     found(want?: string): TaskFound {
       if (s.other !== undefined) return { kind: "other", what: s.other };
       const task = s.task;
@@ -330,6 +336,13 @@ function stand() {
       if (s.runs === "on") Object.assign(task, { running: true, result: 0x41301 });
       else Object.assign(task, { running: false, result: s.runs });
       return "done";
+    },
+    /** Stops a run as `Off` does: unsure or stuck leave it as it was. */
+    off(): TaskDone | undefined {
+      if (s.unsure) return "unsure";
+      if (s.stuck && s.task?.running) return "stuck";
+      if (s.task !== undefined) s.task.running = false;
+      return undefined;
     },
     tasks: undefined as unknown as WindowsTasks,
     options(argv: readonly string[], change: Partial<ServiceOptions> = {}): ServiceOptions {
@@ -364,14 +377,18 @@ function stand() {
       s.calls.push(want === undefined ? "look" : "look want");
       return { me: ME, name: NAME, found: s.found(want) };
     },
-    put: async (want, mode, restart) => {
-      s.calls.push(`put ${mode}${restart ? " restart" : ""}`);
+    put: async (want, mode) => {
+      s.calls.push(`put ${mode}`);
       if (
-        mode === "create" ? s.task !== undefined || s.other !== undefined : s.task === undefined
+        s.takenOnPut ||
+        (mode === "create" ? s.task !== undefined || s.other !== undefined : s.task === undefined)
       ) {
         return "taken";
       }
-      if (restart && s.task?.running && s.stuck) return "stuck";
+      if (mode === "update") {
+        const left = s.off();
+        if (left !== undefined) return left;
+      }
       s.task = { xml: want, enabled: true, running: false, result: s.task?.result ?? 0x41303 };
       return s.run(s.task);
     },
@@ -382,16 +399,23 @@ function stand() {
     restart: async () => {
       s.calls.push("restart");
       if (s.task === undefined) return "gone";
-      if (s.stuck) return "stuck";
-      s.task.running = false;
-      return s.run(s.task);
+      return s.off() ?? s.run(s.task);
     },
     remove: async () => {
       s.calls.push("remove");
       if (s.task === undefined) return "gone";
-      if (s.stuck && s.task.running) return "stuck";
+      const left = s.off();
+      if (left !== undefined) return left;
       s.task = undefined;
       return "done";
+    },
+    hold: async () => {
+      if (s.busy) return undefined;
+      let release!: () => void;
+      const before = chain;
+      chain = new Promise<void>((resolve) => (release = resolve));
+      await before;
+      return async () => release();
     },
   };
   return s;
@@ -426,303 +450,419 @@ const running = (engineId = "e-1", version = "2.0.0"): ControlAnswer => ({
   devices: 0,
 });
 
-describe.runIf(process.platform === "win32")("service install on Windows", () => {
-  it("registers a task for the person alone, with service.env in the private home it makes, and starts it", async () => {
-    const s = stand();
-    await runService(s.options(["install", "--home", s.home]));
-    // Then a look at the run it started, as install watches it.
-    expect(s.calls).toEqual(["look", "look want", "put create", "look"]);
-    const envFile = win32.join(s.home, SERVICE_ENV_FILE);
-    expect(s.task?.xml).toBe(
-      taskXml(MARKER, {
-        node: s.node,
-        args: [`--env-file=${envFile}`, s.entry, "serve", "--home", s.home],
-        folder: s.person,
-      }),
-    );
-    expect(s.task).toMatchObject({ enabled: true, running: true });
-    // Its environment: the PATH this command ran with, without its empty entries, and HOME.
-    const text = readFileSync(envFile, "utf8");
-    expect(text).toBe(
-      serviceEnvText(MARKER, SERVICE_ENV, {
-        HOME: s.person,
-        PATH: "C:\\Windows\\System32;C:\\tools ü",
-      }),
-    );
-    // The home was made private, as serve makes it.
-    expect(await checkWindowsHome(s.home, "reach")).toEqual({ home: s.home, found: "ready" });
-    expect(s.out.text).toBe(
-      [
-        `The service is the task ${NAME} in Task Scheduler.`,
-        `The engine is starting in ${s.home}; its log is ${join(s.home, SERVICE_LOG)}.`,
-        `To let a device in, give the address a tunnel serves its port at, with: clawtrate-engine pair --home '${s.home}' --host <name>`,
-        "It runs while you are logged in to this computer, and Task Scheduler starts it again within a minute when it stops.",
-        "",
-      ].join("\n"),
-    );
-  });
+/** The launcher `install` builds for the stand-in's home, as `serve --home` on it. */
+function wantedSpec(s: ReturnType<typeof stand>, home = s.home): LauncherSpec {
+  return {
+    program: s.node,
+    args: [s.entry, "serve", "--home", home],
+    kept: WINDOWS_KEPT,
+    values: { HOME: s.person, PATH: "C:\\Windows\\System32;C:\\tools ü", [SERVICE_ENV]: "1" },
+  };
+}
 
-  it("changes nothing when the same task is installed and running, and starts it when it is not", async () => {
-    const s = stand();
-    await runService(s.options(["install", "--home", s.home]));
-    const written = readFileSync(join(s.home, SERVICE_ENV_FILE));
-    s.answer = running();
-    s.calls = [];
-    s.out.text = "";
-    await runService(s.options(["install", "--home", s.home, "--json"]));
-    expect(s.calls).toEqual(["look", "look want"]);
-    expect(JSON.parse(s.out.text)).toEqual({ installed: true, running: true, unit: NAME });
-    expect(readFileSync(join(s.home, SERVICE_ENV_FILE))).toEqual(written);
+describe.runIf(process.platform === "win32")(
+  "service install on Windows",
+  { timeout: WINDOWS_MS },
+  () => {
+    it("registers a task for the person alone, running its launcher built in the private home it makes, and starts it", async () => {
+      const s = stand();
+      await runService(s.options(["install", "--home", s.home]));
+      // Then a look at the run it started, as install watches it.
+      expect(s.calls).toEqual(["look", "look want", "put create", "look"]);
+      const launcher = s.launcher();
+      expect(s.task?.xml).toBe(
+        taskXml(MARKER, { program: launcher, args: launcherArgs(wantedSpec(s)), folder: s.person }),
+      );
+      expect(s.task).toMatchObject({ enabled: true, running: true });
+      // Its launcher: ours, of this text, this user's, with one name, reached through no link.
+      expect(await windowsLaunchers().look(launcher)).toMatchObject({
+        kind: "file",
+        ours: true,
+        current: true,
+        mine: true,
+        links: 1,
+      });
+      // The home was made private, as serve makes it, and nothing else of the service is in it.
+      expect(await checkWindowsHome(s.home, "serve")).toEqual({ home: s.home, found: "ready" });
+      expect(readdirSync(s.home)).toEqual([LAUNCHER_FILE]);
+      expect(s.out.text).toBe(
+        [
+          `The service is the task ${NAME} in Task Scheduler.`,
+          `The engine is starting in ${s.home}, with no window; its log is ${join(s.home, SERVICE_LOG)}.`,
+          `To let a device in, give the address a tunnel serves its port at, with: clawtrate-engine pair --home '${s.home}' --host <name>`,
+          "It runs while you are logged in to this computer, and Task Scheduler starts it again within a minute when it stops.",
+          "",
+        ].join("\n"),
+      );
+    });
 
-    // Stopped, as after a crash before its next minute, or turned off by hand: started, not rewritten.
-    s.answer = undefined;
-    for (const [change, line] of [
-      [
-        { running: false },
-        `The task ${NAME} in Task Scheduler was not running; it is started again.`,
-      ],
-      [
-        { running: false, enabled: false },
-        `The task ${NAME} in Task Scheduler was turned off; it is turned on and started.`,
-      ],
-    ] as const) {
-      Object.assign(s.task!, change);
+    it("changes nothing when the same task is installed and running, and starts it when it is not", async () => {
+      const s = stand();
+      await runService(s.options(["install", "--home", s.home]));
+      const built = await windowsLaunchers().look(s.launcher());
+      s.answer = running();
+      s.calls = [];
+      s.out.text = "";
+      await runService(s.options(["install", "--home", s.home, "--json"]));
+      expect(s.calls).toEqual(["look", "look want"]);
+      expect(JSON.parse(s.out.text)).toEqual({ installed: true, running: true, unit: NAME });
+      expect(await windowsLaunchers().look(s.launcher())).toEqual(built);
+
+      // Stopped, as after a crash before its next minute, or turned off by hand: started, not rewritten.
+      s.answer = undefined;
+      for (const [change, line] of [
+        [
+          { running: false },
+          `The task ${NAME} in Task Scheduler was not running; it is started again.`,
+        ],
+        [
+          { running: false, enabled: false },
+          `The task ${NAME} in Task Scheduler was turned off; it is turned on and started.`,
+        ],
+      ] as const) {
+        Object.assign(s.task!, change);
+        s.calls = [];
+        s.out.text = "";
+        await runService(s.options(["install", "--home", s.home]));
+        expect(s.calls).toEqual(["look", "look want", "start", "look"]);
+        expect(s.out.text.split("\n")[0]).toBe(line);
+        expect(s.task).toMatchObject({ enabled: true, running: true });
+      }
+      expect(await windowsLaunchers().look(s.launcher())).toEqual(built);
+    });
+
+    it("starts the same task again once when its engine runs another version", async () => {
+      const s = stand();
+      await runService(s.options(["install", "--home", s.home]));
+      s.answer = running("e-1", "1.9.0");
       s.calls = [];
       s.out.text = "";
       await runService(s.options(["install", "--home", s.home]));
-      expect(s.calls).toEqual(["look", "look want", "start", "look"]);
-      expect(s.out.text.split("\n")[0]).toBe(line);
-      expect(s.task).toMatchObject({ enabled: true, running: true });
-    }
-  });
+      expect(s.calls).toEqual(["look", "look want", "restart", "look"]);
+      expect(s.out.text.split("\n")[0]).toBe(
+        `The task ${NAME} in Task Scheduler ran version 1.9.0; it is started again on 2.0.0.`,
+      );
+    });
 
-  it("starts the same task again once when its engine runs another version", async () => {
-    const s = stand();
-    await runService(s.options(["install", "--home", s.home]));
-    s.answer = running("e-1", "1.9.0");
-    s.calls = [];
-    s.out.text = "";
-    await runService(s.options(["install", "--home", s.home]));
-    expect(s.calls).toEqual(["look", "look want", "restart", "look"]);
-    expect(s.out.text.split("\n")[0]).toBe(
-      `The task ${NAME} in Task Scheduler ran version 1.9.0; it is started again on 2.0.0.`,
-    );
-  });
-
-  it("writes nothing while an engine the service does not run holds the home", async () => {
-    const s = stand();
-    s.answer = running();
-    await expect(runService(s.options(["install", "--home", s.home]))).rejects.toThrow(
-      new Refusal(
-        `An engine is already running in ${s.home}; stop it first, as a running engine and the service can't both hold its home.`,
-        "engine-running",
-      ),
-    );
-    expect(s.calls).toEqual(["look", "look want"]);
-    expect(existsSync(join(s.home, SERVICE_ENV_FILE))).toBe(false);
-    expect(s.task).toBeUndefined();
-    // Nor starts the same task stopped while one holds it.
-    s.answer = undefined;
-    await runService(s.options(["install", "--home", s.home]));
-    Object.assign(s.task!, { running: false });
-    s.answer = running();
-    s.calls = [];
-    expect(await refusedWith(runService(s.options(["install", "--home", s.home])))).toBe(
-      "engine-running",
-    );
-    expect(s.calls).toEqual(["look", "look want"]);
-  });
-
-  it("leaves a task it did not write, or can't read, at its name, and a service.env it did not write", async () => {
-    for (const what of ["denied", "not-ours"] as const) {
+    it("writes nothing while an engine the service does not run holds the home", async () => {
       const s = stand();
-      s.other = what;
-      const line = `The task ${NAME} in Task Scheduler ${what === "denied" ? "can't be read" : "was not written by clawtrate-engine"}; it is left as it is.`;
+      s.answer = running();
       await expect(runService(s.options(["install", "--home", s.home]))).rejects.toThrow(
-        new Refusal(line, "unit-not-ours"),
+        new Refusal(
+          `An engine is already running in ${s.home}; stop it first, as a running engine and the service can't both hold its home.`,
+          "engine-running",
+        ),
       );
-      await expect(runService(s.options(["uninstall"]))).rejects.toThrow(
-        new Refusal(line, "unit-not-ours"),
+      expect(s.calls).toEqual(["look", "look want"]);
+      expect(existsSync(s.launcher())).toBe(false);
+      expect(s.task).toBeUndefined();
+      // Nor starts the same task stopped while one holds it.
+      s.answer = undefined;
+      await runService(s.options(["install", "--home", s.home]));
+      Object.assign(s.task!, { running: false });
+      s.answer = running();
+      s.calls = [];
+      expect(await refusedWith(runService(s.options(["install", "--home", s.home])))).toBe(
+        "engine-running",
       );
-      expect(s.calls).toEqual(["look", "look"]);
-      expect(existsSync(s.home)).toBe(false);
-      await runService(s.options(["status", "--json"]));
-      expect(JSON.parse(s.out.text)).toEqual({ installed: false, running: false, unit: NAME });
-    }
-    const s = stand();
-    mkdirSync(s.home);
-    const theirs = join(s.home, SERVICE_ENV_FILE);
-    writeFileSync(theirs, "PATH=C:\\theirs\n");
-    // Made private by the check first, as serve would find it.
-    await checkWindowsHome(s.home, "serve");
-    await expect(runService(s.options(["install", "--home", s.home]))).rejects.toThrow(
-      new Refusal(
-        `${theirs} was not written by clawtrate-engine; it is left as it is.`,
-        "unit-not-ours",
-      ),
-    );
-    expect(readFileSync(theirs, "utf8")).toBe("PATH=C:\\theirs\n");
-    expect(s.task).toBeUndefined();
-  });
-
-  it("rewrites a different task of ours and starts it again, saying when the home moves", async () => {
-    const s = stand();
-    await runService(s.options(["install", "--home", s.home]));
-    const other = join(s.base, "other home");
-    s.answer = running();
-    s.calls = [];
-    s.out.text = "";
-    // The engine answering on the new home is not the service's: the service runs on the old one.
-    expect(await refusedWith(runService(s.options(["install", "--home", other])))).toBe(
-      "engine-running",
-    );
-    s.answer = undefined;
-    s.calls = [];
-    await runService(s.options(["install", "--home", other]));
-    expect(s.calls).toEqual(["look", "look want", "put update restart", "look"]);
-    expect(s.out.text.split("\n").slice(0, 2)).toEqual([
-      `The service runs on ${s.home}; it moves to ${other}.`,
-      `The task ${NAME} in Task Scheduler is rewritten.`,
-    ]);
-    expect(s.found().kind === "ours" && s.found()).toMatchObject({
-      program: expect.arrayContaining(["serve", "--home", other]),
+      expect(s.calls).toEqual(["look", "look want"]);
     });
-    // With no --home, each command keeps the home the task names.
-    s.calls = [];
-    s.out.text = "";
-    await runService(s.options(["status"]));
-    expect(s.out.text).toContain(`No engine answers in ${other}.`);
-  });
 
-  it("refuses what a task can't carry as it is, before anything is written", async () => {
-    for (const [change, home] of [
-      [{}, "C:\\100% sure"],
-      [{}, "C:\\a\nb"],
-      [{ path: "C:\\Windows;tools" }, undefined],
-      [{ path: "C:\\Windows;.\\bin" }, undefined],
-      [{ node: "node.exe" }, undefined],
-    ] as const) {
+    it("leaves a task it did not write, or can't read, at its name, and a launcher it did not write", async () => {
+      for (const what of ["denied", "not-ours"] as const) {
+        const s = stand();
+        s.other = what;
+        const line = `The task ${NAME} in Task Scheduler ${what === "denied" ? "can't be read" : "was not written by clawtrate-engine"}; it is left as it is.`;
+        await expect(runService(s.options(["install", "--home", s.home]))).rejects.toThrow(
+          new Refusal(line, "unit-not-ours"),
+        );
+        await expect(runService(s.options(["uninstall"]))).rejects.toThrow(
+          new Refusal(line, "unit-not-ours"),
+        );
+        expect(s.calls).toEqual(["look", "look"]);
+        expect(existsSync(s.home)).toBe(false);
+        await runService(s.options(["status", "--json"]));
+        expect(JSON.parse(s.out.text)).toEqual({ installed: false, running: false, unit: NAME });
+      }
       const s = stand();
-      const argv = ["install", "--home", home ?? s.home];
-      expect(await refusedWith(runService(s.options(argv, change)))).toBe("unit-value");
-      expect(s.calls).toEqual(["look"]);
-      expect(existsSync(s.home)).toBe(false);
-    }
-  });
-
-  it("says when the person has no session to start it in, and keeps the task for their next login", async () => {
-    const s = stand();
-    s.noSession = true;
-    await expect(runService(s.options(["install", "--home", s.home, "--json"]))).rejects.toThrow(
-      new Refusal(
-        "You are not logged in to this computer, so the service has no session to start in; it starts when you next log in.",
-        "no-session",
-      ),
-    );
-    expect(s.task).toMatchObject({ enabled: true, running: false });
-  });
-
-  it("says the port when the task's engine ends at once with exit 3, from the end of its log", async () => {
-    const s = stand();
-    s.runs = 3;
-    mkdirSync(s.home);
-    await checkWindowsHome(s.home, "serve");
-    writeFileSync(
-      join(s.home, SERVICE_LOG),
-      "Port 4791 is in use by another program; the engine keeps its port. Stop that program, or start with --port to move.\n",
-    );
-    await runService(s.options(["install", "--home", s.home, "--json"]));
-    expect(JSON.parse(s.out.text)).toEqual({
-      installed: true,
-      running: false,
-      unit: NAME,
-      refused: "port-in-use",
-      port: 4791,
-    });
-  });
-});
-
-describe.runIf(process.platform === "win32")("service uninstall on Windows", () => {
-  it("stops and removes only its task and its service.env, leaving the home as it is", async () => {
-    const s = stand();
-    await runService(s.options(["install", "--home", s.home]));
-    writeFileSync(join(s.home, "record.sqlite"), "the record");
-    mkdirSync(join(s.home, "bots", "b-1"), { recursive: true });
-    writeFileSync(join(s.home, "bots", "b-1", "MEMORY.md"), "remember");
-    const envFile = join(s.home, SERVICE_ENV_FILE);
-    const before = treeHash(s.home, [envFile]);
-    s.calls = [];
-    s.out.text = "";
-    await runService(s.options(["uninstall"]));
-    expect(s.calls).toEqual(["look", "remove"]);
-    expect(s.task).toBeUndefined();
-    expect(existsSync(envFile)).toBe(false);
-    expect(treeHash(s.home)).toBe(before);
-    expect(s.out.text).toBe(
-      `The service is stopped and the task ${NAME} is removed from Task Scheduler.\nThe engine's home ${s.home} is left as it is, with its record and its bots.\n`,
-    );
-    s.out.text = "";
-    await runService(s.options(["uninstall", "--json"]));
-    expect(JSON.parse(s.out.text)).toEqual({ installed: false, unit: NAME, removed: false });
-  });
-
-  it("leaves the task and service.env as they are when the task does not stop", async () => {
-    const s = stand();
-    await runService(s.options(["install", "--home", s.home]));
-    s.stuck = true;
-    await expect(runService(s.options(["uninstall", "--json"]))).rejects.toThrow(
-      `The service could not be stopped, so the task ${NAME} is left as it is: it was still running 1 seconds after it was asked to stop.`,
-    );
-    expect(s.task).toMatchObject({ running: true });
-    expect(existsSync(join(s.home, SERVICE_ENV_FILE))).toBe(true);
-  });
-});
-
-describe.runIf(process.platform === "win32")("service status on Windows", () => {
-  it("says installed or not, running or not, and whether the engine answers, with what repairs it", async () => {
-    const s = stand();
-    await runService(s.options(["status"]));
-    const fallback = join(s.person, ".clawtrate-engine");
-    expect(s.out.text).toBe(
-      `The engine is not installed as a service.\nNo engine answers in ${fallback}.\n`,
-    );
-    await runService(s.options(["install", "--home", s.home]));
-    const envFile = join(s.home, SERVICE_ENV_FILE);
-    const shown = [s.node, `--env-file=${envFile}`, s.entry, "serve", "--home", s.home]
-      .map(windowsArg)
-      .join(" ");
-    const repair = `clawtrate-engine service install --home '${s.home}'`;
-    const said = async (json = false) => {
-      s.out.text = "";
-      await runService(s.options(["status", ...(json ? ["--json"] : [])]));
-      return json ? JSON.parse(s.out.text) : s.out.text;
-    };
-    s.answer = running("e-7");
-    expect(await said()).toBe(
-      `The task ${NAME} in Task Scheduler runs ${shown}; Task Scheduler says it is running.\nThe engine e-7 listens on 127.0.0.1:4790. Sharing is off.\n`,
-    );
-    expect(await said(true)).toEqual({ installed: true, running: true, unit: NAME });
-    s.answer = undefined;
-    s.task!.running = false;
-    expect(await said()).toBe(
-      `The task ${NAME} in Task Scheduler runs ${shown}; Task Scheduler says it is not running, and starts it again within a minute. To start it now: ${repair}\nNo engine answers in ${s.home}.\n`,
-    );
-    expect(await said(true)).toEqual({ installed: true, running: false, unit: NAME });
-    s.task!.enabled = false;
-    expect((await said()).split("\n")[0]).toBe(
-      `The task ${NAME} in Task Scheduler is set to run ${shown}, but it is turned off. To turn it on: ${repair}`,
-    );
-    // Its program, or its service.env, gone: install again repairs it.
-    for (const gone of [envFile, s.entry]) {
-      const kept = readFileSync(gone);
-      rmSync(gone);
-      expect((await said()).split("\n")[0]).toBe(
-        `The task ${NAME} in Task Scheduler is set to run ${shown}, but ${gone} is no longer there; install again to repair it: ${repair}`,
+      mkdirSync(s.home);
+      const theirs = s.launcher();
+      writeFileSync(theirs, "MZ not ours");
+      // Made private by the check first, as serve would find it.
+      await checkWindowsHome(s.home, "serve");
+      await expect(runService(s.options(["install", "--home", s.home]))).rejects.toThrow(
+        new Refusal(
+          `${theirs} was not written by clawtrate-engine; it is left as it is.`,
+          "unit-not-ours",
+        ),
       );
-      writeFileSync(gone, kept);
-    }
-  });
-});
+      expect(readFileSync(theirs, "utf8")).toBe("MZ not ours");
+      expect(s.task).toBeUndefined();
+    });
+
+    it("rewrites a different task of ours and starts it again, moving its launcher when the home moves", async () => {
+      const s = stand();
+      await runService(s.options(["install", "--home", s.home]));
+      const other = join(s.base, "other home");
+      s.answer = running();
+      s.calls = [];
+      s.out.text = "";
+      // The engine answering on the new home is not the service's: the service runs on the old one.
+      expect(await refusedWith(runService(s.options(["install", "--home", other])))).toBe(
+        "engine-running",
+      );
+      s.answer = undefined;
+      s.calls = [];
+      await runService(s.options(["install", "--home", other]));
+      expect(s.calls).toEqual(["look", "look want", "put update", "look"]);
+      expect(s.out.text.split("\n").slice(0, 2)).toEqual([
+        `The service runs on ${s.home}; it moves to ${other}.`,
+        `The task ${NAME} in Task Scheduler is rewritten.`,
+      ]);
+      expect(s.task?.xml).toBe(
+        taskXml(MARKER, {
+          program: s.launcher(other),
+          args: launcherArgs(wantedSpec(s, other)),
+          folder: s.person,
+        }),
+      );
+      // The launcher in the home it left goes once its run has stopped; the home stays.
+      expect(existsSync(s.launcher())).toBe(false);
+      expect(existsSync(s.launcher(other))).toBe(true);
+      expect(existsSync(s.home)).toBe(true);
+      // With no --home, each command keeps the home the task names.
+      s.out.text = "";
+      await runService(s.options(["status"]));
+      expect(s.out.text).toContain(`No engine answers in ${other}.`);
+    });
+
+    it("refuses what a task can't carry as it is, before anything is written", async () => {
+      for (const [change, home] of [
+        [{}, "C:\\100% sure"],
+        [{}, "C:\\a\nb"],
+        [{ path: "C:\\Windows;tools" }, undefined],
+        [{ path: "C:\\Windows;.\\bin" }, undefined],
+        [{ path: `C:\\${"long".repeat(9000)}` }, undefined],
+        [{ node: "node.exe" }, undefined],
+      ] as const) {
+        const s = stand();
+        const argv = ["install", "--home", home ?? s.home];
+        expect(await refusedWith(runService(s.options(argv, change)))).toBe("unit-value");
+        expect(s.calls).toEqual(["look"]);
+        expect(existsSync(s.launcher())).toBe(false);
+        expect(s.task).toBeUndefined();
+      }
+    });
+
+    it("says when the person has no session to start it in, and keeps the task and launcher for their next login", async () => {
+      const s = stand();
+      s.noSession = true;
+      await expect(runService(s.options(["install", "--home", s.home, "--json"]))).rejects.toThrow(
+        new Refusal(
+          "You are not logged in to this computer, so the service has no session to start in; it starts when you next log in.",
+          "no-session",
+        ),
+      );
+      expect(s.task).toMatchObject({ enabled: true, running: false });
+      expect(existsSync(s.launcher())).toBe(true);
+    });
+
+    it("removes the launcher it built, and only that, when the task can't be put in place", async () => {
+      const s = stand();
+      s.takenOnPut = true;
+      expect(await refusedWith(runService(s.options(["install", "--home", s.home])))).toBe(
+        "unit-not-ours",
+      );
+      expect(s.calls).toEqual(["look", "look want", "put create"]);
+      expect(existsSync(s.launcher())).toBe(false);
+      // One that was there before stays.
+      const before = await windowsLaunchers().build(s.launcher());
+      expect(await refusedWith(runService(s.options(["install", "--home", s.home])))).toBe(
+        "unit-not-ours",
+      );
+      expect(await windowsLaunchers().look(s.launcher())).toEqual(before);
+    });
+
+    it("serializes installs for two homes, and leaves the launcher of the home the service left behind", async () => {
+      const s = stand();
+      const other = join(s.base, "other home");
+      const outs = [output(), output()];
+      await Promise.all([
+        runService(s.options(["install", "--home", s.home], { stdout: outs[0]!.stream })),
+        runService(s.options(["install", "--home", other], { stdout: outs[1]!.stream })),
+      ]);
+      // Both looked first; then one ran to its end before the other began.
+      expect(s.calls).toEqual([
+        "look",
+        "look",
+        "look want",
+        "put create",
+        "look",
+        "look want",
+        "put update",
+        "look",
+      ]);
+      expect(s.found()).toMatchObject({
+        kind: "ours",
+        program: [s.launcher(other), ...launcherArgs(wantedSpec(s, other))],
+      });
+      expect(existsSync(s.launcher())).toBe(false);
+      expect(existsSync(s.launcher(other))).toBe(true);
+      // Another one still holding it past the wait: nothing is done.
+      s.busy = true;
+      s.calls = [];
+      expect(await refusedWith(runService(s.options(["install", "--home", s.home])))).toBe("busy");
+      expect(await refusedWith(runService(s.options(["uninstall"])))).toBe("busy");
+      expect(s.calls).toEqual(["look", "look"]);
+    });
+
+    it("says the port when the task's engine ends at once with exit 3, from the end of its log", async () => {
+      const s = stand();
+      s.runs = 3;
+      mkdirSync(s.home);
+      await checkWindowsHome(s.home, "serve");
+      writeFileSync(
+        join(s.home, SERVICE_LOG),
+        "Port 4791 is in use by another program; the engine keeps its port. Stop that program, or start with --port to move.\n",
+      );
+      await runService(s.options(["install", "--home", s.home, "--json"]));
+      expect(JSON.parse(s.out.text)).toEqual({
+        installed: true,
+        running: false,
+        unit: NAME,
+        refused: "port-in-use",
+        port: 4791,
+      });
+    });
+  },
+);
+
+describe.runIf(process.platform === "win32")(
+  "service uninstall on Windows",
+  { timeout: WINDOWS_MS },
+  () => {
+    it("stops and removes only its task and its launcher, leaving the home as it is", async () => {
+      const s = stand();
+      await runService(s.options(["install", "--home", s.home]));
+      writeFileSync(join(s.home, "record.sqlite"), "the record");
+      mkdirSync(join(s.home, "bots", "b-1"), { recursive: true });
+      writeFileSync(join(s.home, "bots", "b-1", "MEMORY.md"), "remember");
+      const launcher = s.launcher();
+      const before = treeHash(s.home, [launcher]);
+      s.calls = [];
+      s.out.text = "";
+      await runService(s.options(["uninstall"]));
+      expect(s.calls).toEqual(["look", "look", "remove"]);
+      expect(s.task).toBeUndefined();
+      expect(existsSync(launcher)).toBe(false);
+      expect(treeHash(s.home)).toBe(before);
+      expect(s.out.text).toBe(
+        `The service is stopped and the task ${NAME} is removed from Task Scheduler.\nThe engine's home ${s.home} is left as it is, with its record and its bots.\n`,
+      );
+      s.out.text = "";
+      await runService(s.options(["uninstall", "--json"]));
+      expect(JSON.parse(s.out.text)).toEqual({ installed: false, unit: NAME, removed: false });
+    });
+
+    it("leaves the task and its launcher as they are when its run does not stop, or can't be told", async () => {
+      const s = stand();
+      await runService(s.options(["install", "--home", s.home]));
+      s.stuck = true;
+      await expect(runService(s.options(["uninstall", "--json"]))).rejects.toThrow(
+        `The service could not be stopped, so the task ${NAME} is left as it is: it was still running 1 seconds after it was asked to stop.`,
+      );
+      expect(s.task).toMatchObject({ running: true });
+      expect(existsSync(s.launcher())).toBe(true);
+      s.stuck = false;
+      s.unsure = true;
+      await expect(runService(s.options(["uninstall"]))).rejects.toThrow(
+        `A run of the task ${NAME} in Task Scheduler could not be told for certain, or its program could not be watched to its end; the task is left as it was.`,
+      );
+      expect(s.task).toMatchObject({ running: true });
+      expect(existsSync(s.launcher())).toBe(true);
+    });
+
+    it("leaves a launcher it can reach only through a link, once a junction to a second home takes the place of the folder above its own", async () => {
+      const s = stand();
+      const first = join(s.base, "one", "engine home");
+      await runService(s.options(["install", "--home", first]));
+      const recorded = s.launcher(first);
+      // A second home of the engine's, with its own launcher of ours; then the folder above the
+      // first home moves aside, and a junction to the second home's folder takes its place.
+      const second = join(s.base, "two", "engine home");
+      mkdirSync(second, { recursive: true });
+      await checkWindowsHome(second, "serve");
+      const kept = await windowsLaunchers().build(s.launcher(second));
+      renameSync(join(s.base, "one"), join(s.base, "one moved"));
+      symlinkSync(join(s.base, "two"), join(s.base, "one"), "junction");
+      onTestFinished(() => rmSync(join(s.base, "one"), { force: true }));
+      expect(existsSync(recorded)).toBe(true);
+      s.out.text = "";
+      await runService(s.options(["uninstall"]));
+      expect(s.task).toBeUndefined();
+      expect(s.out.text.split("\n")[1]).toMatch(
+        new RegExp(
+          `^${recorded.replaceAll("\\", "\\\\")} is in a home the engine could not check: .*; it is left as it is\\.$`,
+        ),
+      );
+      // Past the home's check, the handle's own path would still refuse it.
+      expect(await windowsLaunchers().remove(recorded, recorded)).toEqual({
+        why: "is reached through a link to another folder",
+      });
+      // The second home's launcher is there, the same file it was; the first home's too.
+      expect(await windowsLaunchers().look(s.launcher(second))).toEqual(kept);
+      expect(existsSync(join(s.base, "one moved", "engine home", LAUNCHER_FILE))).toBe(true);
+    });
+  },
+);
+
+describe.runIf(process.platform === "win32")(
+  "service status on Windows",
+  { timeout: WINDOWS_MS },
+  () => {
+    it("says installed or not, running or not, and whether the engine answers, with what repairs it", async () => {
+      const s = stand();
+      await runService(s.options(["status"]));
+      const fallback = join(s.person, ".clawtrate-engine");
+      expect(s.out.text).toBe(
+        `The engine is not installed as a service.\nNo engine answers in ${fallback}.\n`,
+      );
+      await runService(s.options(["install", "--home", s.home]));
+      const launcher = s.launcher();
+      const shown = [s.node, s.entry, "serve", "--home", s.home].map(windowsArg).join(" ");
+      const repair = `clawtrate-engine service install --home '${s.home}'`;
+      const said = async (json = false) => {
+        s.out.text = "";
+        await runService(s.options(["status", ...(json ? ["--json"] : [])]));
+        return json ? JSON.parse(s.out.text) : s.out.text;
+      };
+      s.answer = running("e-7");
+      expect(await said()).toBe(
+        `The task ${NAME} in Task Scheduler runs ${shown}; Task Scheduler says it is running.\nThe engine e-7 listens on 127.0.0.1:4790. Sharing is off.\n`,
+      );
+      expect(await said(true)).toEqual({ installed: true, running: true, unit: NAME });
+      s.answer = undefined;
+      s.task!.running = false;
+      expect(await said()).toBe(
+        `The task ${NAME} in Task Scheduler runs ${shown}; Task Scheduler says it is not running, and starts it again within a minute. To start it now: ${repair}\nNo engine answers in ${s.home}.\n`,
+      );
+      expect(await said(true)).toEqual({ installed: true, running: false, unit: NAME });
+      s.task!.enabled = false;
+      expect((await said()).split("\n")[0]).toBe(
+        `The task ${NAME} in Task Scheduler is set to run ${shown}, but it is turned off. To turn it on: ${repair}`,
+      );
+      // Its launcher, or its program, gone: install again repairs it.
+      for (const gone of [launcher, s.entry]) {
+        const kept = readFileSync(gone);
+        rmSync(gone);
+        expect((await said()).split("\n")[0]).toBe(
+          `The task ${NAME} in Task Scheduler is set to run ${shown}, but ${gone} is no longer there; install again to repair it: ${repair}`,
+        );
+        writeFileSync(gone, kept);
+      }
+    });
+  },
+);
 
 describe.runIf(process.platform === "win32")("Task Scheduler's own check", () => {
   it("takes the definition for paths with spaces and other alphabets, registering nothing", async () => {
@@ -739,17 +879,17 @@ describe.runIf(process.platform === "win32")("Task Scheduler's own check", () =>
       found: { kind: "none" },
     });
     expect(look.name.endsWith(look.me)).toBe(true);
-    for (const home of ["C:\\Users\\Zoë Q\\.clawtrate-engine", "D:\\a & b <c>\\東京 home\\"]) {
+    for (const home of ["C:\\Users\\Zoë Q\\.clawtrate-engine", "D:\\a & b <c>\\東京 home"]) {
+      const spec: LauncherSpec = {
+        program: "C:\\Program Files\\nodejs\\node.exe",
+        args: ["C:\\x y\\bin.ts", "serve", "--home", home],
+        kept: WINDOWS_KEPT,
+        values: { HOME: "C:\\Users\\Zoë Q", PATH: "C:\\Windows\\System32", [SERVICE_ENV]: "1" },
+      };
       await tasks.validate(
         taskXml(MARKER, {
-          node: "C:\\Program Files\\nodejs\\node.exe",
-          args: [
-            `--env-file=${win32.join(home, SERVICE_ENV_FILE)}`,
-            "C:\\x y\\bin.ts",
-            "serve",
-            "--home",
-            home,
-          ],
+          program: win32.join(home, LAUNCHER_FILE),
+          args: launcherArgs(spec),
           folder: "C:\\Users\\Zoë Q",
         }),
       );
@@ -757,6 +897,364 @@ describe.runIf(process.platform === "win32")("Task Scheduler's own check", () =>
     expect((await tasks.look()).found).toEqual({ kind: "none" });
   });
 });
+
+/** A line of Windows PowerShell that declares one call of `dll` on `$native`. */
+const native = (dll: string, name: string, returns: string, takes: string) =>
+  `$native.DefinePInvokeMethod('${name}', '${dll}', 'Public, Static, PinvokeImpl', 'Standard', ${returns}, [Type[]]@(${takes}), 'Winapi', 'Unicode').SetImplementationFlags('PreserveSig')`;
+
+/**
+ * Whether the process `pid` shows a window: a top-level one of its own, or the window of a console
+ * it is attached to (`none` for no console, `windowless` for one with no window).
+ */
+async function windowOf(pid: number): Promise<{ main: boolean; console: string }> {
+  const said = await runWindowsPowerShell(
+    [
+      "$ErrorActionPreference = 'Stop'",
+      "[Console]::Out.Flush()",
+      "$native = [AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('Windows'), 'Run').DefineDynamicModule('Windows').DefineType('Native', 'Public, Class')",
+      native("kernel32.dll", "FreeConsole", "[Boolean]", ""),
+      native("kernel32.dll", "AttachConsole", "[Boolean]", "[UInt32]"),
+      native("kernel32.dll", "GetConsoleWindow", "[IntPtr]", ""),
+      native("user32.dll", "IsWindowVisible", "[Boolean]", "[IntPtr]"),
+      "$native = $native.CreateType()",
+      "$main = [Diagnostics.Process]::GetProcessById([int]$env:CLAWTRATE_PID).MainWindowHandle -ne [IntPtr]::Zero",
+      "[void]$native::FreeConsole()",
+      "$console = 'none'",
+      "if ($native::AttachConsole([UInt32]$env:CLAWTRATE_PID)) {",
+      "  $w = $native::GetConsoleWindow()",
+      "  if ($w -eq [IntPtr]::Zero) { $console = 'windowless' } elseif ($native::IsWindowVisible($w)) { $console = 'visible' } else { $console = 'hidden' }",
+      "  [void]$native::FreeConsole()",
+      "}",
+      "[Console]::Out.Write('window|' + [int]$main + '|' + $console)",
+    ].join("\n"),
+    { CLAWTRATE_PID: String(pid) },
+  );
+  const [, main, console] = said.trim().split("|");
+  return { main: main === "1", console: console ?? said };
+}
+
+/** The Windows subsystem a program's header names: 2 for one with no console, 3 for a console one. */
+function subsystemOf(file: string): number {
+  const bytes = readFileSync(file);
+  return bytes.readUInt16LE(bytes.readUInt32LE(0x3c) + 24 + 68);
+}
+
+/** Whether a process with `pid` is still running. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Waits up to `ms` for `child` to exit, then gives its exit code and signal. */
+async function exitOf(child: ChildProcess, ms = 15_000) {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return { code: child.exitCode, signal: child.signalCode };
+  }
+  return Promise.race([
+    new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+      child.once("exit", (code, signal) => resolve({ code, signal })),
+    ),
+    sleep(ms).then(() => {
+      throw new Error(`The process ${child.pid} did not exit within ${ms / 1000} seconds.`);
+    }),
+  ]);
+}
+
+describe.runIf(process.platform === "win32")(
+  "the launcher on this computer",
+  { timeout: WINDOWS_MS },
+  () => {
+    let folder = "";
+    let launcher = "";
+    beforeAll(async () => {
+      folder = join(realpathSync.native(tempDir("service-launcher-")), "Zoë launch ü");
+      mkdirSync(folder, { recursive: true });
+      launcher = join(folder, LAUNCHER_FILE);
+      const built = await windowsLaunchers().build(launcher);
+      expect(built).toMatchObject({ kind: "file", ours: true, current: true, links: 1 });
+    }, 120_000);
+
+    /** Starts the launcher on `spec` with `env` as its own environment. */
+    function launch(spec: LauncherSpec, env: NodeJS.ProcessEnv = process.env) {
+      const child = spawn(launcher, launcherArgs(spec), { env, stdio: "ignore" });
+      onTestFinished(() => {
+        child.kill();
+      });
+      return child;
+    }
+
+    /** A Node program that writes what it was started with to `seen`, then runs until `stop` is there. */
+    function program(dir: string) {
+      const seen = join(dir, "seen.json");
+      const stop = join(dir, "stop");
+      const file = join(dir, "program.mjs");
+      writeFileSync(
+        file,
+        [
+          'import { existsSync, writeFileSync } from "node:fs";',
+          `writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ env: process.env, argv: process.argv.slice(2), execArgv: process.execArgv, pid: process.pid }));`,
+          `setInterval(() => { if (existsSync(${JSON.stringify(stop)})) process.exit(7); }, 50);`,
+        ].join("\n"),
+      );
+      const read = async () => {
+        for (let tries = 0; tries < 200 && !existsSync(seen); tries++) await sleep(50);
+        return JSON.parse(readFileSync(seen, "utf8")) as {
+          env: Record<string, string>;
+          argv: string[];
+          execArgv: string[];
+          pid: number;
+        };
+      };
+      return { file, read, stop: () => writeFileSync(stop, "") };
+    }
+
+    it("has no console, and starts its program with only the names it keeps and the values it is given, before Node reads any", async () => {
+      expect(subsystemOf(launcher)).toBe(2);
+      const dir = join(folder, "env");
+      mkdirSync(dir);
+      const preloaded = join(dir, "preloaded");
+      const preload = join(dir, "preload.cjs");
+      writeFileSync(preload, `require("fs").writeFileSync(${JSON.stringify(preloaded)}, "yes");\n`);
+      const { file, read, stop } = program(dir);
+      const args = [file, "a b", 'q"uote\\', "", "Zoë 東京"];
+      const child = launch(
+        {
+          program: process.execPath,
+          args,
+          kept: WINDOWS_KEPT,
+          values: { HOME: "C:\\home here", PATH: "C:\\p1;C:\\p 2", [SERVICE_ENV]: "1" },
+        },
+        {
+          ...process.env,
+          // What the person's environment could hold: a preload, the marker set otherwise, a secret.
+          NODE_OPTIONS: `--require ${preload}`,
+          [SERVICE_ENV]: "0",
+          CLAWTRATE_ENGINE_SERVICE_ENV: "from the person's environment",
+          SECRET_TOKEN: "kept out",
+        },
+      );
+      const seen = await read();
+      expect(existsSync(preloaded)).toBe(false);
+      expect(seen.execArgv).toEqual([]);
+      expect(seen.argv).toEqual(args.slice(1));
+      const kept = new Set(WINDOWS_KEPT.map((name) => name.toUpperCase()));
+      for (const name of Object.keys(seen.env)) {
+        expect(kept.has(name.toUpperCase()) || ["HOME", "PATH", SERVICE_ENV].includes(name)).toBe(
+          true,
+        );
+      }
+      expect(seen.env).toMatchObject({
+        HOME: "C:\\home here",
+        PATH: "C:\\p1;C:\\p 2",
+        [SERVICE_ENV]: "1",
+      });
+      // A name kept whatever its case in the launcher's own environment.
+      const root = Object.entries(seen.env).find(([name]) => name.toUpperCase() === "SYSTEMROOT");
+      expect(root?.[1]).toBe(process.env.SystemRoot);
+      expect(seen.env.NODE_OPTIONS).toBeUndefined();
+      expect(seen.env.SECRET_TOKEN).toBeUndefined();
+      // Neither shows a window: the launcher has none, its program's console has none.
+      expect(await windowOf(child.pid!)).toEqual({ main: false, console: "none" });
+      const shown = await windowOf(seen.pid);
+      expect(shown.main).toBe(false);
+      expect(["none", "windowless", "hidden"]).toContain(shown.console);
+      // It ends with its program's exit code.
+      stop();
+      expect(await exitOf(child)).toEqual({ code: 7, signal: null });
+    });
+
+    it("takes its program, and all that program started, with it when it is ended", async () => {
+      const dir = join(folder, "job");
+      mkdirSync(dir);
+      const { file, read } = program(dir);
+      const child = launch({
+        program: process.execPath,
+        args: [file],
+        kept: WINDOWS_KEPT,
+        values: {},
+      });
+      const { pid } = await read();
+      expect(alive(pid)).toBe(true);
+      child.kill();
+      await exitOf(child);
+      for (let tries = 0; tries < 100 && alive(pid); tries++) await sleep(50);
+      expect(alive(pid)).toBe(false);
+    });
+
+    it("ends with 120 for arguments it can't read and 121 for a program that can't start", async () => {
+      const unreadable = spawn(launcher, ["xAA"], { stdio: "ignore" });
+      expect(await exitOf(unreadable)).toEqual({ code: 120, signal: null });
+      const none = spawn(launcher, ["pQQ=="], { stdio: "ignore" });
+      expect(await exitOf(none)).toEqual({ code: 120, signal: null });
+      const missing = launch({ program: join(folder, "none.exe"), args: [], kept: [], values: {} });
+      expect(await exitOf(missing)).toEqual({ code: 121, signal: null });
+    });
+
+    it("is removed only through a handle to the file of ours at the place asked, never through a link", async () => {
+      const dir = join(folder, "remove");
+      const real = join(dir, "real");
+      mkdirSync(real, { recursive: true });
+      const file = join(real, LAUNCHER_FILE);
+      const built = await windowsLaunchers().build(file);
+      if (built === "taken") throw new Error("taken");
+      // Reached through a junction, it is not at the place asked, and stays.
+      const link = join(dir, "link");
+      symlinkSync(real, link, "junction");
+      onTestFinished(() => rmSync(link, { force: true }));
+      const through = join(link, LAUNCHER_FILE);
+      const asked = join(link, LAUNCHER_FILE);
+      expect(await windowsLaunchers().remove(through, asked)).toEqual({
+        why: "is reached through a link to another folder",
+      });
+      // Another file than the one put there stays; so does a file that is not ours.
+      expect(await windowsLaunchers().remove(file, built.final, "1:2:3")).toEqual({
+        why: "is not the file the engine put there",
+      });
+      const theirs = join(real, "theirs.exe");
+      writeFileSync(theirs, "MZ someone else's");
+      expect(await windowsLaunchers().remove(theirs, theirs)).toEqual({
+        why: "was not written by clawtrate-engine",
+      });
+      expect(await windowsLaunchers().remove(file, built.final, built.id)).toEqual({
+        removed: true,
+      });
+      expect(existsSync(file)).toBe(false);
+      expect(readFileSync(theirs, "utf8")).toBe("MZ someone else's");
+    });
+  },
+);
+
+describe.runIf(process.platform === "win32")(
+  "stopping a run of the task on this computer",
+  { timeout: WINDOWS_MS },
+  () => {
+    let folder = "";
+    let launcher = "";
+    beforeAll(async () => {
+      folder = join(realpathSync.native(tempDir("service-stop-")), "Zoë stop ü");
+      mkdirSync(folder, { recursive: true });
+      launcher = join(folder, LAUNCHER_FILE);
+      await windowsLaunchers().build(launcher);
+    }, 120_000);
+
+    /** The launcher running a Node program that runs until it is ended; gives both processes. */
+    async function started() {
+      const pidFile = join(folder, `${randomBytes(4).toString("hex")}.pid`);
+      const child = spawn(
+        launcher,
+        launcherArgs({
+          program: process.execPath,
+          args: [
+            "-e",
+            `require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`,
+          ],
+          kept: WINDOWS_KEPT,
+          values: {},
+        }),
+        { stdio: "ignore" },
+      );
+      onTestFinished(() => {
+        child.kill();
+      });
+      for (let tries = 0; tries < 200 && !existsSync(pidFile); tries++) await sleep(50);
+      return { child, program: Number(readFileSync(pidFile, "utf8")) };
+    }
+
+    /**
+     * `Off` from the task script, on a stand-in task whose one run has `pid` as its process while
+     * that process runs (none for -1), and whose `Stop` does nothing or ends that process.
+     */
+    async function off(pid: number, stop: "nothing" | "kill", waitMs = 6000) {
+      const said = await runWindowsPowerShell(
+        [
+          "$ErrorActionPreference = 'Stop'",
+          "$program = $env:CLAWTRATE_PROGRAM",
+          "$wait = [int]$env:CLAWTRATE_WAIT",
+          ...STOP_LINES,
+          "$t = [PSCustomObject]@{ Enabled = $true; Id = [int]$env:CLAWTRATE_PID; Stops = 0; Kills = ($env:CLAWTRATE_STOP -ceq 'kill') }",
+          "$t.PSObject.Methods.Add([Management.Automation.PSScriptMethod]::new('GetInstances', { param($flags) if ($this.Id -lt 0) { return ,@() }; $on = $this.Id -eq 0; if (-not $on) { try { $on = -not [Diagnostics.Process]::GetProcessById($this.Id).HasExited } catch { } }; if ($on) { ,@([PSCustomObject]@{ EnginePID = $this.Id; InstanceGuid = '{0}' }) } else { ,@() } }))",
+          "$t.PSObject.Methods.Add([Management.Automation.PSScriptMethod]::new('Stop', { param($flags) $this.Stops++; if ($this.Kills) { [Diagnostics.Process]::GetProcessById($this.Id).Kill() } }))",
+          "$result = Off $t",
+          "[Console]::Out.Write($result + '|' + [int][bool]$t.Enabled + '|' + $t.Stops)",
+        ].join("\n"),
+        {
+          CLAWTRATE_PROGRAM: launcher,
+          CLAWTRATE_WAIT: String(waitMs),
+          CLAWTRATE_PID: String(pid),
+          CLAWTRATE_STOP: stop,
+        },
+      );
+      const [result, enabled, stops] = said.trim().split("|");
+      return { result, enabled: enabled === "1", stops: Number(stops) };
+    }
+
+    it("sees the launcher and its program end when Task Scheduler's stop ends the run", async () => {
+      const { child, program } = await started();
+      expect(await off(child.pid!, "kill")).toEqual({ result: "done", enabled: false, stops: 1 });
+      expect(alive(program)).toBe(false);
+      await exitOf(child);
+    });
+
+    it("ends the run through the handle that holds it when the stop leaves it going, and sees it end", async () => {
+      const { child, program } = await started();
+      expect(await off(child.pid!, "nothing")).toEqual({
+        result: "done",
+        enabled: false,
+        stops: 1,
+      });
+      expect(alive(program)).toBe(false);
+      await exitOf(child);
+    });
+
+    it("holds and ends a process of the task's program that Task Scheduler does not list", async () => {
+      const { child, program } = await started();
+      expect(await off(-1, "nothing")).toEqual({ result: "done", enabled: false, stops: 0 });
+      expect(alive(program)).toBe(false);
+      await exitOf(child);
+    });
+
+    it("changes nothing, and ends nothing, when a run's process is not the task's program or has none", async () => {
+      // A process of this test's own, not the launcher, at the PID the run names.
+      const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+        stdio: "ignore",
+      });
+      onTestFinished(() => {
+        other.kill();
+      });
+      await sleep(500);
+      expect(await off(other.pid!, "kill")).toEqual({ result: "unsure", enabled: true, stops: 0 });
+      expect(alive(other.pid!)).toBe(true);
+      expect(await off(0, "nothing")).toEqual({ result: "unsure", enabled: true, stops: 0 });
+    });
+  },
+);
+
+describe.runIf(process.platform === "win32")(
+  "one install or uninstall at a time on this computer",
+  { timeout: WINDOWS_MS },
+  () => {
+    it("is held by the first, waited for by the next, and taken by the next once it is let go", async () => {
+      const prefix = `Clawtrate engine test ${randomBytes(4).toString("hex")} `;
+      const first = await holdWindowsLock(prefix, 5000);
+      expect(first).toBeTypeOf("function");
+      expect(await holdWindowsLock(prefix, 300)).toBeUndefined();
+      const next = holdWindowsLock(prefix, 20_000);
+      await sleep(500);
+      await first!();
+      const third = await next;
+      expect(third).toBeTypeOf("function");
+      await third!();
+      // Another task's name is another hold.
+      const elsewhere = await holdWindowsLock(`${prefix}other `, 300);
+      expect(elsewhere).toBeTypeOf("function");
+      await elsewhere!();
+    });
+  },
+);
 
 /** A port nothing listens on just now. */
 async function freePort(): Promise<number> {
@@ -825,8 +1323,8 @@ describe.runIf(process.platform === "win32")("serve under the service on Windows
 const ASKED = process.platform === "win32" && process.env.CLAWTRATE_WINDOWS_SERVICE_TESTS === "1";
 
 /**
- * Fails, rather than skips, a case that makes a task in Task Scheduler anywhere but a GitHub-hosted
- * runner, which is thrown away after its job.
+ * Fails, rather than skips, a case that makes a task in Task Scheduler, or changes the account's
+ * own environment, anywhere but a GitHub-hosted runner, which is thrown away after its job.
  */
 function onlyOnADisposableRunner(): void {
   if (process.env.GITHUB_ACTIONS === "true" && process.env.RUNNER_ENVIRONMENT === "github-hosted") {
@@ -880,33 +1378,183 @@ async function answerWithin(
   }
 }
 
+/** The control file's text in `home`, or undefined while none is there. */
+const controlOf = (home: string): string | undefined => {
+  try {
+    return readFileSync(join(home, CONTROL_FILE), "utf8");
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Each running process of `launcher`, with each process it started: its PID, whether its token is
+ * elevated and of which type (1 default, 2 full, 3 limited), and its children's PIDs and programs.
+ */
+async function launched(launcher: string) {
+  const said = await runWindowsPowerShell(
+    [
+      "$ErrorActionPreference = 'Stop'",
+      "$native = [AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('Token'), 'Run').DefineDynamicModule('Token').DefineType('Native', 'Public, Class')",
+      native("kernel32.dll", "OpenProcess", "[IntPtr]", "[UInt32], [Boolean], [UInt32]"),
+      native(
+        "advapi32.dll",
+        "OpenProcessToken",
+        "[Boolean]",
+        "[IntPtr], [UInt32], [IntPtr].MakeByRefType()",
+      ),
+      native(
+        "advapi32.dll",
+        "GetTokenInformation",
+        "[Boolean]",
+        "[IntPtr], [Int32], [byte[]], [Int32], [Int32].MakeByRefType()",
+      ),
+      native("kernel32.dll", "CloseHandle", "[Boolean]", "[IntPtr]"),
+      "$native = $native.CreateType()",
+      "function Token([int]$id, [int]$kind) {",
+      "  $p = $native::OpenProcess(0x1000, $false, $id); $t = [IntPtr]::Zero; $b = [byte[]]::new(4); $n = 0",
+      "  if ($p -ne [IntPtr]::Zero -and $native::OpenProcessToken($p, 8, [ref]$t)) { [void]$native::GetTokenInformation($t, $kind, $b, 4, [ref]$n); [void]$native::CloseHandle($t) }",
+      "  if ($p -ne [IntPtr]::Zero) { [void]$native::CloseHandle($p) }",
+      "  [BitConverter]::ToInt32($b, 0)",
+      "}",
+      "foreach ($p in ([wmisearcher]'SELECT ProcessId, ExecutablePath FROM Win32_Process').Get()) {",
+      "  if (-not [string]::Equals([string]$p.ExecutablePath, $env:CLAWTRATE_LAUNCHER, [StringComparison]::OrdinalIgnoreCase)) { continue }",
+      "  $id = [int]$p.ProcessId",
+      "  $kids = foreach ($c in ([wmisearcher]('SELECT ProcessId, ExecutablePath FROM Win32_Process WHERE ParentProcessId = ' + $id)).Get()) { '' + $c.ProcessId + '=' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$c.ExecutablePath)) }",
+      "  'run|' + $id + '|' + (Token $id 20) + '|' + (Token $id 18) + '|' + (@($kids) -join ',')",
+      "}",
+    ].join("\n"),
+    { CLAWTRATE_LAUNCHER: launcher },
+  );
+  return said
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("run|"))
+    .map((line) => {
+      const [, pid, elevated, type, kids] = line.split("|");
+      return {
+        pid: Number(pid),
+        elevated: elevated === "1",
+        type: Number(type),
+        children: (kids ?? "")
+          .split(",")
+          .filter((kid) => kid !== "")
+          .map((kid) => {
+            const [id, program] = kid.split("=");
+            return {
+              pid: Number(id),
+              program: Buffer.from(program ?? "", "base64").toString("utf8"),
+            };
+          }),
+      };
+    });
+}
+
+/** The account's own value of `name`, then `value` in its place (none for undefined). */
+async function setOwnVariable(
+  name: string,
+  value: string | undefined,
+): Promise<string | undefined> {
+  const said = await runWindowsPowerShell(
+    [
+      "$ErrorActionPreference = 'Stop'",
+      "$was = [Environment]::GetEnvironmentVariable($env:CLAWTRATE_NAME, 'User')",
+      "$value = $null",
+      "if ($env:CLAWTRATE_SET -ceq '1') { $value = $env:CLAWTRATE_VALUE }",
+      "[Environment]::SetEnvironmentVariable($env:CLAWTRATE_NAME, $value, 'User')",
+      "if ($null -eq $was) { 'none' } else { 'was|' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($was)) }",
+    ].join("\n"),
+    {
+      CLAWTRATE_NAME: name,
+      CLAWTRATE_SET: value === undefined ? "0" : "1",
+      ...(value !== undefined && { CLAWTRATE_VALUE: value }),
+    },
+  );
+  const line = said.trim();
+  return line.startsWith("was|")
+    ? Buffer.from(line.slice(4), "base64").toString("utf8")
+    : undefined;
+}
+
+/** The registered definition of the task `name`, as Task Scheduler gives it. */
+async function registeredXml(name: string): Promise<string> {
+  const said = await runWindowsPowerShell(
+    [
+      "$ErrorActionPreference = 'Stop'",
+      "$service = [Activator]::CreateInstance([Type]::GetTypeFromProgID('Schedule.Service'))",
+      "$service.Connect()",
+      "[Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($service.GetFolder('\\').GetTask($env:CLAWTRATE_NAME).Xml)))",
+    ].join("\n"),
+    { CLAWTRATE_NAME: name },
+  );
+  return Buffer.from(said.trim(), "base64").toString("utf8");
+}
+
 describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", () => {
   it(
-    "keeps a paired device's bot in the background after its client leaves and after a crash, and uninstall keeps the home",
-    { timeout: 420_000 },
+    "F-766: runs the engine with no window and none of the person's environment, keeps a paired device's bot working through a disconnect mid-turn, a crash and a clean exit, and uninstall keeps the home",
+    { timeout: 600_000 },
     async () => {
       onlyOnADisposableRunner();
-      const base = join(tempDir("service-task-"), "Zoë svc ü");
+      const base = join(realpathSync.native(tempDir("service-task-")), "Zoë svc ü");
       const person = join(base, "person");
       const program = join(base, "prog ü");
       mkdirSync(person, { recursive: true });
       mkdirSync(program);
-      // The program the task runs, at a path with a space and other alphabets.
+      // The program the task's launcher runs, at a path with a space and other alphabets.
       const node = join(program, "node ü.exe");
       copyFileSync(process.execPath, node);
       const entry = join(program, "entry ü.mjs");
       const real = fileURLToPath(new URL("service-entry.ts", import.meta.url));
       writeFileSync(entry, `import ${JSON.stringify(pathToFileURL(real).href)};\n`);
       const home = join(base, "engine home");
-      const tasks = powerShellTasks(
-        `Clawtrate engine test ${randomBytes(4).toString("hex")} `,
-        MARKER,
-        runWindowsPowerShell,
-      );
+      const prefix = `Clawtrate engine test ${randomBytes(4).toString("hex")} `;
+      const tasks = powerShellTasks(prefix, MARKER, runWindowsPowerShell);
       // Removed at the end, pass or fail.
       onTestFinished(async () => {
         await tasks.remove(30_000).catch(() => undefined);
       }, 90_000);
+
+      // What the account's own environment could hold, which Task Scheduler gives a task: a
+      // preload and the service's marker set otherwise. A plain task of the test's own sees them.
+      const preloaded = join(base, "preloaded");
+      const preload = join(base, "preload.cjs");
+      writeFileSync(preload, `require("fs").writeFileSync(${JSON.stringify(preloaded)}, "yes");\n`);
+      const was = {
+        NODE_OPTIONS: await setOwnVariable("NODE_OPTIONS", `--require ${preload}`),
+        [SERVICE_ENV]: await setOwnVariable(SERVICE_ENV, "0"),
+      };
+      onTestFinished(async () => {
+        for (const [name, value] of Object.entries(was)) await setOwnVariable(name, value);
+      });
+      const witness = powerShellTasks(
+        `${prefix}witness `,
+        "The test's witness.",
+        runWindowsPowerShell,
+      );
+      onTestFinished(async () => {
+        await witness.remove(30_000).catch(() => undefined);
+      }, 90_000);
+      const saw = join(base, "witness.txt");
+      expect(
+        await witness.put(
+          taskXml("The test's witness.", {
+            program: process.execPath,
+            args: [
+              "-e",
+              `require("fs").writeFileSync(${JSON.stringify(saw)}, String(process.env.NODE_OPTIONS))`,
+            ],
+            folder: base,
+          }),
+          "create",
+          30_000,
+        ),
+      ).toBe("done");
+      for (let tries = 0; tries < 120 && !existsSync(saw); tries++) await sleep(250);
+      expect(readFileSync(saw, "utf8")).toBe(`--require ${preload}`);
+      expect(existsSync(preloaded)).toBe(true);
+      rmSync(preloaded);
+      expect(await witness.remove(30_000)).toBe("done");
+
       const out = output();
       const options = (argv: string[]): ServiceOptions => ({
         argv,
@@ -937,9 +1585,69 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       };
 
       const installed = await said(["install", "--home", home, "--json"]);
-      const { name } = await tasks.look();
+      const { name, me } = await tasks.look();
       expect(installed).toEqual({ installed: true, running: true, unit: name });
       const first = await answerWithin(home, 120_000);
+      const launcher = join(home, LAUNCHER_FILE);
+
+      // The engine got the launcher's environment alone: no preload ran, the marker is the service's.
+      const seen = JSON.parse(readFileSync(join(base, "seen.json"), "utf8")) as {
+        names: string[];
+        execArgv: string[];
+      };
+      const kept = new Set(WINDOWS_KEPT.map((each) => each.toUpperCase()));
+      expect(seen.names.filter((each) => !kept.has(each.toUpperCase()))).toEqual(
+        ["HOME", "PATH", SERVICE_ENV].sort(),
+      );
+      expect(seen.execArgv).toEqual([]);
+      expect(existsSync(preloaded)).toBe(false);
+
+      // No window: the launcher is a program with none, and the engine's console has none.
+      expect(subsystemOf(launcher)).toBe(2);
+      const [run] = await launched(launcher);
+      expect(run).toBeDefined();
+      const engine = run!.children.find(
+        (child) => child.program.toLowerCase() === node.toLowerCase(),
+      );
+      expect(engine).toBeDefined();
+      expect(await windowOf(run!.pid)).toEqual({ main: false, console: "none" });
+      const engineWindow = await windowOf(engine!.pid);
+      expect(engineWindow.main).toBe(false);
+      expect(["windowless", "hidden"]).toContain(engineWindow.console);
+      // The check sees a console window where one shows: Node started with one of its own.
+      const shown = Number(
+        await runWindowsPowerShell(
+          [
+            "$ErrorActionPreference = 'Stop'",
+            "$start = [Diagnostics.ProcessStartInfo]::new($env:CLAWTRATE_NODE, '-e \"setTimeout(() => {}, 20000)\"')",
+            "$start.UseShellExecute = $true",
+            "[Console]::Out.Write([Diagnostics.Process]::Start($start).Id)",
+          ].join("\n"),
+          { CLAWTRATE_NODE: process.execPath },
+        ),
+      );
+      onTestFinished(() => {
+        if (alive(shown)) process.kill(shown);
+      });
+      await sleep(1000);
+      const visible = await windowOf(shown);
+      console.log(`A Node started with a console of its own shows ${JSON.stringify(visible)}.`);
+      expect(visible.main || visible.console === "visible").toBe(true);
+      process.kill(shown);
+      // Never an elevated administrator's full token (type 2), whatever the runner's account is.
+      console.log(`The service's run has token type ${run!.type}, elevated: ${run!.elevated}.`);
+      expect(run!.type).not.toBe(2);
+
+      // Registered for this person alone, at their logon and every minute, never elevated.
+      const xml = await registeredXml(name);
+      expect(xml).toMatch(
+        new RegExp(`<LogonTrigger>[\\s\\S]*<UserId>${me}</UserId>[\\s\\S]*</LogonTrigger>`),
+      );
+      expect(xml).toMatch(/<Principal id="Author">\s*<UserId>/);
+      expect(xml).toContain(`<UserId>${me}</UserId>`);
+      expect(xml).toContain("<LogonType>InteractiveToken</LogonType>");
+      expect(xml).toContain("<RunLevel>LeastPrivilege</RunLevel>");
+
       expect(await said(["status", "--json"])).toEqual({
         installed: true,
         running: true,
@@ -947,15 +1655,17 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       });
       expect(await said(["status"])).toContain("Task Scheduler says it is running.");
       // The same install again changes nothing: the engine that runs is the one that ran.
-      const control = readFileSync(join(home, CONTROL_FILE), "utf8");
+      const control = controlOf(home);
+      const built = await windowsLaunchers().look(launcher);
       expect(await said(["install", "--home", home, "--json"])).toEqual({
         installed: true,
         running: true,
         unit: name,
       });
-      expect(readFileSync(join(home, CONTROL_FILE), "utf8")).toBe(control);
+      expect(controlOf(home)).toBe(control);
+      expect(await windowsLaunchers().look(launcher)).toEqual(built);
 
-      // A device pairs, runs a bot's turn and leaves; the engine goes on without it.
+      // A device pairs, and its bot's turn is under way when it leaves; the engine finishes it.
       const pairOut = output();
       await runPair({
         argv: ["--home", home, "--host", HOST, "--json"],
@@ -985,33 +1695,37 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       await made(phone, "message.send", { taskId, text: "Hello" });
       await until(
         phone,
-        (frame) =>
-          frame.t === "task.events" &&
-          (frame.events as Frame[]).some((event) => event.kind === "turn.ended"),
+        (frame) => frame.t === "task.events" && JSON.stringify(frame).includes("Working on it."),
       );
       phone.socket.close();
       await phone.closed;
+      writeFileSync(join(base, "release"), "");
+      /** The task's snapshot once the reply is in it, as a device that comes back with its token sees it. */
       const back = async () => {
-        const again = await connect(port, { host: HOST });
-        again.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
-        expect(await again.next()).toMatchObject({ t: "welcome", scopes: DEVICE_SCOPES });
-        again.send({ t: "follow", stream: "task", taskId });
-        const snapshot = JSON.stringify(await until(again, (frame) => frame.t === "task.snapshot"));
-        again.socket.close();
-        await again.closed;
-        return snapshot;
+        const deadline = Date.now() + 60_000;
+        for (;;) {
+          const again = await connect(port, { host: HOST });
+          again.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+          expect(await again.next()).toMatchObject({ t: "welcome", scopes: DEVICE_SCOPES });
+          again.send({ t: "follow", stream: "task", taskId });
+          const snapshot = JSON.stringify(
+            await until(again, (frame) => frame.t === "task.snapshot"),
+          );
+          again.socket.close();
+          await again.closed;
+          if (snapshot.includes("Hello from the service.") || Date.now() > deadline)
+            return snapshot;
+          await sleep(500);
+        }
       };
       expect(await back()).toContain("Hello from the service.");
 
       // A crash: the engine ends without closing and leaves its control file. Task Scheduler starts
-      // it again within its minute, and that start replaces the file the crash left.
+      // the launcher again within its minute, and that start replaces the file the crash left.
       writeFileSync(join(base, "crash"), "");
       await answerWithin(home, 180_000, () => {
-        try {
-          return readFileSync(join(home, CONTROL_FILE), "utf8") !== control;
-        } catch {
-          return false;
-        }
+        const now = controlOf(home);
+        return now !== undefined && now !== control;
       });
       expect(await back()).toContain("Hello from the service.");
       expect(await said(["status", "--json"])).toEqual({
@@ -1020,14 +1734,33 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
         unit: name,
       });
 
-      // Uninstall stops it and removes the task and service.env; the record and the bot stay.
+      // A clean exit: the engine closes, removing its control file, and exits 0. Task Scheduler
+      // starts it again within its minute all the same.
+      const crashed = controlOf(home);
+      writeFileSync(join(base, "exit"), "");
+      for (let tries = 0; tries < 120 && controlOf(home) === crashed; tries++) await sleep(250);
+      await answerWithin(home, 180_000, () => {
+        const now = controlOf(home);
+        return now !== undefined && now !== crashed;
+      });
+      expect(await back()).toContain("Hello from the service.");
+      const [last] = await launched(launcher);
+      const lastEngine = last?.children.find(
+        (child) => child.program.toLowerCase() === node.toLowerCase(),
+      );
+      expect(lastEngine).toBeDefined();
+
+      // Uninstall stops it, sees the launcher and the engine end, and removes the task and the
+      // launcher; the record and the bot stay.
       expect(await said(["uninstall", "--json"])).toEqual({
         installed: false,
         unit: name,
         removed: true,
       });
       expect((await tasks.look()).found).toEqual({ kind: "none" });
-      expect(existsSync(join(home, SERVICE_ENV_FILE))).toBe(false);
+      expect(existsSync(launcher)).toBe(false);
+      expect(await launched(launcher)).toEqual([]);
+      expect(alive(lastEngine!.pid)).toBe(false);
       expect(existsSync(join(home, "record.sqlite"))).toBe(true);
       expect(readdirSync(join(home, "bots"))).not.toEqual([]);
       expect(await said(["status", "--home", home])).toBe(
@@ -1042,22 +1775,98 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
   );
 
   it(
+    "the built engine's own service install, status and uninstall run it in the background, start it again after it is ended from outside, and keep its home",
+    { timeout: 420_000 },
+    async () => {
+      onlyOnADisposableRunner();
+      const base = join(realpathSync.native(tempDir("service-built-")), "Zoë built ü");
+      const person = join(base, "person");
+      mkdirSync(person, { recursive: true });
+      const file = await buildEngine(join(base, "program"), "1.2.3-test.5");
+      const home = join(base, "engine home");
+      const real = powerShellTasks(TASK_PREFIX, MARKER, runWindowsPowerShell);
+      expect((await real.look()).found).toEqual({ kind: "none" });
+      onTestFinished(async () => {
+        await real.remove(30_000).catch(() => undefined);
+      }, 90_000);
+      const system32 = win32.join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+      const cli = async (args: string[]) => {
+        const child = spawn(process.execPath, [file, ...args], {
+          cwd: base,
+          env: {
+            PATH: system32,
+            HOME: person,
+            USERPROFILE: person,
+            SystemRoot: process.env.SystemRoot,
+          },
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        let stdout = "";
+        child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
+        const { code } = await exitOf(child, 180_000);
+        return { code, json: JSON.parse(stdout.trim().split("\n").at(-1) ?? "null") as unknown };
+      };
+      const { name } = await real.look();
+      expect(await cli(["service", "install", "--home", home, "--json"])).toEqual({
+        code: 0,
+        json: { installed: true, running: true, unit: name },
+      });
+      const first = await answerWithin(home, 120_000);
+      expect(first).toMatchObject({ ok: true, version: "1.2.3-test.5" });
+      expect(await cli(["service", "status", "--home", home, "--json"])).toEqual({
+        code: 0,
+        json: { installed: true, running: true, unit: name },
+      });
+      // Again: nothing changes.
+      const control = controlOf(home);
+      expect(await cli(["service", "install", "--home", home, "--json"])).toEqual({
+        code: 0,
+        json: { installed: true, running: true, unit: name },
+      });
+      expect(controlOf(home)).toBe(control);
+
+      // Ended from outside, as Task Manager ends it: Task Scheduler starts it again in its minute.
+      const launcher = join(home, LAUNCHER_FILE);
+      const [run] = await launched(launcher);
+      const engine = run?.children.find(
+        (child) => child.program.toLowerCase() === process.execPath.toLowerCase(),
+      );
+      expect(engine).toBeDefined();
+      process.kill(engine!.pid);
+      await answerWithin(home, 180_000, () => {
+        const now = controlOf(home);
+        return now !== undefined && now !== control;
+      });
+
+      expect(await cli(["service", "uninstall", "--json"])).toEqual({
+        code: 0,
+        json: { installed: false, unit: name, removed: true },
+      });
+      expect((await real.look()).found).toEqual({ kind: "none" });
+      expect(existsSync(launcher)).toBe(false);
+      expect(await launched(launcher)).toEqual([]);
+      expect(existsSync(join(home, "record.sqlite"))).toBe(true);
+      await expect(askHome(home)).rejects.toThrow();
+    },
+  );
+
+  it(
     "leaves a task at its name that is not ours, whatever install, status and uninstall are asked",
     { timeout: 180_000 },
     async () => {
       onlyOnADisposableRunner();
       const prefix = `Clawtrate engine test ${randomBytes(4).toString("hex")} `;
       const theirs = powerShellTasks(prefix, "Someone else's task.", runWindowsPowerShell);
-      const base = tempDir("service-theirs-");
+      const base = realpathSync.native(tempDir("service-theirs-"));
       const xml = taskXml("Someone else's task.", {
-        node: process.execPath,
+        program: process.execPath,
         args: ["-e", "0"],
         folder: base,
       });
       onTestFinished(async () => {
         await theirs.remove(30_000).catch(() => undefined);
       }, 90_000);
-      expect(await theirs.put(xml, "create", false, 30_000)).toBe("done");
+      expect(await theirs.put(xml, "create", 30_000)).toBe("done");
       const ours = powerShellTasks(prefix, MARKER, runWindowsPowerShell);
       const before = await theirs.look(xml);
       expect(before.found).toMatchObject({ kind: "ours", same: true });

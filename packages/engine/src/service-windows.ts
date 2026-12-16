@@ -4,19 +4,19 @@
 // they are logged in, and never elevated. Task Scheduler is driven through its own COM interface
 // in Windows PowerShell, by the full path Windows names, with every value in the environment and
 // none in the script's text (`runWindowsPowerShell`). A task's action has no environment of its own,
-// so the service's marker and the environment `install` chose are in `service.env` in the engine's
-// home, which Node reads (`--env-file`) before the engine starts; `serve` then keeps only those and
-// the names Windows itself needs (`windowsServiceEnvironment`).
+// and Node is a console program that a task would give a window, so the task runs the engine's
+// launcher (`LAUNCHER_TEMPLATE`), a program with no window that `install` builds in the engine's home
+// from the text here. The task's arguments tell the launcher the engine's exact program and the
+// environment to start it with, made before Node starts: the names Windows needs, the values
+// `install` chose and the service's marker, and nothing else of the person's environment.
+import { spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { win32 } from "node:path";
+import { POWERSHELL_MS } from "./control-windows.ts";
 
 /** The start of the task's name in Task Scheduler's top folder; the person's SID ends it. */
 export const TASK_PREFIX = "Clawtrate engine ";
-/** The file in the engine's home that holds the service's environment. */
-export const SERVICE_ENV_FILE = "service.env";
-/** The variable in that file that holds the environment `install` chose, as base64url JSON. */
-export const SERVICE_VALUES = "CLAWTRATE_ENGINE_SERVICE_ENV";
-/** A `service.env` larger than this is not one of ours. */
-export const MAX_ENV_FILE_BYTES = 48 * 1024;
 /**
  * A fixed start for the trigger that repeats: Task Scheduler counts its minutes from it, and a
  * time in the past keeps the definition the same at each install.
@@ -117,21 +117,277 @@ export function windowsArgs(line: string): string[] {
   return words;
 }
 
+/**
+ * The launcher's text, in C# 5, which the C# compiler of the .NET Framework that ships with Windows
+ * builds (`buildLauncher`). `__MARKER__` and `__VERSION__` are filled in, so that its file says
+ * whose it is and which text it was built from.
+ */
+export const LAUNCHER_TEMPLATE = [
+  "// The engine's launcher on Windows, built by clawtrate-engine service install. Task Scheduler",
+  "// starts it as the person, never elevated. It has no window, and the program it starts has none.",
+  "// It starts exactly the program its arguments name, with an environment made of the names they",
+  "// keep from its own and the values they give, so nothing else of the person's environment reaches",
+  "// that program. It holds the program, and all the program starts, in a job that ends with the",
+  "// launcher, waits for it, and ends with its exit code. Each argument is a letter, then base64url",
+  "// text: p the program, a each of its arguments in order, k a name kept from its own environment,",
+  "// e a NAME=VALUE given. It ends with 120 for arguments it can't read, 121 when the program can't",
+  "// start, and 122 when the program can't be held in the job, which then ends the program.",
+  "using System;",
+  "using System.Collections.Generic;",
+  "using System.Runtime.InteropServices;",
+  "using System.Text;",
+  "",
+  '[assembly: System.Reflection.AssemblyDescription("__MARKER__")]',
+  '[assembly: System.Reflection.AssemblyInformationalVersion("__VERSION__")]',
+  "",
+  "static class Launcher",
+  "{",
+  "    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]",
+  "    struct StartupInfo",
+  "    {",
+  "        public int cb;",
+  "        public string reserved, desktop, title;",
+  "        public int x, y, width, height, columns, rows, fill, flags;",
+  "        public short show, reserved2;",
+  "        public IntPtr reserved3, input, output, error;",
+  "    }",
+  "",
+  "    [StructLayout(LayoutKind.Sequential)]",
+  "    struct ProcessInfo",
+  "    {",
+  "        public IntPtr process, thread;",
+  "        public int pid, tid;",
+  "    }",
+  "",
+  "    // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, its basic limits and I/O counters laid out in it.",
+  "    [StructLayout(LayoutKind.Sequential)]",
+  "    struct Limits",
+  "    {",
+  "        public long processTime, jobTime;",
+  "        public int flags;",
+  "        public UIntPtr minimumSet, maximumSet;",
+  "        public int processes;",
+  "        public UIntPtr affinity;",
+  "        public int priority, scheduling;",
+  "        public ulong reads, writes, others, readBytes, writeBytes, otherBytes;",
+  "        public UIntPtr processMemory, jobMemory, peakProcessMemory, peakJobMemory;",
+  "    }",
+  "",
+  '    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]',
+  "    static extern bool CreateProcessW(string application, StringBuilder line, IntPtr processAttributes,",
+  "        IntPtr threadAttributes, bool inherit, int flags, IntPtr environment, string folder,",
+  "        ref StartupInfo startup, out ProcessInfo info);",
+  '    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]',
+  "    static extern IntPtr CreateJobObjectW(IntPtr attributes, string name);",
+  '    [DllImport("kernel32.dll", SetLastError = true)]',
+  "    static extern bool SetInformationJobObject(IntPtr job, int kind, ref Limits limits, int size);",
+  '    [DllImport("kernel32.dll", SetLastError = true)]',
+  "    static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);",
+  '    [DllImport("kernel32.dll", SetLastError = true)]',
+  "    static extern int ResumeThread(IntPtr thread);",
+  '    [DllImport("kernel32.dll", SetLastError = true)]',
+  "    static extern bool TerminateProcess(IntPtr process, int code);",
+  '    [DllImport("kernel32.dll", SetLastError = true)]',
+  "    static extern int WaitForSingleObject(IntPtr handle, int ms);",
+  '    [DllImport("kernel32.dll", SetLastError = true)]',
+  "    static extern bool GetExitCodeProcess(IntPtr process, out int code);",
+  '    [DllImport("kernel32.dll")]',
+  "    static extern int SetErrorMode(int mode);",
+  "",
+  "    const int Unreadable = 120, NotStarted = 121, NotHeld = 122;",
+  "",
+  "    static string Text(string encoded)",
+  "    {",
+  "        foreach (char c in encoded)",
+  "        {",
+  "            bool plain = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');",
+  "            if (!plain && c != '-' && c != '_') throw new FormatException();",
+  "        }",
+  "        if (encoded.Length % 4 == 1) throw new FormatException();",
+  "        string base64 = encoded.Replace('-', '+').Replace('_', '/');",
+  "        base64 += new string('=', (4 - base64.Length % 4) % 4);",
+  "        return new UTF8Encoding(false, true).GetString(Convert.FromBase64String(base64));",
+  "    }",
+  "",
+  "    // As the program's start-up code reads it back, the way windowsArg in service-windows.ts writes it.",
+  "    static string Quoted(string value)",
+  "    {",
+  "        bool plain = value.Length > 0;",
+  "        foreach (char c in value) if (char.IsWhiteSpace(c) || c == '\"') plain = false;",
+  "        if (plain) return value;",
+  '        StringBuilder quoted = new StringBuilder("\\"");',
+  "        int slashes = 0;",
+  "        foreach (char c in value)",
+  "        {",
+  "            if (c == '\\\\') { slashes++; continue; }",
+  "            quoted.Append('\\\\', c == '\"' ? slashes * 2 + 1 : slashes).Append(c);",
+  "            slashes = 0;",
+  "        }",
+  "        return quoted.Append('\\\\', slashes * 2).Append('\"').ToString();",
+  "    }",
+  "",
+  "    static int Main(string[] given)",
+  "    {",
+  "        // No dialog for a failure, here or in what it starts, which inherits this.",
+  "        SetErrorMode(0x8003);",
+  "        try { return Run(given); }",
+  "        catch (Exception) { return NotStarted; }",
+  "    }",
+  "",
+  "    static int Run(string[] given)",
+  "    {",
+  "        string program = null;",
+  "        List<string> args = new List<string>();",
+  "        List<string> kept = new List<string>();",
+  "        List<KeyValuePair<string, string>> values = new List<KeyValuePair<string, string>>();",
+  "        try",
+  "        {",
+  "            foreach (string each in given)",
+  "            {",
+  "                if (each.Length < 1) return Unreadable;",
+  "                string text = Text(each.Substring(1));",
+  "                char kind = each[0];",
+  "                if (kind == 'p' && program == null) program = text;",
+  "                else if (kind == 'a') args.Add(text);",
+  "                else if (kind == 'k') kept.Add(text);",
+  "                else if (kind == 'e')",
+  "                {",
+  "                    int at = text.IndexOf('=', 1);",
+  "                    if (at < 1) return Unreadable;",
+  "                    values.Add(new KeyValuePair<string, string>(text.Substring(0, at), text.Substring(at + 1)));",
+  "                }",
+  "                else return Unreadable;",
+  "            }",
+  "        }",
+  "        catch (FormatException) { return Unreadable; }",
+  "        catch (ArgumentException) { return Unreadable; }",
+  "        if (program == null) return Unreadable;",
+  "",
+  "        // The names kept, whatever their case in its own environment, then the values given.",
+  "        Dictionary<string, string> environment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);",
+  "        foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())",
+  "        {",
+  "            string name = (string)entry.Key;",
+  "            foreach (string keep in kept)",
+  "                if (string.Equals(keep, name, StringComparison.OrdinalIgnoreCase)) environment[name] = (string)entry.Value;",
+  "        }",
+  "        foreach (KeyValuePair<string, string> value in values)",
+  "        {",
+  "            environment.Remove(value.Key);",
+  "            environment[value.Key] = value.Value;",
+  "        }",
+  "        // In the order Windows keeps an environment block: by name, whatever the case.",
+  "        List<string> names = new List<string>(environment.Keys);",
+  "        names.Sort(StringComparer.OrdinalIgnoreCase);",
+  "        StringBuilder block = new StringBuilder();",
+  "        foreach (string name in names) block.Append(name).Append('=').Append(environment[name]).Append('\\0');",
+  "        if (block.Length == 0) block.Append('\\0');",
+  "",
+  "        StringBuilder line = new StringBuilder(Quoted(program));",
+  "        foreach (string arg in args) line.Append(' ').Append(Quoted(arg));",
+  "",
+  "        // Every process in the job ends when its last handle, this process's, closes.",
+  "        IntPtr job = CreateJobObjectW(IntPtr.Zero, null);",
+  "        if (job == IntPtr.Zero) return NotHeld;",
+  "        Limits limits = new Limits();",
+  "        limits.flags = 0x2000 | 0x400;",
+  "        if (!SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(typeof(Limits)))) return NotHeld;",
+  "",
+  "        StartupInfo startup = new StartupInfo();",
+  "        startup.cb = Marshal.SizeOf(typeof(StartupInfo));",
+  "        startup.flags = 0x80;",
+  "        ProcessInfo info;",
+  "        IntPtr made = Marshal.StringToHGlobalUni(block.ToString());",
+  "        // Suspended until it is in the job, with no window, in the environment made above.",
+  "        bool started = CreateProcessW(program, line, IntPtr.Zero, IntPtr.Zero, false, 0x4 | 0x400 | 0x08000000,",
+  "            made, null, ref startup, out info);",
+  "        Marshal.FreeHGlobal(made);",
+  "        if (!started) return NotStarted;",
+  "        if (!AssignProcessToJobObject(job, info.process) || ResumeThread(info.thread) == -1)",
+  "        {",
+  "            TerminateProcess(info.process, NotHeld);",
+  "            return NotHeld;",
+  "        }",
+  "        WaitForSingleObject(info.process, -1);",
+  "        int code;",
+  "        return GetExitCodeProcess(info.process, out code) ? code : NotStarted;",
+  "    }",
+  "}",
+  "",
+].join("\n");
+
+/** Which launcher text a launcher was built from: its file's product version. */
+export const LAUNCHER_VERSION = createHash("sha256")
+  .update(LAUNCHER_TEMPLATE)
+  .digest("hex")
+  .slice(0, 16);
+/** The launcher's file in the engine's home: a new text makes a new file beside the old one. */
+export const LAUNCHER_FILE = `clawtrate-service-${LAUNCHER_VERSION.slice(0, 8)}.exe`;
+
+/** The launcher's text, saying it is ours and which text it is. */
+export const launcherSource = (marker: string): string =>
+  LAUNCHER_TEMPLATE.replace("__MARKER__", marker).replace("__VERSION__", LAUNCHER_VERSION);
+
+/** What the launcher starts: the exact program and arguments, and the environment it is given. */
+export interface LauncherSpec {
+  program: string;
+  args: readonly string[];
+  /** The names it keeps from its own environment, which Task Scheduler gives it. */
+  kept: readonly string[];
+  /** The values it gives, in place of any of the same name. */
+  values: Readonly<Record<string, string>>;
+}
+
+const b64url = (text: string): string => Buffer.from(text, "utf8").toString("base64url");
+
+/** The launcher's arguments for `spec`, each a letter then base64url text, which no quoting changes. */
+export function launcherArgs({ program, args, kept, values }: LauncherSpec): string[] {
+  return [
+    `p${b64url(program)}`,
+    ...args.map((arg) => `a${b64url(arg)}`),
+    ...kept.map((name) => `k${b64url(name)}`),
+    ...Object.entries(values).map(([name, value]) => `e${b64url(`${name}=${value}`)}`),
+  ];
+}
+
+/** What `launcherArgs` wrote, read back; undefined for anything else. */
+export function parseLauncherArgs(words: readonly string[]): LauncherSpec | undefined {
+  let program: string | undefined;
+  const args: string[] = [];
+  const kept: string[] = [];
+  const values: Record<string, string> = {};
+  for (const word of words) {
+    const encoded = word.slice(1);
+    if (!/^[A-Za-z0-9_-]*$/.test(encoded)) return undefined;
+    const text = Buffer.from(encoded, "base64url").toString("utf8");
+    if (b64url(text) !== encoded) return undefined;
+    if (word[0] === "p" && program === undefined) program = text;
+    else if (word[0] === "a" && program !== undefined) args.push(text);
+    else if (word[0] === "k") kept.push(text);
+    else if (word[0] === "e") {
+      const at = text.indexOf("=", 1);
+      if (at < 1) return undefined;
+      values[text.slice(0, at)] = text.slice(at + 1);
+    } else return undefined;
+  }
+  return program === undefined ? undefined : { program, args, kept, values };
+}
+
 /** What the task runs: the program, then its arguments, in the folder it runs in. */
 export interface TaskAction {
-  node: string;
+  program: string;
   args: readonly string[];
   folder: string;
 }
 
 /** The task's program as Task Scheduler keeps it: in quotes, as its own editor writes a path. */
-const taskCommand = (node: string): string => `"${node}"`;
+const taskCommand = (program: string): string => `"${program}"`;
 
 /**
  * The task's definition, its description our marker, with no user named: the script names the
  * person who registers it, by SID, as the task's user and as the one whose login starts it.
  */
-export function taskXml(marker: string, { node, args, folder }: TaskAction): string {
+export function taskXml(marker: string, { program, args, folder }: TaskAction): string {
   return [
     `<?xml version="1.0" encoding="UTF-16"?>`,
     `<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">`,
@@ -182,7 +438,7 @@ export function taskXml(marker: string, { node, args, folder }: TaskAction): str
     `  </Settings>`,
     `  <Actions Context="Author">`,
     `    <Exec>`,
-    `      <Command>${xml(taskCommand(node))}</Command>`,
+    `      <Command>${xml(taskCommand(program))}</Command>`,
     `      <Arguments>${xml(args.map(windowsArg).join(" "))}</Arguments>`,
     `      <WorkingDirectory>${xml(folder)}</WorkingDirectory>`,
     `    </Exec>`,
@@ -194,65 +450,8 @@ export function taskXml(marker: string, { node, args, folder }: TaskAction): str
 
 /** The program and its arguments a task of ours runs, read back from its action. */
 export function taskProgram(command: string, args: string): string[] {
-  const node = /^"([^"]*)"$/.exec(command)?.[1] ?? command;
-  return [node, ...windowsArgs(args)];
-}
-
-/**
- * What `service.env` holds: our marker as a comment, the service's own variable, and the values
- * `install` chose, as base64url JSON, so no character in them can be read another way.
- */
-export function serviceEnvText(
-  marker: string,
-  serviceVariable: string,
-  values: Readonly<Record<string, string>>,
-): string {
-  const encoded = Buffer.from(JSON.stringify(values), "utf8").toString("base64url");
-  return `# ${marker}\n${serviceVariable}=1\n${SERVICE_VALUES}=${encoded}\n`;
-}
-
-/** Whether `text` is a `service.env` we wrote: our marker on its first line. */
-export const serviceEnvOurs = (marker: string, text: string): boolean =>
-  text.split("\n")[0] === `# ${marker}`;
-
-/** The values in `SERVICE_VALUES`, when it holds only names in `allowed` with text values. */
-export function serviceValues(
-  encoded: string | undefined,
-  allowed: readonly string[],
-): Record<string, string> | undefined {
-  if (encoded === undefined || !/^[A-Za-z0-9_-]+$/.test(encoded)) return undefined;
-  let values: unknown;
-  try {
-    values = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
-  } catch {
-    return undefined;
-  }
-  if (typeof values !== "object" || values === null || Array.isArray(values)) return undefined;
-  const entries = Object.entries(values);
-  const valid = entries.every(
-    ([name, value]) => allowed.includes(name) && typeof value === "string",
-  );
-  return valid ? Object.fromEntries(entries as [string, string][]) : undefined;
-}
-
-/**
- * The environment `serve` keeps under the service on Windows: the names in `WINDOWS_KEPT` from
- * `env`, whatever their case, then the values `install` chose (`allowed`), and the service's own
- * variable. Undefined when those values can't be read.
- */
-export function windowsServiceEnvironment(
-  env: Readonly<Record<string, string | undefined>>,
-  serviceVariable: string,
-  allowed: readonly string[],
-): Record<string, string> | undefined {
-  const chosen = serviceValues(env[SERVICE_VALUES], allowed);
-  if (chosen === undefined) return undefined;
-  const kept = new Set<string>(WINDOWS_KEPT.map((name) => name.toUpperCase()));
-  const own = Object.entries(env).filter(
-    (entry): entry is [string, string] =>
-      entry[1] !== undefined && kept.has(entry[0].toUpperCase()),
-  );
-  return { ...Object.fromEntries(own), ...chosen, [serviceVariable]: "1" };
+  const program = /^"([^"]*)"$/.exec(command)?.[1] ?? command;
+  return [program, ...windowsArgs(args)];
 }
 
 /** Whether `path` is a full path on a drive: what a task's action and its folder may name. */
@@ -299,6 +498,11 @@ export type TaskDone =
   | "gone"
   /** It was still running when the wait was over: it is left as it was. */
   | "stuck"
+  /**
+   * A run of ours could not be told for certain, or its process could not be held to see it end:
+   * nothing was changed.
+   */
+  | "unsure"
   /** Nobody is logged in as the person, so it can't start now; it starts at their next login. */
   | "no-session";
 
@@ -307,19 +511,25 @@ export interface WindowsTasks {
   /** What is at the task's name; with `want`, whether a task of ours has that definition. */
   look(want?: string): Promise<TaskLook>;
   /**
-   * Registers `want`: only where nothing is (`create`) or over ours (`update`). With `restart`, a
-   * run of ours is stopped first, waited for up to `waitMs`. Then it is turned on and started.
+   * Registers `want`: only where nothing is (`create`) or over ours (`update`). Over ours, its run
+   * is stopped first and seen to end, as `restart` does. Then it is turned on and started.
    */
-  put(want: string, mode: "create" | "update", restart: boolean, waitMs: number): Promise<TaskDone>;
+  put(want: string, mode: "create" | "update", waitMs: number): Promise<TaskDone>;
   /** Turns ours on, and starts it when no run of it is going. */
   start(): Promise<TaskDone>;
-  /** Stops a run of ours, waiting up to `waitMs` for it to end, then starts it. */
-  restart(waitMs: number): Promise<TaskDone>;
   /**
-   * Turns ours off, stops its run, waiting up to `waitMs`, then removes it. When it is still
-   * running then, it is turned on again and left as it was.
+   * Holds the processes of each run of ours, turns it off, stops its runs, and waits up to
+   * `waitMs` until every process it held has ended and no run is left, then turns it on and starts
+   * it. When one is still running then, it is turned on again and left as it was.
    */
+  restart(waitMs: number): Promise<TaskDone>;
+  /** As `restart` stops its runs, then removes ours. */
   remove(waitMs: number): Promise<TaskDone>;
+  /**
+   * Waits up to `waitMs` until no other `install` or `uninstall` of this person's service holds it,
+   * and holds it until the function it gives is called; undefined when the wait ended first.
+   */
+  hold(waitMs: number): Promise<(() => Promise<void>) | undefined>;
 }
 
 /** A result below this is a program's exit code; Task Scheduler's own start at 0x41300. */
@@ -362,7 +572,7 @@ export function parseTaskLook(
   const kind = said.get("task")?.[0];
   if (me === undefined || !/^S-1-[\d-]+$/.test(me) || name === undefined) return undefined;
   const doneWord = said.get("done")?.[0];
-  const dones: readonly string[] = ["done", "taken", "gone", "stuck", "no-session"];
+  const dones: readonly string[] = ["done", "taken", "gone", "stuck", "unsure", "no-session"];
   if (doneWord !== undefined && !dones.includes(doneWord)) return undefined;
   const done = doneWord as TaskDone | undefined;
   if (kind === "none") return { me, name, found: { kind }, done };
@@ -402,6 +612,115 @@ export function parseTaskLook(
   };
 }
 
+/** A line of Windows PowerShell that declares one kernel32 call on `$kernel`, with no compiler. */
+const kernel32 = (name: string, returns: string, takes: string): string =>
+  `$kernel.DefinePInvokeMethod('${name}', 'kernel32.dll', 'Public, Static, PinvokeImpl', 'Standard', ${returns}, [Type[]]@(${takes}), 'Winapi', 'Unicode').SetImplementationFlags('PreserveSig')`;
+
+/**
+ * The Windows PowerShell that stops a run of the task `$t` and sees it end, given the task's program
+ * in `$program` and the wait in `$wait`: `Off $t` gives done, stuck or unsure. Exported for the
+ * tests, which drive it with a stand-in for the task.
+ */
+export const STOP_LINES = [
+  "$kernel = [AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('ServiceTask'), 'Run').DefineDynamicModule('ServiceTask').DefineType('Kernel32', 'Public, Class')",
+  kernel32("OpenProcess", "[IntPtr]", "[UInt32], [Boolean], [UInt32]"),
+  kernel32("GetProcessTimes", "[Boolean]", `[IntPtr]${", [Int64].MakeByRefType()".repeat(4)}`),
+  kernel32(
+    "QueryFullProcessImageNameW",
+    "[Boolean]",
+    "[IntPtr], [UInt32], [Text.StringBuilder], [UInt32].MakeByRefType()",
+  ),
+  kernel32("WaitForSingleObject", "[UInt32]", "[IntPtr], [UInt32]"),
+  kernel32("TerminateProcess", "[Boolean]", "[IntPtr], [UInt32]"),
+  kernel32("CloseHandle", "[Boolean]", "[IntPtr]"),
+  "$kernel = $kernel.CreateType()",
+  "function Image([IntPtr]$h) { $b = [Text.StringBuilder]::new(32768); $n = [UInt32]32768; if ($kernel::QueryFullProcessImageNameW($h, 0, $b, [ref]$n)) { $b.ToString() } else { '' } }",
+  "function Born([IntPtr]$h) { $c = [Int64]0; $u = [Int64]0; if ($kernel::GetProcessTimes($h, [ref]$c, [ref]$u, [ref]$u, [ref]$u)) { $c } else { [Int64]-1 } }",
+  // WAIT_TIMEOUT alone shows a process running; a handle keeps an ended one readable.
+  "function Alive([IntPtr]$h) { $kernel::WaitForSingleObject($h, 0) -eq 0x102 }",
+  "function Free($held) { foreach ($x in $held) { [void]$kernel::CloseHandle($x[0]) } }",
+  "function Listed($t, [int]$id) {",
+  "  for ($try = 0; $try -lt 4; $try++) {",
+  "    $found = $false",
+  "    foreach ($i in @($t.GetInstances(0))) { if ([int]$i.EnginePID -eq $id) { $found = $true } }",
+  "    if (-not $found) { return $false }",
+  "    [Threading.Thread]::Sleep(250)",
+  "  }",
+  "  $true",
+  "}",
+  // The process of each run of ours, and any other process of the task's own program, which lives
+  // in the engine's private home, each held by a handle so that its end can be seen and its PID
+  // can't pass to another process; then each process one of those started after it began. A run
+  // whose process can't be opened, or is not the task's program, makes it unsure.
+  "function Held($t) {",
+  "  $held = [Collections.Generic.List[object]]::new()",
+  "  $ids = [Collections.Generic.HashSet[int]]::new()",
+  "  foreach ($i in @($t.GetInstances(0))) { if ([int]$i.EnginePID -le 0) { return $null }; [void]$ids.Add([int]$i.EnginePID) }",
+  "  foreach ($p in ([wmisearcher]'SELECT ProcessId, ExecutablePath FROM Win32_Process').Get()) {",
+  "    if ($program -and [string]::Equals([string]$p.ExecutablePath, $program, [StringComparison]::OrdinalIgnoreCase)) { [void]$ids.Add([int]$p.ProcessId) }",
+  "  }",
+  "  foreach ($id in $ids) {",
+  "    $h = $kernel::OpenProcess(0x101001, $false, $id)",
+  "    if ($h -eq [IntPtr]::Zero) { if (Listed $t $id) { Free $held; return $null }; continue }",
+  "    $image = Image $h",
+  "    if (-not (Alive $h)) { [void]$kernel::CloseHandle($h); continue }",
+  "    if (-not [string]::Equals($image, $program, [StringComparison]::OrdinalIgnoreCase)) {",
+  "      [void]$kernel::CloseHandle($h)",
+  "      if (Listed $t $id) { Free $held; return $null }",
+  "      continue",
+  "    }",
+  "    $born = Born $h",
+  "    $held.Add(@($h, $true))",
+  "    foreach ($c in ([wmisearcher]('SELECT ProcessId FROM Win32_Process WHERE ParentProcessId = ' + $id)).Get()) {",
+  "      $ch = $kernel::OpenProcess(0x101000, $false, [int]$c.ProcessId)",
+  "      if ($ch -eq [IntPtr]::Zero) { continue }",
+  "      if ((Alive $ch) -and (Born $ch) -ge $born) { $held.Add(@($ch, $false)) } else { [void]$kernel::CloseHandle($ch) }",
+  "    }",
+  "  }",
+  "  ,$held",
+  "}",
+  "function Ended($held, [DateTime]$until) {",
+  "  foreach ($x in $held) {",
+  "    $left = [UInt32][Math]::Max(0, [Math]::Floor(($until - [DateTime]::UtcNow).TotalMilliseconds))",
+  "    if ($kernel::WaitForSingleObject($x[0], $left) -ne 0) { return $false }",
+  "  }",
+  "  $true",
+  "}",
+  // Held again once turned off, for a run that began in between; then stopped, and seen to end. One
+  // of the task's program still going at half the wait is ended through the handle that holds it.
+  "function Quiet($t, $held, [int]$ms) {",
+  "  $until = [DateTime]::UtcNow.AddMilliseconds($ms)",
+  "  $more = Held $t",
+  "  if ($null -eq $more) { Free $held; return 'unsure' }",
+  "  foreach ($x in $more) { $held.Add($x) }",
+  "  if (@($t.GetInstances(0)).Count -gt 0) {",
+  "    try { $t.Stop(0) } catch { if (@($t.GetInstances(0)).Count -gt 0) { Free $held; return 'stuck' } }",
+  "  }",
+  "  if (-not (Ended $held ([DateTime]::UtcNow.AddMilliseconds($ms / 2)))) {",
+  "    foreach ($x in $held) { if ($x[1] -and (Alive $x[0])) { [void]$kernel::TerminateProcess($x[0], 1) } }",
+  "  }",
+  "  $ended = Ended $held $until",
+  "  Free $held",
+  "  if (-not $ended) { return 'stuck' }",
+  "  while (@($t.GetInstances(0)).Count -gt 0) {",
+  "    if ([DateTime]::UtcNow -ge $until) { return 'stuck' }",
+  "    [Threading.Thread]::Sleep(250)",
+  "  }",
+  "  'done'",
+  "}",
+  // Its runs held before anything changes, then turned off so that no trigger starts one, and
+  // quiet: or turned back as it was, with why.
+  "function Off($t) {",
+  "  $first = Held $t",
+  "  if ($null -eq $first) { return 'unsure' }",
+  "  $was = [bool]$t.Enabled",
+  "  $t.Enabled = $false",
+  "  $quiet = Quiet $t $first $wait",
+  "  if ($quiet -cne 'done') { $t.Enabled = $was }",
+  "  $quiet",
+  "}",
+];
+
 /**
  * What Windows PowerShell runs, through Task Scheduler's COM interface and .NET calls alone, so no
  * module loads. Every value comes from the environment. It prints the person's SID, the task's
@@ -410,8 +729,10 @@ export function parseTaskLook(
  * last result and its action, and with `CLAWTRATE_TASK_XML` whether its definition is that one,
  * both read through the same calls with the person named by SID. Then `CLAWTRATE_TASK_DO` changes
  * it, only when what it looked at allows: `put`, `start`, `restart`, `remove`, or `validate`,
- * which has Task Scheduler check the definition and registers nothing. Free text is printed as
- * base64, so what is printed is ASCII alone.
+ * which has Task Scheduler check the definition and registers nothing. A change that stops a run
+ * first holds a handle to each process of it, and of the task's program, and goes on only once
+ * each of those has ended (`Off`). Free text is printed as base64, so what is printed is ASCII
+ * alone.
  */
 const SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
@@ -478,43 +799,46 @@ const SCRIPT = [
   "  if ($null -ne $exec) { 'exec|' + (B $exec.Path) + '|' + (B $exec.Arguments) + '|' + (B $exec.WorkingDirectory) }",
   "  if ($env:CLAWTRATE_TASK_XML) { if ((Facts $d) -ceq (Facts (Want))) { 'same|1' } else { 'same|0' } }",
   "}",
-  "function Quiet($t, [int]$ms) {",
-  "  $until = [DateTime]::UtcNow.AddMilliseconds($ms)",
-  "  if ($t.GetInstances(0).Count -gt 0) { try { $t.Stop(0) } catch { } }",
-  "  while ($t.GetInstances(0).Count -gt 0) {",
-  "    if ([DateTime]::UtcNow -ge $until) { return $false }",
-  "    [Threading.Thread]::Sleep(250)",
-  "  }",
-  "  $true",
-  "}",
+  "$do = $env:CLAWTRATE_TASK_DO",
+  "$wait = [int]$env:CLAWTRATE_TASK_WAIT_MS",
+  "if (-not $do) { exit 0 }",
+  "$program = ''",
+  "if ($null -ne $exec) { $program = ([string]$exec.Path).Trim([char]34) }",
+  ...STOP_LINES,
   "function Go($t) {",
   "  $t.Enabled = $true",
-  "  if ($t.GetInstances(0).Count -gt 0) { return 'done' }",
+  "  if (@($t.GetInstances(0)).Count -gt 0) { return 'done' }",
   "  try { [void]$t.Run($null) } catch { if ((Codes $_) -contains -2147216619) { return 'no-session' }; throw }",
   "  'done'",
   "}",
-  "$do = $env:CLAWTRATE_TASK_DO",
-  "$wait = [int]$env:CLAWTRATE_TASK_WAIT_MS",
   "if ($do -ceq 'put') {",
   "  $create = $env:CLAWTRATE_TASK_MODE -ceq 'create'",
   "  if (($create -and $kind -cne 'none') -or (-not $create -and -not $ours)) { 'done|taken'; exit 0 }",
-  "  $flags = 4",
-  "  if ($create) { $flags = 2 }",
-  "  try { [void]$root.RegisterTaskDefinition($name, (Want), $flags, $null, $null, 3, $null) } catch { if ((Codes $_) -contains -2147024713) { 'done|taken'; exit 0 }; throw }",
-  "  $task = $root.GetTask($name)",
-  "  if ($env:CLAWTRATE_TASK_RESTART -ceq '1' -and -not (Quiet $task $wait)) { 'done|stuck'; exit 0 }",
-  "  'done|' + (Go $task)",
+  "  $flags = 2",
+  "  if (-not $create) {",
+  "    $flags = 4",
+  "    $was = [bool]$task.Enabled",
+  "    $off = Off $task",
+  "    if ($off -cne 'done') { 'done|' + $off; exit 0 }",
+  "  }",
+  "  try { [void]$root.RegisterTaskDefinition($name, (Want), $flags, $null, $null, 3, $null) } catch {",
+  "    if (-not $create) { $task.Enabled = $was }",
+  "    if ((Codes $_) -contains -2147024713) { 'done|taken'; exit 0 }",
+  "    throw",
+  "  }",
+  "  'done|' + (Go $root.GetTask($name))",
   "} elseif ($do -ceq 'start') {",
   "  if (-not $ours) { 'done|gone'; exit 0 }",
   "  'done|' + (Go $task)",
   "} elseif ($do -ceq 'restart') {",
   "  if (-not $ours) { 'done|gone'; exit 0 }",
-  "  if (-not (Quiet $task $wait)) { 'done|stuck'; exit 0 }",
+  "  $off = Off $task",
+  "  if ($off -cne 'done') { 'done|' + $off; exit 0 }",
   "  'done|' + (Go $task)",
   "} elseif ($do -ceq 'remove') {",
   "  if (-not $ours) { 'done|gone'; exit 0 }",
-  "  $task.Enabled = $false",
-  "  if (-not (Quiet $task $wait)) { $task.Enabled = $true; 'done|stuck'; exit 0 }",
+  "  $off = Off $task",
+  "  if ($off -cne 'done') { 'done|' + $off; exit 0 }",
   "  $root.DeleteTask($name, 0)",
   "  'done|done'",
   "} elseif ($do -ceq 'validate') {",
@@ -566,12 +890,11 @@ export function powerShellTasks(
       );
       return { me, name, found };
     },
-    put: (want, mode, restart, waitMs) =>
+    put: (want, mode, waitMs) =>
       doing({
         CLAWTRATE_TASK_DO: "put",
         CLAWTRATE_TASK_XML: want,
         CLAWTRATE_TASK_MODE: mode,
-        CLAWTRATE_TASK_RESTART: restart ? "1" : "0",
         CLAWTRATE_TASK_WAIT_MS: String(waitMs),
       }),
     start: () => doing({ CLAWTRATE_TASK_DO: "start" }),
@@ -579,8 +902,322 @@ export function powerShellTasks(
       doing({ CLAWTRATE_TASK_DO: "restart", CLAWTRATE_TASK_WAIT_MS: String(waitMs) }),
     remove: (waitMs) =>
       doing({ CLAWTRATE_TASK_DO: "remove", CLAWTRATE_TASK_WAIT_MS: String(waitMs) }),
+    hold: (waitMs) => holdWindowsLock(prefix, waitMs),
     validate: async (want) => {
       await doing({ CLAWTRATE_TASK_DO: "validate", CLAWTRATE_TASK_XML: want });
+    },
+  };
+}
+
+/** Windows PowerShell, from the system folder Windows itself names, never the environment. */
+function windowsPowerShell(): { root: string; shell: string } {
+  const root = realpathSync.native("\\\\?\\GLOBALROOT\\SystemRoot");
+  return {
+    root,
+    shell: win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+  };
+}
+
+/**
+ * Holds a mutex named for the task, so for the person alone whichever session they run in, until
+ * its standard input ends: when the engine lets it go, or when the engine's process ends, however
+ * it ends. A holder that is killed leaves the mutex abandoned, which the next one takes.
+ */
+const LOCK_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  "$name = 'Global\\' + $env:CLAWTRATE_TASK_PREFIX + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+  "$mutex = [Threading.Mutex]::new($false, $name)",
+  "$held = $false",
+  "try { $held = $mutex.WaitOne([int]$env:CLAWTRATE_LOCK_MS) } catch [Threading.AbandonedMutexException] { $held = $true }",
+  "if (-not $held) { [Console]::Out.WriteLine('lock|busy'); exit 0 }",
+  "[Console]::Out.WriteLine('lock|held')",
+  "[Console]::Out.Flush()",
+  "[void][Console]::In.ReadToEnd()",
+  "$mutex.ReleaseMutex()",
+].join("\n");
+
+/** `WindowsTasks.hold` on this computer, for the task whose name starts with `prefix`. */
+export function holdWindowsLock(
+  prefix: string,
+  waitMs: number,
+): Promise<(() => Promise<void>) | undefined> {
+  const { root, shell } = windowsPowerShell();
+  const script = `$PSModuleAutoLoadingPreference = 'None'\n${LOCK_SCRIPT}`;
+  const child = spawn(
+    shell,
+    [
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-EncodedCommand",
+      Buffer.from(script, "utf16le").toString("base64"),
+    ],
+    {
+      env: { SystemRoot: root, CLAWTRATE_TASK_PREFIX: prefix, CLAWTRATE_LOCK_MS: String(waitMs) },
+      stdio: ["pipe", "pipe", "ignore"],
+      windowsHide: true,
+    },
+  );
+  const exited = new Promise<void>((resolve) => child.once("close", () => resolve()));
+  return new Promise((resolve, reject) => {
+    let said = "";
+    const fail = (error: Error) => {
+      clearTimeout(timer);
+      child.kill();
+      reject(error);
+    };
+    const timer = setTimeout(
+      () => fail(new Error("Windows did not say whether another install was running.")),
+      waitMs + POWERSHELL_MS,
+    );
+    child.on("error", fail);
+    void exited.then(() =>
+      fail(new Error("Windows did not say whether another install was running.")),
+    );
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      said += chunk;
+      if (said.startsWith("lock|busy")) {
+        clearTimeout(timer);
+        resolve(undefined);
+      } else if (said.startsWith("lock|held")) {
+        clearTimeout(timer);
+        resolve(async () => {
+          child.stdin.end();
+          const late = setTimeout(() => child.kill(), POWERSHELL_MS);
+          await exited;
+          clearTimeout(late);
+        });
+      }
+    });
+  });
+}
+
+/** What is at a path the service keeps its launcher at. */
+export type LauncherFound =
+  | { kind: "none" }
+  | { kind: "other"; what: string }
+  | {
+      kind: "file";
+      /** Whether its version resource holds our marker, and the version of the launcher text. */
+      ours: boolean;
+      current: boolean;
+      /** Its full path as Windows resolves it through every folder on the way. */
+      final: string;
+      /** The volume and file index that name this file whatever path reaches it. */
+      id: string;
+      links: number;
+      /** Whether this user owns it. */
+      mine: boolean;
+    };
+
+/**
+ * What Windows PowerShell runs on one file of the service's, with .NET calls and kernel32 alone.
+ * Each file is opened once, and what is judged of it, and what is done to it, is through that one
+ * handle: its full path, its file index and links, its owner and its bytes. `CLAWTRATE_FILE_DO`
+ * is `look`; `build`, which builds the launcher's text at `CLAWTRATE_FILE_NEW` with the .NET
+ * Framework's C# compiler, then moves it to `CLAWTRATE_FILE`, only where nothing is; or `remove`,
+ * which deletes it through its handle only when it is the launcher of ours at
+ * `CLAWTRATE_FILE_FINAL`, with the file index `CLAWTRATE_FILE_ID` when one is given.
+ */
+const FILE_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  "function B([string]$s) { if ($null -eq $s) { $s = '' }; [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($s)) }",
+  "$kernel = [AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('ServiceFile'), 'Run').DefineDynamicModule('ServiceFile').DefineType('Kernel32', 'Public, Class')",
+  kernel32("GetFileInformationByHandle", "[Boolean]", "[IntPtr], [byte[]]"),
+  kernel32(
+    "GetFinalPathNameByHandleW",
+    "[UInt32]",
+    "[IntPtr], [Text.StringBuilder], [UInt32], [UInt32]",
+  ),
+  kernel32("SetFileInformationByHandle", "[Boolean]", "[IntPtr], [Int32], [byte[]], [UInt32]"),
+  "$kernel = $kernel.CreateType()",
+  "$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+  "$path = $env:CLAWTRATE_FILE",
+  "function Open([string]$at, [string]$rights, [string]$share) { [IO.FileStream]::new($at, [IO.FileMode]::Open, [Security.AccessControl.FileSystemRights]$rights, [IO.FileShare]$share, 4096, [IO.FileOptions]::None) }",
+  "function Facts([IO.FileStream]$fs) {",
+  "  $h = $fs.SafeFileHandle.DangerousGetHandle()",
+  "  $info = [byte[]]::new(52)",
+  "  if (-not $kernel::GetFileInformationByHandle($h, $info)) { throw 'The file could not be read.' }",
+  "  $b = [Text.StringBuilder]::new(32768)",
+  "  $n = $kernel::GetFinalPathNameByHandleW($h, $b, 32768, 0)",
+  "  if ($n -eq 0 -or $n -ge 32768) { throw 'The file could not be read.' }",
+  "  $final = $b.ToString()",
+  "  if ($final.StartsWith('\\\\?\\UNC\\')) { $final = '\\\\' + $final.Substring(8) } elseif ($final.StartsWith('\\\\?\\')) { $final = $final.Substring(4) }",
+  "  $length = [int][Math]::Min($fs.Length, 4194304)",
+  "  $bytes = [byte[]]::new($length)",
+  "  $read = 0",
+  "  while ($read -lt $length) { $r = $fs.Read($bytes, $read, $length - $read); if ($r -le 0) { break }; $read += $r }",
+  // A version resource keeps its strings in UTF-16, each on an even offset.
+  "  $text = [Text.Encoding]::Unicode.GetString($bytes, 0, $read - ($read % 2))",
+  "  $ours = ($bytes.Length -gt 2) -and ($bytes[0] -eq 77) -and ($bytes[1] -eq 90) -and $text.Contains($env:CLAWTRATE_FILE_MARKER)",
+  "  $current = $ours -and $text.Contains($env:CLAWTRATE_FILE_VERSION)",
+  "  $owner = $fs.GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier]).Value",
+  "  $attributes = [BitConverter]::ToUInt32($info, 0)",
+  "  $id = '' + [BitConverter]::ToUInt32($info, 28) + ':' + [BitConverter]::ToUInt32($info, 44) + ':' + [BitConverter]::ToUInt32($info, 48)",
+  "  @{ attributes = $attributes; links = [BitConverter]::ToUInt32($info, 40); id = $id; final = $final; ours = $ours; current = $current; mine = ($owner -ceq $me) }",
+  "}",
+  "function Say($f) { 'file|' + (@('found', [int]$f.ours, [int]$f.current, [int]$f.mine, $f.links, $f.id, (B $f.final)) -join '|') }",
+  "function Gone([IO.FileStream]$fs) { $kernel::SetFileInformationByHandle($fs.SafeFileHandle.DangerousGetHandle(), 4, [byte[]]@(1), 1) }",
+  "if ($env:CLAWTRATE_FILE_DO -ceq 'build') {",
+  "  $compiler = [Microsoft.CSharp.CSharpCodeProvider]::new()",
+  "  $options = [CodeDom.Compiler.CompilerParameters]::new()",
+  "  $options.GenerateExecutable = $true",
+  "  $options.IncludeDebugInformation = $false",
+  "  $options.OutputAssembly = $env:CLAWTRATE_FILE_NEW",
+  "  $options.CompilerOptions = '/target:winexe /optimize+ /platform:anycpu'",
+  "  $built = $compiler.CompileAssemblyFromSource($options, $env:CLAWTRATE_FILE_SOURCE)",
+  "  if ($built.Errors.HasErrors) { $why = foreach ($e in $built.Errors) { $e.ToString() }; 'file|unbuilt|' + (B (@($why) -join ' ')); exit 0 }",
+  "  $fs = Open $env:CLAWTRATE_FILE_NEW 'Read, Delete' 'Read, Delete'",
+  "  try {",
+  "    try { [IO.File]::Move($env:CLAWTRATE_FILE_NEW, $path) } catch { [void](Gone $fs); 'file|taken'; exit 0 }",
+  "    Say (Facts $fs)",
+  "  } finally { $fs.Dispose() }",
+  "  exit 0",
+  "}",
+  "try { $attributes = [IO.File]::GetAttributes($path) } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { 'file|none'; exit 0 }",
+  "if (($attributes -band 0x400) -ne 0) { 'file|other|' + (B 'is a link'); exit 0 }",
+  "if (($attributes -band 0x10) -ne 0) { 'file|other|' + (B 'is a folder'); exit 0 }",
+  "if ($env:CLAWTRATE_FILE_DO -ceq 'look') {",
+  "  $fs = Open $path 'Read' 'ReadWrite, Delete'",
+  "  try { Say (Facts $fs) } finally { $fs.Dispose() }",
+  "  exit 0",
+  "}",
+  "if ($env:CLAWTRATE_FILE_DO -ceq 'remove') {",
+  "  try { $fs = Open $path 'Read, Delete' 'Read' } catch { 'file|kept|' + (B 'is open in another program'); exit 0 }",
+  "  try {",
+  "    $f = Facts $fs",
+  "    $why = $null",
+  "    if (($f.attributes -band 0x400) -ne 0) { $why = 'is a link' }",
+  "    elseif (-not [string]::Equals($f.final, $env:CLAWTRATE_FILE_FINAL, [StringComparison]::OrdinalIgnoreCase)) { $why = 'is reached through a link to another folder' }",
+  "    elseif ($env:CLAWTRATE_FILE_ID -and $f.id -cne $env:CLAWTRATE_FILE_ID) { $why = 'is not the file the engine put there' }",
+  "    elseif ($f.links -ne 1) { $why = 'has more than one name' }",
+  "    elseif (-not $f.ours) { $why = 'was not written by clawtrate-engine' }",
+  "    elseif (-not $f.mine) { $why = 'is owned by another account' }",
+  "    if ($null -ne $why) { 'file|kept|' + (B $why); exit 0 }",
+  "    if (-not (Gone $fs)) { 'file|kept|' + (B 'is in use'); exit 0 }",
+  "    'file|removed'",
+  "  } finally { $fs.Dispose() }",
+  "}",
+].join("\n");
+
+/** What `FILE_SCRIPT` printed: a file's facts, or what came of the change. */
+type FileSaid =
+  | LauncherFound
+  | { kind: "taken" }
+  | { kind: "unbuilt"; why: string }
+  | { kind: "removed" }
+  | { kind: "kept"; why: string };
+
+function parseFileSaid(stdout: string): FileSaid | undefined {
+  const lines = stdout.split(/\r?\n/).filter((line) => line !== "");
+  if (lines.length !== 1) return undefined;
+  const [tag, kind, ...rest] = lines[0]!.split("|");
+  if (tag !== "file") return undefined;
+  if (kind === "none" || kind === "taken" || kind === "removed") {
+    return rest.length === 0 ? { kind } : undefined;
+  }
+  if (kind === "other" || kind === "kept" || kind === "unbuilt") {
+    const why = b64(rest[0]);
+    if (rest.length !== 1 || why === undefined) return undefined;
+    return kind === "other" ? { kind, what: why } : { kind, why };
+  }
+  if (kind !== "found" || rest.length !== 6) return undefined;
+  const [ours, current, mine, links, id, final] = rest;
+  const flag = (value: string | undefined) =>
+    value === "1" ? true : value === "0" ? false : undefined;
+  const [isOurs, isCurrent, isMine] = [flag(ours), flag(current), flag(mine)];
+  const linkCount = numberOf(links);
+  const path = b64(final);
+  if (
+    isOurs === undefined ||
+    isCurrent === undefined ||
+    isMine === undefined ||
+    linkCount === undefined ||
+    !/^\d+:\d+:\d+$/.test(id ?? "") ||
+    path === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    kind: "file",
+    ours: isOurs,
+    current: isCurrent,
+    mine: isMine,
+    links: linkCount,
+    id: id!,
+    final: path,
+  };
+}
+
+/** The service's launcher file, through `run` (Windows PowerShell), for `marker`'s launchers. */
+export interface LauncherFiles {
+  /** What is at `path`. */
+  look(path: string): Promise<LauncherFound>;
+  /**
+   * Builds the launcher at `path`, by way of a new file beside it, only where nothing is there;
+   * `taken` when something is, which is left as it is. Gives the file's facts as they are once
+   * it is there, read through the handle it was built under.
+   */
+  build(path: string): Promise<Extract<LauncherFound, { kind: "file" }> | "taken">;
+  /**
+   * Deletes the launcher of ours at `path` whose full path, through every folder on the way, is
+   * `final`, and, given `id`, whose file index is that one; else leaves it, and says why.
+   */
+  remove(path: string, final: string, id?: string): Promise<{ removed: true } | { why: string }>;
+}
+
+export function launcherFiles(marker: string, run: PowerShellRunner): LauncherFiles {
+  const call = async (values: Readonly<Record<string, string>>): Promise<FileSaid> => {
+    let stdout: string;
+    try {
+      stdout = await run(FILE_SCRIPT, {
+        CLAWTRATE_FILE_MARKER: marker,
+        CLAWTRATE_FILE_VERSION: LAUNCHER_VERSION,
+        ...values,
+      });
+    } catch (error) {
+      throw new Error("Windows could not read the service's launcher.", { cause: error });
+    }
+    const said = parseFileSaid(stdout);
+    if (said === undefined) throw new Error("Windows could not read the service's launcher.");
+    return said;
+  };
+  return {
+    look: async (path) => {
+      const said = await call({ CLAWTRATE_FILE_DO: "look", CLAWTRATE_FILE: path });
+      if (said.kind !== "none" && said.kind !== "other" && said.kind !== "file") {
+        throw new Error("Windows could not read the service's launcher.");
+      }
+      return said;
+    },
+    build: async (path) => {
+      const fresh = `${path.replace(/\.exe$/i, "")}.${randomUUID()}.exe`;
+      const said = await call({
+        CLAWTRATE_FILE_DO: "build",
+        CLAWTRATE_FILE: path,
+        CLAWTRATE_FILE_NEW: fresh,
+        CLAWTRATE_FILE_SOURCE: launcherSource(marker),
+      });
+      if (said.kind === "unbuilt") {
+        throw new Error(`The service's launcher could not be built: ${said.why}`);
+      }
+      if (said.kind === "taken") return "taken";
+      if (said.kind !== "file") throw new Error("Windows could not read the service's launcher.");
+      return said;
+    },
+    remove: async (path, final, id) => {
+      const said = await call({
+        CLAWTRATE_FILE_DO: "remove",
+        CLAWTRATE_FILE: path,
+        CLAWTRATE_FILE_FINAL: final,
+        ...(id !== undefined && { CLAWTRATE_FILE_ID: id }),
+      });
+      if (said.kind === "removed") return { removed: true };
+      if (said.kind === "none") return { why: "is no longer there" };
+      if (said.kind === "kept") return { why: said.why };
+      if (said.kind === "other") return { why: said.what };
+      throw new Error("Windows could not read the service's launcher.");
     },
   };
 }
