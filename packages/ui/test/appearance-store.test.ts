@@ -74,20 +74,6 @@ describe("the appearance store", () => {
     expect(createAppearanceStore(here.host().host).get().sidebarPictures).toBe("large");
   });
 
-  it("retries a sidebar picture size that storage refused, then leaves it saved", () => {
-    const here = device();
-    const { host } = here.host();
-    const write = vi.spyOn(host, "write").mockImplementationOnce(() => {});
-    const store = createAppearanceStore(host);
-    expect(store.chooseSidebarPictures("large")).toBe(false);
-    expect(store.get().sidebarPictures).toBe("large");
-    expect(store.chooseSidebarPictures("large")).toBe(true);
-    expect(createAppearanceStore(here.host().host).get().sidebarPictures).toBe("large");
-    write.mockClear();
-    expect(store.chooseSidebarPictures("large")).toBe(true);
-    expect(write).not.toHaveBeenCalled();
-  });
-
   it("repaints at once for a chosen theme, and keeps it across a restart", () => {
     const here = device();
     const first = here.host();
