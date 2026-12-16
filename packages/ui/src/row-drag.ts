@@ -257,10 +257,23 @@ export function useRowDrag(options: {
         });
       };
 
+      /**
+       * Whether the group is still the rows the drag measured, in the same order: a move by key, a
+       * filter or a new bot while the row is held makes its places stale, and the drag is put back.
+       */
+      const unchanged = () => {
+        const root = latest.current.root.current;
+        const rows = root ? root.querySelectorAll<HTMLElement>(`[data-drag-item="${group}"]`) : [];
+        return (
+          rows.length === press.places.length &&
+          press.places.every((place, index) => rows[index] === place.row)
+        );
+      };
+
       const paint = (time: number) => {
         frame = 0;
         if (!press.active) return;
-        if (!item.isConnected || !latest.current.enabled) return end();
+        if (!item.isConnected || !latest.current.enabled || !unchanged()) return end();
         // Near the top or the foot of the list, it scrolls, faster the nearer the edge.
         const elapsed = Math.min(34, Math.max(4, time - (last || time - 16)));
         last = time;
@@ -330,11 +343,13 @@ export function useRowDrag(options: {
           cancelAnimationFrame(frame);
           paint(performance.now());
         }
+        // Put back by that last paint (its rows changed under it), the drop lands nowhere.
+        const held = pending.current === press;
         const { from, to } = press;
         end();
         if (!active) return;
         swallowClick(press.pointerId);
-        if (to !== from && to !== -1) latest.current.onDrop(id, group, to);
+        if (held && to !== from && to !== -1) latest.current.onDrop(id, group, to);
       };
       const cancel = (event: globalThis.PointerEvent) => {
         if (event.pointerId === press.pointerId) end();
