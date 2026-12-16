@@ -22,7 +22,7 @@ import {
 const WORKSPACE = { root: "/srv/otto/" };
 const CHECKOUT = { root: "/srv/repo" };
 
-describe("what a pin is attached to", () => {
+describe("F-783: what a pin is attached to", () => {
   it("a file a task changed or read: its path in the workspace, the same in every task", () => {
     const file = { path: "notes/plan.md", workspacePath: "notes/plan.md" };
     expect(taskFilePin(file, WORKSPACE, "agent:otto:a")).toBe("path:/srv/otto/notes/plan.md");
@@ -79,7 +79,7 @@ describe("what a pin is attached to", () => {
   });
 });
 
-describe("what is kept", () => {
+describe("F-783: what is kept", () => {
   it("reads only pins of a plain key and a time, newest first, each key once", () => {
     const raw = JSON.stringify([
       { key: "path:a.md", at: 1 },
@@ -139,7 +139,7 @@ describe("what is kept", () => {
   });
 });
 
-describe("the store on this device", () => {
+describe("F-783: the store on this device", () => {
   const stored = new Map<string, string>();
   const writes: string[] = [];
   beforeEach(() => {

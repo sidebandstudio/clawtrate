@@ -22,7 +22,7 @@ const sent = (data: Uint8Array | undefined, mimeType: string | null = "applicati
     ...(data ? { data } : {}),
   }) as Unshown;
 
-describe("a PDF the reader sent whole", () => {
+describe("F-784: a PDF the reader sent whole", () => {
   it("is drawn as a handed-over PDF is", () => {
     const phase = drawnPdf("report.pdf", sent(PDF));
     expect(phase?.body).toBe("pdf");

@@ -625,7 +625,7 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
     },
   );
 
-  it("sends a cut-off start once, never again under its id, and finds the import it made by a read", async () => {
+  it("F-782: sends a cut-off start once, never again under its id, and finds the import it made by a read", async () => {
     const made = makeHome();
     const { address } = await engine([], {
       importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
@@ -675,7 +675,7 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
     expect(me.client.state.bots).toHaveLength(2);
   });
 
-  it("sends a cut-off start to no other engine at the same address, and says it is unconfirmed", async () => {
+  it("F-782: sends a cut-off start to no other engine at the same address, and says it is unconfirmed", async () => {
     const made = makeHome();
     const importFrom = { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } };
     const old = await engine([], { importFrom });

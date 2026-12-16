@@ -270,7 +270,7 @@ describe("F-772: the Instructions tab", () => {
   });
 });
 
-describe("a file's preview", () => {
+describe("F-040: a file's preview", () => {
   const PERSONALITY = "# Garden guide\n\nBe clear and exact.";
   const named = (name: string) => all((node) => node.props["aria-label"] === name)[0];
   /** Every word drawn under a node, its children's included. */
@@ -391,7 +391,7 @@ describe("a file's preview", () => {
     expect(parses).toHaveLength(0);
   });
 
-  it("a Personality draft kept on this device before opens in the tab, unsaved", async () => {
+  it("F-739: a Personality draft kept on this device before opens in the tab, unsaved", async () => {
     storage.set(
       "clawtrate.instructions-draft.engine-a\npip",
       JSON.stringify({ "SOUL.md": { text: "Brisk and exact.", base: read("SOUL.md", "Calm.") } }),
