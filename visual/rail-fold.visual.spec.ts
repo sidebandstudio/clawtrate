@@ -321,6 +321,22 @@ test.describe("a hundred bots", () => {
         document.querySelector<HTMLButtonElement>(".rail-fold")!.click();
         await frame();
         const second = (await frame()) - start;
+        // Once it moves, nothing in the window is written again until it rests: not the width, not
+        // the rail. The list's own marks are left out: a picture coming into view
+        // (`data-onscreen`), and a label that no longer fits the width it settled at (`data-out`),
+        // each written once, not once a frame.
+        let written = 0;
+        const writes = new MutationObserver((records) => {
+          if (!document.querySelector(".rail-fold-stage")) return;
+          written += records.filter(
+            (record) => !["data-onscreen", "data-out"].includes(record.attributeName ?? ""),
+          ).length;
+        });
+        writes.observe(document.querySelector(".shell")!, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+        });
         const gaps: number[] = [];
         let last = performance.now();
         while (document.querySelector(".rail-fold-stage")) {
@@ -328,8 +344,10 @@ test.describe("a hundred bots", () => {
           gaps.push(now - last);
           last = now;
         }
+        writes.disconnect();
         gaps.sort((a, b) => a - b);
         return {
+          written,
           second: Math.round(second),
           frames: gaps.length,
           longest: Math.round(gaps.at(-1) ?? 0),
@@ -343,9 +361,16 @@ test.describe("a hundred bots", () => {
     test
       .info()
       .annotations.push({ type: "measured", description: JSON.stringify({ fold, unfold }) });
+    // What holds at any speed: the move is drawn over many frames, and in all of them nothing is
+    // written again: the width is set once, before it starts, and the rail is not rendered.
+    // And times: strict here; four times as long on CI, whose Linux runners draw in software on
+    // shared cores. A frame of 160 ms, or a first frame after 600 ms, still fails there.
+    const slower = process.env.CI ? 4 : 1;
     for (const each of [fold, unfold]) {
-      expect(each.second).toBeLessThan(150);
-      expect(each.p95).toBeLessThan(40);
+      expect(each.frames).toBeGreaterThan(5);
+      expect(each.written).toBe(0);
+      expect(each.second).toBeLessThan(150 * slower);
+      expect(each.p95).toBeLessThan(40 * slower);
     }
   });
 });
