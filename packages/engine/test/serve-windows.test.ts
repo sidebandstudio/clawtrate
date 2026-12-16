@@ -503,7 +503,9 @@ describe.runIf(process.platform === "win32")("serve on Windows", () => {
     );
     await second.stop();
     expect(existsSync(join(home, CONTROL_FILE))).toBe(false);
-  });
+    // Two starts and six commands, each with a home check in Windows PowerShell, around a wait
+    // of up to 30 seconds for the silent program to be reached.
+  }, 90_000);
 
   it("refuses a home reached through a junction, and a command never makes a home", async () => {
     const { root, personHome } = homes();
