@@ -21,6 +21,7 @@ import { requestBringOver } from "./door.ts";
 import {
   addedChats,
   botStates,
+  chosenAgain,
   connectedEngine,
   listedCreature,
   foundByProduct,
@@ -371,13 +372,19 @@ export function FolderNote({ note, typed = false }: { note: ChosenNote | null; t
   );
 }
 
-/** Panels 3 and 9: every bot ticked, its counts, and what it runs on; one press. */
+/**
+ * Panels 3 and 9: every bot ticked, its counts, and what it runs on; one press. Chosen again after
+ * Try again, only the bots `kept` from the first choice are ticked, each on what it was to run on,
+ * under `note`.
+ */
 function Choose({
   home,
   ready,
   bots,
   where,
   onBring,
+  kept,
+  note,
 }: {
   home: FoundHome & { bots: ImportBotPreview[] };
   ready: readonly EngineAgentKind[];
@@ -385,12 +392,19 @@ function Choose({
   bots: readonly Bot[];
   where: string;
   onBring: (bots: BringRun["bots"]) => void;
+  kept?: BringRun["bots"];
+  note?: string;
 }) {
   const [ticked, setTicked] = useState(
-    () => new Set(home.bots.filter(tickedAtFirst).map((bot) => bot.source)),
+    () => new Set((kept ?? home.bots.filter(tickedAtFirst)).map((bot) => bot.source)),
   );
   const [agents, setAgents] = useState<Record<string, EngineAgentKind | null>>(() =>
-    Object.fromEntries(home.bots.map((bot) => [bot.source, runsOn(bot.model, ready)])),
+    Object.fromEntries(
+      home.bots.map((bot) => {
+        const was = kept?.find((each) => each.source === bot.source)?.agent;
+        return [bot.source, was && ready.includes(was) ? was : runsOn(bot.model, ready)];
+      }),
+    ),
   );
   const anyBefore = home.bots.some((bot) => bot.before);
   const chosen = home.bots.filter((bot) => ticked.has(bot.source) && agents[bot.source] != null);
@@ -402,6 +416,11 @@ function Choose({
     });
   return (
     <>
+      {note && (
+        <p className="bring-lede" role="status" data-testid="bring-changed">
+          {note}
+        </p>
+      )}
       <p className="bring-colhead">{W.runsOn}</p>
       <ul className="fr-card">
         {home.bots.map((bot) => {
@@ -892,6 +911,27 @@ export function BringBotsOver({
         onCheckAgain={over.checkAgain}
       />
     );
+  } else if (run?.reread !== undefined) {
+    // Try again found chosen bots changed or gone: chosen again from the home as read then.
+    const { same, changed, gone } = chosenAgain(run, run.reread);
+    const names = (each: BringRun["bots"]) => each.map((bot) => bot.name);
+    title = W.from(run.product);
+    body = (
+      <Choose
+        key="reread"
+        home={{ id: run.home, product: run.product, name: "", bots: run.reread }}
+        ready={ready}
+        bots={bots}
+        where={where}
+        kept={same}
+        note={W.chosenChanged(names(changed), names(gone))}
+        onBring={(chosen) => over.start(run.home, run.product, chosen, run.path)}
+      />
+    );
+    back = () => {
+      over.clear();
+      setView({ at: "sources" });
+    };
   } else if (run !== null && view.at === "items") {
     title = W.everyItem;
     body = <Items run={run} bots={bots} />;
@@ -1000,7 +1040,10 @@ export function BringBotsOver({
 /** What the notices of starts whose outcome is unknown show and do (`useBringOver`'s). */
 export type StartNotices = Pick<BringOver, "starts" | "prevent" | "closeStart" | "retryStart">;
 
-/** The notice when a run ended with its sheet closed: Show opens what came, Try again goes on. */
+/**
+ * The notice when a run ended with its sheet closed: Show opens what came, Try again goes on, or
+ * opens the sheet when the bots must be chosen again (`onRetry` gives true).
+ */
 export function BringNotice({
   run,
   onShow,
@@ -1013,7 +1056,7 @@ export function BringNotice({
 }: {
   run: BringRun | null;
   onShow: () => void;
-  onRetry: () => void;
+  onRetry: () => void | Promise<boolean>;
   onClose: () => void;
   /** Where the bringing over runs, for a run whose end couldn't be read. */
   where?: string;
@@ -1092,7 +1135,7 @@ function runNotice({
 }: {
   run: BringRun | null;
   onShow: () => void;
-  onRetry: () => void;
+  onRetry: () => void | Promise<boolean>;
   onClose: () => void;
   where: string;
   onCheckAgain: () => void;
@@ -1121,6 +1164,12 @@ function runNotice({
   }
   const notice = noticeOf(run);
   if (notice === null) return null;
+  const retry = () =>
+    void Promise.resolve(onRetry())
+      .then((again) => {
+        if (again === true) onShow();
+      })
+      .catch(() => {});
   return (
     <div className="bring-notice" role="status" data-testid="bring-notice">
       <p>{notice.text}</p>
@@ -1128,7 +1177,7 @@ function runNotice({
         type="button"
         className="button"
         data-size="sm"
-        onClick={notice.partway ? onRetry : onShow}
+        onClick={notice.partway ? retry : onShow}
       >
         {notice.partway ? W.tryAgain : W.show}
       </button>

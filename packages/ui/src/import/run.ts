@@ -29,8 +29,12 @@ const BLANK_PNG =
  * The creature a bot is listed as and, with no picture of its own, brought over as: the one the
  * earlier app drew for its id there, the last part of its source.
  */
-export const listedCreature = (source: string): AvatarChoice =>
-  defaultAvatar(source.split(":").slice(2).join(":"));
+export const listedCreature = (source: string): AvatarChoice => defaultAvatar(botIdOf(source));
+
+/** The bot's own id in its home, the last part of its source, whichever folders it was read from. */
+export function botIdOf(source: string): string {
+  return source.split(":").slice(2).join(":");
+}
 
 /** `listedCreature` as a PNG with the choice inside, or null when it can't be written. */
 export const creatureOf = (source: string): string | null =>
@@ -338,7 +342,24 @@ export type BringRun = {
   unsure?: string[];
   /** An Undo that stopped before it finished: how many of the bots it was to remove went. */
   undone?: { removed: number; total: number };
+  /**
+   * Try again found a chosen bot changed or gone since it was chosen: its home's bots as read again
+   * then, to choose from. Nothing more is sent until the person presses Bring over.
+   */
+  reread?: ImportBotPreview[];
 };
+
+/**
+ * What became of the bots `run` chose, by its home read again (`reread`): those still the same,
+ * those whose folders, skills or chat files changed since, and those no longer there.
+ */
+export function chosenAgain(run: BringRun, reread: readonly ImportBotPreview[]) {
+  const now = new Map(reread.map((bot) => [botIdOf(bot.source), bot]));
+  const same = run.bots.filter((bot) => now.get(botIdOf(bot.source))?.source === bot.source);
+  const changed = run.bots.filter((bot) => !same.includes(bot) && now.has(botIdOf(bot.source)));
+  const gone = run.bots.filter((bot) => !now.has(botIdOf(bot.source)));
+  return { same, changed, gone };
+}
 
 /**
  * The removals Undo sent that the engine never confirmed: by the bot's name when there is one, and
@@ -1034,13 +1055,42 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     dropUndo();
     put(null);
   }, [put, unbind, dropUndo]);
+  /** The bringing over whose home Try again is reading again, while it is. */
+  const rereading = useRef<BringRun | null>(null);
   // Try again brings only what's missing: the same bots, the engine adding only what isn't here;
-  // the ones already here are no longer this run's to undo. Only on the engine the run was on.
-  const retry = useCallback(() => {
+  // the ones already here are no longer this run's to undo. Only on the engine the run was on. The
+  // home is read again first. When a chosen bot's folders, skills or chat files changed since it
+  // was chosen, or it is gone, nothing is sent: the home's bots as read now are kept to choose from
+  // again (`reread`), and it gives true. A read that fails or doesn't answer leaves Try again as it
+  // was. One press reads once.
+  const retry = useCallback(async (): Promise<boolean> => {
     const was = held.current;
     const on = engineOf(bridge.getState().connection);
     // Never for a bringing over whose start was never confirmed: it may still be running there.
-    if (was === null || on === null || on !== was.on || was.unconfirmed === true) return;
+    if (was === null || on === null || on !== was.on || was.unconfirmed === true) return false;
+    if (rereading.current === was) return false;
+    rereading.current = was;
+    let reread: ImportBotPreview[] | null = null;
+    try {
+      const { home, path } = was;
+      const read = bridge.invoke({
+        type: "importPreview",
+        home,
+        ...(path === undefined ? {} : { path }),
+      });
+      const { bots } = await inTime(read);
+      if (Array.isArray(bots)) reread = bots;
+    } catch {
+      // Not read: Try again goes on as it was.
+    }
+    if (rereading.current === was) rereading.current = null;
+    // Moved on while it was read: another bringing over, Close, another engine or the shell gone.
+    if (gone.current || held.current !== was || engineOf(bridge.getState().connection) !== on)
+      return false;
+    if (reread !== null && chosenAgain(was, reread).same.length < was.bots.length) {
+      put({ ...was, reread });
+      return true;
+    }
     const here = new Set(
       was.result?.bots.filter((bot) => bot.botId !== null).map((bot) => bot.source),
     );
@@ -1050,7 +1100,8 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       was.bots.map((bot) => (here.has(bot.source) ? { ...bot, before: true } : bot)),
       was.path,
     );
-  }, [bridge, start]);
+    return false;
+  }, [bridge, put, start]);
   useEffect(() => {
     // The bringing over has ended: an Undo that waited for it goes now.
     const waiting = undoAfter.current;
