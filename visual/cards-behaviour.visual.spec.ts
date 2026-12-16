@@ -5,6 +5,7 @@
 // (docs/design/conversation.md, 7.11); visual/quiet.visual.spec.ts checks the cards without it.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { contextFor, openFixture, settle, SIZES } from "./fixture.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
 
 /** The gateway's id for the fixture's question: run `run_7f3a91c2`, call `call_ask` (`askUserQuestionId`). */
 const QUESTION_ID = "ask_26e18573cf5e61d9e5d65618d22de594";
@@ -683,19 +684,33 @@ test.describe("approval cards", () => {
     await expect(card).toHaveAttribute("data-state", "pending");
   });
 
-  test("F-163: ⌘J moves focus to the oldest pending card", async ({ page }) => {
+  test("F-292: ⌘J on an approval focuses Allow once the whole request shows, and Show full request while it is cut", async ({
+    page,
+  }) => {
+    const jump = async () => {
+      // The card has arrived and is the task's pending one, and the page has focus, before the
+      // key: the app's handler, attached before the first paint, reads the transcript then.
+      await expect(approvalCard(page)).toBeVisible();
+      await expect(approvalCard(page)).toHaveAttribute("data-pending", "true");
+      // The page takes focus from a click on the transcript's corner, away from every control:
+      // the middle of the page is the card's Always allow…, whose form takes focus a frame later.
+      await page.getByTestId("transcript").click({ position: { x: 4, y: 4 } });
+      await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
+      await expect(approvalCard(page)).not.toBeFocused();
+      await page.keyboard.press("ControlOrMeta+j");
+    };
     await openFixture(page, "commands=show&scene=approval-pending", "light");
-    // The card has arrived and is the task's pending one, and the page has focus, before the
-    // key: the app's handler, attached before the first paint, reads the transcript then.
-    await expect(approvalCard(page)).toBeVisible();
-    await expect(approvalCard(page)).toHaveAttribute("data-pending", "true");
-    // The page takes focus from a click on the transcript's corner, away from every control:
-    // the middle of the page is the card's Always allow…, whose form takes focus a frame later.
-    await page.getByTestId("transcript").click({ position: { x: 4, y: 4 } });
-    await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
-    await expect(approvalCard(page)).not.toBeFocused();
-    await page.keyboard.press("ControlOrMeta+j");
-    await expect(approvalCard(page)).toBeFocused();
+    await jump();
+    await expect(approvalCard(page).getByRole("button", { name: "Allow once" })).toBeFocused();
+
+    await openFixture(page, "commands=show&scene=approval-cut", "light");
+    await jump();
+    await expect(approvalCard(page).locator(".request-full summary")).toBeFocused();
+    // Read whole and on screen, the request lets ⌘J go to Allow.
+    await approvalCard(page).getByRole("button", { name: "Read the whole request" }).click();
+    await expect(approvalCard(page).getByRole("button", { name: "Allow once" })).toBeVisible();
+    await jump();
+    await expect(approvalCard(page).getByRole("button", { name: "Allow once" })).toBeFocused();
   });
 });
 
@@ -933,6 +948,65 @@ test.describe("question cards", () => {
     await card.getByRole("button", { name: "Send answers" }).click();
     await expect(card).toHaveAttribute("data-state", "answered");
     expect(await settledFocused()).toBe(true);
+  });
+
+  test("F-729: a typed answer and a chosen option not yet sent stay while another bot is open; the next question starts empty", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=question-three", "light");
+    const card = questionCard(page);
+    const field = card.locator(".question").nth(0).getByPlaceholder("Type your own answer");
+    const attic = card
+      .locator(".question")
+      .nth(1)
+      .getByRole("checkbox", { name: /attic-nas/ });
+    await field.fill("Two weeks");
+    await attic.click();
+
+    const bots = page.getByTestId("bot-list");
+    await bots.getByRole("button", { name: /^Pip\b/ }).click();
+    await expect(card).toHaveCount(0);
+    await bots.getByRole("button", { name: /^Otto\b/ }).click();
+    await page
+      .getByTestId("task-list")
+      .getByRole("button", { name: /transcode/i })
+      .first()
+      .click();
+
+    await expect(field).toHaveValue("Two weeks");
+    await expect(attic).toHaveAttribute("aria-checked", "true");
+    await expect(card.getByText("2 of 3 answered")).toBeVisible();
+    await card.locator(".question").nth(2).getByRole("radio").first().click();
+    await card.getByRole("button", { name: "Send answers" }).click();
+    await expect(card).toHaveAttribute("data-state", "answered");
+
+    // The bot asks the same questions again, as a new question.
+    await page.evaluate((key) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const transcript = state.transcripts[key]!;
+        const asked = transcript.questions[0]!;
+        const again = {
+          ...asked,
+          id: "ask_again",
+          status: "pending" as const,
+          answers: null,
+          sent: null,
+        };
+        const questions = [...transcript.questions, again];
+        return {
+          ...state,
+          transcripts: { ...state.transcripts, [key]: { ...transcript, questions } },
+        };
+      });
+    }, "agent:otto:transcode-cache");
+    const next = page.locator('[data-testid="question-card"][data-state="pending"]');
+    await expect(next.getByPlaceholder("Type your own answer").first()).toHaveValue("");
+    await expect(next.getByRole("checkbox", { name: /attic-nas/ })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    await expect(next.getByText("0 of 3 answered")).toBeVisible();
   });
 
   test("F-303: ⌘↵ in a single question's typed field sends the answer once", async ({ page }) => {

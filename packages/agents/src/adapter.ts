@@ -11,6 +11,16 @@ export interface AgentCapabilities {
   readonly canResumeAfterRestart: boolean;
   readonly permissionModes: readonly PermissionMode[];
   readonly hasSpeedOption: boolean;
+  /**
+   * A session runs on the model it was opened with and no other: a turn on another model needs
+   * the session opened anew, carrying on its conversation. Not given: a turn can change it.
+   */
+  readonly modelPerSession?: boolean;
+  /**
+   * The agent asks as its own settings say: a session takes no permission mode, and one given a
+   * mode is refused. Not given: `permissionModes` says which it takes.
+   */
+  readonly ownPermissions?: boolean;
 }
 
 export interface ToolServer {
@@ -82,16 +92,51 @@ export interface NameTaskInput {
   readonly models?: readonly Pick<AgentModel, "id" | "isDefault" | "efforts">[];
 }
 
+/** One question asked of an agent's program outside any bot or task: `askOnce`'s input. */
+export interface AskOnceInput {
+  /** What is asked, as the person or the app wrote it: given to the program as words to answer. */
+  readonly prompt: string;
+  /** A JSON schema the answer must fit: the program is told it, and the caller checks the answer. */
+  readonly schema?: Readonly<Record<string, unknown>>;
+  /** The model the person chose: the call runs on it and on no other. */
+  readonly model: string;
+  /** The environment the agent's program runs with: nothing else reaches it. */
+  readonly env: Readonly<Record<string, string>>;
+  /** The folder the program keeps its settings and sign-in in, as for a session; none for its own. */
+  readonly home?: string;
+  /** The folder the program runs in: an empty one of the caller's, with nothing to read. */
+  readonly cwd: string;
+  /** How long the program has to answer; `ASK_DEADLINE_MS` when not given. */
+  readonly deadlineMs?: number;
+  /** Ends the program the call started and rejects. */
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * How one question ended: the program's answer as it gave it, untouched, which is data for the
+ * caller and never an instruction; or the program's own failure, as a turn's would be told.
+ */
+export type AskOnceAnswer = { readonly answer: string } | { readonly failure: TurnFailure };
+
 export interface AgentAdapter {
   readonly kind: string;
   capabilities(): AgentCapabilities;
   openSession(input: OpenSessionInput): Promise<AgentSession>;
   /**
    * One short call of the agent's own program, with no tools, nothing saved and no tool server,
-   * that resolves with a name for a task on one line. Rejects when it gives none in time or its
-   * signal aborts; the error never carries the environment or what the program printed.
+   * that resolves with a name for a task on one line, or undefined when the program says the
+   * conversation has nothing to name yet. Rejects when it gives neither in time or its signal
+   * aborts; the error never carries the environment or what the program printed.
    */
-  nameTask?(input: NameTaskInput): Promise<string>;
+  nameTask?(input: NameTaskInput): Promise<string | undefined>;
+  /**
+   * One question asked of the agent's own program in one call, as `nameTask` asks: on the chosen
+   * model, with no tools of any kind (no files, commands, network or tool servers), nothing saved
+   * and no hooks, so it answers from the prompt alone. Resolves with its answer, or with the
+   * failure it reported; rejects when it gives neither in time, its signal aborts or it ends
+   * otherwise, and the error never carries the environment or what the program printed.
+   */
+  askOnce?(input: AskOnceInput): Promise<AskOnceAnswer>;
   /**
    * Whether the agent's program is on this computer, found as a session finds it, and signed in,
    * on `home` when one is given. Never rejects: a check that fails or is stopped could not look
@@ -152,7 +197,8 @@ export interface LookInput {
 export interface ProgramSeen {
   /** What the program says its version is, as it printed it. */
   readonly version?: string;
-  readonly signedIn: boolean;
+  /** Left out when nothing the program gave says. */
+  readonly signedIn?: boolean;
   /** The plan's short name, as the look shows it. */
   readonly plan?: string;
 }
@@ -168,10 +214,11 @@ export type AgentLook =
    * `plan` is the plan's short name, only when the program reports a known one. `models` is the
    * program's own list, as it gave it, only when it gave one. `signedOutBecause`, only when signed
    * out: `unreachable` when this session cannot reach where the program keeps its sign-in.
+   * `signedIn` is left out when nothing the program gave says whether it is signed in.
    */
   | {
       readonly found: true;
-      readonly signedIn: boolean;
+      readonly signedIn?: boolean;
       readonly signedOutBecause?: "unreachable";
       readonly plan?: string;
       readonly models?: readonly AgentModel[];
@@ -360,6 +407,19 @@ export interface RequestOption {
 /** `dismissed`: the turn ended before the request was answered. */
 export type RequestStatus = "open" | "answered" | "dismissed";
 
+/**
+ * What an approval asks to do, taken from the call itself: a command and its text, a change and
+ * its files, a tool and its name, or more access. None where the call shows no such thing.
+ */
+export interface RequestAction {
+  readonly kind: "command" | "file_change" | "tool" | "access";
+  readonly command?: string;
+  readonly paths?: readonly string[];
+  readonly tool?: string;
+  /** Why the program says it asks, in its own words: Codex gives one with a command or a change. */
+  readonly reason?: string;
+}
+
 export interface RequestEvent {
   readonly type: "request";
   readonly turnId: string;
@@ -368,6 +428,7 @@ export interface RequestEvent {
   readonly prompt: string;
   readonly options: readonly RequestOption[];
   readonly status: RequestStatus;
+  readonly action?: RequestAction;
 }
 
 /** One window of a limit, with only what the program gave. */

@@ -123,6 +123,17 @@ export async function onEngine(page: Page): Promise<void> {
         case "readRoutineRuns":
         case "readCalendarRuns":
           return { ...each, runs: (each.runs as Any[]).map(run) };
+        // A run whose bot replied has the opening of that reply.
+        case "readRoutineHistory":
+          return {
+            ...each,
+            runs: (each.runs as Any[]).map((one) => ({
+              ...run(one),
+              ...(one.status === "ok"
+                ? { summary: `${String(one.name)}: all done, nothing needs you.` }
+                : {}),
+            })),
+          };
         case "readRunConversation": {
           // The engine heads a run with the routine's own message, as it was sent.
           const sent = (getState().routines.routines as unknown as Any[]).find(

@@ -7,9 +7,10 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:30 PM
-    - paragraph: Put each part of the clean-up in a task of its own.
-    - toolbar "Message actions":
-      - button "More"
+    - group "You":
+      - paragraph: Put each part of the clean-up in a task of its own.
+    - toolbar "Actions for your message":
+      - button "More for your message"
     - 'group "Started a task: Check the backup drive"':
       - text: Started a task Otto Check the backup drive Working
       - paragraph: Check the backup drive's free space and last good copy.
@@ -29,12 +30,14 @@
       - paragraph: Check the backup drive's SMART status.
       - paragraph: "The gateway says:"
       - text: "label already in use: Check the backup drive"
-    - paragraph: I started three tasks. A fourth had a name already in use.
-    - toolbar "Message actions":
-      - button "More"
-    - paragraph: "Clear old downloads finished: 18 GB freed."
-    - toolbar "Message actions":
-      - button "More"
+    - group "Otto":
+      - paragraph: I started three tasks. A fourth had a name already in use.
+    - toolbar "Actions for Otto's message":
+      - button "More for Otto's message"
+    - group "Otto":
+      - paragraph: "Clear old downloads finished: 18 GB freed."
+    - toolbar "Actions for Otto's message":
+      - button "More for Otto's message"
     - group: Worked 4 actions 1 failed
     - status
   - region "Access":

@@ -115,6 +115,29 @@ describe("bringing bots over through the client", () => {
     ]);
   });
 
+  it("gives each thing that stayed behind, item by item, as the engine lists it", async () => {
+    const { result } = await broughtOver();
+    const pebble = result.bots[0]!;
+    expect(pebble.items).toContainEqual({
+      code: "linkedFiles",
+      where: join("workspace", "secret.md"),
+    });
+    const listed: Record<string, number> = {};
+    for (const item of pebble.items ?? [])
+      listed[item.code] = (listed[item.code] ?? 0) + (item.count ?? 1);
+    expect(listed).toEqual(pebble.left);
+  });
+
+  it("reads no routines for a run that brought none over", async () => {
+    const { me, second } = await addedLater();
+    expect(second.bots[0]!.came.schedules).toBeUndefined();
+    const read = vi.spyOn(me.client, "read");
+    await me.apply({ type: "importResult", importId: second.importId });
+    expect(read.mock.calls.map(([kind]) => kind)).toEqual(["import.result"]);
+    // Pebble's routines from the first run are still paused: not read, so not said as none.
+    expect(second.bots[0]).not.toHaveProperty("paused");
+  });
+
   it("says which routines came over paused by their reason, and draws the main chat's line", async () => {
     const { me, result } = await broughtOver();
     // Pebble's routines came over, each paused because it came over (`pausedReason`).
@@ -149,6 +172,38 @@ describe("bringing bots over through the client", () => {
     // Nor is it a search result.
     const found = await me.apply({ type: "searchMessages", query: "brought over", botId: null });
     expect(found.hits).toEqual([]);
+  });
+
+  it("F-751: one Undo removes both bots of a run across two agents", async () => {
+    const made = makeHome();
+    const { address } = await engine([], {
+      importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
+    });
+    const me = await peer(address);
+    const [found] = await me.apply({ type: "importHomes" });
+    const home = found!.id;
+    const preview = await me.apply({ type: "importPreview", home });
+    const bots = preview.bots.map((bot) => bot.source);
+    const { importId } = await me.apply({
+      type: "importStart",
+      home,
+      bots,
+      agent: { [bots[0]!]: "codex", [bots[1]!]: "claude" },
+    });
+    if (importId === null) throw new Error("the start was not confirmed");
+    await until(me.client, (state) => state.engineImport === undefined);
+    const result = await me.apply({ type: "importResult", importId });
+    expect(result.bots.map((bot) => bot.source)).toEqual(bots);
+    expect(me.client.state.accounts.bindings.map((binding) => binding.provider)).toEqual([
+      "codex",
+      "claude",
+    ]);
+    expect(await me.apply({ type: "importUndo", importId, sources: bots })).toEqual({
+      removed: 2,
+      notRemoved: 0,
+      unsure: 0,
+    });
+    await until(me.client, (state) => state.bots.length === 0);
   });
 
   it("undoes only the bots that run made", async () => {

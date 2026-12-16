@@ -1,14 +1,17 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New"
+  - button "Collapse sidebar"
   - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
     - listitem:
       - strong: No bots
   - status
+  - button "Routines"
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
@@ -24,7 +27,10 @@
   - textbox "Name":
     - /placeholder: Juniper
     - text: Juniper
-  - radiogroup "Account":
+  - text: What is it for?
+  - textbox "What is it for?":
+    - /placeholder: "For example: keeps my reading list and tells me what to read next"
+  - radiogroup "Subscription":
     - heading "Subscriptions" [level=4]
     - list:
       - listitem:

@@ -38,7 +38,8 @@ On Windows the native title bar stays, so the brand appears under it. That is re
 
 ### One pane (below 688 px: the phone, a narrow browser)
 
-- There is no title bar row. The mark (24 px, without the wordmark) and the Beta pill sit at the left of `.rail-top` in the list view. Without the wordmark, the mark still says which app this is.
+- There is no title bar row, except in the Mac app. There the window controls stay at the top left, so the title row stays too: empty, 40 points tall and dragging the window. The controls keep their size in points when the page zooms in or out, so the row's height in CSS px is 40 divided by the page's zoom. The preload reads the zoom from Electron (`webFrame.getZoomFactor()`), and the renderer keeps it in `--window-zoom` on every resize, which a zoom always causes.
+- The mark (24 px, without the wordmark) and the Beta pill sit at the left of `.rail-top` in the list view. Without the wordmark, the mark still says which app this is.
 - The update button follows them in its round form: 32 px, or 44 px on touch, the tap minimum. Its words are in its tooltip and accessible name. Routines, Sort, Search and "+" stay at the right. At 390 px that is 24 + 42 px of brand, the 44 px button and four 40 px ones, which fits in 366 px.
 - **The footer card and the gear now show on the phone too.** The round gear-with-dot button at the top left goes. A round button with a gear on it that opens a menu would contradict the new gear, and the card now carries the name, which is worth showing. The gateway menu opens upward from the card, as on the desktop.
 - The conversation (detail) view is unchanged: Back, the title pill and Work.

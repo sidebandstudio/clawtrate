@@ -151,7 +151,7 @@ test("F-634: leaving a task with a workspace file open and returning opens it at
   await expect.poll(() => topMark(page, ".code-line")).toBe(60);
   // Another tab of the pane and back: the same line.
   await page.getByRole("tab", { name: "Details" }).click();
-  await page.getByRole("tab", { name: "Files" }).click();
+  await page.getByRole("tab", { name: "Library" }).click();
   await expect.poll(() => topMark(page, ".code-line")).toBe(60);
 });
 
@@ -327,7 +327,7 @@ test("F-634: a file opened from a step and closed with Back stays closed after t
   await expect(page.getByTestId("files-fresh")).toBeVisible();
   await expect(fileReader(page)).toHaveCount(0);
   await page.getByRole("tab", { name: "Details" }).click();
-  await page.getByRole("tab", { name: "Files" }).click();
+  await page.getByRole("tab", { name: "Library" }).click();
   await expect(fileReader(page)).toHaveCount(0);
   await awayAndBack(page);
   await expect(page.getByTestId("files-fresh")).toBeVisible();
@@ -345,7 +345,7 @@ test("F-634: a handed-over file closed with Back stays closed after the pane is 
   await expect(page.getByTestId("files-fresh")).toBeVisible();
   await expect(handedReader(page)).toHaveCount(0);
   await page.getByRole("tab", { name: "Details" }).click();
-  await page.getByRole("tab", { name: "Files" }).click();
+  await page.getByRole("tab", { name: "Library" }).click();
   await expect(handedReader(page)).toHaveCount(0);
 });
 
@@ -355,7 +355,7 @@ test("F-634: a file that changed while another tab of the pane was in front open
   await readingInventory(page);
   await page.getByRole("tab", { name: "Details" }).click();
   await longNote(page, 90, "long-2", true);
-  await page.getByRole("tab", { name: "Files" }).click();
+  await page.getByRole("tab", { name: "Library" }).click();
   await expect(fileReader(page).locator(".reader-preview > .md > *")).toHaveCount(181);
   await expect(tab(page, "Preview")).toHaveAttribute("aria-selected", "true");
   await settle(page);

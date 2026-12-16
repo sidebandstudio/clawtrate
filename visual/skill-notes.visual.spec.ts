@@ -113,10 +113,13 @@ const measured = (page: Page) =>
     below: element.scrollHeight - element.scrollTop - element.clientHeight,
   }));
 
-/** Scroll up from the end, as a person reading back does. */
+/**
+ * Scroll up from the end, as a person reading back does: half a screen, short of the screen back
+ * where Jump to latest shows with nothing new (F-752).
+ */
 async function readBack(page: Page): Promise<number> {
   await transcript(page).evaluate((element) => {
-    element.scrollTop = element.scrollHeight / 2;
+    element.scrollTop = element.scrollHeight - element.clientHeight * 1.5;
   });
   await settle(page);
   const { top, below } = await measured(page);

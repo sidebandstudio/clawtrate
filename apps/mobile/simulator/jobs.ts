@@ -141,7 +141,7 @@ export function prPattern(pr = PR_CHECKS): string {
 export const OWN_START: readonly string[] = [
   "on the engine: F-648:", // runs on an engine, with no gateway
   "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
-  "on the engine: F-707 F-708 F-706 F-238 F-622:",
+  "on the engine: F-707 F-708 F-706 F-238 F-622 F-721:",
   "on the engine: hidden controls:", // runs on an engine, with no gateway
   "on the engine: F-002:", // runs on an engine, with no gateway
   "on the engine: F-003 F-009:", // runs on an engine, with no gateway
@@ -169,6 +169,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-064:", // runs on an engine, with no gateway
   "on the engine: F-017:", // runs on an engine, with no gateway
   "on the engine: F-017 jobs:", // runs on an engine, with no gateway
+  "on the engine: F-050 F-276 F-464:", // runs on an engine, with no gateway
   "on the engine: on iPhone, the app switcher shows Home", // runs on an engine, with no gateway
   "on the engine: F-427:", // runs on an engine, with no gateway
   "on the engine: on iPhone, a bot's Tasks list", // runs on an engine, with no gateway

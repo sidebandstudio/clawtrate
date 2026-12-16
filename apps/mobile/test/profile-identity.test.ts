@@ -117,6 +117,7 @@ async function profile(avatarUrl: string | null = null, throughScreen = false) {
             onBack: vi.fn(),
             onUsage: vi.fn(),
             onFiles: vi.fn(),
+            onDelete: vi.fn(),
             onRoutines: vi.fn(),
           })
         : createElement(ProfileIdentity, {

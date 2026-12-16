@@ -121,6 +121,13 @@ describe("text contrast (C6)", () => {
     });
   }
 
+  it("keeps --bg-inset distinct from --bg-bubble and --bg in every theme", () => {
+    for (const [name, tokens] of Object.entries(charts)) {
+      expect(tokens["bg-inset"], `${name} vs --bg-bubble`).not.toBe(tokens["bg-bubble"]);
+      expect(tokens["bg-inset"], `${name} vs --bg`).not.toBe(tokens.bg);
+    }
+  });
+
   it("keeps the smallest text size at 12px", () => {
     expect(block(":root {")["text-xs"]).toBe("12px");
   });

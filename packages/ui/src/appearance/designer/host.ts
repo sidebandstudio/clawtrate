@@ -1,0 +1,54 @@
+// What the theme designer needs from the appearance store, handed in as a prop. The designer works
+// out no colours and keeps no themes of its own: making six colours into every token, keeping text
+// readable, naming a theme apart from the others, and saving are the store's.
+
+/** One appearance's six colours, each `#rrggbb` as the designer wrote it. */
+export type ThemeColours = {
+  background: string;
+  sidebar: string;
+  accent: string;
+  /** The fill behind the person's own messages. */
+  messages: string;
+  text: string;
+  secondary: string;
+};
+
+/** A theme the designer read from an answer, or the one in use, for a question that refines it. */
+export type DesignedTheme = { name: string; light: ThemeColours; dark: ThemeColours };
+
+/** A theme the store has saved and put in use. */
+export type KeptTheme = {
+  /** Its name as the store kept it, which can differ from the one asked for ("Harbour 2"). */
+  name: string;
+  /** Puts back what was there before: the theme removed, or its earlier colours; once. */
+  undo(): void;
+};
+
+/** A theme picked in the gallery or a mode chosen, which Undo puts back. */
+export type HostPick = { kind: "theme" | "mode" };
+
+export interface ThemeDesignerHost {
+  /** The theme in use now, on the appearance shown, as six colours for each appearance. */
+  current(): DesignedTheme;
+  /** Whether the theme in use is one the designer made, as the store keeps it. */
+  designed?(): boolean;
+  /** The picks Undo can step back through, oldest first; the same list until one is made. */
+  picks?(): readonly HostPick[];
+  /** What undoing the last pick brings back: the theme's name, or the mode's ("Dark"). */
+  backTo?(): string | undefined;
+  /** The last pick undone: what was in use before it. */
+  undoPick?(): void;
+  /** Called as the picks or the theme in use change. */
+  subscribe?(listener: () => void): () => void;
+  /**
+   * Saves `theme` as a new theme and uses it across the app at once; or the store's own plain line
+   * for why it didn't.
+   */
+  keep(theme: DesignedTheme): KeptTheme | { refused: string };
+  /**
+   * Saves `theme`'s colours over the theme in use, which keeps its name, as Edit theme does. A
+   * built-in theme can't change: a copy of it is made first (`copied`), as Customize a copy does,
+   * and later refinements save over that copy.
+   */
+  refine(theme: DesignedTheme): (KeptTheme & { copied: boolean }) | { refused: string };
+}

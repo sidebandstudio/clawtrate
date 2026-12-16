@@ -20,7 +20,13 @@ import type {
   PermissionRuleValue,
   PermissionUpdate,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentEvent, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
+import type {
+  AgentEvent,
+  RequestAction,
+  RequestAnswer,
+  RequestEvent,
+  RequestOption,
+} from "../adapter.ts";
 import { isFileInside } from "../paths.ts";
 import { fromFolder, OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
 import { engineCard, runsWithNoCard, type EngineServer } from "../engine-tools.ts";
@@ -190,15 +196,25 @@ export class Asks {
     const choices = always
       ? [ALLOW_ONCE, ALWAYS_ALLOW, DECLINE_OPTION]
       : [ALLOW_ONCE, DECLINE_OPTION];
-    const event = request(
-      turnId,
-      toolUseID,
-      "approval",
+    const event =
       engineTool === undefined
-        ? approvalPrompt(toolName, input, options)
-        : engineCard(this.#engine!, engineTool, input, count),
-      choices,
-    );
+        ? request(
+            turnId,
+            toolUseID,
+            "approval",
+            approvalPrompt(toolName, input, options),
+            choices,
+            {
+              action: approvalAction(toolName, input, options),
+            },
+          )
+        : request(
+            turnId,
+            toolUseID,
+            "approval",
+            engineCard(this.#engine!, engineTool, input, count),
+            choices,
+          );
     const answer = await this.#wait(event, false, options.signal);
     const choice = answer && "optionId" in answer ? answer.optionId : DECLINE;
     if (choice === ALLOW_ONCE.id) {
@@ -368,8 +384,9 @@ function request(
   kind: "question" | "approval",
   prompt: string,
   options: readonly RequestOption[],
+  extra: Pick<RequestEvent, "action"> = {},
 ): RequestEvent {
-  return { type: "request", turnId, id, kind, prompt, options, status: "open" };
+  return { type: "request", turnId, id, kind, prompt, options, status: "open", ...extra };
 }
 
 function readQuestions(input: Record<string, unknown>): Question[] {
@@ -403,4 +420,19 @@ function approvalPrompt(
   if (options.title) return options.title;
   const named = [options.displayName, options.description].filter(Boolean).join(": ");
   return named || toolName;
+}
+
+/** What the call does, for the app's plain words: the command it runs, the file it writes, or the tool. */
+function approvalAction(
+  toolName: string,
+  input: Record<string, unknown>,
+  options: ToolOptions,
+): RequestAction {
+  if (typeof input.command === "string" && input.command.trim() !== "") {
+    return { kind: "command", command: input.command };
+  }
+  const field = WRITE_TOOLS.get(toolName);
+  if (field === undefined) return { kind: "tool", tool: options.displayName || toolName };
+  const path = shownPath(input[field]);
+  return { kind: "file_change", ...(path === undefined ? {} : { paths: [path] }) };
 }

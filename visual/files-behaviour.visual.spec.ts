@@ -25,30 +25,47 @@ test.describe("the pane's tab bar", () => {
     page,
   }) => {
     await openFixture(page, `${FILES}&files=loaded`, "light");
-    await expect(tabs(page)).toHaveText(["Details", "Files", "Computer", "Settings"]);
+    await expect(tabs(page)).toHaveText(["Library", "Instructions", "Details", "Computer"]);
     await expect(bar(page)).toHaveAttribute("data-fit", "normal");
     await expect(bar(page)).not.toHaveAttribute("data-clip", /.*/);
     expect(
       await tabs(page)
         .first()
         .evaluate((tab) => getComputedStyle(tab).paddingLeft),
-    ).toBe("14px");
+    ).toBe("10px");
   });
 
   test("F-152: tabs never wrap or shorten; padding narrows first, then the row scrolls with the chosen tab in view and a fade only at a clipped edge", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=details`, "light");
+    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=files`, "light");
     const heights = async () => tabs(page).evaluateAll((all) => all.map((tab) => tab.clientHeight));
     const before = await heights();
-    // A text size at which narrower padding is enough.
-    await page.addStyleTag({ content: ".work-panel .tab { font-size: 17px; }" });
+    // A text size at which narrower padding is enough: the first, a quarter pixel at a time, at
+    // which the tabs no longer fit at their own padding. Which size that is depends on how the
+    // words are drawn (macOS and Linux differ by a fraction), so it is found, not written down.
+    const drawn = () =>
+      page.evaluate(
+        () =>
+          new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          ),
+      );
+    const own = await tabs(page)
+      .first()
+      .evaluate((tab) => parseFloat(getComputedStyle(tab).fontSize));
+    await expect(bar(page)).toHaveAttribute("data-fit", "normal");
+    for (let size = own + 0.25; size < 24; size += 0.25) {
+      await page.addStyleTag({ content: `.work-panel .tab { font-size: ${size}px; }` });
+      await drawn();
+      if ((await bar(page).getAttribute("data-fit")) !== "normal") break;
+    }
     await expect(bar(page)).toHaveAttribute("data-fit", "narrow");
     expect(
       await tabs(page)
         .first()
         .evaluate((tab) => getComputedStyle(tab).paddingLeft),
-    ).toBe("10px");
+    ).toBe("7px");
     await expect(bar(page)).not.toHaveAttribute("data-clip", /.*/);
     // Larger still: the row scrolls; the chosen tab, at the start, leaves only the end clipped.
     await page.addStyleTag({ content: ".work-panel .tab { font-size: 24px; }" });
@@ -60,11 +77,11 @@ test.describe("the pane's tab bar", () => {
       expect(await tab.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("nowrap");
     }
     expect((await heights()).every((height) => height === before[0])).toBe(true);
-    // End moves to Settings and scrolls it into view: only the start is clipped now.
+    // End moves to Computer and scrolls it into view: only the start is clipped now.
     await tabs(page).first().focus();
     await page.keyboard.press("End");
-    await expect(page.getByRole("tab", { name: "Settings" })).toBeFocused();
-    await expect(page.getByRole("tab", { name: "Settings" })).toHaveAttribute(
+    await expect(page.getByRole("tab", { name: "Computer" })).toBeFocused();
+    await expect(page.getByRole("tab", { name: "Computer" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -75,16 +92,16 @@ test.describe("the pane's tab bar", () => {
         const box = tab.getBoundingClientRect();
         return box.left >= row.left - 1 && box.right <= row.right + 1;
       });
-    expect(await inView("Settings")).toBe(true);
+    expect(await inView("Computer")).toBe(true);
     // Left moves back across all four, each kept in view; Home goes to the start.
-    for (const name of ["Computer", "Files", "Details"]) {
+    for (const name of ["Details", "Instructions", "Library"]) {
       await page.keyboard.press("ArrowLeft");
       await expect(page.getByRole("tab", { name })).toBeFocused();
       expect(await inView(name)).toBe(true);
     }
     await page.keyboard.press("End");
     await page.keyboard.press("Home");
-    await expect(page.getByRole("tab", { name: "Details" })).toBeFocused();
+    await expect(page.getByRole("tab", { name: "Library" })).toBeFocused();
     await expect(bar(page)).toHaveAttribute("data-clip", "end");
   });
 
@@ -92,10 +109,16 @@ test.describe("the pane's tab bar", () => {
     page,
   }) => {
     await openFixture(page, `${FILES}&files=loaded`, "light");
-    await expect(page.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "Library" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await page.getByRole("button", { name: "Close work panel" }).last().click();
     await page.getByRole("button", { name: "Show work panel" }).click();
-    await expect(page.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "Library" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 });
 
@@ -111,24 +134,55 @@ test.describe("the Files tab", () => {
     await expect(changed).toHaveText(["usage.png", "disk-2026-11-16.md", "media-box.md"]);
     const read = filesPanel(page).getByRole("list", { name: "Read" }).locator(".file-name");
     await expect(read.first()).toHaveText("transcode.log");
-    await expect(filesPanel(page).locator(".file-row").last()).toContainText("Otto's workspace");
+    await expect(filesPanel(page).locator(".file-row").last()).toHaveAccessibleName(
+      "Otto's workspace, all files, by folder",
+    );
     await expect(row(page, "disk-2026-11-16.md")).toHaveAccessibleName(
       /^disk-2026-11-16\.md, in notes, 293 B, changed .+, changed last run$/,
     );
   });
 
-  test("F-152: past 12 files a filter narrows the files listed, and says it cannot reach those that didn't fit", async ({
+  test("Workspace is one row held at the Library's foot: the folder, its word and the chevron, named in full; the lists scroll above it", async ({
+    page,
+  }) => {
+    await openFixture(page, `${FILES}&files=loaded`, "light");
+    await listed(page);
+    const foot = filesPanel(page).locator(".files-foot");
+    const workspace = foot.getByRole("button", { name: "Otto's workspace, all files, by folder" });
+    await expect(workspace).toHaveText("Workspace");
+    await expect(foot.getByRole("heading")).toHaveCount(0);
+    await expect(foot.locator(".file-row")).toHaveCount(1);
+    const bottoms = () =>
+      page.evaluate(() => {
+        const pane = document.querySelector(".work-sections")!;
+        const held = document.querySelector(".files-foot")!;
+        return {
+          pane: Math.round(pane.getBoundingClientRect().bottom),
+          foot: Math.round(held.getBoundingClientRect().bottom),
+          scrolls: pane.scrollHeight > pane.clientHeight,
+        };
+      });
+    const before = await bottoms();
+    expect(before.scrolls).toBe(true);
+    expect(before.foot).toBe(before.pane);
+    await page.locator(".work-sections").evaluate((pane) => pane.scrollTo({ top: 120 }));
+    await expect.poll(async () => (await bottoms()).foot).toBe(before.pane);
+    // Last in the keyboard's order, as it was.
+    await expect(filesPanel(page).locator(".file-row").last()).toHaveAccessibleName(
+      "Otto's workspace, all files, by folder",
+    );
+  });
+
+  test("F-152: the Library's search narrows the files listed, and says it cannot reach those that didn't fit", async ({
     page,
   }) => {
     await openFixture(page, `${FILES}&files=many`, "light");
     await listed(page);
     const note = filesPanel(page).locator(".files-note");
     await expect(note).toHaveText(
-      "7 more of this task's files didn't fit here. The filter searches only the files listed above.",
+      "7 more of this task's files didn't fit here. Search covers only the files listed above.",
     );
-    await filesPanel(page)
-      .getByRole("searchbox", { name: "Filter this task's files by name" })
-      .fill("rotate-0");
+    await filesPanel(page).getByRole("searchbox", { name: "Search library" }).fill("rotate-0");
     await expect(
       filesPanel(page).getByRole("list", { name: "Read" }).locator(".file-name"),
     ).toHaveCount(9);
@@ -394,7 +448,7 @@ test.describe("the Files tab", () => {
     await expect(failed).toHaveCount(0);
   });
 
-  test("F-449: a file no reader sends shows its facts and the limit it met, and offers no Download", async ({
+  test("F-449: a file no reader sends shows its facts and the limit it met, and offers no Save", async ({
     page,
   }) => {
     await openFixture(page, `${FILES}&files=loaded`, "light");
@@ -403,33 +457,33 @@ test.describe("the Files tab", () => {
     await expect(cannot.locator("dt")).toHaveText(["Name", "Size", "Modified", "Folder"]);
     await expect(cannot.locator("dd").nth(1)).toHaveText("3.4 MB");
     await expect(cannot).toContainText(
-      "transcode.log is 3.4 MB. The gateway's file readers send text up to 256 KB, so it can't be shown or downloaded here.",
+      "transcode.log is 3.4 MB. The gateway's file readers send text up to 256 KB, so it can't be shown or saved here.",
     );
-    await expect(page.getByRole("button", { name: /^Download/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Save/ })).toHaveCount(0);
     await page.getByRole("button", { name: "Back to this task's files" }).click();
     await openRow(page, "receipts.pdf");
-    await expect(page.getByTestId("reader-cannot")).toContainText("application/pdf");
+    await expect(page.getByTestId("reader-cannot")).toContainText("TypePDF");
     await expect(page.getByTestId("reader-cannot")).toContainText(
-      "receipts.pdf isn't text or media. None of the gateway's file readers sends files like this, so it can't be shown or downloaded here.",
+      "receipts.pdf isn't text or media. None of the gateway's file readers sends files like this, so it can't be shown or saved here.",
     );
-    await expect(page.getByRole("button", { name: /^Download/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Save/ })).toHaveCount(0);
     await page.getByRole("button", { name: "Back to this task's files" }).click();
     await openRow(page, "cache-walkthrough.mp4");
     await expect(page.getByTestId("reader-cannot")).toContainText(
-      "cache-walkthrough.mp4 is 14 MB. The gateway sends recordings and videos from a task's folder up to 1 MB, so it can't be played or downloaded here.",
+      "cache-walkthrough.mp4 is 14 MB. The gateway sends recordings and videos from a task's folder up to 1 MB, so it can't be played or saved here.",
     );
   });
 
-  test("F-449: a picture that arrived but this device can't display says so, apart from what can't be fetched, and keeps Download", async ({
+  test("F-449: a picture that arrived but this device can't display says so, apart from what can't be fetched, and keeps Save", async ({
     page,
   }) => {
     await openFixture(page, `${FILES}&files=loaded`, "light");
     await openRow(page, "scan.heic");
     await expect(page.getByTestId("reader-unrendered")).toHaveText(
-      "scan.heic arrived from the gateway, but this device can't display this picture. It is image/heic, 2 KB; Download saves it as it is.",
+      "scan.heic arrived from the gateway, but this device can't display this picture. It is image/heic, 2 KB; Save gives the file as it is.",
     );
     await expect(page.getByTestId("reader-cannot")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Download scan.heic" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save scan.heic" })).toBeVisible();
   });
 
   test("F-449: in a repository-backed task a video says the repository sends only text and pictures", async ({
@@ -438,11 +492,11 @@ test.describe("the Files tab", () => {
     await openFixture(page, `${FILES}&files=repo`, "light");
     await openRow(page, "cache-walkthrough.mp4");
     await expect(page.getByTestId("reader-cannot")).toContainText(
-      "This task works in a repository the gateway keeps. The gateway sends only text and pictures from it, so cache-walkthrough.mp4 can't be played or downloaded here.",
+      "This task works in a repository the gateway keeps. The gateway sends only text and pictures from it, so cache-walkthrough.mp4 can't be played or saved here.",
     );
   });
 
-  test("F-319: Download saves exactly the bytes the reader supplied, under the file's name", async ({
+  test("F-319: Save saves exactly the bytes the reader supplied, under the file's name", async ({
     page,
   }) => {
     await openFixture(page, `${FILES}&files=loaded`, "light");
@@ -452,7 +506,7 @@ test.describe("the Files tab", () => {
       .evaluate((img: HTMLImageElement) => img.src.split(",")[1]!);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "Download usage.png" }).click(),
+      page.getByRole("button", { name: "Save usage.png" }).click(),
     ]);
     expect(download.suggestedFilename()).toBe("usage.png");
     const saved = readFileSync((await download.path())!);
@@ -465,7 +519,7 @@ test.describe("the Files tab", () => {
     const text = await page.locator(".code-view .lc").allTextContents();
     const [second] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "Download media-box.md" }).click(),
+      page.getByRole("button", { name: "Save media-box.md" }).click(),
     ]);
     expect(second.suggestedFilename()).toBe("media-box.md");
     expect(readFileSync((await second.path())!, "utf8")).toBe(`${text.join("\n")}\n`);
@@ -506,8 +560,8 @@ test.describe("the Files tab", () => {
     );
     expect(size[0]).toBe(64);
     expect(size[1]).toBeGreaterThan(0);
-    // Download is offered for content the reader supplied.
-    await expect(page.getByRole("button", { name: "Download rack-clip.webm" })).toBeVisible();
+    // Save is offered for content the reader supplied.
+    await expect(page.getByRole("button", { name: "Save rack-clip.webm" })).toBeVisible();
   });
 
   test("F-152: markdown opens on Preview, and the views switch with the arrow keys", async ({
@@ -548,7 +602,9 @@ test.describe("the Files tab", () => {
   }) => {
     await openFixture(page, `${FILES}&files=loaded`, "light");
     await listed(page);
-    await filesPanel(page).locator(".file-row", { hasText: "Otto's workspace" }).click();
+    await filesPanel(page)
+      .getByRole("button", { name: "Otto's workspace, all files, by folder" })
+      .click();
     await expect(page.getByRole("heading", { name: "Otto's workspace" })).toBeFocused();
     const names = filesPanel(page).locator(".file-list .file-name");
     await expect(names).toHaveText(["charts", "logs", "notes", "AGENTS.md", "inventory.md"]);
@@ -683,7 +739,10 @@ test.describe("from a step to its file, and back", () => {
     const step = page.locator('.transcript [data-call="c6"]');
     await step.locator(":scope > summary").click();
     await step.getByRole("button", { name: "Open disk-2026-11-16.md in the Work pane" }).click();
-    await expect(page.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "Library" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await expect(page.getByRole("heading", { name: "disk-2026-11-16.md" })).toBeFocused();
     await expect(page.getByRole("tab", { name: "Changes" })).toHaveAttribute(
       "aria-selected",

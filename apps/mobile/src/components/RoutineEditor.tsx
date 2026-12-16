@@ -56,7 +56,7 @@ import { CheckIcon, ChevronIcon, CloseIcon } from "./icons.tsx";
 import { KeyboardPadding } from "./KeyboardPadding.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
-import { Button, Choice, PageTitle, RoundButton, SHEET_TURNS, Txt } from "./ui.tsx";
+import { Button, Choice, PageTitle, RoundButton, secondaryLine, SHEET_TURNS, Txt } from "./ui.tsx";
 
 export type RoutineEditorTarget =
   { mode: "new"; botId: string } | { mode: "edit"; routine: Routine };
@@ -345,7 +345,7 @@ export function RoutineEditor({
       onClose();
   }, [gateway, connection.gatewayId, onClose]);
 
-  const errors: Problems = checkedAt === null ? {} : problems(draft, checkedAt, on);
+  const errors: Problems = checkedAt === null ? {} : problems(draft, checkedAt);
   const bot = bots.find((each) => each.id === draft.botId);
   const botName = redact(bot?.name ?? draft.botId);
   const deleted = id !== null && (gone || removed || (read.status === "ready" && !read.value));
@@ -408,7 +408,7 @@ export function RoutineEditor({
     dismissKeyboard();
     const submittedAt = nowMs();
     setCheckedAt(submittedAt);
-    const found = problems(draft, submittedAt, on);
+    const found = problems(draft, submittedAt);
     if (Object.keys(found).length > 0) {
       focusError(found);
       return;
@@ -846,6 +846,7 @@ export function RoutineEditor({
                         paddingVertical: S["space-2"],
                         borderRadius: S["radius-md"],
                         backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
+                        ...secondaryLine(c),
                       })}
                     >
                       <Txt weight="medium" style={{ flex: 1 }}>
@@ -1248,6 +1249,7 @@ export function RoutineEditor({
                           paddingVertical: S["space-2"],
                           borderRadius: S["radius-md"],
                           backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
+                          ...secondaryLine(c),
                         })}
                       >
                         <Txt weight="medium" style={{ flex: 1 }}>

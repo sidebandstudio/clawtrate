@@ -1,5 +1,5 @@
 // Exposes a narrow, typed IPC surface to the renderer. No Node or Electron
-// objects cross the bridge, only plain data, nine functions and the platform name.
+// objects cross the bridge.
 
 import type {
   DesktopUpdates,
@@ -17,17 +17,22 @@ import type {
   OpenPictureResult,
   SaveResult,
 } from "@clawtrate/core";
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
+import type { MenuShortcut } from "../main/application-menu.ts";
 
 export type DesktopHostApi = {
   desktopUpdates: DesktopUpdates;
   platform: string;
+  /** The page's zoom: 2 after zooming in to 200%. */
+  zoomFactor(): number;
   hello(): Promise<{ info: HostInfo; state: ClawtrateState }>;
   /** Resolves with the command's answer (see `BridgeResultFor`). */
   send(command: BridgeCommand): Promise<unknown>;
   onState(listener: (state: ClawtrateState) => void): () => void;
-  /** The number of unread tasks, for the dock or taskbar badge. */
+  /** The number of waiting or unread tasks, for the dock or taskbar badge. */
   setBadge(count: number): void;
+  /** The page's background, `#rrggbb`, for the window to show before the page draws. */
+  setBackground(color: string): void;
   /** Hand a file's bytes to the main process for a later message. */
   attach(file: { name: string; type: string; data: ArrayBuffer }): Promise<AttachmentInfo>;
   /** Save bytes the Work pane holds to a file the person chooses in the system's save dialog. */
@@ -49,6 +54,7 @@ export type DesktopHostApi = {
   gatewayWelcomeSeen(): Promise<void>;
   /** Each Clawtrate link the app receives, validated by the main process, once. */
   onChatLink(listener: (link: ChatLinkDelivery) => void): () => void;
+  onMenuShortcut(listener: (shortcut: MenuShortcut) => void): () => void;
   /**
    * System notifications: each bot's switch, quiet hours, the tasks' own settings, the system's
    * answer, and the one chosen.
@@ -140,6 +146,7 @@ function invokeUpdateTrack(
 
 const api: DesktopHostApi = {
   platform: process.platform,
+  zoomFactor: () => webFrame.getZoomFactor(),
   notifications: {
     get: () => ipcRenderer.invoke("clawtrate:notifications:get"),
     setBot: (botId, on) => ipcRenderer.invoke("clawtrate:notifications:set", botId, on),
@@ -207,6 +214,12 @@ const api: DesktopHostApi = {
     return () => ipcRenderer.removeListener("clawtrate:state", handler);
   },
   setBadge: (count) => ipcRenderer.send("clawtrate:badge", count),
+  setBackground: (color) => ipcRenderer.send("clawtrate:background", color),
+  onMenuShortcut(listener) {
+    const handler = (_event: IpcRendererEvent, shortcut: MenuShortcut) => listener(shortcut);
+    ipcRenderer.on("clawtrate:shortcut", handler);
+    return () => ipcRenderer.removeListener("clawtrate:shortcut", handler);
+  },
   onChatLink(listener) {
     // Each subscription is its own, even for a listener given twice.
     const subscribed = (link: ChatLinkDelivery) => listener(link);

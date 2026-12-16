@@ -47,7 +47,10 @@ function home() {
   return { own, sent, other, engine, loose, linkedFile, linkedFolder, hardLinked };
 }
 
-const options = (n: number, more: { readonly title?: string } = {}): ToolOptions => ({
+const options = (
+  n: number,
+  more: { readonly title?: string; readonly displayName?: string } = {},
+): ToolOptions => ({
   signal: new AbortController().signal,
   toolUseID: `tool-${n}`,
   requestId: `request-${n}`,
@@ -62,7 +65,7 @@ async function decided(
   n: number,
   toolName: string,
   input: Record<string, unknown>,
-  more: { readonly title?: string } = {},
+  more: { readonly title?: string; readonly displayName?: string } = {},
 ): Promise<"allowed" | RequestEvent> {
   const result = asks.decide("turn-1", toolName, input, options(n, more));
   const raised = events.find(
@@ -190,6 +193,52 @@ describe("an approval of a file", () => {
         prompt: title,
       });
     }
+  });
+});
+
+describe("F-721: what an approval asks to do", () => {
+  const asking = () => {
+    const events: AgentEvent[] = [];
+    return { events, asks: new Asks((event) => events.push(event), true) };
+  };
+  const ask = (
+    toolName: string,
+    input: Record<string, unknown>,
+    more: { readonly title?: string; readonly displayName?: string } = {},
+  ) => {
+    const { events, asks } = asking();
+    return decided(asks, events, 1, toolName, input, more);
+  };
+
+  it("is the command a call runs, with the prompt as before", async () => {
+    const command = "rm -rf ~/Downloads/old-receipts";
+    expect(await ask("Bash", { command })).toMatchObject({
+      prompt: command,
+      action: { kind: "command", command },
+    });
+  });
+
+  it("is a change of the file a writing tool names, shown as its path is", async () => {
+    expect(await ask("Edit", { file_path: "/work/notes.md" })).toMatchObject({
+      action: { kind: "file_change", paths: ["/work/notes.md"] },
+    });
+    expect(await ask("NotebookEdit", { notebook_path: "/work/plot.ipynb" })).toMatchObject({
+      action: { kind: "file_change", paths: ["/work/plot.ipynb"] },
+    });
+    // A path it cannot show as it is names no file.
+    const request = await ask("Write", { file_path: "/tmp/a\nb.txt" }, { title: "Write" });
+    expect((request as RequestEvent).action).toEqual({ kind: "file_change" });
+  });
+
+  it("is any other tool by Claude Code's name for it, or the tool's own", async () => {
+    const url = "https://example.com";
+    expect(await ask("WebFetch", { url }, { displayName: "Fetch" })).toMatchObject({
+      action: { kind: "tool", tool: "Fetch" },
+    });
+    expect(await ask("Read", { file_path: "/work/notes.md" })).toMatchObject({
+      prompt: "Read: /work/notes.md",
+      action: { kind: "tool", tool: "Read" },
+    });
   });
 });
 

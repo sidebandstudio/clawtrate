@@ -6,6 +6,9 @@ import type { Budget, BudgetCount, UsageFigure, UsageReport } from "@clawtrate/c
 import { describe, expect, it } from "vitest";
 import { clock } from "../src/bots/words.ts";
 import {
+  NO_LIMITS,
+  noLimitsLine,
+  quietAgents,
   barText,
   botBars,
   botsLeftOut,
@@ -348,5 +351,36 @@ describe("a provider's limit, in the app's words", () => {
       limitWords("Claude", { label: "Opus", usedPercent: 40, resetAt: null }, null).heading,
     ).toBe("Claude · Opus");
     expect(week.spoken).toBe("OpenAI's weekly limit: 92% used");
+  });
+});
+
+describe("an agent that never reports its limits", () => {
+  it("has one line naming them, and is OpenCode, Kiro and GitHub Copilot", () => {
+    expect(NO_LIMITS).toEqual(["opencode", "kiro", "copilot"]);
+    expect(noLimitsLine(["opencode"])).toBe("OpenCode doesn't report its limits.");
+    expect(noLimitsLine(["opencode", "kiro"])).toBe("OpenCode and Kiro don't report their limits.");
+    expect(noLimitsLine(["opencode", "kiro", "newer"])).toBe(
+      "OpenCode, Kiro and newer don't report their limits.",
+    );
+    expect(noLimitsLine(["copilot"])).toBe("GitHub Copilot doesn't report its limits.");
+  });
+
+  it("names one only once it is installed on the engine's computer", () => {
+    const providers = [{ provider: "codex" }, { provider: "opencode" }];
+    const row = (state: string) => [{ agent: "opencode" as const, state } as never];
+    for (const state of ["ready", "unknown", "not-signed-in"])
+      expect(quietAgents(providers, row(state)), state).toEqual(["opencode"]);
+    for (const state of ["not-found", "looking", "unchecked"])
+      expect(quietAgents(providers, row(state)), state).toEqual([]);
+    expect(quietAgents(providers, [])).toEqual([]);
+    // Codex reports its limits: never named, whatever its row says.
+    expect(quietAgents(providers, [{ agent: "codex", state: "ready" }])).toEqual([]);
+    // Kiro installed beside OpenCode: both named, in Usage's order.
+    const both = [...providers, { provider: "kiro" }];
+    const ready = [
+      { agent: "opencode", state: "ready" },
+      { agent: "kiro", state: "ready" },
+    ] as never;
+    expect(quietAgents(both, ready)).toEqual(["opencode", "kiro"]);
   });
 });

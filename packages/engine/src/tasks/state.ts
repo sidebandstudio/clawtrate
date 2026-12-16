@@ -93,6 +93,25 @@ export function shellTasks(db: DatabaseSync): ShellTask[] {
     }));
 }
 
+/** Each bot with how many archived tasks it has, omitted when none. */
+export function withArchivedTasks<T extends { id: string }>(
+  db: DatabaseSync,
+  bots: T[],
+): (T & { archivedTasks?: number })[] {
+  const counts = new Map(
+    db
+      .prepare(
+        "SELECT bot_id, COUNT(*) AS archived FROM tasks WHERE archived_at IS NOT NULL GROUP BY bot_id",
+      )
+      .all()
+      .map((row) => [String(row.bot_id), Number(row.archived)]),
+  );
+  return bots.map((bot) => {
+    const archived = counts.get(bot.id) ?? 0;
+    return archived > 0 ? { ...bot, archivedTasks: archived } : bot;
+  });
+}
+
 /** What a person's command does to the task it touches. */
 export function markRead(db: DatabaseSync, event: StoredEvent): void {
   db.prepare("UPDATE tasks SET unread = 0 WHERE id = ?").run(event.taskId);

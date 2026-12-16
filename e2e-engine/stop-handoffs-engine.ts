@@ -30,6 +30,7 @@ import { expect, type Page } from "@playwright/test";
 import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
 import { FORBIDDEN_PORTS } from "../e2e/ports.ts";
+import { briefWords } from "./brief-words.ts";
 import {
   ScriptedAgent,
   type AgentAdapter,
@@ -233,8 +234,8 @@ export async function startStopEngine() {
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
           turns.push(turn);
-          running = turn.text;
-          script.push(handoffScript(turn.text));
+          running = briefWords(turn);
+          script.push(handoffScript(running));
           return session.startTurn(turn);
         },
         steerTurn: (steer) => session.steerTurn(steer),
@@ -443,6 +444,11 @@ export async function openMain(page: Page, e: StopEngine, bot: string) {
   await page
     .getByTestId("bot-list")
     .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .click();
+  // The bot opens where it was left; Main in its tasks is its main conversation.
+  await page
+    .getByRole("list", { name: `${bot}'s tasks` })
+    .getByTestId("main-task")
     .click();
   await expect(composer(page)).toBeVisible();
 }

@@ -22,7 +22,15 @@ import {
   type ReactNode,
 } from "react";
 import { clockTime } from "../format.ts";
-import { BackIcon, FileIcon, FolderIcon, RefreshIcon, SortIcon, WarnIcon } from "../icons.tsx";
+import {
+  BackIcon,
+  FileIcon,
+  FolderIcon,
+  RefreshIcon,
+  SearchIcon,
+  SortIcon,
+  WarnIcon,
+} from "../icons.tsx";
 import { hostReadsSave } from "../BotFiles.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
@@ -56,6 +64,9 @@ import { sentRowKey, type SentList, type SentRow } from "./sent-in-chat.ts";
 import { SentInChat } from "./SentInChat.tsx";
 import { useSentInChat } from "./useSentInChat.ts";
 import { useTaskFiles, useWorkspaceFolder, type ListState } from "./useFiles.ts";
+import { narrowing, NO_FILTER, shownFiles, type LibraryFilter } from "./library.ts";
+import { LibrarySearch } from "./LibrarySearch.tsx";
+import { TaskFileThumb, wantsThumb } from "./Thumb.tsx";
 
 export type Level =
   | { kind: "task" }
@@ -269,8 +280,12 @@ export function FilesTab({
       { kind: "task" },
       {
         kind: "file",
-        source: "task",
+        source: request.source,
         path: request.path,
+        // Search finds files only on the engine, which names them by their path in the folder.
+        ...(request.source === "workspace"
+          ? { name: request.path.split("/").pop()!, folder: folderOf(request.path) }
+          : {}),
         size: null,
         view: request.view,
         stepId: request.stepId,
@@ -411,6 +426,27 @@ export function FilesTab({
     () => (transcript ? fileMarks(transcript) : new Map<string, FileMark>()),
     [transcript],
   );
+  // The Library's search, kind and order: kept while the task's Library is open, a file opened
+  // from it and closed again included.
+  const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>(NO_FILTER);
+  // Whether the files sent before today are shown, kept as the search is.
+  const [earlierOpen, setEarlierOpen] = useState(false);
+  // A picture the task changed or read shows as itself, read as the reader reads it.
+  const thumbFor = useCallback(
+    (file: TaskFile) =>
+      file.missing || !wantsThumb(file.name, file.size)
+        ? undefined
+        : (icon: ReactNode) => (
+            <TaskFileThumb
+              bridge={bridge}
+              taskKey={taskKey}
+              path={file.path}
+              version={file.updatedAt}
+              fallback={icon}
+            />
+          ),
+    [bridge, taskKey],
+  );
 
   return (
     <div className="files" ref={rootRef} onKeyDown={onKey} data-testid="files">
@@ -420,6 +456,11 @@ export function FilesTab({
           marks={marks}
           bot={bot}
           online={online}
+          filter={libraryFilter}
+          onFilter={setLibraryFilter}
+          earlierOpen={earlierOpen}
+          onEarlier={setEarlierOpen}
+          thumbFor={thumbFor}
           transcript={transcript}
           now={now}
           sent={sent}
@@ -630,6 +671,11 @@ function TaskLevel({
   marks,
   bot,
   online,
+  filter,
+  onFilter,
+  earlierOpen,
+  onEarlier,
+  thumbFor,
   transcript,
   now,
   sent,
@@ -642,6 +688,12 @@ function TaskLevel({
   marks: Map<string, FileMark>;
   bot: string;
   online: boolean;
+  filter: LibraryFilter;
+  onFilter: (next: LibraryFilter) => void;
+  /** Whether the files sent before today show under Today. */
+  earlierOpen: boolean;
+  onEarlier: (open: boolean) => void;
+  thumbFor: (file: TaskFile) => ((icon: ReactNode) => ReactNode) | undefined;
   transcript: Transcript | undefined;
   now: number;
   sent: SentList;
@@ -651,7 +703,6 @@ function TaskLevel({
   onOpen: (file: TaskFile) => void;
   onWorkspace: () => void;
 }) {
-  const [filter, setFilter] = useState("");
   const { list, loading, error } = files;
   const all = list?.files ?? [];
   // A file being written that the list does not have yet shows at the top of Changed.
@@ -666,31 +717,48 @@ function TaskLevel({
       size: null,
       updatedAt: null,
     }));
-  const query = filter.trim().toLowerCase();
-  const matches = (file: TaskFile) => !query || file.path.toLowerCase().includes(query);
   const newest = (a: TaskFile, b: TaskFile) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
-  const changed = [
-    ...writingNew,
-    ...all.filter((file) => file.kind === "modified").sort(newest),
-  ].filter(matches);
-  const read = all
-    .filter((file) => file.kind === "read")
-    .sort(newest)
-    .filter(matches);
-  const sentRows = sent.rows.filter((row) => !query || row.file.name.toLowerCase().includes(query));
+  // A task's file is searched by its path, as the row shows its folder; one sent in chat by name.
+  const nameOf = (file: TaskFile) => file.name;
+  const pathOf = (file: TaskFile) => file.path;
+  const changed = shownFiles(
+    [...writingNew, ...all.filter((file) => file.kind === "modified").sort(newest)],
+    filter,
+    nameOf,
+    pathOf,
+  );
+  const read = shownFiles(
+    all.filter((file) => file.kind === "read").sort(newest),
+    filter,
+    nameOf,
+    pathOf,
+  );
+  const sentRows = shownFiles(sent.rows, filter, (row) => row.file.name);
   const total = all.length + writingNew.length + sent.rows.length;
+  const shown = changed.length + read.length + sentRows.length;
+  const narrowed = narrowing(filter);
   // The first group: what the bot handed over in this task (F-635).
   const sentGroup = (
-    <SentInChat list={sent} rows={sentRows} now={now} hostReads={hostReads} onOpen={onOpenSent} />
+    <SentInChat
+      list={sent}
+      rows={sentRows}
+      now={now}
+      hostReads={hostReads}
+      onOpen={onOpenSent}
+      grouped={!narrowed && filter.sort === "newest"}
+      earlierOpen={earlierOpen}
+      onEarlier={onEarlier}
+    />
   );
   const commands =
     list && transcript && commandsSince(transcript, list.checkedAt)
       ? `${bot} ran commands since then. A refresh shows what they changed in the files listed here; a file only a command created isn't listed here, but is in ${bot}'s workspace.`
       : null;
 
+  // One row held at the Library's foot, the lists scrolling above it: the folder, "Workspace" and
+  // the chevron. Its name says whose workspace it is and what it holds.
   const workspaceRow = (
-    <>
-      <h3>Workspace</h3>
+    <div className="files-foot">
       <ul className="file-list files-workspace" onKeyDown={onRowKeys}>
         <li>
           <button
@@ -703,14 +771,12 @@ function TaskLevel({
             <span className="file-icon" aria-hidden="true">
               <FolderIcon />
             </span>
-            <span className="file-name">{bot}'s workspace</span>
-            <span className="file-time" />
-            <span className="file-sub">All files, by folder</span>
+            <span className="file-name">Workspace</span>
             <BackIcon className="chevron forward" />
           </button>
         </li>
       </ul>
-    </>
+    </div>
   );
 
   const form = taskListForm(files);
@@ -761,31 +827,24 @@ function TaskLevel({
           </button>
         </div>
       )}
-      {total > FILTER_FROM && (
-        <div className="files-filter">
-          <input
-            className="input"
-            type="search"
-            placeholder="Filter by name"
-            aria-label="Filter this task's files by name"
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && filter) {
-                event.preventDefault();
-                event.stopPropagation();
-                setFilter("");
-              }
-            }}
-          />
-          {query && (
-            <p role="status">
-              {changed.length + read.length + sentRows.length} of {total} files
-            </p>
-          )}
-        </div>
+      {total > 0 && (
+        <LibrarySearch
+          filter={filter}
+          onFilter={onFilter}
+          status={narrowed ? `${shown} of ${total} files` : null}
+        />
       )}
-      {total === 0 ? (
+      {total > 0 && shown === 0 ? (
+        <div className="work-empty" data-testid="library-no-match">
+          <span className="empty-mark">
+            <SearchIcon />
+          </span>
+          <h3>No matching files</h3>
+          <button type="button" className="button" onClick={() => onFilter(NO_FILTER)}>
+            Show all files
+          </button>
+        </div>
+      ) : total === 0 ? (
         <div className="work-empty">
           <span className="empty-mark">
             <FileIcon />
@@ -798,12 +857,13 @@ function TaskLevel({
           {sentGroup}
           {changed.length > 0 && (
             <FileGroup
-              title="Changed"
+              title="Changed in this task"
               files={changed}
               marks={marks}
               bot={bot}
               now={now}
               onOpen={onOpen}
+              thumbFor={thumbFor}
             />
           )}
           {read.length > 0 && (
@@ -814,6 +874,7 @@ function TaskLevel({
               bot={bot}
               now={now}
               onOpen={onOpen}
+              thumbFor={thumbFor}
             />
           )}
           {list && (list.incomplete || list.omitted > 0) && (
@@ -821,7 +882,7 @@ function TaskLevel({
               {list.incomplete
                 ? "More of this task's files didn't fit here."
                 : `${list.omitted} more of this task's files didn't fit here.`}{" "}
-              The filter searches only the files listed above.
+              Search covers only the files listed above.
             </p>
           )}
         </div>
@@ -838,6 +899,7 @@ function FileGroup({
   bot,
   now,
   onOpen,
+  thumbFor,
 }: {
   title: string;
   files: TaskFile[];
@@ -845,6 +907,7 @@ function FileGroup({
   bot: string;
   now: number;
   onOpen: (file: TaskFile) => void;
+  thumbFor: (file: TaskFile) => ((icon: ReactNode) => ReactNode) | undefined;
 }) {
   return (
     <>
@@ -863,6 +926,7 @@ function FileGroup({
             bot={bot}
             now={now}
             onOpen={() => onOpen(file)}
+            thumb={thumbFor(file)}
           />
         ))}
       </ul>
@@ -923,12 +987,15 @@ function FolderLevel({
     if (menu) menuRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
   }, [menu]);
   const title = path ? (name ?? path.split("/").pop()!) : `${bot}'s workspace`;
+  const [filter, setFilter] = useState("");
+  const query = filter.trim().toLowerCase();
   const sorted = [...folder.entries].sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
     if (sort === "modified")
       return (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.name.localeCompare(b.name);
     return a.name.localeCompare(b.name);
   });
+  const shown = query ? sorted.filter((entry) => entry.name.toLowerCase().includes(query)) : sorted;
   const partial = folder.entries.length < folder.totalEntries;
   const moreRef = useRef<HTMLButtonElement>(null);
   return (
@@ -1048,11 +1115,37 @@ function FolderLevel({
               </button>
             </div>
           )}
+          {/* Kept while it filters, so a folder that shrank can still be shown whole again. */}
+          {(folder.entries.length > FILTER_FROM || filter !== "") && (
+            <div className="files-filter">
+              <input
+                className="input"
+                type="search"
+                placeholder="Filter by name"
+                aria-label="Filter this folder by name"
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && filter) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setFilter("");
+                  }
+                }}
+              />
+              {query && (
+                <p role="status">
+                  {shown.length} of {folder.entries.length.toLocaleString("en-US")}{" "}
+                  {partial ? "loaded items" : "items"}
+                </p>
+              )}
+            </div>
+          )}
           {sorted.length === 0 ? (
             <p className="files-note">This folder is empty.</p>
           ) : (
             <ul className="file-list" onKeyDown={onRowKeys} aria-label={title}>
-              {sorted.map((entry) => (
+              {shown.map((entry) => (
                 <FileRow
                   key={entry.path}
                   rowKey={`folder:${entry.path}`}

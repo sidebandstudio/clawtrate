@@ -261,7 +261,7 @@ describe("a bot's Settings on the engine", () => {
   });
 });
 
-describe("Ask before changes", () => {
+describe("Model and permissions", () => {
   const bound = () =>
     foldAccounts(
       { ...initialState, connection: connectionOf(true) },
@@ -271,6 +271,27 @@ describe("Ask before changes", () => {
     ).accounts;
   const switchOf = (html: string) =>
     /<button[^>]*data-testid="bot-ask-first-switch"[^>]*>/.exec(html)?.[0] ?? null;
+
+  it("F-042: the Model heading names the picker once and the picker keeps its accessible name", () => {
+    const html = draw(true, "ready", bound());
+    expect(html).toContain('aria-label="Model: Codex\'s default"');
+    expect(html).toContain('<h3 class="b-tabgroup">Model</h3>');
+    expect(html).not.toContain("<small>Model</small>");
+  });
+
+  it("F-042: Permissions follows Model and contains Ask before changes, then More starts with Memory", () => {
+    const html = draw(true, "ready", bound());
+    const groups = html.split('<h3 class="b-tabgroup">');
+    expect(groups.slice(1).map((group) => group.split("</h3>")[0])).toEqual([
+      "About",
+      "Model",
+      "Permissions",
+      "More",
+    ]);
+    expect(groups[2]).toContain('data-testid="model-select"');
+    expect(groups[3]).toContain('data-testid="bot-ask-first"');
+    expect(groups[4]).toContain('data-bs="memory"');
+  });
 
   it("is a switch on the engine, on exactly while the bot's record says it asks", () => {
     const off = draw(true, "ready", bound(), { bot: { ...BOT, permissions: "full" } });

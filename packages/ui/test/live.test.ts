@@ -304,6 +304,21 @@ describe("the composer during a run", () => {
     expect(sendName(held.mode)).toBe("Hold until you answer");
   });
 
+  it("F-468: an engine question left open after its run ends never holds a later message", () => {
+    const engine = { ...otto, engine: true };
+    for (const state of ["stopped", "failed", "completed"] as const) {
+      const ended = run({ state, pendingCards: [{ id: "q-1", kind: "question", since: NOW }] });
+      const open = transcript([ended], { questions: [question()] });
+      expect(composerFor(open, engine)).toMatchObject({
+        mode: "send",
+        menu: "idle",
+        modeWord: null,
+      });
+      const next = transcript([ended, run({ id: "run-2" })], { questions: [question()] });
+      expect(composerFor(next, engine).mode).toBe("steer");
+    }
+  });
+
   it("F-421 F-097: while a run is stopping a message is queued, Stop is gone and the composer says Stopping…", () => {
     const stopping = run({ state: "stopping", stopRequestedAt: NOW });
     expect(composerFor(transcript([stopping]), otto)).toMatchObject({

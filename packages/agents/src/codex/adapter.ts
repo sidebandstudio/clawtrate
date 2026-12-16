@@ -5,6 +5,8 @@ import type {
   AgentCapabilities,
   AgentLook,
   AgentSession,
+  AskOnceAnswer,
+  AskOnceInput,
   DeviceSignInStart,
   LookInput,
   NameTaskInput,
@@ -12,10 +14,12 @@ import type {
   ProgramLaunch,
 } from "../adapter.ts";
 import { COULD_NOT_LOOK } from "../adapter.ts";
+import { ASK_DEADLINE_MS } from "../ask.ts";
 import type { Clock } from "../clock.ts";
 import { ProgramNotFoundError } from "../find.ts";
 import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
 import {
+  codexAskCall,
   codexLaunch,
   codexNameCall,
   codexToolServerList,
@@ -169,21 +173,12 @@ export class CodexAdapter implements AgentAdapter {
    * Its last message on stdout is the name. The person's tool servers are listed first, so the
    * call can turn each off; when they cannot be listed, it runs without that list.
    */
-  async nameTask(input: NameTaskInput): Promise<string> {
+  async nameTask(input: NameTaskInput): Promise<string | undefined> {
     const program = "Codex";
     const start = this.#options.startProgram ?? spawnProgram;
     const { codexPath } = this.#options;
     return withDeadline(program, input, async (signal) => {
-      const toolServers = await withDeadline(
-        program,
-        { deadlineMs: CODEX_TOOL_SERVER_LIST_MS, signal },
-        async (listing) => {
-          const call = codexToolServerList(input, codexPath);
-          refuseNul(call);
-          const listed = await runProgram(start, call, program, listing);
-          return listed.code === 0 ? enabledToolServers(listed.stdout) : [];
-        },
-      ).catch(() => []);
+      const toolServers = await this.#toolServers(input, signal);
       const call = codexNameCall(input, toolServers, codexPath);
       refuseNul(call);
       return nameOf(
@@ -193,5 +188,43 @@ export class CodexAdapter implements AgentAdapter {
         input.maxChars,
       );
     });
+  }
+
+  /**
+   * Its last message on stdout is the answer, as a name's is, after the same list of the person's
+   * tool servers so each is turned off. Codex's `exec` says no more of a failure than its words,
+   * so a call that ends badly fails without one.
+   */
+  async askOnce(input: AskOnceInput): Promise<AskOnceAnswer> {
+    const program = "Codex";
+    const start = this.#options.startProgram ?? spawnProgram;
+    const { codexPath } = this.#options;
+    const limits = { deadlineMs: input.deadlineMs ?? ASK_DEADLINE_MS, signal: input.signal };
+    return withDeadline(program, limits, async (signal) => {
+      const toolServers = await this.#toolServers(input, signal);
+      const call = codexAskCall(input, toolServers, codexPath);
+      refuseNul(call);
+      const result = await runProgram(start, call, program, signal);
+      if (result.code !== 0) throw new Error(`${program} ended with code ${String(result.code)}`);
+      return { answer: result.stdout };
+    });
+  }
+
+  /** The person's enabled tool servers, so a one-call program can turn each off; none if unread. */
+  async #toolServers(
+    input: Pick<NameTaskInput, "env" | "home" | "cwd">,
+    signal: AbortSignal,
+  ): Promise<string[]> {
+    const start = this.#options.startProgram ?? spawnProgram;
+    return withDeadline(
+      "Codex",
+      { deadlineMs: CODEX_TOOL_SERVER_LIST_MS, signal },
+      async (listing) => {
+        const call = codexToolServerList(input, this.#options.codexPath);
+        refuseNul(call);
+        const listed = await runProgram(start, call, "Codex", listing);
+        return listed.code === 0 ? enabledToolServers(listed.stdout) : [];
+      },
+    ).catch(() => []);
   }
 }

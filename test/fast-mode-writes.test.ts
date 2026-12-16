@@ -38,8 +38,12 @@ describe("every place in Clawtrate that names fast mode", () => {
       "waits for the engine's list after the bot switch's save; writes none",
     "apps/mobile/src/components/FastModeRow.tsx": "the native switch and its label",
     "apps/mobile/src/components/ProfileFastMode.tsx": "the phone's bot switch",
+    "apps/mobile/src/components/DeleteBotSheet.tsx":
+      "borrows the switch row for removing the bot's folder; writes no speed",
     "apps/mobile/src/screens/BotProfile.tsx": "places the bot switch below Model and Effort",
     "apps/mobile/src/screens/TaskModel.tsx": "the phone's task switch",
+    "apps/mobile/src/screens/Settings.tsx":
+      "borrows the switch row for Show what bots say; writes no speed",
   };
   const files = (dir: string): string[] => {
     let names: string[];

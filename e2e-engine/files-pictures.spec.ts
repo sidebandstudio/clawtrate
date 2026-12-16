@@ -20,7 +20,7 @@ import { seedBot } from "./seed.ts";
 const URL = process.env.CLAWTRATE_E2E_URL!;
 
 const files = (page: Page) =>
-  page.getByTestId("work-panel").getByRole("tabpanel", { name: "Files" });
+  page.getByTestId("work-panel").getByRole("tabpanel", { name: "Library" });
 /** A row of the folder shown, by the name its label starts with. */
 const row = (page: Page, name: string) =>
   files(page).getByRole("button", { name: new RegExp(`^${name.replace(/\./g, "\\.")},`) });
@@ -63,7 +63,7 @@ test("F-446: the bot's folder is listed one folder at a time, without the engine
   ]);
 });
 
-test("F-152 F-319: a file in the bot's folder opens with its content, and Download gives its exact bytes", async ({
+test("F-152 F-319: a file in the bot's folder opens with its content, and Save gives its exact bytes", async ({
   page,
 }) => {
   const botId = await seedBot(URL, "Vervain");
@@ -79,13 +79,13 @@ test("F-152 F-319: a file in the bot's folder opens with its content, and Downlo
 
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    reader.getByRole("button", { name: "Download scratch.md" }).click(),
+    reader.getByRole("button", { name: "Save scratch.md" }).click(),
   ]);
   expect(download.suggestedFilename()).toBe("scratch.md");
   expect(readFileSync(await download.path())).toEqual(botFileBytes(botId, "notes/scratch.md"));
 });
 
-test("F-449: a file over the reader's limit says so with that limit, and has no Download", async ({
+test("F-449: a file over the reader's limit says so with that limit, and has no Save", async ({
   page,
 }) => {
   const botId = await seedBot(URL, "Madder");
@@ -94,7 +94,7 @@ test("F-449: a file over the reader's limit says so with that limit, and has no 
   await row(page, "transcode.log").click();
   const reader = files(page).getByTestId("file-reader");
   await expect(reader).toContainText("transcode.log is 5.1 MB. Files up to 5 MB are shown here.");
-  await expect(reader.getByRole("button", { name: /^Download/ })).toHaveCount(0);
+  await expect(reader.getByRole("button", { name: /^Save/ })).toHaveCount(0);
 });
 
 test("#1370: each kind in the bot's folder opens in its viewer: JSON laid out, a table, code and a picture", async ({
@@ -188,7 +188,7 @@ test("#1370: a page in the bot's folder is drawn in a frame that allows nothing:
   expect(elsewhere).toEqual([]);
 });
 
-test("a PDF, an Office file and a recording in the bot's folder say they can't be shown here: the engine's reader takes text and pictures", async ({
+test("a PDF, an Office file and a recording in the bot's folder have no preview here, name their type in words and can be saved", async ({
   page,
 }) => {
   const botId = await seedBot(URL, "Mallow");
@@ -200,17 +200,20 @@ test("a PDF, an Office file and a recording in the bot's folder say they can't b
   await openBotFolder(page, URL, "Mallow");
   const reader = files(page).getByTestId("file-reader");
   for (const [name, type] of [
-    ["report.pdf", "application/pdf"],
-    ["plan.docx", "application/octet-stream"],
-    ["song.mp3", "application/octet-stream"],
+    ["report.pdf", "PDF"],
+    ["plan.docx", "Word document"],
+    ["song.mp3", "Recording"],
   ] as const) {
     await row(page, name).click();
     await expect(reader.getByRole("heading", { name })).toBeVisible();
-    await expect(reader).toContainText(
-      `${name} isn't text or a picture, so it can't be shown here.`,
-    );
-    // The type is the engine's, from the file's own bytes.
-    await expect(reader.getByRole("definition").filter({ hasText: type })).toHaveCount(1);
+    await expect(reader).toContainText("There's no preview for this kind of file.");
+    await expect(
+      reader.getByTestId("reader-cannot").getByRole("button", { name: "Save" }),
+    ).toBeVisible();
+    await expect(
+      reader.getByRole("definition").filter({ hasText: new RegExp(`^${type}$`) }),
+    ).toHaveCount(1);
+    await expect(reader).not.toContainText("application/");
     await back(page).click();
   }
 });
@@ -228,7 +231,7 @@ test("on a phone the Files tab is the pane's sheet, and a file of the bot's fold
   await expect(page.getByTestId("composer-input")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Show work panel" }).click();
-  await page.getByRole("tab", { name: "Files" }).click();
+  await page.getByRole("tab", { name: "Library" }).click();
   await files(page)
     .getByRole("button", { name: "Sainfoin's workspace, all files, by folder" })
     .click();

@@ -1,0 +1,11 @@
+- status
+- region "Providers":
+  - button "Back to settings"
+  - heading "Providers" [level=3]
+  - list:
+    - listitem:
+      - button "Claude Code · Max, 1 bot. Open.": Claude Code · Max 1 bot
+    - listitem:
+      - button "Codex · Plus, 1 bot. Open.": Codex · Plus 1 bot
+  - status
+- status

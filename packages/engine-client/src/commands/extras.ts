@@ -5,6 +5,7 @@ import {
   LabelChangedError,
   MAX_FILE_HITS,
   type FileSearch,
+  type MacView,
   type StepRead,
 } from "@clawtrate/core";
 import { BOT_LABEL_CHANGED, ITEM_INPUT_MAX_BYTES, type WorkItem } from "@clawtrate/engine/wire";
@@ -33,6 +34,21 @@ const waitingSearches = (viewer: Viewer): Set<Waiting> => {
 };
 
 export const EXTRA_COMMANDS = {
+  async viewMac(command, { client, mine }) {
+    heldToHello(client, command.stamp);
+    const result = await client.call("computer.view", {
+      taskId: mine(command.key),
+      full: command.full,
+    });
+    heldToHello(client, command.stamp);
+    return result as MacView;
+  },
+  async controlMac(command, { client }) {
+    heldToHello(client, command.stamp);
+    const result = await client.call("computer.control", { take: command.take });
+    heldToHello(client, command.stamp);
+    return result === true;
+  },
   /** The engine keeps the limit and stops a turn at it itself: nothing here times a turn. */
   async setTurnLimit(command, { client }) {
     await client.command("settings.set", { turnLimitMinutes: command.minutes });

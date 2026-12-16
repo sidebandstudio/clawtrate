@@ -24,6 +24,7 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  settingsPage,
   settle,
   SIZES,
   type Theme,
@@ -111,6 +112,51 @@ const DONE: ImportResult = {
     },
   ],
 };
+
+/** DONE as an engine gives it that lists each thing that stayed behind. */
+const LISTED: ImportResult = {
+  ...DONE,
+  bots: DONE.bots.map((bot, at) => ({
+    ...bot,
+    items: [
+      [
+        { code: "skillSecretFiles", where: "workspace/skills/brew/.env" },
+        { code: "skillSecretFiles", where: "workspace/skills/brew/id_ed25519" },
+        { code: "skillSecretFiles", where: "workspace/skills/mail/credentials.json" },
+        { code: "skillSecretFiles", where: "workspace/skills/mail/token.json" },
+        { code: "messagePictures", where: "Morning plans", count: 12 },
+        { code: "messagePictures", where: "Garden notes", count: 18 },
+        { code: "messagesNotReadYet", where: "Weekly review", count: 4 },
+      ],
+      [
+        { code: "skillSecretFiles", where: "workspace-juniper/skills/calendar/.env" },
+        { code: "skillSecretFiles", where: "workspace-juniper/skills/calendar/auth.json" },
+        { code: "messagePictures", where: "Trip ideas", count: 8 },
+        { code: "eventsOverLimit", where: "Reading list", count: 120 },
+      ],
+      [
+        { code: "linkedFiles", where: "workspace-marlow/notes/shared.md" },
+        { code: "linkedFiles", where: "workspace-marlow/drafts/outline.md" },
+        { code: "linkedFiles", where: "workspace-marlow/MEMORY.md" },
+        { code: "skillsIncomplete", where: "workspace-marlow/skills/sketch" },
+      ],
+      [
+        { code: "workspacesNotFound", where: "/Volumes/Archive/pip" },
+        { code: "workspacesNotFound", where: "/Volumes/Archive/pip-old" },
+      ],
+    ][at]!,
+  })),
+};
+
+/** A computer's own name: its stop's sentence, under 64 characters, runs past two lines beside Try again. */
+const NAMED = "Otto's Mac mini";
+
+/** Whether a source's button sits under its sentence, not beside it. */
+async function buttonUnder(row: Locator) {
+  const line = (await row.locator(".fr-line").boundingBox())!;
+  const button = (await row.getByRole("button").boundingBox())!;
+  return button.y >= line.y + line.height - 1;
+}
 
 /**
  * The engine's answers to the screens' import calls, by type; changed again as the test goes;
@@ -239,6 +285,8 @@ async function firstRun(
     gateway?: boolean;
     /** The engine's answer to the homes' read, in place of the homes above. */
     homes?: unknown;
+    /** This computer's name, where the bots are found. */
+    computer?: string;
   } = {},
 ) {
   await openFixture(page, FIRST, theme);
@@ -259,7 +307,7 @@ async function firstRun(
     importUndo: undefined,
   });
   await page.evaluate(
-    ({ agents, folder, gateway }) => {
+    ({ agents, folder, gateway, computer }) => {
       const { clawtrateFixture } = window as unknown as {
         clawtrateFixture: Fixture & {
           chooseFolder?: () => Promise<string | null>;
@@ -274,13 +322,18 @@ async function firstRun(
         connection: {
           ...state.connection,
           engine: true,
-          computer: "this Mac",
+          computer,
           scopes: ["read", "operate", "manage", "owner"],
         },
         engineAgents: agents,
       }));
     },
-    { agents: AGENTS, folder: options.folder ?? false, gateway: options.gateway ?? false },
+    {
+      agents: AGENTS,
+      folder: options.folder ?? false,
+      gateway: options.gateway ?? false,
+      computer: options.computer ?? "this Mac",
+    },
   );
   const shown = page.getByTestId("first-run");
   await expect(shown.getByRole("heading", { name: "What your bots run on" })).toBeVisible();
@@ -449,17 +502,84 @@ for (const theme of ["dark", "light"] as const) {
           "Couldn't read OpenClaw on this Mac. Press Try again.",
         );
         await expect(openclaw.getByRole("button")).toHaveText("Try again");
+        // Past two lines beside it at phone width: Try again goes under; at 1440 it stays beside.
+        expect(await buttonUnder(openclaw)).toBe(size.name === "phone");
         await expect(hermes.getByRole("button")).toHaveText("Bring over");
         await picture(page, name("in-the-way"));
       });
 
-      test("3: every bot ticked, its counts, what it runs on, and one press", async ({ page }) => {
+      test("F-750: every bot ticked, its counts, what it runs on, one press; a press on a row toggles it", async ({
+        page,
+      }) => {
         const opened = await choose(page, theme);
+        // At phone width the press on Bring over leaves the pointer where the "i" is drawn next, and
+        // its card, opened by that hover, stays a moment after the pointer leaves.
+        await page.mouse.move(0, 0);
+        await expect(
+          opened.getByRole("button", { name: "About Bring your bots over" }),
+        ).toHaveAttribute("aria-expanded", "false");
         await expect(opened.getByRole("checkbox")).toHaveCount(4);
         for (const box of await opened.getByRole("checkbox").all()) await expect(box).toBeChecked();
         await expect(opened.getByTestId("bring-bot").nth(3)).toContainText("2 routines · 1 skill");
         await expect(opened.locator(".bring-word")).toHaveText(Array(4).fill("Claude Code"));
+        // A press anywhere on a bot's row toggles its checkbox; Space on the box still does.
+        const otto = opened.getByTestId("bring-bot").first();
+        const box = otto.getByRole("checkbox", { name: "Otto" });
+        await otto.getByText("112 chats", { exact: false }).click();
+        await expect(box).not.toBeChecked();
+        await otto.locator(".bring-face").click();
+        await expect(box).toBeChecked();
+        await box.focus();
+        await page.keyboard.press("Space");
+        await expect(box).not.toBeChecked();
+        await page.keyboard.press("Space");
+        await expect(box).toBeChecked();
+        await page.mouse.move(0, 0);
         await picture(page, name("choose"));
+      });
+
+      test("F-750: with two agents signed in, each row picks one, its arrow inside its field", async ({
+        page,
+      }) => {
+        const opened = await choose(page, theme);
+        await page.evaluate(
+          (agents) => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            clawtrateFixture.setState((state) => ({ ...state, engineAgents: agents }));
+          },
+          [agent("claude", "ready"), agent("codex", "ready")],
+        );
+        const picks = opened.getByRole("combobox");
+        await expect(picks).toHaveCount(4);
+        // The arrow is drawn inside the field's right padding, clear of its border.
+        for (const pick of await picks.all()) {
+          await expect(pick).toHaveCSS("appearance", "none");
+          await expect(pick).toHaveCSS("padding-right", "26px");
+        }
+        await page.mouse.move(0, 0);
+        await expect(
+          opened.getByRole("button", { name: "About Bring your bots over" }),
+        ).toHaveAttribute("aria-expanded", "false");
+        await picture(page, name("choose-two-agents"));
+        // A press on the select, inside the row's label, opens it and leaves the checkbox as it was.
+        await picks.first().click();
+        await expect(opened.getByRole("checkbox", { name: "Otto" })).toBeChecked();
+        await picks.first().selectOption("codex");
+        await expect(opened.getByRole("checkbox", { name: "Otto" })).toBeChecked();
+        await expect(picks.first()).toHaveValue("codex");
+        await opened.getByRole("button", { name: "Bring 4 bots over" }).click();
+        await running(page, {
+          ...RUNNING,
+          bots: { done: 0, total: 4 },
+          chats: { done: 31, total: 169 },
+        });
+        await expect(opened.getByTestId("bring-landing")).toHaveText([
+          /Otto31 of 112 chats/,
+          /JuniperNext/,
+          /MarlowNext/,
+          /PipNext/,
+        ]);
+        await picture(page, name("bringing-two-agents"));
       });
 
       test("9: again later, only what is new", async ({ page }) => {
@@ -499,6 +619,30 @@ for (const theme of ["dark", "light"] as const) {
         ).toBeVisible();
         await expect(opened.getByRole("button", { name: "Undo" })).toBeVisible();
         await picture(page, name("done"));
+      });
+
+      test("F-750: no bots came over says so, and what to do next", async ({ page }) => {
+        const none: ImportResult = {
+          ...DONE,
+          bots: DONE.bots.map((bot) => ({
+            ...bot,
+            botId: null,
+            came: {},
+            left: { botNotOffered: 1 },
+            paused: 0,
+          })),
+        };
+        const opened = await bringing(page, theme);
+        await answers(page, { importResult: none });
+        await running(page, null);
+        await expect(opened.getByRole("heading", { name: "No bots came over" })).toBeVisible();
+        await expect(opened).toContainText(
+          "Open what stayed behind to see why, then bring them over again.",
+        );
+        await expect(opened).not.toContainText("0 bots");
+        await expect(opened.getByRole("button", { name: "4 things stayed behind" })).toBeVisible();
+        await expect(opened.getByRole("button", { name: "Undo" })).toHaveCount(0);
+        await picture(page, name("none-came"));
       });
 
       test("Undo that stopped partway says how many went", async ({ page }) => {
@@ -609,6 +753,46 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("start-unsure-notice"));
       });
 
+      test("F-765: a later run's notice above a start that couldn't be confirmed", async ({
+        page,
+      }) => {
+        let opened = await choose(page, theme);
+        await answers(page, { importStart: { importId: null, unconfirmed: true } });
+        await opened.getByRole("button", { name: "Bring 4 bots over" }).click();
+        await expect(opened.getByTestId("bring-start-unsure")).toBeVisible();
+        await opened.getByRole("button", { name: "Close" }).click();
+        const shown = page.getByTestId("first-run");
+        await shown.getByRole("button", { name: "Bring them over" }).click();
+        opened = page.getByTestId("bring-bots-over");
+        await opened.getByRole("button", { name: "Bring over" }).click();
+        await answers(page, { importStart: { importId: "i1" } });
+        await opened.getByRole("button", { name: "Bring 4 bots over" }).click();
+        await running(page, RUNNING);
+        await expect(opened.getByRole("heading", { name: "Bringing 4 bots over" })).toBeVisible();
+        await opened.getByRole("button", { name: "Close" }).click();
+        await expect(opened).toHaveCount(0);
+        await shown.getByRole("button", { name: "Make a new bot" }).waitFor();
+        await page.keyboard.press("Escape");
+        await answers(page, {
+          importResult: {
+            ...DONE,
+            status: "failed",
+            bots: DONE.bots.map((bot, at) => (at < 2 ? bot : { ...bot, botId: null })),
+          },
+        });
+        await running(page, null);
+        const notices = page.getByTestId("bring-notice");
+        await expect(notices).toHaveText([
+          /^Bringing bots over stopped partway\. 2 of 4 are here\./,
+          "We couldn't confirm whether the import started on this Mac. It may still be running.",
+        ]);
+        await picture(page, name("two-notices"));
+        await notices.first().getByRole("button", { name: "Close" }).click();
+        await expect(notices).toHaveText([
+          "We couldn't confirm whether the import started on this Mac. It may still be running.",
+        ]);
+      });
+
       test("an import whose end couldn't be read, its notice with the sheet closed", async ({
         page,
       }) => {
@@ -678,6 +862,37 @@ for (const theme of ["dark", "light"] as const) {
         await expect(opened.getByRole("heading", { name: "What stayed behind" })).toBeVisible();
         await expect(opened.getByTestId("bring-left")).toHaveCount(7);
         await picture(page, name("left"));
+      });
+
+      test("F-727: every item that stayed behind, under its group and its bot, from Show every item", async ({
+        page,
+      }) => {
+        const opened = await landed(page, theme, LISTED);
+        await opened.getByRole("button", { name: "174 things stayed behind" }).click();
+        await expect(opened.getByTestId("bring-left")).toHaveCount(7);
+        await picture(page, name("left-listed"));
+        await opened.getByRole("button", { name: "Show every item" }).click();
+        await expect(opened.getByRole("heading", { name: "Every item" })).toBeVisible();
+        await expect(opened.getByRole("heading", { level: 3 })).toHaveText([
+          "Sign-ins and keys",
+          "Pictures and files inside messages",
+          "Links to files kept elsewhere",
+          "Messages not read this time",
+          "Skills not finished copying",
+          "The oldest messages of very long chats",
+          "Files not found",
+        ]);
+        await expect(opened.getByTestId("bring-item")).toHaveCount(17);
+        await expect(
+          opened.getByTestId("bring-item").filter({ hasText: "Reading list" }),
+        ).toHaveText("Reading listJuniper120");
+        // Four bots came over: each item says its bot.
+        await expect(
+          opened.getByTestId("bring-item").filter({ hasText: "/Volumes/Archive/pip-old" }),
+        ).toContainText("Pip");
+        await picture(page, name("every-item"));
+        await opened.getByRole("button", { name: "Back" }).click();
+        await expect(opened.getByRole("heading", { name: "What stayed behind" })).toBeVisible();
       });
 
       test("6: bots on an agent this version can't run, a row of their own", async ({ page }) => {
@@ -1049,10 +1264,26 @@ for (const theme of ["dark", "light"] as const) {
 
       test("8: a source whose folder can't be opened", async ({ page }) => {
         const opened = await sheet(page, theme, { readable: false, why: "folder" });
-        await expect(opened.getByTestId("bring-source").first()).toContainText(
+        const row = opened.getByTestId("bring-source").first();
+        await expect(row).toContainText(
           "Your user can't open OpenClaw's folder on this Mac. Fix its owner or permissions, then press Try again.",
         );
+        // Past two lines beside it, Try again goes under the sentence on a phone.
+        expect(await buttonUnder(row)).toBe(size.name === "phone");
         await picture(page, name("in-the-way-folder"));
+      });
+
+      test("8: a computer's own name puts Try again under its sentence on a phone", async ({
+        page,
+      }) => {
+        const opened = await sheet(page, theme, { readable: false, computer: NAMED });
+        const row = opened.getByTestId("bring-source").first();
+        const stop = `Couldn't read OpenClaw on ${NAMED}. Press Try again.`;
+        await expect(row).toContainText(stop);
+        // Short of 64 characters, yet past two lines beside the button at phone width.
+        expect(stop.length).toBeLessThan(64);
+        expect(await buttonUnder(row)).toBe(size.name === "phone");
+        await picture(page, name("in-the-way-long-name"));
       });
 
       test("8: a source whose settings can't be read", async ({ page }) => {
@@ -1329,7 +1560,7 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
   /** Settings › Machines › homelab › Bring your bots over: the sheet, each time a look again. */
   async function openFromSettings(page: Page) {
     await page.keyboard.press("ControlOrMeta+,");
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    const settings = settingsPage(page);
     await settings
       .getByRole("button", { name: /^Machines/ })
       .first()
@@ -1387,8 +1618,7 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
     await page.keyboard.press("Escape");
     await expect(sheet).toHaveCount(0);
     await holdHomes(page);
-    if (await page.getByRole("dialog", { name: "Settings" }).isVisible())
-      await page.keyboard.press("Escape");
+    if (await settingsPage(page).first().isVisible()) await page.keyboard.press("Escape");
     await openFromSettings(page);
     await expect(sheet.getByTestId("bring-looking")).toHaveText("Looking on homelab…");
     await dropHomes(page);

@@ -7,7 +7,7 @@
 import type { ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { onEngine } from "./bots-helpers.ts";
-import { contextFor, NOW, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, NOW, openFixture, OTTO_DISK, settingsPage, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -46,23 +46,15 @@ const releaseFrames = (page: Page) =>
       }),
   );
 
-test("F-034: the one + menu offers New task and New bot with ⌘N; New bot opens on its name, and Escape gives focus back to +", async ({
+test("F-034: the bots' + adds a bot, as ⌘N does, and New task is the open bot's tasks' own; New bot opens on its name, and Escape gives focus back to +", async ({
   page,
 }) => {
   await openFixture(page, ADMIN, "light");
   const plus = page.getByTestId("plus");
   await expect(plus).toHaveCount(1);
+  await expect(plus).toHaveAccessibleName("Add a bot");
+  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", "New task for Otto (⌥T)");
   await plus.click();
-  const menu = page.getByRole("menu", { name: "New" });
-  await expect(menu.getByRole("menuitem")).toHaveText([
-    "New task for Otto⌥T",
-    "New bot⌘N",
-    "Import a bot file…",
-  ]);
-  await expect(menu.getByRole("menuitem").first()).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await expect(menu.getByRole("menuitem", { name: /^New bot/ })).toBeFocused();
-  await page.keyboard.press("Enter");
   await expect(newBot(page)).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Name" })).toBeFocused();
   // The live picture follows the creature and colour chosen.
@@ -126,8 +118,8 @@ test("F-034 F-035: the picker's groups are radio groups of one tab stop; arrows 
   await expect(page.getByRole("radio", { name: "Dome" })).toBeFocused();
   expect(homeFocusedFirst).toBe(true);
   await page.getByRole("textbox", { name: "Name" }).press("Enter");
-  await expect(page.getByRole("heading", { name: "Account", level: 2 })).toBeVisible();
-  await expect(page.getByText("Choose the account Viral runs on.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Runs on", level: 2 })).toBeVisible();
+  await expect(page.getByText("Choose the subscription Viral runs on.")).toBeVisible();
   // Back keeps everything.
   await page.getByRole("button", { name: "Back to the picture" }).click();
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Viral");
@@ -137,7 +129,7 @@ test("F-034 F-035: the picker's groups are radio groups of one tab stop; arrows 
   );
 });
 
-test("F-472: focus a person moves into the Account step at once stays there when the step's own focus move comes late", async ({
+test("F-472: focus a person moves into the Runs on step at once stays there when the step's own focus move comes late", async ({
   page,
 }) => {
   await openFixture(page, ADMIN, "light");
@@ -145,7 +137,7 @@ test("F-472: focus a person moves into the Account step at once stays there when
   await holdFrames(page);
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
-  const radios = page.getByRole("radiogroup", { name: "Accounts" }).getByRole("radio");
+  const radios = page.getByRole("radiogroup", { name: "Subscriptions" }).getByRole("radio");
   await radios.first().focus();
   await releaseFrames(page);
   await expect(radios.first()).toBeFocused();
@@ -154,7 +146,7 @@ test("F-472: focus a person moves into the Account step at once stays there when
   await expect(radios.nth(1)).toHaveAttribute("aria-checked", "true");
 });
 
-test("F-472: with focus left alone, the Account step's heading takes it as the step changes", async ({
+test("F-472: with focus left alone, the Runs on step's heading takes it as the step changes", async ({
   page,
 }) => {
   await openFixture(page, ADMIN, "light");
@@ -163,7 +155,7 @@ test("F-472: with focus left alone, the Account step's heading takes it as the s
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await releaseFrames(page);
-  await expect(page.getByRole("heading", { name: "Account", level: 2 })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Runs on", level: 2 })).toBeFocused();
 });
 
 test("F-472: Create writes the bot on the account chosen, with its model and effort, then opens it", async ({
@@ -244,7 +236,7 @@ test("F-476: below admin there are no labels: accounts are told apart by their i
   await page.keyboard.press("ControlOrMeta+n");
   await expect(newBot(page)).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
   await expect(settings.getByRole("button", { name: /^OpenAI · work, / })).toBeVisible();
   await expect(settings.getByRole("button", { name: /^OpenAI · home, / })).toBeVisible();
@@ -252,7 +244,10 @@ test("F-476: below admin there are no labels: accounts are told apart by their i
   await settings.getByRole("button", { name: /^OpenAI · work, / }).click();
   await expect(settings.getByRole("button", { name: "Disconnect…" })).toHaveCount(0);
   await expect(settings.getByRole("button", { name: "Edit label" })).toHaveCount(0);
-  // Escape closes Settings, and ⌘, opens it again on the section last shown.
+  // Escape goes back to the accounts, a second closes Settings, and ⌘, opens it again on the
+  // section last shown.
+  await page.keyboard.press("Escape");
+  await expect(settings.getByRole("heading", { name: "Accounts", level: 3 })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(settings).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+,");
@@ -264,7 +259,7 @@ test("#450: a Disconnect confirmation is refused when another gateway names itse
 }) => {
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
   await settings.getByRole("button", { name: /^OpenAI · Work, / }).click();
   await settings.getByRole("button", { name: "Disconnect…" }).click();
@@ -299,7 +294,7 @@ test("F-476: Disconnect asks first, with focus on Cancel; Escape closes the conf
 }) => {
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
   await settings.getByRole("button", { name: /^OpenAI · Work, / }).click();
   await expect(settings.getByTestId("account-facts")).toContainText("Used byMarlow, Otto (locked)");
@@ -311,7 +306,7 @@ test("F-476: Disconnect asks first, with focus on Cancel; Escape closes the conf
   await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(confirm).toHaveCount(0);
-  await expect(settings).toBeVisible();
+  await expect(settings.first()).toBeVisible();
   // A label already used by the provider is refused, and the field says why.
   await settings.getByRole("button", { name: "Edit label" }).click();
   await settings.getByRole("textbox", { name: "Label" }).fill("home");
@@ -339,12 +334,12 @@ test.describe("phone", () => {
     expect(box.height).toBeGreaterThan(780);
     await page.keyboard.press("Escape");
     await page.keyboard.press("ControlOrMeta+,");
-    const settings = page.getByRole("dialog", { name: "Settings" });
-    await expect(settings.getByRole("navigation", { name: "Settings" })).toBeVisible();
+    const settings = settingsPage(page);
+    await expect(page.getByRole("navigation", { name: "Settings" })).toBeVisible();
     await settings.getByRole("button", { name: "Accounts", exact: true }).click();
-    await expect(settings.getByRole("navigation", { name: "Settings" })).toBeHidden();
+    await expect(page.getByRole("navigation", { name: "Settings" })).toBeHidden();
     await settings.getByRole("button", { name: "Back to settings" }).click();
-    await expect(settings.getByRole("navigation", { name: "Settings" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Settings" })).toBeVisible();
     await settle(page);
   });
 });
@@ -360,7 +355,7 @@ const change = (page: Page, run: string) =>
     fixture.setState(new Function("state", body) as (state: unknown) => unknown);
   }, run);
 
-/** New bot's Account step with OpenAI · Work chosen. */
+/** New bot's Runs on step with OpenAI · Work chosen. */
 async function newBotOnWork(page: Page, query: string) {
   await openFixture(page, query, "light");
   await onEngine(page, { listed: true });
@@ -517,7 +512,7 @@ test("F-476: on admin two unlabelled accounts of one provider read differently, 
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
-  const group = page.getByRole("radiogroup", { name: "Accounts" });
+  const group = page.getByRole("radiogroup", { name: "Subscriptions" });
   const work = group.getByRole("radio", { name: /^OpenAI openai:work, / });
   const home = group.getByRole("radio", { name: /^OpenAI openai:home, / });
   await expect(work).toContainText("openai:work");
@@ -529,7 +524,7 @@ test("F-476: on admin two unlabelled accounts of one provider read differently, 
   // Settings › Accounts: the rows read differently too, by the plain end of the id, and an
   // account's page offers a label.
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
   const rows = await settings.locator(".settings-account-rows .b-choice-text").allInnerTexts();
   expect(new Set(rows).size).toBe(rows.length);
@@ -550,7 +545,7 @@ test("F-476: two accounts that share a label, whatever its case, are told apart 
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
-  const group = page.getByRole("radiogroup", { name: "Accounts" });
+  const group = page.getByRole("radiogroup", { name: "Subscriptions" });
   await expect(group.getByRole("radio", { name: /^OpenAI · Work openai:work, / })).toBeVisible();
   await expect(group.getByRole("radio", { name: /^OpenAI · work openai:home, / })).toBeVisible();
   // xAI's label is its own: no id.
@@ -564,7 +559,7 @@ const labelsOf = (page: Page, home: string, work: string) =>
     `return { ...state, accounts: { ...state.accounts, accounts: state.accounts.accounts.map((a) => a.id === "openai:home" ? { ...a, label: ${JSON.stringify(home)} } : a.id === "openai:work" ? { ...a, label: ${JSON.stringify(work)} } : a) } };`,
   );
 
-/** Each OpenAI id in the Account step: its own line, wholly inside its title. */
+/** Each OpenAI id in the Runs on step: its own line, wholly inside its title. */
 const idsShown = (page: Page) =>
   newBot(page)
     .locator('[data-value^="openai:"] .b-choice-id')
@@ -598,7 +593,7 @@ for (const size of [WIDE, PHONE]) {
       // Settings → Accounts tells them apart by the plain end of each id, never the id.
       await page.keyboard.press("Escape");
       await page.keyboard.press("ControlOrMeta+,");
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       if (await settings.getByRole("button", { name: "Accounts", exact: true }).isVisible())
         await settings.getByRole("button", { name: "Accounts", exact: true }).click();
       await expect(

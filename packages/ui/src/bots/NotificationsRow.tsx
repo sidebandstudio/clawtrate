@@ -1,8 +1,8 @@
 // A bot's Notifications switch (docs/design/notifications.md, sections 5 and 6): on for every bot,
 // kept on this device. Shown only where the host shows system notifications (the desktop app).
 // The system's answer, when it has them off for Clawtrate, is a mark beside the name and words
-// behind the "i". Quiet hours (section 7), in Settings › Conversation, and a task's own setting
-// (section 8), in the Work pane's Details, are shown only there too.
+// behind the "i", here and beside quiet hours. Quiet hours (section 7), in Settings › Conversation,
+// and a task's own setting (section 8), in the Work pane's Details, are shown only there too.
 
 import {
   MAX_TASK_NOTIFY_CHOICES,
@@ -163,8 +163,11 @@ export function QuietHoursRow({ announce }: { announce: (text: string) => void }
       <div className="facts settings-card" data-testid="quiet-hours">
         <div className="b-row">
           <span className="b-row-main">
-            <span>
+            <span className="b-notify-name">
               <span id="quiet-hours-label">Quiet hours</span>
+              {snapshot.system === "off" && (
+                <WarnIcon className="b-notify-warn" data-testid="system-notify-off" />
+              )}
               <InfoTip id="quiet-hours-note" about="Quiet hours" />
             </span>
             <small>No notifications on this device between two times.</small>
@@ -182,7 +185,7 @@ export function QuietHoursRow({ announce }: { announce: (text: string) => void }
             }
           />
         </div>
-        <InfoCard id="quiet-hours-note">{QUIET_HOURS_NOTE}</InfoCard>
+        <InfoCard id="quiet-hours-note">{notificationsNote(snapshot, QUIET_HOURS_NOTE)}</InfoCard>
         {quiet.on && (
           <div className="quiet-hours-times" role="group" aria-labelledby="quiet-hours-label">
             {time("from", "From")}

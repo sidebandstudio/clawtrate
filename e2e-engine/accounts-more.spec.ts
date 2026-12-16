@@ -53,7 +53,7 @@ async function newBot(page: Page, engine: AccountsEngine, name: string) {
   await dialog.getByRole("textbox", { name: "What is it for?" }).fill(JOB);
   await dialog.getByRole("button", { name: "Next" }).click();
   await dialog
-    .getByRole("radiogroup", { name: "Accounts" })
+    .getByRole("radiogroup", { name: "Subscriptions" })
     .locator('[data-value="claude:claude"]')
     .click();
   await dialog.getByTestId("create").click();
@@ -348,11 +348,16 @@ test("F-552: a bot renames itself through the engine, with its own line and Undo
     );
 
     // Throughout, the second app only read and followed: it sent the engine no rename, Undo or
-    // other change of the bot, and no command at all.
+    // other change of the bot, and no command at all. Its only call names the agent kinds it
+    // reads, once as each of its connections is welcomed (pairing, then its own session): that
+    // changes nothing in the engine's record.
     const sent = frames.map((frame) => JSON.parse(frame) as { t: string; kind?: string });
     expect(sent.some((frame) => frame.t === "follow")).toBe(true);
     expect(sent.some((frame) => frame.t === "read" && frame.kind === "bot.picture")).toBe(true);
-    expect(sent.filter((frame) => frame.t === "command" || frame.t === "call")).toEqual([]);
+    expect(sent.filter((frame) => frame.t === "command")).toEqual([]);
+    expect(
+      sent.filter((frame) => frame.t === "call" && frame.kind !== "connection.understands"),
+    ).toEqual([]);
 
     await engine.close();
     expect(

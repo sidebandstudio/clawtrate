@@ -5,7 +5,15 @@
 // then light for the section and a change, at the widest desktop size and at phone width.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  settingsPage,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 type Scene = { name: string; query: string; ready: (page: Page) => Promise<void> };
 
@@ -14,7 +22,7 @@ const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
 /** Settings › Accounts › Default model. */
 async function models(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
   // A label step left open comes back first: a label and Done finish it, back to the list.
   const row = settings.getByRole("button", { name: /^Default model/ });

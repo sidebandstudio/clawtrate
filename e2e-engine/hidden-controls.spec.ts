@@ -4,6 +4,7 @@
 
 import { expect, test, type Locator } from "@playwright/test";
 import { seedBot } from "./seed.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 
@@ -20,7 +21,7 @@ test("a task on the engine has no Computer tab and no gateway menu item", async 
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
   await expect(pane).toBeVisible();
   const tabs = pane.getByRole("tablist", { name: "Work" });
-  await expect(tabs.getByRole("tab")).toHaveText(["Details", "Files", "Settings"]);
+  await expect(tabs.getByRole("tab")).toHaveText(["Library", "Instructions", "Details"]);
   await expect(pane.getByRole("tab", { name: /Computer/ })).toHaveCount(0);
 
   // The computer the engine runs on, and that it runs: no address.
@@ -137,7 +138,7 @@ test("a bot on the engine is copied, exported and imported from its four places"
   // The bot's Settings tab, under Manage.
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
-  await pane.getByRole("tab", { name: "Settings" }).click();
+  await openBotSettings(page);
   const settings = pane.getByTestId("bot-settings");
   await expect(settings.getByRole("heading", { name: "Manage" })).toBeVisible();
   await expect(settings.getByRole("button", { name: "Delete bot…" })).toBeVisible();
@@ -151,12 +152,9 @@ test("a bot on the engine is copied, exported and imported from its four places"
   await noEmptyRule(connection);
   await page.keyboard.press("Escape");
 
-  // The "+" menu: New task and New bot.
-  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
-  const plus = page.getByRole("menu", { name: "New" });
-  await expect(item(plus, "Import a bot file…")).toBeVisible();
-  await noEmptyRule(plus);
-  await page.keyboard.press("Escape");
+  // The bots' "+" adds a bot at once: it opens no menu.
+  await expect(page.getByTestId("plus")).toHaveAccessibleName("Add a bot");
+  await expect(page.getByTestId("plus")).toHaveAttribute("aria-haspopup", "dialog");
 
   // Duplicate… asks only for the name, and the copy opens.
   await row.click({ button: "right" });

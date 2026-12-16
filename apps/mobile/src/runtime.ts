@@ -250,7 +250,7 @@ function createRuntime(
   };
   // From before the first connect, so every read of a task's history is stamped.
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
-  const push = engine && ios.push ? createPush(ios.push, engine) : null;
+  const push = engine && ios.push ? createPush(ios.push, engine, READS_STORE) : null;
   if (push) {
     let connectedAt = client.state.connection.connectedAt;
     client.store.subscribe(() => {

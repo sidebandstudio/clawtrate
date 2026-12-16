@@ -1,12 +1,7 @@
-/* Short messages keep their bubble. A longer answer gets the measure of the
-   conversation, with room for a table, a visual and the document it explains. */
-.msg[data-role="assistant"]
-  .bubble:has(
-    .md[data-reply="long"],
-    .md[data-reply] > :is(h1, h2, h3, h4, h5, h6, ul, ol, blockquote, .table-wrap, .reply-code, hr),
-    .md[data-reply] > p + p,
-    .reply-path
-  ) {
+/* Every message of the bot's is drawn one way, short or long: its words on the
+   conversation's measure, with room for a table, a visual and the document it
+   explains, and no bubble. Only the dots a reply is written behind keep one. */
+.msg[data-role="assistant"] .bubble:not(.reply-writing) {
   min-width: 0;
   width: 100%;
   max-width: 100%;
@@ -183,67 +178,25 @@
   background: rgb(0 0 0 / 65%);
 }
 
-/* A path can never do what an attachment can. */
-.reply-file-link,
-.reply-path {
+/* A file the engine handed this task, opened from the bot's words. */
+.reply-file-link {
   display: inline-flex;
   gap: 8px;
   align-items: center;
   max-width: 100%;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-md);
-  vertical-align: middle;
-}
-
-.reply-file-link {
   padding: 3px 8px;
   border: 0;
+  border-radius: var(--radius-sm);
   color: var(--accent);
   background: var(--accent-soft);
+  font-size: var(--text-md);
+  vertical-align: middle;
   cursor: pointer;
 }
 
 .reply-file-link bdi {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.reply-path {
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-bubble);
-  line-height: 1.42;
-}
-
-p > .reply-path:only-child {
-  display: flex;
-}
-
-.reply-path-body {
-  display: flex;
-  flex: 1 1 10em;
-  flex-direction: column;
-  min-width: 0;
-  gap: 2px;
-  font-weight: var(--weight-medium);
-  overflow-wrap: anywhere;
-}
-
-.reply-path > svg,
-.reply-path-note {
-  color: var(--text-muted);
-}
-
-.reply-path-note {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-regular);
-}
-
-.reply-path > .button {
-  margin-left: auto;
 }
 
 /* A document opens from anywhere on its row other than Save. */
@@ -331,8 +284,7 @@ p > .reply-path:only-child {
   }
 }
 
-[data-input="touch"] .bot-file .bot-file-save,
-[data-input="touch"] .reply-path > .button {
+[data-input="touch"] .bot-file .bot-file-save {
   min-height: var(--tap-min);
 }
 

@@ -13,6 +13,12 @@ describe("a bringing over's start, stop and undo from a window", () => {
       bots: ["openclaw:home:pebble"],
       agent: "codex",
     },
+    {
+      type: "importStart",
+      home: "openclaw-0123456789abcdef",
+      bots: ["openclaw:home:pebble", "openclaw:home:scout"],
+      agent: { "openclaw:home:pebble": "claude", "openclaw:home:scout": "codex" },
+    },
     { type: "importStop", importId: "import-1" },
     { type: "importUndo", importId: "import-1", sources: ["openclaw:home:pebble"] },
   ])("keeps the connection $type was asked on, and goes without one", (command) => {

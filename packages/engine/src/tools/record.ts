@@ -1,5 +1,6 @@
 // What only the engine's tools commit and read. None of these kinds is in the scope table, so no
 // client can send one; the tool endpoint commits them for the bot its token stands for.
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { mark } from "@clawtrate/agents";
 import { clockTime, createCheckIn, lineZone, nameFrom } from "../checkins/commands.ts";
@@ -7,7 +8,13 @@ import { BOT_MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/sche
 import type { CheckIn } from "../checkins/state.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
-import { checkedMessage, sendToTask, whyNotRunnable } from "../turns/commands.ts";
+import {
+  checkedMessage,
+  lateReply,
+  sendToTask,
+  whyCommandRefused,
+  whyNotRunnable,
+} from "../turns/commands.ts";
 import type { Decider, NewEvent, Payload, Projector, Reader, StateView } from "../types.ts";
 import { MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 import { shownName } from "../bots/index.ts";
@@ -83,13 +90,50 @@ function howOften(schedule: Schedule): string {
 const words = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 
-export function toolView(db: DatabaseSync): Pick<StateView, "taskFileBytes"> {
+const hashPath = (taskId: string, path: string) =>
+  createHash("sha256").update(taskId).update("\0").update(path).digest("hex");
+
+export function toolView(
+  db: DatabaseSync,
+): Pick<StateView, "taskFileBytes" | "handedFile" | "handedAtPath" | "canUseMac"> {
   return {
+    canUseMac(botId, taskId) {
+      return (
+        db
+          .prepare(
+            `SELECT 1 FROM bots JOIN tasks ON tasks.bot_id = bots.id
+        WHERE bots.id = ? AND tasks.id = ? AND bots.works_on IS NULL AND bots.status = 'ready'
+        AND (bots.can_use_mac = 1 OR tasks.can_use_mac = 1)`,
+          )
+          .get(botId, taskId) !== undefined
+      );
+    },
     taskFileBytes(taskId) {
       const row = db
         .prepare("SELECT COALESCE(SUM(size), 0) AS bytes FROM files WHERE task_id = ?")
         .get(taskId);
       return Number(row?.bytes ?? 0);
+    },
+    handedFile(taskId, hash) {
+      const row = db
+        .prepare(
+          `SELECT files.id AS id FROM files JOIN messages ON messages.id = files.message_id
+           WHERE files.task_id = ? AND files.hash = ? AND messages.file_json IS NOT NULL
+           ORDER BY files.created_at LIMIT 1`,
+        )
+        .get(taskId, hash);
+      return row === undefined ? undefined : String(row.id);
+    },
+    handedAtPath(taskId, pathHash) {
+      // Linking an older delivery again makes it the latest for this path, regardless of its age.
+      const row = db
+        .prepare(
+          `SELECT json_extract(file_json, '$.id') AS id, json_extract(file_json, ?) AS linked
+           FROM messages WHERE task_id = ? AND file_json IS NOT NULL AND linked IS NOT NULL
+           ORDER BY linked DESC LIMIT 1`,
+        )
+        .get(`$.paths.${pathHash}`, taskId);
+      return row === undefined ? undefined : String(row.id);
     },
   };
 }
@@ -135,7 +179,43 @@ const CHAIN_FULL =
   `This task was started by a chain of ${MAX_TASK_CHAIN} tasks, each started from the ` +
   "one before by a tool, the most there may be: it cannot start another.";
 
+/** A command that changes nothing. */
+const NONE = { events: [], effects: [] };
+
 export const TOOL_DECIDERS: Record<string, Decider> = {
+  "computer.permission"(state, { payload }) {
+    const { botId, taskId, on } = payload;
+    const bot = typeof botId === "string" ? state.bot(botId) : undefined;
+    if (bot?.status !== "ready" || bot.worksOn !== null || typeof on !== "boolean")
+      return { refused: "This bot can't use this Mac." };
+    if (
+      taskId !== undefined &&
+      (typeof taskId !== "string" || state.task(taskId)?.botId !== bot.id)
+    )
+      return { refused: "That task is not this bot's." };
+    return { events: [{ kind: "computer.changed", payload }], effects: [] };
+  },
+  /**
+   * A `message_bot` call that waited, its wait ended before the reply: the reply comes back to the
+   * task the call was made in when it comes, with no turn of its own. One that came already, its
+   * task's first turn finished, comes back now.
+   */
+  "handoff.late"(state, command, newId) {
+    const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
+    const handoff = state.handoffOf(taskId);
+    if (handoff?.tool !== "message_bot" || handoff.replyBack || handoff.replyLate) return NONE;
+    const first = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
+    if (first?.status === "queued" || first?.status === "running") {
+      const payload = { taskId };
+      return {
+        events: [{ kind: "handoff.late", taskId: handoff.sourceTaskId, payload }],
+        effects: [],
+      };
+    }
+    if (first?.status !== "finished") return NONE;
+    return { events: lateReply(state, handoff, first, newId), effects: [] };
+  },
+
   /**
    * A new task of a ready bot with its first message, which starts a turn, all in one commit. The
    * task keeps which bot and task started it and is one deeper than that task; a message from
@@ -176,10 +256,15 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       return { refused: `You can't message ${target.name}.` };
     }
     // Refused as `message.send` refuses one, before anything is kept: a new task has no model.
-    const unrunnable = whyNotRunnable(state, { botId, model: null });
+    const unrunnable =
+      whyNotRunnable(state, { botId, model: null }) ?? whyCommandRefused(state, botId, body);
     if (unrunnable !== undefined) return { refused: unrunnable };
     const depth = (parent.startedBy?.depth ?? 0) + 1;
     if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
+    // A call that does not wait has the reply come back, unless the turn making it answers a reply
+    // that came back: two bots never answer each other's replies on and on.
+    const answering = source && state.message(source.messageId)?.fromTask !== undefined;
+    const replyBack = tool === "message_bot" && command.payload.replyBack === true && !answering;
     const taskId = newId();
     const named = words(title);
     // Checked as every message is; a tool's carries no file and links no task.
@@ -200,7 +285,13 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
           // Bound together when made: the turn and tool that started it, and its own first turn.
           ...(source === undefined
             ? {}
-            : { turnId: source.id, tool, to: botId, firstTurnId: message.payload.startsTurn }),
+            : {
+                turnId: source.id,
+                tool,
+                to: botId,
+                firstTurnId: message.payload.startsTurn,
+                ...(replyBack ? { replyBack } : {}),
+              }),
         },
       },
       fromBot === undefined ? message : { ...message, payload: { ...message.payload, fromBot } },
@@ -287,28 +378,68 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     return { events, effects: [] };
   },
 
+  "file.link"(state, command) {
+    const { taskId, fileId, path } = command.payload;
+    if (typeof taskId !== "string" || typeof fileId !== "string" || typeof path !== "string") {
+      return { refused: "Bad file." };
+    }
+    const pathHash = hashPath(taskId, path);
+    if (state.handedAtPath(taskId, pathHash) === fileId) return { events: [], effects: [] };
+    return {
+      events: [{ kind: "file.linked", taskId, payload: { fileId, pathHash } }],
+      effects: [],
+    };
+  },
+
   /** A file the endpoint has stored, handed over in the task as a bot's message. */
   "file.send"(state, command, newId) {
-    const { taskId, name, type, size, hash, caption } = command.payload;
+    const { taskId, name, type, size, hash, caption, path, linked } = command.payload;
     const task = typeof taskId === "string" ? state.task(taskId) : undefined;
     if (task === undefined) return { refused: "That task does not exist." };
     if (typeof size !== "number" || typeof hash !== "string") return { refused: "Bad file." };
     if (state.taskFileBytes(task.id) + size > MAX_TASK_FILE_BYTES) {
       return { refused: "This task has no room for more files." };
     }
-    const file = { id: newId(), name: String(name), type: String(type), size };
+    const messages = state.messages(task.id);
+    // A task can hold two files with the same name. Keep the full path out of the hand-off.
+    const pathHash = typeof path === "string" ? hashPath(task.id, path) : undefined;
+    const previous =
+      linked === true && pathHash !== undefined ? state.handedAtPath(task.id, pathHash) : undefined;
+    const file = {
+      id: newId(),
+      name: String(name),
+      type: String(type),
+      size,
+      ...(previous && { updates: previous }),
+    };
     const payload = {
       messageId: newId(),
+      turnId: state.runningTurn(task.id)?.id ?? null,
       text: typeof caption === "string" ? caption : "",
-      ordinal: (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1,
+      ordinal: (messages.at(-1)?.ordinal ?? 0) + 1,
       file,
       hash,
+      ...(pathHash && { pathHash }),
     };
     return { events: [{ kind: "file.sent", taskId: task.id, payload }], effects: [] };
   },
 };
 
 export const TOOL_PROJECTORS: Record<string, Projector> = {
+  "computer.changed"(db, { payload }) {
+    const { botId, taskId, on } = payload;
+    if (typeof taskId === "string") {
+      db.prepare("UPDATE tasks SET can_use_mac = ? WHERE id = ?").run(Number(on), taskId);
+      return;
+    }
+    db.prepare("UPDATE bots SET can_use_mac = ? WHERE id = ?").run(Number(on), String(botId));
+    if (!on) db.prepare("UPDATE tasks SET can_use_mac = 0 WHERE bot_id = ?").run(String(botId));
+  },
+  "handoff.late"(db, event) {
+    db.prepare("UPDATE handoffs SET reply_back = 2 WHERE task_id = ? AND reply_back = 0").run(
+      String(event.payload.taskId),
+    );
+  },
   "task.origin"(db, event) {
     const changed = db
       .prepare(
@@ -324,11 +455,12 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
         event.taskId,
       );
     if (changed.changes !== 1) throw new Error(`${event.kind} names no task`);
-    const { turnId, tool, to, firstTurnId } = event.payload;
+    const { turnId, tool, to, firstTurnId, replyBack } = event.payload;
     if (typeof turnId !== "string") return;
     db.prepare(
-      `INSERT INTO handoffs (task_id, source_task_id, source_turn_id, tool, bot_id, turn_id)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO handoffs (task_id, source_task_id, source_turn_id, tool, bot_id, turn_id,
+         reply_back)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       event.taskId,
       String(event.payload.taskId),
@@ -336,20 +468,41 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       String(tool),
       String(to),
       typeof firstTurnId === "string" ? firstTurnId : null,
+      replyBack === true ? 1 : 0,
     );
   },
+  "file.linked"(db, event) {
+    const { fileId, pathHash } = event.payload;
+    db.prepare(
+      `UPDATE messages SET file_json = json_set(file_json, ?, ?)
+       WHERE task_id = ? AND id = (SELECT message_id FROM files WHERE id = ?)`,
+    ).run(`$.paths.${pathHash}`, event.sequence, event.taskId, String(fileId));
+  },
   "file.sent"(db, event) {
-    const { messageId, text, ordinal, file, hash } = event.payload as {
+    const { messageId, turnId, text, ordinal, file, hash } = event.payload as {
       messageId: string;
+      turnId?: string | null;
       text: string;
       ordinal: number;
       file: { id: string; name: string; type: string; size: number };
       hash: string;
     };
     db.prepare(
-      `INSERT INTO messages (id, task_id, role, text, status, file_json, created_at, ordinal)
-       VALUES (?, ?, 'bot', ?, 'whole', ?, ?, ?)`,
-    ).run(messageId, event.taskId, text, JSON.stringify(file), event.occurredAt, ordinal);
+      `INSERT INTO messages (id, task_id, role, text, status, turn_id, file_json, created_at, ordinal)
+       VALUES (?, ?, 'bot', ?, 'whole', ?, ?, ?, ?)`,
+    ).run(
+      messageId,
+      event.taskId,
+      text,
+      turnId ?? null,
+      JSON.stringify(
+        typeof event.payload.pathHash === "string"
+          ? { ...file, paths: { [event.payload.pathHash]: event.sequence } }
+          : file,
+      ),
+      event.occurredAt,
+      ordinal,
+    );
     db.prepare(
       `INSERT INTO files (id, task_id, message_id, name, type, size, hash, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,

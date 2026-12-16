@@ -2,7 +2,7 @@
 // be declined. An approval's option ids are Codex's own decisions, passed through unchanged.
 
 import { isAbsolute } from "node:path";
-import type { RequestAnswer, RequestOption } from "../adapter.ts";
+import type { RequestAction, RequestAnswer, RequestOption } from "../adapter.ts";
 import { engineCard, type EngineServer } from "../engine-tools.ts";
 import { fromFolder, OWN_SETTINGS_REFUSAL, type OwnSettings } from "../settings-files.ts";
 import { shownPath } from "../text.ts";
@@ -24,6 +24,7 @@ export interface AskPart {
   readonly options: readonly RequestOption[];
   /** A typed answer is taken, not only an option. */
   readonly freeText: boolean;
+  readonly action?: RequestAction;
 }
 
 export interface CodexAsk {
@@ -55,12 +56,23 @@ const notForSession = (option: RequestOption) =>
 const chosen = (answer: RequestAnswer | null | undefined, declined: string) =>
   answer && "optionId" in answer ? answer.optionId : declined;
 const lines = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join("\n");
-const approval = (prompt: string, options: RequestOption[]): AskPart => ({
+const approval = (prompt: string, options: RequestOption[], action?: RequestAction): AskPart => ({
   kind: "approval",
   prompt,
   options,
   freeText: false,
+  ...(action === undefined ? {} : { action }),
 });
+const command = (text: string | null | undefined): RequestAction =>
+  text ? { kind: "command", command: text } : { kind: "command" };
+/** Each path as an approval names one (`shownPath`), a path it cannot show left out. */
+function fileChange(paths: readonly string[] = []): RequestAction {
+  const shown = paths.flatMap((path) => shownPath(path) ?? []);
+  return shown.length > 0 ? { kind: "file_change", paths: shown } : { kind: "file_change" };
+}
+/** The action with the reason Codex gave for it, when it gave one. */
+const because = (action: RequestAction, reason: string | null | undefined): RequestAction =>
+  reason?.trim() ? { ...action, reason: reason.trim() } : action;
 
 /**
  * The reply that refuses a request, without asking, when it would change one of the bot's own
@@ -188,8 +200,15 @@ export function engineToolCall(
 ): { readonly tool: string; readonly input: Record<string, unknown> } | undefined {
   if (method !== "mcpServer/elicitation/request" || engineServer === undefined) return undefined;
   const p = params as McpServerElicitationRequestParams;
+  return p.serverName === engineServer ? toolCall(p) : undefined;
+}
+
+/** The tool and its input, when an elicitation is Codex's approval of a tool server's tool call. */
+function toolCall(
+  p: McpServerElicitationRequestParams,
+): { readonly tool: string; readonly input: Record<string, unknown> } | undefined {
   const meta = p._meta;
-  if (p.serverName !== engineServer || typeof meta !== "object" || meta === null) return undefined;
+  if (typeof meta !== "object" || meta === null) return undefined;
   const {
     codex_approval_kind: kind,
     tool_name: tool,
@@ -208,7 +227,8 @@ export const APPROVE_TOOL_CALL = { action: "accept", content: {}, _meta: null };
  * (asking, the bot's listed places), a root to grant that would let the bot write one is not
  * offered for the session: the change is allowed once. A call of the engine's own tool
  * (`engine`, its server) says what the bot wants to do, from the call's input; `count`, for
- * `start_task`, which of the running turn's it is.
+ * `start_task`, which of the running turn's it is. `changed`, the files a file change item is
+ * changing, by its id, as its item named them.
  */
 export function describeAsk(
   method: string,
@@ -216,6 +236,7 @@ export function describeAsk(
   own?: OwnSettings,
   engine?: EngineServer,
   count?: number,
+  changed?: (itemId: string) => readonly string[] | undefined,
 ): CodexAsk | null {
   const grantsOwn = (root: string | null | undefined) =>
     own !== undefined &&
@@ -226,13 +247,18 @@ export function describeAsk(
     case "item/commandExecution/requestApproval":
     case "item/fileChange/requestApproval": {
       const p = params as CommandExecutionRequestApprovalParams & FileChangeRequestApprovalParams;
-      const what = method === "item/fileChange/requestApproval" ? "Change files" : p.command;
+      const files = method === "item/fileChange/requestApproval";
+      const what = files ? "Change files" : p.command;
       const options = grantsOwn(p.grantRoot)
         ? APPROVAL_OPTIONS.filter(notForSession)
         : APPROVAL_OPTIONS;
+      const action = because(
+        files ? fileChange(changed?.(p.itemId)) : command(p.command),
+        p.reason,
+      );
       return {
         codexTurnId: p.turnId,
-        parts: [approval(lines(p.reason, what) || "Run a command", options)],
+        parts: [approval(lines(p.reason, what) || "Run a command", options, action)],
         reply: ([answer]) => ({ decision: chosen(answer, DECLINE) }),
       };
     }
@@ -245,6 +271,7 @@ export function describeAsk(
           approval(
             lines(p.reason, ...permissionLines(p.permissions)) || "Allow more access",
             options,
+            { kind: "access" },
           ),
         ],
         reply: ([answer]): PermissionsRequestApprovalResponse => {
@@ -303,9 +330,11 @@ export function describeAsk(
         call === undefined
           ? lines(p.message, p.mode === "url" ? p.url : null)
           : engineCard(engine!, call.tool, call.input, count);
+      // The engine's own tools already say what they do; another server's says which tool.
+      const tool = call === undefined ? toolCall(p)?.tool : undefined;
       return {
         codexTurnId: p.turnId,
-        parts: [approval(prompt, options)],
+        parts: [approval(prompt, options, tool === undefined ? undefined : { kind: "tool", tool })],
         reply: ([answer]) => {
           const action = chosen(answer, DECLINE);
           const content = action === "accept" && p.mode !== "url" ? {} : null;
@@ -316,16 +345,18 @@ export function describeAsk(
     case "execCommandApproval":
     case "applyPatchApproval": {
       const p = params as ExecCommandApprovalParams & ApplyPatchApprovalParams;
-      const what =
-        method === "execCommandApproval"
-          ? p.command.join(" ")
-          : Object.keys(p.fileChanges).join(", ");
+      const exec = method === "execCommandApproval";
+      const what = exec ? p.command.join(" ") : Object.keys(p.fileChanges).join(", ");
       const options = grantsOwn(p.grantRoot)
         ? LEGACY_OPTIONS.filter(notForSession)
         : LEGACY_OPTIONS;
+      const action = because(
+        exec ? command(what) : fileChange(Object.keys(p.fileChanges)),
+        p.reason,
+      );
       return {
         codexTurnId: null,
-        parts: [approval(lines(p.reason, what) || "Allow this", options)],
+        parts: [approval(lines(p.reason, what) || "Allow this", options, action)],
         reply: ([answer]) => {
           const decision = chosen(answer, "denied");
           if (decision !== "denied") return { decision };

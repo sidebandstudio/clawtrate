@@ -71,7 +71,7 @@ for (const size of [WIDE, PHONE]) {
       await open(page);
       await show(page, "gauge-log.xlsx", "xlsx");
       await expect(reader(page).getByTestId("artifact-cut")).toHaveText(
-        "This preview shows the first 499 of 639 rows, the most it shows; Download gives the whole file.",
+        "This preview shows the first 499 of 639 rows, the most it shows; Save gives the whole file.",
       );
       await expect(page).toHaveScreenshot(`sheet-cut-dark-${size.name}.png`);
     });
@@ -82,7 +82,7 @@ for (const size of [WIDE, PHONE]) {
       await open(page);
       await show(page, "old-rota.xlsx", "none");
       await expect(reader(page).getByTestId("artifact-cannot")).toContainText(
-        "This spreadsheet can't be shown here. Download saves it as it is.",
+        "This spreadsheet can't be shown here. Save gives the file as it is.",
       );
       await expect(page).toHaveScreenshot(`sheet-fallback-dark-${size.name}.png`);
     });

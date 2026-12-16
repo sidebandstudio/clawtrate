@@ -205,7 +205,7 @@ describe("the main window and a task on the engine", () => {
     });
     const html = text(draw(true, undefined, listed));
     expect(html).toContain(
-      'aria-label="Model: Codex\'s default" disabled="" data-testid="task-model-select"',
+      'aria-label="Model: Codex\'s default" data-label="hidden" disabled="" data-testid="task-model-select"',
     );
     expect(html).toContain('data-testid="task-effort-select"');
     expect(html).toContain('data-testid="task-fast-mode-switch"');
@@ -478,7 +478,9 @@ describe("a task's Files tab", () => {
         const html = draw(engine);
         expect(html).toMatch(/id="work-tab-files"[^>]*aria-selected="true"/);
         expect(html).toContain('data-testid="files"');
-        expect(html).toContain('<span class="file-name">Ada&#x27;s workspace</span>');
+        // The bot's folder, offered as one row at the Library's foot, read by its full name.
+        expect(html).toContain('aria-label="Ada&#x27;s workspace, all files, by folder"');
+        expect(html).toContain('<span class="file-name">Workspace</span>');
         expect(html).not.toContain("available yet");
       }
     } finally {
@@ -579,9 +581,10 @@ describe("Settings' parts on the engine", () => {
     // Each entry left keeps its name and, where it has one, its own line.
     expect(engine.map(([, name]) => name)).toEqual([
       "Providers",
-      "General",
       "Usage",
       "Machines",
+      "General",
+      "Appearance",
       "Updates",
     ]);
     // Providers has no default model on the engine: found by its name alone.

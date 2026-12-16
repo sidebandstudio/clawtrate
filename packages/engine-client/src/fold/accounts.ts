@@ -11,7 +11,7 @@ import {
   type ReadStamp,
 } from "@clawtrate/core";
 import {
-  isOffered,
+  offeredBy,
   SUBSCRIPTION_NAME_MAX_CHARS,
   type BotAgent,
   type Shell,
@@ -25,6 +25,9 @@ import { shownBots } from "./shell.ts";
 export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
   codex: "Codex",
   claude: "Claude Code",
+  opencode: "OpenCode",
+  kiro: "Kiro",
+  copilot: "GitHub Copilot",
 };
 
 /** The model an account offers first: no model named, so the agent runs its own default. */
@@ -41,6 +44,10 @@ export const accountIdOf = (subscription: Pick<ShellSubscription, "agent" | "id"
 const PLAN_TITLES: Readonly<Record<BotAgent, (max: boolean) => string>> = {
   claude: (max) => (max ? "Your Claude Max plan" : "Your Claude plan"),
   codex: () => "Your ChatGPT plan",
+  // Its program names no plan: the subscription is the agent's.
+  opencode: () => "OpenCode",
+  kiro: () => "Kiro",
+  copilot: () => "Your Copilot plan",
 };
 
 /**
@@ -235,9 +242,10 @@ export function foldAccounts(
 ): ClawtrateState {
   const held = state.accounts;
   const computer = state.connection.computer ?? "this computer";
-  // Only the subscriptions of agents this app offers: one a newer engine has of another is never
+  // Only the subscriptions of agents the engine offers that this app knows: one of another is never
   // listed. A bot on it stays, its account missing, so it shows as unavailable and never runs here.
-  const offered = shell.subscriptions.filter((each) => isOffered(each.agent));
+  const offers = offeredBy(shell);
+  const offered = shell.subscriptions.filter((each) => offers(each.agent));
   const accounts = offered.map((subscription) => accountOf(subscription, shell, held, computer));
   const agents = [...new Set(offered.map((each) => each.agent))];
   const status = accounts.every((account) => account.status !== null) ? "ready" : "loading";

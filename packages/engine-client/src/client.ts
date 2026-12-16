@@ -6,7 +6,6 @@ import {
   createStore,
   initialState,
   MAX_HISTORY_ITEMS,
-  questionPending,
   randomId,
   unansweredSend,
   type ClawtrateState,
@@ -21,6 +20,10 @@ import {
 import {
   ENGINE_PROTOCOL,
   isDeviceName,
+  isOffered,
+  offeredBy,
+  KNOWN_AGENTS,
+  type BotAgent,
   type BotPurged,
   type ClientFrame,
   type DevicePaired,
@@ -206,6 +209,11 @@ export interface EngineClient extends HostClient {
   bot(botId: string): ShellBot | undefined;
   /** The subscriptions as the engine's latest shell has them; null before its first. */
   subscriptions(): readonly ShellSubscription[] | null;
+  /**
+   * Whether the engine offers the agent `value` names, as its latest shell says: only an agent it
+   * offers is listed, made a bot or set up here. Before its first shell, the released ones.
+   */
+  offers(value: unknown): value is BotAgent;
   /** Called after each shell is folded in; what it returns stops that. */
   onShell(listener: () => void): () => void;
   /**
@@ -223,6 +231,9 @@ export interface EngineClient extends HostClient {
 }
 
 /** Sent, in the chat or still on its way: never given back (`unansweredSend`). */
+/** The id of the call that names the agent kinds this app reads; its answer is not waited for. */
+const KINDS_CALL_ID = "kinds-read";
+
 const markUnanswered = (error: unknown) => Object.assign(error as Error, { unanswered: true });
 
 /**
@@ -262,6 +273,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const records = new Map<string, TaskRecord>();
   let bots: readonly ShellBot[] = [];
   let subscriptions: readonly ShellSubscription[] | null = null;
+  let offered: (value: unknown) => value is BotAgent = isOffered;
   /** The sequence of the latest shell, and commands waiting for the shell to reach theirs. */
   let shellSequence = 0;
   const shellListeners = new Set<() => void>();
@@ -448,6 +460,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         engineId = frame.engineId;
         shellRead = true;
         unanswered.clear();
+        // The agent kinds this app reads, before the shell: an engine sends nothing of another.
+        // Its answer is not waited for; an engine from before it answers that it doesn't know it.
+        send({
+          t: "call",
+          id: KINDS_CALL_ID,
+          kind: "connection.understands",
+          payload: { agents: [...KNOWN_AGENTS] },
+        });
         send({ t: "follow", stream: "shell" });
         for (const taskId of follows.keys()) send(followFrame(taskId));
         // What waits goes again before anything sees the connection, so a request a listener of
@@ -482,6 +502,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       case "shell": {
         bots = frame.bots;
         subscriptions = frame.subscriptions;
+        offered = offeredBy(frame);
         shellSequence = frame.sequence;
         for (const wait of reaching) {
           if (wait.sequence > frame.sequence) continue;
@@ -506,6 +527,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                 clock.now(),
               ),
               frame.subscriptions,
+              offered,
             ),
           );
         if (shellRead) {
@@ -894,9 +916,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const running = runningTurn(records.get(taskId));
       const steer = running?.steers ? running.turn : undefined;
       const busy = turns.some((turn) => turn.status === "running" || turn.status === "queued");
-      // A question waiting for its answer holds it, in the place held messages wait.
+      // Questions can stay open after their turn ends. Only this turn can hold a send.
       const drawn = store.get().transcripts[taskId];
-      const held = drawn !== undefined && questionPending(drawn, activeRun(drawn));
+      const held = drawn && activeRun(drawn)?.pendingCards.some((card) => card.kind === "question");
       const row: OutgoingMessage = {
         id,
         text: shown.text,
@@ -909,6 +931,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         error: null,
         attachments: shown.attachments,
         ...(shown.replyToId && { replyToId: shown.replyToId }),
+        onItsWay: true,
       };
       const went: Went = { id: null, sends: 0 };
       const going: Going = { taskId, shown, row, went, messageId: null, arrived: false };
@@ -1019,6 +1042,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     hideOwnExcerpt,
     bot: (botId) => bots.find((bot) => bot.id === botId),
     subscriptions: () => subscriptions,
+    offers: (value): value is BotAgent => offered(value),
     onShell(listener) {
       shellListeners.add(listener);
       return () => shellListeners.delete(listener);

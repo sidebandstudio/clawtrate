@@ -328,7 +328,8 @@ export function BotMessageCardView({
           {(canOpen || (task && env.openTask)) && (
             <button
               type="button"
-              className="link-button"
+              className="button"
+              data-size="sm"
               aria-label={
                 task ? `Open ${task.title}` : `Open this message in ${recipient.name}'s task`
               }
@@ -345,7 +346,8 @@ export function BotMessageCardView({
           {related.some((each) => each.id !== card.id && each.id !== `${card.id}:reply`) && (
             <button
               type="button"
-              className="link-button"
+              className="button"
+              data-size="sm"
               aria-expanded={full}
               aria-label={
                 full
@@ -752,11 +754,17 @@ export function ReceivedCardView({
   );
 }
 
-/** A message no card accounts for: a line that opens to the text and its Raw. */
+/**
+ * A message no card accounts for: a line that opens to the text and its Raw; on the engine, also
+ * to the task it came from when the record names one (a reply that came back after its sender's
+ * wait ended).
+ */
 export function IncomingLine({ message }: { message: InterSessionMessage }) {
   const env = useCardEnv();
   const raw = useRawDisclosure();
   const { id: senderId, name: senderName } = senderOf(message, env.bots);
+  // On the engine, the reply's own record of the task it was written in.
+  const from = env.connection.engine === true ? message.sourceSessionKey : null;
   return (
     <details className="event-details" data-testid="incoming-line">
       <summary className="event-line">
@@ -766,7 +774,18 @@ export function IncomingLine({ message }: { message: InterSessionMessage }) {
       </summary>
       <div className="card event-body">
         <div className="exchange-text">{message.text}</div>
-        <CardFoot disclosure={raw} raw={incomingRaw(message, undefined)} />
+        <CardFoot disclosure={raw} raw={incomingRaw(message, undefined)}>
+          {from && senderId && env.openTask && (
+            <button
+              type="button"
+              className="link-button"
+              aria-label={`Open this message in ${senderName}'s task`}
+              onClick={() => env.openTask!(senderId, from)}
+            >
+              Open in {senderName}
+            </button>
+          )}
+        </CardFoot>
       </div>
     </details>
   );

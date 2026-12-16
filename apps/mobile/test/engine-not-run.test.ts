@@ -191,6 +191,20 @@ describe("a failed turn's card in the engine's words, on iPhone", () => {
     });
   });
 
+  it("F-102: words an ended agent program or another failure as the desktop does, never a refusal", () => {
+    const failed = (kind: string) =>
+      ended({ state: "failed", error: { message: "claude exited with code 1", kind } });
+    expect(alone(failed("process-ended"), true)).toMatchObject({
+      reason: "The agent program stopped before the turn finished.",
+      details: "claude exited with code 1",
+    });
+    expect(alone(failed("not-signed-in"), true).reason).toBe(
+      "The agent program isn't signed in on Garden Mac.",
+    );
+    expect(alone(failed("other"), true).reason).toBe("The reason is under Details.");
+    expect(alone(failed("other"), false).reason).toBe("The model's provider refused the request.");
+  });
+
   it("offers no Raw on the engine; a gateway's card keeps it", () => {
     const run = ended({
       state: "failed",

@@ -1,0 +1,156 @@
+// An agent the person sets up by hand, OpenCode, on the engine's first-run page: listed once it is
+// on the computer, and until then folded under More agents, which starts closed; signed out, its
+// row says what to run, shows that command with Copy, and offers Check again, never Sign in;
+// there, ready. Which agents fold, and when one moves up, is `foldedAgents`.
+import type { ClawtrateBridge, EngineAgent } from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { FirstRun, foldedAgents } from "../src/setup/FirstRun.tsx";
+import { FIRST_RUN_WORDS as W } from "../src/setup/first-run-words.ts";
+
+const row = (agent: EngineAgent["agent"], state: EngineAgent["state"]): EngineAgent => ({
+  agent,
+  state,
+  canInstall: agent !== "opencode",
+  canSignIn: agent !== "opencode",
+  installCommand: agent === "opencode" ? "npm install -g opencode-ai@1" : null,
+  ...(agent === "opencode" ? { signInCommand: "opencode auth login" } : {}),
+  installing: false,
+  installUnfinished: false,
+  signingIn: false,
+  lastSignIn: null,
+});
+
+beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
+
+const bridge = {
+  getState: () => ({}),
+  subscribe: () => () => {},
+  send: () => new Promise(() => {}),
+  invoke: () => new Promise(() => {}),
+} as unknown as ClawtrateBridge;
+
+/**
+ * The page with OpenCode as `state` and Claude Code and Codex as `others` (ready unless named);
+ * the first run's, or later.
+ */
+const page = (
+  state: EngineAgent["state"],
+  first: boolean,
+  others: { claude?: EngineAgent["state"]; codex?: EngineAgent["state"] } = {},
+) =>
+  renderToStaticMarkup(
+    createElement(BridgeProvider, {
+      bridge,
+      children: createElement(FirstRun, {
+        agents: [
+          row("opencode", state),
+          row("codex", others.codex ?? "ready"),
+          row("claude", others.claude ?? "ready"),
+        ],
+        accounts: [],
+        computer: "this Mac",
+        machine: null,
+        first,
+        onStart: () => {},
+        onClose: () => {},
+      }),
+    }),
+  );
+
+/** OpenCode's row in the page, from its opening tag to its end. */
+const openCodeRow = (html: string) => {
+  const start = html.indexOf('data-agent="opencode"');
+  return start === -1 ? null : html.slice(start, html.indexOf("</li>", start));
+};
+
+describe("OpenCode on the first-run page", () => {
+  it("is listed once it is on the computer, after Claude Code and Codex; until then it folds under More agents, closed", () => {
+    for (const first of [true, false])
+      for (const state of ["not-found", "looking"] as const) {
+        const html = page(state, first);
+        expect(openCodeRow(html), state).toBeNull();
+        expect(html, state).toMatch(/aria-expanded="false"[^>]*>.*More agents/);
+      }
+    const html = page("ready", true);
+    expect(html.indexOf('data-agent="claude"')).toBeLessThan(html.indexOf('data-agent="codex"'));
+    expect(html.indexOf('data-agent="codex"')).toBeLessThan(html.indexOf('data-agent="opencode"'));
+    expect(html).not.toContain(W.moreAgents);
+  });
+
+  it("signed out: its own sign-in to run, with Copy and Check again, and no Sign in", () => {
+    const shown = openCodeRow(page("not-signed-in", true))!;
+    expect(shown).toContain(W.signInByHand);
+    expect(shown).toContain("opencode");
+    expect(shown).toContain("login");
+    expect(shown).toContain(`>${W.checkAgain}<`);
+    expect(shown).not.toContain(`>${W.signIn}<`);
+  });
+
+  it("there: ready with its line, or installed when nothing says it is signed in, and no command", () => {
+    const ready = openCodeRow(page("ready", true))!;
+    expect(ready).toContain("Your providers in OpenCode");
+    expect(ready).toContain(`>${W.ready}<`);
+    expect(ready).not.toContain("<code>");
+    const unknown = openCodeRow(page("unknown", true))!;
+    expect(unknown).toContain(`>${W.installed}<`);
+    expect(unknown).not.toContain("<code>");
+  });
+
+  it("installed, with nothing said of its sign-in, it alone lets the first run start", () => {
+    const none = { claude: "not-found", codex: "not-found" } as const;
+    const start = (html: string) =>
+      html.slice(html.lastIndexOf("<button", html.indexOf(`>${W.start}<`)));
+    expect(start(page("unknown", true, none))).not.toMatch(/^<button[^>]* disabled/);
+    expect(start(page("not-signed-in", true, none))).toMatch(/^<button[^>]* disabled/);
+  });
+});
+
+describe("the order of What your bots run on", () => {
+  it("lists installed ones first, then the rest, each group in its fixed order", () => {
+    const at = (html: string) =>
+      ["claude", "codex", "opencode"].sort(
+        (a, b) => html.indexOf(`data-agent="${a}"`) - html.indexOf(`data-agent="${b}"`),
+      );
+    expect(at(page("ready", false))).toEqual(["claude", "codex", "opencode"]);
+    expect(at(page("unknown", false, { claude: "not-found" }))).toEqual([
+      "codex",
+      "opencode",
+      "claude",
+    ]);
+    expect(at(page("ready", false, { claude: "not-signed-in", codex: "not-found" }))).toEqual([
+      "claude",
+      "opencode",
+      "codex",
+    ]);
+  });
+});
+
+describe("More agents", () => {
+  const rows = (states: Partial<Record<EngineAgent["agent"], EngineAgent["state"]>>) =>
+    Object.entries(states).map(([agent, state]) => ({ agent, state }) as EngineAgent);
+
+  it("folds any agent but Claude Code and Codex that isn't on the computer", () => {
+    const states = {
+      claude: "not-found",
+      codex: "not-found",
+      opencode: "not-found",
+      kiro: "ready",
+      copilot: "not-found",
+    } as const;
+    expect(foldedAgents(rows(states), {})).toEqual(["opencode", "copilot"]);
+    // Signed out, unchecked or with nothing said of its sign-in, it is there: listed.
+    for (const state of ["not-signed-in", "unchecked", "unknown"] as const)
+      expect(foldedAgents(rows({ kiro: state }), {}), state).toEqual([]);
+  });
+
+  it("keeps a row where its last finished look put it while it looks again, and folds one never looked at", () => {
+    expect(foldedAgents(rows({ kiro: "looking" }), {})).toEqual(["kiro"]);
+    expect(foldedAgents(rows({ kiro: "looking" }), { kiro: false })).toEqual(["kiro"]);
+    expect(foldedAgents(rows({ kiro: "looking" }), { kiro: true })).toEqual([]);
+    // Found at the next look: it moves up, whatever was seen before.
+    expect(foldedAgents(rows({ kiro: "ready" }), { kiro: false })).toEqual([]);
+  });
+});

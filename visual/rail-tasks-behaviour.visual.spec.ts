@@ -3,10 +3,14 @@
 // offers none of them.
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import { expect, test, type Page } from "@playwright/test";
-import { contextFor, moveTarget, openFixture, sentStamp, settle, SIZES } from "./fixture.ts";
+import { contextFor, moveTarget, NOW, openFixture, sentStamp, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const OTTO = "bot=otto&task=agent:otto:disk-space";
+/** What the circle says on a task with something running, queued or waiting. */
+const BUSY = "This task is still working. Stop it first.";
+/** How long a rail notice stays (`NOTICE_MS` in packages/ui/src/task-menu.ts). */
+const NOTICE_MS = 8_000;
 
 test.use(contextFor(WIDE, "light"));
 
@@ -33,37 +37,33 @@ async function taskMenu(page: Page, title: string) {
   await expect(page.getByRole("menu", { name: new RegExp(`^${title}`) })).toBeVisible();
 }
 
-test("F-012 F-054: on a writing connection a round + sits at the top right beside search; its New task creates an empty task, selects it and focuses its composer", async ({
+test("F-012 F-054: on a writing connection New task heads the open bot's tasks, and the bots' + adds a bot; New task creates an empty task, selects it and focuses its composer", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
-  const top = page.locator(".rail-top");
-  const search = top.getByRole("button", { name: "Search", exact: true });
-  const plus = top.getByRole("button", { name: "New", exact: true });
-  await expect(plus).toBeVisible();
-  // Top right, after search, round.
-  const [s, p, r] = await Promise.all([
-    search.boundingBox(),
-    plus.boundingBox(),
-    rail(page).boundingBox(),
-  ]);
-  expect(p!.x).toBeGreaterThan(s!.x);
-  expect(r!.x + r!.width - (p!.x + p!.width)).toBeLessThan(20);
-  expect(await plus.evaluate((el) => getComputedStyle(el).borderRadius)).not.toBe("0px");
-  await expect(plus).toHaveAttribute("aria-haspopup", "menu");
+  const head = page.locator(".rail-tasks-head");
+  await expect(head.getByRole("heading", { name: "Tasks" })).toHaveAttribute(
+    "title",
+    "Otto's tasks",
+  );
+  const create = head.getByTestId("new-task-row");
+  await expect(create).toHaveAccessibleName("New task");
+  await expect(create).toHaveAttribute("title", "New task for Otto (⌥T)");
+  // At the right of the heading, beside the bots' own + above.
+  const [c, r] = await Promise.all([create.boundingBox(), rail(page).boundingBox()]);
+  expect(r!.x + r!.width - (c!.x + c!.width)).toBeLessThan(20);
+  const plus = page.locator(".rail-bots-head").getByTestId("plus");
+  await expect(plus).toHaveAccessibleName("Add a bot");
+  await expect(plus).toHaveAttribute("aria-haspopup", "dialog");
+  // A writing connection without admin: Import is in the machine menu, shown and not offered.
+  await page.locator(".rail-footer .gateway-pill").click();
+  await expect(
+    page.getByRole("menuitem", { name: /^Import a bot file…/ }),
+  ).toHaveAccessibleDescription("Importing a bot needs admin access.");
+  await page.keyboard.press("Escape");
 
-  await plus.click();
-  const menu = page.getByRole("menu", { name: "New" });
-  // New task first; New bot follows it in the same menu.
-  await expect(menu.getByRole("menuitem")).toHaveText([
-    "New task for Otto⌥T",
-    "New bot⌘N",
-    // A writing connection without admin: shown and not offered, with its reason.
-    "Import a bot file…Importing a bot needs admin access.",
-  ]);
-  await expect(menu.getByRole("menuitem").first()).toBeFocused();
-  await page.keyboard.press("Enter");
-  // Selected, first under Otto, and the composer has focus.
+  await create.click();
+  // Selected, first in Otto's tasks, and the composer has focus.
   await expect(page.locator(".title-pill-task")).toHaveText("New task");
   await expect(tasksOf(page, "Otto").first()).toHaveAttribute("aria-current", "true");
   await expect(tasksOf(page, "Otto").first()).toHaveAccessibleName("New task");
@@ -71,7 +71,7 @@ test("F-012 F-054: on a writing connection a round + sits at the top right besid
   expect(await sent(page, "newTask")).toEqual([{ type: "newTask", botId: "otto", label: null }]);
 });
 
-test("F-054: Show all unfolds a bot's tasks in place, says it is open, and turns its chevron down", async ({
+test("F-054: Show all lists the rest of the open bot's tasks, says it is open, and turns its chevron down", async ({
   page,
 }) => {
   await openFixture(page, `scene=main&${OTTO}`, "light");
@@ -81,17 +81,18 @@ test("F-054: Show all unfolds a bot's tasks in place, says it is open, and turns
       const m = new DOMMatrix(getComputedStyle(icon).transform);
       return Math.round((Math.atan2(m.b, m.a) * 180) / Math.PI);
     });
-  await expect(more).toHaveAccessibleName("Show all 14");
+  await expect(more).toHaveAccessibleName("Show all 15");
   await expect(more).toHaveAttribute("aria-expanded", "false");
   await expect.poll(turn).toBe(0);
   await more.click();
+  // Fourteen tasks and Main.
   await expect(tasksOf(page, "Otto")).toHaveCount(14);
   await expect(more).toHaveAccessibleName("Show fewer");
   await expect(more).toHaveAttribute("aria-expanded", "true");
   await expect.poll(turn).toBe(90);
 });
 
-test("F-054: New task from the bot's menu, from the last row of its tasks and with ⌥T, each selects the new task with focus in its composer", async ({
+test("F-054: New task from the bot's menu, from the head of its tasks and with ⌥T, each selects the new task with focus in its composer", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
@@ -101,7 +102,7 @@ test("F-054: New task from the bot's menu, from the last row of its tasks and wi
   await page.getByRole("menuitem", { name: "New task" }).click();
   await expect(page.locator(".composer-input")).toBeFocused();
   await expect(tasksOf(page, "Juniper").first()).toHaveAttribute("aria-current", "true");
-  // The New task row at the end of the open bot's tasks.
+  // New task at the head of the open bot's tasks.
   await page.getByTestId("new-task-row").first().click();
   await expect(page.locator(".composer-input")).toBeFocused();
   expect((await sent(page, "newTask")).length).toBe(2);
@@ -231,14 +232,17 @@ test("F-022: a refused read on opening leaves the task unread in the rail and th
   await expect.poll(badge).toBe(before);
 });
 
-test("F-278: a confirmed delete of an archived task removes its row and its menu at once", async ({
+test("F-278: a confirmed delete of a settled task removes its row and its menu at once", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
-  await page.getByRole("button", { name: "Archived" }).click();
-  const archived = page.getByRole("list", { name: "Otto's archived tasks" });
+  await page.getByRole("button", { name: "Settled" }).click();
+  const archived = page.getByRole("list", { name: "Otto's settled tasks" });
   await expect(archived.getByTestId("archived-task")).toHaveCount(2);
-  await archived.getByTestId("archived-task").filter({ hasText: "Old printer driver" }).click();
+  await archived
+    .getByTestId("archived-task")
+    .filter({ hasText: "Old printer driver" })
+    .click({ button: "right" });
   // The host is pointed at a gateway anew while the menu is open: its Delete keeps the menu's stamp.
   const before = await moveTarget(page);
   await page.getByRole("menuitem", { name: "Delete…" }).click();
@@ -251,7 +255,7 @@ test("F-278: a confirmed delete of an archived task removes its row and its menu
   await expect(page.getByRole("menu")).toHaveCount(0);
 });
 
-test("#450: an archived row read before the host's target moved acts with the stamp of its read; a failed read again shows no stale rows", async ({
+test("#450: a settled row read before the host's target moved acts with the stamp of its read; a failed read again shows no stale rows", async ({
   page,
 }) => {
   type Rail = {
@@ -280,8 +284,8 @@ test("#450: an archived row read before the host's target moved acts with the st
       return { gatewayId, target };
     });
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
-  await page.getByRole("button", { name: "Archived" }).click();
-  const archived = page.getByRole("list", { name: "Otto's archived tasks" });
+  await page.getByRole("button", { name: "Settled" }).click();
+  const archived = page.getByRole("list", { name: "Otto's settled tasks" });
   const rows = archived.getByTestId("archived-task");
   await expect(rows).toHaveCount(2);
 
@@ -290,7 +294,7 @@ test("#450: an archived row read before the host's target moved acts with the st
   await rail("holdRail");
   const before = await moveTarget(page);
   await expect.poll(async () => (await sent(page, "listArchived")).length).toBe(2);
-  await rows.filter({ hasText: "Old printer driver" }).click();
+  await rows.filter({ hasText: "Old printer driver" }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Delete…" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await expect.poll(() => sentStamp(page, "deleteTask")).toEqual(before);
@@ -299,16 +303,16 @@ test("#450: an archived row read before the host's target moved acts with the st
   // When that read again fails, the list says so and shows no rows to act on.
   await rail("refuse");
   await moveTarget(page);
-  await expect(archived.getByRole("alert")).toContainText("Couldn't read the archived tasks.");
+  await expect(archived.getByRole("alert")).toContainText("Couldn't read the settled tasks.");
   await expect(rows).toHaveCount(0);
 
   // A later read that works brings the rows back, and they act with the stamp of that read.
   await rail("allow");
-  await page.getByRole("button", { name: "Archived" }).click();
-  await page.getByRole("button", { name: "Archived" }).click();
+  await page.getByRole("button", { name: "Settled" }).click();
+  await page.getByRole("button", { name: "Settled" }).click();
   await expect(rows.filter({ hasText: "Flush the DNS cache" })).toHaveCount(1);
   const now = await stampNow();
-  await rows.filter({ hasText: "Flush the DNS cache" }).click();
+  await rows.filter({ hasText: "Flush the DNS cache" }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Delete…" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await expect.poll(() => sentStamp(page, "deleteTask")).toEqual(now);
@@ -323,14 +327,14 @@ type Fixture = {
   getState: () => { tasksByBot: Record<string, Array<{ key: string; unread: boolean }>> };
 };
 
-test("Archive: a task that starts working as Archive goes out gets the Stop and archive question, not an error", async ({
+test("Settle: a task that starts working as Settle goes out gets the Stop and settle question, not an error", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
   await taskMenu(page, "Certificate renewal");
-  const archive = page.getByRole("menuitem", { name: "Archive", exact: true });
-  // Where Archive is offered, it says what the gateway's archive does.
-  await expect(archive).toHaveAccessibleDescription("Ends anything running in this task.");
+  const archive = page.getByRole("menuitem", { name: "Settle", exact: true });
+  // Where Settle is offered, it says where the task goes.
+  await expect(archive).toHaveAccessibleDescription("Find it again under Settled.");
   // The gateway's task starts working while the request is out, before it answers.
   await page.evaluate(() => {
     const bridge = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
@@ -353,14 +357,151 @@ test("Archive: a task that starts working as Archive goes out gets the Stop and 
     };
   });
   await archive.click();
-  const dialog = page.getByRole("dialog", { name: /Stop and archive/ });
+  const dialog = page.getByRole("dialog", { name: /Stop and settle/ });
   await expect(dialog).toBeVisible();
   await expect(page.getByTestId("rail-notice")).toHaveCount(0);
-  await dialog.getByRole("button", { name: "Stop and archive" }).click();
+  await dialog.getByRole("button", { name: "Stop and settle" }).click();
   await expect(taskRow(page, "Certificate renewal")).toHaveCount(0);
 });
 
-test("Archive: when the archive stopped a run that had just started, the notice says so, with Restore", async ({
+test("Settle: the circle on a running, waiting or queued task settles nothing, stops nothing and asks nothing; it says why", async ({
+  page,
+}) => {
+  for (const [botId, botName, title] of [
+    ["otto", "Otto", "Rotate the logs"],
+    ["pip", "Pip", "Birthday dinner"],
+    [
+      "quartermaster",
+      "Quartermaster of the Family Calendar and Errands",
+      "Pick up the dry cleaning",
+    ],
+  ] as const) {
+    await page.clock.install({ time: NOW });
+    await openFixture(page, `scene=rail-waiting&bot=${botId}`, "light");
+    await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+    const row = tasksOf(page, botName).filter({ hasText: title });
+    const circle = page
+      .getByRole("list", { name: `${botName}'s tasks` })
+      .getByRole("button", { name: new RegExp(`^Settle ${title}`) });
+    // Faint, said to be unavailable, and why, before any press.
+    await expect(circle).toHaveAttribute("aria-disabled", "true");
+    await expect(circle).toHaveAccessibleDescription("This task is still working. Stop it first.");
+    // A press still reaches it (Playwright waits for an aria-disabled control to be enabled).
+    await circle.click({ force: true });
+    // Nothing failed: the ordinary notice, the line alone, a status said once, no Undo.
+    const notice = page.getByTestId("rail-notice");
+    await expect(notice).toHaveText(BUSY);
+    await expect(notice).toHaveRole("status");
+    await expect(notice).toHaveAttribute("data-tone", "info");
+    // Its one control is Dismiss: no Undo.
+    await expect(notice.getByRole("button")).toHaveCount(1);
+    await expect(notice.getByRole("button")).toHaveAccessibleName("Dismiss");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: BUSY })).toHaveCount(1);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    // It goes by itself after the ordinary notice's time.
+    await page.clock.runFor(NOTICE_MS);
+    await expect(notice).toHaveCount(0);
+    // The keyboard gets the same answer.
+    await circle.focus();
+    await page.keyboard.press("Enter");
+    await expect(notice).toHaveText(BUSY);
+    await expect(notice).toHaveRole("status");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(row).toHaveCount(1);
+    expect(await sent(page, "archiveTask")).toEqual([]);
+    expect(await sent(page, "stopRun")).toEqual([]);
+  }
+});
+
+test("Settle: a task that starts working as the circle's settle goes out says why in the ordinary notice, and nothing stops", async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+  await page.evaluate(() => {
+    const bridge = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+    const invoke = bridge.invoke.bind(bridge);
+    bridge.invoke = (command) => {
+      if (command.type === "archiveTask")
+        bridge.setState((state) => {
+          const tasksByBot = state.tasksByBot as Record<string, Array<Record<string, unknown>>>;
+          return {
+            ...state,
+            tasksByBot: {
+              ...tasksByBot,
+              otto: tasksByBot.otto!.map((task) =>
+                task.key === command.key ? { ...task, status: "running" } : task,
+              ),
+            },
+          };
+        });
+      return invoke(command);
+    };
+  });
+  await page
+    .getByRole("list", { name: "Otto's tasks" })
+    .getByRole("button", { name: /^Settle Certificate renewal/ })
+    .click();
+  // The fixture answers after 120 ms: the refusal, with its kind, as the engine client gives it.
+  await page.clock.runFor(200);
+  // Told apart by the refusal's kind, never its words: the same ordinary notice as a task the app
+  // already knew was working. The line alone, a status said once, no Undo.
+  const notice = page.getByTestId("rail-notice");
+  await expect(notice).toHaveText(BUSY);
+  await expect(notice).toHaveRole("status");
+  await expect(notice).toHaveAttribute("data-tone", "info");
+  await expect(notice.getByRole("button")).toHaveCount(1);
+  await expect(notice.getByRole("button")).toHaveAccessibleName("Dismiss");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: BUSY })).toHaveCount(1);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(taskRow(page, "Certificate renewal")).toHaveCount(1);
+  // Only the one settle went, and nothing was stopped.
+  expect(await sent(page, "archiveTask")).toEqual([
+    { type: "archiveTask", key: "agent:otto:cert-renewal", stop: false, stamp: expect.any(Object) },
+  ]);
+  expect(await sent(page, "stopRun")).toEqual([]);
+  // It goes by itself after the ordinary notice's time.
+  await page.clock.runFor(NOTICE_MS);
+  await expect(notice).toHaveCount(0);
+});
+
+test("Settle: a settle that really fails keeps the red notice with the task's name, and the row stays", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  await page.evaluate(() =>
+    (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.refuse("archiveTask"),
+  );
+  await page
+    .getByRole("list", { name: "Otto's tasks" })
+    .getByRole("button", { name: /^Settle Certificate renewal/ })
+    .click();
+  const notice = page.getByTestId("rail-notice");
+  await expect(notice).toHaveRole("alert");
+  await expect(notice).not.toHaveAttribute("data-tone");
+  await expect(notice).toContainText("Couldn't settle Certificate renewal warning.");
+  await expect(taskRow(page, "Certificate renewal")).toHaveCount(1);
+});
+
+test("Settle: the menu's note says the run ends while one runs, waits or is queued, and where the task goes otherwise", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  await taskMenu(page, "Rotate the logs");
+  await expect(
+    page.getByRole("menuitem", { name: "Stop and settle…" }),
+  ).toHaveAccessibleDescription("Ends anything running in this task.");
+  await page.keyboard.press("Escape");
+  await taskMenu(page, "Router firmware");
+  await expect(
+    page.getByRole("menuitem", { name: "Settle", exact: true }),
+  ).toHaveAccessibleDescription("Find it again under Settled.");
+});
+
+test("Settle: when the settle stopped a run that had just started, the notice says so, with Undo", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
@@ -368,17 +509,17 @@ test("Archive: when the archive stopped a run that had just started, the notice 
     (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.raceArchive(),
   );
   await taskMenu(page, "Certificate renewal");
-  await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settle", exact: true }).click();
   const notice = page.getByTestId("rail-notice");
-  await expect(notice).toContainText("Archived. A run that had just started was stopped.");
+  await expect(notice).toContainText("Settled. A run that had just started was stopped.");
   await expect(notice).toHaveAttribute("role", "status");
-  await notice.getByRole("button", { name: "Restore" }).click();
+  await notice.getByRole("button", { name: "Undo" }).click();
   await expect(taskRow(page, "Certificate renewal")).toBeVisible();
-  // An archive that met no run says nothing more.
+  // A settle that met no run says only that it settled, with Undo.
   await taskMenu(page, "Router firmware");
-  await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settle", exact: true }).click();
   await expect(taskRow(page, "Router firmware")).toHaveCount(0);
-  await expect(page.getByTestId("rail-notice")).toHaveCount(0);
+  await expect(notice).toHaveText(/^Settled “Router firmware[^”]*”Undo$/);
 });
 
 test("F-054: a double-click's second click creates nothing, however fast the first create was answered; a deliberate second New task creates one", async ({
@@ -449,6 +590,31 @@ test("F-022: leaving a task whose opening read the gateway refused keeps its dot
   await expect.poll(badge).toBe(before);
 });
 
+test("F-023: the open task counts while the window is minimized and leaves the badge on restore", async ({
+  page,
+}) => {
+  await openFixture(page, "scene=rail-waiting&engine=on&bot=pip&task=agent:pip:birthday", "light");
+  const badge = () =>
+    page.evaluate(
+      () => (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.badge,
+    );
+  await expect.poll(badge).not.toBeNull();
+  const before = (await badge())!;
+  const visibility = (value: DocumentVisibilityState) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, value);
+  const sessions = () => Promise.all([sent(page, "openSession"), sent(page, "closeSession")]);
+  const followed = await sessions();
+  await visibility("hidden");
+  await expect.poll(badge).toBe(before + 1);
+  expect(await sessions()).toEqual(followed);
+  await visibility("visible");
+  await expect.poll(badge).toBe(before);
+  expect(await sessions()).toEqual(followed);
+});
+
 test("F-022 F-023: a reply that comes while the read made on leaving a task is on its way keeps the task unread", async ({
   page,
 }) => {
@@ -497,7 +663,7 @@ test("F-022 F-023: a reply that comes while the read made on leaving a task is o
   await expect.poll(badge).toBe((before ?? 0) + 1);
 });
 
-test("#505: a task row's Archive and Delete send the stamp of the list it came from, not the identity now connected", async ({
+test("#505: a task row's Settle and Delete send the stamp of the list it came from, not the identity now connected", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
@@ -524,7 +690,7 @@ test("#505: a task row's Archive and Delete send the stamp of the list it came f
     })),
   );
   await taskMenu(page, "Certificate renewal");
-  await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settle", exact: true }).click();
   await expect.poll(() => sentStamp(page, "archiveTask")).toEqual(read);
   await taskMenu(page, "Router firmware");
   await page.getByRole("menuitem", { name: "Delete…" }).click();
@@ -532,23 +698,22 @@ test("#505: a task row's Archive and Delete send the stamp of the list it came f
   await expect.poll(() => sentStamp(page, "deleteTask")).toEqual(read);
 });
 
-test("F-277: a task restored from the Archived group and archived again shows in the group again", async ({
+test("F-277: a task reopened from the Settled group and settled again shows in the group again", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
   await taskMenu(page, "Certificate renewal");
-  await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settle", exact: true }).click();
   await expect(taskRow(page, "Certificate renewal")).toHaveCount(0);
-  await page.getByRole("button", { name: "Archived", exact: true }).click();
-  const archived = page.getByRole("list", { name: "Otto's archived tasks" });
+  await page.getByRole("button", { name: "Settled", exact: true }).click();
+  const archived = page.getByRole("list", { name: "Otto's settled tasks" });
   await archived.getByTestId("archived-task").filter({ hasText: "Certificate renewal" }).click();
-  await page.getByRole("menuitem", { name: "Restore" }).click();
   await expect(taskRow(page, "Certificate renewal")).toBeVisible();
   await expect(
     archived.getByTestId("archived-task").filter({ hasText: "Certificate renewal" }),
   ).toHaveCount(0);
   await taskMenu(page, "Certificate renewal");
-  await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settle", exact: true }).click();
   await expect(
     archived.getByTestId("archived-task").filter({ hasText: "Certificate renewal" }),
   ).toHaveCount(1);
@@ -645,48 +810,48 @@ test("F-056: a rename in place sends where its row was listed when the rename be
     .toEqual({ gatewayId: before.gatewayId, target: before.target });
 });
 
-test("F-277: Archive moves a task into the Archived group with focus on the next row; Restore brings it back", async ({
+test("F-277: Settle moves a task into the Settled group with focus on the next row; Reopen brings it back", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
   await taskMenu(page, "Certificate renewal");
-  await page.getByRole("menuitem", { name: "Archive" }).click();
+  await page.getByRole("menuitem", { name: "Settle" }).click();
   await expect(taskRow(page, "Certificate renewal")).toHaveCount(0);
   await expect(taskRow(page, "Router firmware")).toBeFocused();
-  await page.getByRole("button", { name: "Archived" }).click();
-  const archived = page.getByRole("list", { name: "Otto's archived tasks" });
+  await page.getByRole("button", { name: "Settled" }).click();
+  const archived = page.getByRole("list", { name: "Otto's settled tasks" });
   await expect(archived.getByTestId("archived-task").first()).toHaveAccessibleName(
-    "Certificate renewal warning, archived",
+    "Reopen Certificate renewal warning",
   );
-  // An archived row's menu: Restore and Delete.
+  // A settled row's menu, from the menu key: Reopen and Delete.
   await archived.getByTestId("archived-task").first().focus();
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+F10");
   const menu = page.getByRole("menu", { name: "Certificate renewal warning" });
-  await expect(menu.getByRole("menuitem")).toHaveText(["Restore", "Delete…"]);
-  await menu.getByRole("menuitem", { name: "Restore" }).click();
+  await expect(menu.getByRole("menuitem")).toHaveText(["Reopen", "Delete…"]);
+  await menu.getByRole("menuitem", { name: "Reopen" }).click();
   await expect(tasksOf(page, "Otto").filter({ hasText: "Certificate renewal" })).toHaveCount(1);
   await expect(taskRow(page, "Certificate renewal")).toBeFocused();
   await expect(archived.getByTestId("archived-task")).toHaveCount(2);
 });
 
-test("F-277: a task whose run is active asks Stop and archive or Cancel; Cancel changes nothing and gives focus back", async ({
+test("F-277: a task whose run is active asks Stop and settle or Cancel; Cancel changes nothing and gives focus back", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
   await taskMenu(page, "Rotate the logs");
-  await page.getByRole("menuitem", { name: "Stop and archive…" }).click();
-  const dialog = page.getByRole("dialog", { name: /Stop and archive/ });
-  await expect(dialog).toContainText("Archiving it stops its run first.");
+  await page.getByRole("menuitem", { name: "Stop and settle…" }).click();
+  const dialog = page.getByRole("dialog", { name: /Stop and settle/ });
+  await expect(dialog).toContainText("Settling it will stop this run.");
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(taskRow(page, "Rotate the logs")).toBeFocused();
   expect(await sent(page, "archiveTask")).toEqual([]);
   await taskMenu(page, "Rotate the logs");
-  await page.getByRole("menuitem", { name: "Stop and archive…" }).click();
+  await page.getByRole("menuitem", { name: "Stop and settle…" }).click();
   // The host is pointed at a gateway anew while the dialog is open: it keeps the row's stamp.
   const before = await moveTarget(page);
-  await dialog.getByRole("button", { name: "Stop and archive" }).click();
+  await dialog.getByRole("button", { name: "Stop and settle" }).click();
   await expect(taskRow(page, "Rotate the logs")).toHaveCount(0);
   expect(await sentStamp(page, "archiveTask")).toEqual(before);
   expect(await sent(page, "archiveTask")).toEqual([
@@ -732,21 +897,21 @@ test("F-278: Delete asks first, with Cancel focused; Delete removes the task and
   await expect(page.getByRole("dialog")).toContainText("Its run is stopped first.");
 });
 
-test("F-424: archiving a bot's last task makes its main conversation and opens it; a bot's main session offers neither", async ({
+test("F-424: settling a bot's last task makes its main conversation and opens it; a bot's main session offers neither", async ({
   page,
 }) => {
   // Juniper has no main session in the fixture: three tasks of its own.
   await openFixture(page, "scene=rail-write&bot=clawtrate-main-bot", "light");
   for (const title of ["Heat pump", "Library e-book"]) {
     await taskMenu(page, title);
-    await page.getByRole("menuitem", { name: "Archive" }).click();
+    await page.getByRole("menuitem", { name: "Settle" }).click();
     await expect(taskRow(page, title)).toHaveCount(0);
   }
-  // One left: the bot's own menu archives it, and its main conversation is made and opens.
+  // One left: the bot's own menu settles it, and its main conversation is made and opens.
   await expect(bot(page, "Juniper")).toHaveAccessibleName(/^Juniper, 1 task/);
   await bot(page, "Juniper").focus();
   await page.keyboard.press("Shift+F10");
-  await page.getByRole("menuitem", { name: "Archive task" }).click();
+  await page.getByRole("menuitem", { name: "Settle task" }).click();
   await expect.poll(async () => (await sent(page, "newMainTask")).length).toBe(1);
   await expect(page.locator(".title-pill")).toHaveAccessibleName("Juniper. Show details.");
   await expect(page.locator(".title-pill-task")).toHaveCount(0);
@@ -756,7 +921,7 @@ test("F-424: archiving a bot's last task makes its main conversation and opens i
   // The main conversation is the gateway's own: the bot's menu offers neither for it.
   await page.keyboard.press("Shift+F10");
   const mainItems = await page.getByRole("menu").getByRole("menuitem").allTextContents();
-  expect(mainItems).not.toContain("Archive task");
+  expect(mainItems).not.toContain("Settle task");
   expect(mainItems).not.toContain("Delete task…");
   await page.keyboard.press("Escape");
 
@@ -772,7 +937,7 @@ test("F-424: archiving a bot's last task makes its main conversation and opens i
     "512",
   );
   await page.keyboard.press("Escape");
-  expect(items).not.toContain("Archive task");
+  expect(items).not.toContain("Settle task");
   expect(items).not.toContain("Delete task…");
 });
 
@@ -819,12 +984,22 @@ test("removing a bot's last listed task leaves its main conversation open and fo
     "Marlow, Extra notes. Show details.",
   );
   await taskMenu(page, "Extra notes");
-  await page.getByRole("menuitem", { name: "Archive" }).click();
+  await page.getByRole("menuitem", { name: "Settle" }).click();
   await expect(taskRow(page, "Extra notes")).toHaveCount(0);
   // No task is listed under Marlow now: its main conversation opens, and its row takes focus.
   await expect(page.locator(".title-pill")).toHaveAccessibleName("Marlow. Show details.");
   await expect(bot(page, "Marlow")).toBeFocused();
   expect(await sent(page, "newMainTask")).toHaveLength(0);
+
+  // #2907: Settled stays under Marlow (closed by default) and reopens the task.
+  const marlowList = page.getByRole("list", { name: "Marlow's tasks" });
+  const archivedBtn = marlowList.getByRole("button", { name: "Settled" });
+  await expect(archivedBtn).toHaveAttribute("aria-expanded", "false");
+  await archivedBtn.click();
+  const archived = marlowList.getByRole("list", { name: "Marlow's settled tasks" });
+  await expect(archived.getByTestId("archived-task")).toHaveCount(1);
+  await archived.getByTestId("archived-task").filter({ hasText: "Extra notes" }).click();
+  await expect(taskRow(page, "Extra notes")).toBeVisible();
 });
 
 test("a message sent from a main conversation the gateway has no session for yet lands there", async ({
@@ -1023,9 +1198,7 @@ test("on a read-only connection the rail offers none of the task actions", async
   for (const scene of ["main", "access-pinned", "rail-read"]) {
     await openFixture(page, `scene=${scene}&${OTTO}`, "light");
     await settle(page);
-    await expect(
-      page.locator(".rail-top").getByRole("button", { name: "New", exact: true }),
-    ).toHaveCount(0);
+    await expect(page.getByTestId("plus")).toHaveCount(0);
     await expect(page.getByTestId("new-task-row")).toHaveCount(0);
     await expect(page.getByTestId("archived-group")).toHaveCount(0);
     // A task's menu offers only Copy link.
@@ -1046,7 +1219,7 @@ test("on a read-only connection the rail offers none of the task actions", async
       "Mark as read",
       "Move to…",
       "Rename task…",
-      "Archive task",
+      "Settle task",
       "Delete task…",
     ])
       expect(items).not.toContain(absent);
@@ -1067,18 +1240,22 @@ test.describe("on a phone", () => {
   const PHONE = SIZES.find((size) => size.phone)!;
   test.use(contextFor(PHONE, "light"));
 
-  test("F-054 F-025: every row with a menu shows a 44 px control for it, its menu has no shortcut hints, New task focuses the composer, and the list stays in view with a bot unfolded", async ({
+  test("F-054 F-025: every row with a menu shows a 44 px control for it, its menu has no shortcut hints, New task focuses the composer, and the open bot's tasks are in view under the bots", async ({
     page,
   }) => {
     await openFixture(page, `scene=rail-write&${OTTO}`, "light");
     await page.getByRole("button", { name: "Back to bots" }).tap();
-    // Otto is unfolded: three of its tasks, then the rest of the list, all in view.
-    await expect(tasksOf(page, "Otto")).toHaveCount(3);
-    await expect(page.getByRole("button", { name: "Show all 14" })).toBeVisible();
-    const last = bot(page, "Quartermaster");
-    const box = (await last.boundingBox())!;
-    expect(box.y + box.height).toBeLessThanOrEqual(PHONE.height);
-    // A visible control for every bot's and every task's menu, at least 44 px.
+    // Otto is open: its tasks under the bots, the first of them in view.
+    await expect(tasksOf(page, "Otto").first()).toBeVisible();
+    const first = (await tasksOf(page, "Otto").first().boundingBox())!;
+    expect(first.y + first.height).toBeLessThanOrEqual(PHONE.height);
+    expect(first.y).toBeGreaterThan((await bot(page, "Otto").boundingBox())!.y);
+    // A visible control for every bot's and every task's menu, at least 44 px, read once the task
+    // block's own entrance is over: a box read through a moving transform comes back a hair short.
+    for (const moving of await page.locator(".rail-tasks, .rail-tasks > .task-list").all())
+      await moving.evaluate((element) =>
+        Promise.all(element.getAnimations().map((animation) => animation.finished)),
+      );
     for (const control of await page.locator(".row-more").all()) {
       const size = (await control.boundingBox())!;
       expect(size.width).toBeGreaterThanOrEqual(44);
@@ -1086,7 +1263,10 @@ test.describe("on a phone", () => {
       await expect(control).toBeVisible();
     }
     await expect(page.locator(".bot-group > .row-more")).toHaveCount(5);
-    await expect(page.getByTestId("task-list").first().locator(".row-more")).toHaveCount(3);
+    const rows = page.getByTestId("task-list").first().locator(".task:not(.task-more)");
+    await expect(page.getByTestId("task-list").first().locator(".row-more")).toHaveCount(
+      await rows.count(),
+    );
     // A tap opens the task's menu, with no keyboard shortcuts in it.
     await page.getByRole("button", { name: "More for Weekly backup check" }).tap();
     const menu = page.getByRole("menu", { name: "Weekly backup check" });
@@ -1104,6 +1284,27 @@ test.describe("on a phone", () => {
     await expect(page.locator(".composer-input")).toBeFocused();
     await expect(page.locator(".title-pill-task")).toHaveText("New task");
   });
+
+  test("a task's full title opens for the person's own keys or pointer, never for focus the app moved itself", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=rail-waiting&${OTTO}`, "light");
+    // Every title clipped, so a tip has something to show on any system.
+    await page.addStyleTag({ content: ".task-title { max-width: 70px !important; }" });
+    const tip = page.getByTestId("rail-tooltip");
+    // Back to the list by a press: the app puts focus on the open task's row, and no tip opens.
+    await page.getByRole("button", { name: "Back to bots" }).click();
+    await expect(tasksOf(page, "Otto").and(page.locator('[aria-current="true"]'))).toBeFocused();
+    await expect(tip).toHaveCount(0);
+    // An arrow key onto a row: its tip.
+    await page.keyboard.press("ArrowDown");
+    await expect(tip).toHaveCount(1);
+    // The pointer over a row: its tip.
+    await page.mouse.click(5, 5);
+    await expect(tip).toHaveCount(0);
+    await tasksOf(page, "Otto").first().hover();
+    await expect(tip).toHaveCount(1);
+  });
 });
 
 test("Regenerate name (#1673): offered only on a task Clawtrate made; the row works until the answer, a name that fits is said once, and so is a refusal", async ({
@@ -1115,8 +1316,7 @@ test("Regenerate name (#1673): offered only on a task Clawtrate made; the row wo
   await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Regenerate name" })).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
-  await page.getByRole("menu", { name: "New" }).getByRole("menuitem").first().click();
+  await page.getByTestId("new-task-row").click();
   await expect(page.locator(".title-pill-task")).toHaveText("New task");
   const fixture = (call: "holdRail" | "releaseRail" | "refuse") =>
     page.evaluate((call) => {

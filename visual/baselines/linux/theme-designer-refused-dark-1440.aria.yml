@@ -1,0 +1,12 @@
+- region "Theme designer":
+  - heading "Theme designer" [level=4]
+  - button "New"
+  - log "Theme conversation":
+    - alert: No theme came back. Try again.
+  - textbox "Describe a theme":
+    - /placeholder: Describe a theme, like “midnight blue with soft gold accents”
+    - text: make it neon
+  - 'button "Choose theme model: Claude Code, Sonnet"': Claude Code Sonnet
+  - text: Uses your plan, like any message.
+  - button "Surprise me"
+  - button "Apply and save theme"

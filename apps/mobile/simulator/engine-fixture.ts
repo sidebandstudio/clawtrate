@@ -149,6 +149,12 @@ export const ENGINE_CHANGED_TEXT = "Cleared transcode cache\n";
  */
 export const ENGINE_FILER = "Hands over the files it is asked for.";
 export const ENGINE_FILED = "Here are the files you asked for.";
+/**
+ * The job of a bot each of whose replies links `ATTACH_PDF_PATH` in its own folder, by its path, as
+ * `ENGINE_LINKED`: the engine hands the file over and points the link at it.
+ */
+export const ENGINE_LINKER = "Links the review draft it wrote.";
+export const ENGINE_LINKED = "the review draft";
 /** What a filer writes, by its path in its folder: a two-page PDF and a short note. */
 export const FILED: Readonly<Record<string, string>> = {
   [ATTACH_PDF_PATH]: reviewsDraftPdf(),
@@ -218,9 +224,19 @@ export const ENGINE_LOOKED = "I read my instructions.";
 /** The job of a bot whose agent reads its instructions, then asks `ENGINE_BED` and waits. */
 export const ENGINE_WORK_ASKER = "Reads up, then asks which bed comes first.";
 export const ENGINE_BED = "Which bed should I water first?";
-/** The job of a bot whose agent asks to run `ENGINE_TO_APPROVE` and waits for the approval. */
+/**
+ * The job of a bot whose agent asks to run `ENGINE_TO_APPROVE` and waits for the approval. It asks
+ * as Claude Code's adapter does: the command itself, and what it is.
+ */
 export const ENGINE_APPROVER = "Asks before it clears anything away.";
 export const ENGINE_TO_APPROVE = "rm -rf build";
+
+/**
+ * The job of a bot whose turn calls the engine's `make_bot` with `ENGINE_MADE`, refused in any task
+ * but its main one, then says `ENGINE_MAIN_ONLY`.
+ */
+export const ENGINE_MAKER = "Makes new bots when asked.";
+export const ENGINE_MAIN_ONLY = "I can make a new bot only from my main chat.";
 
 /** Each job's turns, for a bot whose own job it is. */
 const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map([
@@ -235,6 +251,15 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
     ],
   ],
   [ENGINE_LOOKER, [[ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS), say(ENGINE_LOOKED)]]],
+  [
+    ENGINE_MAKER,
+    [
+      [
+        { type: "tool", id: "make-here", tool: "make_bot", input: ENGINE_MADE },
+        say(ENGINE_MAIN_ONLY),
+      ],
+    ],
+  ],
   [
     ENGINE_WORK_ASKER,
     [
@@ -263,11 +288,12 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
           type: "ask",
           id: "clear",
           kind: "approval",
-          prompt: `Run ${ENGINE_TO_APPROVE}?`,
+          prompt: ENGINE_TO_APPROVE,
           options: [
             { id: "accept", label: "Allow" },
             { id: "decline", label: "Deny" },
           ],
+          action: { kind: "command", command: ENGINE_TO_APPROVE },
         },
         say("Cleared."),
       ],
@@ -625,6 +651,7 @@ class LookedAgent extends ScriptedAgent {
     if (input !== undefined && own.includes(ENGINE_NOTER)) return noter(input);
     if (input !== undefined && own.includes(ENGINE_READER)) return reader(input);
     if (input !== undefined && own.includes(ENGINE_FILER)) return filer(input);
+    if (input !== undefined && own.includes(ENGINE_LINKER)) return linker(input);
     if (own.includes(ENGINE_ASKER)) return this.#asker.openSession(input);
     if (own.includes(ENGINE_LONG_ASKER)) return this.#longAsker.openSession(input);
     if (own.includes(ENGINE_LATE) && !this.#refused.has(input!.cwd)) {
@@ -745,6 +772,23 @@ async function reader(input: OpenSessionInput): Promise<AgentSession> {
       ...steps,
       { type: "say", pieces: [readFileSync(join(input.cwd, "memory", name), "utf8")] },
     ]);
+    return start(turn);
+  };
+  return session;
+}
+
+/** A linker's session: each turn writes the PDF in the bot's folder, then links it by its path. */
+async function linker(input: OpenSessionInput): Promise<AgentSession> {
+  const turns: ScriptStep[][] = [];
+  const session = await new ScriptedAgent({ turns }).openSession(input);
+  const start = session.startTurn.bind(session);
+  session.startTurn = (turn) => {
+    mkdirSync(dirname(join(input.cwd, ATTACH_PDF_PATH)), { recursive: true });
+    const draft = FILED[ATTACH_PDF_PATH]!;
+    // Equal-length words keep the PDF's cross-reference offsets intact.
+    const pdf = turns.length === 0 ? draft : draft.replace("Lake loop review", "Lake loop update");
+    writeFileSync(join(input.cwd, ATTACH_PDF_PATH), pdf);
+    turns.push([{ type: "say", pieces: [`Here is [${ENGINE_LINKED}](${ATTACH_PDF_PATH}).`] }]);
     return start(turn);
   };
   return session;

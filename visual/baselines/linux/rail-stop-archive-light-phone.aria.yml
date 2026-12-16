@@ -1,49 +1,71 @@
 - status
 - navigation "Bots":
   - text: Clawtrate
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New"
   - list:
     - listitem:
-      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
-      - button "More for Otto"
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "More for Otto"
+        - listitem:
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "More for Juniper"
+        - listitem:
+          - button "Marlow, editing": Marlow editing
+          - button "More for Marlow"
+        - listitem:
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "More for Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "More for Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+    - listitem:
+      - heading "Tasks" [level=2]
+      - button "New task"
       - list "Otto's tasks":
         - listitem:
           - button "Weekly backup check, pinned, unread": Weekly backup check
+          - button "Settle Weekly backup check"
           - button "More for Weekly backup check"
         - listitem:
           - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+          - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
           - button "More for Rotate the logs on every machine in the rack before the disks fill up again"
         - listitem:
           - button "Disk almost full on the media box"
+          - button "Settle Disk almost full on the media box"
           - button "More for Disk almost full on the media box"
         - listitem:
-          - button "Show all 14"
+          - button "Certificate renewal warning"
+          - button "Settle Certificate renewal warning"
+          - button "More for Certificate renewal warning"
         - listitem:
-          - button "New task"
+          - button "Router firmware"
+          - button "Settle Router firmware"
+          - button "More for Router firmware"
         - listitem:
-          - button "Archived"
-    - listitem:
-      - button "Juniper, 3 tasks, unread, research": Juniper research
-      - button "More for Juniper"
-    - listitem:
-      - button "Marlow, editing": Marlow editing
-      - button "More for Marlow"
-    - listitem:
-      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
-      - button "More for Pip"
-    - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
-      - button "More for Quartermaster of the Family Calendar and Errands"
+          - button "Printer offline again"
+          - button "Settle Printer offline again"
+          - button "More for Printer offline again"
+        - listitem:
+          - button "Show all 15"
+        - listitem:
+          - button "Settled"
   - status
+  - button "Routines"
   - button "This Mac, running."
   - button "Settings"
 - status
 - button "Cancel"
-- dialog "Stop and archive “Rotate the logs on every machine in the rack before the disks fill up again”?":
-  - heading "Stop and archive “Rotate the logs on every machine in the rack before the disks fill up again”?" [level=2]
-  - paragraph: Otto is still working on this task. Archiving it stops its run first.
+- dialog "Stop and settle “Rotate the logs on every machine in the rack before the disks fill up again”?":
+  - heading "Stop and settle “Rotate the logs on every machine in the rack before the disks fill up again”?" [level=2]
+  - paragraph: Otto is still working on this task. Settling it will stop this run.
   - button "Cancel"
-  - button "Stop and archive"
+  - button "Stop and settle"

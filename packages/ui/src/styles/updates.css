@@ -3,20 +3,8 @@
 .updates-card > * + * {
   border-top: 1px solid var(--border);
 }
-.updates-section fieldset {
-  display: flex;
-  flex: none;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
 .updates-section label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
   margin-inline-start: 16px;
-  font-size: var(--text-md);
 }
 .updates-section input,
 .updates-section progress {
@@ -52,9 +40,6 @@
 }
 .updates-card > .b-disclosure[open] {
   padding-bottom: 14px;
-}
-.update-source {
-  overflow-wrap: anywhere;
 }
 .updates-section .b-note {
   margin-block: 12px;
@@ -152,4 +137,16 @@
   margin-inline-end: 6px;
   vertical-align: -1px;
   color: var(--text-muted);
+}
+
+.engine-update {
+  user-select: text;
+}
+
+.engine-update small {
+  text-wrap: pretty;
+}
+
+.engine-update code {
+  font-family: var(--font-mono);
 }

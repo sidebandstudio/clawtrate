@@ -1,0 +1,77 @@
+- status
+- region "Appearance":
+  - button "Back to settings"
+  - heading "Appearance" [level=3]
+  - radiogroup "Appearance":
+    - radio "System"
+    - radio "Light"
+    - radio "Dark" [checked]
+  - heading "Themes" [level=4]
+  - button "Add theme"
+  - list "Themes":
+    - listitem:
+      - button "Clawtrate" [pressed]
+      - button "Clawtrate, light"
+      - button "Clawtrate, dark" [pressed]
+      - button "Options for Clawtrate"
+    - listitem:
+      - button "Iris"
+      - button "Iris, light"
+      - button "Iris, dark"
+      - button "Options for Iris"
+    - listitem:
+      - button "Ocean"
+      - button "Ocean, light"
+      - button "Ocean, dark"
+      - button "Options for Ocean"
+    - listitem:
+      - button "Grove"
+      - button "Grove, light"
+      - button "Grove, dark"
+      - button "Options for Grove"
+    - listitem:
+      - button "Ember"
+      - button "Ember, light"
+      - button "Ember, dark"
+      - button "Options for Ember"
+    - listitem:
+      - button "Blossom"
+      - button "Blossom, light"
+      - button "Blossom, dark"
+      - button "Options for Blossom"
+    - listitem:
+      - button "Moonrise"
+      - button "Moonrise, light"
+      - button "Moonrise, dark"
+      - button "Options for Moonrise"
+    - listitem:
+      - button "Lagoon"
+      - button "Lagoon, light"
+      - button "Lagoon, dark"
+      - button "Options for Lagoon"
+    - listitem:
+      - button "Solstice"
+      - button "Solstice, light"
+      - button "Solstice, dark"
+      - button "Options for Solstice"
+    - listitem:
+      - button "Graphite"
+      - button "Graphite, light"
+      - button "Graphite, dark"
+      - button "Options for Graphite"
+    - listitem:
+      - button "Orchid"
+      - button "Orchid, light"
+      - button "Orchid, dark"
+      - button "Options for Orchid"
+    - listitem:
+      - button "Afterglow"
+      - button "Afterglow, light"
+      - button "Afterglow, dark"
+      - button "Options for Afterglow"
+  - heading "Your messages" [level=4]
+  - radiogroup "Your messages":
+    - radio "Accent" [checked]
+    - radio "Neutral"
+  - status
+- status

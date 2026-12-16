@@ -8,10 +8,13 @@ import type {
   AgentEvent,
   AgentLimits,
   AgentSession,
+  AskOnceAnswer,
+  AskOnceInput,
   ChangedFile,
   NameTaskInput,
   NoticeEvent,
   OpenSessionInput,
+  RequestAction,
   RequestEvent,
   RequestOption,
   SessionEvent,
@@ -48,6 +51,7 @@ export type ScriptStep =
       readonly kind: "question" | "approval";
       readonly prompt: string;
       readonly options?: readonly RequestOption[];
+      readonly action?: RequestAction;
     }
   /** Waits on the injected clock. */
   | { readonly type: "pause"; readonly ms: number }
@@ -97,7 +101,9 @@ export interface ScriptedAgentOptions {
   /** What it says, with that id, it started the session on. */
   readonly ran?: Pick<SessionEvent, "model" | "effort" | "tier">;
   /** How it names a task; without one it has no `nameTask`. */
-  readonly nameTask?: (input: NameTaskInput) => Promise<string>;
+  readonly nameTask?: (input: NameTaskInput) => Promise<string | undefined>;
+  /** How it answers one question; without one it has no `askOnce`. */
+  readonly askOnce?: (input: AskOnceInput) => Promise<AskOnceAnswer>;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -120,12 +126,14 @@ export class ScriptedAgent implements AgentAdapter {
    * session's conversation is new.
    */
   readonly prompts: string[] = [];
-  readonly nameTask?: (input: NameTaskInput) => Promise<string>;
+  readonly nameTask?: (input: NameTaskInput) => Promise<string | undefined>;
+  readonly askOnce?: (input: AskOnceInput) => Promise<AskOnceAnswer>;
   readonly #options: ScriptedAgentOptions;
 
   constructor(options: ScriptedAgentOptions) {
     this.#options = options;
     if (options.nameTask !== undefined) this.nameTask = options.nameTask;
+    if (options.askOnce !== undefined) this.askOnce = options.askOnce;
   }
 
   capabilities(): AgentCapabilities {
@@ -298,7 +306,7 @@ class ScriptedSession implements AgentSession {
         } as const;
         this.#emitFor(turn, shown);
       } else if (step.type === "ask") {
-        const { id, kind, prompt, options = [] } = step;
+        const { id, kind, prompt, options = [], action } = step;
         turn.asking = {
           type: "request",
           turnId: turn.id,
@@ -307,6 +315,7 @@ class ScriptedSession implements AgentSession {
           prompt,
           options,
           status: "open",
+          ...(action === undefined ? {} : { action }),
         };
         // The resume handle is set first: a listener may answer while the request is emitted.
         const answered = new Promise<void>((resolve) => (turn.wake = resolve));

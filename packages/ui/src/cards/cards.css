@@ -121,7 +121,7 @@
   color: var(--accent);
 }
 
-.card .copy {
+:is(.card, .run-record) .copy {
   display: inline-grid;
   place-items: center;
   width: 24px;
@@ -135,21 +135,21 @@
   cursor: pointer;
 }
 
-.card .copy:hover {
+:is(.card, .run-record) .copy:hover {
   background: var(--bg-hover);
   color: var(--text);
 }
 
-.card .copy .icon {
+:is(.card, .run-record) .copy .icon {
   width: 13px;
   height: 13px;
 }
 
-.card .copy[data-copied="true"] {
+:is(.card, .run-record) .copy[data-copied="true"] {
   color: var(--accent);
 }
 
-.card .copy[data-copied="failed"] {
+:is(.card, .run-record) .copy[data-copied="failed"] {
   color: var(--danger);
 }
 
@@ -1025,7 +1025,8 @@
   margin: 0;
 }
 
-.card .request-asker {
+.card .request-asker,
+.card .request-reason {
   margin: 4px 0 0;
   font-size: var(--text-md);
   color: var(--text-muted);
@@ -1334,7 +1335,7 @@
   gap: 6px;
   margin-top: 8px;
   padding: 0 5px 0 14px;
-  border-radius: var(--radius-pill);
+  border-radius: 21px;
   background: var(--bg-pane);
 }
 
@@ -1342,19 +1343,27 @@
   box-shadow: 0 0 0 2px var(--accent-line);
 }
 
-.card .own-answer input {
+.card .own-answer textarea {
   flex: 1;
   min-width: 0;
-  height: 42px;
+  min-height: 22px;
+  max-height: 132px;
+  margin: 10px 0;
+  padding: 0 2px;
+  resize: none;
+  field-sizing: content;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
   border: 0;
   outline: 0;
   background: transparent;
   color: var(--text);
   font: inherit;
   font-size: var(--text-base);
+  line-height: 22px;
 }
 
-.card .own-answer input::placeholder {
+.card .own-answer textarea::placeholder {
   color: var(--text-muted);
 }
 
@@ -1537,7 +1546,7 @@
   text-align: center;
 }
 
-[data-input="touch"] .card .copy {
+[data-input="touch"] :is(.card, .run-record) .copy {
   width: 32px;
   height: 32px;
 }
@@ -1547,13 +1556,13 @@
 }
 
 /* The hit area is at least 44 px, extended invisibly where the drawing is smaller. */
-[data-input="touch"] .card .copy,
+[data-input="touch"] :is(.card, .run-record) .copy,
 [data-input="touch"] .card .link-button {
   position: relative;
   z-index: 1;
 }
 
-[data-input="touch"] .card .copy::after,
+[data-input="touch"] :is(.card, .run-record) .copy::after,
 [data-input="touch"] .card .link-button::after {
   content: "";
   position: absolute;

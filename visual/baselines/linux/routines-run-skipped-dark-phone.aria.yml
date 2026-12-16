@@ -1,0 +1,11 @@
+- status
+- main "Routines":
+  - button "Back to Morning digest, all runs"
+  - heading "Morning digest" [level=1]
+  - paragraph: Marlow · Nov 13 8:00 AM
+  - paragraph:
+    - strong: Skipped
+  - paragraph: Its last run has not finished.
+  - button "Open chat"
+  - status
+- status

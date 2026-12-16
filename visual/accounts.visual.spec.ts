@@ -9,8 +9,9 @@ import {
   contextFor,
   expect,
   openFixture,
-  picture,
   OTTO_DISK,
+  picture,
+  settingsPage,
   settle,
   SIZES,
   THEMES,
@@ -23,15 +24,14 @@ const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
 /** Settings, on Accounts. */
 async function accounts(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
   await expect(settings.getByRole("heading", { name: "Accounts", level: 3 })).toBeVisible();
 }
 
 /** The whole scrolled section in the picture: the view grows by what it holds past its height. */
 async function wholeSection(page: Page) {
-  const extra = await page
-    .getByRole("dialog", { name: "Settings" })
+  const extra = await settingsPage(page)
     .locator(".b-section-body")
     .evaluate((body) => body.scrollHeight - body.clientHeight);
   const view = page.viewportSize()!;
@@ -69,7 +69,7 @@ const SCENES: Scene[] = [
     ready: async (page) => {
       await accounts(page);
       // One line with Try again; Connect an account stays below it.
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       await expect(settings.getByTestId("accounts-failed")).toBeVisible();
       await expect(settings.getByRole("button", { name: "Connect an account" })).toBeVisible();
     },
@@ -171,14 +171,13 @@ test.describe("1440 dark", () => {
             window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
           ).clawtrateFixture.sent.filter((command) => command.type === "findAccounts").length,
       );
-    // Settings opens on Accounts the first time; then on the Gateway, the section shown last.
+    // Settings opens on Accounts, which asks; the Gateway, shown a while, doesn't.
     await accounts(page);
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    const settings = settingsPage(page);
     await settings.getByRole("button", { name: "Gateway", exact: true }).click();
-    await page.keyboard.press("Escape");
-    const before = await finds();
-    await page.keyboard.press("ControlOrMeta+,");
     await expect(page.getByRole("heading", { name: "Gateway", level: 3 })).toBeVisible();
+    const before = await finds();
+    await settle(page);
     expect(await finds()).toBe(before);
     await page.keyboard.press("Escape");
     await accounts(page);

@@ -18,6 +18,10 @@ export const SETUP_CODE_WORDS = {
   scan: "Scan a setup code",
   paste: "Paste a setup code",
   hint: "Make a code in Clawtrate on your computer: Settings, Machines, Connect a phone.",
+  /** For someone with only the phone: the site's name is the link to the Mac download. */
+  getMac: "Get Clawtrate for your Mac at ",
+  macSite: "clawtrate.dev",
+  macDownload: "https://clawtrate.dev/download/mac/",
   sampleNote: "Made-up bots to look around with. Nothing to connect.",
   field: "Setup code",
   review: "Review code",

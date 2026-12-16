@@ -1871,6 +1871,31 @@ describe("F-206: Notifications in iPhone Settings", () => {
     act(() => renderer.unmount());
   });
 
+  it("F-724: Show what bots say sits under On in a build with briefs, off until turned on, with one grey line", () => {
+    const words = (renderer: ReactTestRenderer) =>
+      renderer.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID === "notifications-words",
+      );
+    // A build without briefs offers no switch.
+    const without = open("granted").renderer;
+    expect(words(without)).toEqual([]);
+    act(() => without.unmount());
+
+    const on = createStore(false);
+    const set = vi.fn((value: boolean) => on.set(value));
+    const push = { permission: createStore("granted"), showWords: { on, set } } as unknown as Push;
+    const { renderer } = settings(vi.fn(), connected, null, () => {}, undefined, true, { push });
+    expect(words(renderer)[0]!.props.value).toBe(false);
+    expect(words(renderer)[0]!.props.accessibilityLabel).toBe("Show what bots say");
+    expect(texts(renderer)).toContain(
+      "Shows the first words of a bot's reply. Only this phone can read them.",
+    );
+    act(() => words(renderer)[0]!.props.onChange({ nativeEvent: { value: true } }));
+    expect(set).toHaveBeenCalledExactlyOnceWith(true);
+    expect(words(renderer)[0]!.props.value).toBe(true);
+    act(() => renderer.unmount());
+  });
+
   it("follows what iOS says when the app comes back, and shows nothing before iOS has said or without notifications", () => {
     // A build that names no sender, and a gateway, have none.
     for (const engine of [true, false]) {

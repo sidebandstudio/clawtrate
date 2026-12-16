@@ -103,6 +103,8 @@ export type EndingRow =
 /** The desktop's words for an ending's parts (packages/ui/src/LiveTurn.tsx). */
 export const ENDING_WORDS = {
   notUndone: "Completed actions are not undone.",
+  /** On the engine, a run the engine stopped as it restarted. */
+  restarted: (bot: string) => `${bot} stopped when Clawtrate restarted.`,
   mayStillRun: "The gateway may still run messages it already accepted.",
   /** On the engine. */
   mayStillRunHere: "Messages it already took may still run.",
@@ -162,7 +164,7 @@ function stopNote(
     runId: run.id,
     mark,
     lead,
-    text: [`${lead} ${rest}`, ...lines].join("\n"),
+    text: [rest === "" ? lead : `${lead} ${rest}`, ...lines].join("\n"),
     lines: lines.join("\n"),
   });
   const W = ENDING_WORDS;
@@ -175,6 +177,7 @@ function stopNote(
   if (ending.kind === "finished-before-stop")
     return note("done", "Finished before Stop took effect.", "The turn completed normally.");
   if (ending.kind !== "stopped") return null;
+  if (run.restarted) return note("stopped", W.restarted(bot), "");
   const after = ending.after ? `Stopped after ${ending.after}` : "Stopped";
   const said =
     ending.timeouts !== null

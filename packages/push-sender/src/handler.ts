@@ -98,7 +98,12 @@ export function apnsPayload(moment: {
 }): object {
   const { kind, engineId, botId, taskId, brief } = moment;
   return {
-    aps: { alert: { title: "Clawtrate", body: PUSH_WORDS[kind] }, sound: "default" },
+    aps: {
+      alert: { title: "Clawtrate", body: PUSH_WORDS[kind] },
+      sound: "default",
+      // Lets the phone's Notification Service Extension open the brief before iOS shows the alert.
+      ...(brief !== undefined && { "mutable-content": 1 }),
+    },
     engineId,
     botId,
     taskId,

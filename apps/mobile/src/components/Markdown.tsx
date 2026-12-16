@@ -14,6 +14,7 @@ import {
   useEffect,
   useMemo,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import {
@@ -34,6 +35,7 @@ import {
   type Block,
   type Inline,
 } from "../markdown.ts";
+import { FileLinksContext } from "../file-links.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { HeldContent, useHeldText } from "./MessageActions.tsx";
@@ -71,6 +73,29 @@ function showAddress(url: string, redact: (text: string) => string) {
 
 const FilePreview = createContext(false);
 
+/** A link to a file the bot handed opens it as its card does; any other is its words. */
+function FileLink({ url, nodes }: { url: string; nodes: Inline[] }) {
+  const links = useContext(FileLinksContext);
+  const open = useSyncExternalStore(
+    links?.subscribe ?? noSubscribe,
+    () => links?.opener(url) ?? null,
+  );
+  if (!open) return <Inlines nodes={nodes} />;
+  return (
+    <Txt
+      size={TOUCH.bodyText}
+      color="accent"
+      accessibilityRole="link"
+      style={{ textDecorationLine: "underline" }}
+      onPress={open}
+    >
+      <Inlines nodes={nodes} />
+    </Txt>
+  );
+}
+
+const noSubscribe = () => () => {};
+
 function Inlines({ nodes }: { nodes: Inline[] }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
@@ -91,6 +116,12 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
             return <Fragment key={index}>{"\n"}</Fragment>;
           case "thread":
             return <Fragment key={index}>{redact(node.title)}</Fragment>;
+          case "file":
+            return preview ? (
+              <Inlines key={index} nodes={node.children} />
+            ) : (
+              <FileLink key={index} url={node.url} nodes={node.children} />
+            );
           case "strong":
             return (
               <Txt key={index} weight="strong" size={TOUCH.bodyText}>

@@ -4,7 +4,16 @@
 // Settings → Usage, and the budget's line and notes in the conversation. The
 // fixture's figures are made up (apps/desktop/src/fixture/usage.ts).
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  settingsPage,
+  settle,
+  SIZES,
+  THEMES,
+} from "./fixture.ts";
 
 type Scene = { name: string; query: string; ready: (page: Page) => Promise<void> };
 
@@ -18,7 +27,7 @@ const usagePage = async (page: Page) => {
 
 async function settingsUsage(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Usage", exact: true }).click();
   await expect(settings.getByTestId("usage-all")).toBeVisible();
   // No row of the page under the pointer the click left behind.
@@ -27,8 +36,7 @@ async function settingsUsage(page: Page) {
 
 /** The whole scrolled section in the picture: the view grows by what it holds past its height. */
 async function wholeSection(page: Page) {
-  const extra = await page
-    .getByRole("dialog", { name: "Settings" })
+  const extra = await settingsPage(page)
     .locator(".b-section-body")
     .evaluate((body) => body.scrollHeight - body.clientHeight);
   const view = page.viewportSize()!;

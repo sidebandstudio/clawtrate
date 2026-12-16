@@ -139,8 +139,12 @@ describe("the task list", () => {
     expect(tasks.find((task) => task.id === newer)?.unread).toBe(true);
     tasks = await act(peer, "task.archive", { taskId: newer });
     expect(tasks.map((task) => task.id)).toEqual([older]);
+    expect(record.shell().bots.find((bot) => bot.id === "bot-1")?.archivedTasks).toBe(1);
     tasks = await act(peer, "task.restore", { taskId: newer });
     expect(tasks.find((task) => task.id === newer)).toMatchObject({ archivedAt: null });
+    expect(record.shell().bots.find((bot) => bot.id === "bot-1")).not.toHaveProperty(
+      "archivedTasks",
+    );
   });
 
   it("marks a task unread on a bot's message only when no socket follows it", async () => {
@@ -185,6 +189,78 @@ describe("archiving and deleting", () => {
     const archived = run(record, "task.archive", { taskId, stop: true });
     expect(archived.events.map((event) => event.kind)).toEqual(["turn.stopping", "task.archived"]);
     expect(listed(record, taskId)).toBeUndefined();
+  });
+
+  it("says a refused archive of a working task is one by its kind, beside the same sentence, on the wire and again on a repeat", async () => {
+    const record = testRecord();
+    const running = newTask(record);
+    const turnId = String(say(record, running, "Hi").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId, canSteer: false });
+    const asking = newTask(record);
+    const asked = String(say(record, asking, "Ask me").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId: asked, canSteer: false });
+    run(record, "turn.request", {
+      turnId: asked,
+      requestId: "q1",
+      kind: "question",
+      prompt: "Which one?",
+      options: [],
+      status: "open",
+    });
+    run(record, "turn.end", { turnId: asked, status: "finished" });
+    for (const [taskId, reason] of [
+      [running, "That task has a turn running."],
+      [asking, "That task has a question open."],
+    ] as const) {
+      expect(run(record, "task.archive", { taskId }).receipt).toMatchObject({
+        status: "refused",
+        error: reason,
+        refusedKind: "active-run",
+      });
+    }
+    // Any other refusal says no kind.
+    expect(run(record, "task.archive", { taskId: "nobody" }).receipt).toMatchObject({
+      error: "That task does not exist.",
+      refusedKind: null,
+    });
+
+    const peer = await owner((await serve(record)).port);
+    const result = async (id: string, payload: Record<string, unknown>) => {
+      peer.send({ t: "command", id, kind: "task.archive", payload });
+      for (;;) {
+        const frame = await peer.next();
+        if (frame.id === id) return frame;
+      }
+    };
+    // The same command again is answered as it was, with its kind.
+    for (let n = 0; n < 2; n++) {
+      expect(await result("archive-running", { taskId: running })).toEqual({
+        t: "result",
+        id: "archive-running",
+        ok: false,
+        reason: "That task has a turn running.",
+        kind: "active-run",
+      });
+      expect(await result("archive-asking", { taskId: asking })).toEqual({
+        t: "result",
+        id: "archive-asking",
+        ok: false,
+        reason: "That task has a question open.",
+        kind: "active-run",
+      });
+      expect(await result("archive-nobody", { taskId: "nobody" })).toEqual({
+        t: "result",
+        id: "archive-nobody",
+        ok: false,
+        reason: "That task does not exist.",
+      });
+    }
+    // With `stop` it is archived, as before.
+    expect(await result("archive-stop", { taskId: running, stop: true })).toMatchObject({
+      t: "result",
+      ok: true,
+    });
+    expect(listed(record, running)).toBeUndefined();
   });
 
   it("stops as a stop does: a queued turn goes with its message", () => {
@@ -431,7 +507,15 @@ describe("archiving and deleting", () => {
       const frame = await peer.next();
       kinds.push(...(frame.events as StoredEvent[]).map((event) => event.kind));
     }
-    expect(kinds).toEqual(["message.sent", "request.answered", "turn.stopping", "task.deleted"]);
+    // The answer is the person's message too, in its turn, given with the answer.
+    expect(kinds).toEqual([
+      "message.sent",
+      "request.answered",
+      "message.sent",
+      "message.handed",
+      "turn.stopping",
+      "task.deleted",
+    ]);
     live.publish({ taskId, turnId, messageId: "m", text: "late" });
     peer.send({ t: "ping" });
     expect(await peer.next()).toEqual({ t: "pong" });

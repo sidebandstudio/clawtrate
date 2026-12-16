@@ -888,6 +888,44 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id);
     `,
   },
+  {
+    version: 46,
+    // A task one bot started on another with `message_bot` whose call did not wait: its first
+    // turn's reply goes back to the task that started it. That reply, a message there from the bot
+    // it went to, keeps the task it came from; null on every other message.
+    sql: `
+      ALTER TABLE handoffs ADD COLUMN reply_back INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE messages ADD COLUMN from_task TEXT;
+    `,
+  },
+  {
+    version: 47,
+    // What an approval asks to do, as its agent's call showed it, and when the person answered a
+    // request. Both null on a request kept before.
+    sql: `
+      ALTER TABLE requests ADD COLUMN action_json TEXT;
+      ALTER TABLE requests ADD COLUMN answered_at INTEGER;
+    `,
+  },
+  {
+    version: 48,
+    // A person's answer to a bot's question is their own message, in its place in the task: the
+    // question it answers, by its turn and its id, is kept with it. Null on every other message.
+    sql: `ALTER TABLE messages ADD COLUMN answers_json TEXT;`,
+  },
+  {
+    version: 49,
+    sql: `
+      ALTER TABLE bots ADD COLUMN can_use_mac INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN can_use_mac INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 50,
+    // What a refusal is about, when a client acts on it, so a repeat answers with it too. Null on
+    // every receipt from before, which answers with its sentence alone, as it did.
+    sql: "ALTER TABLE receipts ADD COLUMN refused_kind TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

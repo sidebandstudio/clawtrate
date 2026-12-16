@@ -57,7 +57,7 @@ it("F-449: explains why a file cannot be shown on the engine or gateway", () => 
   });
   expect(previewBody(preview, "lease.pdf", "Otto", false, false)).toEqual({
     kind: "note",
-    text: "lease.pdf isn't text or media. None of the gateway's file readers sends files like this, so it can't be shown or downloaded here.",
+    text: "lease.pdf isn't text or media. None of the gateway's file readers sends files like this, so it can't be shown or saved here.",
   });
 });
 
@@ -75,6 +75,24 @@ it("F-319: collects every byte from the workspace reader the open task allows", 
     { type: "readWorkspaceFile", botId: "otto", key: "task", path: file.path, size: file.size },
     { type: "readFileChunk", id: "file", index: 1 },
   ]);
+});
+
+it("F-449: releases a transfer meant only for Save when there is no preview", async () => {
+  const commands: BridgeCommand[] = [];
+  const archive = { ...file, name: "archive.bin", path: "archive.bin" };
+  const read: FileRead = {
+    status: "cannot-show",
+    facts: { ...archive, mimeType: "application/octet-stream" },
+    limit: { code: "not-text-or-media", mimeType: null },
+    file: { bytes: image.bytes, transfer: image.transfer },
+  };
+  const send: Parameters<typeof readPreview>[0] = async <C extends BridgeCommand>(command: C) => {
+    commands.push(command);
+    return (command.type === "readWorkspaceFile" ? read : undefined) as BridgeResultFor<C>;
+  };
+  const result = await readPreview(send, archive, "task", "otto", () => true);
+  expect(result).toEqual({ status: read.status, facts: read.facts, limit: read.limit });
+  expect(commands.slice(1)).toEqual([{ type: "releaseFile", id: "file" }]);
 });
 
 it("releases a late file transfer and reads no further chunks once the reader leaves", async () => {

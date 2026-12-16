@@ -37,6 +37,7 @@ import {
   taskIdOf,
   testRecord,
 } from "./helpers.ts";
+import { briefTurnText } from "../src/turns/handoff.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 // A caller given only some scopes, for the test that needs one.
@@ -645,8 +646,12 @@ describe("a turn that runs one of the agent's commands", () => {
       ["/review queued", true],
       ["/review started", undefined],
       ["/review steered", true],
-      ["A message from a bot that has since been removed, not from the person:…", undefined],
+      [briefTurnText, undefined],
     ]);
+    // Another bot's message is its brief, given as that bot's, here one since removed: never run.
+    const brief = agent.started.find((turn) => turn.text === briefTurnText)?.context ?? "";
+    expect(brief).toContain("A bot since removed started this task for you");
+    expect(brief).toMatch(/\[A bot since removed, [^\]]+\]\n\/review from a bot/);
     const marks = record.view((state) =>
       [taskId, imported].flatMap((id) =>
         state.messages(id).map((message) => [message.text, state.sentByClient(message.id)]),

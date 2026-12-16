@@ -31,7 +31,7 @@ async function reported(windows: LimitWindow[], plan?: string) {
 }
 
 describe("usage limits on the engine", () => {
-  it("lists the two default subscriptions with no windows before any agent reports", async () => {
+  it("lists the default subscriptions with no windows before any agent reports", async () => {
     const { address } = await engine([]);
     const me = await peer(address);
     await connected(me.client);
@@ -42,9 +42,11 @@ describe("usage limits on the engine", () => {
       status: "ok",
       updatedAt: null,
       refreshing: false,
-      providers: ["codex", "claude"].map((agent) => ({
+      providers: ["codex", "claude", "opencode", "kiro"].map((agent) => ({
         provider: agent,
-        displayName: agent === "codex" ? "Codex" : "Claude Code",
+        displayName: { codex: "Codex", claude: "Claude Code", opencode: "OpenCode", kiro: "Kiro" }[
+          agent
+        ],
         windows: [],
         error: null,
         account: `${agent}:${agent}`,
@@ -113,8 +115,14 @@ describe("usage limits on the engine", () => {
 
   it("gives no time when none is reported and a subscription was never read (#2211)", async () => {
     const { limits } = await reported([]);
-    // Codex was read and reported nothing; Claude Code was never read, so no time covers both.
-    expect(limits.providers).toMatchObject([{ seenAt: expect.any(Number) }, { seenAt: null }]);
+    // Codex was read and reported nothing; Claude Code, OpenCode and Kiro were never read, so no
+    // time covers them all.
+    expect(limits.providers).toMatchObject([
+      { seenAt: expect.any(Number) },
+      { seenAt: null },
+      { seenAt: null },
+      { seenAt: null },
+    ]);
     expect(limits.updatedAt).toBeNull();
   });
 

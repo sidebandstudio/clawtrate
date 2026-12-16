@@ -94,6 +94,7 @@ interface PackageJson {
   homepage?: string;
   dependencies?: Record<string, string>;
   optionalDependencies?: Record<string, string>;
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>;
 }
 
 interface ResolvedPackage {
@@ -345,6 +346,10 @@ function walkRuntimePackages(
 
     const depNames = Object.keys(pkg.dependencies ?? {});
     const optNames = Object.keys(pkg.optionalDependencies ?? {});
+    // debug imports supports-color but lists it only in peerDependenciesMeta.
+    if (rootDirs.includes("packages/engine"))
+      for (const [peer, meta] of Object.entries(pkg.peerDependenciesMeta ?? {}))
+        if (meta.optional) optNames.push(peer);
 
     for (const dep of depNames) {
       if (isWorkspaceRoot && skipRootWorkspaces.has(dep)) continue;

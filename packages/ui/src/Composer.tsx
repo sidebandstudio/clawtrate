@@ -45,7 +45,6 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { fileRequest, type RequestFile } from "./ReplyFiles.tsx";
 import { useBridge } from "./bridge.tsx";
 import { keepFiles, keptFilesOf } from "./kept-files.ts";
 import { holdFiles } from "./unsent-here.ts";
@@ -54,7 +53,6 @@ import { ArrowUpIcon, ChevronIcon, CloseIcon, FileIcon, PlusIcon } from "./icons
 import {
   composerFor,
   couldNotStart,
-  questionPending,
   sendName,
   shelfMessages,
   unconfirmedNewTask,
@@ -100,6 +98,12 @@ import {
 } from "./work/reading-ask.ts";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
 import { draggedThread } from "./thread-links.ts";
+import {
+  THEME_ROW,
+  themeCommandOf,
+  useThemeCommand,
+  withThemeRow,
+} from "./appearance/designer/theme-command.ts";
 
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
 
@@ -133,7 +137,7 @@ type Attached = {
 // Drafts are the person's unsent words: kept per gateway and task for this
 // viewer, in memory and, where the browser allows it, across reloads.
 const drafts = new Map<string, string>();
-function readDraft(key: string): string {
+export function readDraft(key: string): string {
   if (drafts.has(key)) return drafts.get(key)!;
   try {
     return localStorage.getItem(`clawtrate.draft.${key}`) ?? "";
@@ -141,7 +145,7 @@ function readDraft(key: string): string {
     return "";
   }
 }
-function writeDraft(key: string, text: string): void {
+export function writeDraft(key: string, text: string): void {
   drafts.set(key, text);
   try {
     if (text) localStorage.setItem(`clawtrate.draft.${key}`, text);
@@ -161,30 +165,73 @@ const linkRefusalOf = (error: unknown) => ({
 });
 
 function readDraftTasks(key: string): string[] {
-  if (draftTasks.has(key)) return draftTasks.get(key)!;
+  return draftTasks.get(key) ?? readDraftList(`clawtrate.draft-tasks.${key}`);
+}
+function writeDraftTasks(key: string, keys: string[]): void {
+  draftTasks.set(key, keys);
+  writeDraftList(`clawtrate.draft-tasks.${key}`, keys);
+}
+
+function readDraftList(key: string): string[] {
   try {
-    const kept: unknown = JSON.parse(localStorage.getItem(`clawtrate.draft-tasks.${key}`) ?? "[]");
+    const kept: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
     return Array.isArray(kept) ? kept.filter((each) => typeof each === "string") : [];
   } catch {
     return [];
   }
 }
-function writeDraftTasks(key: string, keys: string[]): void {
-  draftTasks.set(key, keys);
+function writeDraftList(key: string, values: string[]): void {
   try {
-    if (keys.length > 0) localStorage.setItem(`clawtrate.draft-tasks.${key}`, JSON.stringify(keys));
-    else localStorage.removeItem(`clawtrate.draft-tasks.${key}`);
+    if (values.length > 0) localStorage.setItem(key, JSON.stringify(values));
+    else localStorage.removeItem(key);
   } catch {
-    // Storage may be unavailable; the keys still live for this page.
+    // Storage may be unavailable; the draft still lives for this page.
   }
 }
 
+function missingFileNote(names: string[]): string {
+  if (names.length === 1) return `${names[0]} wasn't kept. Add it again, or send without it.`;
+  const what = names.length === 2 ? names.join(" and ") : `${names.length} files`;
+  return `${what} weren't kept. Add them again, or send without them.`;
+}
+
 export type AddDraft = (words: string, keys: readonly string[]) => void;
+export type AttachFiles = (files: FileList) => void;
 
 /** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
 const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 export const command = (event: { metaKey: boolean; ctrlKey: boolean }) =>
   isMac() ? event.metaKey : event.ctrlKey;
+
+/** Whether the composer holds a message: words, or a file, chip, quote or task with none. */
+export const holdsContent = (draft: {
+  text: string;
+  files: readonly unknown[];
+  tokens: readonly unknown[];
+  quotes: readonly unknown[];
+  linked: readonly unknown[];
+}) =>
+  draft.text.trim().length > 0 ||
+  draft.files.length > 0 ||
+  draft.tokens.length > 0 ||
+  draft.quotes.length > 0 ||
+  draft.linked.length > 0;
+
+/**
+ * What Escape in the message field does while a run can be stopped. A menu left open as focus came
+ * back to the field (⌘I) takes it first: the composer's own closes, and with another open the run
+ * goes on. Then it stops the run, as ⌘. does, but only from an empty field: Escape also dismisses
+ * a mistake, and a draft, files included, keeps the run. A held key's repeats stop nothing, nor
+ * does an Escape an input method took (229, as for Enter).
+ */
+export function fieldEscape(
+  event: { repeat: boolean; isComposing: boolean; keyCode: number },
+  field: { menu: boolean; otherMenu: boolean; draft: boolean },
+): "menu" | "stop" | null {
+  if (event.repeat || event.isComposing || event.keyCode === 229) return null;
+  if (field.menu) return "menu";
+  return field.otherMenu || field.draft ? null : "stop";
+}
 
 export type Notice = {
   id: string;
@@ -293,6 +340,81 @@ export function MenuRowTag({ row, bot }: { row: MenuRow; bot: string }) {
 /** Whether `text` is a stop the person typed that must never wait on a menu read. */
 const isTypedStop = (text: string) => isStopNow(text) || /^\/stop$/i.test(text.trim());
 
+export const SHORT_WINDOW = "(max-height: 540px)";
+
+function NoticeShelf({ notesHost, children }: { notesHost: HTMLElement; children: ReactNode }) {
+  const stack = useRef<HTMLDivElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const [more, setMore] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+
+  useLayoutEffect(() => {
+    const root = stack.current;
+    if (!root) return;
+    root.prepend(notesHost);
+    const short = window.matchMedia(SHORT_WINDOW);
+    // A restored draft or a late job read can redraw an old reminder after a new notice.
+    // Keep the other rows in arrival order across groups.
+    const live = new Set<Element>();
+    let newest: Element | undefined;
+    const count = () => {
+      const rows = [...root.querySelectorAll(".c-composer-note, .saved-wait, .shelf-row")];
+      for (const row of live) if (!root.contains(row)) live.delete(row);
+      for (const row of rows) if (!row.matches("[data-standing], .old-drafts")) live.add(row);
+      newest?.removeAttribute("data-newest");
+      newest = [...live].at(-1) ?? rows.at(-1);
+      newest?.setAttribute("data-newest", "");
+      const others = short.matches ? Math.max(0, rows.length - 1) : 0;
+      setMore(others);
+      if (!others) setExpanded(false);
+    };
+    const observer = new MutationObserver(count);
+    count();
+    observer.observe(root, { childList: true, subtree: true });
+    short.addEventListener("change", count);
+    return () => {
+      short.removeEventListener("change", count);
+      observer.disconnect();
+      newest?.removeAttribute("data-newest");
+      notesHost.remove();
+    };
+  }, [notesHost]);
+
+  useEffect(() => {
+    const shelf = stack.current?.parentElement;
+    if (!shelf || !expanded) return;
+    const close = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setExpanded(false);
+      toggle.current?.focus();
+    };
+    shelf.addEventListener("keydown", close);
+    return () => shelf.removeEventListener("keydown", close);
+  }, [expanded]);
+
+  return (
+    <div className="notice-shelf" data-folded={more > 0 ? !expanded : undefined}>
+      <div className="notice-stack" ref={stack}>
+        {children}
+      </div>
+      {more > 0 && (
+        <button
+          type="button"
+          ref={toggle}
+          className="unfold"
+          aria-label={`${more} more ${more === 1 ? "notice" : "notices"}`}
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          +{more}
+          <ChevronIcon className="unfold-chevron" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function Composer({
   bot,
   gateway,
@@ -300,6 +422,7 @@ export function Composer({
   taskKey,
   transcript,
   connected,
+  notesHost,
   notices,
   needsYou,
   onReview,
@@ -308,8 +431,8 @@ export function Composer({
   onClearNotices,
   onAnnounce,
   focusRef,
-  requestFile,
   addDraft,
+  attachFiles,
   limits,
   holding = null,
 }: {
@@ -321,6 +444,7 @@ export function Composer({
   taskKey: string;
   transcript: Transcript | undefined;
   connected: boolean;
+  notesHost: HTMLElement;
   notices: Notice[];
   needsYou: NeedsYou;
   onReview: () => void;
@@ -329,9 +453,10 @@ export function Composer({
   onClearNotices: () => void;
   onAnnounce: (text: string) => void;
   focusRef: React.RefObject<HTMLTextAreaElement | null>;
-  requestFile?: React.RefObject<RequestFile | null>;
   /** Adds words and linked tasks to the draft, after what it holds: nothing is sent. */
   addDraft?: React.RefObject<AddDraft | null>;
+  /** Attaches files through the same checks as "+" and paste: nothing is sent. */
+  attachFiles?: React.RefObject<AttachFiles | null>;
   /** What the gateway said one message may carry; Clawtrate's own ceilings until it has. */
   limits: SendLimits | null;
   /**
@@ -343,6 +468,7 @@ export function Composer({
   const ceilings = limits ?? DEFAULT_LIMITS;
   const bridge = useBridge();
   const holdingId = useId();
+  const missingId = useId();
   // A draft belongs to one task on one gateway.
   const draftKey = `${gateway ?? ""}|${taskKey}`;
   const [text, setTextState] = useState(() => readDraft(draftKey));
@@ -415,6 +541,15 @@ export function Composer({
     [],
   );
   const [menuRows, setMenuRows] = useState<MenuState | null>(null);
+  // `/theme`: the app's own command where the engine can ask a question, and the theme it saved.
+  const themeCommand = useThemeCommand();
+  const [themeSaved, setThemeSaved] = useState<{ name: string; undo(): void } | null>(null);
+  // Whether it is the app's here is read only once the box needs to know.
+  const { check: checkTheme } = themeCommand;
+  const wantsTheme = picker?.trigger === "/" || text.startsWith("/the");
+  useEffect(() => {
+    if (wantsTheme) void checkTheme();
+  }, [wantsTheme, checkTheme]);
   // A read that answers after this composer is gone (another task or gateway) asks nothing more.
   useEffect(
     () => () => {
@@ -429,21 +564,6 @@ export function Composer({
   const [active, setActive] = useState(0);
   /** Where the caret goes once the field shows the text just set, if somewhere. */
   const caretAt = useRef<number | null>(null);
-  useImperativeHandle(
-    requestFile,
-    () => (name) => {
-      if (!connected || holding || !focusRef.current) return;
-      const request = fileRequest(name);
-      const next = text.endsWith(request) ? text : text + (text ? "\n\n" : "") + request;
-      if (next !== text) {
-        caretAt.current = next.length;
-        setText(next);
-        onAnnounce("File request added to your draft.");
-      }
-      focusRef.current.focus();
-    },
-    [connected, holding, text, focusRef, setText, onAnnounce],
-  );
   useLayoutEffect(() => {
     if (caretAt.current === null) return;
     focusRef.current?.setSelectionRange(caretAt.current, caretAt.current);
@@ -481,6 +601,17 @@ export function Composer({
       }),
     [draftKey],
   );
+  // Only names survive a reload. Returning to a task in this window can still recover the files.
+  const namesKey = `clawtrate.draft-files.${draftKey}`;
+  const hasDraft = text.length > 0 || taskKeys.length > 0;
+  const [missingFiles, setMissingFiles] = useState(() =>
+    files.length || !hasDraft ? [] : readDraftList(namesKey),
+  );
+  if (missingFiles.length && (files.length || !hasDraft)) setMissingFiles([]);
+  useEffect(() => {
+    const names = files.length ? files.map((file) => file.name) : missingFiles;
+    writeDraftList(namesKey, hasDraft ? names : []);
+  }, [namesKey, hasDraft, files, missingFiles]);
   useImperativeHandle(
     addDraft,
     () => (words, keys) => {
@@ -493,6 +624,7 @@ export function Composer({
     [text, setText, setTaskKeys, focusRef],
   );
   const threadLinks = useContext(ThreadLinksContext);
+  const engine = threadLinks?.engine === true;
   const gatewayNow = threadLinks?.gatewayId ?? null;
   const listedTask = useCallback(
     (key: string) =>
@@ -543,6 +675,7 @@ export function Composer({
     bot: bot.name,
     connected,
     holding: holding !== null,
+    engine,
     chosen: chosen && chosen.run === runId ? chosen.mode : null,
   });
 
@@ -600,12 +733,7 @@ export function Composer({
   const uploading = files.some(pending);
   // A chip waits while its skill is on its way onto the task, or off it again (Undo).
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
-  const hasContent =
-    text.trim().length > 0 ||
-    files.length > 0 ||
-    tokens.length > 0 ||
-    quotes.length > 0 ||
-    linked.length > 0;
+  const hasContent = holdsContent({ text, files, tokens, quotes, linked });
   const canSend = hasContent && !refused && !uploading && !attaching && holding === null;
   const refusalReason =
     holding ??
@@ -636,6 +764,29 @@ export function Composer({
    */
   const sendAs = useCallback(
     async (how: SendMode | "new-task") => {
+      // `/theme` at the very start of the box, with nothing else to send, where the engine can
+      // ask a question: never a message. Anywhere else it is sent as any message is.
+      const theme =
+        files.length === 0 &&
+        tokens.length === 0 &&
+        quotes.length === 0 &&
+        linked.length === 0 &&
+        reading === null
+          ? themeCommandOf(text)
+          : undefined;
+      const themeIds = theme ? await themeCommand.check() : null;
+      if (theme && themeIds !== null) {
+        // One question at a time: the box holds its words until it ends.
+        if (themeCommand.asking) return;
+        setThemeSaved(null);
+        const end = await themeCommand.run(theme.words, themeIds);
+        if ("saved" in end) setThemeSaved(end.saved);
+        if ("saved" in end || "opened" in end) setText("");
+        // A failure keeps the words in the box.
+        else if ("failure" in end) onNotice({ title: end.failure, reason: null });
+        focusRef.current?.focus();
+        return;
+      }
       if (!canSend) {
         // Waiting for the chat's own read: nothing is sent, and the draft stays as it is.
         if (holding !== null) return;
@@ -737,7 +888,6 @@ export function Composer({
       // what the message links is exactly what its text shows. On the engine every chip goes, or
       // the message waits: a chip whose task the list no longer holds says why on itself.
       const keysNow = readDraftTasks(draftKey);
-      const engine = threadLinks?.engine === true;
       let sent: LinkedThread[] | null | undefined = [];
       if (keysNow.length > 0) {
         const read = { type: "linkTasks", keys: keysNow } as const;
@@ -784,6 +934,7 @@ export function Composer({
           return back;
         });
         setFiles((current) => [...taken, ...current]);
+        if (missingFiles.length) setMissingFiles(missingFiles);
         setTokens((current) => [...chips, ...current]);
         setTaskKeys((current) => [
           ...sentKeys,
@@ -849,8 +1000,7 @@ export function Composer({
           readingSent(taskKey);
           asking.onSent();
         }
-        // A pending question holds every message, however it was sent.
-        if (view.mode === "hold") onAnnounce("Held until you answer");
+        if (view.mode === "hold") onAnnounce(engine ? "Message accepted" : "Held until you answer");
         else if (how === "queue" || view.stopping) onAnnounce("Queued");
       } catch (error) {
         // Sent, and no answer came: it stays in the conversation, on its way, and isn't given back
@@ -878,6 +1028,8 @@ export function Composer({
       }
     },
     [
+      themeCommand,
+      focusRef,
       reading,
       canSend,
       holding,
@@ -887,9 +1039,10 @@ export function Composer({
       refused,
       text,
       files,
+      missingFiles,
       tokens,
       linked,
-      threadLinks,
+      engine,
       setTaskKeys,
       quotes,
       place,
@@ -1061,9 +1214,14 @@ export function Composer({
       readMenu("/", live.query, false);
   };
   const queryTooLong = picker !== null && picker.query.length > MAX_MENU_QUERY_CHARS;
+  // The app's own `/theme` comes first among the "/" rows, ahead of any agent command so named.
+  const listedRows =
+    menuRows?.rows && menuRows.trigger === "/" && themeCommand.on
+      ? withThemeRow(menuRows.rows)
+      : menuRows?.rows;
   const matchedRows =
-    picker && !queryTooLong && menuRows?.trigger === picker.trigger && menuRows.rows
-      ? menuRows.rows.filter((row) => {
+    picker && !queryTooLong && menuRows?.trigger === picker.trigger && listedRows
+      ? listedRows.filter((row) => {
           // While Undo takes a skill off, nothing is attached: its late answer would undo that too.
           if (row.attach && detaching !== null) return false;
           return matches(row, picker.query);
@@ -1129,6 +1287,17 @@ export function Composer({
   };
   const choose = (row: MenuRow) => {
     if (!picker) return;
+    // `/theme` is words in the box, not a chip: the description is typed after it.
+    if (row === THEME_ROW) {
+      const caret = focusRef.current?.selectionStart ?? text.length;
+      const rest = (text.slice(0, picker.start) + text.slice(caret)).trim();
+      const chosen = `/theme ${rest}`;
+      setText(chosen);
+      caretAt.current = chosen.length;
+      setPicker(null);
+      focusRef.current?.focus();
+      return;
+    }
     // A skill attaches as it is chosen: while nothing is written (held, or offline), choosing it
     // changes nothing in the draft, its words and chips as they were.
     if (row.attach && !connected) {
@@ -1240,6 +1409,12 @@ export function Composer({
   // An "@" query that went on past a space (`menuAt`): a single word or a "/" never holds one.
   const continuedPhrase = picker?.trigger === "@" && /\s/.test(picker.query);
   const onFieldKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Escape" && themeCommand.asking && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      event.stopPropagation();
+      themeCommand.stop();
+      return;
+    }
     if (pickerOpen && !event.nativeEvent.isComposing) {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -1259,7 +1434,14 @@ export function Composer({
         }
         if (choosing) {
           event.preventDefault();
-          choose(shownRows[Math.min(active, shownRows.length - 1)]!);
+          const row = shownRows[Math.min(active, shownRows.length - 1)]!;
+          // `/theme` typed whole and sent with Enter is the command itself, not a pick from the list.
+          if (row === THEME_ROW && event.key === "Enter" && themeCommandOf(text)) {
+            setPicker(null);
+            void sendAs(view.mode);
+            return;
+          }
+          choose(row);
           return;
         }
       } else if (choosing && menuRereading && !isTypedStop(text) && !continuedPhrase) {
@@ -1270,22 +1452,20 @@ export function Composer({
         return;
       }
     }
-    // Escape in the field stops the task's run, as ⌘. does. An open picker takes it first (above),
-    // and so does a menu left open as focus came back to the field (⌘I): the composer's own
-    // closes, and with another open the run goes on. A held key's repeats stop nothing, nor does
-    // an Escape an input method took (229, as for Enter below).
-    if (
+    // An open picker took Escape first (above).
+    const escape =
       event.key === "Escape" &&
-      !event.repeat &&
-      !event.nativeEvent.isComposing &&
-      event.keyCode !== 229 &&
       view.stoppable &&
-      (menu || !document.querySelector('[role="menu"]'))
-    ) {
+      fieldEscape(event.nativeEvent, {
+        menu: menu !== null,
+        otherMenu: document.querySelector('[role="menu"]') !== null,
+        draft: hasContent,
+      });
+    if (escape) {
       event.preventDefault();
       event.stopPropagation();
-      if (menu) setMenuState(null);
-      else stop(view.stoppable);
+      if (escape === "menu") setMenuState(null);
+      else stop(view.stoppable!);
       return;
     }
     // Up in an empty field brings back the person's latest message in this task, to edit and send
@@ -1359,6 +1539,7 @@ export function Composer({
     }));
     setFiles((current) => [...current, ...added]);
   }, []);
+  useImperativeHandle(attachFiles, () => addFiles, [addFiles]);
 
   // Pictures are drawn one at a time, in the order they are listed: a decode at full size can be
   // large. The next is taken whenever the list changes and none is being drawn, so a picture whose
@@ -1445,11 +1626,8 @@ export function Composer({
       void addTask(event.dataTransfer.getData(THREAD_DRAG_TYPE)).then((title) => {
         if (title) onAnnounce(`${title} added`);
       });
-      return;
     }
-    if (event.dataTransfer.files.length === 0) return;
-    event.preventDefault();
-    addFiles(event.dataTransfer.files);
+    // A file goes on to the conversation, which takes it anywhere over it (`attachFiles`).
   };
 
   /**
@@ -1464,9 +1642,10 @@ export function Composer({
 
   // Rows on the shelf, oldest first, newest at the bottom.
   const rows: ReactNode[] = [];
-  const run = transcript?.runs.find((each) => each.id === runId) ?? null;
-  const asking = transcript ? questionPending(transcript, run ?? undefined) : false;
-  for (const message of shelfMessages(transcript)) {
+  const asking = view.mode === "hold";
+  const sendLabel = engine && asking ? "Hold" : sendName(view.mode);
+  const shelf = shelfMessages(transcript);
+  for (const message of shelf) {
     rows.push(
       <ShelfRow
         key={message.id}
@@ -1475,13 +1654,12 @@ export function Composer({
         stopping={view.stopping}
         asking={asking}
         act={act}
-        engine={threadLinks?.engine === true}
+        engine={engine}
         offline={!connected}
         onTakenBack={(back) => {
           // Its passages come back as chips, ahead of any added since.
           const taken = recalled(back.text);
           bringBack(place, taken.quotes);
-          const engine = threadLinks?.engine === true;
           // Unsent words are never lost: an existing draft keeps its place, below them on the
           // engine, a blank line between, and the caret goes after them there.
           setTextState((current) => {
@@ -1523,14 +1701,27 @@ export function Composer({
     );
   }
   if (needsYou) {
+    let notice = needsYou.text;
+    if (needsYou.kind === "question" && asking) {
+      if (
+        engine &&
+        (hasContent ||
+          shelf.some((message) => message.status === "queued" || message.status === "held"))
+      )
+        notice = `${bot.name} asked a question. Queued messages still run if you stop.`;
+      else if (!engine && text.trim())
+        notice = `${bot.name} asked a question. A message sent now is held until you answer.`;
+    }
     rows.push(
-      <div className="shelf-row" data-tone="warn" key="needs-you" data-testid="needs-you">
+      <div
+        className="shelf-row"
+        data-tone="warn"
+        data-wrap={engine && asking ? "" : undefined}
+        key="needs-you"
+        data-testid="needs-you"
+      >
         <span className="glyph" data-state="waiting" aria-hidden="true" />
-        <span className="shelf-text">
-          {needsYou.kind === "question" && text.trim()
-            ? `${bot.name} asked a question. A message sent now is held until you answer.`
-            : needsYou.text}
-        </span>
+        <span className="shelf-text">{notice}</span>
         <button type="button" className="button" data-size="sm" onClick={onReview}>
           Review
         </button>
@@ -1575,6 +1766,39 @@ export function Composer({
           aria-label="Dismiss"
           title="Dismiss"
           onClick={() => act(() => setAttached(null))}
+        >
+          <CloseIcon />
+        </button>
+      </div>,
+    );
+  }
+  if (themeSaved) {
+    rows.push(
+      <div className="shelf-row" key="theme-saved" data-testid="theme-saved">
+        <span className="shelf-text" role="status">
+          Saved {themeSaved.name}
+        </span>
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          aria-label={`Undo: saved ${themeSaved.name}`}
+          onClick={() =>
+            act(() => {
+              themeSaved.undo();
+              setThemeSaved(null);
+            })
+          }
+        >
+          Undo
+        </button>
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label="Dismiss"
+          title="Dismiss"
+          onClick={() => act(() => setThemeSaved(null))}
         >
           <CloseIcon />
         </button>
@@ -1651,7 +1875,7 @@ export function Composer({
           view.menu === "hold"
             ? {
                 kind: "radio",
-                label: "Hold until you answer",
+                label: sendLabel,
                 hint: "↵",
                 checked: true,
                 onSelect: () => pick("hold"),
@@ -1704,9 +1928,16 @@ export function Composer({
   return (
     <footer className="composer" data-testid="composer">
       <div className="composer-inner">
-        <div className="composer-shelf" aria-label="Waiting to send">
-          {rows}
-        </div>
+        <NoticeShelf notesHost={notesHost}>
+          <div className="composer-shelf" aria-label="Waiting to send">
+            {rows}
+            {missingFiles.length > 0 && (
+              <div className="shelf-row" data-standing="" data-wrap="" role="status" id={missingId}>
+                <span className="shelf-text">{missingFileNote(missingFiles)}</span>
+              </div>
+            )}
+          </div>
+        </NoticeShelf>
         <div
           className="composer-box"
           data-drop={threadOver ? "thread" : undefined}
@@ -1780,9 +2011,7 @@ export function Composer({
                   data-testid="token-chip"
                   aria-busy={token.attach ? true : undefined}
                 >
-                  <span className="chip-tag">
-                    {chipTag(token.kind, threadLinks?.engine === true)}
-                  </span>
+                  <span className="chip-tag">{chipTag(token.kind, engine)}</span>
                   <b>{shown(token)}</b>
                   <button
                     type="button"
@@ -1814,9 +2043,7 @@ export function Composer({
                   // On the engine, a thread the list no longer holds keeps the title it was last
                   // listed with, on its face and its Remove alike. A gateway's chip is as it was.
                   const title =
-                    threadLinks?.engine && chip.state !== "open"
-                      ? (titlesSeen[key] ?? chip.title)
-                      : chip.title;
+                    engine && chip.state !== "open" ? (titlesSeen[key] ?? chip.title) : chip.title;
                   return (
                     <li
                       key={key}
@@ -1938,8 +2165,11 @@ export function Composer({
               value={text}
               placeholder={reading ? askAboutFile(bot.name) : view.placeholder}
               aria-label={reading ? askAboutFile(bot.name) : view.placeholder}
-              aria-describedby={holding === null ? undefined : holdingId}
+              aria-describedby={
+                holding !== null ? holdingId : missingFiles.length ? missingId : undefined
+              }
               data-testid="composer-input"
+              readOnly={themeCommand.asking || undefined}
               onChange={(event) => {
                 setText(event.target.value);
                 watchCaret(
@@ -1999,6 +2229,19 @@ export function Composer({
               </button>
             )}
             {view.stopping && <span className="composer-status">Stopping…</span>}
+            {themeCommand.asking && (
+              <>
+                <span className="composer-status">Designing…</span>
+                <button
+                  type="button"
+                  className="icon-button stop-button"
+                  aria-label="Stop creating theme"
+                  title="Stop creating theme"
+                  data-testid="theme-stop"
+                  onClick={() => act(() => themeCommand.stop())}
+                />
+              </>
+            )}
             {view.stoppable && (
               <button
                 type="button"
@@ -2013,10 +2256,10 @@ export function Composer({
               ref={sendRef}
               type="button"
               className="icon-button send-button"
-              aria-label={sendName(view.mode)}
+              aria-label={sendLabel}
               aria-description={refusalReason ?? undefined}
-              title={refusalReason ?? sendName(view.mode)}
-              disabled={!canSend}
+              title={refusalReason ?? sendLabel}
+              disabled={!canSend || themeCommand.asking}
               data-testid="send"
               onClick={() => {
                 // The release that ends a long press is not a send.
@@ -2204,6 +2447,15 @@ export function ShelfRow({
     );
   }
   const held = message.status === "held";
+  // Until the engine's row arrives, Edit and Cancel would name a local id it has never seen.
+  const going = message.onItsWay === true;
+  const label = going
+    ? message.unanswered
+      ? "Send unconfirmed"
+      : "Sending"
+    : held
+      ? "Held until you answer"
+      : "Queued";
   const edit = (
     <button
       type="button"
@@ -2232,9 +2484,9 @@ export function ShelfRow({
     <div className="shelf-row" data-kind={message.status} data-testid="shelf-row">
       <span className="glyph" data-state="queued" aria-hidden="true" />
       <span className="shelf-text">
-        <b>{held ? "Held until you answer" : "Queued"}</b> <span>{message.text}</span>
+        <b>{label}</b> <span>{message.text}</span>
       </span>
-      {(engine ? !message.replyToId : held) && edit}
+      {!going && (engine ? !message.replyToId : held) && edit}
       {!held && !stopping && !asking && (
         <button
           type="button"
@@ -2246,15 +2498,17 @@ export function ShelfRow({
           Send now
         </button>
       )}
-      <button
-        type="button"
-        className="button"
-        data-size="sm"
-        {...writing}
-        onClick={() => send("cancelQueued")}
-      >
-        Cancel
-      </button>
+      {!going && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          {...writing}
+          onClick={() => send("cancelQueued")}
+        >
+          Cancel
+        </button>
+      )}
     </div>
   );
 }

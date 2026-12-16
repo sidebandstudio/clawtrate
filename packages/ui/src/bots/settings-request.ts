@@ -23,7 +23,7 @@ export function requestBotSettings(botId: string, part: BotSettingsPart): void {
 }
 
 /** The job's field, open (`JobRow.tsx`). */
-export const JOB_FIELD = '[data-testid="bot-job-field"] input';
+export const JOB_FIELD = '[data-testid="bot-job-field"] textarea';
 
 /** What a control on the settings page is, for a request: there and usable, there and disabled. */
 export type ControlState = "usable" | "disabled" | null;

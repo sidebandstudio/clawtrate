@@ -22,9 +22,10 @@
       - paragraph: Pip
       - paragraph: 2 routines, paused · 1 skill
       - button "Open"
+    - listitem:
+      - button "136 things stayed behind"
   - paragraph: Routines are paused so nothing runs twice. Turn them on here once they're off in OpenClaw.
   - status: We couldn't confirm whether Otto was removed. Check the bot list before trying Undo again.
-  - button "136 things stayed behind"
   - button "Undo"
   - button "Done"
 - status

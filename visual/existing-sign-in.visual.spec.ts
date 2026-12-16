@@ -7,12 +7,20 @@
 // says stands. The words are read exactly from `claude-plan-words.ts`.
 import { test, type Page } from "@playwright/test";
 import { CLAUDE_PLAN_WORDS as W } from "../packages/ui/src/bots/claude-plan-words.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
 
-const settings = (page: Page) => page.getByRole("dialog", { name: "Settings" });
+const settings = (page: Page) => settingsPage(page);
 const plan = (page: Page) => page.getByTestId("claude-plan");
 
 /** Settings, on Accounts, with Claude Code as `claude` says; then its page when `open`. */

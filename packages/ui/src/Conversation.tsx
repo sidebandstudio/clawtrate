@@ -25,7 +25,6 @@ import {
   echoesError,
   gatewayStamp,
   isActive,
-  isSteerRow,
   isTerminal,
   lastSaidItem,
   LIVE_UPDATES_NOT_STARTED,
@@ -57,6 +56,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -75,7 +76,7 @@ import {
   useSavedJob,
   type SetupAsk,
 } from "./bots/setup-ask.ts";
-import { useAnnouncer } from "./announcer.ts";
+import { spokenReply, useAnnouncer } from "./announcer.ts";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
 import {
@@ -86,7 +87,16 @@ import {
   OpenTaskContext,
   TrailingCards,
 } from "./cards/index.ts";
-import { Composer, reachable, type AddDraft, type NeedsYou, type Notice } from "./Composer.tsx";
+import { approvalView, questionName } from "./cards/model.ts";
+import {
+  Composer,
+  reachable,
+  type AddDraft,
+  type AttachFiles,
+  type NeedsYou,
+  type Notice,
+  SHORT_WINDOW,
+} from "./Composer.tsx";
 import { takeCardArrival } from "./notify.ts";
 import {
   callsWithoutRow,
@@ -101,6 +111,7 @@ import {
   sendingLineFor,
   statusLineFor,
   steersOutside,
+  withOpenQuestions,
   type StatusLineView,
 } from "./live.ts";
 import { IncompleteCaption, OutgoingBubble, RunEnding, RunReply } from "./LiveTurn.tsx";
@@ -127,6 +138,7 @@ import {
   itemText,
   MessageProvider,
   MessageUnit,
+  QuestionQuote,
   ReplyQuote,
   ThreadView,
   userCut,
@@ -134,7 +146,7 @@ import {
 import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
 import { SentFiles } from "./SentFiles.tsx";
 import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
-import { ReplyFiles, type RequestFile } from "./ReplyFiles.tsx";
+import { ReplyFiles } from "./ReplyFiles.tsx";
 import { OldDrafts } from "./OldDrafts.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
@@ -163,14 +175,11 @@ const draftsPerEngineSince = () => {
 function Turn({
   taskKey,
   item,
-  steered = item.steered === true,
   incomplete = false,
   starter = null,
 }: {
   taskKey: string;
   item: TranscriptItem;
-  /** The gateway took this message of the person's into a run (`isSteerRow`). */
-  steered?: boolean;
   incomplete?: boolean;
   /** Who started the task, for the brief it wrote (F-565). */
   starter?: Starter | null;
@@ -190,6 +199,7 @@ function Turn({
       data-testid="transcript-turn"
     >
       <ReplyQuote item={item} />
+      <QuestionQuote item={item} />
       {role === "assistant" ? (
         <>
           <ItemFeed itemId={item.id} />
@@ -221,7 +231,14 @@ function Turn({
                     text={block.text}
                     cut={cut}
                     bubble={(words) => (
-                      <div className="msg" data-role={role}>
+                      // Named for a screen reader by who wrote it; to the eye its side says it.
+                      <div
+                        className="msg"
+                        data-role={role}
+                        role="group"
+                        aria-label="You"
+                        tabIndex={-1}
+                      >
                         <div className="bubble" title={time}>
                           {words}
                         </div>
@@ -239,11 +256,6 @@ function Turn({
             files={item.attachments ?? []}
           />
         </MessageUnit>
-      )}
-      {steered && role === "user" && (
-        <div className="msg-caption">
-          <span>Steer</span>
-        </div>
       )}
       {incomplete && <IncompleteCaption />}
     </div>
@@ -311,6 +323,7 @@ function TaskTranscript({
         aria-label={normal ? "Transcript" : undefined}
         data-testid="transcript"
         data-status={normal ? status : undefined}
+        onKeyDown={normal ? moveBetweenMessages : undefined}
       >
         <div
           className="transcript-inner"
@@ -324,6 +337,42 @@ function TaskTranscript({
       </div>
     </div>
   );
+}
+
+/**
+ * The transcript is one Tab stop: Up and Down go from it to the first or last message in view, and
+ * from a message to the one before or after it. Past the ends they scroll, as on the transcript.
+ */
+function moveBetweenMessages(event: ReactKeyboardEvent<HTMLDivElement>) {
+  const down = event.key === "ArrowDown";
+  if (!down && event.key !== "ArrowUp") return;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const region = event.currentTarget;
+  const at = event.target as HTMLElement;
+  const messages = [...region.querySelectorAll(".msg-unit")].flatMap(
+    (unit) => unit.querySelector<HTMLElement>(".msg") ?? [],
+  );
+  const view = region.getBoundingClientRect();
+  // The protected band at the top keeps the header and the strip clear, as Find's match does.
+  const top =
+    view.top + Number.parseFloat(getComputedStyle(region.firstElementChild ?? region).paddingTop);
+  let next: HTMLElement | undefined;
+  if (at === region) {
+    next = down
+      ? messages.find((each) => each.getBoundingClientRect().bottom > top)
+      : messages.findLast((each) => each.getBoundingClientRect().top < view.bottom);
+  } else {
+    const index = messages.indexOf(at);
+    if (index === -1) return;
+    next = messages[index + (down ? 1 : -1)];
+  }
+  if (!next) return;
+  event.preventDefault();
+  next.focus({ preventScroll: true });
+  const box = next.getBoundingClientRect();
+  if (box.top < top) region.scrollTop += box.top - top;
+  else if (box.bottom > view.bottom)
+    region.scrollTop += Math.min(box.bottom - view.bottom, box.top - top);
 }
 
 /** Under the task's name: how much of the model's context the task uses, once the gateway reports it. */
@@ -672,6 +721,8 @@ function TranscriptView({
   const [seenActivity, setSeenActivity] = useState(activity);
   const [now] = useState(() => Date.now());
   const newActivity = !atEnd && activity !== seenActivity;
+  // A screen or more from the end, the way back shows even with nothing new (#3006).
+  const [farFromEnd, setFarFromEnd] = useState(false);
 
   // Whether the view follows the end, and where it last put the end. A scroll
   // the reader did not make (the content grew under a followed end) keeps
@@ -689,13 +740,29 @@ function TranscriptView({
     followTop.current = top;
     scroller.current?.style.setProperty("--follow-floor", `${top ?? 0}px`);
   }, []);
+  const holdingQuestion = useRef(false);
   const toEnd = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
     element.style.setProperty("--follow-floor", "0px");
-    element.scrollTop = element.scrollHeight;
+    let top = element.scrollHeight;
+    // In a short window the end of a question can push its title behind the floating header.
+    const question =
+      live.needsYou && window.matchMedia(SHORT_WINDOW).matches
+        ? element.querySelector('.request[data-kind="question"][data-pending]')
+        : null;
+    holdingQuestion.current = question !== null;
+    if (question) {
+      const band = Number.parseFloat(getComputedStyle(element).scrollPaddingTop);
+      top =
+        element.scrollTop +
+        question.getBoundingClientRect().top -
+        element.getBoundingClientRect().top -
+        band;
+    }
+    element.scrollTop = top;
     pinAt(element.scrollTop);
-  }, [pinAt]);
+  }, [pinAt, live.needsYou]);
 
   // What the reader has just opened stays in view (section 18): following the
   // end never pushes the line of a card, a fold or a row they opened above the
@@ -864,15 +931,30 @@ function TranscriptView({
     const kept =
       following.current && followTop.current !== null && element.scrollTop >= followTop.current - 1;
     const near = kept || distance < NEAR_BOTTOM_PX;
-    if (kept && distance > 1) toEnd();
+    if (kept && distance > 1 && !holdingQuestion.current) toEnd();
     else pinAt(near ? element.scrollTop : null);
     following.current = near;
     setAtEnd(near);
+    setFarFromEnd(!near && distance >= element.clientHeight);
     if (near) setSeenActivity(activity);
   }, [activity, toEnd, pinAt, askEarlier, keepPlace]);
   useEffect(() => {
     onScrollRef.current = onScroll;
   }, [onScroll]);
+  // Content that grows or shrinks with no scroll, such as a page preview that finishes drawing,
+  // moves the end all the same: a reader reading back gets the way back by the same rule (#3037).
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      if (following.current) return;
+      const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+      setFarFromEnd(distance >= NEAR_BOTTOM_PX && distance >= element.clientHeight);
+    });
+    observer.observe(element);
+    if (element.firstElementChild) observer.observe(element.firstElementChild);
+    return () => observer.disconnect();
+  }, []);
 
   // Show all draws a message's rest below where the reader is: their place stays (#1257).
   const holdPlace = useCallback(() => {
@@ -1022,7 +1104,6 @@ function TranscriptView({
           <Turn
             taskKey={task.key}
             item={item}
-            steered={isSteerRow(item, transcript)}
             incomplete={live.incomplete.has(item.id)}
             starter={starter}
           />
@@ -1071,6 +1152,12 @@ function TranscriptView({
               <WholeReadsProvider reads={wholeReads}>
                 <MessageProvider env={messageEnv}>
                   <ThreadView
+                    draftKey={JSON.stringify([
+                      draftScopeOf(connection),
+                      task.botId,
+                      task.key,
+                      thread.messageId,
+                    ])}
                     messageId={thread.messageId}
                     onClose={() => {
                       const from = thread.from;
@@ -1112,7 +1199,7 @@ function TranscriptView({
                 <ArrowDownIcon />
               </button>
             ) : (
-              newActivity && (
+              (newActivity || farFromEnd) && (
                 <button
                   type="button"
                   className="jump-latest"
@@ -1162,7 +1249,8 @@ function MainEmpty({ bot, connection }: { bot: Bot; connection: ConnectionState 
       bot={bot}
       title="Nothing here yet"
       body={
-        (job && starterAsk(job, bot.name)) ?? `Ask ${bot.name} anything, or to put work in a task.`
+        (job && starterAsk(job, bot.name)) ??
+        `Ask ${bot.name} anything. Bigger work can go in its own task.`
       }
     />
   );
@@ -1500,7 +1588,13 @@ export function buildLive(
     status = statusLineFor(active, transcript, options);
     const running = status.callId;
     // The gateway reports a wait this tier is not sent: say so, and how to see it.
-    if (active.state === "waiting" && !options.interactive) {
+    if (
+      active.state === "waiting" &&
+      options.connected &&
+      !options.interactive &&
+      !options.may.canApprove &&
+      !options.may.canAnswer
+    ) {
       statusRows.push(
         <div className="turn-note" data-testid="read-only-wait" key={`wait-${active.id}`}>
           <span className="glyph" data-state="blocked" aria-hidden="true" />
@@ -1560,15 +1654,28 @@ export function buildLive(
 /** The oldest card that needs the person, which "Review" and ⌘J go to: the cards' own choice. */
 function needsYouOf(
   bot: Bot,
+  bots: Bot[],
   transcript: Transcript | undefined,
   may: { canApprove: boolean; canAnswer: boolean },
-): NeedsYou {
+): { line: NeedsYou; title: string } | null {
   if (!transcript) return null;
   const oldest = oldestPending(transcript, may);
-  if (oldest?.kind === "approval")
-    return { kind: "approval", text: `${bot.name} needs your approval to run a command` };
-  if (oldest?.kind === "question")
-    return { kind: "question", text: `${bot.name} asked you a question` };
+  if (oldest?.kind === "approval") {
+    const card = transcript.approvals.find((card) => card.id === oldest.id)!;
+    if (card.action?.computer) return { line: null, title: card.plugin?.title ?? "" };
+    const text =
+      card.kind === "plugin" && !card.action
+        ? `${bot.name} needs your approval`
+        : approvalView(card, bots, bot).title;
+    return { line: { kind: "approval", text }, title: text };
+  }
+  if (oldest?.kind === "question") {
+    const card = transcript.questions.find((card) => card.id === oldest.id)!;
+    return {
+      line: { kind: "question", text: `${bot.name} asked you a question` },
+      title: questionName(card, bot.name),
+    };
+  }
   return null;
 }
 
@@ -1577,7 +1684,7 @@ export function Conversation({
   bot,
   taskCount,
   discovery,
-  transcript,
+  transcript: given,
   openError,
   panelOpen,
   onTogglePanel,
@@ -1657,6 +1764,11 @@ export function Conversation({
   /** While OpenClaw updates on the gateway, what the strip says: said instead of "Reconnecting". */
   updatingWords?: string | null;
 }) {
+  // On the engine a bot's question is a card only while it is open (`withOpenQuestions`).
+  const transcript = useMemo(
+    () => given && withOpenQuestions(given, connection.engine === true),
+    [given, connection.engine],
+  );
   const itemCount = transcript?.items.length ?? 0;
   const send = useCommand();
   // New bot's first message goes once the conversation it belongs to has loaded.
@@ -1680,9 +1792,44 @@ export function Conversation({
     host.className = "composer-host";
     return host;
   });
+  // Bot notices keep their dismissals and pending actions when the task's composer is replaced.
+  const [notesHost] = useState(() => document.createElement("div"));
   const fieldRef = useRef<HTMLTextAreaElement>(null);
-  const requestFile = useRef<RequestFile>(null);
   const addDraft = useRef<AddDraft>(null);
+  const attachFiles = useRef<AttachFiles>(null);
+  // A file held over the conversation, while it has a composer to take it (F-074).
+  const [fileOver, setFileOver] = useState(false);
+  const carriesFiles = (event: DragEvent) =>
+    attachFiles.current !== null && event.dataTransfer.types.includes("Files");
+  const onDragOver = (event: DragEvent) => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setFileOver(true);
+  };
+  // Moving between the conversation's own elements leaves one and enters another: only a leave
+  // to somewhere else ends the target. The composer may be over the reading view, outside it.
+  const onDragLeave = (event: DragEvent) => {
+    const to = event.relatedTarget as Node | null;
+    if (!sectionRef.current?.contains(to) && !composerHost.contains(to)) setFileOver(false);
+  };
+  const onDrop = (event: DragEvent) => {
+    setFileOver(false);
+    if (!carriesFiles(event) || event.dataTransfer.files.length === 0) return;
+    event.preventDefault();
+    attachFiles.current!(event.dataTransfer.files);
+  };
+  // A cancelled drag or a drop elsewhere may end with no leave here, from an element since redrawn.
+  useEffect(() => {
+    if (!fileOver) return;
+    const end = (event: Event) => {
+      if (!(event instanceof KeyboardEvent) || event.key === "Escape") setFileOver(false);
+    };
+    for (const name of ["keydown", "drop", "dragend"]) window.addEventListener(name, end);
+    return () => {
+      for (const name of ["keydown", "drop", "dragend"]) window.removeEventListener(name, end);
+    };
+  }, [fileOver]);
   const composerPlace = useRef<HTMLDivElement>(null);
   // After a question from the view, the composer has focus once it is back in its place here.
   const focusAfterAsk = useRef(false);
@@ -1851,9 +1998,13 @@ export function Conversation({
   // each phrase. A repeated message is spoken again.
   // A removed bot's status, still the line, is not left to be read; the bot shown with the same
   // status owns the line instead.
-  const { bots } = useClawtrateState();
-  const lastRun = transcript?.runs.filter((run) => run.state !== "queued").at(-1);
-  const lifecycle = bot ? lifecycleWords(bot, active, lastRun) : null;
+  const { bots, tasksByBot } = useClawtrateState();
+  const needs = bot && needsYouOf(bot, bots, transcript, { canApprove, canAnswer });
+  const lifecycle = bot ? lifecycleWords(bot, active, ended, needs?.title) : null;
+  const waiting = useMemo(
+    () => bots.filter((each) => tasksByBot[each.id]?.some((task) => task.status === "waiting")),
+    [bots, tasksByBot],
+  );
   const announcer = useAnnouncer(
     discovery.status === "ready" ? bots : null,
     bot ? { botId: bot.id, words: lifecycle } : null,
@@ -1878,16 +2029,59 @@ export function Conversation({
         ? "Access requested"
         : null,
   ];
-  const [spoken, setSpoken] = useState(heard);
-  if (heard.some((words, index) => words !== spoken[index])) {
-    setSpoken(heard);
-    const changed = heard.filter((words, index) => words && words !== spoken[index]);
+  const finished = ended?.state === "completed" && ended.outcomeKnown ? ended : null;
+  const now = {
+    heard,
+    waiting,
+    machine,
+    task: transcript?.status === "ready" ? task?.key : null,
+    finished: finished?.id,
+  };
+  const [spoken, setSpoken] = useState(now);
+  // Track the open bot too, so switching away from its card isn't a new wait.
+  const arrivals = waiting.filter(
+    (each) => !spoken.waiting.some((before) => before.id === each.id),
+  );
+  if (
+    heard.some((words, index) => words !== spoken.heard[index]) ||
+    arrivals.length ||
+    waiting.length !== spoken.waiting.length ||
+    machine !== spoken.machine ||
+    now.task !== spoken.task ||
+    now.finished !== spoken.finished
+  ) {
+    setSpoken(now);
     // A first hello is not news; a return after a drop is.
-    const news = changed.filter(
-      (words) => words !== "Connected" || (spoken[1] !== null && spoken[1] !== "Connected"),
+    const changed = heard.filter(
+      (words, index) =>
+        words &&
+        words !== spoken.heard[index] &&
+        (words !== "Connected" || spoken.heard[1] !== null),
     );
-    const said = news.at(-1);
-    if (said) announcer.status(said, said === heard[0] && bot ? bot.id : null);
+    let said = changed.at(-1);
+    let owner = said === lifecycle ? bot?.id : null;
+    // A task's first read brings history, not a new reply.
+    if (
+      bot &&
+      transcript &&
+      finished &&
+      now.finished !== spoken.finished &&
+      now.task &&
+      now.task === spoken.task &&
+      machine === spoken.machine
+    ) {
+      const reply = spokenReply(finished, transcript.items);
+      if (reply) {
+        said = `${bot.name}: ${reply}`;
+        owner = bot.id;
+      }
+    }
+    const others = arrivals.filter((each) => each.id !== bot?.id && machine === spoken.machine);
+    if (others.length) {
+      const words = others.map((each) => `${each.name} needs you`);
+      if (said) words.unshift(said);
+      announcer.say(words.join(". "), words.length === 1 ? others[0]!.id : null);
+    } else if (said) announcer.say(said, owner);
   }
 
   // A control that held focus and has gone (a failed message's Resend or
@@ -2177,17 +2371,51 @@ export function Conversation({
         status={transcript?.status}
         wrap={setTranscriptWrap}
       >
-        <ReplyFiles
-          taskKey={task.key}
-          transcript={transcript}
-          connection={connection}
-          ask={interactive && online && current && !held && !info.readOnly ? requestFile : null}
-        >
+        <ReplyFiles taskKey={task.key} transcript={transcript} connection={connection}>
           {body}
         </ReplyFiles>
       </TaskTranscript>
     );
   }
+
+  const hasComposer = !firstRun && (interactive || saved || reconnecting !== null);
+  const notes = task && !firstRun && bot && (
+    <>
+      <UsageNotes bot={bot} canSet={!info.readOnly} />
+      <NameLine bot={bot} onAnnounce={onAnnounce} />
+      {/* Not in the conversation first setup has just opened: there it would come before hello. */}
+      {task.isMain === true && (
+        <JobLine
+          bot={bot}
+          connection={connection}
+          readOnly={info.readOnly}
+          firstConversation={firstConversation}
+        />
+      )}
+      {task.isMain === true && <NewBotLines bot={bot} />}
+      {saved && <SavedWait connection={connection} />}
+      {!online &&
+        connection.engine &&
+        (reconnecting !== null || needs?.line?.kind === "approval") && (
+          <div className="saved-wait" role="status">
+            <span className="other-wrap">{OTHER_WORDS.away}</span>
+          </div>
+        )}
+      {hasComposer &&
+        connection.engine === true &&
+        draftScope !== null &&
+        connection.otherComputer?.current !== true &&
+        connection.machine?.kept?.current !== true && (
+          <OldDrafts
+            key={`${draftScope}:${task.key}`}
+            scope={draftScope}
+            taskKey={task.key}
+            addDraft={addDraft}
+            onAnnounce={onAnnounce}
+          />
+        )}
+    </>
+  );
 
   return (
     <section
@@ -2196,6 +2424,10 @@ export function Conversation({
       aria-label="Conversation"
       inert={inert}
       data-strip={strip ? "true" : undefined}
+      onDragEnter={onDragOver}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
     >
       {strip}
       <header className="conversation-header">
@@ -2277,34 +2509,16 @@ export function Conversation({
       >
         {body}
       </SentLinkActionsContext.Provider>
-      {task && !firstRun && bot && <UsageNotes bot={bot} canSet={!info.readOnly} />}
-      {task && !firstRun && bot && <NameLine bot={bot} onAnnounce={onAnnounce} />}
-      {/* Not in the conversation first setup has just opened: there it would come before hello. */}
-      {task?.isMain === true && !firstRun && !firstConversation && bot && (
-        <JobLine bot={bot} connection={connection} readOnly={info.readOnly} />
-      )}
-      {task?.isMain === true && !firstRun && bot && <NewBotLines bot={bot} />}
-      {task && !firstRun && bot && saved && <SavedWait connection={connection} />}
-      {task && !firstRun && bot && (interactive || saved || reconnecting !== null) && (
+      {hasComposer ? createPortal(notes, notesHost) : notes}
+      {task && bot && hasComposer && (
         <>
-          {connection.engine === true &&
-            draftScope !== null &&
-            connection.otherComputer?.current !== true &&
-            connection.machine?.kept?.current !== true && (
-              <OldDrafts
-                key={`${draftScope}:${task.key}`}
-                scope={draftScope}
-                taskKey={task.key}
-                addDraft={addDraft}
-                onAnnounce={onAnnounce}
-              />
-            )}
           {/* Where the composer stands in the conversation, when the reading view hasn't it. */}
           <div className="composer-place" ref={composerPlace} />
           {createPortal(
             <Composer
               key={`composer:${draftScope ?? ""}:${task.key}`}
               bot={bot}
+              notesHost={notesHost}
               gateway={draftScope}
               gatewayId={connection.gatewayId}
               taskKey={task.key}
@@ -2327,7 +2541,7 @@ export function Conversation({
                 })),
                 ...notices.filter((notice) => notice.task === task.key),
               ]}
-              needsYou={needsYouOf(bot, transcript, { canApprove, canAnswer })}
+              needsYou={needs?.line ?? null}
               onReview={review}
               onNotice={addNotice}
               onDismissNotice={(id) => {
@@ -2344,8 +2558,8 @@ export function Conversation({
               }}
               onAnnounce={onAnnounce}
               focusRef={fieldRef}
-              requestFile={requestFile}
               addDraft={addDraft}
+              attachFiles={attachFiles}
               holding={held}
             />,
             composerHost,
@@ -2362,6 +2576,13 @@ export function Conversation({
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
         {announcement}
       </p>
+      {fileOver && bot && (
+        <div className="file-drop" data-testid="file-drop">
+          <p>
+            Drop to attach to your message to <bdi>{bot.name}</bdi>
+          </p>
+        </div>
+      )}
     </section>
   );
 }

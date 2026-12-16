@@ -7,11 +7,12 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:39 PM
-    - paragraph: Read your instructions
-    - toolbar "Message actions":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+    - group "You":
+      - paragraph: Read your instructions
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - group:
       - text: Ran cat AGENTS.md
       - tablist "Detail view":
@@ -49,15 +50,16 @@
           - definition:
             - text: agent:otto:disk-space
             - button "Copy session id"
-    - paragraph: Your instructions say to keep the disks under 80% full.
-    - toolbar "Message actions":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+    - group "Otto":
+      - paragraph: Your instructions say to keep the disks under 80% full.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - group: Worked for 9s 1 action
     - status
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: Otto finished
+  - status: "Otto: Your instructions say to keep the disks under 80% full."
 - status
