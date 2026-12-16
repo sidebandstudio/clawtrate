@@ -239,6 +239,17 @@ export const ENGINE_TO_APPROVE = "rm -rf build";
 export const ENGINE_MAKER = "Makes new bots when asked.";
 export const ENGINE_MAIN_ONLY = "I can make a new bot only from my main chat.";
 
+/** The job of a bot whose turn asks `ENGINE_WEEK` with the five long `ENGINE_WEEK_PLANS` and waits. */
+export const ENGINE_CHOOSER = "Plans the garden's week, and asks which plan to follow.";
+export const ENGINE_WEEK = "Which plan should the garden follow this week?";
+export const ENGINE_WEEK_PLANS = [
+  "Water the vegetable beds first thing each morning, before the sun reaches the leaves",
+  "Weed the paths and the herb border on Monday, then mulch them so the weeds stay away",
+  "Move the tomato seedlings into the greenhouse and tie each one to a cane as it grows",
+  "Cut back the roses along the fence and feed them, then clear the fallen petals away",
+  "Leave the beds alone this week and only check the water butts after it has rained",
+];
+
 /** Each job's turns, for a bot whose own job it is. */
 const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map([
   [
@@ -252,6 +263,22 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
     ],
   ],
   [ENGINE_LOOKER, [[ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS), say(ENGINE_LOOKED)]]],
+  [
+    ENGINE_CHOOSER,
+    [
+      [
+        {
+          type: "ask",
+          id: "week",
+          kind: "question",
+          prompt: ENGINE_WEEK,
+          options: ENGINE_WEEK_PLANS.map((label, index) => ({ id: `plan-${index + 1}`, label })),
+        },
+        say("Following that plan."),
+      ],
+    ],
+  ],
+
   [
     ENGINE_MAKER,
     [
