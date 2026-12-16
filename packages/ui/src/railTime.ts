@@ -2,7 +2,7 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-/** The age of an idle task or completed routine, in whole elapsed units. */
+/** The age of a task, routine or message, in whole elapsed units. */
 export function railAge(at: number | null, now: number): string {
   if (at === null || !Number.isFinite(at)) return "";
   const age = now - at;
@@ -21,7 +21,7 @@ export function runDuration(start: number, now: number): string {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
-/** One timeout for the rail. Only a mounted run duration needs the seconds. */
+/** One timeout for the rail and search results. Only a mounted run duration needs the seconds. */
 export function createRailClock() {
   const listeners = new Set<() => void>();
   let runs = 0;
@@ -59,3 +59,5 @@ export function createRailClock() {
     second: () => Math.floor(read() / 1000) * 1000,
   };
 }
+
+export const railClock = createRailClock();

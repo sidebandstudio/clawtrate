@@ -148,7 +148,7 @@
   - listbox "Results":
     - group "Messages · 1":
       - paragraph: Messages · 1
-      - 'option "Message in Plan the week, from Pip, Nov 16: Reading Thursday''s notes now. The table is next." [selected]': Plan the week · Pip · 3:08 PM Reading Thursday's notes now. The table is next.
+      - 'option "Message in Plan the week, from Pip, Nov 16: Reading Thursday''s notes now. The table is next." [selected]': Plan the week · Pip · 2h Reading Thursday's notes now. The table is next.
     - group "Files":
       - paragraph: Files
       - text: "Juniper: this Mac didn't answer in 8 seconds. Marlow's files weren't searched. Clawtrate was waiting for another folder. Otto's files weren't searched. Clawtrate was waiting for another folder. Pip's files weren't searched. Clawtrate was waiting for another folder. Quartermaster of the Family Calendar and Errands's files weren't searched. Clawtrate was waiting for another folder. Fern's files weren't searched. Clawtrate was waiting for another folder. Heath's files weren't searched. Clawtrate was waiting for another folder. Ivy's files weren't searched. Clawtrate was waiting for another folder."
