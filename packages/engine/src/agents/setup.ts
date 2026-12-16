@@ -791,7 +791,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         canSignIn: canSignInHere && canSignIn && known,
         installCommand: line,
         // A sign-in the person runs is shown for them to copy.
-        signInCommand: canSignIn || signedInBy(agent) === "person" ? signInCommand(agent) : null,
+        signInCommand:
+          canSignIn || signedInBy(agent) === "person" ? signInCommand(agent, platform) : null,
         installing: installersRunning.has(agent),
         installUnfinished: seen?.installUnfinished ?? false,
         signingIn: signIns.get(agent)?.child !== undefined,

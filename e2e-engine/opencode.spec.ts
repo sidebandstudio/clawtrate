@@ -8,7 +8,7 @@
 // 1440 wide and at phone width, and light.
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { REPLY, startOpenCodeEngine } from "./opencode-engine.ts";
+import { REPLY, startAcpEngine, startOpenCodeEngine } from "./opencode-engine.ts";
 import { settingsPage } from "./settings-page.ts";
 import { openBotSettings } from "./bot-settings-page.ts";
 
@@ -200,3 +200,45 @@ test("F-754: a bot made on OpenCode starts on its own model, answers, and shows 
     await engine.close();
   }
 });
+
+for (const place of ["first run", "settings"] as const) {
+  test("F-753: copy Windows OpenCode commands and check again in " + place, async ({ page }) => {
+    const engine = await startAcpEngine("opencode", "not-found", "win32");
+    try {
+      const copied: string[] = [];
+      await page.exposeFunction("copyCommand", (line: string) => copied.push(line));
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, "clipboard", {
+          value: { writeText: Reflect.get(window, "copyCommand") },
+        });
+      });
+      await engine.open(page);
+      if (place === "settings") {
+        await makeBot(page, "Wren", "claude:claude");
+        await page.keyboard.press("ControlOrMeta+,");
+        const settings = settingsPage(page);
+        await settings.getByRole("button", { name: "Machines", exact: true }).click();
+        await page.getByText("Bots here work while this PC is on.").click();
+        await settings.locator('[data-page="agents"]').first().click();
+      }
+      const first = page.getByTestId("first-run");
+      await first.getByRole("button", { name: "More agents" }).click();
+      const row = first.locator('[data-agent="opencode"]');
+      for (const [state, line, next] of [
+        ["not-found", "npm.cmd install -g opencode-ai@1", "signed-out"],
+        ["not-signed-in", "opencode.cmd auth login", "ready"],
+      ] as const) {
+        await expect(row).toHaveAttribute("data-state", state);
+        await expect(row.locator("code")).toHaveText(line);
+        await row.getByRole("button", { name: "Copy" }).click();
+        await expect.poll(() => copied.at(-1)).toBe(line);
+        engine.set(next);
+        await row.getByRole("button", { name: "Check again" }).click();
+      }
+      await expect(row).toHaveAttribute("data-state", "ready");
+      await expect(row.locator("code")).toHaveCount(0);
+    } finally {
+      await engine.close();
+    }
+  });
+}

@@ -70,7 +70,7 @@ function setUpStand() {
   };
 }
 
-async function engineWith(adapter: AgentAdapter) {
+async function engineWith(adapter: AgentAdapter, platform: NodeJS.Platform = "darwin") {
   const setUp = setUpStand();
   const fetched: string[] = [];
   const engine = await startEngine({
@@ -81,7 +81,7 @@ async function engineWith(adapter: AgentAdapter) {
     clock: manualClock(),
     setUp: {
       start: setUp.start,
-      platform: "darwin",
+      platform,
       home: tempDir("person-"),
       fetch: async (url) => {
         fetched.push(String(url));
@@ -152,6 +152,23 @@ describe("released", () => {
 });
 
 describe("OpenCode, offered", () => {
+  it("F-753: the engine chooses both OpenCode commands for its own system", async () => {
+    for (const platform of ["win32", "darwin", "linux"] as const) {
+      const { adapter } = openCode({ found: false }, []);
+      const { peer, setUp } = await engineWith(adapter, platform);
+      const row = rowOf(await shellWith(peer, settled));
+      const suffix = platform === "win32" ? ".cmd" : "";
+      expect(row).toMatchObject({
+        state: "not-found",
+        installCommand: "npm" + suffix + " install -g opencode-ai@1",
+        signInCommand: "opencode" + suffix + " auth login",
+        canInstall: false,
+        canSignIn: false,
+      });
+      expect(setUp.started).toEqual([]);
+    }
+  });
+
   it("not on this computer: its own install line to copy, which the engine never runs", async () => {
     const { adapter } = openCode({ found: false }, []);
     const { peer, setUp, fetched } = await engineWith(adapter);

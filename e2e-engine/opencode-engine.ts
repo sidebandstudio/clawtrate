@@ -71,7 +71,11 @@ export type OpenCodeState = "not-found" | "signed-out" | "ready";
 
 export const startOpenCodeEngine = (state: OpenCodeState) => startAcpEngine("opencode", state);
 
-export async function startAcpEngine(agent: AcpKind, state: OpenCodeState) {
+export async function startAcpEngine(
+  agent: AcpKind,
+  state: OpenCodeState,
+  platform: "darwin" | "win32" = "darwin",
+) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), `${agent}-engine-`)));
   const path = join(dir, "path");
   mkdirSync(path);
@@ -137,12 +141,15 @@ export async function startAcpEngine(agent: AcpKind, state: OpenCodeState) {
       ownerSecret: SECRET,
       agents: new Map(AGENTS.map((kind) => [kind, adapterFor(kind)])),
       env: { PATH: path },
-      computer: { host: COMPUTER, os: "macOS 26.1", arch: "arm64" },
+      computer:
+        platform === "win32"
+          ? { host: COMPUTER, os: "Windows 11", arch: "x64" }
+          : { host: COMPUTER, os: "macOS 26.1", arch: "arm64" },
       setUp: {
         start: () => {
           throw new Error("nothing is installed or signed in here");
         },
-        platform: "darwin",
+        platform,
         home: join(dir, "person"),
         canRun: () => true,
       },

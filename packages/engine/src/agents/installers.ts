@@ -14,7 +14,7 @@ type InstallSystem = "posix" | "windows";
  * the person, who copies the line and then asks the engine to look again. Every kind has its own,
  * so no kind is ever given another program's line.
  *
- * OpenCode's is the person's, one line on every system, pinned to the major version its adapter
+ * OpenCode's is the person's, pinned to the major version its adapter
  * is built for: the OpenCode that its general instructions install now is a later major under the
  * same program name, whose routing and ACP behaviour are not assumed. It needs npm where the bot
  * runs. The engine never runs it, so an installed copy is never changed, overwritten or downgraded.
@@ -27,7 +27,7 @@ type InstallSystem = "posix" | "windows";
  * (docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli), pinned to the major version its
  * adapter is built for, as OpenCode's is. It needs npm where the bot runs.
  */
-/** OpenCode's line, the same on macOS, Linux and Windows: copied by the person, never run here. */
+/** PowerShell can block npm's .ps1 shims. The Windows lines name the .cmd files explicitly. */
 export const OPENCODE_LINE = "npm install -g opencode-ai@1";
 
 /** Kiro's lines: copied by the person, never run here. */
@@ -59,7 +59,7 @@ const INSTALLERS: Readonly<
   },
   opencode: {
     by: "person",
-    lines: { posix: OPENCODE_LINE, windows: OPENCODE_LINE },
+    lines: { posix: OPENCODE_LINE, windows: "npm.cmd install -g opencode-ai@1" },
   },
   kiro: { by: "person", lines: KIRO_LINES },
   copilot: { by: "person", lines: { posix: COPILOT_LINE, windows: COPILOT_LINE } },
@@ -100,7 +100,10 @@ export function installLine(agent: KnownAgent, platform: NodeJS.Platform): strin
 export const installedBy = (agent: KnownAgent): "engine" | "person" => INSTALLERS[agent].by;
 
 /** The command a person runs to sign in to `agent`'s program on its own computer, as text. */
-export const signInCommand = (agent: KnownAgent): string => SIGN_IN_COMMANDS[agent];
+export const signInCommand = (agent: KnownAgent, platform: NodeJS.Platform): string =>
+  agent === "opencode" && platform === "win32"
+    ? "opencode.cmd auth login"
+    : SIGN_IN_COMMANDS[agent];
 
 /** A variable's value, read the way the system reads its names; blank is none. */
 function variable(
