@@ -38,7 +38,7 @@ const lateFinish = (ms: number) =>
   `Studio stopped after ${duration(ms)}. Your prompt and theme are unchanged.`;
 
 export const TOO_LONG = "That took too long. Try again.";
-/** A refinement whose theme was removed, in another window, while it was asked. */
+/** The selection or saved themes changed while a design was being made. */
 export const SELECTION_CHANGED = "The selection changed. I kept your latest theme.";
 
 /** What a theme applied says: saved, or in use for this session where storage didn't keep it. */
@@ -235,10 +235,11 @@ export function createDesignerSession(
     });
     const asked = { stop: () => finish("stopped") };
     out = asked;
+    const revision = () => host.revision?.() ?? host.mark();
+    const started = revision();
     const refine = options.fresh !== true && refining(host);
     // Refining: the theme in use goes with the question, so only what is asked for changes.
     const current: DesignedTheme | undefined = refine ? host.current() : undefined;
-    const about = refine ? host.inUse?.() : undefined;
     const key = JSON.stringify([
       text,
       typed,
@@ -297,9 +298,8 @@ export function createDesignerSession(
     }
     const theme = readTheme(end.answer);
     if (theme === undefined) return failed(NO_THEME);
-    // The theme it refines was removed meanwhile (in another window, say): nothing of the answer
-    // is used, it never lands on another theme, and the theme in use now stays.
-    if (about !== undefined && host.has?.(about) === false) return failed(SELECTION_CHANGED);
+    // Both New and Refine put their result in use. Leave a later choice or edit alone.
+    if (revision() !== started) return failed(SELECTION_CHANGED);
     // The host applies and saves in one synchronous operation.
     if (out !== asked) return { stopped: true };
     out = null;

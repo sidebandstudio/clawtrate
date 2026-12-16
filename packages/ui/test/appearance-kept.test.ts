@@ -220,6 +220,91 @@ function ask(
   return asking;
 }
 
+describe("a late Studio reply", () => {
+  for (const action of [
+    "switch to a saved theme",
+    "switch away and back",
+    "switch to light mode",
+    "edit the same theme",
+    "delete and restore the theme",
+    "save in another window",
+    "save before the storage event",
+    "switch, edit, delete and save from another window",
+    "switch during New",
+  ] as const) {
+    it(`keeps the latest choice and saved colours when you ${action}`, async () => {
+      const { here, page, harbour } = withHarbour();
+      const { store } = page;
+      const spare = store.keepDraft({ ...DRAFT, name: "Sky" });
+      if (!spare.ok) throw new Error(spare.line);
+      const made = store.keepDraft({ ...DRAFT, name: "Dawn" }, undefined, { designed: true });
+      if (!made.ok) throw new Error(made.line);
+      const other = here.window();
+      const { bridge, answer } = heldBridge();
+      const session = createDesignerSession(bridge);
+      const host = storeHost(store);
+      if (action === "switch during New") session.startNew(host);
+      session.type("a copper accent");
+      const asking = session.ask(host, CHOICE);
+      expect(session.get().asking).toBe(true);
+
+      const edit = () => {
+        const theme = store.shownTheme();
+        store.saveTheme({ ...theme, dark: { ...theme.dark, accent: "#aabbcc" } });
+      };
+      const saveElsewhere = () => {
+        other.deliver();
+        expect(other.store.keepDraft({ ...DRAFT, name: "Dusk" }).ok).toBe(true);
+        if (action === "save before the storage event") page.sync();
+        else page.deliver();
+      };
+      switch (action) {
+        case "switch to a saved theme":
+        case "switch during New":
+          store.chooseTheme(harbour.id);
+          break;
+        case "switch away and back":
+          store.chooseTheme(harbour.id);
+          store.chooseTheme(made.theme.id);
+          break;
+        case "switch to light mode":
+          store.chooseMode("light");
+          break;
+        case "edit the same theme":
+          edit();
+          break;
+        case "delete and restore the theme":
+          store.restoreTheme(store.deleteTheme(made.theme.id)!);
+          break;
+        case "save in another window":
+        case "save before the storage event":
+          saveElsewhere();
+          break;
+        case "switch, edit, delete and save from another window":
+          store.chooseTheme(harbour.id);
+          edit();
+          store.deleteTheme(spare.theme.id);
+          saveElsewhere();
+          break;
+      }
+      const before = new Map(here.storage);
+      answer({ answer: { ...DRAFT, dark: { ...SIX, accent: "#dd7722" } } });
+      const result = await asking;
+      page.deliver();
+      expect(here.storage).toEqual(before);
+      expect(store.get()).toEqual(opened(before));
+      expect(result).toEqual({ failure: "The selection changed. I kept your latest theme." });
+      expect(session.get()).toMatchObject({
+        asking: false,
+        question: "a copper accent",
+        failure: SELECTION_CHANGED,
+        kept: [],
+        turns: [],
+      });
+    });
+  }
+});
+
 describe("F-786: a save that storage doesn't keep", () => {
   it("applies a theme in the window for this session, and leaves storage and other windows as they were", () => {
     const here = device();

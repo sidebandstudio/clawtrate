@@ -267,7 +267,15 @@ export function coloursOf(palette: Palette): ThemeColours {
   };
 }
 
+const selectionChanged = (was: Appearance, now: Appearance) =>
+  now.mode !== was.mode ||
+  now.light !== was.light ||
+  now.dark !== was.dark ||
+  now.saved !== was.saved;
+
 export function createAppearanceStore(host: AppearanceHost) {
+  // A switch away and back still invalidates a design that was already in flight.
+  let themeRevision = 0;
   let state: Appearance | null = null;
   const listeners = new Set<() => void>();
   const backgroundListeners = new Set<(color: string) => void>();
@@ -493,20 +501,10 @@ export function createAppearanceStore(host: AppearanceHost) {
    */
   function change(next: Appearance, how?: { pick: ThemePick["kind"] } | { undo: true }): boolean {
     const was = read();
-    if (
-      next.mode === was.mode &&
-      next.light === was.light &&
-      next.dark === was.dark &&
-      next.bubbles === was.bubbles &&
-      next.sidebarPictures === was.sidebarPictures &&
-      next.saved === was.saved
-    )
+    const used = selectionChanged(was, next);
+    if (!used && next.bubbles === was.bubbles && next.sidebarPictures === was.sidebarPictures)
       return true;
-    const used =
-      next.mode !== was.mode ||
-      next.light !== was.light ||
-      next.dark !== was.dark ||
-      next.saved !== was.saved;
+    if (used) themeRevision++;
     state = next;
     preview = null;
     const kept = save();
@@ -594,6 +592,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       saved,
     };
     if (sameThemes(saved, was.saved)) merged.saved = was.saved;
+    if (selectionChanged(was, merged)) themeRevision++;
     return merged;
   }
 
@@ -614,11 +613,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     state = catchUp(mark);
     if (!same(state, base)) save();
     const now = state;
-    const used =
-      now.mode !== was.mode ||
-      now.light !== was.light ||
-      now.dark !== was.dark ||
-      now.saved !== was.saved;
+    const used = selectionChanged(was, now);
     if (!used && now.bubbles === was.bubbles && now.sidebarPictures === was.sidebarPictures) return;
     if (used) picks = [];
     paint();
@@ -724,6 +719,11 @@ export function createAppearanceStore(host: AppearanceHost) {
 
   return {
     get: read,
+    /** Take in any save already on disk, even if its storage event hasn't arrived yet. */
+    themeRevision() {
+      follow(STAMP_KEY);
+      return themeRevision;
+    },
     /** The appearance on screen now: the mode, or what the system shows for "system". */
     shownMode: () => shownMode(),
     /** The theme on screen now. */
@@ -754,6 +754,7 @@ export function createAppearanceStore(host: AppearanceHost) {
         if (read().mode !== "system") return;
         // A new object, so what reads the store sees the change.
         state = { ...read() };
+        themeRevision++;
         paint();
         for (const listener of listeners) listener();
       });

@@ -41,11 +41,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
     backTo: () => of().backTo(),
     undoPick: () => (of().undoPick() ? undefined : { line: SESSION_LINE }),
     mode: () => of().shownMode(),
-    inUse: () => of().shownTheme().id,
-    has: (id) =>
-      of()
-        .catalog()
-        .some((theme) => theme.id === id),
+    revision: () => of().themeRevision(),
     subscribe: (listener) => of().subscribe(listener),
     keep(theme) {
       const store = of();
