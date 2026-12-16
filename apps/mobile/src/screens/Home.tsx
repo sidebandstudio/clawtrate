@@ -920,10 +920,8 @@ export function Home({
       );
   };
   if (!all) {
-    const addMain = (row: BotRow, group: BotRow[], pinned: boolean) => {
+    const addMain = (row: BotRow, group: BotRow[], pinned: boolean) =>
       entries.push({ kind: "main", id: `main:${row.bot.id}`, row, group, pinned });
-      addChats(row.bot);
-    };
     // With no saved position, show the Main Bot first. A pin or an edited order
     // gives it a place in its own group, like any other bot.
     const lifted = main && mainGroup !== model.pinned && !actions.arrangement?.order.length;
@@ -1235,8 +1233,7 @@ export function Home({
               );
             }
             case "main":
-              return withToggle(
-                item.row.bot,
+              return (
                 <Tile
                   row={item.row}
                   featured
@@ -1248,7 +1245,7 @@ export function Home({
                     hidden: false,
                     moves: movesAt(item.group.indexOf(item.row), item.group.length),
                   })}
-                />,
+                />
               );
             case "row":
               return listed(item.row, item.group.indexOf(item.row), item.group, animate);
