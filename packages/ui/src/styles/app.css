@@ -4979,7 +4979,7 @@ button.settings-card-open:hover {
   min-width: 18px;
 }
 
-.bot-group .task-list > li {
+.bot-chats > .task-list > li {
   position: relative;
   margin: 1px 0;
 }

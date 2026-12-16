@@ -449,9 +449,14 @@ export function useSelection(
     setHeld({ scope, ids: next });
     if (id === bot?.id) setFolded(open ? id : null);
   };
-  const foldAll = (fold: boolean) => {
-    setHeld({ scope, ids: new Set(fold ? [] : listed.map((each) => each.id)) });
-    setFolded(fold ? (bot?.id ?? null) : null);
+  const foldAll = (visible: readonly Bot[], fold: boolean) => {
+    const ids = new Set(unfolded);
+    for (const each of visible) {
+      if (fold) ids.delete(each.id);
+      else ids.add(each.id);
+    }
+    setHeld({ scope, ids });
+    if (bot && visible.includes(bot)) setFolded(fold ? bot.id : null);
   };
 
   /**

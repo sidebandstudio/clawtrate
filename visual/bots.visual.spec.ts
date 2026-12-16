@@ -481,6 +481,14 @@ test("F-027: Hide from sidebar moves a bot into a collapsible Hidden bots sectio
   );
   expect(sent.filter((type) => type !== "openSession" && type !== "closeSession")).toEqual([]);
 
+  // Closing the section leaves just the active task under its toggle.
+  await toggle.click();
+  const active = page.getByRole("list", { name: "Otto's tasks" });
+  await expect(active.locator(".task")).toHaveCount(1);
+  await expect(active.getByTestId("task")).toHaveAttribute("aria-current", "true");
+  await active.getByTestId("task").press("ArrowLeft");
+  await expect(toggle).toBeFocused();
+
   // Hidden bots stay hidden after a restart.
   await page.reload();
   await expect(page.getByRole("button", { name: /^Hidden bots/ })).toHaveText(/Hidden bots\s*2/);

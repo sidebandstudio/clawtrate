@@ -1788,7 +1788,10 @@ export function Rail({
         row.closest(".bot-group")?.querySelector<HTMLElement>(".task")?.focus();
     } else if (event.key === "ArrowLeft" && !pictures && !isBot && row.closest(".task-list")) {
       event.preventDefault();
-      row.closest(".bot-group")?.querySelector<HTMLElement>(".bot")?.focus();
+      row
+        .closest(".bot-group, .rail-hidden")
+        ?.querySelector<HTMLElement>(".bot, .hidden-toggle")
+        ?.focus();
     } else if (
       isBot &&
       botId &&
@@ -2405,6 +2408,34 @@ export function Rail({
   const runningRoutine = (botId: string) =>
     routines.find((each) => each.botId === botId && each.runningAt !== null) ?? null;
 
+  const renderChats = (bot: Bot, unfolded: boolean) => {
+    const selected = bot.id === openBot?.id;
+    return (
+      <BotChats open={unfolded || selected} unfolded={unfolded} all={selection.showAll.has(bot.id)}>
+        {() => (
+          <TaskRows
+            bot={bot}
+            tasks={withMain(bot)}
+            routineRuns={runsUnder(bot)}
+            onOpenRoutineRun={onOpenRoutineRun}
+            selection={selection}
+            onOpenTask={openTask}
+            onOpenMain={openMain}
+            onTip={taskTip}
+            onTaskMenu={openTaskMenu}
+            actions={taskActions}
+            archived={archivedProps(bot)}
+            unfolded={unfolded || !selected}
+            now={now}
+            onScreenKey={onScreenKey}
+            linkOf={linkOf}
+            menuKey={menu?.kind === "task" ? menu.key : null}
+          />
+        )}
+      </BotChats>
+    );
+  };
+
   const renderRow = (bot: Bot, place: DragGroup | "section" | "hidden" | "search") => {
     const tasks = tasksByBot[bot.id] ?? [];
     const running = runningRoutine(bot.id);
@@ -2499,34 +2530,7 @@ export function Rail({
           />
           {inline && interactive && <NewTaskButton bot={bot} onNew={() => newTask(bot)} />}
         </div>
-        {inline && (
-          <BotChats
-            open={unfolded || selected}
-            unfolded={unfolded}
-            all={selection.showAll.has(bot.id)}
-          >
-            {() => (
-              <TaskRows
-                bot={bot}
-                tasks={withMain(bot)}
-                routineRuns={runsUnder(bot)}
-                onOpenRoutineRun={onOpenRoutineRun}
-                selection={selection}
-                onOpenTask={openTask}
-                onOpenMain={openMain}
-                onTip={taskTip}
-                onTaskMenu={openTaskMenu}
-                actions={taskActions}
-                archived={archivedProps(bot)}
-                unfolded={unfolded || !selected}
-                now={now}
-                onScreenKey={onScreenKey}
-                linkOf={linkOf}
-                menuKey={menu?.kind === "task" ? menu.key : null}
-              />
-            )}
-          </BotChats>
-        )}
+        {inline && renderChats(bot, unfolded)}
       </li>
     );
   };
@@ -2602,16 +2606,17 @@ export function Rail({
   // The "+" adds a bot. While the kept view of a machine syncs it stays in its place, dimmed.
   const canAdd = Boolean(onNewBot || saved);
   const pinnedFirst = inline && arranged.pinned.length > 0;
-  const anyOpen = bots.some((bot) => selection.isOpen(bot.id));
+  const visibleBots = showHidden ? bots : ordered;
+  const anyOpen = visibleBots.some((bot) => selection.isOpen(bot.id));
   const foldAllLabel = anyOpen ? "Fold all bots" : "Show all chats";
-  const foldAll = inline && bots.length > 0 && (
+  const foldAll = inline && visibleBots.length > 0 && (
     <button
       type="button"
       className="icon-button"
       data-variant="quiet"
       aria-label={foldAllLabel}
       title={foldAllLabel}
-      onClick={() => selection.foldAll(anyOpen)}
+      onClick={() => selection.foldAll(visibleBots, anyOpen)}
     >
       {anyOpen ? <CollapseIcon /> : <ExpandIcon />}
     </button>
@@ -2784,6 +2789,11 @@ export function Rail({
                         Hidden bots
                         <span className="hidden-count">{arranged.hidden.length}</span>
                       </button>
+                      {inline &&
+                        !showHidden &&
+                        openBot &&
+                        arranged.hidden.includes(openBot) &&
+                        renderChats(openBot, false)}
                       {showHidden && (
                         <ul className="hidden-list" aria-label="Hidden bots">
                           {arranged.hidden

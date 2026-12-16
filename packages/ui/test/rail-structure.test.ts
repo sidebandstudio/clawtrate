@@ -120,6 +120,30 @@ describe("the rail's structure", () => {
     }
   });
 
+  it("keeps only the active hidden task and folds only the visible bots", async () => {
+    storage.clear();
+    const me = await peer((await engine([])).address);
+    const otto = await bot(me, "Otto");
+    const pip = await bot(me, "Pip");
+    storage.set("clawtrate.bot", otto);
+    storage.set("clawtrate.unfolded", JSON.stringify([otto]));
+    const tree = await drawRail(me, {
+      sidebar: { status: "ok", prefs: { pins: [], hidden: [otto], order: [], sections: [] } },
+    });
+    const toggle = byClass(tree.root, "hidden-toggle")[0]!;
+    expect(botRow(tree, otto)).toBeUndefined();
+    expect(taskBlock(tree)!.props["aria-label"]).toBe("Otto's tasks");
+    expect(taskBlock(tree)!.findAllByProps({ "aria-current": "true" })).toHaveLength(1);
+    await press(byLabel(tree, "Show all chats")!);
+    expect(byLabel(tree, "Pip's chats")!.props["aria-expanded"]).toBe(true);
+    await pressBot(tree, pip);
+    await press(byLabel(tree, "Fold all bots")!);
+    expect(byLabel(tree, "Show all chats")).toBeDefined();
+    await press(toggle);
+    expect(byLabel(tree, "Otto's chats")!.props["aria-expanded"]).toBe(true);
+    await act(async () => tree.unmount());
+  });
+
   it("F-767: opens a bot where it was left: the task it had open, else its main conversation", async () => {
     storage.clear();
     const { address } = await engine([[{ type: "say", pieces: ["Checked."] }]]);
