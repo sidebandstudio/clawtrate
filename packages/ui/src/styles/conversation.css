@@ -2483,6 +2483,7 @@ button.reaction {
 }
 
 /* A page or code a bot handed over, under its file's row (#1370). */
+.bot-files .bot-file:has(+ .handed-page),
 .handed {
   width: min(100%, 640px);
 }
@@ -2490,11 +2491,17 @@ button.reaction {
 /* A page's frame: a fixed, modest height with its own scroll. The page is drawn on white, as
    pages expect, in either theme. */
 .handed-stage {
-  height: 320px;
+  height: 448px;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg-inset);
+}
+
+@container main (max-width: 560px) {
+  .handed-stage {
+    height: 480px;
+  }
 }
 
 .page-frame {
