@@ -85,7 +85,7 @@ export type RunLineRow = {
   runId: string;
   /** "Worked for 1m 12s · 14 actions", with "· 2 shown" when some aren't kept here. */
   head: string;
-  /** "1 failed", in the danger colour. */
+  /** "1 failed", in the line's own colour: a failure the run recovered from is no alarm. */
   failed: string | null;
   /** "1 unavailable · 1 stopped", in the muted colour. */
   problems: string;
