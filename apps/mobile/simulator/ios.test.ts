@@ -4801,7 +4801,7 @@ describe("the iOS app", () => {
   // never on the run's usual iPhone; see docs/development/ios.md.
   if (process.env.CLAWTRATE_IOS_FORM === "duo") {
     it(
-      "on the engine: issue 3217: on iPhone Duo, Back from each Settings page puts Settings back where it was",
+      "on the engine: issue 3217: on iPhone Duo, Back or a swipe back from each Settings page puts Settings back where it was",
       { tags: ["engine"] },
       async () => {
         if (!env.engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
@@ -4850,6 +4850,20 @@ describe("the iOS app", () => {
           if (row === "notifications") await shoot("duo-settings-back-from-notifications");
           expect(await placed(), `Settings after Back from ${page}`).toEqual(before);
         }
+        // A swipe back moves Settings under the page while the finger moves.
+        await steps("duo-settings-swipe-back", [
+          scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+          still,
+        ]);
+        const before = await placed();
+        await steps("duo-settings-swipe-back-from-notifications", [
+          tap({ id: "notifications" }),
+          waitFor({ id: "notifications-settings" }, 20_000),
+          { swipe: { start: "1%,50%", end: "80%,50%", duration: 400 } },
+          waitFor({ id: "settings" }, 20_000),
+          still,
+        ]);
+        expect(await placed(), "Settings after a swipe back from Notifications").toEqual(before);
       },
     );
 
