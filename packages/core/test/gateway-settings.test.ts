@@ -828,7 +828,10 @@ describe("#794 round 3: only a switch or a choice waits, a refusal is a fixed se
     const fake = settingsGateway();
     const { change, client, stamp, state } = await settings({ fake });
     await change("gateway.bind", "tailnet");
-    for (const said of ["pw7kq", "madeup 12ab 34cd 56ef", "first line\nzq2-second-line"]) {
+    // Every made-up part has a letter after "f": the values made at random for each run (a save's
+    // id, which is hex, and the connection's target and times, which are digits) can't hold one,
+    // so a part found in the state is one that leaked, never a chance match.
+    for (const said of ["pw7kq", "madeup 12qx 34wy 56vz", "first line\nzq2-second-line"]) {
       fake.gateway.handlers["config.patch"] = () => {
         throw new GatewayError({
           code: "INVALID_REQUEST",
