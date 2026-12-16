@@ -262,6 +262,7 @@ export type WindowMenu = {
  */
 function WindowMenuButton({ menu }: { menu: WindowMenu }) {
   const button = useRef<HTMLButtonElement>(null);
+  const altSpace = useRef<"down" | "up" | null>(null);
   useEffect(
     () =>
       menu.onKey?.(() => {
@@ -280,7 +281,24 @@ function WindowMenuButton({ menu }: { menu: WindowMenu }) {
       aria-label="Menu"
       aria-haspopup="menu"
       title="Menu (Alt)"
+      onKeyDown={(event) => {
+        // Windows owns Alt+Space. Chromium can still click the focused button on Space up,
+        // by which time Alt may already be up. Leave the keys alone and skip that click.
+        if (event.key === " " && !event.repeat)
+          altSpace.current =
+            event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey ? "down" : null;
+      }}
+      onKeyUp={(event) => {
+        if (event.key === " " && altSpace.current === "down")
+          altSpace.current = event.defaultPrevented ? null : "up";
+      }}
+      onBlur={() => {
+        altSpace.current = null;
+      }}
       onClick={(event) => {
+        const skip = altSpace.current === "up" && event.detail === 0;
+        altSpace.current = null;
+        if (skip) return;
         const box = event.currentTarget.getBoundingClientRect();
         // A press by Enter or Space is a click with no pointer: the menu opens with its first item.
         menu.open({ x: box.left, y: box.bottom, keyboard: event.detail === 0 });

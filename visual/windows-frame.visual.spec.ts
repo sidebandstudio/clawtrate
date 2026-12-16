@@ -153,6 +153,39 @@ test.describe("Windows window menu", () => {
     expect((await asked(page)).map((at) => at.keyboard)).toEqual([false, true]);
   });
 
+  test("F-523: with Menu focused, Alt+Space stays with Windows in either release order", async ({
+    page,
+  }) => {
+    await openFixture(page, onWindows(CHAT));
+    const button = menuButton(page);
+    await button.focus();
+    await page.keyboard.press("Alt+Space");
+    await page.keyboard.down("Alt");
+    await page.keyboard.down("Space");
+    await page.keyboard.up("Alt");
+    await page.keyboard.up("Space");
+    await expect(button).toBeFocused();
+    expect(await asked(page)).toEqual([]);
+
+    await page.keyboard.press("Space");
+    expect(await asked(page)).toEqual([{ x: 4, y: 36, keyboard: true }]);
+  });
+
+  test("F-523: a click while Space is still down after Alt+Space opens Menu once", async ({
+    page,
+  }) => {
+    await openFixture(page, onWindows(CHAT));
+    const button = menuButton(page);
+    await button.focus();
+    await page.keyboard.down("Alt");
+    await page.keyboard.down("Space");
+    await page.keyboard.up("Alt");
+    await button.evaluate((el: HTMLButtonElement) => el.click());
+    expect(await asked(page)).toEqual([{ x: 4, y: 36, keyboard: true }]);
+    await page.keyboard.up("Space");
+    expect(await asked(page)).toHaveLength(1);
+  });
+
   test("F-523: F10, and Alt pressed and let go alone, open the window's menu", async ({ page }) => {
     await openFixture(page, onWindows(CHAT));
     await page.keyboard.press("F10");
