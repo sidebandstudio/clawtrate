@@ -309,7 +309,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...subscriptionDeciders({ engineHome: folder }),
       ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
     };
-    record = new EngineHomeRecord(openHomeRecord(folder, recordPath), { deciders });
+    record = new EngineHomeRecord(openHomeRecord(folder, recordPath), { deciders, botsRoot });
     const live = new Live();
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
     const resolveBot = createBotResolver({ record, botsRoot, rules });

@@ -434,7 +434,7 @@ export function FilesTab({
   // Whether the files sent before today are shown, kept as the search is.
   const [earlierOpen, setEarlierOpen] = useState(false);
   // The bot's pins on this gateway, kept on this device.
-  const pins = useLibraryPins(connection, botId);
+  const pins = useLibraryPins(connection, botId, taskKey);
   // A picture the task changed or read shows as itself, read as the reader reads it; a PDF shows
   // its first page, on an engine only: a gateway sends no PDF's bytes, so nothing is asked of it.
   const engine = connection.engine === true;
@@ -804,17 +804,15 @@ function TaskLevel({
   const narrowed = narrowing(filter);
 
   // A pinned file that is gone loses its pin without a word.
-  const gone = list
-    ? all
-        .filter((file) => file.missing)
-        .map((file) => taskFilePin(file, list, taskKey))
-        .filter((key): key is string => key !== null && rankOf(key) !== undefined)
-        .join("\n")
-    : "";
-  const { drop } = pins;
+  const { rankOf: pinRank, drop } = pins;
   useEffect(() => {
-    if (gone) drop(gone.split("\n"));
-  }, [gone, drop]);
+    if (!list) return;
+    const gone = list.files
+      .filter((file) => file.missing)
+      .map((file) => taskFilePin(file, list, taskKey))
+      .filter((key): key is string => key !== null && pinRank(key) !== undefined);
+    if (gone.length) drop(gone);
+  }, [list, taskKey, pinRank, drop]);
 
   // A press pins or unpins; focus stays on that row's pin, and a pin brings the list to its top.
   const listRef = useRef<HTMLDivElement>(null);

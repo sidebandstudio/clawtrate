@@ -4,9 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   dropPins,
   forgetHeldPins,
+  matchingKeys,
   MAX_PIN_KEY_CHARS,
   MAX_PINS,
   parsePins,
+  pinRank,
   pinScopes,
   pinsKey,
   readPins,
@@ -19,8 +21,13 @@ import {
 } from "../src/work/library-pins.ts";
 
 // Each task's folder as its file list gives it: the bot's workspace, or a checkout of its own.
-const WORKSPACE = { root: "/srv/otto/" };
-const CHECKOUT = { root: "/srv/repo" };
+const ENGINE = { root: null, folder: { kind: "workspace", sameAsWorkspace: true } } as const;
+const WORKSPACE = { ...ENGINE, root: "/srv/otto/" };
+const CHECKOUT = { root: "/srv/repo", folder: { kind: "own", sameAsWorkspace: false } } as const;
+
+function engineKeys(file: { path: string; workspacePath: string | null }, task: string) {
+  return matchingKeys(taskFilePin(file, ENGINE, task)!, task);
+}
 
 describe("F-783: what a pin is attached to", () => {
   it("a file a task changed or read: its path in the workspace, the same in every task", () => {
@@ -35,6 +42,17 @@ describe("F-783: what a pin is attached to", () => {
         "agent:otto:c",
       ),
     ).toBe("path:/srv/otto/notes/plan.md");
+  });
+
+  it("uses the exact path in the bot's folder even when two names look alike on the engine", () => {
+    const file = { path: "notes/a\tb.md", workspacePath: "notes/a\ufffdb.md" };
+    expect(taskFilePin(file, ENGINE, "a")).toBe("workspace:notes/a\tb.md");
+    expect(taskFilePin(file, ENGINE, "a")).not.toBe(
+      taskFilePin({ ...file, path: "notes/a\ufffdb.md" }, ENGINE, "a"),
+    );
+    expect(matchingKeys(taskFilePin(file, WORKSPACE, "a")!, "a")).toEqual([
+      "path:/srv/otto/notes/a\ufffdb.md",
+    ]);
   });
 
   it("a moved or renamed file is another file", () => {
@@ -58,9 +76,10 @@ describe("F-783: what a pin is attached to", () => {
     expect(taskFilePin(file, WORKSPACE, "agent:otto:a")).not.toBe(
       taskFilePin(file, WORKSPACE, "agent:otto:b"),
     );
-    expect(taskFilePin({ path: "x.md", workspacePath: "x.md" }, { root: null }, "t")).toBe(
-      "task:t:x.md",
-    );
+    for (const kind of ["workspace", "own", "repository", "unknown"] as const) {
+      const list = { root: null, folder: { kind, sameAsWorkspace: false } };
+      expect(taskFilePin({ path: "x.md", workspacePath: "x.md" }, list, "t")).toBe("task:t:x.md");
+    }
   });
 
   it("a file handed over in the chat: that file in that task, never a same-named one elsewhere", () => {
@@ -76,6 +95,8 @@ describe("F-783: what a pin is attached to", () => {
   it("a key too long to keep makes no pin", () => {
     const long = "x".repeat(MAX_PIN_KEY_CHARS);
     expect(taskFilePin({ path: long, workspacePath: long }, WORKSPACE, "t")).toBeNull();
+    expect(taskFilePin({ path: long, workspacePath: long }, ENGINE, "t")).toBeNull();
+    expect(engineKeys({ path: "x", workspacePath: "x" }, long)).toEqual(["workspace:x"]);
   });
 });
 
@@ -174,8 +195,55 @@ describe("F-783: the store on this device", () => {
     expect(pinScopes({ gatewayId: null, gatewayUrl: null }).scope).toBeNull();
   });
 
+  it("shares an engine workspace pin across one bot's tasks only", () => {
+    const file = { path: "notes/plan.md", workspacePath: "notes/plan.md" };
+    const first = engineKeys(file, "a");
+    const second = engineKeys(file, "b");
+    togglePin("gateway:g1", null, "otto", first, 1);
+    forgetHeldPins();
+    const pins = readPins("gateway:g1", null, "otto");
+    expect(pins).toEqual([{ key: "workspace:notes/plan.md", at: 1 }]);
+    expect(pinRank(pins, second)).toBe(0);
+    expect(pinRank(readPins("gateway:g1", null, "marlow"), second)).toBeUndefined();
+    expect(pinRank(readPins("gateway:g2", null, "otto"), second)).toBeUndefined();
+
+    const outside = { ...file, workspacePath: null };
+    togglePin("gateway:g1", null, "otto", engineKeys(outside, "a"), 2);
+    const both = readPins("gateway:g1", null, "otto");
+    expect(pinRank(both, engineKeys(outside, "b"))).toBeUndefined();
+    expect(pinRank(both, second)).toBe(1);
+    expect(writes).toEqual(Array(2).fill("clawtrate.libraryPins:gateway:g1:otto"));
+  });
+
+  it("reads an old engine pin in its task without a write and unpins both keys in one write", () => {
+    const file = { path: "plan.md", workspacePath: "plan.md" };
+    const first = engineKeys(file, "a");
+    const second = engineKeys(file, "b");
+    const key = "clawtrate.libraryPins:gateway:g1:otto";
+    const old = { key: "task:a:plan.md", at: 1 };
+    const other = { key: "task:c:plan.md", at: 2 };
+    stored.set(key, JSON.stringify([other, old]));
+    const read = () => readPins("gateway:g1", null, "otto");
+    expect(pinRank(read(), first)).toBe(1);
+    expect(pinRank(read(), second)).toBeUndefined();
+    expect(writes).toEqual([]);
+    togglePin("gateway:g1", null, "otto", first, 3);
+    expect(read()).toEqual([other]);
+    expect(writes).toEqual([key]);
+
+    togglePin("gateway:g1", null, "otto", first, 4);
+    expect(read()).toEqual([{ key: "workspace:plan.md", at: 4 }, other]);
+    expect(pinRank(read(), second)).toBe(0);
+    stored.set(key, JSON.stringify([...read(), old]));
+    forgetHeldPins();
+    writes.length = 0;
+    togglePin("gateway:g1", null, "otto", first, 5);
+    expect(JSON.parse(stored.get(key)!)).toEqual([other]);
+    expect(writes).toEqual([key]);
+  });
+
   it("keeps a pin per gateway and bot, read again after a restart; a press is one write", () => {
-    togglePin("gateway:g1", null, "otto", "path:notes/plan.md", 1000);
+    togglePin("gateway:g1", null, "otto", ["path:notes/plan.md"], 1000);
     expect(writes).toEqual(["clawtrate.libraryPins:gateway:g1:otto"]);
     expect(JSON.parse(stored.get("clawtrate.libraryPins:gateway:g1:otto")!)).toEqual([
       { key: "path:notes/plan.md", at: 1000 },
@@ -186,14 +254,14 @@ describe("F-783: the store on this device", () => {
     expect(pinned("gateway:g2", "otto", "path:notes/plan.md")).toBe(false);
     // Unpinned: one write, which removes the record with its last pin.
     writes.length = 0;
-    togglePin("gateway:g1", null, "otto", "path:notes/plan.md", 2000);
+    togglePin("gateway:g1", null, "otto", ["path:notes/plan.md"], 2000);
     expect(writes).toEqual(["clawtrate.libraryPins:gateway:g1:otto"]);
     expect(stored.size).toBe(0);
   });
 
   it("drops gone files' pins, and writes nothing when none of them is pinned", () => {
-    togglePin("gateway:g1", null, "otto", "path:a.md", 1);
-    togglePin("gateway:g1", null, "otto", "path:b.md", 2);
+    togglePin("gateway:g1", null, "otto", ["path:a.md"], 1);
+    togglePin("gateway:g1", null, "otto", ["path:b.md"], 2);
     writes.length = 0;
     dropPins("gateway:g1", null, "otto", ["path:c.md"]);
     expect(writes).toEqual([]);

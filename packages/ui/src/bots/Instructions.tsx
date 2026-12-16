@@ -29,6 +29,7 @@ import { botListStamp, editStamp, sameShown, type ShownStamp } from "../stamp.ts
 import { GrantedBar, Note, useGranted } from "./parts.tsx";
 import { clock, ENGINE_AGENT_NAMES } from "./words.ts";
 import { atStart, engineMachine } from "../format.ts";
+import { folderWords } from "../live.ts";
 
 /** What each file is called on screen: what it is, never its file name (that is in the "i" alone). */
 export const FILE_TITLE: Record<InstructionFile, string> = {
@@ -249,6 +250,7 @@ export function useInstructionsEditor({
   const bridge = useBridge();
   const state = useClawtrateState();
   const online = connection.status === "connected";
+  const missing = folderWords(state.bots.find((bot) => bot.id === botId));
   // On the engine, the machine the bot lives on and the agent it runs on, named where the gateway was.
   const on = engineMachine(connection);
   const place = placeOf(connection.engine === true, on);
@@ -288,7 +290,7 @@ export function useInstructionsEditor({
     };
   }, []);
   useEffect(() => {
-    if (!online || !visible || !stamp) return;
+    if (!online || !visible || !stamp || missing) return;
     let active = true;
     bridge
       .invoke({ type: "readBotInstructions", botId, stamp })
@@ -301,7 +303,7 @@ export function useInstructionsEditor({
     return () => {
       active = false;
     };
-  }, [bridge, botId, stamp, online, visible, revision]);
+  }, [bridge, botId, stamp, online, visible, revision, missing]);
 
   const draftOf = (read: InstructionRead): Draft =>
     drafts[read.name] ?? { text: read.text, base: read };
@@ -465,6 +467,7 @@ export function useInstructionsEditor({
     canEdit,
     needsAdmin,
     granted,
+    missing,
     reads,
     readError,
     retry: () => setRevision((n) => n + 1),
@@ -516,6 +519,7 @@ export function BotInstructions({
     canEdit,
     needsAdmin,
     granted,
+    missing,
     reads,
     readError,
     retry,
@@ -706,8 +710,13 @@ export function BotInstructions({
       </InfoCard>
       {granted && <GrantedBar />}
       {!online && <p className="b-hint">Connect to {place.where} to read the instructions.</p>}
-      {online && !reads && !readError && <p role="status">Loading instructions…</p>}
-      {readError && !reads && (
+      {missing && (
+        <p role="alert">
+          {missing.title} {missing.reason}
+        </p>
+      )}
+      {!missing && online && !reads && !readError && <p role="status">Loading instructions…</p>}
+      {!missing && readError && !reads && (
         <p role="alert">
           Couldn't read the instructions. {readError}{" "}
           <button type="button" className="button" onClick={retry}>
@@ -715,8 +724,8 @@ export function BotInstructions({
           </button>
         </p>
       )}
-      {reads && (personalityFirst ? [...reads].reverse() : reads).map(field)}
-      {reads && canEdit && (
+      {!missing && reads && (personalityFirst ? [...reads].reverse() : reads).map(field)}
+      {!missing && reads && canEdit && (
         <div className="b-actions">
           {changed.length > 0 && (
             <button

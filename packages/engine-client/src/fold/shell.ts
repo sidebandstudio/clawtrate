@@ -36,6 +36,9 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
   return {
     id: bot.id,
     name: bot.name,
+    ...(bot.missingFolder !== undefined && {
+      missingFolder: bot.missingFolder,
+    }),
     emoji: null,
     avatarUrl,
     // The line under its name, as a gateway's bot gives it.

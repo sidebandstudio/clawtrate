@@ -110,11 +110,21 @@ export function InstructionsTab({
     setSub(null);
   };
 
+  if (editor.missing && sub !== "memory")
+    return (
+      <div className="ins" data-testid="instructions-tab">
+        <p role="alert">
+          {editor.missing.title} {editor.missing.reason}
+        </p>
+      </div>
+    );
+
   if (sub === "memory")
     return (
       <div className="ins" data-testid="instructions-tab">
         <BotMemory
           botId={botId}
+          missingFolder={editor.missing}
           name={name}
           connection={connection}
           info={info}

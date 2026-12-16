@@ -1130,6 +1130,7 @@ const discovery = object<DiscoveryState>()({
   botsRead: object<ReadStamp>()({ gatewayId: ID, target: NUMBER, connectedAt: NUMBER }),
 });
 const bot = flagged<Bot>()({
+  missingFolder: text(MAX_STEP_PATH_CHARS),
   id: ID,
   name: NAME,
   emoji: NAME,
