@@ -78,7 +78,7 @@ const SKILLS = [
  * agent lists `MODELS`; `prune` is a skill of the bot's own folder. Once `skills` is set, a task's
  * turn has run and the agent has said what it offers.
  */
-async function pip(options: { skills?: boolean } = {}) {
+async function pip(options: { skills?: boolean; ownPermissions?: boolean } = {}) {
   const started = await engine(
     [
       [
@@ -86,7 +86,10 @@ async function pip(options: { skills?: boolean } = {}) {
         { type: "say", pieces: ["Done."] },
       ],
     ],
-    { look: async () => ({ found: true, signedIn: true, models: MODELS }) },
+    {
+      look: async () => ({ found: true, signedIn: true, models: MODELS }),
+      ...(options.ownPermissions && { agent: { capabilities: { ownPermissions: true } } }),
+    },
   );
   // Every frame the phone's client sends the engine, as `peer` records them.
   const frames: Array<{ t: string; kind: string; payload: unknown }> = [];
@@ -238,6 +241,12 @@ describe("a bot's profile on the engine", () => {
       }));
     });
     expect(toggle().props.disabled).toBe(true);
+  });
+
+  it("F-005: shows no Ask before changes for a bot on an agent the engine can't hold to ask first", async () => {
+    const view = await profile(await pip({ ownPermissions: true }));
+    await waitFor(() => ids(view).includes("profile-routines"));
+    expect(ids(view)).not.toContain("bot-ask-first");
   });
 
   it("has no Usage row, since one bot's usage is counts the engine doesn't keep; Routines and Files stay", async () => {

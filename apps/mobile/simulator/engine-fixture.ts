@@ -9,6 +9,7 @@ import { WebSocket } from "ws";
 import {
   ScriptedAgent,
   STARTED_TASK_ADDRESS,
+  type AgentCapabilities,
   type AgentCommand,
   type AgentEvent,
   type AgentLook,
@@ -847,6 +848,20 @@ const clock = {
     }),
 };
 
+/** An agent's program as a look finds it, on the computer or not: it runs nothing. */
+class FoundAgent extends ScriptedAgent {
+  readonly #found: AgentLook;
+
+  constructor(found: AgentLook, capabilities?: Partial<AgentCapabilities>) {
+    super({ turns: [], ...(capabilities && { capabilities }) });
+    this.#found = found;
+  }
+
+  async look(): Promise<AgentLook> {
+    return this.#found;
+  }
+}
+
 export async function serveEngine() {
   const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-engine-"));
   const credential = randomBytes(32).toString("base64url");
@@ -878,7 +893,13 @@ export async function serveEngine() {
     const engine = await startEngine({
       home: join(home, "engine"),
       ownerSecret: credential,
-      agents: new Map([["codex", agent]]),
+      // OpenCode not on the computer, listed after the agents that are; Kiro there but signed
+      // out, as it signs in only in its own terminal, and, as Kiro is, never held to ask first.
+      agents: new Map<string, ScriptedAgent>([
+        ["codex", agent],
+        ["opencode", new FoundAgent({ found: false })],
+        ["kiro", new FoundAgent({ found: true, signedIn: false }, { ownPermissions: true })],
+      ]),
       env: {},
       computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
     });
@@ -1047,6 +1068,7 @@ export function engineBots(
   credential: string,
   names: readonly string[],
   job?: string,
+  agent = "codex",
 ) {
   return asOwner(url, credential, async (client, session) => {
     await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
@@ -1059,7 +1081,7 @@ export function engineBots(
         name,
         avatar: null,
         account: null,
-        provider: "codex",
+        provider: agent,
         model: "",
         effort: null,
         job: job ?? `${name} looks after the garden.`,

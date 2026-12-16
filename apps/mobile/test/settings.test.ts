@@ -17,6 +17,7 @@ import {
   type AccountsState,
   type Bot,
   type BotBinding,
+  type EngineAgent,
   type GatewayAccount,
   type UsageReport,
 } from "@clawtrate/core";
@@ -50,6 +51,8 @@ import type { Push } from "../src/push.ts";
 const native = vi.hoisted(() => ({
   focus: vi.fn(),
   copy: vi.fn(),
+  clipboard: [] as string[],
+  announced: [] as string[],
   settings: { get: vi.fn(), set: vi.fn() },
   sheet:
     vi.fn<
@@ -82,6 +85,7 @@ vi.mock("react-native", async () => {
       addEventListener: () => ({ remove: () => {} }),
       isReduceMotionEnabled: async () => true,
       sendAccessibilityEvent: native.focus,
+      announceForAccessibilityWithOptions: (said: string) => native.announced.push(said),
     },
     AppState: native.app,
     Linking: { openURL: native.openURL },
@@ -115,6 +119,9 @@ vi.mock("react-native", async () => {
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaListener: "SafeAreaListener",
   SafeAreaView: "SafeAreaView",
+}));
+vi.mock("expo-clipboard", () => ({
+  setStringAsync: async (text: string) => !!native.clipboard.push(text),
 }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 // The address screens' parts Settings shows for a plain address and Use another gateway.
@@ -1691,6 +1698,81 @@ describe("Providers in iPhone Settings on the engine", () => {
     press(renderer, "provider-bot-pip");
     expect(closed).toHaveBeenCalled();
     expect(opened).toHaveBeenCalledExactlyOnceWith("pip");
+  });
+
+  it("F-477: an agent that signs in only in its own terminal shows the command to copy, and the grey line stays for the rest", async () => {
+    const signedOut = {
+      ...extra,
+      accounts: {
+        ...accounts,
+        accounts: [...accounts.accounts, account("opencode:opencode", { status: "missing" })],
+      },
+      // Codex's sign-in the engine starts: it gives no command for it.
+      engineAgents: [
+        { agent: "codex", state: "not-signed-in", canSignIn: true },
+        {
+          agent: "opencode",
+          state: "not-signed-in",
+          canSignIn: false,
+          signInCommand: "opencode auth login",
+        },
+      ] as EngineAgent[],
+    };
+    const { renderer } = settings(
+      vi.fn(async () => undefined),
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      signedOut,
+    );
+    press(renderer, "providers-open");
+    expect(byRole(renderer, "header", "OpenCode")).toHaveLength(1);
+    expect(line(renderer, "opencode:opencode")).toBe("OpenCode\u00a0·\u00a0Default, Signed out.");
+    // Under OpenCode's row, the command and Copy.
+    expect(textOf(renderer.root)).toContain(
+      "OpenCode\u00a0·\u00a0DefaultSigned out.To sign in, run this in a terminal on Garden Mac.opencode auth loginCopy",
+    );
+    expect(renderer.root.findAllByProps({ testID: "provider-sign-in-codex:codex" })).toEqual([]);
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in" }))).toBe(
+      "To sign in, open Providers in Clawtrate on your computer.",
+    );
+    press(renderer, "provider-sign-in-copy-opencode:opencode");
+    await act(async () => {});
+    expect(native.clipboard).toEqual(["opencode auth login"]);
+    expect(native.announced).toContain("Copied command");
+  });
+
+  it("F-477: lists the agents on the computer first, then a subscription of one that isn't", () => {
+    const missing = {
+      ...extra,
+      accounts: {
+        ...accounts,
+        accounts: [
+          account("claude:work", { label: "Work", nameMax: 40, status: "not-found" }),
+          account("codex:codex", {}),
+        ],
+        bindings: [],
+      },
+    };
+    const { renderer } = settings(
+      vi.fn(async () => undefined),
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      missing,
+    );
+    press(renderer, "providers-open");
+    const headers = renderer.root
+      .findByProps({ testID: "providers" })
+      .findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "header")
+      .map((node) => textOf(node));
+    expect(headers).toEqual(["Codex", "Claude Code"]);
   });
 
   it("F-476: renames an added subscription over the name it showed, and keeps a refusal's words", async () => {

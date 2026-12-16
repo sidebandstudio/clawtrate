@@ -10,6 +10,7 @@ import {
   type AvatarChoice,
   type BotCreationState,
   type BridgeCommand,
+  type GatewayAccount,
   type GatewayStamp,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
@@ -52,7 +53,7 @@ export const NO_ACCOUNTS_POINTER =
   "Connect an account in Clawtrate's Settings › Accounts on a computer connected to this gateway.";
 /** On the engine, `on` its machine. */
 export const noAccountsOn = (on: string) =>
-  `Set up Claude Code or Codex on ${on} from Clawtrate on your computer.`;
+  `Set up an agent on ${on} from Clawtrate on your computer.`;
 export const READ_ACCOUNTS_AGAIN = "Read again";
 export const READING_ACCOUNTS = "Reading…";
 
@@ -131,6 +132,13 @@ export function useRefreshAccounts(
   return { readingAccounts, refresh };
 }
 
+/**
+ * The agents on the engine's computer first, then those that aren't, each in the engine's order:
+ * as the desktop lists those that aren't under More agents, after the rest.
+ */
+export const installedFirst = (accounts: readonly GatewayAccount[]) =>
+  [...accounts].sort((a, b) => Number(a.status === "not-found") - Number(b.status === "not-found"));
+
 export function botAccounts({ connection, accounts }: ClawtrateState, stamp: GatewayStamp) {
   const connected = sameStamp(stamp, connection) && connection.status === "connected";
   const { connectedAt } = connection;
@@ -138,7 +146,7 @@ export function botAccounts({ connection, accounts }: ClawtrateState, stamp: Gat
     connected && sameStamp(stamp, accounts.readOn) && accounts.readOn?.connectedAt === connectedAt;
   const failed = connected && accounts.status === "error";
   const ready = currentRead && accounts.status === "ready";
-  const shared = ready ? sharedAccounts(accounts) : [];
+  const shared = ready ? installedFirst(sharedAccounts(accounts)) : [];
   // On the engine, its machine's name; there, one account that can answer is chosen for you.
   const on = engineMachine(connection);
   const answering = shared.filter((a) => on !== undefined && engineState(a, on) === null);

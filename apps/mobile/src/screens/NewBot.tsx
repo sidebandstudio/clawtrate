@@ -24,6 +24,7 @@ import {
   accountLine,
   accountParts,
   defaultRef,
+  ENGINE_AGENT_NAMES,
   firstNewBotAccount,
   GATEWAY_CHOICE,
   gatewayLine,
@@ -506,7 +507,13 @@ function NewBot({
                           return radio(
                             account.id,
                             redact(
-                              [providerName(account.provider), label].filter(Boolean).join(" · "),
+                              [
+                                ENGINE_AGENT_NAMES[account.provider] ??
+                                  providerName(account.provider),
+                                label,
+                              ]
+                                .filter(Boolean)
+                                .join(" · "),
                             ),
                             redact(
                               [line.kind, line.state?.word, line.users].filter(Boolean).join(" · "),

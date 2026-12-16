@@ -3,6 +3,7 @@ import {
   gatewayStamp,
   sameStamp,
   type ClawtrateState,
+  type EngineAgent,
   type ProviderLimit,
   type ProviderLimits,
   type UsagePeriod,
@@ -37,6 +38,7 @@ import {
   limitsErrorOn,
   limitsNone,
   limitWords,
+  noLimitsLine,
   PERIODS,
   silentLimit,
   sourceBars,
@@ -54,7 +56,7 @@ import { SettingsDivider, SettingsGroup, settingsRowStyle } from "../components/
 import { Button, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import { NOT_YET } from "../not-available.ts";
-import { noLimitsFor } from "../presentation/usage.ts";
+import { limitsShown, noLimitsFor } from "../presentation/usage.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import {
@@ -110,9 +112,19 @@ function entryKeys(providers: readonly ProviderLimit[]): string[] {
   return named.map((key, at) => (named.indexOf(key) === named.lastIndexOf(key) ? key : `${at}`));
 }
 
-function LimitList({ limits, clean }: { limits: ProviderLimits; clean: (text: string) => string }) {
-  const keys = entryKeys(limits.providers);
-  const windows = limits.providers.flatMap((provider, at) =>
+function LimitList({
+  limits,
+  agents,
+  clean,
+}: {
+  limits: ProviderLimits;
+  /** On the engine, its computer's agents; null on a gateway. */
+  agents: readonly EngineAgent[] | null;
+  clean: (text: string) => string;
+}) {
+  const { providers, never } = limitsShown(limits, agents);
+  const keys = entryKeys(providers);
+  const windows = providers.flatMap((provider, at) =>
     provider.windows.map((window, index) => ({
       id: `${keys[at]}:${index}`,
       ...limitWords(
@@ -123,12 +135,12 @@ function LimitList({ limits, clean }: { limits: ProviderLimits; clean: (text: st
     })),
   );
   // Those that report none, and say no reason, in one line.
-  const silent = limits.providers
+  const silent = providers
     .filter((provider) => provider.windows.length === 0 && provider.error === null)
     .map((provider) => clean(provider.displayName));
   return (
     <>
-      {windows.length === 0 && silent.length === 0 && (
+      {windows.length === 0 && silent.length === 0 && never.length === 0 && (
         <Note testID="usage-limits-none">{limitsNone(limits.updatedAt)}</Note>
       )}
       {windows.map((window) => (
@@ -164,7 +176,8 @@ function LimitList({ limits, clean }: { limits: ProviderLimits; clean: (text: st
           {noLimitsFor(silent, windows.length === 0 ? limits.updatedAt : null)}
         </Note>
       )}
-      {limits.providers.map(
+      {never.length > 0 && <Note testID="usage-limits-never">{noLimitsLine(never)}</Note>}
+      {providers.map(
         (provider, at) =>
           provider.windows.length === 0 &&
           provider.error !== null && (
@@ -325,7 +338,7 @@ export function Usage({
   onBot,
   preview,
 }: {
-  state: Pick<ClawtrateState, "connection" | "discovery" | "bots">;
+  state: Pick<ClawtrateState, "connection" | "discovery" | "bots" | "engineAgents">;
   now: number;
   botId: string | null;
   botName?: string | undefined;
@@ -469,6 +482,7 @@ export function Usage({
           {fresh?.limits?.status === "ready" ? (
             <LimitList
               limits={fresh.limits.value}
+              agents={engine ? (state.engineAgents ?? []) : null}
               clean={(text) => safeUsageError(text, gatewayUrl, redactExcerpt, on)}
             />
           ) : fresh?.limits?.status === "unavailable" ? (
