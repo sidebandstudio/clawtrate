@@ -24,6 +24,8 @@ export const QUOTE_WORDS = {
   notShown: "This reply isn't shown here.",
   back: "Back",
   full: "One message can quote 5 passages.",
+  stillSending:
+    "The previous message's quotes are still on their way. Send this again when it goes.",
 } as const;
 
 /** Where each character of `value` is in `source[start, end)`, or -1 where it can't be found. */
@@ -106,7 +108,10 @@ export type Passage = Pick<ReplyQuote, "at" | "text"> & { cut: boolean };
  * The passage a selection in a reply's Markdown covers, as the engine counts it, or null when it
  * covers no words: Markdown marks and a link's target alone are not the bot's words.
  */
-export function passageAt(markdown: string, selection: { start: number; end: number }): Passage | null {
+export function passageAt(
+  markdown: string,
+  selection: { start: number; end: number },
+): Passage | null {
   if (selection.end <= selection.start) return null;
   const { words, from } = replyWords(markdown);
   let first = -1;

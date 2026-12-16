@@ -22,6 +22,7 @@ import {
   Animated,
   Linking,
   ScrollView,
+  Text,
   useWindowDimensions,
   View,
 } from "react-native";
@@ -96,6 +97,9 @@ function FileLink({ url, nodes }: { url: string; nodes: Inline[] }) {
 
 const noSubscribe = () => () => {};
 
+/** The passage a sent quote jumped to: the accent line at 34 %, as on the desktop. */
+const quoted = (c: { "accent-line": string }) => `${c["accent-line"]}57`;
+
 function Inlines({ nodes }: { nodes: Inline[] }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
@@ -111,7 +115,14 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
       {nodes.map((node, index) => {
         switch (node.t) {
           case "text":
-            return <Fragment key={index}>{node.text}</Fragment>;
+            return node.mark ? (
+              // A bare Text keeps the weight and slant of the inline it sits in.
+              <Text key={index} testID="quote-mark" style={{ backgroundColor: quoted(c) }}>
+                {node.text}
+              </Text>
+            ) : (
+              <Fragment key={index}>{node.text}</Fragment>
+            );
           case "break":
             return <Fragment key={index}>{"\n"}</Fragment>;
           case "thread":
@@ -145,7 +156,10 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
               <Txt
                 key={index}
                 size={TOUCH.bodyText * 0.88}
-                style={{ fontFamily: FONTS.mono, backgroundColor: c["bg-code"] }}
+                style={{
+                  fontFamily: FONTS.mono,
+                  backgroundColor: node.mark ? quoted(c) : c["bg-code"],
+                }}
               >
                 {node.text}
               </Txt>
@@ -379,13 +393,20 @@ export function Markdown({
   filePreview = false,
   streaming = false,
   onScreen = false,
+  mark = null,
 }: {
   text: string;
   filePreview?: boolean;
   streaming?: boolean;
   onScreen?: boolean;
+  /** Where in `text` a sent quote's passage is, highlighted (`passageRange`). */
+  mark?: { start: number; end: number } | null;
 }) {
-  const blocks = useMemo(() => parseMarkdown(text), [text]);
+  const blocks = useMemo(
+    () => parseMarkdown(text, mark),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- by its place, not its object
+    [text, mark?.start, mark?.end],
+  );
   return (
     <FilePreview.Provider value={filePreview}>
       <Blocks blocks={blocks} caret={streaming && <StreamingCaret onScreen={onScreen} />} />

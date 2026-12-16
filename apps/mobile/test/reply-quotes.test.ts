@@ -42,7 +42,8 @@ const engineAccepts = (text: string, quotes: unknown[]) => {
   const task = { id: "task-1", botId: "bot-1" } as Task;
   const state = {
     bot: () => ({ name: "Fennel" }),
-    message: (id: string) => (id === "m-1" ? { id, role: "bot", taskId: "task-1", text } : undefined),
+    message: (id: string) =>
+      id === "m-1" ? { id, role: "bot", taskId: "task-1", text } : undefined,
   } as unknown as StateView;
   return messageQuotes(state, task, quotes);
 };
@@ -72,9 +73,14 @@ describe("#3224: a selection in a reply's Markdown", () => {
   });
 
   it("counts across blocks, lists, code and collapsed space as the engine does", () => {
-    const passage = passageAt(REPLY, select(REPLY, "pot` each\n- keep  them   shaded\n\n```\ndrip"))!;
+    const passage = passageAt(
+      REPLY,
+      select(REPLY, "pot` each\n- keep  them   shaded\n\n```\ndrip"),
+    )!;
     expect(passage.text).toBe("pot each\nkeep them shaded\ndrip");
-    expect(engineAccepts(REPLY, [{ messageId: "m-1", comment: "Why?", ...passage }])).toHaveLength(1);
+    expect(engineAccepts(REPLY, [{ messageId: "m-1", comment: "Why?", ...passage }])).toHaveLength(
+      1,
+    );
   });
 
   it("quotes nothing from marks or space alone", () => {
