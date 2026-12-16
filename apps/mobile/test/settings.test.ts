@@ -23,8 +23,9 @@ import {
 import { NotAvailable } from "@clawtrate/engine-client";
 import { asOf, LIMITS_ERROR } from "../../../packages/ui/src/usage/words.ts";
 import { createElement, useSyncExternalStore, type ReactNode } from "react";
+import { Animated } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   DEVICE_SWITCHES,
   SETTINGS_WORDS,
@@ -48,6 +49,7 @@ import type { Permission } from "../src/host/push.ts";
 import type { Push, PushChoices, PushKind } from "../src/push.ts";
 
 const native = vi.hoisted(() => ({
+  reduce: true,
   focus: vi.fn(),
   copy: vi.fn(),
   settings: { get: vi.fn(), set: vi.fn() },
@@ -80,7 +82,7 @@ vi.mock("react-native", async () => {
     ...(await import("./swipe-back-native.ts")).swipeBackNative(),
     AccessibilityInfo: {
       addEventListener: () => ({ remove: () => {} }),
-      isReduceMotionEnabled: async () => true,
+      isReduceMotionEnabled: async () => native.reduce,
       sendAccessibilityEvent: native.focus,
     },
     AppState: native.app,
@@ -310,6 +312,40 @@ function press(renderer: ReactTestRenderer, testID: string) {
   );
   act(() => button.props.onPress({ nativeEvent: {} }));
 }
+
+it("#3220: a Settings page moves in from its own first frame, leaving the page it replaces still", async () => {
+  native.reduce = false;
+  onTestFinished(() => {
+    native.reduce = true;
+  });
+  const timing = vi.spyOn(Animated, "timing").mockReturnValue({ start: () => {}, stop: () => {} });
+  onTestFinished(() => timing.mockRestore());
+  const { renderer } = settings(vi.fn());
+  await act(async () => {});
+  // The view that slides each page in: its value, and where the move starts.
+  const moving = () => {
+    const view = renderer.root.find(
+      (node) => (node.type as string) === "AnimatedView" && node.props.style.at?.(-1)?.opacity,
+    );
+    const { opacity, transform } = view.props.style.at(-1);
+    return { value: opacity.source, from: transform[0].translateX.outputRange[0] };
+  };
+  const index = moving();
+  expect(index.value.value).toBe(1);
+  press(renderer, "bubbles-open");
+  const page = moving();
+  // Set back to 0 on the value already drawn, the native view would move the leaving index first.
+  expect(index.value.value).toBe(1);
+  expect(page.value).not.toBe(index.value);
+  expect(page.value.value).toBe(0);
+  expect(page.from).toBe(8);
+  press(renderer, "messages-settings-back");
+  const back = moving();
+  expect(page.value.value).toBe(0);
+  expect(back.value.value).toBe(0);
+  expect(back.from).toBe(-8);
+  act(() => renderer.unmount());
+});
 
 it("F-064: Appearance reads and saves the choice on this iPhone, with Accent selected for an existing install", () => {
   const values = new Map<string, string>();

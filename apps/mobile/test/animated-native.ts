@@ -16,7 +16,7 @@ export function animatedNative() {
         }
 
         interpolate(config: object) {
-          return config;
+          return { ...config, source: this };
         }
       },
       timing: animation,
@@ -31,6 +31,8 @@ export function animatedNative() {
     Easing: {
       linear: (value: number) => value,
       bezier: () => (value: number) => value,
+      cubic: (value: number) => value,
+      out: (easing: (value: number) => number) => easing,
     },
   };
 }

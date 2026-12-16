@@ -671,6 +671,28 @@ describe("F-618: the left-edge back gesture", () => {
     },
   );
 
+  it("#3220: a page swiped back stays off screen until React has taken it away", async () => {
+    native.reduce = false;
+    let atBack: number | undefined;
+    const { root } = await draw(
+      createElement(SwipeBack, {
+        page: "front",
+        // Read once the gesture's own work is done, before React draws the route Back changed.
+        onBack: () =>
+          queueMicrotask(() => {
+            atBack = front.props.style.transform[0].translateX.value;
+          }),
+        preview: createElement("Previous"),
+        children: createElement("Current"),
+      }),
+    );
+    const front = swipeHandlers(root)[0]!;
+    await goBack(front);
+    expect(atBack).toBe(390);
+    // Still drawn after Back (nothing took it away here), it comes back only after that commit.
+    expect(front.props.style.transform[0].translateX.value).toBe(0);
+  });
+
   it("goes from a task to its list, back to the same main chat, and then Home", async () => {
     const { root } = await shell();
     expect(swipeHandlers(root)).toHaveLength(0);

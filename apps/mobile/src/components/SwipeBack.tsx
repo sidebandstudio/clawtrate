@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Animated, PanResponder, StyleSheet, View, type ViewStyle } from "react-native";
 import { backOffset, endsBack, isBackSwipe, SWIPE_SLOP } from "../presentation/swipe.ts";
 import { useTheme } from "../theme/index.ts";
@@ -119,6 +119,11 @@ export function SwipeBack({
     };
   }, [identity, offset]);
 
+  const revealed = reveal !== null;
+  useEffect(() => {
+    if (!revealed) offset.setValue(0);
+  }, [revealed, offset]);
+
   // PanResponder.create registers callbacks. It does not run them while rendering.
   // eslint-disable-next-line react-hooks/refs
   const [pan] = useState(() => {
@@ -128,7 +133,9 @@ export function SwipeBack({
       if (complete) actions.current.onBack?.();
       actions.current.onPreview?.(null);
       setReveal(null);
-      offset.setValue(0);
+      // Set now, the native value would put the page back over the one it uncovered for a frame
+      // or more before React takes the page away: a page that went back stays off until then.
+      if (!complete) offset.setValue(0);
     };
     const finish = (complete: boolean) => {
       const active = drag.current;
