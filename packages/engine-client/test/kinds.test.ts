@@ -40,6 +40,7 @@ const EVERY: Record<Kind, 0> = {
   refreshAccounts: 0, checkClaudeCode: 0, useClaudeCode: 0, undoClaudeCode: 0, claudeCodeMoves: 0,
   createClaudeCodeBot: 0, signInClaudeCode: 0, cancelClaudeCodeSignIn: 0, setUpClaudeCode: 0,
   claudeCodeSetUp: 0, findAccounts: 0, installAgent: 0, signInAgent: 0, stopAgentSignIn: 0, sendAgentSignInCode: 0,
+  checkEngineUpdate: 0, updateEngine: 0, dismissEngineUpdate: 0,
   askAgent: 0, stopAskingAgent: 0, listAskableSubscriptions: 0,
   importHomes: 0, importPreview: 0, importStart: 0, importStop: 0, importResult: 0, importUndo: 0,
   importStarted: 0, importSettle: 0, importRelease: 0,

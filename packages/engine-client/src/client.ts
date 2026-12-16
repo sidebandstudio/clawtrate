@@ -63,6 +63,7 @@ import { loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
 import { OutcomeUnknownError } from "./errors.ts";
 import { createBotPictures, type PictureRead } from "./pictures.ts";
+import { createEngineUpdates, type EngineUpdates } from "./engine-update.ts";
 import { keepRoutines } from "./commands/routines.ts";
 import { createRequests, NOT_CONNECTED, type Committed, type Went } from "./requests.ts";
 import { decodeServerFrame, OPEN, type EngineSocket } from "./socket.ts";
@@ -238,6 +239,8 @@ export interface EngineClient extends HostClient {
    * that holds `manage`, while it is connected; what it returns stops that.
    */
   onBotPurged(listener: (purged: BotPurged) => void): () => void;
+  /** The engine's own update from the app, as `engineUpdate` in the state shows it. */
+  readonly engineUpdate: EngineUpdates;
 }
 
 /** Sent, in the chat or still on its way: never given back (`unansweredSend`). */
@@ -362,6 +365,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         return { ...state, bots };
       }),
   );
+
+  const updates = createEngineUpdates({
+    store,
+    call: (kind, payload) => client.call(kind, payload),
+    clock,
+  });
 
   const setTranscript = (taskId: string, transcript: Transcript | undefined) =>
     update((state) => {
@@ -496,6 +505,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             transcripts,
           };
         });
+        // Once its version is in the state: an update under way reads it.
+        updates.welcomed(frame.startId);
         pictures.restart();
         return;
       }
@@ -1080,6 +1091,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       purgedListeners.add(listener);
       return () => purgedListeners.delete(listener);
     },
+    engineUpdate: updates,
   };
 
   /** Each followed task starts again as loading, as on another engine. */
