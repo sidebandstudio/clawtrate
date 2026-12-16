@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { useBridge } from "../bridge.tsx";
+import { haptic } from "../haptics.ts";
 import {
   BookmarkIcon,
   CheckIcon,
@@ -126,7 +127,11 @@ export function AppearanceModes() {
       label="Appearance"
       className="ap-modes"
       value={mode}
-      onChoose={(choice) => appearanceStore().chooseMode(choice) || saySession()}
+      // A step for each press, the mode in use included.
+      onChoose={(choice) => {
+        if (!appearanceStore().chooseMode(choice)) saySession();
+        haptic("align");
+      }}
       choices={(["system", "light", "dark"] as const).map((id) => ({
         id,
         name: MODE_NAMES[id],
@@ -221,6 +226,7 @@ function ThemeMenu({
           if (typeof result !== "boolean")
             return onNotice({ text: result.refused, refused: true, undo: restore });
           if (!result) onNotice(SESSION);
+          haptic("return");
           // The keyboard goes back to the theme it brought back.
           requestAnimationFrame(() =>
             document
@@ -302,7 +308,10 @@ function ThemeCard({
         type="button"
         className="ap-choose"
         aria-pressed={active}
-        onClick={() => store.chooseTheme(theme.id) || onNotice(SESSION)}
+        onClick={() => {
+          if (!store.chooseTheme(theme.id)) onNotice(SESSION);
+          haptic("align");
+        }}
       >
         <span>{theme.name}</span>
       </button>
@@ -323,7 +332,10 @@ function ThemeCard({
               aria-pressed={used}
               aria-label={`${theme.name}, ${MODE_NAMES[side].toLowerCase()}`}
               title={`${theme.name} · ${MODE_NAMES[side]}`}
-              onClick={() => store.chooseTheme(theme.id, side) || onNotice(SESSION)}
+              onClick={() => {
+                if (!store.chooseTheme(theme.id, side)) onNotice(SESSION);
+                haptic("align");
+              }}
             >
               <span className="ap-pearl" data-side={side} aria-hidden="true">
                 <span style={previewStyle(theme[side], side)} />

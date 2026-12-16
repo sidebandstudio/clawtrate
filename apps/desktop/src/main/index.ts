@@ -61,6 +61,7 @@ import { join } from "node:path";
 import { WebSocket } from "ws";
 import { pathToFileURL } from "node:url";
 import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
+import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
@@ -835,6 +836,15 @@ async function main(): Promise<void> {
     BrowserWindow.fromWebContents(event.sender)?.setBackgroundColor(color);
     writeWindowBackground(join(app.getPath("userData"), "window-background"), color);
   });
+  // Trackpad feedback on a Mac, from the module packaging builds into the app; none without it.
+  const performHaptic =
+    process.platform === "darwin" && app.isPackaged ? loadHaptics(process.resourcesPath) : null;
+  if (performHaptic) {
+    const haptic = hapticGate(performHaptic, () => performance.now());
+    ipcMain.on("clawtrate:haptic", (event, raw: unknown) => {
+      if (window && fromAppPage(event)) haptic(raw, window);
+    });
+  }
   ipcMain.on("clawtrate:badge", (_event, raw: unknown) => {
     const count = parseBadgeCount(raw);
     if (count === null) return;

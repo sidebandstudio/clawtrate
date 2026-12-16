@@ -3,10 +3,12 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { engineMachine } from "./format.ts";
+import { hapticsFrom } from "./haptics.ts";
 
 const BridgeContext = createContext<ClawtrateBridge | null>(null);
 
@@ -17,6 +19,11 @@ export function BridgeProvider({
   bridge: ClawtrateBridge;
   children: ReactNode;
 }) {
+  // The host's trackpad feedback, where it has any, for every moment the views name.
+  useEffect(
+    () => (bridge.haptic ? hapticsFrom((kind) => bridge.haptic?.(kind)) : undefined),
+    [bridge],
+  );
   return <BridgeContext.Provider value={bridge}>{children}</BridgeContext.Provider>;
 }
 

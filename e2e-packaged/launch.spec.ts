@@ -548,6 +548,28 @@ test("F-143: the Mac app includes both executables for computer use", () => {
   }
 });
 
+test("feels the trackpad on a Mac through its own signed module, and offers no feedback elsewhere", async () => {
+  type Host = { clawtrateHost: { haptic?: (kind: string) => void } };
+  const offered = await page.evaluate(
+    () => typeof (window as unknown as Host).clawtrateHost.haptic,
+  );
+  if (process.platform !== "darwin") {
+    expect(offered).toBe("undefined");
+    return;
+  }
+  expect(offered).toBe("function");
+  // The main process loaded the module from the app's Helpers when it started: it is mapped there.
+  const loaded = realpathSync(join(APP, "Contents", "Helpers", "ClawtrateHaptics.node"));
+  const mapped = execFileSync("lsof", ["-p", String(APP_PID), "-Fn"], { encoding: "utf8" })
+    .split("\n")
+    .filter((line) => line.startsWith("n"))
+    .map((line) => line.slice(1));
+  expect(mapped).toContain(loaded);
+  // A moment from the page reaches it, and the window goes on answering.
+  await page.evaluate(() => (window as unknown as Host).clawtrateHost.haptic!("align"));
+  expect(await page.evaluate(() => document.title)).toBeTruthy();
+});
+
 test("keeps the fuses it was packaged with", async () => {
   // Read from the binary as it was built or installed: Node's own entry points
   // off, and only its archive loaded, checked against its hash.

@@ -25,6 +25,7 @@ import { notSentDelete, notSentNote, runNoteWords, switchNote, type RunNote } fr
 import { viewerZone, zoneCity } from "./schedule.ts";
 import { deleteLastRunLine } from "./words.ts";
 import { atStart, machineName } from "../format.ts";
+import { haptic } from "../haptics.ts";
 
 export function canAdmin(connection: ConnectionState, info: HostInfo): boolean {
   return connection.status === "connected" && connection.canAdmin && !info.readOnly;
@@ -86,6 +87,7 @@ export function useRoutineActions(
   const setEnabled = useCallback(
     async (routine: Routine, enabled: boolean) => {
       putPending(routine.id, enabled);
+      haptic("align");
       putNote(routine.id, null);
       const word = enabled ? "resume" : "pause";
       try {
