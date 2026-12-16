@@ -1273,7 +1273,7 @@ test.describe("closing edits", () => {
       .catch(() => {});
     await page
       .getByTestId("bot-list")
-      .getByRole("button", { name: /^Otto\b/ })
+      .getByRole("button", { name: /^Otto(,|$)/ })
       .click();
     await page
       .getByRole("list", { name: "Otto's tasks" })

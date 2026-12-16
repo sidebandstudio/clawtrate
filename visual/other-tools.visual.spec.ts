@@ -14,7 +14,7 @@ const runRows = (page: Page, bot: string) =>
 const openBot = (page: Page, bot: string) =>
   page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
     .click();
 
 test.use(contextFor(SIZES[0]!));

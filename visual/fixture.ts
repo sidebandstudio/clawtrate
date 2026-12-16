@@ -504,7 +504,7 @@ export async function showList(page: Page): Promise<void> {
 }
 
 const railButton = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 
 export type StateScene = { name: string; query: string; prepare?: (page: Page) => Promise<void> };
 

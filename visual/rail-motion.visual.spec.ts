@@ -9,13 +9,13 @@ import { contextFor, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 
 const bot = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 const item = (page: Page, name: string) =>
   page
-    .locator(".bot-group, .pin-grid > li")
-    .filter({ has: page.getByRole("button", { name: new RegExp(`^${name}\\b`) }) });
+    .locator(".bot-group")
+    .filter({ has: page.getByRole("button", { name: new RegExp(`^${name}(,|$)`) }) });
 const listOrder = (page: Page) =>
-  page.locator(".rail-roster > .bot-group > .bot .bot-name").allTextContents();
+  page.locator(".rail-roster > .bot-group > .bot-head > .bot .bot-name").allTextContents();
 const LIST = [
   "Otto",
   "Juniper",
@@ -51,7 +51,7 @@ async function watchMotion(page: Page): Promise<void> {
         const effect = animation.effect as KeyframeEffect | null;
         const target = effect?.target;
         if (!(target instanceof Element)) return false;
-        if (target.matches("[data-drag-item], .bot-group, .rail-tasks"))
+        if (target.matches("[data-drag-item], .bot-group"))
           return effect!.pseudoElement === null || effect!.pseudoElement === "::after";
         return effect!.pseudoElement === null && target.matches("[data-drag-item] .presence");
       });
@@ -123,7 +123,7 @@ async function allStill(page: Page): Promise<void> {
               const effect = animation.effect as KeyframeEffect | null;
               const target = effect?.target;
               if (!(target instanceof Element)) return false;
-              if (target.matches("[data-drag-item], .bot-group, .rail-tasks"))
+              if (target.matches("[data-drag-item], .bot-group"))
                 return effect!.pseudoElement === null || effect!.pseudoElement === "::after";
               return effect!.pseudoElement === null && target.matches("[data-drag-item] .presence");
             })
@@ -132,7 +132,7 @@ async function allStill(page: Page): Promise<void> {
     )
     .toBe(0);
   const standing = await page
-    .locator("[data-drag-item], .rail-tasks")
+    .locator("[data-drag-item]")
     .evaluateAll(
       (rows) =>
         rows.filter(
@@ -146,13 +146,13 @@ async function allStill(page: Page): Promise<void> {
   await expect(page.locator("[data-dragged], [data-sorting]")).toHaveCount(0);
 }
 
-/** The rows' tops, one row apart: none stuck between two places. */
+/** A group includes its unfolded tasks. Each starts just after the preceding group. */
 async function evenlyPlaced(page: Page): Promise<void> {
-  const tops = await page
+  const boxes = await page
     .locator(".rail-roster > .bot-group")
-    .evaluateAll((rows) => rows.map((row) => Math.round(row.getBoundingClientRect().top)));
-  const steps = new Set(tops.slice(1).map((top, index) => top - tops[index]!));
-  expect(steps.size).toBe(1);
+    .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect()));
+  for (const [i, box] of boxes.entries())
+    if (i) expect(box.top - boxes[i - 1]!.bottom).toBeCloseTo(2, 0);
 }
 
 async function press(page: Page, row: Locator) {
@@ -540,22 +540,16 @@ test.describe("the bot list's motion", () => {
     await expect(page.getByRole("searchbox", { name: "Filter bots" })).toBeVisible();
     await allStill(page);
     await page.getByRole("button", { name: "Back to tasks" }).click();
-    await expect(page.locator(".rail-tasks")).toBeVisible();
+    await expect(page.locator(".task-list")).toBeVisible();
     await allStill(page);
     const seen = await seenMotion(page);
     ONLY_TRANSFORM_AND_OPACITY(seen.properties);
     const reveals = seen.played.filter((each) => each.id === "rail-reveal");
-    // The rows: 205 ms on their curve, each a little after the one before; the tasks: 240 ms.
+    // The rows: 205 ms on their curve, each a little after the one before.
     expect(reveals.filter((each) => each.duration === 205).length).toBeGreaterThan(3);
     for (const each of reveals.filter((one) => one.duration === 205))
       expect(each.easing).toBe("cubic-bezier(0.19, 0.84, 0.22, 1)");
     expect(new Set(reveals.map((each) => each.delay)).size).toBeGreaterThan(2);
-    expect(
-      reveals.some(
-        (each) => each.duration === 240 && each.easing === "cubic-bezier(0.18, 0.83, 0.2, 1)",
-      ),
-    ).toBe(true);
-
     // Closed again while it opens, held halfway: it ends closed, every row whole, nothing moving.
     // Each easing is held as it is made, however slow the runner is.
     await page.evaluate(() => {
@@ -581,7 +575,7 @@ test.describe("the bot list's motion", () => {
     expect(easing).toBeGreaterThan(3);
     await page.getByRole("button", { name: "Back to tasks" }).click();
     await allStill(page);
-    await expect(page.locator(".rail-tasks")).toBeVisible();
+    await expect(page.locator(".task-list")).toBeVisible();
     await page.getByRole("button", { name: "Show all 16 bots" }).click();
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Show all 16 bots" }).click();
@@ -615,7 +609,7 @@ test.describe("the bot list's motion", () => {
     expect(arriving.length).toBeGreaterThan(0);
     for (const [, opacity] of arriving) expect(Number(opacity)).toBeLessThan(0.5);
     await page.getByRole("button", { name: "Back to tasks" }).click();
-    await expect(page.locator(".rail-tasks")).toBeVisible();
+    await expect(page.locator(".task-list")).toBeVisible();
     // Closed: those still in the list's view ease back from where they were drawn, not from a set
     // place. (Out of view, none eases.)
     const after = await page.locator(".rail-roster > .bot-group").evaluateAll((rows) => {
@@ -781,7 +775,7 @@ test.describe("the bot list's motion", () => {
       await crowd(page, 16);
       await page.getByRole("button", { name: "Show all 16 bots" }).click();
       await page.getByRole("button", { name: "Back to tasks" }).click();
-      await expect(page.locator(".rail-tasks")).toBeVisible();
+      await expect(page.locator(".task-list")).toBeVisible();
       await allStill(page);
       await evenlyPlaced(page);
       const seen = await seenMotion(page);

@@ -21,7 +21,7 @@ const WIDE = SHOWN[0]!;
 
 const rail = (page: Page) => page.getByTestId("bot-list");
 const railBot = (page: Page, name: string) =>
-  rail(page).getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  rail(page).getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
 
 async function setState(page: Page, change: string): Promise<void> {
   await page.evaluate((body) => {
@@ -111,8 +111,8 @@ test.describe("the gateway's own bot", () => {
     await expect(rail(page).getByTestId("primary-star")).toHaveCount(0);
     await page.getByRole("button", { name: /^Hidden bots/ }).click();
     const hidden = page.getByRole("list", { name: "Hidden bots" });
-    await expect(hidden.getByRole("button", { name: /^Marlow\b/ })).toBeVisible();
-    await expect(hidden.getByRole("button", { name: /^main\b/ })).toHaveCount(0);
+    await expect(hidden.getByRole("button", { name: /^Marlow(,|$)/ })).toBeVisible();
+    await expect(hidden.getByRole("button", { name: /^main(,|$)/ })).toHaveCount(0);
     // The rail's own search.
     await page.keyboard.press("ControlOrMeta+Shift+F");
     await page.getByRole("textbox", { name: "Search bots" }).fill("a");

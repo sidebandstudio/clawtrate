@@ -18,7 +18,7 @@ const rail = (page: Page, bot: string) =>
 const openBot = (page: Page, bot: string) =>
   page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
     .click();
 
 async function open(page: Page, query = ROUTINES) {

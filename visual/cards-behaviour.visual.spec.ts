@@ -964,9 +964,9 @@ test.describe("question cards", () => {
     await attic.click();
 
     const bots = page.getByTestId("bot-list");
-    await bots.getByRole("button", { name: /^Pip\b/ }).click();
+    await bots.getByRole("button", { name: /^Pip(,|$)/ }).click();
     await expect(card).toHaveCount(0);
-    await bots.getByRole("button", { name: /^Otto\b/ }).click();
+    await bots.getByRole("button", { name: /^Otto(,|$)/ }).click();
     await page
       .getByTestId("task-list")
       .getByRole("button", { name: /transcode/i })
