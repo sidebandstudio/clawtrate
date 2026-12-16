@@ -712,6 +712,39 @@ describe.runIf(process.platform === "win32")(
       expect(existsSync(before.launcher())).toBe(false);
     });
 
+    it("reads the home a command without --home is for only once another's move is done", async () => {
+      const s = stand();
+      await runService(s.options(["install", "--home", s.home]));
+      const other = join(s.base, "other home");
+      const outs = [output(), output(), output()];
+      s.calls = [];
+      // A move to another home, and an install and an uninstall that name none, all at once.
+      await Promise.all([
+        runService(s.options(["install", "--home", other], { stdout: outs[0]!.stream })),
+        runService(s.options(["install", "--json"], { stdout: outs[1]!.stream })),
+      ]);
+      expect(outs[0]!.text.split("\n")[0]).toBe(`The service runs on ${s.home}; it moves to ${other}.`);
+      // The second found the task on the home it moved to, and left it there.
+      expect(JSON.parse(outs[1]!.text)).toEqual({ installed: true, running: true, unit: NAME });
+      expect(s.found()).toMatchObject({
+        program: [s.launcher(other), ...launcherArgs(wantedSpec(s, other))],
+      });
+      expect(s.calls).toEqual([
+        "look",
+        "look want",
+        "put update",
+        "look",
+        "look",
+        "look want",
+      ]);
+      await Promise.all([
+        runService(s.options(["install", "--home", s.home], { stdout: outs[0]!.stream })),
+        runService(s.options(["uninstall"], { stdout: outs[2]!.stream })),
+      ]);
+      expect(s.task).toBeUndefined();
+      expect(outs[2]!.text).toContain(`The engine's home ${s.home} is left as it is`);
+    });
+
     it("removes the launcher it built, and only that, when the task can't be put in place", async () => {
       const s = stand();
       s.takenOnPut = true;
@@ -736,12 +769,12 @@ describe.runIf(process.platform === "win32")(
         runService(s.options(["install", "--home", s.home], { stdout: outs[0]!.stream })),
         runService(s.options(["install", "--home", other], { stdout: outs[1]!.stream })),
       ]);
-      // Both looked first; then one ran to its end before the other began.
+      // One ran to its end before the other looked.
       expect(s.calls).toEqual([
-        "look",
         "look",
         "look want",
         "put create",
+        "look",
         "look",
         "look want",
         "put update",
@@ -797,7 +830,7 @@ describe.runIf(process.platform === "win32")(
       s.calls = [];
       s.out.text = "";
       await runService(s.options(["uninstall"]));
-      expect(s.calls).toEqual(["look", "look", "remove"]);
+      expect(s.calls).toEqual(["look", "remove"]);
       expect(s.task).toBeUndefined();
       expect(existsSync(launcher)).toBe(false);
       expect(treeHash(s.home)).toBe(before);

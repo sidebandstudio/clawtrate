@@ -1424,22 +1424,34 @@ async function windowsService(
 ): Promise<void> {
   const { tasks } = options;
   if (tasks === undefined) throw new Error("No Task Scheduler was given.");
-  const look = await tasks.look();
-  const unitHome = look.found.kind === "ours" ? taskHome(look.found.program) : undefined;
-  const fallback = defaultServeHome(options.personHome);
-  // With no --home, the home our task names: a command never moves the service unasked.
-  const home = (given === undefined ? undefined : win32.resolve(given)) ?? unitHome ?? fallback;
-  const homeFlag = home === fallback ? "" : ` --home ${powerShellWord(home)}`;
-  const repair = `clawtrate-engine service install --home ${powerShellWord(home)}`;
-  if (command === "status") return statusWindows(options, look, home, repair, json);
-  if (look.found.kind === "other") throw taskLeftAlone(look.name, look.found.what);
-  if (command === "uninstall" && look.found.kind === "none")
-    return notInstalled(options, look.name, json);
-  // One install or uninstall of the person's at a time, whatever session or home each is for.
+  /** The home a command is for, from what is at the task's name now. */
+  const homeOf = (found: TaskFound) => {
+    const unitHome = found.kind === "ours" ? taskHome(found.program) : undefined;
+    const fallback = defaultServeHome(options.personHome);
+    // With no --home, the home our task names: a command never moves the service unasked.
+    const home = (given === undefined ? undefined : win32.resolve(given)) ?? unitHome ?? fallback;
+    return {
+      unitHome,
+      home,
+      homeFlag: home === fallback ? "" : ` --home ${powerShellWord(home)}`,
+      repair: `clawtrate-engine service install --home ${powerShellWord(home)}`,
+    };
+  };
+  if (command === "status") {
+    const look = await tasks.look();
+    const { home, repair } = homeOf(look.found);
+    return statusWindows(options, look, home, repair, json);
+  }
+  // One install or uninstall of the person's at a time, whatever session or home each is for. What
+  // is at the task's name, and so the home a command without --home is for, is read once it is
+  // held, so that another's move can't change it under this one.
   const release = await tasks.hold(HOLD_WAIT_MS);
-  if (release === undefined) throw heldElsewhere(look.name);
+  if (release === undefined) throw heldElsewhere((await tasks.look()).name);
   try {
-    if (command === "uninstall") return await uninstallWindows(options, tasks, home, json);
+    const look = await tasks.look();
+    const { unitHome, home, homeFlag } = homeOf(look.found);
+    if (look.found.kind === "other") throw taskLeftAlone(look.name, look.found.what);
+    if (command === "uninstall") return await uninstallWindows(options, tasks, look, home, json);
     const moves = unitHome !== undefined && unitHome !== home ? unitHome : undefined;
     return await installWindows(options, tasks, { home, homeFlag, moves, json });
   } finally {
@@ -1700,11 +1712,10 @@ function notInstalled(options: ServiceOptions, name: string, json: boolean): voi
 async function uninstallWindows(
   options: ServiceOptions,
   tasks: WindowsTasks,
+  { name, found }: TaskLook,
   home: string,
   json: boolean,
 ): Promise<void> {
-  // Looked at again once no other install or uninstall can change it.
-  const { name, found } = await tasks.look();
   if (found.kind === "none") return notInstalled(options, name, json);
   if (found.kind === "other") throw taskLeftAlone(name, found.what);
   const waitMs = options.stopWaitMs ?? STOP_WAIT_MS;
