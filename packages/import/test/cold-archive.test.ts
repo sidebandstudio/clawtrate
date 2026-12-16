@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { linkSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Readable } from "node:stream";
 import { zstdCompressSync } from "node:zlib";
@@ -12,6 +12,7 @@ import {
   agentDatabase,
   all,
   archiveBytes,
+  holdAlone,
   message,
   rehashChunks,
   replacePart,
@@ -353,14 +354,30 @@ describe("an archive's chunk list", () => {
 });
 
 describe("the bounds on what one archive may make the reader hold", () => {
-  it("closes each file it checks before the home read returns", () => {
-    const { dir } = homeWithArchive(longChat(300), { chunkSize: 1 });
-    const open = () => readdirSync("/dev/fd").length;
-    const before = open();
-    const home = readOpenClawHome(dir);
-    expect(open() - before).toBeLessThan(5);
-    expect(home.bots[0]?.chats[0]?.skipped).toEqual([]);
-  });
+  // Windows has no /dev/fd; the test below is its own.
+  it.skipIf(process.platform === "win32")(
+    "closes each file it checks before the home read returns",
+    () => {
+      const { dir } = homeWithArchive(longChat(300), { chunkSize: 1 });
+      const open = () => readdirSync("/dev/fd").length;
+      const before = open();
+      const home = readOpenClawHome(dir);
+      expect(open() - before).toBeLessThan(5);
+      expect(home.bots[0]?.chats[0]?.skipped).toEqual([]);
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "closes each file it checks before the home read returns, so on Windows each opens sharing nothing",
+    () => {
+      const { dir, files } = homeWithArchive(longChat(300), { chunkSize: 1 });
+      const home = readOpenClawHome(dir);
+      expect(home.bots[0]?.chats[0]?.skipped).toEqual([]);
+      expect(files).toHaveLength(300);
+      // A part still open anywhere in this process can't be.
+      for (const file of files) holdAlone(file)();
+    },
+  );
 
   it("ends a part with a line longer than its limit, fast, and brings the rest", async () => {
     const { dir, files } = homeWithArchive(longChat(2));
@@ -427,7 +444,7 @@ describe("an archive folder", () => {
     const file = files[0] as string;
     const other = join(dir, "agents/research/sessions/cold");
     write(join(other, "keep"), "");
-    renameSync(file, join(other, file.split("/").at(-1) as string));
+    renameSync(file, join(other, basename(file)));
     const { chat, texts } = await readChat(dir);
     expect(texts).toEqual(["still here", "and here"]);
     expect(chat.skipped).toEqual([expect.objectContaining({ why: "missing", count: 2 })]);

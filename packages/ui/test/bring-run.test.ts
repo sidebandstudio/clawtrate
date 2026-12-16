@@ -17,6 +17,7 @@ import { BringNotice } from "../src/import/BringBotsOver.tsx";
 import {
   addedChats,
   botStates,
+  chosenAgain,
   FAILED_READ_LIMIT,
   LOOK_WAIT_MS,
   noticeOf,
@@ -143,6 +144,26 @@ const ended = (status: ImportResult["status"]): ImportResult => ({
   status,
   bots: [{ source: BOT.source, botId: "pebble", came: {}, left: {}, paused: 0 }],
 });
+
+/** A bringing over of BOT and SCOUT on machine 1 that has ended, its result not yet given. */
+const partwayRun: BringRun = {
+  home: "home",
+  product: "openclaw",
+  bots: [BOT, SCOUT],
+  current: null,
+  stopped: false,
+  undoing: false,
+  on: "machine-1",
+};
+
+type Drawn = { type: unknown; props: { children?: unknown; [prop: string]: unknown } };
+/** Every button in what a component gave, without drawing it. */
+function buttons(node: unknown): Drawn[] {
+  if (Array.isArray(node)) return node.flatMap(buttons);
+  if (typeof node !== "object" || node === null || !("props" in node)) return [];
+  const drawn = node as Drawn;
+  return [...(drawn.type === "button" ? [drawn] : []), ...buttons(drawn.props.children)];
+}
 
 describe("choosing a folder", () => {
   it.each([
@@ -840,6 +861,127 @@ describe("where a bringing over is shown, and what it says it did", () => {
       harness.unmount();
       vi.useRealTimers();
     }
+  });
+
+  describe("F-751: Try again, once a chosen bot's folders changed", () => {
+    /** SCOUT as a read of its home gives it once its folders were replaced. */
+    const MOVED = { ...SCOUT, source: "openclaw:replaced:scout" };
+    const failed = (step: Step) =>
+      step.type === "importResult"
+        ? Promise.resolve({ id: step.importId, status: "failed", bots: [] })
+        : undefined;
+    /** A run of BOT and SCOUT that ended failed, its home read again as `preview` answers. */
+    async function partway(preview: (step: Step) => Promise<unknown> | undefined) {
+      const sent: string[][] = [];
+      const run = bridged((step) => {
+        if (step.type === "importStart") sent.push(step.bots!);
+        return step.type === "importPreview" ? preview(step) : failed(step);
+      });
+      run.hold.start("home", "openclaw", [BOT, SCOUT]);
+      await settle();
+      expect(noticeOf(run.hold.run)?.partway).toBe(true);
+      return { run, sent };
+    }
+    const reads = (bots: unknown[]) => () => Promise.resolve({ product: "openclaw", bots });
+
+    it("reads the home again and sends nothing until the bots are chosen again", async () => {
+      const { run, sent } = await partway(reads([BOT, MOVED]));
+      expect(await run.hold.retry()).toBe(true);
+      expect(of(run.calls, "importPreview")).toEqual(["1 importPreview"]);
+      expect(sent).toEqual([[BOT.source, SCOUT.source]]);
+      const was = run.hold.run!;
+      expect(was.reread).toEqual([BOT, MOVED]);
+      expect(chosenAgain(was, was.reread!)).toEqual({ same: [BOT], changed: [SCOUT], gone: [] });
+      // Its notice stays as it was: a later press reads again, and sends nothing either.
+      expect(noticeOf(run.hold.run)?.partway).toBe(true);
+      expect(await run.hold.retry()).toBe(true);
+      expect(sent).toHaveLength(1);
+      // Chosen again, the bots go by their sources as read now.
+      run.hold.start(was.home, was.product, [BOT, { ...MOVED, agent: SCOUT.agent }], was.path);
+      await settle();
+      expect(sent).toEqual([
+        [BOT.source, SCOUT.source],
+        [BOT.source, MOVED.source],
+      ]);
+      expect(run.hold.run?.reread).toBeUndefined();
+    });
+
+    it("says a chosen bot no longer there is gone, not changed", async () => {
+      const { run, sent } = await partway(reads([BOT]));
+      expect(await run.hold.retry()).toBe(true);
+      expect(chosenAgain(run.hold.run!, run.hold.run!.reread!)).toEqual({
+        same: [BOT],
+        changed: [],
+        gone: [SCOUT],
+      });
+      expect(sent).toHaveLength(1);
+    });
+
+    it.each([
+      ["the same bots", reads([SCOUT, BOT])],
+      ["a refusal", () => Promise.reject(new Error("No such home."))],
+      ["an answer that isn't a read", () => Promise.resolve(undefined)],
+    ])("starts again at once as before after %s", async (_, preview) => {
+      const { run, sent } = await partway(preview);
+      expect(await run.hold.retry()).toBe(false);
+      await settle();
+      expect(sent).toEqual([
+        [BOT.source, SCOUT.source],
+        [BOT.source, SCOUT.source],
+      ]);
+      expect(run.hold.run?.reread).toBeUndefined();
+    });
+
+    it("reads once for presses close together, and does nothing once the run moved on", async () => {
+      const answers: ((value: unknown) => void)[] = [];
+      const held = () => new Promise((give) => answers.push(give));
+      // Two presses while one read is out: one read, one start.
+      let { run, sent } = await partway(held);
+      const first = run.hold.retry();
+      expect(await run.hold.retry()).toBe(false);
+      answers.shift()!({ product: "openclaw", bots: [BOT, SCOUT] });
+      expect(await first).toBe(false);
+      await settle();
+      expect(of(run.calls, "importPreview")).toHaveLength(1);
+      expect(sent).toHaveLength(2);
+      // A new bringing over, Close, or another machine while it is read: nothing starts or changes.
+      for (const meanwhile of ["new", "close", "move"] as const) {
+        ({ run, sent } = await partway(held));
+        const pressed = run.hold.retry();
+        if (meanwhile === "new") run.hold.start("home", "openclaw", [BOT]);
+        if (meanwhile === "close") run.hold.clear();
+        if (meanwhile === "move") run.move(2);
+        answers.shift()!({ product: "openclaw", bots: [BOT, MOVED] });
+        expect(await pressed).toBe(false);
+        await settle();
+        expect(sent).toEqual(
+          meanwhile === "new"
+            ? [[BOT.source, SCOUT.source], [BOT.source]]
+            : [[BOT.source, SCOUT.source]],
+        );
+        if (meanwhile !== "close") run.move(1);
+        expect(run.hold.run?.reread).toBeUndefined();
+      }
+    });
+
+    it("opens the sheet from the notice only when the bots are to be chosen again", async () => {
+      const pressed = async (again: boolean | undefined) => {
+        let shown = 0;
+        const notice = BringNotice({
+          run: { ...partwayRun, result: ended("failed") },
+          onShow: () => (shown += 1),
+          onRetry: () => (again === undefined ? undefined : Promise.resolve(again)),
+          onClose: () => {},
+        });
+        const tryAgain = buttons(notice).find((button) => button.props.children === "Try again");
+        (tryAgain!.props.onClick as () => void)();
+        await settle();
+        return shown;
+      };
+      expect(await pressed(true)).toBe(1);
+      expect(await pressed(false)).toBe(0);
+      expect(await pressed(undefined)).toBe(0);
+    });
   });
 
   it.each([

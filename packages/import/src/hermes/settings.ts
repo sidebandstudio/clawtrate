@@ -1,10 +1,9 @@
 // The few values of a profile's `profile.yaml` and `config.yaml` the reader uses. Every other
 // value is dropped here, so nothing else in either file can reach the result.
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { load } from "js-yaml";
-import { WHY, findInside, isFile } from "../files.ts";
-import type { Skipped } from "../types.ts";
+import { WHY, findInside, isFile, readInside } from "../files.ts";
+import type { RootSeen, Skipped } from "../types.ts";
 import { record, text } from "./why.ts";
 
 const MAX_YAML_BYTES = 4 * 1024 * 1024;
@@ -13,7 +12,12 @@ const MAX_ALIASES = 16;
 /** Hermes's own manual: never turned off (agent/skill_utils.py ESSENTIAL_SKILLS). */
 const ESSENTIAL_SKILLS = new Set(["hermes-agent"]);
 
-function readYaml(profile: string, rel: string, skipped: Skipped[]): Record<string, unknown> {
+function readYaml(
+  profile: string,
+  seen: RootSeen,
+  rel: string,
+  skipped: Skipped[],
+): Record<string, unknown> {
   const found = findInside(profile, rel);
   if ("why" in found && found.why === WHY.missing) return {};
   const where = join(profile, rel);
@@ -22,8 +26,9 @@ function readYaml(profile: string, rel: string, skipped: Skipped[]): Record<stri
     return {};
   }
   try {
-    if (found.stat.size > MAX_YAML_BYTES) throw new Error("too large");
-    const body = readFileSync(found.path, "utf8").replace(/^\uFEFF/, "");
+    const read = readInside(profile, seen, rel, MAX_YAML_BYTES);
+    if ("why" in read) throw new Error(read.why);
+    const body = read.toString("utf8").replace(/^\uFEFF/, "");
     return record(load(body, { maxAliases: MAX_ALIASES }));
   } catch {
     skipped.push({ what: "settings", where, why: WHY.unreadable });
@@ -60,8 +65,8 @@ function names(value: unknown, field: string, where: string, skipped: Skipped[])
 export type ProfileMeta = { name?: string; previousNames: string[] };
 
 /** `profile.yaml`: the bot's display name or Bot Mode title, and its earlier names. */
-export function readProfileMeta(profile: string, skipped: Skipped[]): ProfileMeta {
-  const data = readYaml(profile, "profile.yaml", skipped);
+export function readProfileMeta(profile: string, seen: RootSeen, skipped: Skipped[]): ProfileMeta {
+  const data = readYaml(profile, seen, "profile.yaml", skipped);
   const title = text(record(record(data.ui_meta)["hermes-bots"]).title);
   const name = text(data.display_name) ?? title;
   const where = join(profile, "profile.yaml");
@@ -81,8 +86,12 @@ export type ProfileSettings = SkillSettings & {
  * `config.yaml`'s `skills.disabled`, how many folders `skills.external_dirs` names, and the
  * profile's model.
  */
-export function readProfileSettings(profile: string, skipped: Skipped[]): ProfileSettings {
-  const data = readYaml(profile, "config.yaml", skipped);
+export function readProfileSettings(
+  profile: string,
+  seen: RootSeen,
+  skipped: Skipped[],
+): ProfileSettings {
+  const data = readYaml(profile, seen, "config.yaml", skipped);
   const skills = record(data.skills);
   const where = join(profile, "config.yaml");
   const disabled = names(skills.disabled, "skills.disabled", where, skipped);

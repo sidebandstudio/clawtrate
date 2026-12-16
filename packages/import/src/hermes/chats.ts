@@ -10,12 +10,14 @@
 import type { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { WHY } from "../files.ts";
-import { withDatabase, type GaveUp } from "../database.ts";
+import { withDatabase, type DatabaseSeen, type GaveUp } from "../database.ts";
 import { ReadFailed, failedRead } from "../streams.ts";
 import type {
+  ChatStore,
   OpenClawChat,
   OpenClawMessage,
   OpenClawToolCall,
+  RootSeen,
   Skipped,
   SourceId,
 } from "../types.ts";
@@ -67,22 +69,30 @@ const laterToolCopy = (have: Set<string>) =>
     : "";
 
 /**
- * The chats in the profile's `state.db`; their messages are read later, page by page. `gaveUp`:
- * the databases this reading of the home gave up on.
+ * The chats in the `state.db` of the profile folder `profile`, seen as `seen`; their messages are
+ * read later, page by page, each page only while the folder still leads where it was seen
+ * (`withDatabase`). `gaveUp`: the databases this reading of the home gave up on. `stores` gets the
+ * database once it was looked at, whether or not its chats could be read.
  */
 export function readHermesChats(
   profile: string,
+  seen: RootSeen,
   owner: Owner,
   skipped: Skipped[],
   gaveUp?: GaveUp,
+  stores?: ChatStore[],
 ): OpenClawChat[] {
+  const database: DatabaseSeen = {};
   const read = withDatabase(
     profile,
+    seen,
     DB,
     "hermes",
-    (db, path) => listChats(db, path, profile, owner, gaveUp),
+    (db, path) => listChats(db, path, profile, seen, owner, gaveUp, database),
     gaveUp,
+    database,
   );
+  if (database.id !== undefined) stores?.push({ path: join(profile, DB), id: database.id });
   if (!("why" in read)) return read;
   if (read.why !== WHY.missing)
     skipped.push({ what: "database", where: join(profile, DB), why: fromDatabase(read.why) });
@@ -93,8 +103,10 @@ function listChats(
   db: DatabaseSync,
   path: string,
   profile: string,
+  seen: RootSeen,
   owner: Owner,
   gaveUp: GaveUp | undefined,
+  database: DatabaseSeen,
 ): OpenClawChat[] {
   const fields = [
     "title",
@@ -113,6 +125,8 @@ function listChats(
   const messageColumns = columnsOf(db, "messages");
   const reading = {
     profile,
+    seen,
+    database,
     path,
     owner,
     columns: select(messageColumns, ["tool_call_id", "tool_calls", "tool_name"]),
@@ -129,6 +143,7 @@ function listChats(
     const parentKey = text(row.parent_session_id);
     const chat: OpenClawChat = {
       source: { ...owner, session: key },
+      sourceFile: { path, id: database.id! },
       from: "database",
       key,
       ...(title === undefined ? {} : { title }),
@@ -146,6 +161,8 @@ function listChats(
 
 type Reading = {
   profile: string;
+  seen: RootSeen;
+  database: DatabaseSeen;
   path: string;
   owner: Owner;
   columns: string;
@@ -159,10 +176,12 @@ type Reading = {
 function page(reading: Reading, sql: string, ...params: (string | number)[]): Row[] {
   const rows = withDatabase(
     reading.profile,
+    reading.seen,
     DB,
     "hermes",
     (db) => db.prepare(sql).all(...params),
     reading.gaveUp,
+    reading.database,
   );
   if (!("why" in rows)) return rows;
   throw new ReadFailed(rows.why);

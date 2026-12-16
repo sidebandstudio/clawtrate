@@ -6,17 +6,19 @@ import { countChats, readChats } from "./chats.ts";
 import { readConfig, type AgentEntry, type HomeConfig } from "./config.ts";
 import { withDatabase, type GaveUp } from "./database.ts";
 import { readFileChats } from "./file-chats.ts";
-import { WHY, entries, findInside, isDir, readText } from "./files.ts";
+import { WHY, listInside, localPath, readText, seeRoot, staysLocal, stillLeads } from "./files.ts";
 import { parseIdentity } from "./identity.ts";
 import { builtRoot, checkRoot, homePolicy, type HomePolicy, type Root } from "./roots.ts";
 import { readSchedules } from "./schedules.ts";
 import { readSkills } from "./skills.ts";
 import type {
+  ChatStore,
   LeftReason,
   OpenClawBot,
   OpenClawHome,
   OpenClawHomeRead,
   OpenClawSummary,
+  RootSeen,
   Skipped,
   UnreadableHome,
 } from "./types.ts";
@@ -26,14 +28,6 @@ const MAX_IDENTITY_BYTES = 4 * 1024 * 1024;
 /** What a bot's chats that weren't read are counted under. */
 const CHATS_LEFT = new Set<LeftReason>(["unreadableChats", "unreadableStores", "storesFromNewer"]);
 
-/** `path` as it is on the disk, or as given when it can't be resolved. */
-const realOrSelf = (path: string): string => {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
-};
 const STATE_DB = "state/openclaw.sqlite";
 const AGENT_DB = "openclaw-agent.sqlite";
 const agentDb = (id: string) => `agents/${id}/agent/${AGENT_DB}`;
@@ -57,12 +51,16 @@ export type ReadOptions = {
 
 type Context = {
   dir: string;
+  /** Where the home led when the read began: every folder the reader names in it is its own. */
+  seen: RootSeen;
   homeId: string;
   policy: HomePolicy;
   options: ReadOptions;
   skipped: Skipped[];
   /** The databases this read gave up on, for as long as its chats are read. */
   gaveUp: GaveUp;
+  /** The folders taken as given, with where each led then (`OpenClawHome.roots`). */
+  roots: Record<string, RootSeen>;
 };
 
 /**
@@ -70,14 +68,30 @@ type Context = {
  * chats, and its schedules, with everything it left behind in `skipped`.
  */
 export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenClawHomeRead {
+  if (!staysLocal(dir)) throw new Error(`${dir} is ${WHY.notLocal}`);
+  const seen = seeRoot(dir);
+  if (seen === undefined) throw new Error(`${dir} is not a folder`);
   const skipped: Skipped[] = [];
-  const homeId = createHash("sha256").update(realpathSync(dir)).digest("hex").slice(0, 16);
+  const homeId = createHash("sha256").update(seen.real).digest("hex").slice(0, 16);
   const gaveUp: GaveUp = new Set();
-  const context: Context = { dir, homeId, policy: homePolicy(dir), options, skipped, gaveUp };
-  const config = readConfig(dir, skipped);
+  const roots: Record<string, RootSeen> = { [dir]: seen };
+  const context: Context = {
+    dir,
+    seen,
+    homeId,
+    policy: homePolicy(dir, seen),
+    options,
+    skipped,
+    gaveUp,
+    roots,
+  };
+  const config = readConfig(dir, seen, skipped);
+  // A link put in place of the home since it was seen leads to other settings.
+  if (!stillLeads(dir, seen)) throw new Error(`${dir} no longer leads where it did`);
   const { bots, defaultId, hidden } = config ? readBots(context, config) : { bots: [] };
   const read = withDatabase(
     dir,
+    seen,
     STATE_DB,
     "state",
     (db, path) => {
@@ -126,6 +140,7 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
     schedules,
     ...(defaultId === undefined ? {} : { defaultBot: defaultId }),
     skipped,
+    roots,
   };
   return { ...home, summary: summarize(home) };
 }
@@ -138,16 +153,22 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
 export const canReadOpenClawHome = (dir: string): boolean =>
   whyCantReadOpenClawHome(dir) === undefined;
 
-/** Why `canReadOpenClawHome` says no: its folder can't be listed, or its settings can't be read. */
+/**
+ * Why `canReadOpenClawHome` says no: its folder can't be listed, or is on a network share or a
+ * device (`staysLocal`), or its settings can't be read.
+ */
 export function whyCantReadOpenClawHome(dir: string): UnreadableHome | undefined {
+  if (!staysLocal(dir)) return "folder";
   try {
     realpathSync(dir);
     readdirSync(dir);
   } catch {
     return "folder";
   }
+  const seen = seeRoot(dir);
+  if (seen === undefined) return "folder";
   try {
-    return readConfig(dir, []) === undefined ? "settings" : undefined;
+    return readConfig(dir, seen, []) === undefined ? "settings" : undefined;
   } catch {
     return "settings";
   }
@@ -279,19 +300,22 @@ function gatewayBotOf(
   return id !== undefined && roster.has(id) ? id : undefined;
 }
 
-/** Folders under `agents/` with chats but no bot in the settings. */
+/**
+ * Folders under `agents/` with chats but no bot in the settings. The folder is listed only while
+ * it is the home's own (`listInside`): one that is a link is never listed.
+ */
 function reportRemovedBots(context: Context, roster: Map<string, AgentEntry>): void {
-  const agents = findInside(context.dir, "agents");
-  if (!isDir(agents)) return;
-  for (const entry of entries(agents.path)) {
+  const listed = listInside(context.dir, context.seen, "agents");
+  if (!Array.isArray(listed)) return;
+  for (const entry of listed) {
     if (!entry.isDirectory() || roster.has(entry.name)) continue;
-    const chats = countChats(context.dir, agentDb(entry.name), context.gaveUp);
+    const chats = countChats(context.dir, context.seen, agentDb(entry.name), context.gaveUp);
     if (typeof chats === "object" && chats.why === WHY.missing) continue;
     const why =
       typeof chats === "number"
         ? `removed from the settings, with ${chats} ${chats === 1 ? "chat" : "chats"}`
         : chats.why;
-    context.skipped.push({ what: "bot", where: join(agents.path, entry.name), why });
+    context.skipped.push({ what: "bot", where: join(context.dir, "agents", entry.name), why });
   }
 }
 
@@ -299,72 +323,101 @@ function readBot(
   context: Context,
   id: string,
   entry: AgentEntry,
-  workspace: { path: string; outside: boolean } | undefined,
+  workspace: { path: string; outside: boolean; seen: RootSeen } | undefined,
 ): OpenClawBot {
   const { dir } = context;
   // This bot's own: tagged with it below, for the summary.
   const skipped: Skipped[] = [];
-  const identityText = workspace && readText(workspace.path, "IDENTITY.md", MAX_IDENTITY_BYTES);
+  const identityText =
+    workspace && readText(workspace.path, workspace.seen, "IDENTITY.md", MAX_IDENTITY_BYTES);
   const file = identityText ? parseIdentity(identityText) : {};
   const configured = entry.identity;
   const emoji = configured.emoji ?? file.emoji;
   const theme = configured.theme ?? file.theme;
   const avatar = configured.avatar ?? file.avatar;
   // Without a workspace, only a picture that is an address comes.
-  const picture =
-    workspace || (avatar !== undefined && /^(https?|data):/i.test(avatar))
-      ? readPicture(avatar, workspace?.path ?? dir, skipped)
-      : undefined;
-  const agentDir = entry.agentDir
-    ? named(context, entry.agentDir)
-    : builtRoot(context.policy, dir, `agents/${id}/agent`);
+  const picture = readPicture(avatar, workspace, skipped);
+  const standard = builtRoot(context.policy, dir, context.seen, `agents/${id}/agent`);
+  const agentDir = entry.agentDir ? named(context, entry.agentDir) : standard;
   if ("why" in agentDir && agentDir.why !== WHY.missing) {
     skipped.push({ what: "agent folder", where: id, why: agentDir.why });
   }
+  if (workspace) context.roots[workspace.path] ??= workspace.seen;
+  if ("path" in agentDir) context.roots[agentDir.path] ??= agentDir.seen;
+  // The home's own skills, as a folder the reader builds: refused where a Codex home may be it.
+  const homeSkills = builtRoot(context.policy, dir, context.seen, "skills");
   const skills = readSkills(
     [
       ...(workspace
         ? [
-            { from: "workspace" as const, root: workspace.path, rel: "skills" },
-            { from: "project" as const, root: workspace.path, rel: ".agents/skills" },
+            {
+              from: "workspace" as const,
+              root: workspace.path,
+              seen: workspace.seen,
+              rel: "skills",
+            },
+            {
+              from: "project" as const,
+              root: workspace.path,
+              seen: workspace.seen,
+              rel: ".agents/skills",
+            },
           ]
         : []),
       ...("path" in agentDir
-        ? [{ from: "agent" as const, root: agentDir.path, rel: "skills" }]
+        ? [{ from: "agent" as const, root: agentDir.path, seen: agentDir.seen, rel: "skills" }]
         : []),
-      { from: "home", root: dir, rel: "skills" },
+      ...("path" in homeSkills
+        ? [{ from: "home" as const, root: homeSkills.path, seen: homeSkills.seen, rel: "" }]
+        : []),
     ],
     skipped,
   );
+  if ("why" in homeSkills && homeSkills.why !== WHY.missing)
+    skipped.push({ what: "skills", where: join(dir, "skills"), why: homeSkills.why });
   const owner = { home: context.homeId, agent: id };
-  const files = workspace ? readWorkspaceFiles(workspace.path, skipped, workspace.outside) : [];
+  const files = workspace ? readWorkspaceFiles(workspace, skipped) : [];
   // Chat keys and window ids in the database: a file chat among them is not read twice.
   const ids = { keys: new Set<string>(), windows: new Set<string>() };
+  const chatStores: ChatStore[] = [];
   // A bot whose settings move its agent folder keeps its database there (`<agentDir>/
   // openclaw-agent.sqlite`), read first; its archive files are looked for in the home's
   // `agents/<id>/sessions/cold`, where the default layout keeps them. The database where OpenClaw
   // keeps it by default is read too, after: a chat both hold comes from the moved one alone.
   const chatOptions = {
     gaveUp: context.gaveUp,
+    stores: chatStores,
     ...(context.options.checkArchives === undefined
       ? {}
       : { checkArchives: context.options.checkArchives }),
   };
-  const given = entry.agentDir !== undefined && "path" in agentDir ? agentDir.path : undefined;
+  const given = entry.agentDir !== undefined && "path" in agentDir ? agentDir : undefined;
   // Set to the default folder itself: read once.
   const moved =
-    given !== undefined && realOrSelf(given) !== realOrSelf(join(dir, `agents/${id}/agent`))
-      ? given
-      : undefined;
+    given && ("why" in standard || given.seen.real !== standard.seen.real) ? given : undefined;
+  // Each read, now and when a chat's messages are read later, only while the folder it is read
+  // from still leads where it was seen.
   const chats =
     moved === undefined
       ? []
-      : readChats(moved, AGENT_DB, owner, skipped, ids, {
+      : readChats(moved.path, moved.seen, AGENT_DB, owner, skipped, ids, {
           ...chatOptions,
-          cold: { root: dir, rel: `agents/${id}/sessions/cold` },
+          cold: { root: dir, seen: context.seen, rel: `agents/${id}/sessions/cold` },
         });
-  chats.push(...readChats(dir, agentDb(id), owner, skipped, ids, chatOptions));
-  chats.push(...readFileChats(dir, owner, ids, skipped));
+  if ("path" in standard) {
+    // Keep the walk from the home, including its no-link check, on every page.
+    const seen = { ...context.seen, child: { path: standard.path, id: standard.seen.id } };
+    chats.push(...readChats(dir, seen, agentDb(id), owner, skipped, ids, chatOptions));
+  } else if (standard.why !== WHY.missing) {
+    skipped.push({
+      what: "database",
+      where: join(dir, agentDb(id)),
+      why: standard.why,
+      left: "unreadableStores",
+      count: 1,
+    });
+  }
+  chats.push(...readFileChats(dir, context.seen, owner, ids, skipped));
   context.skipped.push(...skipped.map((entry) => (entry.left ? { ...entry, bot: id } : entry)));
   return {
     source: owner,
@@ -375,13 +428,20 @@ function readBot(
     ...(picture === undefined ? {} : { picture }),
     ...(workspace === undefined ? {} : { workspace: workspace.path }),
     ...("path" in agentDir ? { agentDir: agentDir.path } : {}),
+    copyRoots: {
+      ...(workspace ? { workspace } : {}),
+      ...("path" in agentDir ? { agent: agentDir } : {}),
+      ...(moved && "path" in standard ? { defaultAgent: standard } : {}),
+      ...("path" in homeSkills ? { homeSkills } : {}),
+    },
     files,
     skills,
     chats,
+    chatStores,
   };
 }
 
-type Placed = { path: string; outside: boolean } | { why: string; where: string };
+type Placed = { path: string; outside: boolean; seen: RootSeen } | { why: string; where: string };
 
 /** OpenClaw's order: the entry's own; the default bot's shared one; else one per bot beside it. */
 function workspaceOf(
@@ -391,7 +451,7 @@ function workspaceOf(
   config: HomeConfig,
   isDefault: boolean,
 ): Placed {
-  const { dir, policy } = context;
+  const { dir, policy, seen } = context;
   const place = (root: Root, where: string): Placed =>
     "why" in root ? { why: root.why, where } : root;
   if (entry.workspace) return place(named(context, entry.workspace), entry.workspace);
@@ -401,24 +461,41 @@ function workspaceOf(
     const moved = context.options.workspaceDir?.trim();
     return moved
       ? place(named(context, moved), moved)
-      : place(builtRoot(policy, dir, "workspace"), join(dir, "workspace"));
+      : place(builtRoot(policy, dir, seen, "workspace"), join(dir, "workspace"));
   }
   if (!shared)
-    return place(builtRoot(policy, dir, `workspace-${id}`), join(dir, `workspace-${id}`));
+    return place(builtRoot(policy, dir, seen, `workspace-${id}`), join(dir, `workspace-${id}`));
   const base = named(context, shared);
   return "why" in base
     ? { why: base.why, where: shared }
-    : place(builtRoot(policy, base.path, id), join(base.path, id));
+    : place(builtRoot(policy, base.path, base.seen, id), join(base.path, id));
 }
 
 /**
  * A folder the settings name. It may be anywhere on the disk, because the person's settings put
- * it there; it is still refused when it is, or is inside, a folder the reader never opens.
+ * it there; it is still refused when it is, or is inside, a folder the reader never opens, or
+ * can't be shown not to be, as when the home's `agents` folder is a link (`checkRoot`). On
+ * Windows, OpenClaw also takes `~\` for the home folder, and one on a network share or a device,
+ * or that a link on the way leads to one, is refused before it is opened (`staysLocal`); the
+ * spelling checked is the one read (`localPath`). The home folder's own text is checked before
+ * anything is joined to it, since joining makes an incomplete prefix such as `//` a drive's path.
  */
 function named(context: Context, path: string): Root {
-  if (path === "~" || path.startsWith("~/")) {
+  let at: string;
+  if (
+    path === "~" ||
+    path.startsWith("~/") ||
+    (process.platform === "win32" && path.startsWith("~\\"))
+  ) {
     if (context.options.home === undefined) return { why: "a folder under the home folder" };
-    return checkRoot(context.policy, join(context.options.home, path.slice(1)));
+    const home = localPath(context.options.home);
+    if (home === undefined) return { why: WHY.notLocal };
+    at = join(home, path.slice(1));
+  } else if (isAbsolute(path)) {
+    at = path;
+  } else {
+    return { why: "a relative folder" };
   }
-  return isAbsolute(path) ? checkRoot(context.policy, path) : { why: "a relative folder" };
+  const local = localPath(at);
+  return local === undefined ? { why: WHY.notLocal } : checkRoot(context.policy, local);
 }

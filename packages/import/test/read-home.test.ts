@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, normalize } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -16,7 +16,7 @@ import {
 } from "./make-home.ts";
 
 const why = (home: OpenClawHome, where: string) =>
-  home.skipped.filter((each) => each.where.endsWith(where)).map((each) => each.why);
+  home.skipped.filter((each) => each.where.endsWith(normalize(where))).map((each) => each.why);
 
 describe("reading an OpenClaw home", () => {
   it("brings back both bots with their names, pictures, files and skills", async () => {

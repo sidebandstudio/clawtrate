@@ -225,6 +225,23 @@ async function answers(page: Page, given: Record<string, unknown>) {
   );
 }
 
+/** Keeps the bots each start sends from now on; the function returned reads them. */
+async function startsSent(page: Page): Promise<() => Promise<string[][]>> {
+  await page.evaluate(() => {
+    const host = window as unknown as {
+      clawtrateFixture: { invoke(command: { type: string; bots?: string[] }): Promise<unknown> };
+      starts?: string[][];
+    };
+    const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
+    host.starts = [];
+    host.clawtrateFixture.invoke = (command) => {
+      if (command.type === "importStart") host.starts!.push(command.bots ?? []);
+      return invoke(command);
+    };
+  });
+  return () => page.evaluate(() => (window as unknown as { starts: string[][] }).starts);
+}
+
 /** Answers the import call held by "later". */
 const answerLater = (page: Page, answer: unknown) =>
   page.evaluate(
@@ -1069,6 +1086,56 @@ for (const theme of ["dark", "light"] as const) {
         await expect(
           page.getByTestId("bring-bots-over").getByRole("heading", { name: "4 bots are here" }),
         ).toBeVisible();
+      });
+
+      test("F-751: Try again once a chosen bot changed opens From OpenClaw as read again, and sends nothing before Bring over", async ({
+        page,
+      }) => {
+        const opened = await choose(page, theme);
+        const starts = await startsSent(page);
+        await opened.getByRole("button", { name: "Bring 4 bots over" }).click();
+        await running(page, RUNNING);
+        await opened.getByRole("button", { name: "Close" }).click();
+        await page
+          .getByTestId("first-run")
+          .getByRole("button", { name: "Make a new bot" })
+          .waitFor();
+        await page.keyboard.press("Escape");
+        // The engine refused the run: a chosen bot's folders were replaced since the preview.
+        await answers(page, { importResult: { id: "i1", status: "failed", bots: [] } });
+        await running(page, null);
+        const notice = page.getByTestId("bring-notice");
+        await expect(notice).toContainText("Bringing bots over stopped partway. 0 of 4 are here.");
+        const juniper = { ...FOUR[1]!, source: "openclaw:replaced:juniper" };
+        await answers(page, {
+          importPreview: { [OC]: { product: "openclaw", bots: [FOUR[0], juniper, FOUR[3]] } },
+        });
+        await notice.getByRole("button", { name: "Try again" }).click();
+        const again = page.getByTestId("bring-bots-over");
+        await expect(again.getByRole("heading", { name: "From OpenClaw" })).toBeVisible();
+        await expect(again.getByTestId("bring-changed")).toHaveText(
+          "Juniper changed since you chose it. Tick it again to bring over what's there now. Marlow is no longer there.",
+        );
+        await expect(again.getByRole("checkbox")).toHaveCount(3);
+        await expect(again.getByRole("checkbox", { name: "Otto" })).toBeChecked();
+        await expect(again.getByRole("checkbox", { name: "Juniper" })).not.toBeChecked();
+        await expect(again.getByRole("checkbox", { name: "Pip" })).toBeChecked();
+        const press = again.getByRole("button", { name: "Bring 2 bots over" });
+        await expect(press).toBeInViewport();
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+        ).toBe(true);
+        // Focus is in the sheet, and Tab keeps it there.
+        const inSheet = () =>
+          page.evaluate(() => !!document.activeElement?.closest('[data-testid="bring-bots-over"]'));
+        expect(await inSheet()).toBe(true);
+        await page.keyboard.press("Tab");
+        expect(await inSheet()).toBe(true);
+        expect(await starts()).toEqual([FOUR.map((bot) => bot.source)]);
+        await press.click();
+        await expect
+          .poll(starts)
+          .toEqual([FOUR.map((bot) => bot.source), [FOUR[0]!.source, FOUR[3]!.source]]);
       });
 
       test("Choose folder under the sources, on this Mac's engine", async ({ page }) => {

@@ -94,6 +94,8 @@ export type OpenClawSkillSource = "workspace" | "project" | "agent" | "home" | "
 export type OpenClawSkill = {
   name: string;
   dir: string;
+  /** Volume and file id of the folder that supplied SKILL.md. */
+  dirId: string;
   from: OpenClawSkillSource;
   description?: string;
   /** Turned off in the source's settings (Hermes's `skills.disabled`). */
@@ -135,6 +137,8 @@ export type OpenClawMessage = {
 
 export type OpenClawChat = {
   source: SourceId;
+  /** The database or transcript that supplied this chat, for comparing a preview with a new read. */
+  sourceFile: { path: string; id: string };
   /** The bot's database (Hermes's `state.db`), or a transcript file an older OpenClaw wrote. */
   from: "database" | "file";
   key: string;
@@ -155,6 +159,8 @@ export type OpenClawChat = {
   skipped: Skipped[];
 };
 
+type CopyRoot = { path: string; seen: RootSeen };
+
 export type OpenClawBot = {
   source: SourceId;
   id: string;
@@ -165,6 +171,13 @@ export type OpenClawBot = {
   /** The bot's folder: an OpenClaw workspace, or a Hermes profile; none when it was not found. */
   workspace?: string;
   agentDir?: string;
+  /** Each source as this bot saw it. The same path can change between bots or roles. */
+  copyRoots?: {
+    workspace?: CopyRoot;
+    agent?: CopyRoot;
+    homeSkills?: CopyRoot;
+    defaultAgent?: CopyRoot;
+  };
   /** The profile Hermes had active (Hermes). */
   active?: boolean;
   /** Names the bot had before (Hermes's `previous_names`). */
@@ -178,6 +191,31 @@ export type OpenClawBot = {
   files: OpenClawFile[];
   skills: OpenClawSkill[];
   chats: OpenClawChat[];
+  /**
+   * Each chat database looked at for this bot, by its volume and file id, whether or not its chats
+   * could be read: one mid-write or busy now is still the database a preview saw.
+   */
+  chatStores: ChatStore[];
+};
+
+/** A chat database by its path and its volume and file id. */
+export type ChatStore = { path: string; id: string };
+
+/**
+ * Where a folder the reader took as given led when it was read: the folder as the system names it,
+ * and its volume and file id. What is read below it later is read only while it still leads there
+ * (`stillLeads`).
+ */
+export type RootSeen = {
+  real: string;
+  id: string;
+  /**
+   * Protected folders under this otherwise readable root, as the system names them, each with its
+   * volume and file id when it was a folder as the root was checked.
+   */
+  sealed?: { path: string; id?: string }[];
+  /** A folder or file below the root that must also keep its identity on later reads. */
+  child?: { path: string; id: string };
 };
 
 export type OpenClawHome = {
@@ -190,6 +228,11 @@ export type OpenClawHome = {
   /** The bot that runs a schedule naming none, when OpenClaw has one. */
   defaultBot?: string;
   skipped: Skipped[];
+  /**
+   * The home and each bot's workspace and agent folder as first seen by path.
+   * A Hermes profile's folder is its workspace. Copies use the bot's own observations.
+   */
+  roots: Record<string, RootSeen>;
 };
 
 /** An OpenClaw home as `readOpenClawHome` returns it, with its counts for a screen. */

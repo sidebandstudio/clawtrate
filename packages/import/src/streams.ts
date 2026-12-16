@@ -1,11 +1,11 @@
 // Reading a file a line at a time, as its bytes arrive, through one descriptor that never follows
 // a link; and taking a few items from a source read forward, restarting it only when asked for
 // one behind where it is.
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import { readSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
-import { WHY, findInside, isFile } from "./files.ts";
+import { WHY, openChecked } from "./files.ts";
 import { MAX_LINE_CHARS } from "./limits.ts";
-import type { Skipped } from "./types.ts";
+import type { RootSeen, Skipped } from "./types.ts";
 
 /** Thrown by a source that can't be read, with the reason. */
 export class Refused extends Error {
@@ -38,27 +38,18 @@ export function failedRead(skipped: Skipped[], where: string, why: string, shown
 export type OpenFile = { fd: number; path: string; size: number };
 
 /**
- * Opens the plain file `rel` inside `root` for reading, never through a link and never a file
- * with a second name elsewhere, or says why it can't.
+ * Opens the plain file `rel` inside `root`, a folder seen as `seen`, for reading, or says why it
+ * can't: `root` must still lead where it was seen, and the file, never through a link and never one
+ * with a second name elsewhere, must still be the one at `rel` once open (`openChecked`). Every
+ * open is checked so, the first and each one later, when a chat's messages are read.
  */
-export function openInside(root: string, rel: string): OpenFile | { why: string } {
-  const found = findInside(root, rel);
-  if (!isFile(found)) return { why: "why" in found ? found.why : WHY.notFile };
-  let fd: number;
+export function openInside(root: string, seen: RootSeen, rel: string): OpenFile | { why: string } {
   try {
-    // No link at the last step either, and no wait on something that is not a file.
-    fd = openSync(found.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    return openChecked(root, seen, rel, Number.POSITIVE_INFINITY);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     return { why: code === "ENOENT" ? WHY.missing : code === "ELOOP" ? WHY.link : WHY.unreadable };
   }
-  const stat = fstatSync(fd);
-  const why = !stat.isFile() ? WHY.notFile : stat.nlink > 1 ? WHY.hardLink : undefined;
-  if (why) {
-    closeSync(fd);
-    return { why };
-  }
-  return { fd, path: found.path, size: stat.size };
 }
 
 /** The first bytes of an open file, at most `max`. */

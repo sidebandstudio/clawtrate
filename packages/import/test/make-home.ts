@@ -3,8 +3,11 @@
 // never come over.
 import { createHash } from "node:crypto";
 import {
+  closeSync,
+  constants,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
   readlinkSync,
@@ -31,6 +34,22 @@ export type MadeHome = {
 export function write(path: string, content: string | Uint8Array): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content);
+}
+
+/** libuv's UV_FS_O_EXLOCK, which Node does not name: on Windows, an open that shares nothing. */
+const NO_SHARING = 0x10000000;
+
+/**
+ * On Windows, opens `path`, a file or a folder, sharing nothing, as another program can. Until the
+ * returned function closes it, another open of the file fails (EBUSY) and the folder can't be
+ * listed. Calling it again does nothing.
+ */
+export function holdAlone(path: string): () => void {
+  let fd: number | undefined = openSync(path, constants.O_RDONLY | NO_SHARING);
+  return () => {
+    if (fd !== undefined) closeSync(fd);
+    fd = undefined;
+  };
 }
 
 /** Every item of `items`, read to the end. */
@@ -147,6 +166,7 @@ export function database(path: string, tables: string, version: number): Databas
 
 export function makeStateDatabase(path: string, version = 42): void {
   const db = database(path, STATE_TABLES, version);
+  db.exec("BEGIN");
   db.prepare(
     "INSERT INTO config_machine_state VALUES ('cron.defaultStoreKey', '\"default\"', 1)",
   ).run();
@@ -197,6 +217,7 @@ export function makeStateDatabase(path: string, version = 42): void {
       index,
     );
   });
+  db.exec("COMMIT");
   db.close();
 }
 
@@ -461,6 +482,7 @@ export const agentDatabase = (path: string, version = 47) => database(path, AGEN
 
 export function makeAgentDatabase(path: string, version = 47): void {
   const db = agentDatabase(path, version);
+  db.exec("BEGIN");
   db.prepare("INSERT INTO auth_profile_store VALUES ('default', ?, 1)").run(
     JSON.stringify({ profiles: { anthropic: { key: `sk-ant-${DECOY}` } } }),
   );
@@ -526,5 +548,6 @@ export function makeAgentDatabase(path: string, version = 47): void {
     6,
   );
   writeArchive(db, path, "s-b1", older);
+  db.exec("COMMIT");
   db.close();
 }

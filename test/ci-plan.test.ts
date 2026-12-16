@@ -212,6 +212,19 @@ describe("the plan", () => {
     expect(pr([".github/workflows/ci.yml"])).toEqual(ALL);
   });
 
+  it("runs the windows job for each file its bring-over step runs", () => {
+    // The gate's walk stops at packages/, so it can't hold WINDOWS_PATHS to these suites.
+    const step = workflow.jobs.windows!.steps.find((each) =>
+      each.run?.includes("./packages/engine-client/test/bring-over.test.ts"),
+    );
+    const suites = (step?.run?.match(/\S+\.test\.ts/g) ?? []).map((file) =>
+      file.replace(/^\.\//, ""),
+    );
+    expect(suites.length, "the bring-over step's suites").toBeGreaterThan(0);
+    for (const file of [...suites, "packages/engine-client/test/engine.ts"])
+      expect(pr([file]).windows, file).toBe(true);
+  });
+
   it("runs everything for a path it does not know, or files it could not list", () => {
     expect(pr(["apps/mobile/a.ts", "somewhere-new/thing.ts"])).toEqual(ALL);
     expect(plan({ event: "pull_request", files: null }).plan).toEqual(ALL);

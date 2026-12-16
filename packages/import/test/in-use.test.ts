@@ -7,7 +7,8 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { MAX_CHAT_EVENTS } from "../src/limits.ts";
-import { RETRY_FOR_MS, openDatabase } from "../src/database.ts";
+import { RETRY_FOR_MS, openDatabase, type DatabaseKind } from "../src/database.ts";
+import { seeRoot } from "../src/files.ts";
 import { readOpenClawHome, summarize } from "../src/index.ts";
 import {
   agentDatabase,
@@ -24,6 +25,13 @@ import {
 
 const AGENT = "agents/main/agent/openclaw-agent.sqlite";
 const STATE = "state/openclaw.sqlite";
+
+/** Opens `rel` inside `dir` as the reader does, with `dir` seen where it leads now. */
+function openIn(dir: string, rel: string, kind: DatabaseKind) {
+  const seen = seeRoot(dir);
+  if (seen === undefined) throw new Error(`${dir} is not a folder`);
+  return openDatabase(dir, seen, rel, kind);
+}
 
 function home(): string {
   const dir = tempDir("oc-live-");
@@ -92,7 +100,7 @@ describe("a home OpenClaw has open", () => {
       { seq: 6, event: { ...message("m6", "user", "Before"), parentId: "m5" } },
     ]);
     // The reader's own connection, open and in a read.
-    const reader = openDatabase(dir, AGENT, "agent");
+    const reader = openIn(dir, AGENT, "agent");
     if ("why" in reader) throw new Error(reader.why);
     expect(
       reader.db
@@ -143,7 +151,7 @@ describe("a running OpenClaw's ordinary moments", () => {
     write(journal, "a write in progress");
     const removed = removeLater(journal, 300);
     const start = Date.now();
-    const opened = openDatabase(dir, AGENT, "agent");
+    const opened = openIn(dir, AGENT, "agent");
     const took = Date.now() - start;
     await removed;
     if ("why" in opened) throw new Error(opened.why);
@@ -156,7 +164,7 @@ describe("a running OpenClaw's ordinary moments", () => {
     const dir = home();
     write(join(dir, `${AGENT}-journal`), "a write that never ends");
     const start = Date.now();
-    const opened = openDatabase(dir, AGENT, "agent");
+    const opened = openIn(dir, AGENT, "agent");
     const took = Date.now() - start;
     expect(opened).toEqual({ why: "OpenClaw was not closed cleanly; open and close it once" });
     expect(took).toBeGreaterThanOrEqual(RETRY_FOR_MS - 500);
@@ -191,14 +199,14 @@ describe("a running OpenClaw's ordinary moments", () => {
     expect(chat.skipped).toEqual([
       {
         what: "1 message",
-        where: `${dir}/${AGENT} (agent:main:main)`,
+        where: `${join(dir, AGENT)} (agent:main:main)`,
         why: "archived or removed while the chat was read",
         left: "messagesNotReadYet",
         count: 1,
       },
       {
         what: "1 message",
-        where: `${dir}/${AGENT} (agent:main:main)`,
+        where: `${join(dir, AGENT)} (agent:main:main)`,
         why: "written while the chat was read",
         left: "messagesNotReadYet",
         count: 1,

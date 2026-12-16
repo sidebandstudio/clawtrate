@@ -59,6 +59,13 @@ const STEPS: { step: string; uses: string[] }[] = [
     // are in WINDOWS_PATHS whole; the desktop app's suites are walked.
     uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
   },
+  {
+    step: "Check bringing bots over from local folders on Windows",
+    // The walk stops at the suites, in packages/, so the file they import from test/ is named
+    // here, with the run's global setup. The import and engine sources they run are in
+    // WINDOWS_PATHS whole, and the bring-over suite's own files are listed there.
+    uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
+  },
   { step: "actions/cache", uses: [] },
   { step: "require('electron')", uses: ["apps/desktop/package.json"] },
   {

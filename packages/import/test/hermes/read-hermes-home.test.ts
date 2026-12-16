@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, normalize } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
@@ -37,7 +37,7 @@ function treeHash(dir: string): string[] {
 }
 
 const why = (home: OpenClawHome, where: string) =>
-  home.skipped.filter((each) => each.where.endsWith(where)).map((each) => each.why);
+  home.skipped.filter((each) => each.where.endsWith(normalize(where))).map((each) => each.why);
 
 describe("reading a Hermes home", () => {
   it("brings back every profile with its name, picture, files and skills, and marks the active one", async () => {

@@ -97,7 +97,7 @@ const idle: BringOver = {
   stop: () => {},
   undo: async () => ({ kept: 0, changed: 0 }),
   clear: () => {},
-  retry: () => {},
+  retry: async () => false,
   starts: [],
   prevent: async () => {},
   closeStart: () => {},
@@ -601,6 +601,32 @@ describe("the desk's round 2", () => {
       );
     expect(notice(ended("done", 4))).toContain("\nShow\n");
     expect(notice(ended("failed", 2))).toContain("\nTry again\n");
+  });
+
+  it("F-751: once Try again finds chosen bots changed, chooses again from the home as read then", () => {
+    const juniper = { ...FOUR[1]!, source: "openclaw:replaced:juniper" };
+    const run = { ...ended("failed", 0), reread: [FOUR[0]!, juniper, FOUR[3]!, preview("Wren")] };
+    const html = sheet({ run, agents: BOTH });
+    const shown = text(html);
+    expect(shown).toContain("\nFrom OpenClaw\n");
+    expect(shown).toContain(
+      "\nJuniper changed since you chose it. Tick it again to bring over what's there now. Marlow is no longer there.\n",
+    );
+    // In the order read: only the bots still as they were chosen are ticked, each on its agent.
+    const boxes = [...html.matchAll(/<input type="checkbox"[^>]*>/g)].map(([box]) => [
+      /aria-label="([^"]+)"/.exec(box)?.[1],
+      box.includes('checked=""'),
+    ]);
+    expect(boxes).toEqual([
+      ["Otto", true],
+      ["Juniper", false],
+      ["Pip", true],
+      ["Wren", false],
+    ]);
+    expect(html.match(/<option value="codex" selected="">/g)).toHaveLength(2);
+    expect(shown).toContain("\nBring 2 bots over\n");
+    // Without a read again, the same run is what came, as before.
+    expect(text(sheet({ run: ended("failed", 0), agents: BOTH }))).not.toContain("From OpenClaw");
   });
 
   it("after Undo, the sources with what went, in the lede's place", () => {

@@ -30,6 +30,10 @@ export function countsWords(
   return parts.join(" · ");
 }
 
+/** "Otto", "Otto and Pip", "Otto, Juniper and Pip". */
+const names = (each: readonly string[]) =>
+  each.length <= 1 ? (each[0] ?? "") : `${each.slice(0, -1).join(", ")} and ${each.at(-1)}`;
+
 const areHere = (n: number) =>
   n === 0 ? "No bots came over" : n === 1 ? "1 bot is here" : `${n} bots are here`;
 
@@ -160,6 +164,23 @@ export const BRING_WORDS = {
     `${areHere(n)} from ${PRODUCT_NAMES[product]}.${left > 0 ? ` ${many(left, "thing")} stayed behind.` : ""}`,
   noticePartway: (here: number, total: number) =>
     `Bringing bots over stopped partway. ${here} of ${total} are here.`,
+  /**
+   * Over a home's bots read again after Try again: the chosen ones that changed since, left to tick
+   * again, and those no longer there. The others chosen stay ticked.
+   */
+  chosenChanged: (changed: readonly string[], gone: readonly string[]) => {
+    const one = changed.length === 1;
+    return [
+      changed.length === 0
+        ? ""
+        : `${names(changed)} changed since you chose ${one ? "it" : "them"}. Tick ${one ? "it" : "them"} again to bring over what's there now.`,
+      gone.length === 0
+        ? ""
+        : `${names(gone)} ${gone.length === 1 ? "is" : "are"} no longer there.`,
+    ]
+      .filter((line) => line !== "")
+      .join(" ");
+  },
   show: "Show",
   /** The row on a machine's page, its grey line when nothing is found. */
   noneYet: (name: string) => `None found on ${name} yet`,

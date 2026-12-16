@@ -423,6 +423,37 @@ jobs:
           if ($ran.numPassedTests -ne 20 -or $ran.numFailedTests -ne 0) {
             throw "Expected the 20 cases for a person's files on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
           }
+      # Every file of the import package's tests, with the engine's import tests and the client's
+      # bring-over tests, one at a time, each case listed with its outcome, so one that is skipped
+      # shows as skipped. The runner's temporary folder has a short (8.3) name, so the tests get it
+      # as the system spells it in full. The Windows cases make junctions, links and hard links in
+      # temporary folders of the tests' own; a stand-in refuses any path to a share or a device
+      # before the system sees it.
+      - name: Check bringing bots over from local folders on Windows
+        run: |
+          $temp = node -e "process.stdout.write(require('node:fs').realpathSync.native(require('node:os').tmpdir()))"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:TEMP = $temp
+          $env:TMP = $temp
+          pnpm exec vitest run --maxWorkers=1 --reporter=verbose `
+            ./packages/import/test/allow-list.test.ts `
+            ./packages/import/test/bring-over-answers.test.ts `
+            ./packages/import/test/chat-tree.test.ts `
+            ./packages/import/test/cold-archive.test.ts `
+            ./packages/import/test/crafted-home.test.ts `
+            ./packages/import/test/database-checks.test.ts `
+            ./packages/import/test/existing-home.test.ts `
+            ./packages/import/test/file-chats.test.ts `
+            ./packages/import/test/hermes/read-hermes-home.test.ts `
+            ./packages/import/test/in-use.test.ts `
+            ./packages/import/test/openclaw-2026-10-6.test.ts `
+            ./packages/import/test/read-home.test.ts `
+            ./packages/import/test/roster.test.ts `
+            ./packages/import/test/schedules.test.ts `
+            ./packages/import/test/summary.test.ts `
+            ./packages/import/test/windows.test.ts `
+            ./packages/engine/test/import.test.ts `
+            ./packages/engine-client/test/bring-over.test.ts
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - uses: actions/cache@v6
         with:

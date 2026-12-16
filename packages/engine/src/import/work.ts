@@ -2,29 +2,36 @@
 // holds, and the effect that copies the chosen bots in. Only what the import package's readers
 // return is read, and nothing is ever written into the other product's home.
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, readdirSync, constants } from "node:fs";
-import { open, type FileHandle } from "node:fs/promises";
-import { basename, join, sep } from "node:path";
+import { lstatSync, readdirSync, rmdirSync, constants, type BigIntStats } from "node:fs";
+import { lstat, open, type FileHandle } from "node:fs/promises";
+import { basename, join, relative, sep } from "node:path";
 import { cleanText } from "@clawtrate/agents";
 import {
   chosenHomeKind,
   findHermesHomes,
+  findInside,
   findOpenClawHomes,
+  isDir,
+  isFile,
   readHermesHome,
   readOpenClawHome,
+  stillLeads,
   storeKey,
   summarize,
   whyCantReadHermesHome,
   whyCantReadOpenClawHome,
+  WHY,
   type OpenClawBot,
   type OpenClawChat,
   type OpenClawHome,
   type OpenClawMessage,
   type OpenClawSchedule,
+  type OpenClawSkill,
+  type RootSeen,
   type UnreadableHome,
 } from "@clawtrate/import";
 import { checkLabel, checkPicture, PICTURE_MAX_BYTES } from "../bots/bot.ts";
-import { BotError, codeOf, hashText } from "../bots/files.ts";
+import { BotError, codeOf, confirmFolders, hashText, walk } from "../bots/files.ts";
 import {
   addSkillFile,
   BOT_FILE_MAX_BYTES,
@@ -103,8 +110,14 @@ interface FoundHome {
 const hash = (text: string): string => createHash("sha256").update(text).digest("hex");
 const idOf = (product: Product, dir: string) => `${product}-${hash(dir).slice(0, 16)}`;
 
+/** `env` as the product reads it: on Windows, a variable's name in any letter case is the same one. */
+const envOf = (env: ImportFrom["env"]): Record<string, string | undefined> =>
+  process.platform === "win32"
+    ? Object.fromEntries(Object.entries(env).map(([name, value]) => [name.toUpperCase(), value]))
+    : { ...env };
+
 function findHomes(from: ImportFrom): FoundHome[] {
-  const env = { ...from.env };
+  const env = envOf(from.env);
   return [
     ...findOpenClawHomes({ home: from.home, env }).map(({ dir }) => ({
       id: idOf("openclaw", dir),
@@ -161,7 +174,7 @@ function readHome(found: FoundHome, from: ImportFrom): OpenClawHome {
   if (found.product === "openclaw") {
     // The environment's workspace is the running OpenClaw's: a chosen home, such as a backup,
     // keeps its own `workspace`.
-    const workspaceDir = found.chosen ? undefined : from.env.OPENCLAW_WORKSPACE_DIR;
+    const workspaceDir = found.chosen ? undefined : envOf(from.env).OPENCLAW_WORKSPACE_DIR;
     return readOpenClawHome(found.dir, {
       home: from.home,
       checkArchives: false,
@@ -203,6 +216,29 @@ const modelOf = (bot: OpenClawBot): string | undefined => {
 
 const botSource = (product: Product, home: OpenClawHome, bot: OpenClawBot): string =>
   `${product}:${home.id}:${bot.id}`;
+
+/**
+ * Bind the choice returned by the preview to this bot's folders. Keep botSource for the
+ * record so a fresh preview can still find a bot and its chats after a folder moves.
+ */
+function previewSource(product: Product, home: OpenClawHome, bot: OpenClawBot): string {
+  const roots = bot.copyRoots;
+  const folders = [
+    home.roots[home.dir],
+    roots?.workspace?.seen,
+    roots?.agent?.seen,
+    roots?.defaultAgent?.seen,
+    roots?.homeSkills?.seen,
+  ].map((seen) => seen && [seen.real, seen.id]);
+  const skills = bot.skills.map((skill) => [skill.dir, skill.dirId]);
+  // A database is the same one while its file is, whatever its chats now: it can gain chats, or be
+  // busy while it is read. A chat file comes only with its chat.
+  const files = bot.chats.filter((chat) => chat.from === "file").map((chat) => chat.sourceFile);
+  const stores = [...bot.chatStores, ...files].map(({ path, id }) => [path, id]);
+  const identity = hash(JSON.stringify([folders, skills, stores])).slice(0, 16);
+  return `${product}:${identity}:${bot.id}`;
+}
+
 const chatSource = (bot: string, chat: OpenClawChat): string => `${bot}:${chat.key}`;
 const messageSource = (message: OpenClawMessage): string =>
   `${message.source.session ?? ""}:${message.source.seq ?? ""}`;
@@ -210,6 +246,46 @@ const messageSource = (message: OpenClawMessage): string =>
 /** The name a skill gets under the bot's `skills/`, or undefined when it has none that fits. */
 const skillName = (skill: OpenClawBot["skills"][number]): string | undefined =>
   [skill.name, basename(skill.dir)].find((name) => SEGMENT.test(name));
+
+/** Case rules can differ even between two folders on one volume. Probe the actual destination. */
+function skillsIgnoreCase(folder: string): boolean {
+  const name = `.case-${randomUUID()}`;
+  const folders = walk(folder, ["skills", name], true);
+  if (!folders) return true;
+  try {
+    return (
+      lstatSync(join(folder, "skills", name.toUpperCase()), { throwIfNoEntry: false }) !== undefined
+    );
+  } finally {
+    confirmFolders(folders);
+    rmdirSync(join(folder, "skills", name));
+  }
+}
+
+/** Check the entire selection before writing even the first file of either skill. */
+function conflictingSkills(folder: string, skills: OpenClawSkill[]): Set<string> {
+  const names = skills.map(skillName).filter((name) => name !== undefined);
+  // Two skills given one name, as a folder's name when one's own doesn't fit: neither comes over,
+  // whatever the destination's case rules.
+  const conflicts = new Set(names.filter((name, at) => names.indexOf(name) !== at));
+  if (names.length === 0) return conflicts;
+  try {
+    const folders = walk(folder, ["skills"], false);
+    const existing = folders ? readdirSync(join(folder, "skills")) : [];
+    if (folders) confirmFolders(folders);
+    const groups = Map.groupBy([...names, ...existing], (name) => name.toLowerCase());
+    let ignoreCase: boolean | undefined;
+    for (const group of groups.values()) {
+      if (new Set(group).size < 2) continue;
+      ignoreCase ??= skillsIgnoreCase(folder);
+      if (ignoreCase) for (const name of group) conflicts.add(name);
+    }
+    return conflicts;
+  } catch {
+    // A destination whose names can't be checked isn't safe to merge into.
+    return new Set(names);
+  }
+}
 
 const add = (counts: Counts, code: string, by = 1): void => {
   if (by !== 0) counts[code] = (counts[code] ?? 0) + by;
@@ -416,7 +492,7 @@ export function importReaders(options: {
         });
         const model = modelOf(bot);
         return {
-          source,
+          source: previewSource(found.product, home, bot),
           name: bot.name,
           ...(model === undefined ? {} : { model }),
           picture,
@@ -454,22 +530,69 @@ export function checkImports(options: { record: EngineRecord; at?: number }): vo
 
 type Read = Uint8Array | "missing" | "too-large" | "unreadable" | "not-plain";
 
+/** Home skills must still belong to the same home as well as the same skills folder. */
+type CopyRoot = { path: string; seen: RootSeen; home?: OpenClawHome };
+
 /**
- * Every file the import copies is read here: opened without following a link, refused unless the
- * open descriptor is a plain file with one name and at most `max` bytes, and streamed from it.
+ * Check the source this bot saw, then walk the path without following links. For home skills the
+ * walk starts at the home, so a link put in place of its skills folder is still refused.
  */
-async function readSource(path: string, max: number): Promise<Read> {
+function again(root: CopyRoot | undefined, path: string) {
+  if (!root) return { why: WHY.outside };
+  const { home } = root;
+  if (home) {
+    if (!stillLeads(home.dir, home.roots[home.dir])) return { why: WHY.outside };
+    const folder = findInside(home.dir, relative(home.dir, root.path));
+    if (!isDir(folder)) return { why: "why" in folder ? folder.why : WHY.notFile };
+  }
+  if (!stillLeads(root.path, root.seen)) return { why: WHY.outside };
+  return findInside(root.path, relative(root.path, path), root.seen);
+}
+
+/** What `readSource` makes of an entry `again` found that is not a plain file. */
+function refused(found: ReturnType<typeof again>): Exclude<Read, Uint8Array> {
+  const why = "why" in found ? found.why : WHY.notFile;
+  return why === WHY.missing ? "missing" : why === WHY.outside ? "unreadable" : "not-plain";
+}
+
+/**
+ * Every file the import copies is read here: found again below `root` (`again`), opened without
+ * following a link, refused unless the open descriptor is a plain file with one name and at most
+ * `max` bytes, and streamed from it once the root and each part below it are looked at again and
+ * end at the file open, by its volume and file id: the open follows a link put in place of the
+ * root, or of a folder above or below it, since the first look. Windows has no O_NOFOLLOW and its
+ * open follows a link, so there the file opened must also be the one `lstat` found at the path
+ * just before, not a link.
+ */
+async function readSource(root: CopyRoot | undefined, path: string, max: number): Promise<Read> {
   let handle: FileHandle;
+  let found: BigIntStats | undefined;
   try {
+    const placed = again(root, path);
+    if (!isFile(placed)) return refused(placed);
+    if (constants.O_NOFOLLOW === undefined) {
+      found = await lstat(path, { bigint: true });
+      if (found.isSymbolicLink()) return "not-plain";
+      // A volume that gives no file id can't show that the file opened is this one.
+      if (found.ino === 0n) return "unreadable";
+    }
     handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     const code = codeOf(error);
     return code === "ENOENT" ? "missing" : code === "ELOOP" ? "not-plain" : "unreadable";
   }
   try {
-    const stat = await handle.stat();
-    if (!stat.isFile() || stat.nlink !== 1) return "not-plain";
-    if (stat.size > max) return "too-large";
+    const stat = await handle.stat({ bigint: true });
+    if (!stat.isFile() || stat.nlink !== 1n) return "not-plain";
+    if (found !== undefined && (stat.ino !== found.ino || stat.dev !== found.dev))
+      return "not-plain";
+    // A link put in place of the root, or of a folder above or below it, after the first look led
+    // the open elsewhere.
+    const now = again(root, path);
+    if (!isFile(now)) return refused(now);
+    const at = lstatSync(now.path, { bigint: true });
+    if (at.ino !== stat.ino || at.dev !== stat.dev) return "not-plain";
+    if (stat.size > BigInt(max)) return "too-large";
     const parts: Buffer[] = [];
     let size = 0;
     for await (const chunk of handle.createReadStream({ autoClose: false })) {
@@ -489,21 +612,73 @@ async function readSource(path: string, max: number): Promise<Read> {
 const notRead = (what: string, read: Exclude<Read, Uint8Array>): string =>
   read === "missing" || read === "unreadable" ? `${what}Vanished` : `${what}${upper(read)}`;
 
-/** A skill folder's plain files, by their parts under the folder; what is not copied is left. */
+/** The folder the reader found `skill` in and took as given (`again`). */
+function skillRoot(
+  home: OpenClawHome,
+  bot: OpenClawBot,
+  skill: OpenClawSkill,
+): CopyRoot | undefined {
+  const roots = bot.copyRoots;
+  const root =
+    skill.from === "agent"
+      ? roots?.agent
+      : skill.from === "home"
+        ? roots?.homeSkills
+        : roots?.workspace;
+  if (!root) return undefined;
+  return {
+    ...root,
+    seen: { ...root.seen, child: { path: skill.dir, id: skill.dirId } },
+    ...(skill.from === "home" ? { home } : {}),
+  };
+}
+
+/**
+ * The volume and file id of the folder at `path` inside `root`, found again there (`again`);
+ * throws when it is not a folder there now.
+ */
+function folderId(root: CopyRoot | undefined, path: string): string {
+  const found = again(root, path);
+  if (!isDir(found)) throw new Error(`${path} is not a folder there`);
+  const stat = lstatSync(found.path, { bigint: true });
+  if (!stat.isDirectory() || found.fileId !== `${stat.dev}:${stat.ino}`)
+    throw new Error(`${path} is not the folder found there`);
+  return found.fileId;
+}
+
+/**
+ * A skill folder's plain files, by their parts under the folder; what is not copied is counted.
+ * Each folder is found again below `root` before it is listed and after (`again`), and must be the
+ * same folder by its volume and file id both times: a link put in place of `root`, or of a folder
+ * below it, lists another folder. Throws when it is not, or not a folder there. What each entry is,
+ * and its size, are taken from it found again below `root` too, never from the listing.
+ */
 function skillFiles(
+  root: CopyRoot | undefined,
   dir: string,
   leave: (code: string, where: string) => void,
 ): { parts: string[]; path: string; size: number }[] {
   const files: { parts: string[]; path: string; size: number }[] = [];
   const visit = (parts: string[]) => {
-    for (const entry of readdirSync(join(dir, ...parts), { withFileTypes: true })) {
-      const path = join(dir, ...parts, entry.name);
-      if (SECRET_FILE.test(entry.name)) leave("skillSecretFiles", path);
-      else if (entry.isSymbolicLink()) leave("skillLinks", path);
-      else if (!SEGMENT.test(entry.name)) leave("skillOtherFiles", path);
-      else if (entry.isDirectory()) visit([...parts, entry.name]);
-      else if (entry.isFile()) {
-        files.push({ parts: [...parts, entry.name], path, size: lstatSync(path).size });
+    const folder = join(dir, ...parts);
+    const before = folderId(root, folder);
+    const names = readdirSync(folder);
+    if (folderId(root, folder) !== before) throw new Error(`${folder} changed while listed`);
+    for (const name of names) {
+      const path = join(folder, name);
+      if (SECRET_FILE.test(name)) {
+        leave("skillSecretFiles", path);
+        continue;
+      }
+      const found = again(root, path);
+      // Gone since the listing: as if it had been listed after.
+      if ("why" in found && found.why === WHY.missing) continue;
+      if ("why" in found && found.why !== WHY.link) throw new Error(`${path} is ${found.why}`);
+      if ("why" in found) leave("skillLinks", path);
+      else if (!SEGMENT.test(name)) leave("skillOtherFiles", path);
+      else if (found.stat.isDirectory()) visit([...parts, name]);
+      else if (found.stat.isFile()) {
+        files.push({ parts: [...parts, name], path, size: Number(found.stat.size) });
       } else leave("skillOtherFiles", path);
     }
   };
@@ -641,7 +816,7 @@ export function importEffectHandlers(options: {
         if (bot.picture === undefined) return null;
         if (bot.picture.kind !== "file") return (leave(result, "pictureAddress", bot.name), null);
         const { path } = bot.picture;
-        const read = await readSource(path, PICTURE_MAX_BYTES);
+        const read = await readSource(bot.copyRoots?.workspace, path, PICTURE_MAX_BYTES);
         if (typeof read === "string")
           return (leave(result, `picture${upper(read)}`, inHome(path)), null);
         try {
@@ -684,7 +859,7 @@ export function importEffectHandlers(options: {
             left("filesKept");
             continue;
           }
-          const read = await readSource(file.path, BOT_FILE_MAX_BYTES);
+          const read = await readSource(bot.copyRoots?.workspace, file.path, BOT_FILE_MAX_BYTES);
           if (typeof read === "string") {
             left(notRead("files", read));
             continue;
@@ -711,21 +886,28 @@ export function importEffectHandlers(options: {
       };
 
       /** Each skill not brought over before, copied whole: plain files only. */
-      const copySkills = async (bot: OpenClawBot, botId: string, result: ImportedBot) => {
+      const copySkills = async (
+        home: OpenClawHome,
+        bot: OpenClawBot,
+        botId: string,
+        result: ImportedBot,
+      ) => {
         const { came } = result;
         const copied = record.view((state) => state.importedFiles(botId));
         const added: Record<string, string> = {};
         const left = (code: string, path: string) => leave(result, code, inHome(path));
+        const conflicts = conflictingSkills(join(botsRoot, botId), bot.skills);
         for (const skill of bot.skills) {
           const name = skillName(skill);
-          if (name === undefined) {
+          if (name !== undefined && copied[`skills/${name}`] !== undefined) continue;
+          if (name === undefined || conflicts.has(name)) {
             left("skillNames", skill.dir);
             continue;
           }
-          if (copied[`skills/${name}`] !== undefined) continue;
+          const root = skillRoot(home, bot, skill);
           let files: ReturnType<typeof skillFiles>;
           try {
-            files = skillFiles(skill.dir, left);
+            files = skillFiles(root, skill.dir, left);
           } catch {
             left("skillsUnreadable", skill.dir);
             continue;
@@ -736,7 +918,7 @@ export function importEffectHandlers(options: {
           }
           let whole = true;
           for (const file of files) {
-            const read = await readSource(file.path, SKILL_MAX_BYTES);
+            const read = await readSource(root, file.path, SKILL_MAX_BYTES);
             if (typeof read === "string") {
               left(notRead("skillFiles", read), file.path);
               whole = false;
@@ -888,6 +1070,7 @@ export function importEffectHandlers(options: {
       };
 
       const copyBot = async (
+        home: OpenClawHome,
         bot: OpenClawBot,
         source: string,
         result: ImportedBot,
@@ -908,10 +1091,10 @@ export function importEffectHandlers(options: {
             source,
             name: cut(bot.name.trim(), TITLE_MAX_CHARS) || bot.id,
             label: labelOf(bot.theme),
-            agent: typeof agent === "string" ? agent : agent[source],
+            agent: typeof agent === "string" ? agent : agent[result.source],
             picture:
               (await pictureOf(bot, result)) ??
-              (Object.hasOwn(listed, source) ? { bytes: listed[source] } : null),
+              (Object.hasOwn(listed, result.source) ? { bytes: listed[result.source] } : null),
           });
           botId = made.receipt.made[0];
           if (botId === undefined) return gone("botsRefused");
@@ -925,7 +1108,7 @@ export function importEffectHandlers(options: {
         // Checked again as it is now, after the waits: nothing is copied into such a bot.
         if (!offered(botId)) return gone("botNotOffered");
         await copyFiles(bot, botId, result);
-        await copySkills(bot, botId, result);
+        await copySkills(home, bot, botId, result);
         copySchedules(schedules.made, botId, result);
         // An OpenClaw bot's main chat has the key OpenClaw stores "main" under; Hermes has none.
         const mainKey = product === "openclaw" ? storeKey(bot.id, "main") : undefined;
@@ -951,18 +1134,27 @@ export function importEffectHandlers(options: {
         return end("failed", "homeUnreadable");
       }
       homeDir = home.dir;
-      const bots = home.bots.filter((bot) => chosen.has(botSource(found.product, home, bot)));
+      const bots = home.bots
+        .map((bot) => ({ bot, selection: previewSource(found.product, home, bot) }))
+        .filter(({ selection }) => chosen.has(selection));
+      // Refuse the whole selection before creating anything, even if other bots still match.
+      if (bots.length !== chosen.size) return end("failed", "homeNotFound");
       progress.bots.total = bots.length;
-      progress.chats.total = bots.reduce((total, bot) => total + bot.chats.length, 0);
+      progress.chats.total = bots.reduce((total, { bot }) => total + bot.chats.length, 0);
       try {
-        for (const bot of bots) {
+        for (const { bot, selection } of bots) {
           checkStop();
           const source = botSource(found.product, home, bot);
-          const result: ImportedBot = { source, botId: null, came: {}, left: {} };
+          const result: ImportedBot = {
+            source: selection,
+            botId: null,
+            came: {},
+            left: {},
+          };
           results.push(result);
           const schedules = schedulesOf(found.product, home, bot, now());
           try {
-            await copyBot(bot, source, result, schedules, found.product);
+            await copyBot(home, bot, source, result, schedules, found.product);
           } catch (error) {
             // A bot that cannot be made or written is counted, and the import goes on.
             if (!(error instanceof BotError)) throw error;

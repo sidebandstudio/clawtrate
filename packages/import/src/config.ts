@@ -1,10 +1,18 @@
 // The few fields of `openclaw.json` the reader uses. Every other field is dropped here, so no
 // other value of the file can reach the result.
-import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { WHY, findInside, isFile } from "./files.ts";
+import {
+  WHY,
+  findInside,
+  localTarget,
+  openNoFollow,
+  readInside,
+  readUpTo,
+  stillLeads,
+} from "./files.ts";
 import { parseJson5 } from "./json5.ts";
-import type { Skipped } from "./types.ts";
+import type { RootSeen, Skipped } from "./types.ts";
 
 export type AgentEntry = {
   /** The id as written: the entry's key, or a listed entry's `id`. */
@@ -89,39 +97,97 @@ function rosterOf(agents: Record<string, unknown>): AgentEntry[] | undefined {
 }
 
 /**
- * The settings file's text. It may be a link, as OpenClaw follows one: this file alone is opened
- * through a link, read-only and only when what it leads to is a plain file. The home above it is
- * the root, taken as given.
+ * Where the settings file that is a link leads now, by its volume and file id, or undefined when
+ * the home no longer leads where it was seen (`stillLeads`), the file is no longer a link, or the
+ * link leads elsewhere: on Windows to another local file than `target` (`localTarget`).
  */
-function readSettingsText(dir: string): string {
+function linkedId(dir: string, seen: RootSeen, target: string): string | undefined {
+  if (!stillLeads(dir, seen)) return undefined;
   const found = findInside(dir, "openclaw.json");
-  if (!isFile(found) && (!("why" in found) || found.why !== WHY.link)) throw new Error(WHY.notFile);
-  // Through the descriptor alone, so the size checked is the file's that is read.
-  const flags = isFile(found) ? constants.O_NOFOLLOW : 0;
-  const fd = openSync(
-    join(dir, "openclaw.json"),
-    constants.O_RDONLY | constants.O_NONBLOCK | flags,
-  );
+  if (!("why" in found && found.why === WHY.link)) return undefined;
+  const path = join(dir, "openclaw.json");
+  if (process.platform === "win32" && localTarget(path) !== target) return undefined;
+  const stat =
+    process.platform === "win32"
+      ? lstatSync(target, { bigint: true, throwIfNoEntry: false })
+      : statSync(path, { bigint: true, throwIfNoEntry: false });
+  return stat === undefined ? undefined : `${stat.dev}:${stat.ino}`;
+}
+
+/**
+ * Opens the settings file that is a link, as OpenClaw follows one: this file alone is opened
+ * through a link, read-only and only when what it leads to is a plain file. The home, `dir`, must
+ * still lead where it was seen, before the open and again with it open, and the link must then
+ * still lead to the file open (`linkedId`). Windows follows a link when it opens one, so there
+ * where the file leads is looked up as it is now, link by link without following any, and refused
+ * when that is a network share or a device (`localTarget`); only the local file found there is
+ * opened, and the open checks it is still that file and not a link (`openNoFollow`). What the link
+ * leads to may have other names: the person put it there by name.
+ */
+function openLinkedSettings(dir: string, seen: RootSeen): number {
+  // A link put in place of the home since it was seen may lead to other settings, or to a share.
+  if (!stillLeads(dir, seen)) throw new Error(WHY.outside);
+  const path = join(dir, "openclaw.json");
+  const target = process.platform === "win32" ? localTarget(path) : path;
+  if (target === undefined) throw new Error(WHY.notLocal);
+  const fd =
+    process.platform === "win32"
+      ? openNoFollow(target)
+      : openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile()) throw new Error(WHY.notFile);
-    if (stat.size > MAX_SETTINGS_BYTES) throw new Error(WHY.tooLarge);
-    return readFileSync(fd, "utf8");
+    const opened = fstatSync(fd, { bigint: true });
+    if (!opened.isFile()) throw new Error(WHY.notFile);
+    if (linkedId(dir, seen, target) !== `${opened.dev}:${opened.ino}`) throw new Error(WHY.link);
+    return fd;
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
+}
+
+/**
+ * The settings file's text, through one descriptor, while the home, `dir`, still leads where it
+ * was seen as `seen`. Plain settings are read as any small file inside the home (`readInside`):
+ * still that file once open, with one name. Settings that are a link are read where it leads
+ * (`openLinkedSettings`). The size is checked as the bytes are read, however the file grows.
+ */
+function readSettingsText(dir: string, seen: RootSeen): string {
+  const found = findInside(dir, "openclaw.json");
+  if (!("why" in found && found.why === WHY.link)) {
+    const read = readInside(dir, seen, "openclaw.json", MAX_SETTINGS_BYTES);
+    if ("why" in read) throw new Error(read.why);
+    return read.toString("utf8");
+  }
+  const fd = openLinkedSettings(dir, seen);
+  try {
+    const bytes = readUpTo(fd, MAX_SETTINGS_BYTES);
+    if (bytes === undefined) throw new Error(WHY.tooLarge);
+    return bytes.toString("utf8");
   } finally {
     closeSync(fd);
   }
 }
 
 /**
- * Reads `<dir>/openclaw.json` as OpenClaw does, as JSON5 (json5.ts says how much of it); a home
- * without one has no roster. Undefined when it can't be read.
+ * Reads `<dir>/openclaw.json` as OpenClaw does, as JSON5 (json5.ts says how much of it), while the
+ * home still leads where it was seen as `seen`; a home without one has no roster. The home is
+ * checked before the file is looked for, and again when it is not there: a link put in place of
+ * the home leads to other settings, or to none. Undefined when it can't be read.
  */
-export function readConfig(dir: string, skipped: Skipped[]): HomeConfig | undefined {
-  const found = findInside(dir, "openclaw.json");
-  if ("why" in found && found.why === WHY.missing) return { explicitOwnership: false };
+export function readConfig(
+  dir: string,
+  seen: RootSeen,
+  skipped: Skipped[],
+): HomeConfig | undefined {
   let raw: unknown;
   try {
-    raw = parseJson5(readSettingsText(dir));
+    if (!stillLeads(dir, seen)) throw new Error(WHY.outside);
+    const found = findInside(dir, "openclaw.json");
+    if ("why" in found && found.why === WHY.missing) {
+      if (!stillLeads(dir, seen)) throw new Error(WHY.outside);
+      return { explicitOwnership: false };
+    }
+    raw = parseJson5(readSettingsText(dir, seen));
   } catch {
     skipped.push({ what: "settings", where: join(dir, "openclaw.json"), why: WHY.unreadable });
     return undefined;

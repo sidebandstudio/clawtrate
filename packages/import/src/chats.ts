@@ -7,6 +7,7 @@
 // writeSessionColdRecordsInTransaction, commit 82cdef4): an archived row left in the database
 // with its body NULL is the same event, and a row the database no longer has comes from the
 // archive alone.
+import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { zstdDecompressSync } from "node:zlib";
 import {
@@ -26,13 +27,13 @@ import {
   type Place,
 } from "./cold-archive.ts";
 import { WHY } from "./files.ts";
-import { withDatabase, type GaveUp } from "./database.ts";
+import { withDatabase, type DatabaseSeen, type GaveUp } from "./database.ts";
 import { MAX_CHAT_EVENTS, MAX_ROW_BYTES } from "./limits.ts";
 import { toMessage } from "./message.ts";
 import { storeKey } from "./session-key.ts";
 import { ReadFailed, Refused, failedRead, whyOf } from "./streams.ts";
 import { activeIndexes, scanTree, treeRecordOf, type TreeRecord } from "./transcript-tree.ts";
-import type { OpenClawChat, OpenClawMessage, Skipped } from "./types.ts";
+import type { ChatStore, OpenClawChat, OpenClawMessage, RootSeen, Skipped } from "./types.ts";
 
 const PAGE = 200;
 
@@ -128,51 +129,74 @@ export class Newest<T> {
 export type DatabaseIds = { keys: Set<string>; windows: Set<string> };
 
 /**
- * The chats in the bot database at `rel` inside `root`; their messages are read later, page by
- * page. The chats' keys and window ids go into `ids`. Each archive's chunk list is checked
- * against it here. With `checkArchives`, each archive's bytes are checked against their hash too,
- * a file's once the database is closed, so that what can't be read is known before any message
- * is; without, each part is checked only when its chat is read.
+ * The chats in the bot database at `rel` inside `root`, a folder seen as `seen`; their messages
+ * are read later, page by page, each page only while `root` still leads where it was seen
+ * (`withDatabase`). The chats' keys and window ids go into `ids`. Each archive's chunk list is
+ * checked against it here. With `checkArchives`, each archive's bytes are checked against their
+ * hash too, a file's once the database is closed, so that what can't be read is known before any
+ * message is; without, each part is checked only when its chat is read.
  */
 export function readChats(
   root: string,
+  seen: RootSeen,
   rel: string,
   owner: Owner,
   skipped: Skipped[],
   ids: DatabaseIds,
   options: ChatOptions = {},
 ): OpenClawChat[] {
-  const { checkArchives = true, cold = { root, rel: coldRel(rel) }, gaveUp } = options;
+  const {
+    checkArchives = true,
+    cold = { root, seen, rel: coldRel(rel) },
+    gaveUp,
+    stores,
+  } = options;
   // A chat whose key or window an earlier database of the bot holds is that one's: read once.
   const known: DatabaseIds = { keys: new Set(ids.keys), windows: new Set(ids.windows) };
   let checks: Check[] = [];
   let dropped: Skipped[] = [];
+  let added: DatabaseIds = { keys: new Set(), windows: new Set() };
+  const database: DatabaseSeen = {};
   const read = withDatabase(
     root,
+    seen,
     rel,
     "agent",
     (db, path) => {
-      // A busy database runs this again: only the last run's checks and reports are kept.
+      // A busy database runs this again: only the last run's checks, reports and ids are kept,
+      // and only once the read is given (`withDatabase`).
       checks = [];
       dropped = [];
-      const store = { root, rel, cold, ...(gaveUp === undefined ? {} : { gaveUp }) };
-      const found = { ids, known, dropped };
+      added = { keys: new Set(), windows: new Set() };
+      const store = {
+        root,
+        seen,
+        rel,
+        cold,
+        database,
+        ...(gaveUp === undefined ? {} : { gaveUp }),
+      };
+      const found = { ids: added, known, dropped };
       return listChats(db, path, store, owner, found, checkArchives ? checks : undefined);
     },
     gaveUp,
+    database,
   );
-  skipped.push(...dropped);
+  if (database.id !== undefined) stores?.push({ path: join(root, rel), id: database.id });
   if ("why" in read) {
     if (read.why !== WHY.missing)
       skipped.push({
         what: "database",
-        where: `${root}/${rel}`,
+        where: join(root, rel),
         why: read.why,
         left: read.why === WHY.newer ? "storesFromNewer" : "unreadableStores",
         count: 1,
       });
     return [];
   }
+  skipped.push(...dropped);
+  for (const key of added.keys) ids.keys.add(key);
+  for (const window of added.windows) ids.windows.add(window);
   // Each file opened, hashed and closed before the next.
   for (const check of checks) {
     const why = checkPart(cold, check.part);
@@ -188,6 +212,8 @@ export type ChatOptions = {
   cold?: Place;
   /** The databases this reading of the home gave up on (`GaveUp`). */
   gaveUp?: GaveUp;
+  /** Where the database goes once it was looked at, whether or not its chats could be read. */
+  stores?: ChatStore[];
 };
 
 /** An archive file to check once the database is closed, and how to report it. */
@@ -199,10 +225,16 @@ const partKey = (window: string, part: ArchivePart) => `${window}#${part.index}`
 const ARCHIVED = "event_json IS NULL AND event_zstd IS NULL";
 const isArchived = (row: Row) => row.event_json === null && row.event_zstd === null;
 
-/** How many chats the bot database at `rel` holds, or why it can't be read. */
-export function countChats(root: string, rel: string, gaveUp?: GaveUp): number | { why: string } {
+/** How many chats the bot database at `rel` inside `root`, seen as `seen`, holds, or why it can't be read. */
+export function countChats(
+  root: string,
+  seen: RootSeen,
+  rel: string,
+  gaveUp?: GaveUp,
+): number | { why: string } {
   return withDatabase(
     root,
+    seen,
     rel,
     "agent",
     (db) => Number(db.prepare("SELECT count(*) AS n FROM session_nodes").get()?.n),
@@ -210,8 +242,15 @@ export function countChats(root: string, rel: string, gaveUp?: GaveUp): number |
   );
 }
 
-/** A bot's database, `rel` inside `root`, and the folder its archive files are in. */
-type Store = { root: string; rel: string; cold: Place; gaveUp?: GaveUp };
+/** A bot's database, `rel` inside `root`, a folder seen as `seen`, and the folder its archive files are in. */
+type Store = {
+  root: string;
+  seen: RootSeen;
+  rel: string;
+  cold: Place;
+  database: DatabaseSeen;
+  gaveUp?: GaveUp;
+};
 
 /** Where the chats found go: `ids` gets theirs; one `known` already holds is put in `dropped`. */
 type Found = { ids: DatabaseIds; known: DatabaseIds; dropped: Skipped[] };
@@ -321,6 +360,7 @@ function listChats(
     const updatedAt = time(node.updated_at) ?? time(entry.updatedAt);
     const chat: OpenClawChat = {
       source: { ...owner, session: key },
+      sourceFile: { path, id: store.database.id! },
       from: "database",
       key,
       ...(title === undefined ? {} : { title }),
@@ -348,10 +388,12 @@ type Reading = Store & {
 function query<T>(reading: Reading, read: (db: DatabaseSync) => T): T {
   const result = withDatabase(
     reading.root,
+    reading.seen,
     reading.rel,
     "agent",
     (db) => ({ value: read(db) }),
     reading.gaveUp,
+    reading.database,
   );
   if ("value" in result) return result.value;
   throw new ReadFailed(result.why);
@@ -542,7 +584,7 @@ async function* readMessages(reading: Reading): AsyncGenerator<OpenClawMessage> 
     yield* readWindows(reading);
   } catch (error) {
     if (!(error instanceof ReadFailed)) throw error;
-    failedRead(reading.skipped, `${reading.root}/${reading.rel} (${reading.key})`, error.why);
+    failedRead(reading.skipped, `${join(reading.root, reading.rel)} (${reading.key})`, error.why);
   }
 }
 
@@ -552,7 +594,7 @@ async function* readMessages(reading: Reading): AsyncGenerator<OpenClawMessage> 
  */
 async function* readWindows(reading: Reading): AsyncGenerator<OpenClawMessage> {
   const { root, rel, key } = reading;
-  const where = `${root}/${rel} (${key})`;
+  const where = `${join(root, rel)} (${key})`;
   const budget = newBudget();
   const windows: Window[] = [];
   for (const session of [...reading.windows].reverse()) {
@@ -668,7 +710,7 @@ async function* readWindow(
     reading.skipped.push({
       what: messages(count),
       where: archive?.embedded
-        ? `${root}/${rel} (${key}, part ${part.index + 1})`
+        ? `${join(root, rel)} (${key}, part ${part.index + 1})`
         : partWhere(reading.cold, key, part),
       why: why ?? WHY.missing,
       left: "archivedMessages",

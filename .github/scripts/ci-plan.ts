@@ -210,6 +210,10 @@ export const WINDOWS_PATHS = [
   "packages/agents/**",
   "packages/import/**",
   "packages/machines/**",
+  // The bring-over suite the job runs with the import tests, and its helper. The engine client
+  // and interface sources it drives have no Windows branch, and the unit tests run them always.
+  "packages/engine-client/test/bring-over.test.ts",
+  "packages/engine-client/test/engine.ts",
 ];
 
 // The engine-package job runs on a pull request only when it changes one of ENGINE_PATHS: the
