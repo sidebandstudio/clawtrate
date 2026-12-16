@@ -610,6 +610,84 @@ test.describe("the bot list fills the room there is", () => {
       }
     });
 
+    test("at the end of a task list that overflows, the last row rests just over Settled: the room between them is only what keeps the top row whole under the heading, less than a row; the last row is whole and clear of the fade; Settled open, the same rows show whole", async ({
+      page,
+    }) => {
+      for (const [width, height, phone] of [
+        [390, 844, true],
+        [800, 700, false],
+        [1100, 800, false],
+        [1440, 900, false],
+        [1440, 1300, false],
+      ] as const) {
+        for (const [bot, long] of [
+          ["pip", false],
+          ["otto", true],
+        ] as const) {
+          await page.setViewportSize({ width, height });
+          await openFixture(page, `scene=rail-bots-9&bot=${bot}`);
+          if (phone) {
+            const toBots = page.getByRole("button", { name: "Back to bots" });
+            if (await toBots.isVisible()) await toBots.click();
+          }
+          if (long)
+            await page
+              .getByTestId("task-list")
+              .getByRole("button", { name: "Show all 15" })
+              .click();
+          await settled(page);
+          for (const open of [false, true]) {
+            if (open) await page.getByRole("button", { name: /^Settled/ }).click();
+            await railStill(page);
+            await page.locator(".rail-tasks").evaluate((block) => (block.scrollTop = 1e6));
+            await settled(page);
+            const where = `${width}x${height}, ${bot}${open ? ", Settled open" : ""}`;
+            const end = await page.locator(".rail-tasks").evaluate((block) => {
+              const head = block.querySelector(".rail-tasks-head")!.getBoundingClientRect();
+              const view = block.getBoundingClientRect();
+              const items = [
+                ...block.querySelectorAll<HTMLElement>(":scope > .task-list > li"),
+              ].filter((item) => !item.classList.contains("archived-group"));
+              const rows = [...block.querySelectorAll<HTMLElement>(".task")].map((row) =>
+                row.getBoundingClientRect(),
+              );
+              const last = items.at(-1)!.getBoundingClientRect();
+              const toggle = block.querySelector(".archived-toggle")!.getBoundingClientRect();
+              const pitch =
+                items[1]!.getBoundingClientRect().top - items[0]!.getBoundingClientRect().top;
+              return {
+                overflows: block.scrollHeight > block.clientHeight + 1,
+                atEnd: block.scrollTop >= block.scrollHeight - block.clientHeight - 1,
+                faded: block.hasAttribute("data-more-below"),
+                // Rows the heading cuts across.
+                cut: rows.filter(
+                  (row) => row.top < head.bottom - 0.5 && row.bottom > head.bottom + 0.5,
+                ).length,
+                // Rows the block's foot cuts across.
+                cutAtFoot: rows.filter(
+                  (row) => row.top < view.bottom - 0.5 && row.bottom > view.bottom + 0.5,
+                ).length,
+                lastWhole: last.top >= head.bottom - 0.5 && last.bottom <= view.bottom + 0.5,
+                gap: toggle.top - last.bottom,
+                pitch,
+              };
+            });
+            if (!end.overflows) continue;
+            expect(end.atEnd, where).toBe(true);
+            expect(end.faded, where).toBe(false);
+            expect(end.cut, where).toBe(0);
+            expect(end.cutAtFoot, where).toBe(0);
+            if (!open) {
+              expect(end.lastWhole, where).toBe(true);
+              // Settled's own 6 px, and less than a row more.
+              expect(end.gap, where).toBeGreaterThanOrEqual(6 - 0.5);
+              expect(end.gap, where).toBeLessThan(6 + end.pitch);
+            }
+          }
+        }
+      }
+    });
+
     test("Settled pressed again mid-way, either way, turns round from where it is drawn", async ({
       page,
     }) => {

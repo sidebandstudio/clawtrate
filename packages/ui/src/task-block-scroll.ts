@@ -28,19 +28,35 @@ function footRoom(foot: HTMLElement | null): number {
   return foot ? foot.offsetHeight + (parseFloat(getComputedStyle(foot).marginTop) || 0) : 0;
 }
 
-/** Where each row's top sits in the block's content, less where the first row sits at rest. */
-function boundaries(block: HTMLElement): number[] {
-  const top = block.getBoundingClientRect().top - block.scrollTop;
+/**
+ * Where `element` is laid out, from a place shared by everything in the same block: its rows' rise
+ * as they come in, or any other move, left out.
+ */
+function laidOut(element: HTMLElement, block: HTMLElement): number {
+  let at = 0;
+  let node: HTMLElement | null = element;
+  while (node && block.contains(node)) {
+    at += node.offsetTop;
+    node = node.offsetParent as HTMLElement | null;
+  }
+  return at;
+}
+
+/**
+ * Where each row's top sits in the block's content, less where the first row sits at rest.
+ * `withFoot`: the held foot's own place among them, where a row brought into view can stop.
+ */
+function boundaries(block: HTMLElement, withFoot = true): number[] {
   const foot = heldFoot(block);
   const tops = [...block.querySelectorAll<HTMLElement>(".task")]
     .filter((row) => !foot?.contains(row))
-    .map((row) => row.getBoundingClientRect().top - top);
+    .map((row) => laidOut(row, block));
   // The held foot is drawn where it is held, not where it lies: its own place is at the list's
   // end, which held never moves.
-  if (foot) {
-    const list = foot.parentElement!.getBoundingClientRect();
+  if (foot && withFoot) {
+    const list = foot.parentElement!;
     const after = parseFloat(getComputedStyle(foot).marginBottom) || 0;
-    tops.push(list.bottom - after - foot.offsetHeight - top);
+    tops.push(laidOut(list, block) + list.offsetHeight - after - foot.offsetHeight);
   }
   tops.sort((a, b) => a - b);
   // The first row sits just under the heading at rest: a row brought to the top sits there too.
@@ -50,7 +66,8 @@ function boundaries(block: HTMLElement): number[] {
 
 /**
  * Room after the last row, so the block's furthest scroll is a row boundary: at the end of the list
- * the top row showing is whole, as anywhere else.
+ * the top row showing is whole, as anywhere else. A task row's boundary: the room sits above a held
+ * Settled (styles), so Settled's own place moves with it and is no boundary for it.
  */
 function fitEnd(block: HTMLElement): void {
   // Read without the room already there; never set to nothing first, which would pull the scroll
@@ -59,7 +76,7 @@ function fitEnd(block: HTMLElement): void {
   const max = block.scrollHeight - block.clientHeight - was;
   let room = 0;
   if (max > 0) {
-    const next = boundaries(block).find((at) => at >= max - 0.5);
+    const next = boundaries(block, false).find((at) => at >= max - 0.5);
     if (next !== undefined) room = Math.round(next - max);
   }
   if (room !== was) block.style.setProperty("--task-block-end", `${room}px`);

@@ -5117,15 +5117,16 @@ button.settings-card-open:hover {
   margin: 0;
 }
 
-/* With Settled held at the foot, the block's end room (`--task-block-pad` and the room that makes
-   its furthest scroll a row boundary, `--task-block-end`) goes above it instead of under it: at
-   rest, scrolled and at the end of the list, Settled is at the very foot. */
+/* With Settled held at the foot, the block has no end room under it: at rest, scrolled and at the
+   end of the list, Settled is at the very foot. Over it, the last row keeps only the room that
+   makes the block's furthest scroll a row boundary (`--task-block-end`, less than a row), so no row
+   is cut under the heading there. */
 .rail-tasks:has(> .task-list > .archived-group > .archived-toggle[aria-expanded="false"]) {
   padding-bottom: 0;
 }
 
 .rail-tasks > .task-list > li:has(+ .archived-group > .archived-toggle[aria-expanded="false"]) {
-  margin-bottom: calc(var(--task-block-pad) + var(--task-block-end, 0px));
+  margin-bottom: var(--task-block-end, 0px);
 }
 
 /* Settled 6px under the last row: the list's gap and 5px more, which is its own fill while it is
