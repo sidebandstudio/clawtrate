@@ -483,8 +483,8 @@ jobs:
           pnpm exec vitest run ./apps/desktop/test/machines/windows-forward.test.ts --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\machine-forward.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $ran = Get-Content -Raw "$env:RUNNER_TEMP\machine-forward.json" | ConvertFrom-Json
-          if ($ran.numPassedTests -ne 8 -or $ran.numTotalTests -ne 8) {
-            throw "Expected all 8 Windows SSH cases to pass. $($ran.numPassedTests) of $($ran.numTotalTests) passed."
+          if ($ran.numPassedTests -ne 14 -or $ran.numTotalTests -ne 14) {
+            throw "Expected all 14 Windows SSH cases to pass. $($ran.numPassedTests) of $($ran.numTotalTests) passed."
           }
       # Both whole files, each case listed with its outcome, so one that is skipped shows as skipped.
       # The Windows-only cases run the read's script and the process list's script in Windows

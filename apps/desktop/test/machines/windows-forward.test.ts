@@ -4,8 +4,10 @@ import type * as ChildProcesses from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
 import { createStore, initialState } from "@clawtrate/core";
+import { RETRY_MAX_MS } from "@clawtrate/engine-client";
 import {
   ANSWER_LIMIT_BYTES,
+  CHECK_WAIT_MS,
   connect,
   SSH_CHECK_OPTIONS,
   SSH_QUIET_OPTIONS,
@@ -49,11 +51,17 @@ const args = [
   "box",
 ];
 const children: ChildProcesses.ChildProcess[] = [];
+const page = (id: string) => `https://login.tailscale.com/a/${id}`;
+const banner = (link: string) =>
+  `# Tailscale SSH requires an additional check.\r\n# To authenticate, visit: ${link}\r\n`;
+// Windows OpenSSH adds a carriage return even to a banner already sent with CRLF.
+const windowsBanner = (link: string) => banner(link).replaceAll("\r\n", "\r\r\n");
 
-function standIn(script: string) {
+function standIn(script: string, held = false) {
   ssh.mockImplementationOnce((_file, _args, options) => {
     const child = spawn(process.execPath, ["-e", script], {
       ...options,
+      ...(held && { stdio: ["overlapped", "overlapped", "overlapped", "ipc"] as const }),
       cwd: join(import.meta.dirname, "../.."),
     });
     children.push(child);
@@ -61,8 +69,9 @@ function standIn(script: string) {
   });
 }
 
-const probe = (reply = "HTTP/1.1 404 Not Found\r\n\r\n", exit = 0) =>
+const probe = (reply = "HTTP/1.1 404 Not Found\r\n\r\n", exit = 0, stderr = "") =>
   standIn(`
+  process.stderr.write(${JSON.stringify(stderr)});
   let input = "";
   process.stdin.on("data", chunk => input += chunk);
   process.stdin.on("end", () => {
@@ -73,8 +82,9 @@ const probe = (reply = "HTTP/1.1 404 Not Found\r\n\r\n", exit = 0) =>
 `);
 
 // Each script is its own connection. The echo also tests that diagnostics stay separate and drain.
-function engine(mode: "echo" | "refuse" | "pair" | "device" | "close") {
-  standIn(`
+function engine(mode: "echo" | "refuse" | "pair" | "device" | "close" | "silent", check = "") {
+  standIn(
+    `
     const { Duplex } = require("node:stream");
     const http = require("node:http").createServer();
     const server = new (require("ws").WebSocketServer)({ noServer: true });
@@ -85,6 +95,7 @@ function engine(mode: "echo" | "refuse" | "pair" | "device" | "close") {
         ws.on("message", data => {
           if (mode === "echo") return ws.send(String(data));
           const frame = JSON.parse(String(data));
+          if (mode === "silent") return;
           if (mode === "close" && frame.kind === "devices.list") return ws.close(1000);
           if (frame.t !== "hello") return;
           if (mode === "refuse") {
@@ -99,14 +110,26 @@ function engine(mode: "echo" | "refuse" | "pair" | "device" | "close") {
         });
       });
     });
-    process.stderr.write("x".repeat(256 * 1024), () => {
+    function start() {
       http.emit("connection", Duplex.from({ readable: process.stdin, writable: process.stdout }));
-    });
-  `);
+    }
+    if (process.send) {
+      process.on("message", message => {
+        if (message === "approve") {
+          process.disconnect();
+          start();
+        } else if (message === "reject") process.exit(255);
+        else process.stderr.write(message);
+      });
+      process.stderr.write(${JSON.stringify(check)});
+    } else process.stderr.write("x".repeat(256 * 1024), start);
+  `,
+    check !== "",
+  );
 }
 
 function transport() {
-  const made = machineTransport({ env: process.env, home: "unused" });
+  const made = machineTransport({ env: {}, home: "unused" });
   made.run = vi.fn(async (_name, command) => {
     const pair = command.includes("pair --here");
     const stdout = JSON.stringify({
@@ -132,9 +155,20 @@ const saved = {
 };
 const callWait = { timeout: call.timeoutMs };
 
+const checking = () =>
+  withMachines({
+    computers: computers(),
+    transport: transport(),
+    pkg: null,
+    deviceName: "Desktop",
+    retryFirstMs: RETRY_MAX_MS,
+    store: { load: async () => saved, save: async () => {} },
+  });
+
 const stopped = (child: ChildProcesses.ChildProcess) =>
   child.exitCode !== null || child.signalCode !== null;
 afterEach(async () => {
+  vi.useRealTimers();
   const left = children.splice(0).filter((child) => !stopped(child));
   ssh.mockReset();
   await Promise.all(
@@ -231,9 +265,9 @@ describe.runIf(process.platform === "win32")("Windows SSH streams", () => {
       return ws;
     };
     const [a, b] = await Promise.all([open(), open()]);
-    for (const [index, [file, argv, options]] of ssh.mock.calls.entries()) {
+    for (const [file, argv, options] of ssh.mock.calls) {
       expect(file).toBe("ssh");
-      expect(argv).toEqual(index === 0 ? [...SSH_CHECK_OPTIONS, ...args] : args);
+      expect(argv).toEqual([...SSH_CHECK_OPTIONS, ...args]);
       expect(options).toMatchObject({ shell: false, windowsHide: true, stdio: "overlapped" });
     }
     expect(children).toHaveLength(3);
@@ -254,6 +288,7 @@ describe.runIf(process.platform === "win32")("Windows SSH streams", () => {
     if (held.state !== "forwarded" || held.socketPath !== null) throw new Error("No stream");
     standIn('process.stderr.write("diagnostic"); process.exit(255)');
     const ws = throughStream(held.dial, url) as unknown as WebSocket;
+    expect(ssh.mock.calls[1]?.[1]).toEqual(args);
     const closed = new Promise((resolve) => ws.on("close", resolve));
     ws.on("error", () => {});
     await expect(held.ended).resolves.toMatchObject({ code: 255, stdout: "", stderr: "" });
@@ -266,6 +301,124 @@ describe.runIf(process.platform === "win32")("Windows SSH streams", () => {
     standIn("setInterval(() => {}, 1000)");
     next.dial();
     await next.close();
+  });
+
+  it("F-698: waits for each SSH check on the probe, WebSocket and reconnect", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    probe(undefined, 0, windowsBanner(page("probe")));
+    engine("device", windowsBanner(page("first")));
+    const runtime = await checking();
+    const state = () => runtime.client.state.connection;
+    const seen: string[] = [];
+    const stop = runtime.client.store.subscribe(() => {
+      const link = runtime.checkLink();
+      if (link) seen.push(link);
+    });
+    try {
+      await vi.waitFor(() => expect(runtime.checkLink()).toBe(page("first")), callWait);
+      const child = children[1]!;
+      const second = banner(page("second"));
+      child.send(second.slice(0, -2));
+      await once(child.stderr!, "data");
+      expect(runtime.checkLink()).toBe(page("first"));
+      child.send("\r\n");
+      await vi.waitFor(() => expect(runtime.checkLink()).toBe(page("second")), callWait);
+      expect(state().machine?.check?.state).toBe("waiting");
+      expect(JSON.stringify(runtime.client.state)).not.toContain("tailscale.com");
+      // Longer than the ordinary 20 second welcome deadline.
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(runtime.checkLink()).toBe(page("second"));
+      child.send("approve");
+      await vi.waitFor(() => expect(state().status).toBe("connected"), callWait);
+      expect(runtime.checkLink()).toBeNull();
+      expect(state().machine?.check).toBeUndefined();
+      expect(child.stderr!.listenerCount("data")).toBe(0);
+
+      probe();
+      engine("device", banner(page("again")));
+      child.kill();
+      await vi.waitFor(() => expect(state().retryAt).not.toBeNull(), callWait);
+      await vi.advanceTimersByTimeAsync(RETRY_MAX_MS);
+      await vi.waitFor(() => expect(runtime.checkLink()).toBe(page("again")), callWait);
+      children[3]!.send("approve");
+      await vi.waitFor(() => expect(state().status).toBe("connected"), callWait);
+      expect([...new Set(seen)]).toEqual(["probe", "first", "second", "again"].map(page));
+      expect(runtime.checkLink()).toBeNull();
+      expect(children).toHaveLength(4);
+    } finally {
+      stop();
+      await runtime.close();
+    }
+    expect(vi.getTimerCount()).toBe(0);
+  }, 35000);
+
+  it.each(["reject", "timeout", "abort", "silent"] as const)(
+    "F-698: releases a WebSocket SSH check on %s",
+    async (outcome) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      probe();
+      engine(outcome === "silent" ? "silent" : "device", banner(page("held")));
+      const runtime = await checking();
+      const state = () => runtime.client.state.connection;
+      try {
+        await vi.waitFor(() => expect(runtime.checkLink()).toBe(page("held")), callWait);
+        const child = children[1]!;
+        if (outcome === "abort") {
+          await runtime.useMachine("this");
+          expect(state().machine?.kept?.current).toBe(false);
+        } else {
+          if (outcome === "reject") child.send("reject");
+          if (outcome === "timeout") {
+            await vi.advanceTimersByTimeAsync(CHECK_WAIT_MS - 15_000);
+            child.send(banner(page("later")));
+            await vi.waitFor(() => expect(runtime.checkLink()).toBe(page("later")), callWait);
+            await vi.advanceTimersByTimeAsync(15_000);
+          }
+          if (outcome === "silent") {
+            child.send("approve");
+            await vi.waitFor(() => expect(runtime.checkLink()).toBeNull(), callWait);
+            await vi.advanceTimersByTimeAsync(21_000);
+          }
+          await vi.waitFor(() => expect(state().wait?.failed).toBe(1), callWait);
+        }
+        expect(runtime.checkLink()).toBeNull();
+        expect(state().machine?.check?.state).toBe(
+          outcome === "reject" || outcome === "timeout" ? "ended" : undefined,
+        );
+        expect(stopped(child)).toBe(true);
+        expect(child.stderr!.listenerCount("data")).toBe(0);
+        expect(JSON.stringify(runtime.client.state)).not.toMatch(
+          /tailscale\.com|test-session|A{20}/,
+        );
+      } finally {
+        await runtime.close();
+      }
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it("F-698: ignores malformed banners and keeps the normal welcome deadline", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    probe();
+    engine("device", "private diagnostic\n" + banner(page("bad") + "?next=bad"));
+    const runtime = await checking();
+    try {
+      await vi.waitFor(() => expect(children).toHaveLength(2), callWait);
+      const child = children[1]!;
+      child.send(`To authenticate, visit: ${page("outside")}\n`);
+      await once(child.stderr!, "data");
+      expect(runtime.checkLink()).toBeNull();
+      await vi.advanceTimersByTimeAsync(21_000);
+      await vi.waitFor(
+        () => expect(runtime.client.state.connection.wait?.failed).toBe(1),
+        callWait,
+      );
+      expect(runtime.client.state.connection.machine?.check).toBeUndefined();
+      expect(JSON.stringify(runtime.client.state)).not.toMatch(/private diagnostic|tailscale\.com/);
+      expect(stopped(child)).toBe(true);
+    } finally {
+      await runtime.close();
+    }
   });
 
   it("F-698: reconnects once after a clean close while saving the welcome", async () => {
@@ -338,10 +491,15 @@ describe.runIf(process.platform === "win32")("Windows SSH streams", () => {
     try {
       await vi.waitFor(() => expect(state().machine?.kept?.revoked).toBe(true), callWait);
       probe();
-      engine("refuse");
-      engine("pair");
+      engine("refuse", banner(page("saved")));
+      engine("pair", banner(page("pair")));
       runtime.connectAgain();
+      await vi.waitFor(() => expect(runtime.checkLink()).toBe(page("saved")), callWait);
+      children[3]!.send("approve");
+      await vi.waitFor(() => expect(runtime.checkLink()).toBe(page("pair")), callWait);
+      children[4]!.send("approve");
       await vi.waitFor(() => expect(state().status).toBe("connected"), callWait);
+      expect(runtime.checkLink()).toBeNull();
       expect(kept?.device.id).toBe("device");
       expect(children).toHaveLength(5);
       probe();

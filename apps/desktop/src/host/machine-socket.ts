@@ -6,14 +6,24 @@ import type { Duplex } from "node:stream";
 import { WebSocket } from "ws";
 
 /** The URL supplies the Host and path. Only ssh opens a connection. */
-export function throughStream(dial: () => Duplex, url: string): EngineSocket {
+export function throughStream(dial: () => Duplex, url: string, onOpen?: () => void): EngineSocket {
   const { hostname, port } = new URL(url);
-  return new WebSocket(url, {
+  const socket = new WebSocket(url, {
     // The ws declaration expects a net.Socket. Node's HTTP client accepts a Duplex here.
     createConnection: () => dial() as Socket,
     // Even a default port belongs in the loopback name the engine compares.
     headers: { host: `${hostname}:${port || "80"}` },
-  }) as unknown as EngineSocket;
+  });
+  if (onOpen) {
+    const opened = () => {
+      socket.off("close", closed);
+      onOpen();
+    };
+    const closed = () => socket.off("open", opened);
+    socket.once("open", opened);
+    socket.once("close", closed);
+  }
+  return socket as unknown as EngineSocket;
 }
 
 /**

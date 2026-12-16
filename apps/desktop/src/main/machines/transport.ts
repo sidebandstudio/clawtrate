@@ -122,6 +122,7 @@ export function machineTransport(options: MachineTransportOptions): Transport<Du
         if (!isName(name)) return { state: "forward-failed", answer: notStarted() };
         const host = `${FORWARD_HOST}:${remotePort}`;
         const args = [
+          ...(call.onCheck ? SSH_CHECK_OPTIONS : []),
           ...SSH_SAFE_OPTIONS,
           ...SSH_QUIET_OPTIONS,
           ...SSH_STREAM_OPTIONS,
@@ -134,7 +135,7 @@ export function machineTransport(options: MachineTransportOptions): Transport<Du
         // changes the engine, which answers 404 there. Wait for a whole answer and a clean exit.
         const probe = await callProgram(
           "ssh",
-          call.onCheck ? [...SSH_CHECK_OPTIONS, ...args] : args,
+          args,
           env,
           call,
           `HEAD / HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`,
@@ -151,7 +152,7 @@ export function machineTransport(options: MachineTransportOptions): Transport<Du
             state: "forward-failed",
             answer: { ...answerOf(probe), stdout: "", stderr: "" },
           };
-        return streamForward(args, env);
+        return streamForward(args, env, call.onCheck);
       }
       return holdForward(name, remotePort, env, call, checkWaitMs);
     },

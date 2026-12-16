@@ -12,6 +12,8 @@ const CHECK_LINK = /^#?[ \t]*To authenticate, visit:[ \t]*(\S+)[ \t]*$/m;
  * read: any other link in the output never is.
  */
 export function tailscaleCheck(stderr: string): string | null {
+  // Windows ssh.exe writes CRLF for each LF, even in a banner that already used CRLF.
+  if (process.platform === "win32") stderr = stderr.replaceAll("\r\r\n", "\r\n");
   const at = stderr.lastIndexOf(CHECK_ASKED);
   if (at === -1) return null;
   const rest = stderr.slice(at + CHECK_ASKED.length).replace(/^[ \t]*\r?\n/, "");
