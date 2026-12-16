@@ -35,7 +35,9 @@ const COVERS = `scene=main&${OTTO_DISK}&panel=open&tab=files&files=covers&wifi=o
 const pdfRow = (page: Page, name: string) =>
   page.getByRole("button", { name: new RegExp(`^${name.replace(".", "\\.")},`) });
 
-test("a PDF the task changed shows its first page in the Library's row", async ({ page }) => {
+test("F-771: a PDF the task changed shows its first page in the Library's row", async ({
+  page,
+}) => {
   await openFixture(page, COVERS);
   const cover = pdfRow(page, "quarterly.pdf").locator("img.file-thumb");
   await expect(cover).toBeVisible();
@@ -61,7 +63,7 @@ test("a PDF the task changed shows its first page in the Library's row", async (
   expect(Math.max(drawn.width, drawn.height)).toBeLessThanOrEqual(96);
 });
 
-test("a PDF that won't parse, or is past the cap, keeps its icon", async ({ page }) => {
+test("F-771: a PDF that won't parse, or is past the cap, keeps its icon", async ({ page }) => {
   await openFixture(page, COVERS);
   // Covers are made one at a time, from the top of the list: scan.pdf's is tried before
   // quarterly.pdf's is drawn.
@@ -73,7 +75,7 @@ test("a PDF that won't parse, or is past the cap, keeps its icon", async ({ page
   }
 });
 
-test("a PDF row's cover never holds up the list", async ({ page }) => {
+test("F-771: a PDF row's cover never holds up the list", async ({ page }) => {
   // Every read of a file waits until the check lets it go.
   await page.addInitScript(
     () => ((globalThis as { fileReadsHeld?: boolean }).fileReadsHeld = true),
@@ -88,7 +90,7 @@ test("a PDF row's cover never holds up the list", async ({ page }) => {
   await expect(row.locator("img.file-thumb")).toBeVisible();
 });
 
-test("on a gateway connection a PDF row keeps its icon and nothing is read for it", async ({
+test("F-771: on a gateway connection a PDF row keeps its icon and nothing is read for it", async ({
   page,
 }) => {
   await page.addInitScript(() => ((globalThis as { fileReadsSeen?: string[] }).fileReadsSeen = []));

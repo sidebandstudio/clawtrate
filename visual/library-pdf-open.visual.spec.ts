@@ -15,7 +15,9 @@ const row = (page: Page, name: string) =>
   page.getByRole("button", { name: new RegExp(`^${name.replace(".", "\\.")},`) });
 const reader = (page: Page) => page.getByTestId("file-reader");
 
-test("a PDF the task changed opens in the PDF viewer with its pages drawn", async ({ page }) => {
+test("F-784 F-629: a PDF the task changed opens in the PDF viewer with its pages drawn", async ({
+  page,
+}) => {
   await openFixture(page, ENGINE);
   await row(page, "quarterly.pdf").click();
   await expect(reader(page).getByRole("heading", { name: "quarterly.pdf" })).toBeVisible();
@@ -41,7 +43,9 @@ test("a PDF the task changed opens in the PDF viewer with its pages drawn", asyn
   await expect(row(page, "quarterly.pdf")).toBeFocused();
 });
 
-test("a PDF that won't parse has no preview, with Save, as a handed-over one", async ({ page }) => {
+test("F-784: a PDF that won't parse has no preview, with Save, as a handed-over one", async ({
+  page,
+}) => {
   await openFixture(page, ENGINE);
   for (const name of ["draft.pdf", "scan.pdf"]) {
     await row(page, name).click();
@@ -53,7 +57,9 @@ test("a PDF that won't parse has no preview, with Save, as a handed-over one", a
   }
 });
 
-test("a PDF past the engine's limit names it, and nothing of it is drawn", async ({ page }) => {
+test("F-784: a PDF past the engine's limit names it, and nothing of it is drawn", async ({
+  page,
+}) => {
   await openFixture(page, ENGINE);
   await row(page, "archive.pdf").click();
   const cannot = reader(page).getByTestId("reader-cannot");
@@ -70,7 +76,7 @@ test("another kind opens as before", async ({ page }) => {
   await expect(reader(page).locator(".pdf-viewer")).toHaveCount(0);
 });
 
-test("on a gateway, which sends no PDF, it opens as before", async ({ page }) => {
+test("F-784 F-637: on a gateway, which sends no PDF, it opens as before", async ({ page }) => {
   await openFixture(page, GATEWAY);
   await row(page, "quarterly.pdf").click();
   const cannot = reader(page).getByTestId("reader-cannot");
@@ -83,6 +89,8 @@ test("on a gateway, which sends no PDF, it opens as before", async ({ page }) =>
 // Where a task's PDF was read: kept in this session as a handed-over PDF's is, for its content.
 const pageField = (page: Page) => reader(page).getByRole("textbox", { name: "Go to page" });
 const zoomLevel = (page: Page) => reader(page).getByTestId("pdf-zoom-level");
+/** The zoom's words at one of its steps (`ZOOM_STEPS`). */
+const STEP = /^Zoom: (50|67|75|80|90|100|110|125|150|175|200|250|300|400)%\. Fit width$/;
 async function openPdf(page: Page, name: string) {
   await row(page, name).click();
   await expect(reader(page).locator(".pdf-page[data-drawn]").first()).toBeVisible({
@@ -95,7 +103,8 @@ async function readLedger(page: Page): Promise<string> {
   await openPdf(page, "ledger.pdf");
   await reader(page).locator(".pdf-scroll").focus();
   await page.keyboard.press("ControlOrMeta+=");
-  await expect(zoomLevel(page)).not.toHaveAccessibleName("Zoom: fit width");
+  // A zoom in lands on a step; the words say the scale drawn, so they show it once it is drawn.
+  await expect(zoomLevel(page)).toHaveAccessibleName(STEP);
   const zoom = (await zoomLevel(page).getAttribute("aria-label"))!;
   await pageField(page).fill("4");
   await pageField(page).press("Enter");
@@ -105,24 +114,80 @@ async function readLedger(page: Page): Promise<string> {
   return zoom;
 }
 
-test("a task's PDF reopens at the page and zoom it was read at", async ({ page }) => {
+test("F-784 F-634: a task's PDF reopens at the page and zoom it was read at", async ({ page }) => {
   const zoom = await readLedger(page);
   await openPdf(page, "ledger.pdf");
   await expect(pageField(page)).toHaveValue("4");
   await expect(zoomLevel(page)).toHaveAccessibleName(zoom);
 });
 
-test("another PDF of the task opens at its first page, at fit width", async ({ page }) => {
+test("F-784 F-634: another PDF of the task opens at its first page, at fit width", async ({
+  page,
+}) => {
   await readLedger(page);
   await openPdf(page, "minutes.pdf");
   await expect(pageField(page)).toHaveValue("1");
   await expect(zoomLevel(page)).toHaveAccessibleName("Zoom: fit width");
 });
 
-test("a new version of a task's PDF opens at its first page, at fit width", async ({ page }) => {
+test("F-784 F-634: a new version of a task's PDF opens at its first page, at fit width", async ({
+  page,
+}) => {
   await readLedger(page);
   await page.evaluate(() => ((globalThis as { ledgerChanged?: boolean }).ledgerChanged = true));
   await openPdf(page, "ledger.pdf");
   await expect(pageField(page)).toHaveValue("1");
   await expect(zoomLevel(page)).toHaveAccessibleName("Zoom: fit width");
+});
+
+test("F-784 F-634: a task's PDF changed while it is open keeps the page it is then read at", async ({
+  page,
+}) => {
+  await openFixture(page, ENGINE);
+  await openPdf(page, "ledger.pdf");
+  // The bot writes a new version while it is open: the Library's list, fetched again as the tab
+  // shows again, says it changed, and the reader reads it again.
+  await page.evaluate(() => ((globalThis as { ledgerChanged?: boolean }).ledgerChanged = true));
+  await page.getByRole("tab", { name: "Instructions" }).click();
+  await page.getByRole("tab", { name: "Library" }).click();
+  await expect(reader(page).locator(".pdf-page").first()).toContainText("Ledger, revised", {
+    timeout: 20_000,
+  });
+  await pageField(page).fill("3");
+  await pageField(page).press("Enter");
+  await expect(pageField(page)).toHaveValue("3");
+  await reader(page).getByRole("button", { name: /^Back/ }).click();
+  await expect(reader(page)).toHaveCount(0);
+  await openPdf(page, "ledger.pdf");
+  await expect(pageField(page)).toHaveValue("3");
+  // Page 3 of the new version, the one in view.
+  await expect(reader(page).locator(".pdf-page").nth(2)).toContainText("Ledger, revised, page 3", {
+    timeout: 20_000,
+  });
+});
+
+test("F-784 F-634: a task's PDF read again unchanged keeps its viewer, its page and its Find", async ({
+  page,
+}) => {
+  await openFixture(page, ENGINE);
+  await openPdf(page, "ledger.pdf");
+  await reader(page).getByRole("button", { name: "Find" }).click();
+  await page.keyboard.type("page 4");
+  await expect(pageField(page)).toHaveValue("4");
+  // The viewer marked, to tell whether it is drawn afresh.
+  await reader(page)
+    .locator(".pdf-viewer")
+    .evaluate((viewer) => ((viewer as HTMLElement & { seen?: boolean }).seen = true));
+  // The list fetched again as the tab shows again: the file has not changed.
+  await page.getByRole("tab", { name: "Instructions" }).click();
+  await page.getByRole("tab", { name: "Library" }).click();
+  await expect(pageField(page)).toHaveValue("4");
+  await expect(reader(page).getByRole("textbox", { name: "Find in this file" })).toHaveValue(
+    "page 4",
+  );
+  expect(
+    await reader(page)
+      .locator(".pdf-viewer")
+      .evaluate((viewer) => (viewer as HTMLElement & { seen?: boolean }).seen === true),
+  ).toBe(true);
 });

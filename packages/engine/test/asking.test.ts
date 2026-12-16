@@ -1,6 +1,6 @@
 // One question asked of a subscription's agent outside any bot or task, through the engine, with a
 // scripted agent that answers as the test says.
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, rmdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import {
   AcpAdapter,
@@ -14,17 +14,9 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { CALL_SCOPES, createAsker, type EngineRecord } from "../src/index.ts";
-import {
-  ASK_BAD_SHAPE,
-  ASK_BUSY,
-  ASK_CLOSING,
-  ASK_NO_SUBSCRIPTION,
-  ASK_STOPPED,
-  ASK_WRONG_SHAPE,
-  askLines,
-} from "../src/tasks/asking.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
-import { isOffered, offerUnreleased } from "../src/wire/frames.ts";
+import { ASK_END_KINDS, isOffered, offerUnreleased } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { owner, serve } from "./socket.ts";
 
@@ -154,24 +146,70 @@ describe("a question asked of a subscription's agent", () => {
   it("refuses an answer that doesn't fit the shape, or isn't JSON at all", async () => {
     for (const answer of ['{"accent":3}', '{"accent":"#fff","glow":1}', "Amber, I think."]) {
       const { connection } = engine(async () => ({ answer }));
-      expect(await connection().ask({ schema: THEME })).toEqual({ refused: ASK_WRONG_SHAPE });
+      expect(await connection().ask({ schema: THEME })).toEqual({
+        refused: "The answer wasn't in the shape asked for.",
+        kind: "wrong-shape",
+      });
     }
+  });
+
+  it("uses bounded lower-case codes for questions", () => {
+    for (const kind of ASK_END_KINDS) expect(kind).toMatch(/^[a-z-]{1,40}$/);
+  });
+
+  it("refuses an empty or long question and an overlong model before asking", async () => {
+    const question = held();
+    const { ask } = engine(question.askOnce).connection();
+    expect(await ask({ prompt: " " })).toEqual({
+      refused: "Write a question to ask.",
+      kind: "bad-request",
+    });
+    expect(await ask({ prompt: "a".repeat(32_001) })).toEqual({
+      refused: "That question is too long.",
+      kind: "question-too-long",
+    });
+    expect(await ask({ model: "a".repeat(201) })).toEqual({
+      refused: "Choose a model to ask.",
+      kind: "bad-request",
+    });
+    expect(question.asked).toHaveLength(0);
   });
 
   it("refuses a shape it can't check, before the agent is asked", async () => {
     const question = held();
     const { connection } = engine(question.askOnce);
     const ask = connection().ask;
-    expect(await ask({ schema: ["not", "a", "schema"] })).toEqual({ refused: ASK_BAD_SHAPE });
-    expect(await ask({ schema: { if: { type: "string" }, then: {} } })).toEqual({
-      refused: ASK_BAD_SHAPE,
-    });
+    for (const schema of [
+      ["not", "a", "schema"],
+      { description: "a".repeat(16_000) },
+      { if: { type: "string" }, then: {} },
+    ]) {
+      expect(await ask({ schema })).toEqual({
+        refused: "That answer shape can't be checked.",
+        kind: "bad-request",
+      });
+    }
     expect(question.asked).toHaveLength(0);
   });
 
   it("refuses an answer too long to keep, never cutting it", async () => {
     const { connection } = engine(async () => ({ answer: "a".repeat(32_001) }));
-    expect(await connection().ask()).toEqual({ refused: "The answer was too long." });
+    expect(await connection().ask()).toEqual({
+      refused: "The answer was too long.",
+      kind: "answer-too-long",
+    });
+  });
+
+  it("is stopped before the call or while its folder is being made", async () => {
+    const question = held();
+    const one = engine(question.askOnce).connection();
+    const stopped = { refused: "The question was stopped.", kind: "stopped" };
+    const asking = one.ask();
+    await one.stop();
+    expect(await asking).toEqual(stopped);
+    one.gone.abort();
+    expect(await one.ask()).toEqual(stopped);
+    expect(question.asked).toHaveLength(0);
   });
 
   it("is stopped by its connection, and the program's signal aborts", async () => {
@@ -181,7 +219,7 @@ describe("a question asked of a subscription's agent", () => {
     const asking = one.ask();
     await question.called();
     expect(await one.stop()).toEqual({ value: { result: "stopped" } });
-    expect(await asking).toEqual({ refused: ASK_STOPPED });
+    expect(await asking).toEqual({ refused: "The question was stopped.", kind: "stopped" });
     expect(question.asked[0]!.input.signal?.aborted).toBe(true);
     expect(existsSync(question.asked[0]!.input.cwd)).toBe(false);
     expect(await one.stop()).toEqual({ value: { result: "none" } });
@@ -194,14 +232,17 @@ describe("a question asked of a subscription's agent", () => {
     const asking = one.ask();
     await question.called();
     one.gone.abort();
-    expect(await asking).toEqual({ refused: ASK_STOPPED });
+    expect(await asking).toEqual({ refused: "The question was stopped.", kind: "stopped" });
     expect(question.asked[0]!.input.signal?.aborted).toBe(true);
   });
 
   it("is ended at its time limit, with the program's signal", async () => {
     const question = held();
     const { connection } = engine(question.askOnce, { deadlineMs: 20 });
-    expect(await connection().ask()).toEqual({ refused: askLines.late("Codex") });
+    expect(await connection().ask()).toEqual({
+      refused: "Codex didn't answer in time.",
+      kind: "timed-out",
+    });
     expect(question.asked[0]!.input.signal?.aborted).toBe(true);
     expect(question.asked[0]!.input.deadlineMs).toBe(20);
   });
@@ -212,7 +253,10 @@ describe("a question asked of a subscription's agent", () => {
     const one = connection();
     const first = one.ask();
     await question.called();
-    expect(await one.ask({ prompt: "And a cool one?" })).toEqual({ refused: ASK_BUSY });
+    expect(await one.ask({ prompt: "And a cool one?" })).toEqual({
+      refused: "A question is already being answered here. Wait for it, or stop it.",
+      kind: "busy",
+    });
     const other = connection().ask({ prompt: "And a cool one?" });
     await question.called(2);
     question.asked[0]!.answer({ answer: "Amber." });
@@ -226,32 +270,76 @@ describe("a question asked of a subscription's agent", () => {
     expect(await again).toEqual({ value: { answer: "Rust." } });
   });
 
+  it("refuses a moved subscription folder on discovery and from the record", async () => {
+    const question = held();
+    const { record, connection } = engine(question.askOnce);
+    const home = realpathSync.native(tempDir("ask-home-"));
+    const { receipt } = record.commit({
+      id: randomUUID(),
+      kind: "subscription.add",
+      payload: { agent: "codex", name: "Work", home },
+      at: 6000,
+    });
+    expect(receipt.status).toBe("accepted");
+    const subscription = receipt.made[0]!;
+    rmdirSync(home);
+    const changed = {
+      refused: "Work's folder has moved or changed. Confirm it under Providers.",
+      kind: "home-changed",
+    };
+    expect(await connection().ask({ subscription })).toEqual(changed);
+    expect(record.view((state) => state.subscription(subscription)?.homeChanged)).toBe(true);
+    expect(await connection().ask({ subscription })).toEqual(changed);
+    expect(question.asked).toHaveLength(0);
+  });
+
   it("refuses a signed-out subscription without asking, and one its program says is", async () => {
     const before = held();
     const out = engine(before.askOnce, { signedIn: false });
-    expect(await out.connection().ask()).toEqual({ refused: askLines.signedOut("Codex") });
+    expect(await out.connection().ask()).toEqual({
+      refused: "Codex is signed out. Sign in under Providers.",
+      kind: "signed-out",
+    });
     expect(before.asked).toHaveLength(0);
-    const { connection } = engine(async () => ({ failure: { kind: "not_signed_in" } }));
-    expect(await connection().ask()).toEqual({ refused: askLines.signedOut("Codex") });
+    for (const kind of ["not_signed_in", "auth_required"] as const) {
+      const { connection } = engine(async () => ({ failure: { kind } }));
+      expect(await connection().ask()).toEqual({
+        refused: "Codex is signed out. Sign in under Providers.",
+        kind: "signed-out",
+      });
+    }
   });
 
   it("refuses a model the subscription doesn't offer, or none it listed, without asking", async () => {
     const question = held();
     const { record, connection } = engine(question.askOnce);
     const ask = connection().ask;
-    expect(await ask({ model: "gpt-7" })).toEqual({ refused: askLines.notOffered("Codex") });
-    expect(await ask({ model: "" })).toEqual({ refused: "Choose a model to ask." });
+    expect(await ask({ model: "gpt-7" })).toEqual({
+      refused: "Codex doesn't offer that model.",
+      kind: "model-not-offered",
+    });
+    expect(await ask({ model: "" })).toEqual({
+      refused: "Choose a model to ask.",
+      kind: "bad-request",
+    });
     looked(record, true, null);
-    expect(await ask()).toEqual({ refused: askLines.noModels("Codex") });
+    expect(await ask()).toEqual({
+      refused: "Codex has no models listed yet. Look again under Providers.",
+      kind: "no-models",
+    });
     expect(question.asked).toHaveLength(0);
   });
 
   it("refuses a subscription that doesn't exist, or whose agent can't answer yet", async () => {
     const { connection } = engine(async () => ({ answer: "Amber." }));
     const ask = connection().ask;
-    expect(await ask({ subscription: "nope" })).toEqual({ refused: ASK_NO_SUBSCRIPTION });
+    expect(await ask({ subscription: "nope" })).toEqual({
+      refused: "That subscription does not exist.",
+      kind: "no-subscription",
+    });
     expect(await ask({ subscription: "claude" })).toEqual({
-      refused: askLines.cannotAnswer("Claude Code"),
+      refused: "Claude Code can't answer a question here yet.",
+      kind: "cannot-answer",
     });
   });
 
@@ -336,7 +424,10 @@ describe("a question asked of a subscription's agent", () => {
     ];
     const { record, connection } = engine(async () => answers.shift()!);
     const state = () => record.view((view) => view.subscriptionState("codex"));
-    expect(await connection().ask()).toEqual({ refused: askLines.usedUp("Codex") });
+    expect(await connection().ask()).toEqual({
+      refused: "Codex has reached its usage limit. Try again once it resets.",
+      kind: "usage-limit",
+    });
     expect(state()).toMatchObject({ outAt: expect.any(Number), outUntil: 5000 });
     // Its reset has passed, so the next question is asked, and its answer clears the mark.
     expect(await connection().ask()).toEqual({ value: { answer: "Amber." } });
@@ -352,15 +443,34 @@ describe("a question asked of a subscription's agent", () => {
       payload: { subscriptionId: "codex", until: 60_000 },
       at: 5000,
     });
-    expect(await connection().ask()).toEqual({ refused: askLines.usedUp("Codex") });
+    expect(await connection().ask()).toEqual({
+      refused: "Codex has reached its usage limit. Try again once it resets.",
+      kind: "usage-limit",
+    });
     expect(question.asked).toHaveLength(0);
   });
 
   it("refuses with plain words when the program fails or gives nothing", async () => {
     const failing = engine(() => Promise.reject(new Error("Codex ended with code 1")));
-    expect(await failing.connection().ask()).toEqual({ refused: askLines.noAnswer("Codex") });
+    expect(await failing.connection().ask()).toEqual({
+      refused: "Codex gave no answer.",
+      kind: "failed",
+    });
+    const other = engine(async () => ({ failure: { kind: "other" } }));
+    expect(await other.connection().ask()).toEqual({
+      refused: "Codex gave no answer.",
+      kind: "failed",
+    });
+    const model = engine(async () => ({ failure: { kind: "model_refused" } }));
+    expect(await model.connection().ask()).toEqual({
+      refused: "Codex doesn't offer that model.",
+      kind: "model-not-offered",
+    });
     const empty = engine(async () => ({ answer: "  \n" }));
-    expect(await empty.connection().ask()).toEqual({ refused: askLines.noAnswer("Codex") });
+    expect(await empty.connection().ask()).toEqual({
+      refused: "Codex gave no answer.",
+      kind: "no-answer",
+    });
   });
 
   it("ends every question when the engine closes, and begins none after", async () => {
@@ -369,9 +479,12 @@ describe("a question asked of a subscription's agent", () => {
     const asking = connection().ask();
     await question.called();
     asker.close();
-    expect(await asking).toEqual({ refused: ASK_CLOSING });
+    expect(await asking).toEqual({ refused: "The engine is closing.", kind: "closing" });
     expect(question.asked[0]!.input.signal?.aborted).toBe(true);
-    expect(await connection().ask()).toEqual({ refused: ASK_CLOSING });
+    expect(await connection().ask()).toEqual({
+      refused: "The engine is closing.",
+      kind: "closing",
+    });
   });
 
   it("is a call a person who may send a message may make, over the socket", async () => {
@@ -386,13 +499,19 @@ describe("a question asked of a subscription's agent", () => {
     peer.send({ t: "call", id: "a1", kind: "agent.ask", payload });
     await question.called();
     peer.send({ t: "call", id: "a2", kind: "agent.ask", payload });
-    expect(await peer.next()).toEqual({ t: "answer", id: "a2", ok: false, reason: ASK_BUSY });
+    expect(await peer.next()).toEqual({
+      t: "answer",
+      id: "a2",
+      ok: false,
+      reason: "A question is already being answered here. Wait for it, or stop it.",
+      kind: "busy",
+    });
     peer.send({ t: "call", id: "a3", kind: "agent.ask.stop", payload: {} });
     const answers = [await peer.next(), await peer.next()];
     expect(answers).toEqual(
       expect.arrayContaining([
         { t: "answer", id: "a3", ok: true, value: { result: "stopped" } },
-        { t: "answer", id: "a1", ok: false, reason: ASK_STOPPED },
+        { t: "answer", id: "a1", ok: false, reason: "The question was stopped.", kind: "stopped" },
       ]),
     );
   });

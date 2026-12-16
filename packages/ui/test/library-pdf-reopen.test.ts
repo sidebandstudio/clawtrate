@@ -20,7 +20,7 @@ const TASK = "agent:fern:reports";
 const task = (path: string, key = TASK) => fileWhere(ENGINE, { kind: "task", key, path })!;
 const pdf = (text: string) => new TextEncoder().encode(`%PDF-1.7\n${text}\n`);
 
-describe("where a task's PDF is kept", () => {
+describe("F-784 F-634: where a task's PDF is kept", () => {
   it("is the task and the file's path, on the connection it was read on", () => {
     expect(task("report/ledger.pdf")).toEqual({
       gateway: ENGINE,

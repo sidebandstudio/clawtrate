@@ -191,7 +191,7 @@ test("#1370: a page in the bot's folder is drawn in a frame that allows nothing:
   expect(elsewhere).toEqual([]);
 });
 
-test("a PDF in the bot's folder opens in the PDF viewer, its pages drawn from the engine's bytes", async ({
+test("F-784: a PDF in the bot's folder opens in the PDF viewer, its pages drawn from the engine's bytes", async ({
   page,
 }) => {
   const botId = await seedBot(URL, "Sorrel");
@@ -207,7 +207,7 @@ test("a PDF in the bot's folder opens in the PDF viewer, its pages drawn from th
   await expect(row(page, "ridge.pdf")).toBeFocused();
 });
 
-test("a PDF that won't parse, an Office file and a recording in the bot's folder have no preview here, name their type in words and can be saved", async ({
+test("F-784: a PDF that won't parse, an Office file and a recording in the bot's folder have no preview here, name their type in words and can be saved", async ({
   page,
 }) => {
   const botId = await seedBot(URL, "Mallow");

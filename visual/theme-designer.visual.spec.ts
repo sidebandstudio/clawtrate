@@ -1,7 +1,8 @@
 // The theme designer at the top of Settings › Appearance, on an engine whose Claude Code and Codex
 // can be asked (`designer=on`): the card at rest, its agent and model picker, a question out with
-// Stop, a theme applied with Undo, New and View in chat, and a refused answer's line. A scene
-// without `designer=on` answers none of its commands, so its Appearance shows no card.
+// Stop, a theme applied with Undo, New and View in chat, New and Refine each keeping their own
+// words, and a refused answer's line. A scene without `designer=on` answers none of its commands,
+// so its Appearance shows no card.
 import { test, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -76,6 +77,65 @@ for (const size of [WIDE, PHONE]) {
         await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
         await expect(card.getByRole("button", { name: "Undo" })).toBeVisible();
         await picture(card, `theme-designer-applied-${theme}-${size.name}.png`);
+      });
+    });
+  }
+}
+
+for (const size of [WIDE, PHONE]) {
+  for (const theme of ["dark", "light"] as const) {
+    test.describe(`theme designer ${size.name} ${theme}, New and Refine drafts`, () => {
+      test.use(contextFor(size, theme));
+
+      test("New and Refine each keep their own words, by keyboard, until the theme in use changes", async ({
+        page,
+      }) => {
+        await openFixture(page, SCENE, theme);
+        const card = await designer(page);
+        const box = card.getByRole("textbox", { name: "Describe a theme" });
+        const link = (name: string) => card.getByRole("button", { name, exact: true });
+        /** From the box, Shift+Tab reaches New or Refine (past View in chat), and Enter goes there. */
+        const go = async (name: string) => {
+          for (let presses = 0; presses < 3; presses += 1) {
+            await page.keyboard.press("Shift+Tab");
+            if (await link(name).evaluate((button) => button === document.activeElement)) break;
+          }
+          await expect(link(name)).toBeFocused();
+          await page.keyboard.press("Enter");
+          await expect(box).toBeFocused();
+        };
+        await box.fill("midnight blue with soft gold accents");
+        await box.press("Enter");
+        await answer(page, MIDNIGHT);
+        await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
+        await box.focus();
+        await page.keyboard.type("a warmer sidebar");
+        const background = await page.evaluate(() => getComputedStyle(document.body).background);
+
+        await go("New");
+        await expect(box).toHaveValue("");
+        await expect(box).toHaveAttribute("placeholder", "Describe a new theme…");
+        await expect(card.getByText("Created and saved Midnight Gold.")).toHaveCount(0);
+        expect(await page.evaluate(() => getComputedStyle(document.body).background)).toBe(
+          background,
+        );
+        await page.keyboard.type("a foggy morning");
+
+        await go("Refine");
+        await expect(box).toHaveValue("a warmer sidebar");
+        await expect(box).toHaveAttribute("placeholder", "Refine Midnight Gold…");
+        await go("New");
+        await expect(box).toHaveValue("a foggy morning");
+        await go("Refine");
+        await expect(box).toHaveValue("a warmer sidebar");
+
+        // Another theme picked while on New: Refine opens empty, for the theme now in use.
+        await go("New");
+        await page.getByRole("button", { name: "Ocean", exact: true }).click();
+        await link("Refine").click();
+        await expect(box).toHaveValue("");
+        await expect(box).toHaveAttribute("placeholder", "Refine Ocean…");
+        await expect(card.getByRole("alert")).toHaveCount(0);
       });
     });
   }

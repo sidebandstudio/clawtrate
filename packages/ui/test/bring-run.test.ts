@@ -1350,7 +1350,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
     expect(of(run.calls, "importUndo")).toEqual([]);
   });
 
-  describe("a start whose answer never came, read again on its machine", () => {
+  describe("F-782: a start whose answer never came, read again on its machine", () => {
     const REF = "a".repeat(32);
     /**
      * Each start unconfirmed with its own reference (`ref-<n>`), and each read and settle answered
@@ -1730,7 +1730,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
       expect(of(run.calls, "importRelease")).toEqual(["1 importRelease"]);
     });
 
-    it("keeps three at most: a fourth removes the oldest, its notice and the host's hold together", async () => {
+    it("F-765: keeps three at most: a fourth removes the oldest, its notice and the host's hold together", async () => {
       const { run } = recovering();
       for (const bots of [[BOT], [SCOUT], [BOT, SCOUT], [BOT]]) {
         run.hold.start("home", "openclaw", bots);

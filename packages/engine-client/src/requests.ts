@@ -3,8 +3,10 @@
 // id; a call writes outside the record, so it is never sent twice.
 import type { RefusedLinkState } from "@clawtrate/core";
 import {
+  ASK_END_KINDS,
   LINK_ARCHIVED,
   LINK_GONE,
+  type AskEndKind,
   type ClientFrame,
   type Payload,
   type RefusalKind,
@@ -20,16 +22,21 @@ export const ALREADY_WAITING = "That is already waiting for the engine's answer.
  * The engine refused a command, a read or a call, in its own words; `taskId` when it was refused
  * for one task the command named (a link a message can't make), as the command named it, and with
  * it `linkState` when that task is archived or gone; `kind` when the engine said what the refusal
- * is about (`RefusalKind`).
+ * is about (`RefusalKind` for a command or `AskEndKind` for a question).
  */
 export class EngineRefusal extends Error {
   readonly reason: string;
   // Plain fields, not `declare`: the phone's bundler (Babel) refuses `declare` on a class field.
   readonly taskId: string | undefined;
   readonly linkState: RefusedLinkState | undefined;
-  readonly kind: RefusalKind | undefined;
+  readonly kind: RefusalKind | AskEndKind | undefined;
 
-  constructor(reason: string, taskId?: string, linkState?: RefusedLinkState, kind?: RefusalKind) {
+  constructor(
+    reason: string,
+    taskId?: string,
+    linkState?: RefusedLinkState,
+    kind?: RefusalKind | AskEndKind,
+  ) {
     super(reason);
     this.name = "EngineRefusal";
     this.reason = reason;
@@ -111,7 +118,7 @@ export function createRequests(prefix: string) {
     ) {
       return new Promise<unknown>((resolve, reject) => {
         if (send === null) return reject(new Error(NOT_CONNECTED));
-        const frame = { t, id: `${prefix}:${++count}`, kind, payload };
+        const frame = { t, id: went.id ?? `${prefix}:${++count}`, kind, payload };
         went.id = frame.id;
         const entry: Pending = { frame, went, once, resolve, reject };
         pending.set(frame.id, entry);
@@ -164,9 +171,19 @@ export function createRequests(prefix: string) {
       });
     },
     /** On a new connection: everything still waiting goes (again), but what goes only once. */
-    resend(send: (frame: Request) => void) {
+    resend(send: (frame: Request) => void, replyQuotes: boolean) {
       for (const entry of pending.values()) {
         if (entry.once || entry.oneShot === true) continue;
+        if (
+          !replyQuotes &&
+          entry.frame.kind === "message.send" &&
+          Array.isArray(entry.frame.payload.quotes) &&
+          entry.frame.payload.quotes.length
+        ) {
+          pending.delete(entry.frame.id);
+          entry.reject(new OutcomeUnknownError());
+          continue;
+        }
         send(entry.frame);
         entry.went.sends += 1;
       }
@@ -195,7 +212,10 @@ export function createRequests(prefix: string) {
         const unknown = frame.reason === `unknown ${entry.frame.t}`;
         if (unknown) return entry.reject(new NotAvailable());
         const taskId = frame.t === "result" ? frame.taskId : undefined;
-        const kind = frame.t === "result" ? kindOf(frame.kind) : undefined;
+        const kind =
+          frame.t === "result"
+            ? kindOf(frame.kind)
+            : ASK_END_KINDS.find((known) => known === frame.kind);
         return entry.reject(
           new EngineRefusal(frame.reason, taskId, linkStateOf(frame.reason), kind),
         );

@@ -548,7 +548,10 @@ export function Reader({
       )}
       {pdfShown && (
         <div className="reader-body" ref={bodyRef} tabIndex={0} aria-label={`${name}, content`}>
+          {/* Keyed by its content: a new version of the file, read while it is open, is a new viewer
+              that keeps its place for that version, as a file opened afresh does. */}
           <ArtifactBodyView
+            key={pdfVersion}
             phase={pdfShown}
             name={name}
             view="preview"
