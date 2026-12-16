@@ -38,6 +38,7 @@ import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
 import { FORBIDDEN_PORTS } from "../e2e/global-setup.ts";
 import { askToClose, forceEnd, windowsProcesses } from "./windows.ts";
 import { exitOf, recordTeardownExit, type TeardownExit } from "./overlay-diagnostics.ts";
+import { FIRST_SCREEN_MS, machineNow } from "./window-ready.ts";
 import type { FullConfig } from "@playwright/test";
 import {
   cleanUp,
@@ -448,6 +449,8 @@ async function macSetup(app: string, domain: string) {
     gated.release();
 
     const port = await debuggingPort(userData, appProcess);
+    // Its first screen is due from now, its window included, in the test worker too.
+    process.env.CLAWTRATE_PACKAGED_FIRST_SCREEN_BY = String(machineNow() + FIRST_SCREEN_MS);
     process.env.CLAWTRATE_PACKAGED_CDP = `http://127.0.0.1:${port}`;
     process.env.CLAWTRATE_PACKAGED_APP = app;
     process.env.CLAWTRATE_PACKAGED_USER_DATA = userData;
@@ -652,6 +655,8 @@ async function windowsSetup(outputDirs: string[]) {
     // and waits for no debugging port. Both listeners go once either event comes.
     await once(appProcess, "spawn");
     const port = await debuggingPort(userData, appProcess);
+    // Its first screen is due from now, its window included, in the test worker too.
+    process.env.CLAWTRATE_PACKAGED_FIRST_SCREEN_BY = String(machineNow() + FIRST_SCREEN_MS);
     process.env.CLAWTRATE_PACKAGED_CDP = `http://127.0.0.1:${port}`;
     process.env.CLAWTRATE_PACKAGED_APP = app;
     process.env.CLAWTRATE_PACKAGED_USER_DATA = userData;
