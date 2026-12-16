@@ -512,7 +512,13 @@ test.describe("a hundred bots", () => {
         document.querySelector<HTMLButtonElement>(".rail-all-bots")!.click(),
       );
       const roster = document.querySelector<HTMLElement>(".rail-roster")!;
-      const scroll = await frames(90, () => (roster.scrollTop += 60));
+      // Scrolling moves the rows; it never draws them again: no row is added, removed or replaced.
+      let redrawn = 0;
+      const rows = new MutationObserver((records) => (redrawn += records.length));
+      rows.observe(roster, { childList: true, subtree: true });
+      const scroll = { ...(await frames(90, () => (roster.scrollTop += 60))), redrawn: 0 };
+      rows.disconnect();
+      scroll.redrawn = redrawn;
       roster.scrollTop = 0;
       const field = document.querySelector<HTMLInputElement>('input[aria-label="Filter bots"]')!;
       const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -534,6 +540,20 @@ test.describe("a hundred bots", () => {
     const first = await press(page, bot(page, "Juniper"));
     await page.mouse.move(first.x + first.width / 2, first.y + 30, { steps: 4 });
     await page.evaluate(() => {
+      // Once the row is in hand, only transforms change: the rail renders nothing again until the
+      // drop. A picture coming into view (`data-onscreen`) is the list's own, not the drag's.
+      const changes = { count: 0 };
+      new MutationObserver((records) => {
+        if (!document.querySelector("[data-dragged]")) return;
+        changes.count += records.filter(
+          (record) => !["style", "data-onscreen"].includes(record.attributeName ?? ""),
+        ).length;
+      }).observe(document.querySelector(".bot-list")!, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+      });
+      (window as unknown as { dragChanges: { count: number } }).dragChanges = changes;
       const gaps: number[] = [];
       let last = performance.now();
       const look = (now: number) => {
@@ -546,7 +566,6 @@ test.describe("a hundred bots", () => {
     });
     await page.mouse.move(first.x + first.width / 2, view.y + view.height - 4, { steps: 30 });
     await expect.poll(() => roster.evaluate((element) => element.scrollTop)).toBeGreaterThan(400);
-    await page.mouse.up();
     const drag = await page.evaluate(() => {
       const gaps = (window as unknown as { dragGaps: number[] }).dragGaps
         .slice(1)
@@ -555,19 +574,30 @@ test.describe("a hundred bots", () => {
         frames: gaps.length,
         longest: gaps.at(-1)!,
         p95: gaps[Math.floor(gaps.length * 0.95)]!,
+        changes: (window as unknown as { dragChanges: { count: number } }).dragChanges.count,
       };
     });
+    await page.mouse.up();
     await allStill(page);
     test.info().annotations.push({
       type: "measured",
       description: JSON.stringify({ draw, ...measured, drag }),
     });
-    // Bounds loose enough for a busy machine, tight enough to catch a list that stalls.
-    expect(measured.open).toBeLessThan(400);
-    expect(measured.filter).toBeLessThan(300);
-    expect(measured.close).toBeLessThan(400);
-    expect(measured.scroll.p95).toBeLessThan(50);
-    expect(drag.p95).toBeLessThan(50);
+    // What holds at any speed: scrolling draws no row again, and a drag renders nothing between
+    // its lift and its drop, however many frames it runs (the old drag rendered the rail on every
+    // change of its landing line).
+    expect(measured.scroll.redrawn).toBe(0);
+    expect(drag.frames).toBeGreaterThan(20);
+    expect(drag.changes).toBe(0);
+    // And times: strict here; four times as long on CI, whose Linux runners draw in software on
+    // shared cores (a 100 ms frame has been seen there while scrolling). A frame of 200 ms, or an
+    // open of 1.6 s, still fails there.
+    const slower = process.env.CI ? 4 : 1;
+    expect(measured.open).toBeLessThan(400 * slower);
+    expect(measured.filter).toBeLessThan(300 * slower);
+    expect(measured.close).toBeLessThan(400 * slower);
+    expect(measured.scroll.p95).toBeLessThan(50 * slower);
+    expect(drag.p95).toBeLessThan(50 * slower);
     // The row was let go far down the list: the move landed there.
     const order = await page.locator(".rail-roster > .bot-group .bot-name").allTextContents();
     expect(order.indexOf("Juniper")).toBeGreaterThan(10);
