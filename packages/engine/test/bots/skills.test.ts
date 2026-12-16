@@ -1248,6 +1248,58 @@ describe("the turn runner and a bot's skills", () => {
     });
   }
 
+  it("lets a stopped turn go at once behind two steps, starts none of its own, and a removal waits for the steps that run", async () => {
+    const steps: { end: () => void }[] = [];
+    const link: LinkStep = (_botId, signal) =>
+      new Promise((resolve) => {
+        steps.push({ end: () => resolve([]) });
+        signal?.addEventListener("abort", () => resolve([]));
+      });
+    const { record, taskId, send, held, finished, clock, runner, opened } = runnerWith(
+      ["alpha"],
+      link,
+    );
+    const other = taskIdOf(createTask(record, "create-2"));
+    const ended = (id: string) =>
+      record.snapshot(id).turns.filter((each) => each.status === "finished");
+    // A turn of each task holds, each opened after its own step.
+    send();
+    await vi.waitFor(() => expect(steps).toHaveLength(1));
+    steps[0]?.end();
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    sendMessage(record, other, "o-1", 2100);
+    await vi.waitFor(() => expect(steps).toHaveLength(2));
+    steps[1]?.end();
+    await vi.waitFor(() => expect(held).toHaveLength(2));
+    // Both end: a step after each, the second waiting for the first.
+    held.shift()?.();
+    await vi.waitFor(() => expect(finished()).toHaveLength(1));
+    held.shift()?.();
+    await vi.waitFor(() => expect(ended(other)).toHaveLength(1));
+    await vi.waitFor(() => expect(steps).toHaveLength(3));
+    // The sessions close, idle: the next message's turn waits behind both steps.
+    clock.advance(SESSION_IDLE_MS + 1);
+    send();
+    const next = () => record.snapshot(taskId).turns[1];
+    await vi.waitFor(() => expect(next()?.status).toBe("running"));
+    record.commit({ id: "stop-2", kind: "turn.stop", payload: { turnId: next()?.id }, at: 3000 });
+    // It ends while both steps ahead of it still wait.
+    await vi.waitFor(() => expect(next()?.status).toBe("stopped"));
+    expect(steps).toHaveLength(3);
+    expect(opened).toHaveLength(2);
+    // Removing the bot waits for every step that runs: the first, then the second it held back.
+    let closed = false;
+    const closing = runner.closeBot("bot-1").then(() => (closed = true));
+    steps[2]?.end();
+    await vi.waitFor(() => expect(steps).toHaveLength(4));
+    expect(closed).toBe(false);
+    steps[3]?.end();
+    await closing;
+    // No step of the stopped turn's own ever started.
+    expect(steps).toHaveLength(4);
+    expect(held).toHaveLength(0);
+  });
+
   it("says at most five things a turn, cleaned, then how many more, and names those later", async () => {
     const { folder, turn, lines, clock } = runnerWith([]);
     // Windows takes no line break in a name.

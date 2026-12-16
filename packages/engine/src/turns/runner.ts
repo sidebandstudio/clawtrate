@@ -487,6 +487,8 @@ interface Running {
   ended: boolean;
   readonly whenEnded: Promise<void>;
   readonly markEnded: () => void;
+  /** Aborted once the turn goes no further: its Stop reaches it, or it ends. */
+  readonly halted: AbortController;
   /** The agent's requests it is waiting on. */
   readonly asking: Set<string>;
   /** The lines about the bot's skills said so far this turn. */
@@ -524,6 +526,7 @@ function newRunning(id: string, taskId: string): Running {
     ended: false,
     whenEnded,
     markEnded,
+    halted: new AbortController(),
     asking: new Set(),
     skillLines: 0,
     warnings: { said: 0, more: 0 },
@@ -643,13 +646,31 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   /**
+   * Resolves once `step` has ended, or at once when `signal` stops the wait first. The step goes on
+   * either way, and a removal of the bot still waits for it.
+   */
+  const until = (step: Promise<void>, signal: AbortSignal): Promise<void> =>
+    new Promise((resolve) => {
+      const done = () => {
+        signal.removeEventListener("abort", done);
+        resolve();
+      };
+      signal.addEventListener("abort", done, { once: true });
+      if (signal.aborted) done();
+      void step.then(done);
+    });
+
+  /**
    * Makes the links the bot's skills need; the turn's task is told what was left as it was. A bot's
    * steps run one after another, each after the one before it has ended, so a step before a session
-   * opens comes after the step that followed the bot's last turn. None fails.
+   * opens comes after the step that followed the bot's last turn. None fails. With `signal`, what it
+   * answers resolves at once when the signal stops the wait (see `until`), and the step, if it is
+   * still waiting for those before it, is skipped and starts no program.
    */
-  const linkFor = (turn: Running, botId: string): Promise<void> => {
+  const linkFor = (turn: Running, botId: string, signal?: AbortSignal): Promise<void> => {
     if (skills === undefined) return Promise.resolve();
     const step = (linking.get(botId) ?? Promise.resolve()).then(async () => {
+      if (signal?.aborted === true) return;
       try {
         const left = await skills.link(botId, stopLinks.signal);
         // Stopped as the runner closed: the places it says are the stop's, not the bot's.
@@ -662,8 +683,18 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     void step.finally(() => {
       if (linking.get(botId) === step) linking.delete(botId);
     });
-    return step;
+    return signal === undefined ? step : until(step, signal);
   };
+
+  /**
+   * Whether the turn can go no further: stopped, ended or its task deleted. A Stop counts once the
+   * record holds it, before its effect reaches this turn.
+   */
+  const calledOff = (turn: Running, taskId: string): boolean =>
+    turn.stopRequested ||
+    turn.ended ||
+    deleted(taskId) ||
+    record.view((state) => state.turn(turn.id)?.stopRequested === true);
 
   const closeSession = (taskId: string, held: Held): Promise<void> => {
     if (sessions.get(taskId) === held) sessions.delete(taskId);
@@ -698,6 +729,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   ): void => {
     if (turn.ended) return;
     turn.ended = true;
+    turn.halted.abort();
     // A time without its zone would be read in this computer's: it is taken as none.
     const resetsAt = failure?.kind === "usage_limit" ? zonedTime(failure.resetsAt) : NaN;
     // A refused model's own words, beside the engine's line, so a wrong reading of them shows.
@@ -1073,6 +1105,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn: Running,
     reopened = false,
   ): Promise<Held | undefined> => {
+    // Its Stop, its end or the runner's close ends the wait below at once.
+    const off = AbortSignal.any([turn.halted.signal, stopLinks.signal]);
     // A new model, effort or speed goes with the turn; only a dropped one opens the session anew.
     const { model: _model, effort: _effort, fast: _fast, ...setup } = bot;
     const key = JSON.stringify(setup);
@@ -1090,12 +1124,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (kept !== undefined) await closeSession(task.id, kept);
     // The bot's skills where its program looks, before it opens. It can wait on a program of its
     // own, so it comes before the reads below.
-    await linkFor(turn, task.botId);
+    await linkFor(turn, task.botId, off);
     if (closing) throw new EngineClosingError();
-    // Stopped, or its task deleted, while it waited: no tools are granted and no session opens. A
-    // Stop counts once the record holds it, before its effect reaches this turn.
-    const stopped = record.view((state) => state.turn(turn.id)?.stopRequested === true);
-    if (turn.stopRequested || stopped || turn.ended || deleted(task.id)) return undefined;
+    // Stopped, or its task deleted, while it waited: no tools are granted and no session opens.
+    if (calledOff(turn, task.id)) return undefined;
     // Read again after that wait, together and with nothing between them and the open: the folder
     // on disk, the folder confirmed now, and the conversation kept with the folder it was made in.
     // What was read before the wait may be of a folder replaced and confirmed meanwhile.
@@ -1439,6 +1471,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const turn = runningFor(effect.payload);
       if (turn === undefined) return undefined;
       turn.stopRequested = true;
+      turn.halted.abort();
       if (turn.started) interrupt(turn);
       return undefined;
     },
