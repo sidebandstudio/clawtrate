@@ -39,7 +39,7 @@ function answered(record: EngineRecord, answer = "Done", canSteer = false) {
 }
 
 describe("passages quoted from a reply", () => {
-  it("F-767 keeps a quote-only steer in the event, snapshot and history", () => {
+  it("F-778 keeps a quote-only steer in the event, snapshot and history", () => {
     const record = testRecord();
     const { taskId, answer } = answered(record, "again again", true);
     const quotes = [{ messageId: answer, at: 6, text: "again", comment: "Keep it" }];

@@ -191,7 +191,7 @@ describe("archiving and deleting", () => {
     expect(listed(record, taskId)).toBeUndefined();
   });
 
-  it("says a refused archive of a working task is one by its kind, beside the same sentence, on the wire and again on a repeat", async () => {
+  it("F-770: says a refused archive of a working task is one by its kind, beside the same sentence, on the wire and again on a repeat", async () => {
     const record = testRecord();
     const running = newTask(record);
     const turnId = String(say(record, running, "Hi").events[0]?.payload.startsTurn);

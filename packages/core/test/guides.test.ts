@@ -299,7 +299,7 @@ describe("the section", () => {
   });
 });
 
-describe("the section as a person reads it", () => {
+describe("F-772: the section as a person reads it", () => {
   it("is the guides alone: no markers, no notice, nothing after the end marker", () => {
     const reading = guideReading(`${GUIDES_SECTION}\nThe person's own rules.\n`)!;
     expect(reading).toBe(GUIDES_TEXT.trim());

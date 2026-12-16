@@ -184,7 +184,7 @@ test("F-278: Delete, confirmed, stops the task's running turn first, then remove
   await expect(taskRow(page, "Melilot", "Delete me")).toHaveCount(0);
 });
 
-test("settling a working task without Stop, the engine's task.archive refuses it by the refusal's own kind, and the task stays", async ({
+test("F-770: settling a working task without Stop, the engine's task.archive refuses it by the refusal's own kind, and the task stays", async ({
   page,
 }) => {
   const { key, second } = await twoWindows(page, "Primula", "Busy settle");

@@ -1721,7 +1721,7 @@ test.describe("on an agent that steers", () => {
   });
 });
 
-test("F-767: a quote and comment reach the agent once and survive a reconnect", async ({
+test("F-778: a quote and comment reach the agent once and survive a reconnect", async ({
   page,
 }) => {
   const { key } = await botWithTask(page, "Tern", "Reply quote");

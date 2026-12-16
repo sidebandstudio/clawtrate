@@ -23,7 +23,7 @@ const file = (colors: Record<string, unknown>, more: Record<string, unknown> = {
 const NOT_COLOUR = (key: string) => `${key} in this file isn't a color. Nothing was imported.`;
 const NOT_THEME = "That isn't a Clawtrate theme file.";
 
-describe("a colour from outside", () => {
+describe("F-774: a colour from outside", () => {
   it("is read from plain colour forms only, and written back as #rrggbb", () => {
     expect(colourOf("#ABC")).toBe("#aabbcc");
     expect(colourOf("#112233")).toBe("#112233");
@@ -55,7 +55,7 @@ describe("a colour from outside", () => {
   });
 });
 
-describe("an import", () => {
+describe("F-774: an import", () => {
   it("gives back the theme an export wrote", () => {
     for (const appearance of ["light", "dark"] as const) {
       const read = readThemeFile(themeFileText(OCEAN, appearance));
@@ -164,7 +164,7 @@ describe("an import", () => {
   });
 });
 
-describe("saved themes read back from storage", () => {
+describe("F-774: saved themes read back from storage", () => {
   const good = savedRecord({ ...OCEAN, id: "custom-0123456789abcdef", name: "Harbour" });
 
   it("load as written", () => {

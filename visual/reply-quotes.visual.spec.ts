@@ -97,7 +97,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(page).toHaveScreenshot("3124-" + state + "-dark-" + size.name + ".png");
     };
 
-    test("F-768: Tab reaches Quote, Escape cancels and an attachment allows only Add to draft", async ({
+    test("F-779: Tab reaches Quote, Escape cancels and an attachment allows only Add to draft", async ({
       page,
     }) => {
       await open(page);
@@ -134,7 +134,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(draft(page)).toHaveCount(0);
     });
 
-    test("F-769: two passages, multiline code, editing, switching tasks and a failed send", async ({
+    test("F-780: two passages, multiline code, editing, switching tasks and a failed send", async ({
       page,
     }) => {
       await open(page);
@@ -183,7 +183,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await picture(page, "sent");
     });
 
-    test("F-770: jump to the second occurrence only, go back and keep a deleted original readable", async ({
+    test("F-781: jump to the second occurrence only, go back and keep a deleted original readable", async ({
       page,
     }) => {
       await open(page);
@@ -262,7 +262,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await picture(page, "unavailable");
     });
 
-    test("F-770: load earlier pages for a quoted reply and return to the same place", async ({
+    test("F-781: load earlier pages for a quoted reply and return to the same place", async ({
       page,
     }) => {
       await open(page);
@@ -366,7 +366,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await picture(page, "history-limit");
     });
 
-    test("F-768: only the rendered words inside a single reply can be quoted", async ({ page }) => {
+    test("F-779: only the rendered words inside a single reply can be quoted", async ({ page }) => {
       await open(page);
       await page.evaluate(() => {
         const first = document.querySelector('[data-message="first"] p')!;
@@ -398,7 +398,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(page.locator(".quote-back")).toHaveCount(0);
     });
 
-    test("F-768: engines without quote support offer no action", async ({ page }) => {
+    test("F-779: engines without quote support offer no action", async ({ page }) => {
       await open(page, false);
       await select(page);
       await settle(page);

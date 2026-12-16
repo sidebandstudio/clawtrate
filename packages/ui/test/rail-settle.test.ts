@@ -36,7 +36,7 @@ import {
 
 setUpRailWorld();
 
-describe("the desktop's settle words", () => {
+describe("F-769: the desktop's settle words", () => {
   it("say Settle and Reopen where the iPhone's say Archive and Restore", () => {
     expect(settleWords({ status: "done" })).toBe("Settle");
     expect(settleWords({ status: "running" })).toBe("Stop and settle…");
@@ -92,7 +92,7 @@ const press = (node: Instance, event: unknown = {}) =>
     (node.props.onClick as (event: unknown) => void)(event);
   });
 
-describe("Settle in the rail's task block", () => {
+describe("F-769: Settle in the rail's task block", () => {
   it("settles with one press, says so with Undo, puts it back, and Settled reopens it", async () => {
     storage.clear();
     const { address } = await engine([
@@ -163,7 +163,7 @@ describe("Settle in the rail's task block", () => {
       tree.unmount();
     });
   });
-  it("a task that starts working as the circle's settle goes out is refused by its kind: the ordinary notice, nothing stopped", async () => {
+  it("F-770: a task that starts working as the circle's settle goes out is refused by its kind: the ordinary notice, nothing stopped", async () => {
     storage.clear();
     let release = () => {};
     const waiting = new Promise<void>((resolve) => (release = resolve));

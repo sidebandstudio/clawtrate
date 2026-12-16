@@ -9,7 +9,9 @@ const PANE = `scene=main&${OTTO_DISK}&panel=open&tab=files&files=loaded`;
 
 test.use(contextFor(WIDE, "dark"));
 
-test("a picture the task changed shows as its picture in the Library's row", async ({ page }) => {
+test("F-771: a picture the task changed shows as its picture in the Library's row", async ({
+  page,
+}) => {
   await openFixture(page, PANE);
   const thumb = page.getByRole("button", { name: /^usage\.png,/ }).locator("img.file-thumb");
   await expect(thumb).toBeVisible();
@@ -26,7 +28,9 @@ test("a picture the task changed shows as its picture in the Library's row", asy
   expect(Math.max(...size)).toBeLessThanOrEqual(96);
 });
 
-test("Clawtrate's guidance reads as formatted text, without its markers", async ({ page }) => {
+test("F-772: Clawtrate's guidance reads as formatted text, without its markers", async ({
+  page,
+}) => {
   await openFixture(page, PANE);
   await page.getByRole("tab", { name: "Instructions" }).click();
   await page.getByRole("button", { name: /^Clawtrate guidance/ }).click();

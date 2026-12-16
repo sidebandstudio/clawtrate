@@ -17,7 +17,7 @@ const replyTo = (me: Peer, key: string, messageId: string) =>
   me.client.state.transcripts[key]?.items.find((item) => item.messageId === messageId)?.replyTo;
 
 describe("a reply in a thread, on the engine", () => {
-  it("F-767: carries a quote without message text through a fresh read", async () => {
+  it("F-778: carries a quote without message text through a fresh read", async () => {
     const { address } = await engine([
       [{ type: "say", pieces: ["Again again."] }],
       [{ type: "say", pieces: ["Done."] }],

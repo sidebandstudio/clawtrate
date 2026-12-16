@@ -257,7 +257,8 @@ test("F-196: a cron expression typed in the form is saved in the zone chosen for
   await editor(page).getByText("More", { exact: true }).click();
   await editor(page).getByLabel("Cron expression").fill("0 8 15 * *");
   await editor(page).getByLabel("Time zone").selectOption("Europe/Paris");
-  await expect(editor(page).getByTestId("preview")).toContainText("Paris time");
+  await expect(editor(page).getByLabel("Time zone")).toHaveValue("Europe/Paris");
+  await expect(editor(page).getByTestId("preview")).toContainText(" at 8:00 AM");
   await save(page).click();
   await expect(view(page).getByRole("heading", { name })).toBeVisible();
   const [made] = await named(botId, name);
@@ -747,8 +748,8 @@ test("F-759 F-760: a routine made from a template, its schedule changed, run now
   await editor(page).getByLabel("Name").fill(name);
   await editor(page).getByLabel("Repeats").selectOption({ label: "Choose days" });
   await editor(page).getByRole("button", { name: "Monday" }).click();
-  await expect(editor(page).getByTestId("preview")).toContainText(
-    "Runs on Mondays and Fridays at 4:30 PM",
+  await expect(editor(page).getByTestId("preview")).toHaveText(
+    /^Next run · (Mon|Fri) \w{3} \d{1,2} at 4:30 PM/u,
   );
   await save(page).click();
   await expect(view(page).getByRole("heading", { name })).toBeVisible();

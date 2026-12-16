@@ -117,8 +117,12 @@ export function createDesignerSession(
     for (const listener of listeners) listener();
   };
 
-  /** A question refines the theme in use once this designer has made one, unless New was pressed. */
-  const refining = () => !state.fresh && state.kept.length > 0;
+  /**
+   * A question refines the theme in use once this designer has made one, or when the one in use is
+   * a theme it made before (the window was opened again since), unless New was pressed.
+   */
+  const refining = (host?: ThemeDesignerHost) =>
+    !state.fresh && (state.kept.length > 0 || host?.designed?.() === true);
 
   const stopAsking = () => void bridge.invoke({ type: "stopAskingAgent" }).catch(() => {});
 
@@ -138,7 +142,7 @@ export function createDesignerSession(
     const id = ++serial;
     const asked = { late: false };
     out = asked;
-    const refine = options.fresh !== true && refining();
+    const refine = options.fresh !== true && refining(host);
     // Refining: the theme in use goes with the question, so only what is asked for changes.
     const current: DesignedTheme | undefined = refine ? host.current() : undefined;
     change({ asking: true, failure: "" });
