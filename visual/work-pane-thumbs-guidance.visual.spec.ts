@@ -29,9 +29,9 @@ test("F-771: a picture the task changed shows as its picture in the Library's ro
   expect(Math.max(...size)).toBeLessThanOrEqual(96);
 });
 
-// PDFs sent whole, as the engine sends them: quarterly.pdf draws, scan.pdf isn't a PDF, and
-// archive.pdf is past the rows' cap.
-const COVERS = `scene=main&${OTTO_DISK}&panel=open&tab=files&files=covers`;
+// On this Mac's engine, PDFs sent whole as it sends them: quarterly.pdf draws, scan.pdf isn't a
+// PDF, and archive.pdf is past the rows' cap.
+const COVERS = `scene=main&${OTTO_DISK}&panel=open&tab=files&files=covers&wifi=off`;
 const pdfRow = (page: Page, name: string) =>
   page.getByRole("button", { name: new RegExp(`^${name.replace(".", "\\.")},`) });
 
@@ -86,6 +86,23 @@ test("a PDF row's cover never holds up the list", async ({ page }) => {
   await expect(row.locator("img")).toHaveCount(0);
   await page.evaluate(() => ((globalThis as { fileReadsHeld?: boolean }).fileReadsHeld = false));
   await expect(row.locator("img.file-thumb")).toBeVisible();
+});
+
+test("on a gateway connection a PDF row keeps its icon and nothing is read for it", async ({
+  page,
+}) => {
+  await page.addInitScript(() => ((globalThis as { fileReadsSeen?: string[] }).fileReadsSeen = []));
+  await openFixture(page, COVERS.replace("&wifi=off", ""));
+  // The picture's row is read and drawn, so reads are being seen.
+  await expect(pdfRow(page, "usage.png").locator("img.file-thumb")).toBeVisible();
+  await expect(pdfRow(page, "quarterly.pdf").locator(".file-icon svg")).toBeVisible();
+  // No PDF row asks for a cover: none has the box one is drawn in, and none was read.
+  await expect(page.locator(".file-cover")).toHaveCount(0);
+  const seen = await page.evaluate(
+    () => (globalThis as { fileReadsSeen?: string[] }).fileReadsSeen,
+  );
+  expect(seen).toContain("charts/usage.png");
+  expect(seen!.filter((path) => path.endsWith(".pdf"))).toEqual([]);
 });
 
 test("F-772: Clawtrate's guidance reads as formatted text, without its markers", async ({

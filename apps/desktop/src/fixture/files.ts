@@ -13,6 +13,7 @@
 //   &checkout=1          the task works in a git checkout
 //   &fileload=failed     the first opening of a file fails; Try again succeeds
 //   window.fileReadsHeld while true, every opening of a file waits (its loading state)
+//   window.fileReadsSeen when set to a list, every path read is added to it
 
 import {
   newRun,
@@ -767,6 +768,8 @@ export function fileAnswers(now: number, params: FileParams) {
         // A picture's or a PDF's row reads it for its small picture: only a file opened counts as
         // an opening.
         if (!/\.(png|jpe?g|gif|webp|avif|bmp|pdf)$/i.test(command.path)) opens += 1;
+        // `window.fileReadsSeen`: when a check sets it, every path read is added to it.
+        (globalThis as { fileReadsSeen?: string[] }).fileReadsSeen?.push(command.path);
         // `window.fileReadsHeld`: a check holds every read of a file until it lets them go.
         const held = globalThis as { fileReadsHeld?: boolean };
         while (held.fileReadsHeld === true) await new Promise((wait) => setTimeout(wait, 20));

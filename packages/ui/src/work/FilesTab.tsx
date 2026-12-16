@@ -432,10 +432,11 @@ export function FilesTab({
   // Whether the files sent before today are shown, kept as the search is.
   const [earlierOpen, setEarlierOpen] = useState(false);
   // A picture the task changed or read shows as itself, read as the reader reads it; a PDF shows
-  // its first page.
+  // its first page, on an engine only: a gateway sends no PDF's bytes, so nothing is asked of it.
+  const engine = connection.engine === true;
   const thumbFor = useCallback(
     (file: TaskFile) =>
-      file.missing || !wantsThumb(file.name, file.size)
+      file.missing || !wantsThumb(file.name, file.size) || (isPdfName(file.name) && !engine)
         ? undefined
         : isPdfName(file.name)
           ? (icon: ReactNode) => (
@@ -456,7 +457,7 @@ export function FilesTab({
                 fallback={icon}
               />
             ),
-    [bridge, taskKey],
+    [bridge, taskKey, engine],
   );
 
   return (
