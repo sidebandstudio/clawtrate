@@ -7,6 +7,7 @@ import { existsSync, linkSync, mkdirSync, readdirSync, symlinkSync, writeFileSyn
 import { join, win32 } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import * as control from "../src/control-windows.ts";
 import { POWERSHELL_MS } from "../src/control-windows.ts";
 import {
   checkWindowsHome,
@@ -383,41 +384,18 @@ describe("the Windows home check's judgement", () => {
     }
   });
 
-  it("refuses a home on a drive subst made, whose folder's own folders above it were never read", async () => {
-    // `subst S: C:\Users\other\shared` gives S: the disk of the folder it stands for.
+  it("refuses a drive subst made before it reads or makes a home", async () => {
     const home = "S:\\engine";
-    const shared = "C:\\Users\\other\\shared";
-    const there = windowsSays({ "S:\\": MADE, [home]: MADE });
-    const standsFor = (root: string) => (root.toUpperCase() === "S:\\" ? shared : root);
-    const refused = `${home} is on a drive that stands for ${shared}; give the engine a home by its path there.`;
-    await expect(checkWindowsHome(home, "serve", there.read, standsFor)).rejects.toThrow(refused);
-    await expect(checkWindowsHome(home, "reach", there.read, standsFor)).rejects.toThrow(refused);
-    // Refused before anything is made there.
-    const missing = windowsSays({ "S:\\": MADE }, { [home]: MADE });
-    await expect(checkWindowsHome(home, "serve", missing.read, standsFor)).rejects.toThrow(refused);
-    expect(missing.calls.map(({ make }) => make)).toEqual([false]);
-    // A command finds a missing home missing, wherever it is: nothing in it is read.
-    expect(
-      (await checkWindowsHome(home, "reach", windowsSays({ "S:\\": MADE }).read, standsFor)).found,
-    ).toBe("missing");
-    // A drive whose root can't be named is not taken; a drive that is its own disk keeps its result.
-    const unnamed = () => {
-      throw new Error("not named");
-    };
-    await expect(checkWindowsHome(home, "serve", there.read, unnamed)).rejects.toThrow(
-      `The engine could not check who can open ${home}.`,
-    );
-    expect((await checkWindowsHome(home, "serve", there.read, (root) => root)).found).toBe("ready");
-    expect(
-      (
-        await checkWindowsHome(
-          HOME,
-          "serve",
-          windowsSays({ ...ABOVE, [HOME]: MADE }).read,
-          standsFor,
-        )
-      ).found,
-    ).toBe("ready");
+    const drive: HomeFactsReader = async (paths) =>
+      printed(
+        paths.map(() => "unread"),
+        "3|SUBST",
+      );
+    for (const use of ["serve", "reach"] as const) {
+      await expect(checkWindowsHome(home, use, drive)).rejects.toThrow(
+        "drive that stands for a folder",
+      );
+    }
   });
 
   it("refuses links, the wrong kind of entry and a disk that is not this computer's own", async () => {
@@ -529,7 +507,7 @@ describe("the Windows home check's judgement", () => {
       for (const path of kept("Q:")) expect(paths).not.toContain(path);
     }
     const made = windowsSays({ ...ABOVE }, { "Q:\\": MADE, "Q:\\fixture": MADE, [work]: MADE });
-    const serving = await checkWindowsHome("Q:", "serve", made.read, (root) => root);
+    const serving = await checkWindowsHome("Q:", "serve", made.read);
     expect(serving).toEqual({ home: work, found: "ready" });
     expect(made.calls.map(({ paths, home }) => paths[home])).toEqual([work, work]);
   });
@@ -721,6 +699,38 @@ describe.runIf(process.platform === "win32")("the Windows home check on this com
     expect(Number(lines[at]!.split("|")[1]) & 0x400).toBe(0x400);
     expect(lines.slice(at + 1)).toEqual(paths.slice(at + 1).map((_, i) => `${at + 1 + i}|unread`));
     expect(lines).toHaveLength(paths.length);
+  });
+
+  it("reads no folder on a substituted drive, even when a command looks for a missing home", async () => {
+    // Only the drive mapping is simulated. A path lookup in the real script fails this test.
+    const folder = tempDir("home-windows-");
+    const home = join(folder, "missing");
+    const run = control.runWindowsPowerShell;
+    const shell = vi
+      .spyOn(control, "runWindowsPowerShell")
+      .mockImplementation((script, values) =>
+        run(
+          script
+            .replace("$device.ToString()", "'\\??\\X:\\shared'")
+            .replace(
+              "$attributes = [int][IO.File]::GetAttributes($p)",
+              "throw 'unexpected path lookup'",
+            ),
+          values,
+        ),
+      );
+    onTestFinished(() => shell.mockRestore());
+    const { read, runs } = printedBy();
+    for (const use of ["serve", "reach"] as const) {
+      await expect(checkWindowsHome(home, use, read)).rejects.toThrow(
+        "drive that stands for a folder",
+      );
+    }
+    expect(runs.map(({ make }) => make)).toEqual([false, false]);
+    for (const { paths, lines } of runs) {
+      expect(lines).toEqual(paths.map((_, i) => String(i) + "|unread"));
+    }
+    expect(existsSync(home)).toBe(false);
   });
 
   it("looks at no path, and makes nothing, on a drive that is not this computer's own disk", async () => {
