@@ -158,7 +158,7 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
       }
       await expect(page).toHaveScreenshot(`rich-drawing-dark-${size.name}.png`);
     });
-    test("F-065: in dark mode a drawing shorter than its frame sits on its card, with light words and no white page", async ({
+    test("F-065: in dark mode a drawing shorter than its frame sits on its card, white only behind its own box", async ({
       page,
     }) => {
       await reply(page, drawing);
@@ -173,7 +173,21 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
         ),
       );
       expect(behind).not.toContain("rgb(255, 255, 255)");
-      await expect(frame.contentFrame().locator("body")).not.toHaveCSS("color", "rgb(0, 0, 0)");
+      await expect(svg).toHaveCSS("background-color", "rgb(255, 255, 255)");
+    });
+    test("F-065: in dark mode a drawing with no fill or background of its own stays black on white", async ({
+      page,
+    }) => {
+      await reply(
+        page,
+        fence(
+          "svg preview",
+          '<svg viewBox="0 0 300 100" xmlns="http://www.w3.org/2000/svg"><text x="20" y="60">North ridge</text></svg>',
+        ),
+      );
+      const svg = page.getByTestId("page-frame").contentFrame().locator("svg");
+      await expect(svg.locator("text")).toHaveCSS("fill", "rgb(0, 0, 0)");
+      await expect(svg).toHaveCSS("background-color", "rgb(255, 255, 255)");
     });
     test("F-115: a path the engine didn't hand is the bot's words alone, with no card and nothing to press", async ({
       page,
