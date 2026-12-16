@@ -7,7 +7,8 @@ let package = Package(
   platforms: [.iOS(.v26), .macOS(.v26)],
   products: [.library(name: "ClawtrateKit", targets: ["ClawtrateKit"])],
   targets: [
-    .target(name: "ClawtrateKit"),
+    // The shared TypeScript core, built by `pnpm ios:bridge` (apps/ios/bridge).
+    .target(name: "ClawtrateKit", resources: [.copy("Resources/core.js")]),
     .testTarget(name: "ClawtrateKitTests", dependencies: ["ClawtrateKit"]),
   ]
 )
