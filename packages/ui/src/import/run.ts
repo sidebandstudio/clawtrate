@@ -457,10 +457,30 @@ type HeldStart = {
   offered: boolean;
   /** Its bringing over as pressed: what Try again starts, and what a start found is shown as. */
   bring: Pick<BringRun, "home" | "path" | "product" | "bots">;
+  /** Stop was pressed for it while it was starting: carried out if it is found still running. */
+  stopAsked: boolean;
 };
 
 /** A start's notice as the hook keeps it: with the engine it went to. */
 type Shown = Omit<UnresolvedStart, "canRetry"> & { on: string };
+
+/** What a read of a start found, as the host answers it. */
+type StartFound =
+  { state: "started"; importId: string } | { state: "refused" | "settled" | "no-receipt" | "gone" };
+
+/**
+ * A read's answer, taken only in the plain shapes the host gives: anything else, nothing at all
+ * included (a host that doesn't know the read, or no answer), is null: not read.
+ */
+function startFound(answer: unknown): StartFound | null {
+  if (typeof answer !== "object" || answer === null) return null;
+  const { state, importId } = answer as { state?: unknown; importId?: unknown };
+  if (state === "started")
+    return typeof importId === "string" && importId !== "" ? { state, importId } : null;
+  return state === "refused" || state === "settled" || state === "no-receipt" || state === "gone"
+    ? { state }
+    : null;
+}
 
 /** A connection, as a key: its target and its hello. */
 const connectionKey = (connection: ConnectionState): string =>
@@ -638,7 +658,14 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   );
   /** A start whose outcome is unknown: its notice, in press order; past the limit the oldest goes. */
   const addStart = useCallback(
-    (press: number, on: string, sentOn: string, ref: string | null, bring: HeldStart["bring"]) => {
+    (
+      press: number,
+      on: string,
+      sentOn: string,
+      ref: string | null,
+      bring: HeldStart["bring"],
+      stopAsked: boolean,
+    ) => {
       startHolds.current.set(press, {
         on,
         ref,
@@ -648,6 +675,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
         triedOn: null,
         offered: false,
         bring,
+        stopAsked,
       });
       const next = [...startList.current, { press, on, state: "unknown" as const }].sort(
         (a, b) => a.press - b.press,
@@ -707,7 +735,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
         if (!gone.current) {
           const { home, path, product, bots } = was;
           const bring = { home, product, bots, ...(path === undefined ? {} : { path }) };
-          addStart(mine.run, mine.engine, sentOn, ref, bring);
+          addStart(mine.run, mine.engine, sentOn, ref, bring, mine.stopped);
         }
         if (bound.current === mine && held.current !== null)
           put({ ...held.current, starting: false, unconfirmed: true });
@@ -860,6 +888,9 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     put({ ...rest, stopped: true });
     const mine = bound.current;
     if (mine !== null) mine.stopped = true;
+    // A start whose answer was lost keeps the press, for the import it may turn out to have made.
+    const unresolved = mine === null ? undefined : startHolds.current.get(mine.run);
+    if (unresolved !== undefined) unresolved.stopAsked = true;
     const going = was.current ?? was.unsettled ?? null;
     if (going !== null && mine !== null) stopOnce(going, mine.engine);
   }, [put, stopOnce]);
@@ -1062,57 +1093,74 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       if (hold?.ref == null || hold.busy || engineOf(now) !== hold.on) return;
       const on = connectionKey(now);
       hold.busy = true;
-      let found: { state: string; importId?: string };
+      let answer: unknown;
       try {
-        found = await bridge.invoke({
+        answer = await bridge.invoke({
           type: "importStarted",
           ref: hold.ref,
           stamp: { gatewayId: now.gatewayId, target: now.target, hello: now.hello },
         });
       } catch {
-        hold.busy = false;
-        return;
+        // Not read: it stays as it was, and is read again on the next return to its engine.
+        answer = undefined;
       }
       hold.busy = false;
       // Closed, or the shell gone, while it was read: nothing changes.
       if (gone.current || startHolds.current.get(press) !== hold) return;
+      // An answer that isn't one of the host's: not read, as above.
+      const found = startFound(answer);
+      if (found === null) return;
       if (found.state === "gone") {
         // Never to be known from here: a notice that offered more goes; one that didn't stays.
         hold.ref = null;
         if (hold.offered) dropStart(press);
         return;
       }
-      if (found.state === "started" && found.importId !== undefined) {
+      if (found.state === "started") {
+        const { importId } = found;
         dropStart(press);
         // Followed from here as any run is: as the bringing over held, while it is that one or
         // none is held, never in a newer run's place.
         if (!ownRun(press)) return;
+        // A Stop pressed while it was starting goes to this import only, once, and only while it
+        // still runs; one that already ended is shown as it ended.
+        let stopped = false;
+        if (hold.stopAsked) {
+          try {
+            stopped =
+              (await bridge.invoke({ type: "importResult", importId })).status === "running";
+          } catch {
+            stopped = false;
+          }
+          if (gone.current || !ownRun(press)) return;
+        }
         const mine: Bound = {
           engine: hold.on,
           run: press,
           reading: false,
           again: false,
-          stopped: false,
+          stopped,
         };
         if (bound.current?.run !== press) {
           unbind();
           bound.current = mine;
           rechecks.current = 0;
           failures.current = 0;
-        }
+        } else bound.current.stopped = stopped;
         const { home, path, product, bots } = hold.bring;
         put({
           home,
           ...(path === undefined ? {} : { path }),
           product,
           bots,
-          current: found.importId,
+          current: importId,
           starting: false,
-          stopped: false,
+          stopped,
           undoing: false,
           on: hold.on,
         });
-        void check();
+        if (stopped) stopOnce(importId, hold.on);
+        void check().catch(() => {});
         return;
       }
       if (found.state === "refused" || found.state === "settled") {
@@ -1131,7 +1179,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       hold.offered = true;
       setStartState(press, "preventable");
     },
-    [bridge, dropStart, put, check, setStartState, unbind],
+    [bridge, dropStart, put, check, setStartState, unbind, stopOnce],
   );
 
   /**
@@ -1156,7 +1204,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       if (hold.on !== engine || hold.ref === null || hold.busy) continue;
       if (onConnection === hold.sentOn || hold.triedOn === onConnection) continue;
       hold.triedOn = onConnection;
-      void readStart(press);
+      void readStart(press).catch(() => {});
     }
   }, [engine, onConnection, starts, readStart, setStartState]);
 
@@ -1186,7 +1234,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       hold.busy = false;
       if (gone.current || startHolds.current.get(press) !== hold) return;
       hold.triedOn = connectionKey(bridge.getState().connection);
-      await readStart(press);
+      await readStart(press).catch(() => {});
     },
     [bridge, readStart, setStartState],
   );

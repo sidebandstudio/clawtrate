@@ -1358,6 +1358,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
      */
     function recovering(answers: Record<string, Array<unknown | Error | "wait">> = {}) {
       const steps: Step[] = [];
+      const unscripted: string[] = [];
       const waiting: Array<() => void> = [];
       let presses = 0;
       const run = bridged((step) => {
@@ -1369,7 +1370,13 @@ describe("where a bringing over is shown, and what it says it did", () => {
           });
         if (step.type === "importStarted" || step.type === "importSettle") {
           steps.push(step);
-          const next = answers[`${step.type} ${step.ref}`]?.shift();
+          const scripted = answers[`${step.type} ${step.ref}`];
+          // A lookup no test scripted is refused, never answered: it can't pass for an answer.
+          if (scripted === undefined || scripted.length === 0) {
+            unscripted.push(`${step.type} ${step.ref}`);
+            return Promise.reject(new Error(`unscripted ${step.type}`));
+          }
+          const next = scripted.shift();
           if (next === "wait")
             return new Promise((go) => waiting.push(() => go({ state: "no-receipt" })));
           if (next instanceof Error) return Promise.reject(next);
@@ -1377,7 +1384,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
         }
         return undefined;
       });
-      return { run, steps, waiting };
+      return { run, steps, waiting, unscripted };
     }
     const read = (state: string, importId?: string) => ({
       state,
@@ -1498,9 +1505,11 @@ describe("where a bringing over is shown, and what it says it did", () => {
 
     it("an old notice never acts on a newer run: started, it only goes; refused, it offers no Try again", async () => {
       const second = "2".repeat(32);
-      const { run } = recovering({
+      const third = "3".repeat(32);
+      const { run, steps, unscripted } = recovering({
         [`importStarted ${REF}`]: [read("started", "import-9")],
         [`importStarted ${second}`]: [read("refused")],
+        [`importStarted ${third}`]: [read("no-receipt")],
       });
       run.hold.start("home", "openclaw", [BOT]);
       await settle();
@@ -1512,14 +1521,130 @@ describe("where a bringing over is shown, and what it says it did", () => {
       run.move(1, 2);
       await settle();
       await settle();
-      // The first is gone, the second says it didn't start, with no Try again; the newest run is
-      // as it was, and nothing was read of it.
+      // Each was read once, and every read was scripted and answered before the test ends.
+      expect(steps.map((step) => step.ref)).toEqual([REF, second, third]);
+      expect(unscripted).toEqual([]);
+      // The first is gone, the second says it didn't start, with no Try again; the newest, the
+      // run held, offers Prevent; the run held is as it was, and no import of an older start is
+      // followed in its place.
       expect(run.hold.starts.map((each) => [each.state, each.canRetry])).toEqual([
         ["refused", false],
-        ["unknown", false],
+        ["preventable", false],
       ]);
       expect(run.hold.run).toBe(newest);
       expect(of(run.calls, "importResult")).toEqual([]);
+    });
+
+    it.each(["running", "done"] as const)(
+      "carries out a Stop pressed while the start was pending once its import is found, only while it runs: %s",
+      async (status) => {
+        let answerStart!: (value: unknown) => void;
+        const run = bridged((step) => {
+          if (step.type === "importStart") return new Promise((resolve) => (answerStart = resolve));
+          if (step.type === "importStarted") return Promise.resolve(read("started", "import-9"));
+          if (step.type === "importResult")
+            return Promise.resolve({ ...doneAs("import-9", [BOT.source]), status });
+          return undefined;
+        });
+        run.hold.start("home", "openclaw", [BOT]);
+        await settle();
+        // Stop while it starts: no import to stop yet.
+        run.hold.stop();
+        answerStart({ importId: null, unconfirmed: true, ref: REF });
+        await settle();
+        expect(of(run.calls, "importStop")).toEqual([]);
+        run.move(1, 2);
+        for (let i = 0; i < 4; i++) await settle();
+        if (status === "running") {
+          // Exactly one stop, for that import, and it shows as a stopped import does.
+          expect(of(run.calls, "importStop")).toEqual(["1 importStop import-9"]);
+          expect(run.hold.run).toMatchObject({ current: "import-9", stopped: true });
+        } else {
+          // Already ended: nothing is sent, and it is shown as it ended.
+          expect(of(run.calls, "importStop")).toEqual([]);
+          expect(run.hold.run).toMatchObject({ stopped: false, result: { status: "done" } });
+        }
+      },
+    );
+
+    it("sends a Stop only to the start it was pressed for, with two on screen", async () => {
+      const second = "2".repeat(32);
+      let answerSecond!: (value: unknown) => void;
+      let starts = 0;
+      const run = bridged((step) => {
+        if (step.type === "importStart")
+          return ++starts === 1
+            ? Promise.resolve({ importId: null, unconfirmed: true, ref: REF })
+            : new Promise((resolve) => (answerSecond = resolve));
+        if (step.type === "importStarted")
+          return Promise.resolve(
+            read("started", step.ref === REF ? "import-first" : "import-second"),
+          );
+        if (step.type === "importResult")
+          return Promise.resolve({ ...doneAs(step.importId!, [BOT.source]), status: "running" });
+        return undefined;
+      });
+      run.hold.start("home", "openclaw", [BOT]);
+      await settle();
+      run.hold.start("home", "openclaw", [SCOUT]);
+      await settle();
+      // Stop pressed for the second, while it starts.
+      run.hold.stop();
+      answerSecond({ importId: null, unconfirmed: true, ref: second });
+      await settle();
+      run.move(1, 2);
+      for (let i = 0; i < 4; i++) await settle();
+      expect(of(run.calls, "importStop")).toEqual(["1 importStop import-second"]);
+    });
+
+    it("keeps a start unknown, offering nothing new and throwing nothing, when its read is no answer, another shape, or refused", async () => {
+      const odd: unknown[] = [
+        undefined,
+        null,
+        "started",
+        7,
+        {},
+        [read("settled")],
+        { state: "started" },
+        { state: "started", importId: "" },
+        { state: "started", importId: 9 },
+        { state: "later" },
+        // A host that doesn't know the read.
+        Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" }),
+      ];
+      for (const answer of odd) {
+        const { run, steps } = recovering({ [`importStarted ${REF}`]: [answer] });
+        run.hold.start("home", "openclaw", [BOT]);
+        await settle();
+        run.move(1, 2);
+        await settle();
+        await settle();
+        expect(steps, String(answer)).toHaveLength(1);
+        expect(run.hold.starts, String(answer)).toEqual([
+          { press: 1, state: "unknown", canRetry: false },
+        ]);
+        expect(run.hold.run, String(answer)).toMatchObject({ unconfirmed: true });
+        // Not read again on that connection.
+        run.move(1, 2);
+        await settle();
+        expect(steps, String(answer)).toHaveLength(1);
+      }
+    });
+
+    it("changes nothing, and throws nothing, when a read's answer comes after the shell has gone", async () => {
+      const { run, steps, waiting } = recovering({ [`importStarted ${REF}`]: ["wait"] });
+      run.hold.start("home", "openclaw", [BOT]);
+      await settle();
+      run.move(1, 2);
+      await settle();
+      expect(steps).toHaveLength(1);
+      const before = run.hold.starts;
+      harness.unmount();
+      for (const go of waiting) go();
+      await settle();
+      await settle();
+      expect(run.hold.starts).toBe(before);
+      expect(of(run.calls, "importRelease")).toEqual([]);
     });
 
     it("drops the notice that offered Prevent once the host can't say any more, and keeps one that offered nothing", async () => {

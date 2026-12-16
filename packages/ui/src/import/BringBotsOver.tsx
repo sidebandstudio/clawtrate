@@ -1044,7 +1044,7 @@ export function BringNotice({
           type="button"
           className="button"
           data-size="sm"
-          onClick={() => void starts!.prevent(start.press)}
+          onClick={() => void starts!.prevent(start.press).catch(() => {})}
         >
           {W.preventLateStart}
         </button>
