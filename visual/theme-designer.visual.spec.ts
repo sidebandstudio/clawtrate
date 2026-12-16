@@ -119,8 +119,11 @@ for (const size of [WIDE, PHONE]) {
         await scale.hover();
         await expect(tip).toBeVisible();
         await expect(tip).toHaveText("Take extra time to review the whole design.");
-        await picture(card, `theme-designer-quality-max-${theme}-${size.name}.png`);
+        // The pointer leaves and the tip shuts; the picture waits for that, never catching it
+        // on the way.
+        await page.mouse.move(0, 0);
         await expect(tip).toBeHidden();
+        await picture(card, `theme-designer-quality-max-${theme}-${size.name}.png`);
 
         // From the box, Tab reaches the scale, which opens the tip; each arrow moves one stop.
         const box = card.getByRole("textbox", { name: "Describe a theme" });
@@ -151,6 +154,7 @@ for (const size of [WIDE, PHONE]) {
           );
         });
         expect(Math.abs(slack)).toBeLessThan(2);
+        // Open by keyboard focus, which the picture's own move of the pointer leaves alone.
         await picture(card, `theme-designer-quality-low-${theme}-${size.name}.png`);
 
         // A question carries the level on the scale as it is sent.
