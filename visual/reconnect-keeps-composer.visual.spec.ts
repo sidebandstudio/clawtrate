@@ -418,7 +418,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     await fullDraft(page);
     const from = (await commands(page)).length;
     await drop(page);
-    await page.locator(".rail-top").getByRole("button", { name: "Routines" }).click();
+    await page.locator(".rail-routines").getByRole("button", { name: "Routines" }).click();
     await expect(page.getByTestId("routines-view")).toBeVisible();
     await page
       .getByTestId("bot-list")
@@ -484,7 +484,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
       ]);
     await expect(page.locator(".composer .attachments")).toContainText("disk-notes.txt");
     await drop(page);
-    await page.locator(".rail-top").getByRole("button", { name: "Routines" }).click();
+    await page.locator(".rail-routines").getByRole("button", { name: "Routines" }).click();
     await expect(page.getByTestId("routines-view")).toBeVisible();
     // Settings > Updates: restarting asks first, the file still counted though no composer shows.
     await page.keyboard.press("ControlOrMeta+,");

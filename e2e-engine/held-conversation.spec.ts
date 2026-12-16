@@ -36,6 +36,11 @@ const botRow = (page: Page, bot: string) =>
 async function openMain(page: Page, bot: string, url = own.url): Promise<void> {
   await page.goto(url);
   await botRow(page, bot).click();
+  // The bot opens where it was left; Main in its tasks is its main conversation.
+  await page
+    .getByRole("list", { name: `${bot}'s tasks` })
+    .getByTestId("main-task")
+    .click();
   await expect(transcript(page)).toBeVisible();
 }
 
