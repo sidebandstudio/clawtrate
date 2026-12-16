@@ -83,6 +83,7 @@ import {
 import {
   FAILING_TASK,
   OPEN_TASK,
+  crowdBots,
   fixtureBots,
   fixtureTasks,
   MAIN_BOT,
@@ -213,6 +214,8 @@ export const SCENES = [
   "phone-code",
   "devices-asking",
   "device-notice",
+  "bots-16",
+  "bots-100",
   ...LIVE_SCENES,
   ...RAIL_SCENES,
   ...ACTION_SCENES,
@@ -774,6 +777,13 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
     case "empty":
       return {
         initial: { ...initialState, connection: connected, discovery: base.discovery },
+        steps: [],
+      };
+    // The bot list at scale: the scene's bots and more, to 16 and to 100 (`crowdBots`).
+    case "bots-16":
+    case "bots-100":
+      return {
+        initial: { ...base, bots: crowdBots(base.bots, name === "bots-16" ? 16 : 100) },
         steps: [],
       };
     case "partial":

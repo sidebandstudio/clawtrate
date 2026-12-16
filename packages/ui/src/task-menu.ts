@@ -212,10 +212,9 @@ export const SETTLE_SAID = {
 
 /**
  * Why the circle settles nothing on a task with something running, queued or waiting: only the
- * menu's "Stop and settle…" ends a run.
+ * menu's "Stop and settle…" ends a run. Nothing failed, so it is said plainly, without a name.
  */
-export const settleBusy = (title: string) =>
-  couldnt(SETTLE_FAILED.archive(title), new Error(ACTIVE_RUN_MESSAGE));
+export const SETTLE_BUSY = ACTIVE_RUN_MESSAGE;
 
 /** What a refused settle or reopen failed to do, as "Couldn't …" says it. */
 export const SETTLE_FAILED = {

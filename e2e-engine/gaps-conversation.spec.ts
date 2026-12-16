@@ -359,11 +359,11 @@ test("the conversation keeps its width and the work panel becomes a drawer", asy
     const conversation = await page.locator(".conversation").boundingBox();
     expect(conversation!.width, `conversation width at ${width}px`).toBeGreaterThanOrEqual(440);
   }
-  // Work docks when the conversation keeps 600px: from a 1240px window.
+  // Work docks when the conversation keeps 568px beside its 392px: from a 1240px window.
   await page.setViewportSize({ width: 1240, height: 800 });
   await expect(page.getByTestId("work-panel")).not.toHaveAttribute("role", "dialog");
   const docked = await page.locator(".conversation").boundingBox();
-  expect(docked!.width, "conversation beside docked Work").toBeGreaterThanOrEqual(600);
+  expect(docked!.width, "conversation beside docked Work").toBeGreaterThanOrEqual(568);
   await page.setViewportSize({ width: 1239, height: 800 });
   await expect(page.getByTestId("work-panel")).toHaveAttribute("role", "dialog");
   // Narrow: Escape closes the drawer.

@@ -134,9 +134,42 @@ test.describe("the Files tab", () => {
     await expect(changed).toHaveText(["usage.png", "disk-2026-11-16.md", "media-box.md"]);
     const read = filesPanel(page).getByRole("list", { name: "Read" }).locator(".file-name");
     await expect(read.first()).toHaveText("transcode.log");
-    await expect(filesPanel(page).locator(".file-row").last()).toContainText("Otto's workspace");
+    await expect(filesPanel(page).locator(".file-row").last()).toHaveAccessibleName(
+      "Otto's workspace, all files, by folder",
+    );
     await expect(row(page, "disk-2026-11-16.md")).toHaveAccessibleName(
       /^disk-2026-11-16\.md, in notes, 293 B, changed .+, changed last run$/,
+    );
+  });
+
+  test("Workspace is one row held at the Library's foot: the folder, its word and the chevron, named in full; the lists scroll above it", async ({
+    page,
+  }) => {
+    await openFixture(page, `${FILES}&files=loaded`, "light");
+    await listed(page);
+    const foot = filesPanel(page).locator(".files-foot");
+    const workspace = foot.getByRole("button", { name: "Otto's workspace, all files, by folder" });
+    await expect(workspace).toHaveText("Workspace");
+    await expect(foot.getByRole("heading")).toHaveCount(0);
+    await expect(foot.locator(".file-row")).toHaveCount(1);
+    const bottoms = () =>
+      page.evaluate(() => {
+        const pane = document.querySelector(".work-sections")!;
+        const held = document.querySelector(".files-foot")!;
+        return {
+          pane: Math.round(pane.getBoundingClientRect().bottom),
+          foot: Math.round(held.getBoundingClientRect().bottom),
+          scrolls: pane.scrollHeight > pane.clientHeight,
+        };
+      });
+    const before = await bottoms();
+    expect(before.scrolls).toBe(true);
+    expect(before.foot).toBe(before.pane);
+    await page.locator(".work-sections").evaluate((pane) => pane.scrollTo({ top: 120 }));
+    await expect.poll(async () => (await bottoms()).foot).toBe(before.pane);
+    // Last in the keyboard's order, as it was.
+    await expect(filesPanel(page).locator(".file-row").last()).toHaveAccessibleName(
+      "Otto's workspace, all files, by folder",
     );
   });
 
@@ -569,7 +602,9 @@ test.describe("the Files tab", () => {
   }) => {
     await openFixture(page, `${FILES}&files=loaded`, "light");
     await listed(page);
-    await filesPanel(page).locator(".file-row", { hasText: "Otto's workspace" }).click();
+    await filesPanel(page)
+      .getByRole("button", { name: "Otto's workspace, all files, by folder" })
+      .click();
     await expect(page.getByRole("heading", { name: "Otto's workspace" })).toBeFocused();
     const names = filesPanel(page).locator(".file-list .file-name");
     await expect(names).toHaveText(["charts", "logs", "notes", "AGENTS.md", "inventory.md"]);

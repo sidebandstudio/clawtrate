@@ -8,6 +8,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { JOB_CHANGED, type InstructionRead } from "../packages/core/src/index.ts";
 import { botFile, botNamed } from "./bot-folder.ts";
 import { command, seedBot } from "./seed.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 const JOB = "Keeps my reading list and tells me what to read next.";
@@ -24,7 +25,7 @@ const replies = (page: Page) => page.getByTestId("transcript").getByText(HELLO, 
 async function openSettings(page: Page) {
   if (!(await page.getByTestId("work-panel").isVisible()))
     await page.keyboard.press("ControlOrMeta+\\");
-  await page.getByRole("button", { name: "Bot settings" }).click();
+  await openBotSettings(page);
 }
 
 /** The bot's `SOUL.md` saved as Personality saves it, from another window. */
