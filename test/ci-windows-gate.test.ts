@@ -122,6 +122,20 @@ describe("the windows job's gate", () => {
     expect(windows.if).toBe("needs.changes.outputs.windows == 'true'");
   });
 
+  it("counts folder replacements before and after a move among the ten required cases", () => {
+    const run = windows.steps.find((step) =>
+      step.run?.includes("vitest run ./packages/engine/test/bots/record.test.ts"),
+    )!.run!;
+    const filter = new RegExp(/-t "([^"]+)"/.exec(run)![1]!);
+    expect(
+      "at start moves only the folder it checked when the one at a removed bot's id is replaced before its move",
+    ).toMatch(filter);
+    expect(
+      "writes a moved bot's files only in the folder it checked, though another takes the new path after the check",
+    ).toMatch(filter);
+    expect(run).toContain("ran.numPassedTests !== 10 || ran.numFailedTests !== 0");
+  });
+
   it("names what each of the job's steps uses", () => {
     for (const step of windows.steps) {
       const text = stepText(step);

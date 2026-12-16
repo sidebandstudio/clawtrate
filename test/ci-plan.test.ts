@@ -85,6 +85,7 @@ describe("the plan", () => {
         "packages/machines/src/look.ts",
       ]),
     ).toEqual(engineOnly);
+    expect(pr(["packages/engine/test/bots/record.test.ts"])).toEqual(engineOnly);
     // The screenshot fixture loads the engine's wire, so a change to it redraws.
     expect(pr(["packages/engine/src/wire/frames.ts"])).toEqual({ ...engineOnly, visual: true });
     expect(pr(["packages/agents/src/text.ts"])).toEqual({ ...engineOnly, visual: true });
