@@ -6,7 +6,6 @@ import {
   cleanText,
   ProgramNotFoundError,
   SignInNeededError,
-  type AgentCommand,
   type AgentAdapter,
   type AgentEvent,
   type AgentSession,
@@ -51,6 +50,7 @@ import {
   WARNING_LINES_A_TURN,
 } from "../wire/frames.ts";
 import { signedInBy } from "../agents/installers.ts";
+import { withQuotes } from "./quotes.ts";
 import { whyNotRunnable } from "./commands.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
@@ -1291,20 +1291,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // with no note ahead: the program takes it as the command only at the start. How the message
       // came into the record decides, never how it reads: a task a bot started, a bot's message and
       // a check-in's run are never the person's command.
-      const listed = record.readers()["bot.commands"]?.({ botId: task.botId });
-      const offered =
-        listed !== undefined && "value" in listed
-          ? (listed.value as { commands: AgentCommand[] }).commands
-          : [];
       const command =
-        record.view((state) => state.sentByClient(message.id)) &&
-        runsCommand(message.text, offered);
+        !message.quotes?.length &&
+        record.view(
+          (state) => state.sentByClient(message.id) && runsCommand(state, task.botId, message.text),
+        );
       const note = command ? undefined : situation?.note(task, held.told);
       if (note !== undefined) turn.told = note.told;
       // A message another bot's agent sent says whose it is, even once that bot is gone; a run of
       // a check-in the bot scheduled is its own words from before.
       const from = record.shell().bots.find((each) => each.id === message.fromBot);
-      const body = guardMark(message.text);
+      const body = guardMark(withQuotes(message.text, message.quotes));
       const ownCheckIn = message.checkInId !== null && message.fromBot === task.botId;
       const checkIn = ownCheckIn
         ? record.view((state) => state.checkIn(message.checkInId as string))
@@ -1425,7 +1422,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             const steered = message === undefined ? [] : given(turn, message);
             const links = turnLinks(message?.links ?? []);
             const input = {
-              text: guardMark(text),
+              text: guardMark(withQuotes(text, message?.quotes)),
               ...(steered.length > 0 && { files: steered }),
               ...(links.length > 0 && { links }),
             };

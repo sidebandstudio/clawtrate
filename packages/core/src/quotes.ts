@@ -26,6 +26,16 @@ export const MAX_QUOTE_TITLE_CHARS = 120;
 /** Conversations whose unsent passages one window keeps; past it, the oldest go. */
 export const MAX_QUOTED_DRAFTS = 16;
 
+export type ReplyQuote = {
+  messageId: string;
+  at: number;
+  text: string;
+  comment: string;
+  cut?: boolean;
+  /** Added by the engine when it records the message. */
+  from?: string;
+};
+
 export type Quote = {
   /** The item, as the reader names it. */
   title: string;

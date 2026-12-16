@@ -743,6 +743,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const lanShown = connection.lan && deviceId !== undefined ? lan?.shown() : undefined;
     send(connection, {
       t: "welcome",
+      replyQuotes: true,
       ...welcomed,
       scopes: [...scopes],
       ...session,

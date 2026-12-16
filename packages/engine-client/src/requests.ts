@@ -111,7 +111,7 @@ export function createRequests(prefix: string) {
     ) {
       return new Promise<unknown>((resolve, reject) => {
         if (send === null) return reject(new Error(NOT_CONNECTED));
-        const frame = { t, id: `${prefix}:${++count}`, kind, payload };
+        const frame = { t, id: went.id ?? `${prefix}:${++count}`, kind, payload };
         went.id = frame.id;
         const entry: Pending = { frame, went, once, resolve, reject };
         pending.set(frame.id, entry);
@@ -164,9 +164,19 @@ export function createRequests(prefix: string) {
       });
     },
     /** On a new connection: everything still waiting goes (again), but what goes only once. */
-    resend(send: (frame: Request) => void) {
+    resend(send: (frame: Request) => void, replyQuotes: boolean) {
       for (const entry of pending.values()) {
         if (entry.once || entry.oneShot === true) continue;
+        if (
+          !replyQuotes &&
+          entry.frame.kind === "message.send" &&
+          Array.isArray(entry.frame.payload.quotes) &&
+          entry.frame.payload.quotes.length
+        ) {
+          pending.delete(entry.frame.id);
+          entry.reject(new OutcomeUnknownError());
+          continue;
+        }
         send(entry.frame);
         entry.went.sends += 1;
       }

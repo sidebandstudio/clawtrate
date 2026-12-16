@@ -4,6 +4,7 @@
 
 import type { HelpSubject } from "./diagnostics-bot.ts";
 import type { LateChoice } from "./late-questions.ts";
+import { MAX_QUOTES, MAX_QUOTE_CHARS, type ReplyQuote } from "./quotes.ts";
 import { asRecord } from "./mapping.ts";
 import type {
   TaskModelPatch,
@@ -367,6 +368,7 @@ export type BridgeCommand =
       attachmentIds: string[];
       /** The gateway's id of the message this one replies to (F-067). */
       replyToId?: string;
+      quotes?: ReplyQuote[];
       /**
        * The keys of the tasks the composer's chips link. A host that lets a message's bot read
        * what it links reads them here, never from the text; a gateway ignores them.
@@ -431,7 +433,7 @@ export type BridgeCommand =
   | { type: "cancelQueued"; key: string; messageId: string }
   | { type: "sendQueuedNow"; key: string; messageId: string }
   /** Take a held or queued message back to edit it: its words and files, files held again under new ids. */
-  | { type: "takeBackMessage"; key: string; messageId: string }
+  | { type: "takeBackMessage"; key: string; messageId: string; replyQuotes?: true }
   /**
    * On the engine: end a sent message's link to a thread (`taskId`), held to where the chip was
    * drawn (`stamp`). The message stays; its chip says the thread is no longer linked.
@@ -2281,6 +2283,20 @@ function sidebarChange(value: unknown): SidebarChange {
   }
 }
 
+function replyQuotes(value: unknown): ReplyQuote[] {
+  if (!Array.isArray(value) || value.length > MAX_QUOTES) throw new Error("invalid quotes");
+  return value.map((entry: unknown) => {
+    const quote = record(entry, "quote");
+    return {
+      messageId: id(quote.messageId, "message id"),
+      at: count(quote.at, Number.MAX_SAFE_INTEGER, "quote start"),
+      text: shortText(quote.text, MAX_QUOTE_CHARS, "quote"),
+      comment: shortText(quote.comment, MAX_QUOTE_CHARS, "comment"),
+      ...(quote.cut === true && { cut: true }),
+    };
+  });
+}
+
 function messageText(value: unknown): string {
   if (typeof value !== "string" || value.length > MAX_MESSAGE_CHARS)
     throw new Error("invalid text");
@@ -3377,6 +3393,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.replyToId !== undefined
           ? { replyToId: id(command.replyToId, "message id") }
           : {}),
+        ...(command.quotes !== undefined && { quotes: replyQuotes(command.quotes) }),
         ...linkKeysOf(command.linkKeys),
       };
     }
@@ -3513,6 +3530,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         key: sessionKey(command.key),
         messageId: id(command.messageId, "message id"),
+        ...(command.type === "takeBackMessage" &&
+          command.replyQuotes === true && { replyQuotes: true as const }),
       };
     case "unlinkThread":
       return {
@@ -4792,6 +4811,8 @@ class ViewerSession implements BridgeSession {
       case "dismissCheckInSave":
         return client.dismissCheckInSave(command.saveId);
       case "sendMessage": {
+        if (command.quotes?.length)
+          throw new Error("This connection cannot send quotes from replies.");
         const key = this.mine(command.key);
         if (command.attachmentIds.length > 0 && !policy.attachments) {
           throw new Error("This host does not take files.");
