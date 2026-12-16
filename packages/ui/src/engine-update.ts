@@ -10,55 +10,61 @@ export const ENGINE_RESTARTING = "Engine restarting…";
 /** `engineBehind`'s answer: the engine's computer and version, and the app's. */
 type Behind = { computer: string; version: string; app: string };
 
+/** A card's one grey sentence; a pair has `clawtrate-engine update` between its halves. */
+export type EngineLine = string | readonly [string, string];
+
 export type EngineCard = {
   title: string;
-  line?: string;
-  /** "Run `clawtrate-engine update` on {computer}.", led by "Or run" beside Update engine. */
-  command?: { lead: "Or run" | "Run"; on: string };
+  line?: EngineLine;
   /** `update` waits for the bots at work, `now` stops them, `dismiss` puts the state away. */
   actions: Array<{ label: string; send: "update" | "now" | "dismiss"; filled?: true }>;
   busy?: true;
 };
 
-/** Each reason's grey sentence, and what it leaves the person: Try again, the command, or none. */
+/** Each reason's grey sentence, and whether Try again can help. */
 const FAILURES: Record<
   EngineUpdateFailure,
-  { why: (on: string, On: string) => string; then: "retry" | "command" | null }
+  { why: (on: string, On: string) => EngineLine; retry: boolean }
 > = {
-  "no-feed": { why: () => "Couldn't reach the update server.", then: "retry" },
+  "no-feed": { why: () => "Couldn't reach the update server.", retry: true },
   "bad-signature": {
     why: () => "The download wasn't signed by Clawtrate, so it wasn't installed.",
-    then: "retry",
+    retry: true,
   },
-  "bad-feed": { why: () => "The update server's answer couldn't be read.", then: "retry" },
-  "no-file": { why: () => "There's no engine release for this kind of computer yet.", then: null },
-  "not-newer": { why: () => "The newest release is older than this engine.", then: null },
-  "bad-download": { why: () => "The download didn't finish intact.", then: "retry" },
+  "bad-feed": { why: () => "The update server's answer couldn't be read.", retry: true },
+  "no-file": {
+    why: () => "There's no engine release for this kind of computer yet.",
+    retry: false,
+  },
+  "not-newer": { why: () => "The newest release is older than this engine.", retry: false },
+  "bad-download": { why: () => "The download didn't finish intact.", retry: true },
   "bad-package": {
     why: () => "The download didn't pass its checks, so it wasn't installed.",
-    then: "retry",
+    retry: true,
   },
-  busy: { why: (on) => `Another update is already running on ${on}.`, then: "retry" },
+  busy: { why: (on) => `Another update is already running on ${on}.`, retry: true },
   root: {
     why: () => "The engine runs as an administrator account, so it can't update itself.",
-    then: null,
+    retry: false,
   },
   "not-supported": {
-    why: (_, On) => `${On} can't update its engine from the app.`,
-    then: "command",
+    why: (_, On) => [`${On} can't update its engine from the app, so run `, " there."],
+    retry: false,
   },
   "not-available": {
-    why: (on) => `This engine is too old to update from the app. Update it once from ${on}.`,
-    then: "command",
+    why: (on) => ["This engine is too old to update from the app, so run ", ` on ${on} once.`],
+    retry: false,
   },
-  "not-allowed": { why: () => "This device isn't allowed to update the engine.", then: null },
-  "not-connected": { why: () => "The engine isn't connected.", then: "retry" },
-  "not-running": { why: () => "The engine hasn't come back after 5 minutes.", then: "retry" },
+  "not-allowed": { why: () => "This device isn't allowed to update the engine.", retry: false },
+  "not-connected": { why: () => "The engine isn't connected.", retry: true },
+  "not-running": { why: () => "The engine hasn't come back after 5 minutes.", retry: true },
+  // The command refuses an engine not installed from a release too.
   "not-packaged": {
-    why: () => "This engine wasn't installed from a release, so it can't update itself.",
-    then: "command",
+    why: () =>
+      "This engine wasn't installed from a release, so update it the way it was installed.",
+    retry: false,
   },
-  failed: { why: (on) => `A file of the engine's on ${on} couldn't be changed.`, then: "retry" },
+  failed: { why: (on) => `A file of the engine's on ${on} couldn't be changed.`, retry: true },
 };
 
 const TRY_AGAIN = { label: "Try again", send: "update", filled: true } as const;
@@ -126,13 +132,11 @@ export function engineCard(
         actions: [TRY_AGAIN],
       };
     case "failed": {
-      const { why, then } = FAILURES[update.reason];
+      const { why, retry } = FAILURES[update.reason];
       return {
         title: "Couldn't update the engine.",
-        // Only while the engine answers does the app know the version it is still on.
-        line: why(on, On) + (behind ? ` ${On} is still on ${behind.version}.` : ""),
-        ...(then === "command" && { command: { lead: "Run", on } }),
-        actions: then === "retry" ? [TRY_AGAIN] : [],
+        line: why(on, On),
+        actions: retry ? [TRY_AGAIN] : [],
       };
     }
   }
@@ -152,11 +156,8 @@ export function engineCard(
   return {
     title: `Engine ${behind.version} is behind Clawtrate ${behind.app}`,
     line: names
-      ? names.one
-        ? `${names.who} is working. Updating now stops what it's doing.`
-        : `${names.who} are working. Updating now stops what they're doing.`
-      : `Updating restarts the engine on ${on}. It takes about a minute.`,
-    command: { lead: "Or run", on },
+      ? `${names.who} ${names.one ? "is working, so updating now stops it." : "are working, so updating now stops them."}`
+      : `Updating restarts the engine on ${on} for about a minute.`,
     actions: names
       ? [
           {

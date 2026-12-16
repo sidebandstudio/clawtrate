@@ -381,7 +381,7 @@ it("F-748: only an older release of a connected engine needs an update", () => {
   expect(engineBehind(gateway, app, host)).toBeNull();
 });
 
-it("F-748: an owner sees the command for a service on this Mac, but not the bundled engine", () => {
+it("F-748: an owner sees the update for a service on this Mac, but not the bundled engine", () => {
   const owner = { ...paired, computer: "this Mac", scopes: [...paired.scopes, "owner"] };
   const row = (connection: ConnectionState) => {
     const engine = engineBehind(connection, base, {
@@ -400,8 +400,8 @@ it("F-748: an owner sees the command for a service on this Mac, but not the bund
       }),
     ).replace(/<[^>]*>/g, "");
   };
-  expect(row(paired)).toContain("Or run clawtrate-engine update on Devbox.");
-  expect(row(owner)).toContain("Or run clawtrate-engine update on this Mac.");
+  expect(row(paired)).toContain("Updating restarts the engine on Devbox for about a minute.");
+  expect(row(owner)).toContain("Updating restarts the engine on this Mac for about a minute.");
   expect(row({ ...owner, bundledEngine: true })).toBe("");
   expect(row({ ...paired, bundledEngine: true })).toBe("");
 });

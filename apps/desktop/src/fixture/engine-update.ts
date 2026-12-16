@@ -22,6 +22,7 @@ const SCENES = {
   "no-feed": { phase: "failed", reason: "no-feed" },
   "not-available": { phase: "failed", reason: "not-available" },
   root: { phase: "failed", reason: "root" },
+  "not-packaged": { phase: "failed", reason: "not-packaged" },
 } satisfies Record<string, EngineUpdateState | undefined>;
 
 export type EngineUpdateScene = keyof typeof SCENES;

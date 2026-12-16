@@ -261,7 +261,8 @@ export function useDesktopUpdateSnapshot(
   useEffect(() => store.connect(), [store]);
   const engine = engineBehind(connection, reading.snapshot, info);
   const phase = engineUpdate?.phase;
-  const engineUpdating = phase === "waiting" || phase === "updating" || phase === "restarting";
+  // A wait for the bots can still be ended or hurried from the panel.
+  const engineUpdating = phase === "updating" || phase === "restarting";
   return {
     ...reading,
     ...(engine && { engine }),

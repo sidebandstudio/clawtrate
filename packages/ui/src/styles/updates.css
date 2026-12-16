@@ -160,7 +160,3 @@
 .engine-update .settings-actions {
   margin-top: var(--space-2);
 }
-
-.engine-update .settings-actions + small {
-  margin-top: var(--space-1);
-}

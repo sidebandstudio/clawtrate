@@ -40,7 +40,7 @@ export function updateEntry(
   s: DesktopUpdateSnapshot | null,
   pending: UpdateTrack | null = s?.pendingTrack ?? null,
   engineBehind = false,
-  /** The engine's own update is waiting for the bots, under way, or restarting the engine. */
+  /** The engine's own update is under way, or restarting the engine. */
   engineUpdating = false,
 ): UpdateEntry | null {
   const named = (text: string, version?: string, press: UpdateEntry["press"] = "updates") =>

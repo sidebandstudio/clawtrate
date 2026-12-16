@@ -357,7 +357,16 @@ export function EngineUpdate({
     <div className="settings-card-row engine-update" aria-busy={card.busy}>
       <div className="settings-card-text">
         <span className="settings-card-title">{card.title}</span>
-        {card.line && <small>{card.line}</small>}
+        {typeof card.line === "string" && <small>{card.line}</small>}
+        {typeof card.line === "object" && (
+          <small>
+            {card.line[0]}
+            <code>
+              <CommandText command="clawtrate-engine update" />
+            </code>
+            {card.line[1]}
+          </small>
+        )}
         {card.actions.length > 0 && (
           <div className="settings-actions">
             {card.actions.map(({ label, send, filled }) => (
@@ -384,15 +393,6 @@ export function EngineUpdate({
               </button>
             ))}
           </div>
-        )}
-        {card.command && (
-          <small>
-            {card.command.lead}{" "}
-            <code>
-              <CommandText command="clawtrate-engine update" />
-            </code>{" "}
-            on {card.command.on}.
-          </small>
         )}
       </div>
     </div>

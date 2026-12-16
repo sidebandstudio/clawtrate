@@ -51,11 +51,10 @@ function at(
 }
 
 describe("F-790: the engine's update card", () => {
-  it("offers Update engine while nothing runs, with the command beside it", () => {
+  it("offers Update engine while nothing runs, in one grey sentence", () => {
     expect(engineCard(behind, at())).toEqual({
       title: "Engine 0.0.9 is behind Clawtrate 0.1.0",
-      line: "Updating restarts the engine on Devbox. It takes about a minute.",
-      command: { lead: "Or run", on: "Devbox" },
+      line: "Updating restarts the engine on Devbox for about a minute.",
       actions: [{ label: "Update engine", send: "update", filled: true }],
     });
     // A check's answer, or an update that came back, is ready again; the notice says the latter.
@@ -69,14 +68,14 @@ describe("F-790: the engine's update card", () => {
 
   it("says who is working, and waits for them unless the person says now", () => {
     expect(engineCard(behind, at(undefined, 1))).toMatchObject({
-      line: "Pip is working. Updating now stops what it's doing.",
+      line: "Pip is working, so updating now stops it.",
       actions: [
         { label: "Update when it finishes", send: "update", filled: true },
         { label: "Update now", send: "now" },
       ],
     });
     expect(engineCard(behind, at(undefined, 2, "queued"))).toMatchObject({
-      line: "Pip and Otto are working. Updating now stops what they're doing.",
+      line: "Pip and Otto are working, so updating now stops them.",
       actions: [{ label: "Update when they finish" }, { label: "Update now" }],
     });
     expect(workingBots(at(undefined, 3, "waiting"))?.who).toBe("Pip, Otto and 1 more");
@@ -130,30 +129,36 @@ describe("F-790: the engine's update card", () => {
     });
   });
 
-  it("says why an update failed, and Try again, the command, or nothing", () => {
+  it("says why an update failed in one grey sentence, with Try again where it can help", () => {
     expect(engineCard(behind, at({ phase: "failed", reason: "no-feed" }))).toEqual({
       title: "Couldn't update the engine.",
-      line: "Couldn't reach the update server. Devbox is still on 0.0.9.",
+      line: "Couldn't reach the update server.",
       actions: [{ label: "Try again", send: "update", filled: true }],
     });
+    // The command inside the sentence, only where running it can help.
     expect(engineCard(behind, at({ phase: "failed", reason: "not-available" }))).toEqual({
       title: "Couldn't update the engine.",
-      line: "This engine is too old to update from the app. Update it once from Devbox. Devbox is still on 0.0.9.",
-      command: { lead: "Run", on: "Devbox" },
+      line: ["This engine is too old to update from the app, so run ", " on Devbox once."],
       actions: [],
     });
-    expect(engineCard(behind, at({ phase: "failed", reason: "root" }))).toMatchObject({
-      line: "The engine runs as an administrator account, so it can't update itself. Devbox is still on 0.0.9.",
-      actions: [],
-    });
-    // This Mac's own engine starts its sentence with its name.
     expect(
       engineCard(
         null,
         at({ phase: "failed", reason: "not-supported" }, 0, "done", { computer: "this Mac" }),
       ),
-    ).toMatchObject({ line: "This Mac can't update its engine from the app." });
-    // Gone past the wait: the version it is on isn't known.
+    ).toMatchObject({
+      line: ["This Mac can't update its engine from the app, so run ", " there."],
+      actions: [],
+    });
+    expect(engineCard(behind, at({ phase: "failed", reason: "not-packaged" }))).toEqual({
+      title: "Couldn't update the engine.",
+      line: "This engine wasn't installed from a release, so update it the way it was installed.",
+      actions: [],
+    });
+    expect(engineCard(behind, at({ phase: "failed", reason: "root" }))).toMatchObject({
+      line: "The engine runs as an administrator account, so it can't update itself.",
+      actions: [],
+    });
     expect(
       engineCard(
         null,
@@ -183,12 +188,13 @@ describe("F-790: the engine's update, drawn", () => {
     expect(filled(draw(at(undefined, 2), true))).toBe(0);
     expect(draw(at({ phase: "updating" }))).toContain('aria-busy="true"');
     expect(draw(at())).not.toContain("aria-busy");
-    expect(draw(at())).toContain("Or run <code>");
+    expect(draw(at())).not.toContain("clawtrate-engine");
+    expect(draw(at({ phase: "failed", reason: "not-available" }))).toContain("so run <code>");
   });
 });
 
 describe("F-790: the title bar's button and the window while it runs", () => {
-  it("reads Updating engine… and can't be pressed while it waits, updates or restarts", () => {
+  it("reads Updating engine… and can't be pressed while it updates or restarts", () => {
     expect(updateEntry(null, null, true, true)).toMatchObject({
       state: "engine-updating",
       text: "Updating engine…",
