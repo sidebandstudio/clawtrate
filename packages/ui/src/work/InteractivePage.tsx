@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import type { ChatFile } from "@clawtrate/core";
 import { HandedNote, useHandedText } from "../HandedPreview.tsx";
 import { CloseIcon, EyeIcon, DownloadIcon, ExpandIcon, RefreshIcon } from "../icons.tsx";
-import { useLiveFrame, useOnScreen } from "./PageFrame.tsx";
+import { useLiveFrame } from "./live-frame.ts";
+import { useOnScreen } from "./PageFrame.tsx";
 
 declare const __CLAWTRATE_PAGE_RUNTIME__: { frame: string; worker: string };
 
