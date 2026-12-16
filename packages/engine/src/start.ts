@@ -24,11 +24,9 @@ import {
   clearAttempt,
   CLOSED_MS,
   markOpened,
-  linksAgree,
   openForStart,
-  readSwitch,
   restoreOwn,
-  retireSwitch,
+  retireAtCommit,
   writeAttempt,
   type HomeLock,
   type Opened,
@@ -565,12 +563,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       await closedControl?.close();
       await closeServer(probe);
       clearAttempt(folder);
-      const pending = readSwitch(folder);
-      // Retired only with the links agreeing: an update that pointed `current` back meanwhile needs
-      // it, so the version it came from points `current` here again.
-      if (pending?.to === version && linksAgree(options.programRoot, version)) {
-        retireSwitch(folder, pending);
-      }
+      retireAtCommit(folder, version, options.programRoot);
     }
     const live = new Live();
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;

@@ -174,12 +174,18 @@ export interface PendingSwitch {
    * retires, once `to` has come up or the engine is back on `from`.
    */
   migrates?: boolean;
+  /**
+   * Set by an update sending the engine back to `from`, before any link moves: `to` may have
+   * committed just before it gave up. Until `from` runs, or points `current` at `to` again, `to`
+   * never retires it, so the version that reads the record is always pointed to again.
+   */
+  back?: boolean;
 }
 
 export function readSwitch(home: string): PendingSwitch | undefined {
   const said = readJson(join(home, SWITCH_FILE));
   if (said === undefined) return undefined;
-  const { from, to, kept, home: switched, schema, migrates } = said;
+  const { from, to, kept, home: switched, schema, migrates, back } = said;
   if (!isVersion(from) || !isVersion(to) || (kept !== undefined && !isVersion(kept))) {
     return undefined;
   }
@@ -191,6 +197,7 @@ export function readSwitch(home: string): PendingSwitch | undefined {
     home: switched,
     schema: schema as number,
     ...(migrates === false && { migrates: false }),
+    ...(back === true && { back: true }),
   };
 }
 
@@ -202,6 +209,18 @@ export function retireSwitch(home: string, named: { from: string; to: string }):
   const found = readSwitch(home);
   if (found?.from === named.from && found.to === named.to) {
     rmSync(join(home, SWITCH_FILE), { force: true });
+  }
+}
+
+/**
+ * At the commit of `version`, the switch to it is over: retired, unless an update is sending the
+ * engine back (`back`) or `current` no longer names it. Either way the version it came from, finding
+ * the record opened, points `current` here again.
+ */
+export function retireAtCommit(home: string, version: string, root: string | undefined): void {
+  const pending = readSwitch(home);
+  if (pending?.to === version && pending.back !== true && linksAgree(root, version)) {
+    retireSwitch(home, pending);
   }
 }
 
@@ -490,7 +509,8 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   const pending = readSwitch(home);
   if (
     pending !== undefined &&
-    (pending.from === version || (pending.to === version && pending.migrates !== false)) &&
+    (pending.from === version ||
+      (pending.to === version && pending.migrates !== false && pending.back !== true)) &&
     linksAgree(options.root, version)
   ) {
     retireSwitch(home, pending);
@@ -555,6 +575,11 @@ export function backFromNewer(home: string, options: StartOpen, _lock: HomeLock)
     return "restored";
   }
   if (schema > reads && marked && pending?.from === version && options.root !== undefined) {
+    // No longer sent back: `to`, which reads the record, retires the switch once it runs on it.
+    if (pending.back === true) {
+      const { back: _back, ...forward } = pending;
+      writeSwitch(forward);
+    }
     pointLink(options.root, "previous", version);
     pointLink(options.root, "current", pending.to);
     throw new NewerVersionError(recordPath, pending.to);

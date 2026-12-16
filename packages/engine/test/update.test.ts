@@ -31,12 +31,12 @@ import {
   backFromNewer,
   clearAttempt,
   HOME_LOCK,
-  linksAgree,
   markOpened,
   NewerVersionError,
   openedFor,
   openForStart,
   readSwitch,
+  retireAtCommit,
   retireSwitch,
   takeHomeLock,
   writeSwitch,
@@ -52,6 +52,7 @@ import {
   processStartedAt,
   runUpdate,
   swapLink,
+  switchSeam,
   teamRequirement,
   UPDATE_FEED,
   UPDATE_LOCK,
@@ -568,8 +569,7 @@ function engineOn(s: Stand, version: string): string | undefined {
 function commit(s: Stand, db: DatabaseSync, version: string): void {
   markOpened(db, SCHEMA_VERSION);
   clearAttempt(s.home);
-  const pending = readSwitch(s.home);
-  if (pending?.to === version && linksAgree(s.root, version)) retireSwitch(s.home, pending);
+  retireAtCommit(s.home, version, s.root);
 }
 
 /** Installs the service from the layout's running version, as a person would have. */
@@ -2215,6 +2215,77 @@ describe("a late commit with the run killed at its second restart", () => {
     expect(await s.update(["--back", "--json"], { version: "1.0.0" })).toBe("not-running");
     expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
   });
+});
+
+describe("a commit just before the update gives up on it, with `current` still at the new version", () => {
+  /** The stand's own answers, but none from 2.0.0 reaches this run: it gives up on 2.0.0. */
+  const deaf = (s: Stand): UpdateOptions["ask"] => {
+    const ask = s.options().ask;
+    return (home) =>
+      s.engine === "2.0.0" ? Promise.reject(new NoEngineError("no socket")) : ask(home);
+  };
+  /** The feed, and every address, answering 503: nothing of the network is there. */
+  const noNetwork = (s: Stand) => {
+    s.bodies.clear();
+    s.bodies.set(FEED, () => new Response(null, { status: 503 }));
+  };
+
+  for (const platform of ["linux", "darwin"] as const) {
+    it(`sends the engine on to it again, and it runs with no network, the run killed at its second restart, on ${platform}`, async () => {
+      const { s, path } = await migrating(SCHEMA_VERSION, platform);
+      if (platform === "darwin") launchd(s);
+      let restartsSeen = 0;
+      s.killedAfter = (command) =>
+        (command.includes("restart") || command[1] === "kickstart") && ++restartsSeen === 2;
+      // 2.0.0 commits on its first start, and retires the switch, current naming it.
+      void s.update(["--json"], { ask: deaf(s) });
+      await s.killed;
+      // 1.0.0 found the record opened by 2.0.0 and pointed current at it again: 2.0.0 runs it.
+      expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+      expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
+      expect(s.engine).toBe("2.0.0");
+      expect(s.refusedNewer).toEqual([]);
+      expect(openedFor(s.held!)).toBe(SCHEMA_VERSION);
+      s.revive();
+      noNetwork(s);
+      expect(await s.update(["--json"], { version: "2.0.0" })).toBe("no-feed");
+      expect(s.engine).toBe("2.0.0");
+      expect(readSwitch(s.home)).toBeUndefined();
+      expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+      s.held?.close();
+      s.held = undefined;
+      expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+    });
+
+    it(`killed between the links that send it back: the version that reads the record stays linked and runs, on ${platform}`, async () => {
+      const { s, path } = await migrating(SCHEMA_VERSION, platform);
+      if (platform === "darwin") launchd(s);
+      switchSeam.betweenLinks = () => {
+        s.dead = true;
+        s.died();
+        return new Promise<void>(() => {});
+      };
+      onTestFinished(() => (switchSeam.betweenLinks = undefined));
+      void s.update(["--json"], { ask: deaf(s) });
+      await s.killed;
+      // One link moved, the run gone: the system starts the service again on what `current` names.
+      s.engine = engineOn(s, readlinkSync(join(s.root, "current")));
+      expect(s.engine).toBe("2.0.0");
+      expect(s.refusedNewer).toEqual([]);
+      s.revive();
+      noNetwork(s);
+      const version = readlinkSync(join(s.root, "current"));
+      expect(await s.update(["--json"], { version })).toBe("no-feed");
+      expect(s.engine).toBe("2.0.0");
+      expect(readSwitch(s.home)).toBeUndefined();
+      expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+      expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
+      expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+      s.held?.close();
+      s.held = undefined;
+      expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+    });
+  }
 });
 
 describe("an update never leaves the engine down", () => {
