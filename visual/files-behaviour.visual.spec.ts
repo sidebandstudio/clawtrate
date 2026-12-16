@@ -772,6 +772,9 @@ test.describe("from a step to its file, and back", () => {
     await page.setViewportSize({ width: DRAWER.width, height: DRAWER.height });
     await openFixture(page, `${FILES}&files=loaded`, "light");
     await openRow(page, "media-box.md");
+    // The file's own controls come once it has loaded. Tabbing before that cycles fewer stops,
+    // and lands on a different control than a person who waited for the file would reach.
+    await expect(page.getByRole("button", { name: "Find in this file" })).toBeVisible();
     for (let i = 0; i < 10; i += 1) {
       await page.keyboard.press("Tab");
       expect(await page.evaluate(() => !!document.activeElement?.closest(".work-panel"))).toBe(
