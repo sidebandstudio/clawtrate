@@ -492,7 +492,7 @@ test.describe("1440", () => {
       `(store) => ({ ...store, routines: store.routines.map((each) =>
         each.id === "routine-digest" ? { ...each, lastRunAt: Date.now() - 60000 } : each) })`,
     );
-    await expect(rail(page, "Marlow")).toContainText("5:39 PM");
+    await expect(rail(page, "Marlow").locator(".task-time")).toHaveText("1m");
     await expect(when).toHaveText("Marlow · Today 8:00 AM");
   });
 
