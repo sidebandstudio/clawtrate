@@ -10,7 +10,8 @@
     - listitem:
       - list "Bot list":
         - listitem:
-          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "Juniper, 3 tasks, unread, research": Juniper
+          - button "More for Juniper"
         - listitem:
           - button "Marlow, editing": Marlow editing
         - listitem:
