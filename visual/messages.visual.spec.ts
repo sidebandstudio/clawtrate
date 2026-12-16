@@ -1431,6 +1431,8 @@ const barCovers = (message: Locator) =>
       } else if (over(bubble.getBoundingClientRect()))
         covered.push(`other: ${bubble.textContent?.slice(0, 40)}`);
     }
+    for (const file of unit.querySelectorAll(".bot-files"))
+      if (over(file.getBoundingClientRect())) covered.push("attached file");
     const hit = document.elementFromPoint((bar.left + bar.right) / 2, (bar.top + bar.bottom) / 2);
     if (!hit?.closest(".msg-actions")) covered.push(`centre: ${hit?.className}`);
     return covered;
@@ -1439,6 +1441,25 @@ const barCovers = (message: Locator) =>
 for (const size of [WIDE, SIZES.find((each) => each.name === "1100")!, PHONE]) {
   test.describe(`bot message actions at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
+
+    test("F-066: holding or hovering a reply ending in a study page leaves its controls clickable", async ({
+      page,
+    }) => {
+      await open(page, "page-study", "dark");
+      const sheet = page.getByTestId("interactive-page");
+      const message = page.getByTestId("message").filter({ has: sheet });
+      await expect(sheet.frameLocator("iframe").getByRole("heading")).toBeVisible();
+      await settle(page);
+      await holdOn(message);
+      expect(await barCovers(message)).toEqual([]);
+      await page.getByTestId("transcript").dispatchEvent("pointerdown", { pointerType: "touch" });
+      await expect(message.getByTestId("message-actions")).not.toHaveAttribute("data-open", "true");
+      await message.locator(".msg > .bubble").hover();
+      await expect.poll(() => shown(message.getByTestId("message-actions"))).toBe(true);
+      expect(await barCovers(message)).toEqual([]);
+      await sheet.getByRole("button", { name: "Expand page" }).click();
+      await expect(sheet.locator("dialog:modal")).toBeVisible();
+    });
 
     test(`F-066: at ${size.name}, a bot message's actions never cover its words, and with no room beside a reply sit below it, beside its actions line`, async ({
       page,
@@ -1452,8 +1473,7 @@ for (const size of [WIDE, SIZES.find((each) => each.name === "1100")!, PHONE]) {
         const bubble = message.locator(".msg > .bubble").last();
         await bubble.hover({ position: { x: 8, y: 8 } });
         await expect.poll(() => shown(message.getByTestId("message-actions"))).toBe(true);
-        // On a phone, nothing beside a short bubble between two others is free: it may cover them.
-        expect((await barCovers(message)).filter((each) => each.startsWith("own"))).toEqual([]);
+        expect((await barCovers(message)).filter((each) => !each.startsWith("centre"))).toEqual([]);
       }
       // "Done." ends in a table that fills the column, and "Nothing alarming" in a line that does.
       for (const words of ["Done. The disk is now at 61%.", "Nothing alarming that I can see"]) {
