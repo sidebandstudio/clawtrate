@@ -108,7 +108,7 @@ jobs:
       - run: pnpm typecheck
 
   # Every unit test on every code change, split evenly across eight runners with no OpenClaw or
-  # browser install; shard 1 also runs the older-clients check.
+  # browser install; shard 7 also runs the older-clients check.
   test:
     needs: changes
     if: needs.changes.outputs.test == 'true'
