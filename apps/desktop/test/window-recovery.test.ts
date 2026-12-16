@@ -7,7 +7,7 @@ import { windowRecovery } from "../src/host/window-recovery.ts";
 
 const START = `import-start:${"3".repeat(32)}`;
 
-describe("a window's starts whose answer never came", () => {
+describe("F-782: a window's starts whose answer never came", () => {
   it("are refused to the reloaded page, the same contents and id, with any start still on its way", () => {
     const contents = new EventEmitter();
     const kept = windowRecovery(contents);

@@ -67,7 +67,7 @@ function standIn(options: { draws?: "now" | "never"; pages?: number } = {}) {
   return { open, calls };
 }
 
-describe("where a page sits in its row's square", () => {
+describe("F-771: where a page sits in its row's square", () => {
   it("fills the square from the page's top, centred across", () => {
     expect(coverPlace(612, 792)).toEqual({ side: 96, scale: 96 / 612, x: -0 });
     const wide = coverPlace(800, 400)!;
@@ -82,7 +82,7 @@ describe("where a page sits in its row's square", () => {
   });
 });
 
-describe("which rows ask for a cover", () => {
+describe("F-771: which rows ask for a cover", () => {
   it("a PDF up to the rows' cap, as a picture", () => {
     expect(wantsThumb("report.pdf", 48_213)).toBe(true);
     expect(wantsThumb("REPORT.PDF", THUMB_MAX_BYTES)).toBe(true);
@@ -93,7 +93,7 @@ describe("which rows ask for a cover", () => {
   });
 });
 
-describe("a PDF's first page drawn for its row", () => {
+describe("F-771: a PDF's first page drawn for its row", () => {
   it("draws page one as a small picture and closes the file", async () => {
     const { open, calls } = standIn();
     const made = await pdfCover(PDF, new AbortController().signal, open);
@@ -127,7 +127,7 @@ describe("a PDF's first page drawn for its row", () => {
   });
 });
 
-describe("covers made one at a time", () => {
+describe("F-771: covers made one at a time", () => {
   it("starts the next only once the one before has ended, failed ones included", async () => {
     const order: string[] = [];
     let running = 0;
@@ -155,7 +155,7 @@ describe("covers made one at a time", () => {
   });
 });
 
-describe("a PDF row", () => {
+describe("F-771: a PDF row", () => {
   let bytes: Uint8Array = PDF;
   let reads = 0;
   const bridge = {

@@ -144,7 +144,7 @@ async function replyGrows(page: Page, lines: number): Promise<void> {
   }
 }
 
-test.describe("bouncing past the end of a chat, 1440", () => {
+test.describe("F-785: bouncing past the end of a chat, 1440", () => {
   test.use({ ...contextFor(SIZES.find((size) => size.name === "1440")!), reducedMotion: "reduce" });
 
   for (const chat of ["short", "long"] as const) {
