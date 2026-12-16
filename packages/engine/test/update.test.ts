@@ -52,6 +52,7 @@ import {
   restoreRecord,
   schemaOf,
   SWITCH_FILE,
+  WRITTEN_FILE,
 } from "../src/record-copy.ts";
 import { BEFORE_QUOTES, createTask, sendMessage, taskIdOf } from "./helpers.ts";
 
@@ -1548,10 +1549,15 @@ async function migrating(schema = SCHEMA_VERSION) {
 /** What the engine running now holds, read through its own connection. */
 const heldRows = (s: Stand) => rowsOf(s.held!);
 
-/** The files in the home but the running engine's own write-ahead and shared-memory files. */
+/**
+ * The files in the home but the running engine's own write-ahead and shared-memory files, and the
+ * list of the files the update wrote.
+ */
 const homeFiles = (s: Stand) =>
   readdirSync(s.home)
-    .filter((name) => !["bots", "record.sqlite-wal", "record.sqlite-shm"].includes(name))
+    .filter(
+      (name) => !["bots", "record.sqlite-wal", "record.sqlite-shm", WRITTEN_FILE].includes(name),
+    )
     .sort();
 
 describe("an update that migrates the record", () => {

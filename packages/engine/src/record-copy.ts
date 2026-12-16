@@ -16,11 +16,12 @@ import {
   linkSync,
   lstatSync,
   openSync,
-  readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   statfsSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -65,6 +66,103 @@ export const asideName = (schema: number, until: number): string =>
 const ASIDE_NAME = new RegExp(
   String.raw`^record\.after-schema-\d{1,9}\.until-${STAMP}\.sqlite(?:-wal|-shm)?$`,
 );
+
+/**
+ * The files this engine's updates wrote in the home, by their exact names, each with when it goes:
+ * copies, records set aside (with the write-ahead and shared-memory files that went with them),
+ * and a copy still being written. Every removal goes through it, and removes only a name on it that
+ * is also of the form it was written in: a file that merely looks like one is never touched. With
+ * the list missing or unreadable, nothing is removed.
+ */
+export const WRITTEN_FILE = "record-copies.json";
+
+type Kind = "copy" | "aside" | "temp";
+interface Written {
+  name: string;
+  until: number;
+  kind: Kind;
+}
+
+/** Whether `name` is of the form a file of `kind` is written in, its date a real one. */
+function ofForm(name: string, kind: Kind): boolean {
+  if (kind === "temp") return TEMP_NAME.test(name);
+  const said = (kind === "copy" ? COPY_NAME : ASIDE_NAME).exec(name)?.[1];
+  return said !== undefined && timeOf(said) !== undefined;
+}
+
+/** The list of files written; undefined when it is missing or can't be read whole. */
+function readWritten(home: string): Written[] | undefined {
+  let said: unknown;
+  try {
+    said = JSON.parse(readFileSync(join(home, WRITTEN_FILE), "utf8"));
+  } catch {
+    return undefined;
+  }
+  const entries = (said as { written?: unknown } | null)?.written;
+  if (!Array.isArray(entries)) return undefined;
+  const list: Written[] = [];
+  for (const entry of entries) {
+    const { name, until, kind } = (entry ?? {}) as Record<string, unknown>;
+    if (typeof name !== "string" || !Number.isSafeInteger(until)) return undefined;
+    if (kind !== "copy" && kind !== "aside" && kind !== "temp") return undefined;
+    list.push({ name, until: until as number, kind });
+  }
+  return list;
+}
+
+/** Writes the list whole, or not at all: beside it, flushed, then renamed over it. */
+function saveWritten(home: string, list: readonly Written[]): void {
+  const fresh = join(home, `.record-copies-${randomBytes(6).toString("hex")}`);
+  try {
+    writeFileSync(fresh, `${JSON.stringify({ written: list })}\n`, { flag: "wx", mode: 0o600 });
+    flush(fresh);
+    renameSync(fresh, join(home, WRITTEN_FILE));
+    flush(home);
+  } catch (error) {
+    rmSync(fresh, { force: true });
+    throw error;
+  }
+}
+
+/**
+ * Adds `added` to the list, in place of entries of the same names, and takes `dropped` off. A list
+ * that can't be read starts again: what it named is then never removed.
+ */
+function noteWritten(home: string, added: readonly Written[], dropped: readonly string[] = []) {
+  const gone = new Set([...dropped, ...added.map((entry) => entry.name)]);
+  const list = (readWritten(home) ?? []).filter((entry) => !gone.has(entry.name));
+  saveWritten(home, [...list, ...added]);
+}
+
+/**
+ * Removes the files on the list that `pick` names, each only if it is of the form it was written
+ * in, and takes the ones removed, or already gone, off the list. Nothing with no list.
+ */
+function removeWritten(home: string, pick: (entry: Written) => boolean): void {
+  const list = readWritten(home);
+  if (list === undefined) return;
+  const kept: Written[] = [];
+  for (const entry of list) {
+    if (!pick(entry)) {
+      kept.push(entry);
+      continue;
+    }
+    if (!ofForm(entry.name, entry.kind)) continue;
+    try {
+      rmSync(join(home, entry.name), { force: true });
+    } catch {
+      // Tried again at the next removal.
+      kept.push(entry);
+    }
+  }
+  if (kept.length !== list.length) {
+    try {
+      saveWritten(home, kept);
+    } catch {
+      // Names already gone stay on the list; removing them again is nothing.
+    }
+  }
+}
 
 /** When the copy or record set aside `name` goes; undefined for any other name. */
 export function keptUntil(name: string): number | undefined {
@@ -137,24 +235,6 @@ function flush(path: string): void {
   }
 }
 
-/** Removes what `remove` names in `home`, each as far as it can: the next run tries again. */
-function removeIn(home: string, remove: (name: string) => boolean): void {
-  let names: string[];
-  try {
-    names = readdirSync(home);
-  } catch {
-    return;
-  }
-  for (const name of names) {
-    if (!remove(name)) continue;
-    try {
-      rmSync(join(home, name), { force: true });
-    } catch {
-      // Left for the next run.
-    }
-  }
-}
-
 /** Opens a record no engine holds, and holds it; refuses (`SQLITE_BUSY`) one an engine holds. */
 function openStopped(path: string): DatabaseSync {
   const db = new DatabaseSync(path, { timeout: 0 });
@@ -201,32 +281,38 @@ export interface Copy {
  */
 export function copyRecord(home: string, now: number): Copy {
   // A copy a run that ended was still writing: this run holds the update's lock.
-  removeIn(home, (name) => TEMP_NAME.test(name));
+  removeWritten(home, (entry) => entry.kind === "temp");
   const db = openStopped(join(home, RECORD));
-  const temp = join(home, `${TEMP_PREFIX}${randomBytes(6).toString("hex")}`);
+  const tempName = `${TEMP_PREFIX}${randomBytes(6).toString("hex")}`;
+  const temp = join(home, tempName);
   const until = now + KEPT_MS;
   let schema: number;
   try {
+    // On the list before it exists, so a run killed while writing it leaves one the next removes.
+    noteWritten(home, [{ name: tempName, until, kind: "temp" }]);
     schema = schemaOf(db);
     // Made first with the record's own permissions: `VACUUM INTO` writes into an empty file.
     closeSync(openSync(temp, "wx", 0o600));
     db.prepare("VACUUM INTO ?").run(temp);
     chmodSync(temp, 0o600);
     flush(temp);
+    // On the list by its own name before the rename, so the copy is never there unlisted.
+    noteWritten(home, [{ name: copyName(schema, until), until, kind: "copy" }]);
     renameSync(temp, join(home, copyName(schema, until)));
     flush(home);
+    noteWritten(home, [], [tempName]);
   } catch (error) {
     try {
       rmSync(temp, { force: true });
     } catch {
-      // Removed by the next copy.
+      // Removed by the next copy, from the list.
     }
     throw error;
   } finally {
     db.close();
   }
   const name = copyName(schema, until);
-  removeIn(home, (each) => COPY_NAME.test(each) && each !== name);
+  removeWritten(home, (entry) => entry.kind === "copy" && entry.name !== name);
   return { name, schema, until };
 }
 
@@ -236,25 +322,26 @@ export function copyRecord(home: string, now: number): Copy {
  */
 export function removeExpired(home: string, now: number): void {
   if (exists(join(home, SWITCH_FILE))) return;
-  removeIn(home, (name) => {
-    const until = keptUntil(name);
-    return until !== undefined && until <= now;
-  });
+  removeWritten(home, (entry) => entry.until <= now);
 }
 
 /** Removes every copy kept in `home`: once none is needed, none is kept. */
 export const removeCopies = (home: string): void =>
-  removeIn(home, (name) => COPY_NAME.test(name) || TEMP_NAME.test(name));
+  removeWritten(home, (entry) => entry.kind === "copy" || entry.kind === "temp");
 
 const hasTable = (db: DatabaseSync, schema: string, table: string): boolean =>
   db
     .prepare(`SELECT 1 FROM ${schema}.sqlite_master WHERE type = 'table' AND name = ?`)
     .get(table) !== undefined;
 
+/** The last event's number a record gave out; 0 for one that gave out none, its counter not made. */
 const headOf = (db: DatabaseSync, schema: string): number =>
-  Number(
-    db.prepare(`SELECT seq FROM ${schema}.sqlite_sequence WHERE name = 'events'`).get()?.seq ?? 0,
-  );
+  hasTable(db, schema, "sqlite_sequence")
+    ? Number(
+        db.prepare(`SELECT seq FROM ${schema}.sqlite_sequence WHERE name = 'events'`).get()?.seq ??
+          0,
+      )
+    : 0;
 
 export interface Restored {
   /** The name the migrated record was set aside under, in the home, and when it goes. */
@@ -303,8 +390,11 @@ export function restoreRecord(home: string, name: string, migrated: number, at: 
       }
       const [before, after] = [headOf(db, "main"), headOf(db, "aside")];
       lost = Math.max(after - before, 0);
-      if (after > before) {
-        db.prepare("UPDATE main.sqlite_sequence SET seq = ? WHERE name = 'events'").run(after);
+      // A record that gave out no event yet has no row for it: one is made, so no number the
+      // migrated record gave out is given out again.
+      if (after > before && hasTable(db, "main", "sqlite_sequence")) {
+        db.prepare("DELETE FROM main.sqlite_sequence WHERE name = 'events'").run();
+        db.prepare("INSERT INTO main.sqlite_sequence (name, seq) VALUES ('events', ?)").run(after);
       }
       db.exec("COMMIT");
     } catch (error) {
@@ -323,6 +413,12 @@ export function restoreRecord(home: string, name: string, migrated: number, at: 
   // a record in the home at every moment, so a run killed here leaves one an engine can start on.
   const until = at + KEPT_MS;
   const aside = asideName(migrated, until);
+  const asideFiles = [aside, `${aside}-wal`, `${aside}-shm`];
+  // On the list before they exist, so none is ever there unlisted.
+  noteWritten(
+    home,
+    asideFiles.map((each) => ({ name: each, until, kind: "aside" as const })),
+  );
   linkSync(path, join(home, aside));
   const moved: [string, string][] = [];
   try {
@@ -346,5 +442,11 @@ export function restoreRecord(home: string, name: string, migrated: number, at: 
     throw error;
   }
   flush(home);
+  // The copy is the record now: its name is no longer a file of ours.
+  try {
+    noteWritten(home, [], [name]);
+  } catch {
+    // A name of a file that is gone: removing it again is nothing.
+  }
   return { aside, until, lost };
 }

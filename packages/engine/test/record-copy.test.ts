@@ -1,21 +1,25 @@
 // When the copies of the record an update keeps, and the records a restore sets aside, go: at the
-// date in each one's name, 7 days after it was made, never while a switch is unfinished, and nothing
-// else in the home. The update's own runs and the engine, at its start and once a day, remove them.
+// date in each one's name, 7 days after it was made, never while a switch is unfinished. Only the
+// files the update wrote, by the exact names on its list, are ever removed, by the update's own
+// runs and by the engine, at its start and once a day.
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
-  asideName,
   copyName,
   copyRecord,
   EXPIRED_LOOK_MS,
   KEPT_MS,
   keptUntil,
+  removeCopies,
   removeExpired,
+  restoreRecord,
   SWITCH_FILE,
+  WRITTEN_FILE,
 } from "../src/record-copy.ts";
+import { openDatabase } from "../src/schema.ts";
 import { startEngine } from "../src/start.ts";
 import { readableDate } from "../src/update.ts";
 import { manualClock, SECRET } from "./socket.ts";
@@ -24,38 +28,58 @@ const DAY = 24 * 60 * 60_000;
 /** When the copies in these tests are made. */
 const MADE = Date.UTC(2026, 11, 16, 9, 15);
 
+/** A record at schema 50 in `folder`, made when missing. */
+function record(folder: string): void {
+  const db = new DatabaseSync(join(folder, "record.sqlite"));
+  db.exec(`PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    INSERT OR REPLACE INTO meta VALUES ('schema_version', '50');`);
+  db.close();
+}
+
 /** A home with a record at schema 50 and nothing else. */
 function home(): string {
   const folder = join(tempDir("record-copy-"), "home");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const db = new DatabaseSync(join(folder, "record.sqlite"));
-  db.exec(`PRAGMA journal_mode = WAL;
-    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-    INSERT INTO meta VALUES ('schema_version', '50');`);
-  db.close();
+  record(folder);
   return folder;
 }
 
-/** A record set aside at `at` with the write-ahead and shared-memory files that went with it. */
-function setAside(folder: string, at: number): string[] {
-  const name = asideName(51, at + KEPT_MS);
-  const names = [name, `${name}-wal`, `${name}-shm`];
-  for (const each of names) writeFileSync(join(folder, each), "set aside");
-  return names;
+/** A copy made at `copied`, and a record set aside by a restore at `restored`, in `folder`. */
+function copyAndAside(folder: string, copied: number, restored: number) {
+  const first = copyRecord(folder, restored);
+  const { aside } = restoreRecord(folder, first.name, 51, restored);
+  const copy = copyRecord(folder, copied);
+  return { copy: copy.name, aside };
 }
 
-const files = (folder: string) => readdirSync(folder).sort();
+/** The files in the home but the list of the files the update wrote. */
+const files = (folder: string) =>
+  readdirSync(folder)
+    .filter((name) => name !== WRITTEN_FILE)
+    .sort();
+
+/** Names like the update's that it never wrote: never removed, whatever their dates. */
+const LOOKALIKES = [
+  "notes.txt",
+  // 30 February.
+  "record.before-schema-50.until-20260230T000000.000Z.sqlite",
+  "record.before-schema-50.until-2026023T000000.000Z.sqlite",
+  "record.before-schema-50.sqlite",
+  "record.after-schema-51.until-20261301T000000.000Z.sqlite",
+  // Of the form, with a real date, but not on the list.
+  copyName(49, MADE - 30 * DAY),
+];
 
 describe("the copies kept", () => {
   it("go 7 days after they were made, and not a moment before", () => {
     const folder = home();
-    const copy = copyRecord(folder, MADE);
-    expect(copy.until).toBe(MADE + KEPT_MS);
-    expect(copy.name).toBe("record.before-schema-50.until-20261223T091500.000Z.sqlite");
-    expect(keptUntil(copy.name)).toBe(MADE + 7 * DAY);
-    const aside = setAside(folder, MADE);
+    const { copy, aside } = copyAndAside(folder, MADE, MADE);
+    expect(copy).toBe("record.before-schema-50.until-20261223T091500.000Z.sqlite");
+    expect(keptUntil(copy)).toBe(MADE + 7 * DAY);
+    expect(keptUntil(aside)).toBe(MADE + KEPT_MS);
     const all = files(folder);
-    expect(all).toEqual([...aside, copy.name, "record.sqlite"].sort());
+    expect(all).toEqual([aside, copy, "record.sqlite"].sort());
     removeExpired(folder, MADE + KEPT_MS - 1);
     expect(files(folder)).toEqual(all);
     removeExpired(folder, MADE + KEPT_MS);
@@ -64,41 +88,80 @@ describe("the copies kept", () => {
 
   it("are never removed while a switch is unfinished, whatever their date", () => {
     const folder = home();
-    const copy = copyRecord(folder, MADE);
-    const aside = setAside(folder, MADE);
+    const { copy, aside } = copyAndAside(folder, MADE, MADE);
     writeFileSync(join(folder, SWITCH_FILE), "{}");
     removeExpired(folder, MADE + 365 * DAY);
-    expect(files(folder)).toEqual([...aside, copy.name, "record.sqlite", SWITCH_FILE].sort());
+    expect(files(folder)).toEqual([aside, copy, "record.sqlite", SWITCH_FILE].sort());
     // Once the switch has ended, they go at the next look.
     rmSync(join(folder, SWITCH_FILE));
     removeExpired(folder, MADE + 365 * DAY);
     expect(files(folder)).toEqual(["record.sqlite"]);
   });
+});
 
-  it("are the only things ever removed from the home", () => {
-    const folder = home();
-    const others = [
-      "record.sqlite-wal",
-      "notes.txt",
-      // Names like a copy's, without a date that is one.
-      "record.before-schema-50.sqlite",
-      "record.before-schema-50.until-someday.sqlite",
-      "record.after-schema-51.until-20261301T000000.000Z.sqlite",
-      "record.before-schema-50.until-20261223T091500.000Z.sqlite.txt",
-      `x${copyName(50, MADE)}`,
-    ];
-    for (const name of others) writeFileSync(join(folder, name), "theirs");
-    // A folder named as an expired copy is not one.
-    mkdirSync(join(folder, copyName(49, MADE), "inside"), { recursive: true });
-    mkdirSync(join(folder, "bots"));
-    const all = files(folder);
-    removeExpired(folder, MADE + 365 * DAY);
-    expect(files(folder)).toEqual(all);
+describe("what is removed", () => {
+  it("is only a file on the update's list, by any of the three ways", () => {
+    for (const way of ["expiry", "a new copy", "an update without a migration"] as const) {
+      const folder = home();
+      for (const name of LOOKALIKES) writeFileSync(join(folder, name), "theirs");
+      // A folder named as a copy is not one either.
+      mkdirSync(join(folder, copyName(48, MADE - 30 * DAY), "inside"), { recursive: true });
+      const theirs = files(folder);
+      const old = copyRecord(folder, MADE - 30 * DAY);
+      if (way === "expiry") removeExpired(folder, MADE);
+      else if (way === "a new copy") copyRecord(folder, MADE);
+      else removeCopies(folder);
+      const left = files(folder).filter((name) => name !== old.name);
+      expect(files(folder)).not.toContain(old.name);
+      expect(left.filter((name) => !theirs.includes(name))).toEqual(
+        way === "a new copy" ? [copyName(50, MADE + KEPT_MS)] : [],
+      );
+      expect(theirs.every((name) => files(folder).includes(name))).toBe(true);
+    }
+  });
+
+  it("is nothing when the list is missing or can't be read", () => {
+    for (const list of [undefined, "not a list", '{"written":[{"name":3}]}']) {
+      const folder = home();
+      const { copy } = copyAndAside(folder, MADE, MADE);
+      if (list === undefined) rmSync(join(folder, WRITTEN_FILE));
+      else writeFileSync(join(folder, WRITTEN_FILE), list);
+      const all = files(folder);
+      removeExpired(folder, MADE + 365 * DAY);
+      removeCopies(folder);
+      expect(files(folder)).toEqual(all);
+      expect(all).toContain(copy);
+    }
+  });
+});
+
+describe("putting a copy back", () => {
+  it("over a record that had given out no event, still never gives a number out twice", () => {
+    const folder = join(tempDir("record-copy-empty-"), "home");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const path = join(folder, "record.sqlite");
+    // An engine's record that has given out no event yet: its counter has no row.
+    openDatabase(path).close();
+    const copy = copyRecord(folder, MADE);
+    // The version that failed gave out five.
+    const migrated = new DatabaseSync(path);
+    migrated.exec("INSERT INTO sqlite_sequence (name, seq) VALUES ('events', 5)");
+    migrated.close();
+    const { lost } = restoreRecord(folder, copy.name, 52, MADE);
+    expect(lost).toBe(5);
+    const back = new DatabaseSync(path);
+    expect(back.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'events'").get()).toEqual({
+      seq: 5,
+    });
+    back.close();
   });
 });
 
 describe("an engine", () => {
   async function engineIn(folder: string, clock: ReturnType<typeof manualClock>) {
+    // Its own record from scratch: the one the copies were made from goes.
+    for (const suffix of ["", "-wal", "-shm"])
+      rmSync(join(folder, `record.sqlite${suffix}`), { force: true });
     const engine = await startEngine({
       home: folder,
       ownerSecret: SECRET,
@@ -110,41 +173,31 @@ describe("an engine", () => {
     return engine;
   }
 
-  /** A home with no record yet: the engine makes its own. */
-  const emptyHome = (): string => {
-    const folder = join(tempDir("record-copy-engine-"), "home");
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
-    return folder;
-  };
-
   it("off across a copy's date removes it when it next starts, and the others once a day at theirs", async () => {
-    const folder = emptyHome();
+    const folder = home();
     const clock = manualClock();
     clock.jump(10 * DAY);
-    // One whose date came while the engine was off, one due a day and a half after it starts.
-    const past = copyName(50, 3 * DAY);
-    const soon = asideName(51, 11.5 * DAY);
-    writeFileSync(join(folder, past), "a copy");
-    writeFileSync(join(folder, soon), "set aside");
+    // A copy whose date came while the engine was off, and a record set aside due a day and a
+    // half after it starts.
+    const { copy, aside } = copyAndAside(folder, 3 * DAY - KEPT_MS, 11.5 * DAY - KEPT_MS);
     await engineIn(folder, clock);
-    expect(files(folder)).not.toContain(past);
-    expect(files(folder)).toContain(soon);
+    expect(files(folder)).not.toContain(copy);
+    expect(files(folder)).toContain(aside);
     clock.advance(EXPIRED_LOOK_MS);
-    expect(files(folder)).toContain(soon);
+    expect(files(folder)).toContain(aside);
     clock.advance(EXPIRED_LOOK_MS);
-    expect(files(folder)).not.toContain(soon);
+    expect(files(folder)).not.toContain(aside);
   });
 
   it("removes none while a switch is unfinished in its home", async () => {
-    const folder = emptyHome();
+    const folder = home();
     const clock = manualClock();
     clock.jump(10 * DAY);
-    const past = copyName(50, 3 * DAY);
-    writeFileSync(join(folder, past), "a copy");
+    const { copy } = copyAndAside(folder, 3 * DAY - KEPT_MS, 3 * DAY - KEPT_MS);
     writeFileSync(join(folder, SWITCH_FILE), "{}");
     await engineIn(folder, clock);
     clock.advance(EXPIRED_LOOK_MS);
-    expect(files(folder)).toContain(past);
+    expect(files(folder)).toContain(copy);
   });
 });
 
