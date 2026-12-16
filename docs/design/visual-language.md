@@ -530,14 +530,14 @@ Text fading under the floating controls and anything behind the drawer's scrim i
 
 **Keyboard.**
 
-| Where          | Keys                                                                                                                                                                                                                                                           |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Anywhere       | ⌘\ toggles the Work pane. ⌘K search, ⌘N new bot, ⌘T new task for the open bot (⌥T in a browser), ⌘I focus the composer. The "new" shortcuts do nothing on a read-only connection.                                                                              |
+| Where          | Keys                                                                                                                                                                                                                                              |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Anywhere       | ⌘\ toggles the Work pane. ⌘K search, ⌘N new bot, ⌘T new task for the open bot (⌥T in a browser), ⌘I focus the composer. The "new" shortcuts do nothing on a read-only connection.                                                                 |
 | Rail           | Tab reaches every row. Up and Down move between rows; Home and End go to the ends. Right unfolds a bot or moves to its first task. Left folds a bot or returns from a task to its bot. Enter opens. Shift+F10 or the Menu key opens a bot's menu. |
-| Menus          | The gateway menu opens from its trigger with Enter, Space, Up or Down. In any menu, Up and Down move, Home and End go to the ends, Enter or Space chooses, Escape closes and returns focus to the trigger. Section 7.                                          |
-| Work pane tabs | Left, Right, Home, End.                                                                                                                                                                                                                                        |
-| Drawer         | Focus is kept inside. Escape closes it.                                                                                                                                                                                                                        |
-| Composer       | Enter does what the Send button would do, and nothing when the button is disabled; Shift+Enter adds a line. Section 8 lists every state.                                                                                                                       |
+| Menus          | The gateway menu opens from its trigger with Enter, Space, Up or Down. In any menu, Up and Down move, Home and End go to the ends, Enter or Space chooses, Escape closes and returns focus to the trigger. Section 7.                             |
+| Work pane tabs | Left, Right, Home, End.                                                                                                                                                                                                                           |
+| Drawer         | Focus is kept inside. Escape closes it.                                                                                                                                                                                                           |
+| Composer       | Enter does what the Send button would do, and nothing when the button is disabled; Shift+Enter adds a line. Section 8 lists every state.                                                                                                          |
 
 Tab order follows reading order: rail top, bots and tasks, footer, conversation header, transcript, composer, Work pane.
 
