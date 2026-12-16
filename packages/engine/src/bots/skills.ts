@@ -25,8 +25,10 @@
 // A step works in one bot's folder: the one first seen at its path, or the one the caller
 // validated (`seen`). Every look confirms that folder by its ids before going further, and the run
 // that makes junctions on Windows is handed those ids, so nothing read in one folder is made in
-// another put at its path. On Windows a folder whose ids its volume does not keep (0, or a file
-// index of all ones) is refused, as it cannot be told from another.
+// another put at its path. It is handed each junction's target too, the skill's folder and the
+// folders above it, by the ids they were read with, and makes a junction only to that very folder,
+// never to a link or another folder put at its path since. On Windows a folder whose ids its volume
+// does not keep (0, or a file index of all ones) is refused, as it cannot be told from another.
 import {
   type BigIntStats,
   lstatSync,
@@ -264,6 +266,8 @@ interface Found {
   skills: string[];
   /** Read, and no more than `PLACE_ENTRIES_MAX` entries. */
   whole: boolean;
+  /** Each skill's folders, as seen: those from the bot's folder down to the skills', then its own. */
+  seen: Map<string, readonly SeenId[]>;
 }
 
 /**
@@ -278,23 +282,28 @@ function skillsIn(
 ): Found {
   let folders: Folder[] | undefined;
   let listed: { names: string[]; more: boolean };
+  const seen = new Map<string, readonly SeenId[]>();
   try {
     folders = folderAt(top, parts);
-    if (folders === undefined) return { skills: [], whole: true };
+    if (folders === undefined) return { skills: [], whole: true, seen };
     listed = namesIn(folders, calls);
   } catch {
-    return { skills: [], whole: false };
+    return { skills: [], whole: false, seen };
   }
   const at = last(folders);
+  const above = folders.slice(1).map(({ dev, ino }) => ({ dev, ino }));
   const skills: string[] = [];
   for (const name of listed.names) {
     const found = isSkillName(name) ? skillFolder(at, name) : undefined;
-    if (found) skills.push(name);
+    if (found) {
+      skills.push(name);
+      seen.set(name, [...above, { dev: found.dev, ino: found.ino }]);
+    }
     if (found === null && left !== undefined) {
       left.push({ reason: "in-the-way", name, path: [...parts, name].join("/"), key: "unread" });
     }
   }
-  return { skills, whole: !listed.more };
+  return { skills, whole: !listed.more, seen };
 }
 
 /**
@@ -431,12 +440,14 @@ interface Planned {
 /**
  * On Windows, reads a place as `linkPlace` does, making nothing: its folders as they are, each a
  * real folder seen by its ids, up to the first that is missing, and when it is whole, its entries.
- * Answers what it lacks, or undefined when it lacks nothing.
+ * Answers what it lacks, each link with the folders on the way to its target as `seen` gives them,
+ * or undefined when it lacks nothing.
  */
 function planPlace(
   top: Folder,
   place: readonly string[],
   wanted: ReadonlyMap<string, Source>,
+  seen: (name: string, from: Source) => readonly SeenId[],
   calls: SkillCalls,
   left: LeftSkill[],
 ): Planned | undefined {
@@ -462,6 +473,7 @@ function planPlace(
   const links = missing.map(([name, from]) => ({
     name,
     from: (from === "bot" ? "skills" : from.join("\\")) as LinkFrom,
+    source: seen(name, from),
   }));
   return {
     place,
@@ -531,11 +543,17 @@ export async function linkSkills(
   if (top === undefined || (seen !== undefined && (top.dev !== seen.dev || top.ino !== seen.ino))) {
     return SKILL_PLACES.map((place) => placeLeft(folder, place));
   }
-  const own = skillsIn(top, ["skills"], calls).skills;
+  const mine = skillsIn(top, ["skills"], calls);
+  const own = mine.skills;
   const ownFolded = new Set(own.map(folded));
   const left: LeftSkill[] = [];
   // Each place read once: the agent's own skills there, each unreadable entry said.
   const found = new Map(SKILL_PLACES.map((place) => [place, skillsIn(top, place, calls, left)]));
+  // On Windows, each link's target as it was read, which the run takes it to be.
+  const seenOf = (name: string, from: Source): readonly SeenId[] => {
+    const read = from === "bot" ? mine : found.get(from as (typeof SKILL_PLACES)[number]);
+    return read?.seen.get(name) ?? [];
+  };
   // On Windows, what each place lacks is made after both are read, in one go.
   const planned: Planned[] = [];
   for (const place of SKILL_PLACES) {
@@ -556,7 +574,7 @@ export async function linkSkills(
     try {
       if (process.platform !== "win32") linkPlace(top, place, wanted, calls, left);
       else {
-        const plan = planPlace(top, place, wanted, calls, left);
+        const plan = planPlace(top, place, wanted, seenOf, calls, left);
         if (plan !== undefined) planned.push(plan);
       }
     } catch {

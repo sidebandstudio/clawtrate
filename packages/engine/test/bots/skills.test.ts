@@ -82,12 +82,15 @@ const HELPER_IMPORTS: Record<string, string[]> = {
 
 /**
  * How the helper's script may open a folder, after its access and sharing: the bot's folder, open
- * only; a place's folder, open only, or for one that was missing, open or make; and a junction's
- * new folder, made only where nothing is, marked to go when its handle closes.
+ * only; a place's folder, open only, or for one that was missing, open or make; a junction's
+ * target, the folders on its way and its own, open only; and a junction's new folder, made only
+ * where nothing is, marked to go when its handle closes.
  */
 const HELPER_OPENS = [
   "1 0x00200021",
   "$(if ($word[$at + 1] -eq '-') { 3 } else { 1 }) 0x00200021",
+  "1 0x00200021",
+  "1 0x00200021",
   "2 0x00201021",
 ];
 
@@ -170,7 +173,7 @@ function scanSkillsSource(source: string): string[] {
  * but Windows PowerShell, from the folder the kernel names, with its fixed arguments and an
  * environment of two names; anything read from this process's environment; a script that is not
  * fixed text; an execution policy named; and in its script, a call declared but the ones listed, a
- * cmdlet, a .NET file call, an open other than the three read here, an open that could replace
+ * cmdlet, a .NET file call, an open other than the ones read here, an open that could replace
  * what is there or that lets another program rename or remove what it holds, a removal by name, ids
  * compared but whole, or a change to any handle's file but the new folder's own: set as a junction
  * and its mark to go taken off.
@@ -203,8 +206,8 @@ function scanHelperSource(source: string): string[] {
   }
   if (/\[(System\.)?IO\./.test(script)) problems.push("a .NET file call");
   const opens = [...script.matchAll(/^.*\bOpen (?!\[).*$/gm)].map(([line]) => line.trim());
-  const ways = opens.map((line) => / 0x[0-9A-F]{8} [037] (.+)$/.exec(line)?.[1]);
-  if (ways.length !== HELPER_OPENS.length || HELPER_OPENS.some((way) => !ways.includes(way))) {
+  const ways = opens.map((line) => / 0x[0-9A-F]{8} [037] (.+)$/.exec(line)?.[1] ?? line);
+  if ([...ways].sort().join("\n") !== [...HELPER_OPENS].sort().join("\n")) {
     problems.push(`opens: ${opens.join(" | ")}`);
   }
   // Every folder it holds, the bot's own included, shared for reading and writing at most.
@@ -370,6 +373,12 @@ describe("the module that links a bot's skills", () => {
       ["0x000900A4, $data", "0x000900AC, $data"],
       ["-eq [UInt64]::Parse($ino)", "-eq [double]::Parse($ino)"],
       ["0x001000A0 3 1 0x00200021", "0x00100080 7 1 0x00200021"],
+      // A junction's target opened through a link, or shared for removal.
+      [
+        "Open $source $name 0x001000A0 3 1 0x00200021",
+        "Open $source $name 0x001000A0 3 1 0x00000021",
+      ],
+      ["Open $source $steps[$at] 0x001000A0 3 1", "Open $source $steps[$at] 0x001000A0 7 1"],
     ];
     for (const [from, to] of spellings) {
       expect(HELPER.includes(from) || script.includes(from), from).toBe(true);
@@ -383,14 +392,14 @@ describe("the module that links a bot's skills", () => {
         parts: [".claude", "skills"],
         seen: [null, null],
         links: [
-          { from: "skills", name: "alpha" },
-          { from: "skills", name: "beta" },
+          { from: "skills", name: "alpha", source: [] },
+          { from: "skills", name: "beta", source: [] },
         ],
       },
       {
         parts: [".agents", "skills"],
         seen: [null, null],
-        links: [{ from: "skills", name: "alpha" }],
+        links: [{ from: "skills", name: "alpha", source: [] }],
       },
     ];
     const lines = (...each: string[]) => [...each, ""].join("\r\n");
@@ -401,6 +410,13 @@ describe("the module that links a bot's skills", () => {
     ]);
     expect(readAnswer(lines("made 0 alpha", "place 0", "made 1 alpha", "done"), places)).toEqual([
       { made: ["alpha"], taken: [], stopped: true },
+      { made: ["alpha"], taken: [], stopped: false },
+    ]);
+    // A link whose target was not the folder seen: answered, nothing made.
+    expect(
+      readAnswer(lines("changed 0 alpha", "taken 0 beta", "made 1 alpha", "done"), places),
+    ).toEqual([
+      { made: [], taken: ["beta"], stopped: false },
       { made: ["alpha"], taken: [], stopped: false },
     ]);
     expect(readAnswer(lines("bot", "done"), places)).toEqual([stopped, stopped]);
@@ -422,6 +438,9 @@ describe("the module that links a bot's skills", () => {
       lines("made 1 beta", "done"),
       lines("made 0 alpha", "made 0 alpha", "done"),
       lines("made 0 alpha", "taken 0 alpha", "done"),
+      lines("changed 0 alpha", "made 0 alpha", "taken 0 beta", "done"),
+      lines("changed 0 gamma", "taken 0 beta", "made 0 alpha", "done"),
+      lines("Changed 0 alpha", "taken 0 beta", "done"),
       lines("made 0 alpha extra", "done"),
       lines("made 00 alpha", "done"),
       lines("made -1 alpha", "done"),

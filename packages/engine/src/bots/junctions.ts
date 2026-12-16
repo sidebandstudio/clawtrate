@@ -20,13 +20,17 @@
 // folder is opened to pass through it, which Windows checks its sharing against, and shared for
 // reading and writing but not for removal, so no other program can rename or remove it or a folder
 // above it, while one that watches or lists it goes on; one that holds it open to rename or remove
-// it, or sharing nothing, keeps it from being held. Each junction is a new folder made in
-// the open place only when nothing is at its name, held sharing nothing and marked to go when its
-// handle closes, which gives the script the only handle to it. The junction is set through that
-// handle and the mark taken off; when either fails, or the script is stopped before, the handle's
-// close removes that folder and nothing else. An entry already at a name is never opened for
-// writing, so nothing that is there is changed, moved or removed. What a place lacks it says by
-// name, and it ends its answer with `done`.
+// it, or sharing nothing, keeps it from being held. A junction's target, spelled from the bot's
+// folder's path, is first opened the same way, one folder at a time from the bot's down to the
+// skill's own, never through a link, and held with the place's folders: each must be the real
+// folder the step read there, by its ids, or that junction is not made. So until the place ends,
+// nothing at the target's path can be another folder, or a link out of the bot's. Each junction is
+// a new folder made in the open place only when nothing is at its name, held sharing nothing and
+// marked to go when its handle closes, which gives the script the only handle to it. The junction
+// is set through that handle and the mark taken off; when either fails, or the script is stopped
+// before, the handle's close removes that folder and nothing else. An entry already at a name is
+// never opened for writing, so nothing that is there is changed, moved or removed. What a place
+// lacks it says by name, and it ends its answer with `done`.
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -44,8 +48,11 @@ export type LinkFrom = "skills" | ".claude\\skills" | ".agents\\skills";
 export interface Lacking {
   parts: readonly string[];
   seen: readonly (SeenId | null)[];
-  /** Each link to make: its name, and the folder of the bot's its target of that name is in. */
-  links: readonly { from: LinkFrom; name: string }[];
+  /**
+   * Each link to make: its name, the folder of the bot's its target of that name is in, and each
+   * folder from the bot's down to the target, as seen.
+   */
+  links: readonly { from: LinkFrom; name: string; source: readonly SeenId[] }[];
 }
 
 /** What came of a place: the names made, the names something was at, and whether it stopped. */
@@ -91,7 +98,7 @@ export function junctionsEnded(bot: string, signal?: AbortSignal): Promise<boole
 }
 
 /**
- * The longest line of an answer, in bytes: `taken`, a place's number, a name of at most 255
+ * The longest line of an answer, in bytes: `changed`, a place's number, a name of at most 255
  * characters and the line's end. An answer holds a line at most for `bot`, each place, each link
  * and `done`; one longer is stopped.
  */
@@ -218,6 +225,7 @@ for ($line = 1; $line -lt $lines.Count; $line++) {
   if ($word[0] -ceq 'place') {
     for ($at = $held.Count - 1; $at -ge 0; $at--) { $null = $Nt::NtClose($held[$at]) }
     $held.Clear()
+    $sources = @{}
     $index += 1
     $parent = $top
     # Each folder of the place, held shared for reading and writing but not for removal: one seen
@@ -235,6 +243,36 @@ for ($line = 1; $line -lt $lines.Count; $line++) {
     $name = $word[2]
     if ($name -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or
       @('skills', '.claude\skills', '.agents\skills') -cnotcontains $from) { throw 'not a link' }
+    # The ids of each folder from the bot's down to the target: those of 'from', then the skill's.
+    $steps = $from.Split('\')
+    if ($word.Count -ne 5 + 2 * $steps.Count) { throw 'not a link' }
+    $ids = $word[3..($word.Count - 1)]
+    if ($ids -contains '-') { throw 'not a link' }
+    # The target, opened as the place's folders are and held with them: 'from' once a place, from
+    # the bot's folder down, then the skill's own in it. Each must be the real folder seen there.
+    $key = "$from " + ($ids[0..(2 * $steps.Count - 1)] -join ' ')
+    if (-not $sources.ContainsKey($key)) {
+      $source = $top
+      for ($at = 0; $at -lt $steps.Count; $at++) {
+        $step = Open $source $steps[$at] 0x001000A0 3 1 0x00200021
+        if ($step[0] -lt 0) { $source = [IntPtr]::Zero; break }
+        $held.Add($step[1])
+        $source = [IntPtr]::Zero
+        if (-not (IsSeen $step[1] $ids[2 * $at] $ids[2 * $at + 1])) { break }
+        $source = $step[1]
+      }
+      $sources[$key] = $source
+    }
+    $source = $sources[$key]
+    $skill = @(-1, [IntPtr]::Zero)
+    if ($source -ne [IntPtr]::Zero) {
+      $skill = Open $source $name 0x001000A0 3 1 0x00200021
+    }
+    if ($skill[0] -ge 0) { $held.Add($skill[1]) }
+    if ($skill[0] -lt 0 -or -not (IsSeen $skill[1] $ids[-2] $ids[-1])) {
+      [Console]::Out.WriteLine("changed $index $name")
+      continue
+    }
     # A new folder at the name, made only when nothing is there, held sharing nothing, and marked
     # to go when this handle, which no other could have, is closed, the script's end included.
     $made = Open $parent $name 0x00110182 0 2 0x00201021
@@ -293,9 +331,10 @@ const allStopped = (places: readonly Lacking[]): Made[] =>
 
 /**
  * What each place came to by the script's answer, or undefined when the answer is not one it
- * gives: each line one of `bot`, `place <i>`, `made <i> <name>` or `taken <i> <name>`, for a place
- * and a name that were asked and each name once, and `done` last. Every link asked is answered as
- * made or taken, unless its place stopped (`place <i>`, or `bot` for all).
+ * gives: each line one of `bot`, `place <i>`, `made <i> <name>`, `taken <i> <name>` or
+ * `changed <i> <name>`, for a place and a name that were asked and each name once, and `done` last.
+ * Every link asked is answered as made, taken or changed (its target not the folder seen, so
+ * nothing made), unless its place stopped (`place <i>`, or `bot` for all).
  */
 export function readAnswer(answer: string, places: readonly Lacking[]): Made[] | undefined {
   const lines = answer.split("\r\n");
@@ -320,7 +359,7 @@ export function readAnswer(answer: string, places: readonly Lacking[]): Made[] |
     said.add(`${index} ${name}`);
     if (what === "made") place.made.push(name as string);
     else if (what === "taken") place.taken.push(name as string);
-    else return undefined;
+    else if (what !== "changed") return undefined;
   }
   // A link with no outcome, in a place that did not stop: not an answer the script gives.
   const unanswered = places.some(
@@ -334,7 +373,8 @@ export function readAnswer(answer: string, places: readonly Lacking[]): Made[] |
 /**
  * Makes what each place lacks in the bot's folder `bot`, an absolute path whose folder must still
  * be the one seen as `id` (see the top of this file). Answers, for each place, what came of it; a
- * place whose folders could not be held, or that was refused a junction, stopped there. Windows
+ * place whose folders could not be held, or that was refused a junction, stopped there. A link
+ * whose target, or a folder on the way to it, is not the one seen is not made, nor taken. Windows
  * PowerShell runs on its own: the engine waits for it without stopping. When it cannot start, ends
  * without its whole answer, answers anything else, takes longer than `JUNCTIONS_TIMEOUT_MS` or is
  * stopped by `signal`, every place is answered as stopped; what it made by then stays, and a new
@@ -356,7 +396,9 @@ export function makeJunctions(
         " ",
       ),
     );
-    for (const link of place.links) lines.push(`link ${link.from} ${link.name}`);
+    for (const link of place.links) {
+      lines.push([`link ${link.from} ${link.name}`, ...link.source.map(word)].join(" "));
+    }
     links += place.links.length;
   }
   const most = (places.length + links + 2) * ANSWER_LINE_MAX_BYTES;

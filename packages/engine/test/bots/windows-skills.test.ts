@@ -376,6 +376,123 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
     expect(readdirSync(join(`${top}-away`, "skills"))).toEqual([]);
   });
 
+  // A junction's target, read as a real folder: the bot's skill, the bot's `skills/` above it, or
+  // the agent's skill in the other place. Between the read and the run, a junction out of the bot's
+  // folder, or another real folder, takes its place.
+  for (const [what, kind] of [
+    ["skills/alpha", "junction"],
+    ["skills/alpha", "folder"],
+    ["skills", "junction"],
+    ["skills", "folder"],
+    [".claude/skills/made", "junction"],
+    [".claude/skills/made", "folder"],
+  ] as const) {
+    it(`makes no junction to ${what} once a ${kind} takes its place before the make`, async () => {
+      const { folder } = setUp(["alpha", "beta"]);
+      mkdirSync(join(folder, ".claude", "skills", "made"), { recursive: true });
+      writeFileSync(join(folder, ".claude", "skills", "made", "SKILL.md"), "the agent's");
+      const elsewhere = tempDir("skills-elsewhere-");
+      for (const name of ["alpha", "beta", "made"]) {
+        mkdirSync(join(elsewhere, name));
+        writeFileSync(join(elsewhere, name, "SKILL.md"), "not the bot's");
+      }
+      const was = contentsOf(elsewhere);
+      const path = join(folder, ...what.split("/"));
+      const target = what === "skills" ? elsewhere : join(elsewhere, "alpha");
+      const left = await linkSkills(
+        folder,
+        beforeMaking(() => {
+          if (kind === "junction") return swapForJunction(path, target);
+          renameSync(path, `${path}-away`);
+          mkdirSync(path);
+          for (const name of what === "skills" ? ["alpha", "beta"] : []) {
+            mkdirSync(join(path, name));
+            writeFileSync(join(path, name, "SKILL.md"), `# ${name}\n`);
+          }
+          if (what !== "skills") writeFileSync(join(path, "SKILL.md"), "another folder");
+        }),
+      );
+      expect(left).toEqual([]);
+      const gone =
+        what === "skills" ? ["alpha", "beta"] : what === "skills/alpha" ? ["alpha"] : ["made"];
+      for (const [place, name, target] of [
+        [".claude/skills", "alpha", "skills/alpha"],
+        [".claude/skills", "beta", "skills/beta"],
+        [".agents/skills", "alpha", "skills/alpha"],
+        [".agents/skills", "beta", "skills/beta"],
+        [".agents/skills", "made", ".claude/skills/made"],
+      ] as const) {
+        const at = join(folder, place, name);
+        if (gone.includes(name))
+          expect(lstatSync(at, { throwIfNoEntry: false }), at).toBeUndefined();
+        else expect(readlinkSync(at), at).toBe(join(folder, ...target.split("/")));
+      }
+      expect(contentsOf(elsewhere)).toEqual(was);
+      // The folder that took its place, and the one it took the place of, are as they were.
+      if (kind === "junction") {
+        expect(readlinkSync(path)).toBe(target);
+        rmdirSync(path);
+      } else rmSync(path, { recursive: true });
+      renameSync(`${path}-away`, path);
+    });
+  }
+
+  it("holds each junction's target while its place's junctions are made, so another cannot take its path", async () => {
+    const { folder } = setUp([]);
+    const names = Array.from({ length: 300 }, (_, n) => `s-${n}`);
+    skillFolders(folder, names);
+    const place = join(folder, ".agents", "skills");
+    mkdirSync(place, { recursive: true });
+    const elsewhere = tempDir("skills-elsewhere-");
+    const target = join(folder, "skills", names[0] as string);
+    const stop = `${folder}-stop`;
+    // Another program waits for the place's first junction, the first name's, whose target is held
+    // from then on. Then, until the place's last junction is made, it tries over and over to put a
+    // junction out of the bot's folder in place of that target.
+    const swapper = spawn(
+      process.execPath,
+      [
+        "-e",
+        `const fs = require("node:fs");
+         const [first, target, away, elsewhere, last, stop] = process.argv.slice(1);
+         const there = (path) => fs.lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+         let said = "kept", tries = 0;
+         while (!there(stop) && !there(last)) {
+           if (!there(first)) continue;
+           tries += 1;
+           try { fs.renameSync(target, away); said = "renamed"; fs.symlinkSync(elsewhere, target, "junction"); break; }
+           catch (error) { said = error.code; }
+         }
+         process.stdout.write(JSON.stringify({ said, tries }));`,
+        join(place, names[0] as string),
+        target,
+        `${target}-away`,
+        elsewhere,
+        join(place, names.at(-1) as string),
+        stop,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    let out = "";
+    swapper.stdout.on("data", (chunk) => (out += String(chunk)));
+    const ended = new Promise((resolve) => swapper.on("close", resolve));
+    const made = await makeJunctions(folder, idOf(folder), [
+      lackingAt(folder, PLACE_PARTS[1], names),
+    ]);
+    writeFileSync(stop, "");
+    await ended;
+    rmSync(stop);
+    expect(made).toEqual([{ made: names, taken: [], stopped: false }]);
+    const { said, tries } = JSON.parse(out) as { said: string; tries: number };
+    console.log(
+      `swapping the first junction's target while its place was made: ${tries} tries, ${said}`,
+    );
+    expect(said).not.toBe("renamed");
+    expect(tries).toBeGreaterThan(0);
+    expect(lstatSync(target).isSymbolicLink()).toBe(false);
+    expect(readdirSync(elsewhere)).toEqual([]);
+  });
+
   it("takes two folders whose file ids round to one number for two, and refuses the place", async () => {
     const { root, id, folder } = setUp(["alpha"]);
     mkdirSync(join(folder, ".claude", "skills"), { recursive: true });
@@ -478,6 +595,7 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
   it("holds the bot's folder while it makes junctions, so another cannot take its path between places", async () => {
     const { folder } = setUp([]);
     const names = Array.from({ length: 400 }, (_, n) => `s-${n}`);
+    skillFolders(folder, ["alpha", ...names]);
     mkdirSync(join(folder, ".claude", "skills"), { recursive: true });
     // The second place is the bot's folder itself. Windows refuses to rename a folder while one
     // below it is open, so between two of its junctions only the run's hold on the bot's folder
@@ -677,6 +795,7 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
     const place = join(folder, ".agents", "skills");
     mkdirSync(place, { recursive: true });
     const names = Array.from({ length: 300 }, (_, n) => `s-${n}`);
+    skillFolders(folder, names);
     const kept: number[] = [];
     const seen: number[] = [];
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -712,10 +831,11 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
 
   it("answers every place as stopped when a run fails part way; what it made stays whole", async () => {
     const { root, id, folder } = setUp(["alpha"]);
+    const second = lackingAt(folder, PLACE_PARTS[1], ["alpha"]);
     const made = await makeJunctions(folder, idOf(folder), [
       lackingAt(folder, PLACE_PARTS[0], ["alpha"]),
       // Not a name the script takes: it stops there, as on anything it does not expect.
-      lackingAt(folder, PLACE_PARTS[1], ["-not-a-name"]),
+      { ...second, links: second.links.map((link) => ({ ...link, name: "-not-a-name" })) },
     ]);
     expect(made).toEqual([STOPPED, STOPPED]);
     expect(readlinkSync(join(folder, ".claude", "skills", "alpha"))).toBe(
@@ -754,6 +874,25 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
     expect(
       await makeJunctions(folder, bot, [lackingAt(folder, PLACE_PARTS[0], ["alpha"])]),
     ).toEqual([{ made: ["alpha"], taken: [], stopped: false }]);
+  });
+
+  it("makes no junction to a target that is not the one seen, by one in its id or its folder's", async () => {
+    const { folder } = setUp(["alpha"]);
+    const seen = lackingAt(folder, PLACE_PARTS[0], ["alpha"]);
+    const [skills, alpha] = seen.links[0]?.source as [SeenId, SeenId];
+    for (const source of [
+      [{ ...skills, ino: skills.ino + 1n }, alpha],
+      [skills, { ...alpha, ino: alpha.ino - 1n }],
+    ]) {
+      const off = { ...seen, links: [{ from: "skills" as const, name: "alpha", source }] };
+      expect(await makeJunctions(folder, idOf(folder), [off])).toEqual([
+        { made: [], taken: [], stopped: false },
+      ]);
+      expect(readdirSync(join(folder, ".claude", "skills"))).toEqual([]);
+    }
+    expect(await makeJunctions(folder, idOf(folder), [seen])).toEqual([
+      { made: ["alpha"], taken: [], stopped: false },
+    ]);
   });
 
   it("keeps everything another program puts at a name while the links are made", async () => {
@@ -842,17 +981,30 @@ function idOf(path: string): SeenId {
   return { dev: entry.dev, ino: entry.ino };
 }
 
-/** What the place at `parts` lacks, as the engine hands it on: each folder as it is, or missing. */
+/**
+ * What the place at `parts` lacks, as the engine hands it on: each folder as it is, or missing, and
+ * a link to each of the bot's skills `names`, which are there, with each one's folders as they are.
+ */
 function lackingAt(folder: string, parts: string[] | undefined, names: string[]): Lacking {
   const at = parts ?? [];
+  const skills = idOf(join(folder, "skills"));
   return {
     parts: at,
     seen: at.map((_, index) => {
       const path = join(folder, ...at.slice(0, index + 1));
       return existsSync(path) ? idOf(path) : null;
     }),
-    links: names.map((name) => ({ from: "skills", name })),
+    links: names.map((name) => ({
+      from: "skills",
+      name,
+      source: [skills, idOf(join(folder, "skills", name))],
+    })),
   };
+}
+
+/** A folder for each of `names` in the bot's `skills/`, each as an empty skill's. */
+function skillFolders(folder: string, names: string[]): void {
+  for (const name of names) mkdirSync(join(folder, "skills", name), { recursive: true });
 }
 
 /** The helper's PowerShell script, as its source holds it. */

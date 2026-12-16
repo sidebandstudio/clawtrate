@@ -97,8 +97,8 @@ const PLACE: Lacking = {
   parts: [".claude", "skills"],
   seen: [null, null],
   links: [
-    { from: "skills", name: "alpha" },
-    { from: "skills", name: "beta" },
+    { from: "skills", name: "alpha", source: [ID, ID] },
+    { from: "skills", name: "beta", source: [ID, ID] },
   ],
 };
 const STOPPED = { made: [], taken: [], stopped: true };
@@ -122,6 +122,35 @@ describe("the program that makes a bot's skill junctions", () => {
     const run = makeJunctions(botFolder(), ID, [PLACE]);
     await answer(last(), ["made 0 alpha", "taken 0 beta", "done"]);
     expect(await run).toEqual([{ made: ["alpha"], taken: ["beta"], stopped: false }]);
+  });
+
+  it("hands the program each link's target as seen, each folder from the bot's down, and takes changed for one", async () => {
+    const other: Lacking = {
+      parts: [".agents", "skills"],
+      seen: [null, null],
+      links: [
+        { from: "skills", name: "alpha", source: [ID, { dev: 7n, ino: 10n }] },
+        {
+          from: ".claude\\skills",
+          name: "made",
+          source: [
+            { dev: 7n, ino: 11n },
+            { dev: 7n, ino: 2n ** 53n + 1n },
+            { dev: 7n, ino: 13n },
+          ],
+        },
+      ],
+    };
+    const run = makeJunctions(botFolder(), ID, [other]);
+    expect(String(last().stdin.read()).split("\n")).toEqual([
+      "7 9",
+      "place .agents - - skills - -",
+      "link skills alpha 7 9 7 10",
+      "link .claude\\skills made 7 11 7 9007199254740993 7 13",
+      "",
+    ]);
+    await answer(last(), ["changed 0 alpha", "made 0 made", "done"]);
+    expect(await run).toEqual([{ made: ["made"], taken: [], stopped: false }]);
   });
 
   for (const lines of [["done"], ["made 0 alpha", "done"]]) {
