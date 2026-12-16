@@ -20,6 +20,7 @@ import { fullDate, machineName } from "../format.ts";
 import type { FolderWords } from "../live.ts";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { PartArt } from "../work/art/PartArt.tsx";
 
 export function MemoryRow({ onOpen }: { onOpen: () => void }) {
   return (
@@ -318,6 +319,7 @@ export function MemoryView({
         >
           <BackIcon />
         </button>
+        <PartArt part="memory" size={33} />
         <h3 ref={title} tabIndex={-1}>
           {name}'s memory
         </h3>
