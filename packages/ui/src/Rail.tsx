@@ -1150,7 +1150,9 @@ export function Rail({
    * title, since a drop reads only the key and a drag can leave the app.
    */
   const linkOf = (task: Task) =>
-    taskLinkMarkdown({ key: task.key, title: "" }, listedOn().gatewayId);
+    task.isMain && !linkOffered(task, tasksByBot[task.botId] ?? [])
+      ? null
+      : taskLinkMarkdown({ key: task.key, title: "" }, listedOn().gatewayId);
   /**
    * A task's link with its title, as the client builds it: on the gateway its row was read from,
    * and nothing copied for a title that carries a credential the client holds.
@@ -2233,7 +2235,8 @@ export function Rail({
     const trigger = menu?.trigger ?? null;
     const close = () => setMenu(null);
     // Main keeps its name: no Rename for it here.
-    const items = taskMenuItems(task, interactive).filter(
+    const listed = linkOffered(task, tasksByBot[bot.id] ?? []);
+    const items = taskMenuItems(task, interactive && listed).filter(
       (item) => !(task.isMain && item === "rename"),
     );
     return tidy([
@@ -2310,6 +2313,7 @@ export function Rail({
         kind: "item",
         label: TASK_MENU_WORDS.copyLink,
         icon: <CopyIcon />,
+        ...(!listed ? { disabled: true, note: "Send a message first." } : {}),
         onSelect: () => {
           closeMenu(true);
           copyLink(task);

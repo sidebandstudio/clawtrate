@@ -1104,6 +1104,23 @@ test("F-014 F-016: Pin and Move to change the gateway's arrangement; sections ar
   await expect(section.getByTestId("bot")).toHaveCount(1);
 });
 
+test("Main offers Pin, Mark and a link only after the bot lists it", async ({ page }) => {
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  const main = page.getByTestId("main-task");
+  await expect(main).toHaveAttribute("draggable", "false");
+  await main.press("Shift+F10");
+  const items = page.getByRole("menuitem");
+  await expect(items).toHaveCount(1);
+  await expect(items).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await bot(page, "Marlow").click();
+  await page
+    .getByRole("list", { name: "Marlow's tasks" })
+    .getByTestId("main-task")
+    .press("Shift+F10");
+  await expect(items).toHaveText(["Pin", /Mark as/, "Copy link"]);
+});
+
 test("F-014: a task's Pin puts it first under its bot with a pin, and Unpin puts it back", async ({
   page,
 }) => {
