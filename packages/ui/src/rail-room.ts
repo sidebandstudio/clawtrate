@@ -1,9 +1,10 @@
 // The bot list's room in the rail. Every bot shows while they fit over the open bot's tasks, which
 // keep a fixed reserve (styles: `--rail-tasks-reserve` on `.rail`); past that the list scrolls in
 // the room left, cut just past a row's top, so the next row's top shows and fades and no row is cut
-// through its letters, and "All N bots" is offered. Showing every bot only grows the list downward:
-// the rows on screen stay where they are, the list's end held open below them until it is scrolled
-// up to.
+// through its letters, and "All N bots" is offered. Three bot rows show whatever the room: on a
+// window too short for them and the tasks' reserve, the tasks give way. Showing every bot only grows
+// the list downward: the rows on screen stay where they are, the list's end held open below them
+// until it is scrolled up to.
 
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
@@ -141,34 +142,47 @@ function measureRoom(
   if (!roster || !list || !view) return;
   if (!enabled || list.clientHeight === 0) {
     roster.style.removeProperty("--rail-roster-fit");
+    list.style.removeProperty("--rail-tasks-least");
     hold(roster, 0);
     roster.removeAttribute("data-more-below");
     return;
   }
   const content = roster.scrollHeight - heldOf(roster);
+  const fade = rosterFade(roster);
+  const tops = rowTops(roster);
   // A very short window caps the list (styles: `--rail-roster-cap`, none at 0).
   const cap = length(roster, "--rail-roster-cap") || 0;
   const capped = cap > 0;
   const room = capped ? cap : roomOf(list, view, every);
-  if (!every) setCrowded(content > room + 0.5);
+  // Three bot rows show whatever the room, the top of a fourth fading under them while there are
+  // more: past the room, they take it from the tasks.
+  const least = capped || every ? 0 : tops.length > 3 ? tops[3]! + fade : content;
+  if (!every) setCrowded(content > Math.max(room, least) + 0.5);
   // The room once "All N bots" takes its own, while it shows.
   const row = list.querySelector<HTMLElement>(":scope > .rail-all-row");
-  const avail = room - (row && !capped ? outer(row) : 0);
+  const own = room - (row && !capped ? outer(row) : 0);
+  const avail = Math.max(own, least);
   // The open bot in view stays in view as the room changes.
   const open = every ? null : openRow(roster);
   const kept = open !== null && openInView.current;
   let fit: number | null = null;
   if (content > avail + 0.5) {
-    const fade = rosterFade(roster);
-    const cut = rowTops(roster)
-      .filter((top) => top > 0 && top + fade <= avail + 0.5)
-      .at(-1);
+    const cut = tops.filter((top) => top > 0 && top + fade <= avail + 0.5).at(-1);
     fit = cut === undefined ? Math.max(0, avail) : cut + fade;
   }
   const next = fit === null ? "" : `${Math.floor(fit)}px`;
   if (roster.style.getPropertyValue("--rail-roster-fit") !== next) {
     if (next) roster.style.setProperty("--rail-roster-fit", next);
     else roster.style.removeProperty("--rail-roster-fit");
+  }
+  // What the three rows take past the list's room comes off the tasks' least height: they scroll
+  // in what is left, Settled still at their foot.
+  const over = every || capped ? 0 : Math.ceil((fit ?? content) - own);
+  const block = length(list, "--rail-tasks-block") || 0;
+  const tasksLeast = over > 0 ? `${Math.max(0, Math.floor(block - over))}px` : "";
+  if (list.style.getPropertyValue("--rail-tasks-least") !== tasksLeast) {
+    if (tasksLeast) list.style.setProperty("--rail-tasks-least", tasksLeast);
+    else list.style.removeProperty("--rail-tasks-least");
   }
   if (every) trim(roster);
   else hold(roster, 0);

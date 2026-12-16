@@ -9,6 +9,12 @@ import { contextFor, openFixture, OTTO_DISK, type Size } from "./fixture.ts";
 const WIDE: Size = { name: "1440", width: 1440, height: 900 };
 const TALL: Size = { name: "1440-tall", width: 1440, height: 1300 };
 const PHONE: Size = { name: "phone", width: 390, height: 844, phone: true };
+/** The short windows: the tasks keep three rows; at 800 by 620 the bots' three rows take some. */
+const SHORT = [
+  { width: 1100, height: 800 },
+  { width: 800, height: 700 },
+  { width: 800, height: 620 },
+] as const;
 
 // The rail's own list, not the copy a fold draws while it moves.
 const roster = (page: Page) => page.locator("nav.rail:not([aria-hidden]) .rail-roster");
@@ -175,6 +181,17 @@ async function blockOf(page: Page) {
       top: Math.round(at.top),
       height: Math.round(at.height),
       least: parseFloat(getComputedStyle(block).minHeight),
+      /** The tasks' reserve for this window, whatever bot is open. */
+      reserve: parseFloat(getComputedStyle(block).getPropertyValue("--rail-tasks-block")),
+      /** Task rows shown whole under the heading. */
+      wholeRows: (() => {
+        const head = block.querySelector(".rail-tasks-head")!.getBoundingClientRect();
+        const foot = group && g ? Math.min(at.bottom, g.top) : at.bottom;
+        return rows.filter((row) => {
+          const r = row.getBoundingClientRect();
+          return r.top >= head.bottom - 0.5 && r.bottom <= foot + 0.5;
+        }).length;
+      })(),
       overflows: block.scrollHeight > block.clientHeight + 1,
       scrollTop: block.scrollTop,
       /** Settled's bottom from the block's foot: no more than the block's end room and Settled's
@@ -183,7 +200,7 @@ async function blockOf(page: Page) {
       footRoom: pad + 7,
       /** Settled's top from the last task row's bottom. */
       afterTasks: g && last ? Math.round(g.top - last.bottom) : null,
-      aboveRoutines: g ? g.bottom <= routines.top : null,
+      aboveRoutines: g ? g.bottom <= routines.top + 0.5 : null,
     };
   });
 }
@@ -243,11 +260,15 @@ test.describe("the bot list fills the room there is", () => {
   test.describe("1440 by 900", () => {
     test.use(contextFor(WIDE, "dark"));
 
-    test("the open bot's tasks keep the same reserve whatever they hold, and the list takes the rest: a bot with no tasks, 5 and 15", async ({
+    test("the open bot's tasks keep the same reserve whatever they hold, and the list takes the rest: a bot with no tasks, 5 and 15, at every window size", async ({
       page,
     }) => {
-      for (const height of [900, 1300]) {
-        await page.setViewportSize({ width: 1440, height });
+      for (const { width, height } of [
+        { width: 1440, height: 900 },
+        { width: 1440, height: 1300 },
+        ...SHORT,
+      ]) {
+        await page.setViewportSize({ width, height });
         await openFixture(page, `scene=rail-write&${OTTO_DISK}`);
         await crowd(page, 16);
         const seen: { list: number; block: number; blockHeight: number }[] = [];
@@ -261,12 +282,63 @@ test.describe("the bot list fills the room there is", () => {
           const list = await roster(page).evaluate((element) => element.clientHeight);
           const block = await blockOf(page);
           seen.push({ list, block: block.top, blockHeight: block.height });
+          // The least the block takes is the reserve, or less only where the bots' three rows
+          // take some of it.
+          expect(block.least).toBeLessThanOrEqual(block.reserve);
+          if (height !== 620) expect(block.least).toBe(block.reserve);
           // The reserve is the block's least height, and the list leaves it no more than part of a
           // bot row over that.
           expect(block.height).toBeGreaterThanOrEqual(block.least - 0.5);
           expect(block.height).toBeLessThan(block.least + 48);
         }
         expect(new Set(seen.map((each) => JSON.stringify(each))).size).toBe(1);
+      }
+    });
+
+    test("the reserve steps from five task rows to three below 860 px tall", async ({ page }) => {
+      const reserveAt = async (height: number) => {
+        await page.setViewportSize({ width: 1440, height });
+        await openFixture(page, "scene=rail-bots-9&bot=pip");
+        await settled(page);
+        return blockOf(page);
+      };
+      const tall = await reserveAt(861);
+      const short = await reserveAt(860);
+      // The heading, the rows 40 px apart, Settled with its 6 px above and the list's 1 px end,
+      // and the block's 12 px end: five rows above 860 px, three below.
+      expect(tall.reserve).toBe(52 + 5 * 40 + 46 + 12);
+      expect(short.reserve).toBe(52 + 3 * 40 + 46 + 12);
+      expect(tall.wholeRows).toBe(5);
+    });
+
+    test("on short windows three bot rows always show, the tasks keep three rows where there is room, and Settled stays at their foot", async ({
+      page,
+    }) => {
+      for (const { width, height } of SHORT) {
+        for (const total of [5, 16]) {
+          await page.setViewportSize({ width, height });
+          await openFixture(page, "scene=rail-write&bot=pip");
+          await crowd(page, total);
+          const cut = await cutOf(page);
+          const where = `${width}x${height}, ${total} bots`;
+          expect(cut.whole.length, where).toBeGreaterThanOrEqual(3);
+          expect(cut.cutWords, where).toEqual([]);
+          expect(cut.openWhole, where).toBe(true);
+          await expect(page.locator(".rail-all-bots")).toHaveCount(cut.scrolls ? 1 : 0);
+          // Five bots: every one at 1100 by 800; three, under All 5 bots, below it.
+          if (total === 5) expect(cut.whole.length, where).toBe(height === 800 ? 5 : 3);
+          const block = await blockOf(page);
+          expect(block.fromFoot!, where).toBeGreaterThanOrEqual(0);
+          expect(block.fromFoot!, where).toBeLessThanOrEqual(block.footRoom);
+          expect(block.aboveRoutines, where).toBe(true);
+          if (height === 620) {
+            // The bots' three rows win: the tasks take less than their reserve and scroll.
+            expect(block.least, where).toBeLessThan(block.reserve);
+            expect(block.overflows, where).toBe(true);
+          } else {
+            expect(block.wholeRows, where).toBeGreaterThanOrEqual(3);
+          }
+        }
       }
     });
 
@@ -477,15 +549,17 @@ test.describe("the bot list fills the room there is", () => {
           const animate = Element.prototype.animate;
           Element.prototype.animate = function (frames, options) {
             const animation = animate.call(this, frames, options);
-            if (animation.id === "settled-rise") {
+            if (animation.id === "settled-move") {
               animation.pause();
-              const keys = (animation.effect as KeyframeEffect)
-                .getKeyframes()
+              const frames = (animation.effect as KeyframeEffect).getKeyframes();
+              const keys = frames
                 .flatMap((frame) => Object.keys(frame))
                 .filter(
                   (key) => !["offset", "computedOffset", "easing", "composite"].includes(key),
                 );
-              made.push([...new Set(keys)]);
+              // Which way it starts: up from below (rising) or down from above.
+              const from = new DOMMatrix(String(frames[0]!.transform)).m42;
+              made.push([...new Set(keys), from > 0 ? "rises" : "goes down"]);
               animation.finish();
             }
             return animation;
@@ -494,10 +568,19 @@ test.describe("the bot list fills the room there is", () => {
         await page.getByRole("button", { name: /^Settled/ }).click();
         const made = () =>
           page.evaluate(() => (window as unknown as { settledMade: string[][] }).settledMade);
-        await expect.poll(made).toEqual([["transform"]]);
+        await expect.poll(made).toEqual([["transform", "rises"]]);
         await railStill(page);
         block = await blockOf(page);
         expect(block.afterTasks).toBe(6);
+        // Closed again: the reverse, one move down to the foot.
+        await page.getByRole("button", { name: /^Settled/ }).click();
+        await expect.poll(made).toEqual([
+          ["transform", "rises"],
+          ["transform", "goes down"],
+        ]);
+        await railStill(page);
+        block = await blockOf(page);
+        expect(block.fromFoot!).toBeLessThanOrEqual(block.footRoom);
 
         // A long list: Settled held at the foot while the tasks scroll above it.
         await openFixture(page, `scene=rail-write&${OTTO_DISK}`);
@@ -511,6 +594,13 @@ test.describe("the bot list fills the room there is", () => {
         expect(block.fromFoot!).toBeGreaterThanOrEqual(0);
         expect(block.fromFoot!).toBeLessThanOrEqual(block.footRoom);
         expect(block.aboveRoutines).toBe(true);
+        // At the end of the list too: the room that ends it on a row boundary is above Settled.
+        await page.locator(".rail-tasks").evaluate((element) => (element.scrollTop = 1e6));
+        await settled(page);
+        block = await blockOf(page);
+        expect(block.scrollTop).toBeGreaterThan(0);
+        expect(block.fromFoot!).toBeGreaterThanOrEqual(0);
+        expect(block.fromFoot!).toBeLessThanOrEqual(block.footRoom);
         // Open, as before: the block brings its first rows into view.
         await page.getByRole("button", { name: /^Settled/ }).click();
         await expect(page.getByTestId("archived-task").first()).toBeInViewport();
@@ -518,6 +608,67 @@ test.describe("the bot list fills the room there is", () => {
         expect(block.scrollTop).toBeGreaterThan(0);
         expect(block.afterTasks).toBe(6);
       }
+    });
+
+    test("Settled pressed again mid-way, either way, turns round from where it is drawn", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1440, height: 1300 });
+      await openFixture(page, "scene=rail-bots-9&bot=pip");
+      await settled(page);
+      // Each move held halfway as it is made, however slow the runner.
+      await page.evaluate(() => {
+        const animate = Element.prototype.animate;
+        Element.prototype.animate = function (frames, options) {
+          const animation = animate.call(this, frames, options);
+          if (animation.id === "settled-move") {
+            animation.pause();
+            animation.currentTime = 120;
+          }
+          return animation;
+        };
+      });
+      const group = page.getByTestId("archived-group");
+      const drawnTop = () => group.evaluate((element) => element.getBoundingClientRect().top);
+      const toggle = page.getByRole("button", { name: /^Settled/ });
+      const moving = () =>
+        group.evaluate(
+          (element) => element.getAnimations().filter((each) => each.id === "settled-move").length,
+        );
+      const atFoot = await drawnTop();
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      const halfUp = await drawnTop();
+      expect(halfUp).toBeLessThan(atFoot - 1);
+      expect(await moving()).toBe(1);
+      // Closed halfway up: it starts down from where it is drawn.
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      expect(await moving()).toBe(1);
+      const turned = await group.evaluate((element) => {
+        const animation = element.getAnimations().find((each) => each.id === "settled-move")!;
+        animation.currentTime = 0;
+        return element.getBoundingClientRect().top;
+      });
+      expect(Math.abs(turned - halfUp)).toBeLessThan(1);
+      // Held halfway down, opened again: it rises from where it is drawn.
+      const halfDown = await group.evaluate((element) => {
+        const animation = element.getAnimations().find((each) => each.id === "settled-move")!;
+        animation.currentTime = 120;
+        return element.getBoundingClientRect().top;
+      });
+      await toggle.click();
+      const again = await group.evaluate((element) => {
+        const animation = element.getAnimations().find((each) => each.id === "settled-move")!;
+        animation.currentTime = 0;
+        return element.getBoundingClientRect().top;
+      });
+      expect(Math.abs(again - halfDown)).toBeLessThan(1);
+      await group.evaluate((element) => {
+        for (const animation of element.getAnimations()) animation.finish();
+      });
+      await railStill(page);
+      expect((await blockOf(page)).afterTasks).toBe(6);
     });
 
     test("folded, the list is every bot's picture and offers nothing more; unfolded, it fills its room again", async ({
@@ -575,9 +726,16 @@ test.describe("the bot list fills the room there is", () => {
         "true",
       );
       expect(await blockOf(page).then((block) => block.afterTasks)).toBe(6);
+      await page.getByRole("button", { name: /^Settled/ }).click();
+      await expect(page.getByRole("button", { name: /^Settled/ })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+      const block = await blockOf(page);
+      expect(block.fromFoot!).toBeLessThanOrEqual(block.footRoom);
       const seen = await page.evaluate(() =>
         (window as unknown as { seen: string[] }).seen.filter((id) =>
-          ["rail-reveal", "settled-rise"].includes(id),
+          ["rail-reveal", "settled-move"].includes(id),
         ),
       );
       expect(seen).toEqual([]);
@@ -587,7 +745,7 @@ test.describe("the bot list fills the room there is", () => {
   test.describe("phone width", () => {
     test.use(contextFor(PHONE, "dark"));
 
-    test("the same rules at phone width, for 5 bots and 16: the tasks keep their reserve, All N bots only while the list scrolls, the open bot in view", async ({
+    test("the same rules at phone width, for 5 bots and 16: the tasks keep three rows, at least three bot rows, All N bots only while the list scrolls, the open bot in view", async ({
       page,
     }) => {
       for (const [scene, total] of [
@@ -604,12 +762,19 @@ test.describe("the bot list fills the room there is", () => {
         expect(cut.openWhole).toBe(true);
         expect(cut.faded).toBe(cut.scrolls);
         await expect(page.locator(".rail-all-bots")).toHaveCount(cut.scrolls ? 1 : 0);
-        if (total === 16) {
+        expect(cut.whole.length).toBeGreaterThanOrEqual(3);
+        if (total === 5) {
+          // All five, and no All 5 bots.
+          expect(cut.whole.length).toBe(5);
+          expect(cut.scrolls).toBe(false);
+        } else {
           expect(cut.scrolls).toBe(true);
           await expect(allRow(page)).toHaveAccessibleName("Show all 16 bots");
         }
         const block = await blockOf(page);
         expect(block.height).toBeGreaterThanOrEqual(block.least - 0.5);
+        expect(block.least).toBe(block.reserve);
+        expect(block.wholeRows).toBeGreaterThanOrEqual(3);
       }
     });
   });

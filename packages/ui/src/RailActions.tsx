@@ -301,8 +301,8 @@ export function RenameField({
 
 // The Settled group ----------------------------------------------------------------
 
-/** The Settled group rising from the block's foot as it opens (`ArchivedGroup`). */
-const SETTLED_RISE = "settled-rise";
+/** The Settled group's one move between the block's foot and its place after the tasks. */
+const SETTLED_MOVE = "settled-move";
 
 /**
  * A bot's settled tasks (F-277: its archived ones), read from the engine when the group opens
@@ -408,26 +408,32 @@ export function ArchivedGroup({
     if (groupRef.current) revealInTaskBlock(groupRef.current);
   }, [open, list]);
 
-  // Opened from the block's foot over a short list, the group rises to its place after the tasks as
-  // one move, on transform alone; under reduced motion it is there at once. Over a list that
-  // overflows it opens below what shows, and the block brings it into view as before.
-  const risesFrom = useRef<number | null>(null);
+  // Over a short list, the group opens from the block's foot by rising to its place after the
+  // tasks, and closes by going back down, each as one move on transform alone. Pressed again
+  // mid-way, it turns round from where it is drawn. Under reduced motion it is there at once. Over
+  // a list that overflows it opens below what shows, and the block brings it into view, and closes
+  // to the foot at once, as before.
+  const movesFrom = useRef<number | null>(null);
   const toggle = () => {
-    risesFrom.current =
-      !open && groupRef.current && !stillMotion()
-        ? groupRef.current.getBoundingClientRect().top
-        : null;
+    movesFrom.current =
+      groupRef.current && !stillMotion() ? groupRef.current.getBoundingClientRect().top : null;
     onToggle();
   };
   useLayoutEffect(() => {
-    const from = risesFrom.current;
-    risesFrom.current = null;
+    const from = movesFrom.current;
+    movesFrom.current = null;
     const group = groupRef.current;
-    if (!open || from === null || !group) return;
+    if (!group) return;
+    for (const animation of group.getAnimations())
+      if (animation.id === SETTLED_MOVE) animation.cancel();
+    if (from === null) return;
     const by = from - group.getBoundingClientRect().top;
-    if (by < 0.5) return;
+    const block = group.closest<HTMLElement>(".rail-tasks");
+    const overflows = !!block && block.scrollHeight > block.clientHeight + 1;
+    // Opening rises; closing goes down, onto a list that fits.
+    if (open ? by < 0.5 : by > -0.5 || overflows) return;
     group.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], {
-      id: SETTLED_RISE,
+      id: SETTLED_MOVE,
       duration: 240,
       easing: "cubic-bezier(.18,.83,.2,1)",
     });
