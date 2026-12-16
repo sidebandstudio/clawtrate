@@ -245,6 +245,57 @@ for (const [reason, line, end] of [
   });
 }
 
+test("the Quality scale shows the levels Claude Code's model lists, and the agent gets the one chosen", async ({
+  page,
+}) => {
+  await engine.close();
+  engine = await startThemeEngine({
+    limits: { firstReplyMs: 60_000, longTotalMs: 120_000 },
+    claudeLevels: { efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+  });
+  await appearance(page);
+  const card = designer(page);
+  const scale = card.getByRole("slider", { name: "Quality", exact: true });
+  await expect(scale).toHaveAttribute("aria-valuetext", "Medium");
+  await expect(scale).toHaveAttribute("max", "2");
+  await scale.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(scale).toHaveAttribute("aria-valuetext", "High");
+  const first = await ask(page, "midnight blue with soft gold accents", 1);
+  expect(first.agent).toBe("claude");
+  expect(engine.questions[0]).toMatchObject({ model: "sonnet", effort: "high" });
+  expect(first.input).toMatchObject({ model: "sonnet", effort: "high" });
+  first.answer(JSON.stringify(MIDNIGHT));
+  await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
+  // Luna lists none: the scale goes, and nothing is sent.
+  await card.getByRole("button", { name: /^Choose theme model/ }).click();
+  await page.getByRole("menuitemradio", { name: "Luna" }).click();
+  await page.keyboard.press("Escape");
+  await expect(scale).toHaveCount(0);
+  await ask(page, "a warmer sidebar", 2);
+  expect(engine.questions[1]).not.toHaveProperty("effort");
+});
+
+test("an engine that doesn't state which questions take a level shows no scale and is sent none", async ({
+  page,
+}) => {
+  await engine.close();
+  engine = await startThemeEngine({
+    limits: { firstReplyMs: 60_000, longTotalMs: 120_000 },
+    claudeLevels: { efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+  });
+  // As an engine from before it said, per agent, what its question call takes.
+  engine.forgetLimits();
+  await appearance(page);
+  const card = designer(page);
+  await expect(card.getByText("Uses your plan, like any message.", { exact: true })).toBeVisible();
+  await expect(card.getByRole("slider", { name: "Quality" })).toHaveCount(0);
+  const first = await ask(page, "midnight blue with soft gold accents", 1);
+  expect(first.agent).toBe("claude");
+  expect(engine.questions[0]).not.toHaveProperty("effort");
+  expect(first.input).not.toHaveProperty("effort");
+});
+
 test("F-775: an engine from before the call shows no designer, and Appearance is as it was", async ({
   page,
 }) => {

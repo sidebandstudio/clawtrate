@@ -112,8 +112,11 @@ const NO_ANSWER = [
   / gave no answer\.$/,
 ];
 
-/** Only an older engine needs the fallback that recognises its sentences. */
-function failureOf(end: AgentAskEnd | undefined, long?: LongWait): string {
+/**
+ * Only an older engine needs the fallback that recognises its sentences. `effort`: a level was
+ * sent, so the engine's line for one its model doesn't offer is shown as it comes.
+ */
+function failureOf(end: AgentAskEnd | undefined, long?: LongWait, effort?: string): string {
   if (end === undefined || !("refused" in end)) return NO_THEME;
   const line = /^\p{Lu}.{0,300}\.$/u.test(end.refused) ? end.refused : NO_THEME;
   switch (end.kind) {
@@ -132,6 +135,7 @@ function failureOf(end: AgentAskEnd | undefined, long?: LongWait): string {
     case "program-limit":
       return long ? PROGRAM_LIMIT : NO_THEME;
     case "effort-not-offered":
+      return long || effort !== undefined ? line : NO_THEME;
     case "unsupported":
       return long ? line : NO_THEME;
     case "busy":
@@ -247,6 +251,7 @@ export function createDesignerSession(
           type: "askAgent",
           subscription: choice.subscription,
           model: choice.model,
+          ...(choice.effort === undefined ? {} : { effort: choice.effort }),
           prompt: themeQuestion(text, current),
           schema: THEME_SCHEMA,
           ...(long ? { wait: "long" as const } : {}),
@@ -273,7 +278,7 @@ export function createDesignerSession(
         change({ asking: false });
         return { stopped: true };
       }
-      return failed(failureOf(end, long));
+      return failed(failureOf(end, long, choice.effort));
     }
     const theme = readTheme(end.answer);
     if (theme === undefined) return failed(NO_THEME);
