@@ -9699,18 +9699,29 @@ describe("the iOS app", () => {
       ]);
       await shoot("question-choices-keyboard");
       for (const choice of [...choices].reverse()) {
+        // On the folded Duo the keyboard leaves the chat a strip above the composer, and the
+        // middle of the screen, where Maestro scrolls, is the composer. A drag in the strip
+        // scrolls the chat and puts the keyboard away, as it does for a person.
         await steps(`choices-keyboard-${choice.letter}`, [
-          tap({ id: "composer-field" }),
-          see(draft),
+          { swipe: { from: { id: "transcript" }, direction: "DOWN", duration: 400 } },
+          still,
           ...centred(choice, "UP"),
+          see(draft),
         ]);
-        await inView(choice, "keyboard open");
+        await inView(choice, "after a drag with the keyboard open");
+        await steps(`choices-keyboard-${choice.letter}-again`, [
+          tap({ id: "composer-field" }),
+          see({ id: "answer-bar", text: lit("Answering Wren") }),
+          still,
+        ]);
       }
-      await shoot("question-choices-keyboard-top");
+      await shoot("question-choices-keyboard-again");
 
       // The fifth choice answers the question like any other.
       const last = choices[4]!;
       await steps("choices-press-last", [
+        dismissKeyboard,
+        still,
         ...centred(last, "DOWN"),
         tap(option(last)),
         waitFor({ id: "turn-user", text: said(last.label) }, 60_000),
