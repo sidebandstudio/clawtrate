@@ -693,6 +693,7 @@ test("F-393: checking spelling asks for no dictionary", async () => {
       view = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout });
     });
     const shown = await copyApp.window(view!);
+    await copyApp.step("title", (timeout) => expect(shown).toHaveTitle("Clawtrate", { timeout }));
     // The copy is on an engine of its own, in its own data folder.
     await copyApp.step("bot list", (timeout) =>
       expect(shown.getByTestId("bot-list")).toBeVisible({ timeout }),
