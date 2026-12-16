@@ -478,6 +478,24 @@
   cursor: progress;
 }
 
+.b-switch:disabled {
+  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+  cursor: default;
+}
+
+.b-switch:disabled::after {
+  background: var(--border-strong);
+}
+
+.b-switch[aria-checked="true"]:disabled {
+  background: color-mix(in srgb, var(--bg-bubble) 70%, var(--text-faint));
+  box-shadow: none;
+}
+
+.b-switch[aria-checked="true"]:disabled::after {
+  background: var(--bg-bubble);
+}
+
 .r-row-note {
   margin: 0;
   padding: 0 14px 12px 38px;
