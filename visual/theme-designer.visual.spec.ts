@@ -255,6 +255,30 @@ for (const size of [WIDE, PHONE]) {
 test.describe("F-775: theme designer 1440 dark, its other states", () => {
   test.use(contextFor(WIDE, "dark"));
 
+  test("a late refinement leaves a newly selected theme in use and the prompt ready to edit", async ({
+    page,
+  }) => {
+    await openFixture(page, SCENE);
+    const card = await designer(page);
+    await ask(card, "midnight blue");
+    await answer(page, MIDNIGHT);
+    await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
+
+    const box = await ask(card, "a darker sidebar");
+    const ocean = page.getByRole("button", { name: "Ocean", exact: true });
+    await ocean.click();
+    await expect(ocean).toHaveAttribute("aria-pressed", "true");
+    const chosen = await themeInUse(page);
+    await answer(page, { ...MIDNIGHT, dark: { ...MIDNIGHT.dark, sidebar: "#05080f" } });
+    await expect(card.getByRole("alert")).toHaveText(
+      "The selection changed. I kept your latest theme.",
+    );
+    await expect(box).toHaveValue("a darker sidebar");
+    await expect(box).toBeEditable();
+    expect(await themeInUse(page)).toEqual(chosen);
+    await expect(page.getByRole("button", { name: "Saved themes" })).toHaveText("1 saved");
+  });
+
   test("the picker, a question out, and a refused answer", async ({ page }) => {
     await openFixture(page, SCENE, "dark");
     const card = await designer(page);

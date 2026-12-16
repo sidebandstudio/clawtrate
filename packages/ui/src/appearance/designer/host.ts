@@ -55,10 +55,8 @@ export interface ThemeDesignerHost {
   undoPick?(): void | { line: string };
   /** The appearance shown now, which the designer's header draws its swatches and light in. */
   mode?(): "light" | "dark";
-  /** The id of the theme in use now, which a refinement asked now is about. */
-  inUse?(): string;
-  /** Whether the theme of `id` is still there, saved or built in. */
-  has?(id: string): boolean;
+  /** Changes whenever the selection, appearance mode or saved themes change. */
+  revision?(): number;
   /** Called as the picks or the theme in use change. */
   subscribe?(listener: () => void): () => void;
   /**
