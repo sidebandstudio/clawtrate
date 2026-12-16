@@ -2,9 +2,9 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
-  linkSync,
   readdirSync,
   realpathSync,
   renameSync,
@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { basename, join } from "node:path";
 import {
+  CODEX_SIGN_IN,
   ScriptedAgent,
   sessionProgram,
   type AgentLook,
@@ -63,7 +64,11 @@ function computer(
       ? { found: false }
       : { found: true, signedIn: false },
   );
-  const adapter = Object.assign(new ScriptedAgent({ turns: [] }), { look });
+  const signInLaunch = vi.fn(async () => ({ command: program, args: CODEX_SIGN_IN, env, cwd }));
+  const adapter = Object.assign(new ScriptedAgent({ turns: [] }), {
+    look,
+    ...(agent === "codex" && { signInLaunch }),
+  });
   const launches: ProgramLaunch[] = [];
   const exit: ((value: SetUpEnd) => void)[] = [];
   const start = vi.fn((launch: ProgramLaunch): SetUpChild => {
@@ -119,6 +124,7 @@ function computer(
     row,
     install,
     signIn,
+    signInLaunch,
     fetch,
     look,
     start,
@@ -190,13 +196,14 @@ const PLACES_CODEX = [
  * Starts a child and exits at once. The child keeps writing until the test creates `release`,
  * then puts Codex in place and exits, as an installer's own helper might.
  */
-const LEAVES_A_CHILD = [
-  "$code='[IO.File]::WriteAllText((Join-Path $env:USERPROFILE ''kid''),[string]$PID); while (!(Test-Path (Join-Path $env:USERPROFILE ''release''))) {[IO.File]::WriteAllText((Join-Path $env:USERPROFILE ''beat''),[string][DateTime]::UtcNow.Ticks); Start-Sleep -Milliseconds 100}; " +
-    PLACES_CODEX.replaceAll("'", "''").replaceAll("\n", "; ") +
-    "'",
-  "Start-Process -NoNewWindow -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-NonInteractive','-Command',$code",
-  "[IO.File]::WriteAllText((Join-Path $env:USERPROFILE 'script-done'),'')",
-].join("\n");
+const leavesChild = (after = PLACES_CODEX) =>
+  [
+    "$code='[IO.File]::WriteAllText((Join-Path $env:USERPROFILE ''kid''),[string]$PID); while (!(Test-Path (Join-Path $env:USERPROFILE ''release''))) {[IO.File]::WriteAllText((Join-Path $env:USERPROFILE ''beat''),[string][DateTime]::UtcNow.Ticks); Start-Sleep -Milliseconds 100}; " +
+      after.replaceAll("'", "''").replaceAll("\n", "; ") +
+      "'",
+    "Start-Process -NoNewWindow -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-NonInteractive','-Command',$code",
+    "[IO.File]::WriteAllText((Join-Path $env:USERPROFILE 'script-done'),'')",
+  ].join("\n");
 
 const RAN = "[IO.File]::WriteAllText((Join-Path $env:USERPROFILE 'ran'),'')";
 
@@ -420,7 +427,8 @@ describe.runIf(process.platform === "win32")("F-792: Windows install processes",
 
   it("holds the lock in the interpreter, recovers after its crash and keeps the folder private", async () => {
     const first = computer("codex");
-    const other = computer("codex", true, first.home);
+    // A second profile for the same Windows user also reaches the interpreter mutex.
+    const other = computer("codex");
     const reached = join(first.home, "running");
     const { children, log } = real(first, { prepare: true });
     const second = real(other);
@@ -432,7 +440,7 @@ describe.runIf(process.platform === "win32")("F-792: Windows install processes",
           "$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User",
           "$rules=$acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])",
           "if (!$acl.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].IdentityReference -ne $sid) {exit 1}",
-          "if ($env:CODEX_NON_INTERACTIVE -ne '1' -or $env:EXAMPLE -or $env:CLAWTRATE_PROGRAM -or $env:CLAWTRATE_ATTEMPT -or $env:NODE_OPTIONS -or $env:PSExecutionPolicyPreference) {exit 1}",
+          "if ($env:CODEX_NON_INTERACTIVE -ne '1' -or $env:EXAMPLE -or $env:CLAWTRATE_HOLD -or $env:CLAWTRATE_PROGRAM -or $env:CLAWTRATE_ATTEMPT -or $env:NODE_OPTIONS -or $env:PSExecutionPolicyPreference) {exit 1}",
           "if ($env:TEMP -ne $PSScriptRoot -or $PWD.Path -ne $PSScriptRoot) {exit 1}",
           "[IO.File]::WriteAllText((Join-Path $env:USERPROFILE 'running'),'ready')",
           "Start-Sleep -Seconds 120",
@@ -454,6 +462,58 @@ describe.runIf(process.platform === "win32")("F-792: Windows install processes",
     expect(other.attempts()).toEqual([]);
   }, 180_000);
 
+  it("keeps a second engine off the new program through child exit and verification", async () => {
+    const first = computer("codex");
+    const { home } = first;
+    const other = computer("codex", true, home);
+    const different = computer("claude", true, home);
+    different.place();
+    await other.work.lookAll();
+    expect(other.row().state).toBe("not-found");
+    other.look.mockClear();
+    writeFileSync(join(home, "placeholder"), PROGRAM);
+    const { log, exits } = real(first);
+    first.fetch.mockResolvedValueOnce(script(PLACES_CODEX + "\n" + leavesChild("")));
+    const one = first.install();
+    const checked = Promise.withResolvers<AgentLook>();
+    const held = async () => {
+      expect(await other.signIn()).toEqual(CHECKING);
+      await other.work.lookAll();
+      expect(other.row()).toMatchObject({ state: "unchecked", installing: true, canSignIn: false });
+      expect(other.look).not.toHaveBeenCalled();
+      expect(other.signInLaunch).not.toHaveBeenCalled();
+      expect(other.start).not.toHaveBeenCalled();
+    };
+    try {
+      await whileRunning(one, () => existsSync(join(home, "beat")), 90_000, log);
+      expect(existsSync(first.program)).toBe(true);
+      await held();
+      other.clock.advance(1000);
+      expect(other.look).not.toHaveBeenCalled();
+      await different.work.lookAll();
+      expect(different.row()).toMatchObject({ state: "not-signed-in", installing: false });
+      first.look.mockImplementationOnce(() => checked.promise);
+      writeFileSync(join(home, "release"), "");
+      await whileRunning(one, () => first.look.mock.calls.length === 3, 90_000, log);
+      expect(exits).toEqual([0]);
+      await held();
+    } finally {
+      checked.resolve({ found: true, signedIn: false });
+      if (!existsSync(join(home, "release"))) await first.work.close();
+    }
+    expect(await one).toEqual({ value: { result: "installed" } });
+    other.clock.advance(1000);
+    await until(() => expect(other.row().state).toBe("not-signed-in"));
+    expect(other.row()).toMatchObject({
+      state: "not-signed-in",
+      installing: false,
+      canSignIn: true,
+    });
+    expect(await other.signIn()).toMatchObject({ value: { result: "started" } });
+    expect(other.start).toHaveBeenCalledOnce();
+    other.answer(0);
+  }, 210_000);
+
   it("holds the install until a child the installer left running has exited", async () => {
     const first = computer("codex");
     const other = computer("codex", true, first.home);
@@ -462,7 +522,7 @@ describe.runIf(process.platform === "win32")("F-792: Windows install processes",
     const { log } = real(first);
     const second = real(other);
     const unrelated = await bystander(join(tempDir("bystander-"), "started"));
-    first.fetch.mockResolvedValueOnce(script(LEAVES_A_CHILD));
+    first.fetch.mockResolvedValueOnce(script(leavesChild()));
     const one = first.install();
     await whileRunning(
       one,
@@ -474,7 +534,8 @@ describe.runIf(process.platform === "win32")("F-792: Windows install processes",
     expect(alive(kid)).toBe(true);
     // The script has exited and its child still writes: the lock holds and nothing is checked yet.
     expect(await other.install()).toEqual(failure("busy"));
-    expect(second.exits).toEqual([75]);
+    expect(second.exits).toEqual([]);
+    expect(other.fetch).not.toHaveBeenCalled();
     expect(first.row().installing).toBe(true);
     expect(await first.signIn()).toEqual(CHECKING);
     writeFileSync(join(home, "release"), "");
@@ -526,7 +587,7 @@ describe.runIf(process.platform === "win32")("F-792: Windows install processes",
             },
           }),
         });
-        pc.fetch.mockResolvedValueOnce(script(LEAVES_A_CHILD));
+        pc.fetch.mockResolvedValueOnce(script(leavesChild()));
         const pending = pc.install();
         await whileRunning(pending, () => existsSync(join(home, "beat")), 90_000, log);
         const kid = Number(readFileSync(join(home, "kid"), "utf8"));

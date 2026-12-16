@@ -5,6 +5,7 @@ import { lstatSync, readFileSync, realpathSync, rmdirSync, writeFileSync } from 
 import { win32 } from "node:path";
 import { sameProgram, sessionStart, type LaunchHost, type ProgramLaunch } from "@clawtrate/agents";
 import type { TurnClock } from "../turns/runner.ts";
+import { holdWindowsInstall, windowsInstallHeld } from "./install-lock-windows.ts";
 import { markAttempt } from "./install-attempt-windows.ts";
 import { canRun, fetchInstaller, INSTALLERS, LOCK_BUSY } from "./install.ts";
 import {
@@ -72,6 +73,7 @@ export async function installWindows(
   )
     return failed("cannot-start");
   const program = win32.join(folders[agent], agent + ".exe");
+  if (windowsInstallHeld(home, agent)) return failed("busy");
   const first = await look();
   if (!first.finished || stopped.aborted) return failed("cannot-start");
   if (first.state !== "not-found") return { result: "already" };
@@ -137,6 +139,7 @@ export async function installWindows(
     }
   };
 
+  let hold: ReturnType<typeof holdWindowsInstall> | undefined;
   let cleanup: (() => void) | undefined;
   try {
     const prepared = await run(PRIVATE_FOLDER, home, { CLAWTRATE_ATTEMPT: attempt }, PREPARE_MS);
@@ -163,10 +166,21 @@ export async function installWindows(
     if (!fresh.finished || stopped.aborted) return failed("cannot-start");
     if (fresh.state !== "not-found") return { result: "already" };
     if (!runnable(command)) return failed("cannot-start");
+    try {
+      hold = holdWindowsInstall(home, agent);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST" || windowsInstallHeld(home, agent))
+        return failed("busy");
+      throw error;
+    }
     const ended = await run(
       holderScript(agent),
       attempt,
-      { CLAWTRATE_PROGRAM: program, CLAWTRATE_ATTEMPT: win32.basename(attempt) },
+      {
+        CLAWTRATE_HOLD: hold.file,
+        CLAWTRATE_PROGRAM: program,
+        CLAWTRATE_ATTEMPT: win32.basename(attempt),
+      },
       limit,
     );
     if (stopped.aborted || ended === UNHELD || ended === null) return failed("cannot-start");
@@ -182,6 +196,7 @@ export async function installWindows(
   } catch {
     return failed("cannot-start");
   } finally {
+    hold?.release();
     running(false);
     try {
       // Ended early, the installer's processes are ending with their job and may hold files

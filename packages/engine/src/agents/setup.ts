@@ -81,6 +81,7 @@ import {
   signInCommand,
   windowsInstallLine,
 } from "./installers.ts";
+import { windowsInstallHeld } from "./install-lock-windows.ts";
 import { installWindows } from "./install-windows.ts";
 
 /** How long a look's checks have; a look cut short finds nothing and nothing acts on it. */
@@ -753,6 +754,15 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const installs = new Map<BotAgent, Promise<InstallAnswer>>();
   /** Installs whose installer has started: only they show `installing`. */
   const installersRunning = new Set<BotAgent>();
+  const watching = new Map<BotAgent, () => void>();
+  const otherInstall = (agent: BotAgent) =>
+    platform === "win32" &&
+    setUp !== undefined &&
+    (agent === "claude" || agent === "codex") &&
+    !installersRunning.has(agent) &&
+    windowsInstallHeld(setUp.home, agent);
+  const checkingInstall = (agent: BotAgent) =>
+    platform === "win32" && (installs.has(agent) || otherInstall(agent));
   const signIns = new Map<string, SignIn>();
   /** How each subscription's last sign-in ended, with the folder it was of (null for a default). */
   const lastSignIns = new Map<string, { end: SignInEnd; identity: string | null; id: string }>();
@@ -801,17 +811,18 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           : (installLine(agent, platform) ?? null);
       const canSignIn =
         signedInBy(agent) === "engine" && agents.get(agent)?.signInLaunch !== undefined;
+      const elsewhere = otherInstall(agent);
       const looking = seen === undefined || showing.has(agent);
       // Unchecked, the engine does not know enough to offer an install or a sign-in.
-      const known = looking || seen.state !== "unchecked";
+      const known = !elsewhere && (looking || seen.state !== "unchecked");
       return {
         agent,
-        state: looking ? "looking" : seen.state,
-        ...(looking || seen.plan === undefined ? {} : { plan: seen.plan }),
-        ...(looking || seen.signedOutBecause === undefined
+        state: elsewhere ? "unchecked" : looking ? "looking" : seen.state,
+        ...(elsewhere || looking || seen.plan === undefined ? {} : { plan: seen.plan }),
+        ...(elsewhere || looking || seen.signedOutBecause === undefined
           ? {}
           : { signedOutBecause: seen.signedOutBecause }),
-        ...(looking || seen.version === undefined ? {} : { version: seen.version }),
+        ...(elsewhere || looking || seen.version === undefined ? {} : { version: seen.version }),
         ...storedModels(agent),
         lookedAt: seen?.lookedAt ?? null,
         // A stand-in with no capabilities says nothing of its own asks.
@@ -823,8 +834,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         canSignIn: canSignInHere && canSignIn && known,
         installCommand: line,
         // A sign-in the person runs is shown for them to copy.
-        signInCommand: canSignIn || signedInBy(agent) === "person" ? signInCommand(agent) : null,
-        installing: installersRunning.has(agent),
+        signInCommand:
+          !elsewhere && (canSignIn || signedInBy(agent) === "person") ? signInCommand(agent) : null,
+        installing: elsewhere || installersRunning.has(agent),
         installUnfinished: seen?.installUnfinished ?? false,
         signingIn: signIns.get(agent)?.child !== undefined,
         lastSignIn: lastSignIns.get(agent)?.end ?? null,
@@ -845,7 +857,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   }): SubscriptionSignIn | undefined => {
     if (!kinds.includes(subscription.agent)) return undefined;
     const key = subscription.isDefault ? subscription.agent : subscription.id;
-    const seen = subscription.isDefault ? defaults.get(subscription.agent) : namedSeen(key);
+    const seen = otherInstall(subscription.agent)
+      ? undefined
+      : subscription.isDefault
+        ? defaults.get(subscription.agent)
+        : namedSeen(key);
     // A default look that did not finish keeps the last finished one's state; with none, unchecked.
     const state = seen?.state ?? "unchecked";
     return {
@@ -930,6 +946,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const looking = (async (): Promise<LookResult> => {
       const adapter = agents.get(target.agent);
       if (adapter?.look === undefined || closed) return unfinished("could-not-look");
+      if (otherInstall(target.agent)) return { state: "unchecked", finished: false };
       // A look that finds the program clears the start records listed before it began.
       const records = isDefault ? startRecordOf(target.agent) : undefined;
       let before: readonly string[] = [];
@@ -966,6 +983,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (answer === "failed") return unfinished("failed");
         if (answer === "cut" || cut.signal.aborted) return unfinished("timed-out");
         if ("couldNotLook" in answer) return unfinished("could-not-look");
+        if (otherInstall(target.agent)) return { state: "unchecked", finished: false };
         const looked = stateOf(answer);
         if (records !== undefined && looked.state !== "not-found")
           quietly(() => records.remove(before));
@@ -1005,6 +1023,17 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         return;
       }
       showing.delete(target.agent);
+      // Another engine cannot notify this one when verification ends. Look once more when
+      // its hold goes, without launching an adapter or a shell while it works.
+      watching.get(target.agent)?.();
+      watching.delete(target.agent);
+      if (otherInstall(target.agent)) {
+        const check = () => {
+          if (otherInstall(target.agent)) watching.set(target.agent, clock.after(1000, check));
+          else void look(target);
+        };
+        watching.set(target.agent, clock.after(1000, check));
+      }
       // A look that did not finish keeps the last finished one's state, and changes nothing else.
       const before = defaults.get(target.agent);
       const installUnfinished = finished
@@ -1419,7 +1448,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       const checked = await checkSignIn(target, launch);
       if (going.over || closed) return { result: "failed", reason: "could-not-start" };
       // Checked again after the wait: never started on a folder other than the one checked.
-      if (stale(target)) {
+      if (stale(target) || checkingInstall(target.agent)) {
         release();
         return { result: "failed", reason: "could-not-start" };
       }
@@ -1535,6 +1564,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    */
   const recent = (target: Target): Looked | undefined => {
     const seen = target.home === undefined ? defaults.get(target.agent) : namedSeen(target.id);
+    if (otherInstall(target.agent)) return undefined;
     if (seen === undefined || clock.now() - seen.lookedAt >= LOOK_AGAIN_MS) return undefined;
     if ("finished" in seen && !seen.finished) return undefined;
     return {
@@ -1656,7 +1686,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (typeof target === "string") return { refused: target };
         // A Windows install answers only once the program it put in place is the one a session
         // would start. Until then, a look may find a program the installer is still writing.
-        if (platform === "win32" && installs.has(target.agent)) return INSTALL_CHECKING;
+        if (checkingInstall(target.agent)) return INSTALL_CHECKING;
         // A sign-in the person runs in a terminal of their own is never started here.
         if (signedInBy(target.agent) !== "engine")
           return { value: { result: "failed", reason: "not-supported" } };
@@ -1725,6 +1755,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       closed = true;
       closing.abort();
       unwatchFolders();
+      for (const cancel of watching.values()) cancel();
+      watching.clear();
       const ending = [...signIns.values()].map((going) => {
         if (going.ending) return going.ending;
         going.over = true;

@@ -127,7 +127,9 @@ export function holderScript(agent: Program): string {
     "}",
     // A competing install may have finished while PowerShell started.
     "if ([IO.File]::Exists($env:CLAWTRATE_PROGRAM)) {exit " + ALREADY + "}",
-    "Remove-Item Env:CLAWTRATE_PROGRAM, Env:CLAWTRATE_ATTEMPT",
+    // Keep a second handle while the job runs, even if its engine is already closing.
+    "$pin=[IO.File]::Open($env:CLAWTRATE_HOLD,'Open','Read','ReadWrite, Delete')",
+    "Remove-Item Env:CLAWTRATE_HOLD, Env:CLAWTRATE_PROGRAM, Env:CLAWTRATE_ATTEMPT",
     "$ended=1",
     "try {",
     // As the publisher's own line runs: a script's non-terminating errors don't stop it.
