@@ -3,9 +3,8 @@
 // owner's as its client folds it (packages/engine-client/src/fold/connection.ts), its agents' rows
 // as the engine last looked at them, and the engine's answers to the page's calls are the test's.
 import { test, type Locator, type Page } from "@playwright/test";
-import type { ClawtrateState, ConnectionState, EngineAgent } from "../packages/core/src/index.ts";
-import { ENGINE_PROTOCOL } from "../packages/engine/src/wire/frames.ts";
-import { refusal, welcomed } from "../packages/engine-client/src/fold/connection.ts";
+import type { ClawtrateState, EngineAgent } from "../packages/core/src/index.ts";
+import { refusal } from "../packages/engine-client/src/fold/connection.ts";
 import {
   contextFor,
   expect,
@@ -17,133 +16,20 @@ import {
   SIZES,
   type Theme,
 } from "./fixture.ts";
-
-const FIRST = "scene=first-bot&access=admin&accounts=none";
-const COMMANDS = {
-  claude: "curl -fsSL https://claude.ai/install.sh | bash",
-  codex: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
-  opencode: "npm install -g opencode-ai@1",
-  kiro: "curl -fsSL https://cli.kiro.dev/install | bash",
-  copilot: "npm install -g @github/copilot@1",
-};
-
-const row = (
-  agent: EngineAgent["agent"],
-  state: EngineAgent["state"],
-  more: Partial<EngineAgent> = {},
-): EngineAgent => ({
-  agent,
-  state,
-  canInstall: true,
-  canSignIn: true,
-  installCommand: COMMANDS[agent],
-  installing: false,
-  installUnfinished: false,
-  signingIn: false,
-  lastSignIn: null,
-  ...more,
-});
-
-/** The engine's rows, on the owner's connection to it on `computer`. */
-/** `owner` false: another computer's app, paired with the engine, whose sign-ins go by code. */
-async function agents(page: Page, rows: EngineAgent[], computer = "this Mac", owner = true) {
-  await page.evaluate(
-    ({ rows, computer, owner }) => {
-      const { clawtrateFixture } = window as unknown as {
-        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
-      };
-      clawtrateFixture.setState((state) => ({
-        ...state,
-        connection: {
-          ...state.connection,
-          engine: true,
-          computer,
-          scopes: ["read", "operate", "manage", ...(owner ? ["owner"] : [])],
-          // The engine's client asks for no scopes of its own.
-          requestedScopes: [],
-        },
-        engineAgents: rows,
-      }));
-    },
-    { rows, computer, owner },
-  );
-}
-
-/**
- * The engine's answer to each of the page's calls by its type: a value, `hold` (none comes until
- * `release`) or `refuse`. The calls made are kept in `window.agentCalls`.
- */
-async function answers(page: Page, given: Record<string, unknown>) {
-  await page.evaluate((given) => {
-    const host = window as unknown as {
-      clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
-      agentCalls: unknown[];
-      agentHeld: Record<string, (answer: unknown) => void>;
-    };
-    const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
-    host.agentCalls = [];
-    host.agentHeld = {};
-    host.clawtrateFixture.invoke = (command) => {
-      if (!(command.type in given)) return invoke(command);
-      host.agentCalls.push(command);
-      const answer = given[command.type];
-      if (answer === "hold")
-        return new Promise((resolve) => (host.agentHeld[command.type] = resolve));
-      if (answer === "refuse") return Promise.reject(new Error("refused"));
-      return Promise.resolve(answer);
-    };
-  }, given);
-}
-
-const calls = (page: Page) =>
-  page.evaluate(() => (window as unknown as { agentCalls: unknown[] }).agentCalls);
-
-/** The engine the page is on now, as each sign-in call and Check again to it is stamped. */
-const engineStamp = (page: Page) =>
-  page.evaluate(() => {
-    const { clawtrateFixture } = window as unknown as {
-      clawtrateFixture: { getState(): ClawtrateState };
-    };
-    const { gatewayId, target } = clawtrateFixture.getState().connection;
-    return { gatewayId, target };
-  });
-
-/** The held call of `type`, answered now with `answer`. */
-const release = (page: Page, type: string, answer: unknown) =>
-  page.evaluate(
-    ([type, answer]) =>
-      (window as unknown as { agentHeld: Record<string, (answer: unknown) => void> }).agentHeld[
-        type as string
-      ]!(answer),
-    [type, answer] as const,
-  );
-
-/** The page, open by itself on the engine owner's first run, over New bot's own. */
-async function firstRun(
-  page: Page,
-  rows: EngineAgent[],
-  computer?: string,
-  owner = true,
-  theme?: Theme,
-) {
-  await openFixture(page, FIRST, theme);
-  await page.getByTestId("new-bot").waitFor();
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("new-bot")).toHaveCount(0);
-  await answers(page, {
-    installAgent: "hold",
-    signInAgent: "hold",
-    stopAgentSignIn: undefined,
-    refreshAccounts: undefined,
-  });
-  await agents(page, rows, computer, owner);
-  const shown = page.getByTestId("first-run");
-  await expect(shown.getByRole("heading", { name: "What your bots run on" })).toBeVisible();
-  return shown;
-}
-
-const agentRow = (page: Page, agent: string) =>
-  page.getByTestId("first-run").locator(`[data-agent="${agent}"].fr-agent`);
+import {
+  agentRow,
+  agents,
+  answers,
+  calls,
+  COMMANDS,
+  connectionTo,
+  drop,
+  engineStamp,
+  firstRun,
+  release,
+  row,
+  welcome,
+} from "./first-run-sign-in.ts";
 
 async function picture(page: Page, name: string, size: string, theme: Theme = "dark") {
   await page.mouse.move(0, 0);
@@ -154,57 +40,6 @@ async function picture(page: Page, name: string, size: string, theme: Theme = "d
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`The engine's first run at ${size.name}`, () => {
     test.use(contextFor(size));
-
-    test("F-474: waiting on this PC keeps Cancel beside Claude Code and a separate Codex sign-in", async ({
-      page,
-    }) => {
-      const codex = row("codex", "not-signed-in");
-      await firstRun(page, [row("claude", "not-signed-in"), codex], "this PC");
-      const claude = agentRow(page, "claude");
-      await claude.getByRole("button", { name: "Sign in" }).click();
-      await agents(page, [row("claude", "not-signed-in", { signingIn: true }), codex], "this PC");
-      await expect(claude).toContainText("Installed");
-      await expect(claude).toContainText("Waiting for Claude Code");
-      const cancel = claude.getByRole("button", { name: "Cancel" });
-      await expect(cancel).toBeInViewport({ ratio: 1 });
-      await expect(agentRow(page, "codex").getByRole("button", { name: "Sign in" })).toBeInViewport(
-        { ratio: 1 },
-      );
-      await cancel.click();
-      const stamp = await engineStamp(page);
-      expect(await calls(page)).toEqual([
-        { type: "signInAgent", agent: "claude", stamp },
-        { type: "stopAgentSignIn", agent: "claude", stamp },
-      ]);
-    });
-
-    test("F-753 F-757: Check again targets each manual setup row on the selected engine", async ({
-      page,
-    }) => {
-      const manual = { canSignIn: false, canInstall: false };
-      const shown = await firstRun(
-        page,
-        [
-          row("claude", "ready"),
-          row("codex", "not-signed-in"),
-          row("opencode", "not-signed-in", { ...manual, signInCommand: "opencode auth login" }),
-          row("kiro", "not-found", manual),
-          row("copilot", "not-found", manual),
-        ],
-        "studio",
-        false,
-      );
-      await expect(agentRow(page, "opencode")).toContainText("opencode auth login");
-      await expect(agentRow(page, "kiro")).toHaveCount(0);
-      await shown.getByRole("button", { name: "More agents" }).click();
-      const stamp = await engineStamp(page);
-      const manualAgents = ["opencode", "kiro", "copilot"];
-      for (const agent of manualAgents)
-        await agentRow(page, agent).getByRole("button", { name: "Check again" }).click();
-      expect(await calls(page)).toEqual(
-        manualAgents.map((again) => ({ type: "refreshAccounts", again, stamp })),
-      );
-    });
 
     test("one is ready: Start is the one white button", async ({ page }) => {
       const shown = await firstRun(page, [row("claude", "ready"), row("codex", "not-found")]);
@@ -618,50 +453,6 @@ const stored = (page: Page) =>
       (
         window as unknown as { clawtrateFixture: { getState(): unknown } }
       ).clawtrateFixture.getState(),
-    ),
-  );
-
-/** The connection changed as the engine's client changes it (packages/engine-client/src/client.ts). */
-async function connectionTo(
-  page: Page,
-  change: (connection: ConnectionState) => Partial<ConnectionState>,
-) {
-  const connection = await page.evaluate(
-    () =>
-      (
-        window as unknown as { clawtrateFixture: { getState(): ClawtrateState } }
-      ).clawtrateFixture.getState().connection,
-  );
-  await page.evaluate(
-    (next) => {
-      const { clawtrateFixture } = window as unknown as {
-        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
-      };
-      clawtrateFixture.setState((state) => ({ ...state, connection: next }));
-    },
-    { ...connection, ...change(connection) },
-  );
-}
-
-/** The link drops (`dropped`): the client goes on reconnecting, and nothing else changes. */
-const drop = (page: Page) =>
-  connectionTo(page, () => ({ status: "reconnecting", retryAt: NOW.getTime() + 4_000 }));
-
-/** The engine on the same target lets this app in again (`welcomed`), with `scopes` this time. */
-const welcome = (page: Page, scopes: ("read" | "operate" | "manage")[], host: string) =>
-  connectionTo(page, (connection) =>
-    welcomed(
-      connection,
-      {
-        t: "welcome",
-        protocol: ENGINE_PROTOCOL,
-        engineId: connection.gatewayId!,
-        startId: "made-up-start-after-drop",
-        version: "0.1.0",
-        scopes,
-        computer: { host, os: "Windows 11 Pro", arch: "x64" },
-      },
-      NOW.getTime() + 60_000,
     ),
   );
 
