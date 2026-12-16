@@ -22,6 +22,7 @@
 //   &search=on, &src=…, &routinepage=3 …            search (search.ts)
 //   &delshared=1, &delresult=partial …              Delete bot… (bot-delete.ts)
 //   &copyresult=attention, &copykept=1 …            Duplicate <Bot> (bot-copy.ts)
+//   &engineupdate=ready, &engineupdate=restarting …  the engine's own update (engine-update.ts)
 
 import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
 import { StrictMode } from "react";
@@ -43,6 +44,7 @@ import { botCopyParams } from "./bot-copy.ts";
 import { botDeleteParams } from "./bot-delete.ts";
 import { searchParams } from "./search.ts";
 import { fixtureNotifications } from "./notifications.ts";
+import { engineUpdateScene, isEngineUpdateScene } from "./engine-update.ts";
 import { withThemeDesigner } from "./theme-designer.ts";
 
 const params = new URLSearchParams(location.search);
@@ -169,6 +171,10 @@ if (startTasks === "yes" || startTasks === "no" || startTasks === "noreason")
       ]),
     ),
   }));
+// The engine's own update (F-790): Devbox's engine behind the app, at the step `engineupdate=` names.
+const engineScene = params.get("engineupdate");
+if (isEngineUpdateScene(engineScene))
+  bridge.setState((state) => engineUpdateScene(engineScene, state));
 // Otto's Usage page in the Work pane's Settings tab, with the budget form open for `budget=invalid`.
 if (params.get("uview") === "usage")
   requestUsagePage(params.get("bot") ?? OPEN_BOT, params.get("budget") === "invalid");

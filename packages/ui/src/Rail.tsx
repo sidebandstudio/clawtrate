@@ -93,7 +93,14 @@ import {
 import { useNamesFirst } from "./rail-width.ts";
 import { arrange, rosterScope, SORT_ORDERS, useRoster } from "./roster.ts";
 import { edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
-import { holdRowPlaces, holdRowsUntil, useAllBotsMotion, useRowMoves } from "./rail-motion.ts";
+import {
+  holdRowPlaces,
+  holdRowsUntil,
+  noteShownRows,
+  useAllBotsMotion,
+  useRowMoves,
+} from "./rail-motion.ts";
+import { useRosterRoom } from "./rail-room.ts";
 import {
   botRowLabel,
   summarize,
@@ -690,6 +697,7 @@ export function Rail({
   onOpenPalette,
   paletteKeys = "⌘K",
   updating = null,
+  engineRestarting = false,
   settingsSlot = null,
   onCloseSettings,
 }: {
@@ -766,6 +774,8 @@ export function Rail({
   paletteKeys?: string;
   /** OpenClaw updating on the gateway, as the update engine knows it: the footer says so. */
   updating?: UpdatingHere | null;
+  /** The engine restarts on its own update: the footer says so, as the strip does. */
+  engineRestarting?: boolean;
   /**
    * While Settings is shown: where its list goes, in place of the bots. The bots stay as they were
    * underneath (scrolled where they were), and the sort and Routines buttons, which act on the
@@ -888,7 +898,7 @@ export function Rail({
   // Once nothing tries, the kept view isn't syncing: not connected, as without it.
   const stopped = wait.stage === "unreached" || wait.stage === "stopped";
   const loading =
-    footWords(connection, wait.stage) ??
+    footWords(connection, wait.stage, engineRestarting) ??
     (saved && (connection.status === "connected" || !stopped)
       ? OTHER_WORDS.syncing
       : connection.otherComputer?.current
@@ -970,10 +980,27 @@ export function Rail({
   /** The open bot, whose tasks show under the list, and whether they are shown now. */
   const openBot = selection.bot;
   const tasksShown = openBot !== null && !pictures && query === null && !allBots.open;
+  // The bot list takes the room there is over the tasks' reserve, and "All N bots" is offered only
+  // when not every bot fits. Measured before the open bot is brought into view in it.
+  const room = useRosterRoom(listRef, rosterRef, {
+    enabled: !pictures && !settings && query === null,
+    all: allBots.open,
+    unmeasured: ordered.length >= ALL_BOTS_FROM || arranged.hidden.length > 0,
+    shown: !settings && !matches && bots.length > 0,
+    change: [
+      arranged.pinned.length,
+      arranged.list.length,
+      arranged.sections.map((section) => section.bots.length).join(","),
+      arranged.hidden.length,
+      showHidden,
+      allBots.needle,
+    ].join(":"),
+  });
   const { away, reveal } = useOpenBotInView(
     rosterRef,
     openBot?.id ?? null,
     !pictures && query === null && !settings && !allBots.open,
+    allBots.open,
   );
 
   useEffect(() => {
@@ -2708,6 +2735,7 @@ export function Rail({
                   tabIndex={-1}
                   onScroll={(event) => {
                     listScroll.current = event.currentTarget.scrollTop;
+                    room.onScroll();
                     setTip(null);
                   }}
                 >
@@ -2765,12 +2793,16 @@ export function Rail({
               </li>
             )
           )}
-          {query === null &&
-            !pictures &&
-            !allBots.open &&
-            (ordered.length >= ALL_BOTS_FROM || arranged.hidden.length > 0) && (
-              <AllBotsRow total={ordered.length} onShow={allBots.show} />
-            )}
+          {query === null && !pictures && !allBots.open && room.crowded && (
+            <AllBotsRow
+              total={ordered.length}
+              onShow={() => {
+                noteShownRows(rosterRef.current);
+                room.holdRows();
+                allBots.show();
+              }}
+            />
+          )}
           {tasksShown && openBot && (
             <li className="rail-tasks" key={`tasks:${openBot.id}`} ref={watchTaskBlock}>
               <TasksHead

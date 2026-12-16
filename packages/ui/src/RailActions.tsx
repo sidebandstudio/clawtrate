@@ -21,6 +21,7 @@ import { createPortal } from "react-dom";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import type { ShownStamp } from "./stamp.ts";
 import { rowTime } from "./format.ts";
+import { stillMotion } from "./rail-motion.ts";
 import { CheckIcon, ChevronIcon, RestoreIcon } from "./icons.tsx";
 import { revealInTaskBlock } from "./task-block-scroll.ts";
 import { couldnt, NOTICE_MS, SETTLED_WORDS } from "./task-menu.ts";
@@ -300,6 +301,9 @@ export function RenameField({
 
 // The Settled group ----------------------------------------------------------------
 
+/** The Settled group's one move between the block's foot and its place after the tasks. */
+const SETTLED_MOVE = "settled-move";
+
 /**
  * A bot's settled tasks (F-277: its archived ones), read from the engine when the group opens
  * and again when the bot's task list changes; nothing of them is kept. A row reopens its task
@@ -401,8 +405,49 @@ export function ArchivedGroup({
     }
     if (revealed.current || list === null) return;
     revealed.current = true;
-    if (groupRef.current) revealInTaskBlock(groupRef.current);
+    const group = groupRef.current;
+    if (!group) return;
+    // Rows that arrive while the group still rises to its place are brought into view once it is
+    // there: measured mid-way, the block would scroll to where the group is not.
+    const rising = group.getAnimations().find((animation) => animation.id === SETTLED_MOVE);
+    if (rising)
+      void rising.finished.then(
+        () => revealInTaskBlock(group),
+        () => {},
+      );
+    else revealInTaskBlock(group);
   }, [open, list]);
+
+  // Over a short list, the group opens from the block's foot by rising to its place after the
+  // tasks, and closes by going back down, each as one move on transform alone. Pressed again
+  // mid-way, it turns round from where it is drawn. Under reduced motion it is there at once. Over
+  // a list that overflows it opens below what shows, and the block brings it into view, and closes
+  // to the foot at once, as before.
+  const movesFrom = useRef<number | null>(null);
+  const toggle = () => {
+    movesFrom.current =
+      groupRef.current && !stillMotion() ? groupRef.current.getBoundingClientRect().top : null;
+    onToggle();
+  };
+  useLayoutEffect(() => {
+    const from = movesFrom.current;
+    movesFrom.current = null;
+    const group = groupRef.current;
+    if (!group) return;
+    for (const animation of group.getAnimations())
+      if (animation.id === SETTLED_MOVE) animation.cancel();
+    if (from === null) return;
+    const by = from - group.getBoundingClientRect().top;
+    const block = group.closest<HTMLElement>(".rail-tasks");
+    const overflows = !!block && block.scrollHeight > block.clientHeight + 1;
+    // Opening rises; closing goes down, onto a list that fits.
+    if (open ? by < 0.5 : by > -0.5 || overflows) return;
+    group.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], {
+      id: SETTLED_MOVE,
+      duration: 240,
+      easing: "cubic-bezier(.18,.83,.2,1)",
+    });
+  }, [open]);
 
   // How many the bot has settled: the engine's count, and while the group is open, its rows.
   const listed = open && shown !== null;
@@ -415,7 +460,7 @@ export function ArchivedGroup({
         className="task task-more archived-toggle"
         aria-expanded={open}
         aria-description={count > 0 ? SETTLED_WORDS.count(count) : undefined}
-        onClick={onToggle}
+        onClick={toggle}
       >
         <ChevronIcon />
         <span className="task-title">{SETTLED_WORDS.group}</span>

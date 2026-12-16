@@ -1243,7 +1243,7 @@ test.describe("on a phone", () => {
     expect(first.y).toBeGreaterThan((await bot(page, "Otto").boundingBox())!.y);
     // A visible control for every bot's and every task's menu, at least 44 px, read once the task
     // block's own entrance is over: a box read through a moving transform comes back a hair short.
-    for (const moving of await page.locator(".rail-tasks, .rail-tasks > .task-list").all())
+    for (const moving of await page.locator(".rail-tasks, .rail-tasks > .task-list > li").all())
       await moving.evaluate((element) =>
         Promise.all(element.getAnimations().map((animation) => animation.finished)),
       );

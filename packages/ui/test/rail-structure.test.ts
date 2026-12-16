@@ -132,7 +132,7 @@ describe("the rail's structure", () => {
     });
   });
 
-  it(`F-766: offers "All N bots" from ${ALL_BOTS_FROM} bots; it shows every bot with a filter, and a bot chosen there shows its tasks again`, async () => {
+  it(`F-766: where the list can't be measured, offers "All N bots" from ${ALL_BOTS_FROM} bots; it shows every bot with a filter, and a bot chosen there shows its tasks again`, async () => {
     storage.clear();
     const { address } = await engine([]);
     const me = await peer(address);

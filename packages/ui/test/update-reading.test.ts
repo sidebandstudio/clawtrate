@@ -1,5 +1,6 @@
 import {
   initialState,
+  type ClawtrateBridge,
   type ConnectionState,
   noDesktopUpdates,
   type DesktopUpdateSnapshot,
@@ -9,6 +10,7 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { it, expect, vi } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
 import { EngineUpdate } from "../src/Updates.tsx";
 import { engineBehind, UpdateReading } from "../src/update-reading.ts";
 
@@ -379,7 +381,7 @@ it("F-748: only an older release of a connected engine needs an update", () => {
   expect(engineBehind(gateway, app, host)).toBeNull();
 });
 
-it("F-748: an owner sees the command for a service on this Mac, but not the bundled engine", () => {
+it("F-748: an owner sees the update for a service on this Mac, but not the bundled engine", () => {
   const owner = { ...paired, computer: "this Mac", scopes: [...paired.scopes, "owner"] };
   const row = (connection: ConnectionState) => {
     const engine = engineBehind(connection, base, {
@@ -387,12 +389,19 @@ it("F-748: an owner sees the command for a service on this Mac, but not the bund
       version: "1.0.0",
       devGateway: null,
     });
+    const bridge = {
+      getState: () => ({ ...initialState, connection }),
+      subscribe: () => () => {},
+    } as unknown as ClawtrateBridge;
     return renderToStaticMarkup(
-      createElement(EngineUpdate, { engine: engine ?? undefined }),
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(EngineUpdate, { engine: engine ?? undefined }),
+      }),
     ).replace(/<[^>]*>/g, "");
   };
-  expect(row(paired)).toContain("Run clawtrate-engine update on Devbox.");
-  expect(row(owner)).toContain("Run clawtrate-engine update on this Mac.");
+  expect(row(paired)).toContain("Updating restarts the engine on Devbox for about a minute.");
+  expect(row(owner)).toContain("Updating restarts the engine on this Mac for about a minute.");
   expect(row({ ...owner, bundledEngine: true })).toBe("");
   expect(row({ ...paired, bundledEngine: true })).toBe("");
 });
