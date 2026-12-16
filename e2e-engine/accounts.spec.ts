@@ -20,6 +20,7 @@ import {
 } from "./accounts-engine.ts";
 import { STARTER_BOTS } from "../packages/core/src/starter-bots.ts";
 import { command } from "./seed.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 /** The ask New bot sends a bot made with a job, as its first message (`MADE_SETUP_ASK`). */
 const SETUP_ASK = "Set yourself up for the job you were made for.";
@@ -75,7 +76,7 @@ test("F-679: a bot moved to Claude Code from its Runs on sheet is on Claude Code
       .click();
     if (!(await page.getByTestId("work-panel").isVisible()))
       await page.keyboard.press("ControlOrMeta+\\");
-    await page.getByRole("button", { name: "Bot settings" }).click();
+    await openBotSettings(page);
     const settings = page.getByTestId("bot-settings");
     const runsOn = settings.locator('[data-bs="subscription"]');
     await expect(runsOn).toHaveAccessibleName(/^Runs on, Codex\b/);

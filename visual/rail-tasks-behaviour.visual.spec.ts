@@ -3,10 +3,14 @@
 // offers none of them.
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import { expect, test, type Page } from "@playwright/test";
-import { contextFor, moveTarget, openFixture, sentStamp, settle, SIZES } from "./fixture.ts";
+import { contextFor, moveTarget, NOW, openFixture, sentStamp, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const OTTO = "bot=otto&task=agent:otto:disk-space";
+/** What the circle says on a task with something running, queued or waiting. */
+const BUSY = "This task is still working. Stop it first.";
+/** How long a rail notice stays (`NOTICE_MS` in packages/ui/src/task-menu.ts). */
+const NOTICE_MS = 8_000;
 
 test.use(contextFor(WIDE, "light"));
 
@@ -372,7 +376,9 @@ test("Settle: the circle on a running, waiting or queued task settles nothing, s
       "Pick up the dry cleaning",
     ],
   ] as const) {
+    await page.clock.install({ time: NOW });
     await openFixture(page, `scene=rail-waiting&bot=${botId}`, "light");
+    await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
     const row = tasksOf(page, botName).filter({ hasText: title });
     const circle = page
       .getByRole("list", { name: `${botName}'s tasks` })
@@ -382,16 +388,25 @@ test("Settle: the circle on a running, waiting or queued task settles nothing, s
     await expect(circle).toHaveAccessibleDescription("This task is still working. Stop it first.");
     // A press still reaches it (Playwright waits for an aria-disabled control to be enabled).
     await circle.click({ force: true });
+    // Nothing failed: the ordinary notice, the line alone, a status said once, no Undo.
     const notice = page.getByTestId("rail-notice");
-    await expect(notice).toHaveRole("alert");
-    await expect(notice).toContainText(`Couldn't settle ${title}`);
-    await expect(notice).toContainText("This task is still working. Stop it first.");
+    await expect(notice).toHaveText(BUSY);
+    await expect(notice).toHaveRole("status");
+    await expect(notice).toHaveAttribute("data-tone", "info");
+    // Its one control is Dismiss: no Undo.
+    await expect(notice.getByRole("button")).toHaveCount(1);
+    await expect(notice.getByRole("button")).toHaveAccessibleName("Dismiss");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: BUSY })).toHaveCount(1);
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    // It goes by itself after the ordinary notice's time.
+    await page.clock.runFor(NOTICE_MS);
+    await expect(notice).toHaveCount(0);
     // The keyboard gets the same answer.
-    await notice.getByRole("button", { name: "Dismiss" }).click();
     await circle.focus();
     await page.keyboard.press("Enter");
-    await expect(notice).toContainText("This task is still working. Stop it first.");
+    await expect(notice).toHaveText(BUSY);
+    await expect(notice).toHaveRole("status");
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(row).toHaveCount(1);
     expect(await sent(page, "archiveTask")).toEqual([]);
@@ -399,10 +414,12 @@ test("Settle: the circle on a running, waiting or queued task settles nothing, s
   }
 });
 
-test("Settle: a task that starts working as the circle's settle goes out is refused with the same words, and nothing stops", async ({
+test("Settle: a task that starts working as the circle's settle goes out says why in the ordinary notice, and nothing stops", async ({
   page,
 }) => {
+  await page.clock.install({ time: NOW });
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
   await page.evaluate(() => {
     const bridge = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
     const invoke = bridge.invoke.bind(bridge);
@@ -427,14 +444,46 @@ test("Settle: a task that starts working as the circle's settle goes out is refu
     .getByRole("list", { name: "Otto's tasks" })
     .getByRole("button", { name: /^Settle Certificate renewal/ })
     .click();
+  // The fixture answers after 120 ms: the refusal, with its kind, as the engine client gives it.
+  await page.clock.runFor(200);
+  // Told apart by the refusal's kind, never its words: the same ordinary notice as a task the app
+  // already knew was working. The line alone, a status said once, no Undo.
   const notice = page.getByTestId("rail-notice");
-  await expect(notice).toContainText("This task is still working. Stop it first.");
+  await expect(notice).toHaveText(BUSY);
+  await expect(notice).toHaveRole("status");
+  await expect(notice).toHaveAttribute("data-tone", "info");
+  await expect(notice.getByRole("button")).toHaveCount(1);
+  await expect(notice.getByRole("button")).toHaveAccessibleName("Dismiss");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: BUSY })).toHaveCount(1);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(taskRow(page, "Certificate renewal")).toHaveCount(1);
+  // Only the one settle went, and nothing was stopped.
   expect(await sent(page, "archiveTask")).toEqual([
     { type: "archiveTask", key: "agent:otto:cert-renewal", stop: false, stamp: expect.any(Object) },
   ]);
   expect(await sent(page, "stopRun")).toEqual([]);
+  // It goes by itself after the ordinary notice's time.
+  await page.clock.runFor(NOTICE_MS);
+  await expect(notice).toHaveCount(0);
+});
+
+test("Settle: a settle that really fails keeps the red notice with the task's name, and the row stays", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  await page.evaluate(() =>
+    (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.refuse("archiveTask"),
+  );
+  await page
+    .getByRole("list", { name: "Otto's tasks" })
+    .getByRole("button", { name: /^Settle Certificate renewal/ })
+    .click();
+  const notice = page.getByTestId("rail-notice");
+  await expect(notice).toHaveRole("alert");
+  await expect(notice).not.toHaveAttribute("data-tone");
+  await expect(notice).toContainText("Couldn't settle Certificate renewal warning.");
+  await expect(taskRow(page, "Certificate renewal")).toHaveCount(1);
 });
 
 test("Settle: the menu's note says the run ends while one runs, waits or is queued, and where the task goes otherwise", async ({

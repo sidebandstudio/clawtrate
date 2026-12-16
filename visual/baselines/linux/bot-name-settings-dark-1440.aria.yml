@@ -81,17 +81,13 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
-  - button "Bot settings" [pressed]
+  - button "Back"
+  - heading "Settings" [level=2]
   - button "Close work panel"
   - button "Change Johnny's picture"
   - heading "Johnny" [level=2]:
     - button "Johnny. Rename": Johnny
   - button "Add a label to Johnny": Add a label
-  - tablist "Work":
-    - tab "Library"
-    - tab "Instructions"
-    - tab "Details"
-    - tab "Computer"
   - region "Bot settings":
     - heading "About" [level=3]
     - button "Instructions How it works, 4 lines · Personality, 1 line"

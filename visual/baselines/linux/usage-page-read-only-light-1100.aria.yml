@@ -121,16 +121,12 @@
   - status
 - button "Close work panel"
 - dialog "Work":
-  - button "Bot settings" [pressed]
+  - button "Back"
+  - heading "Settings" [level=2]
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"
   - paragraph: home server operations
-  - tablist "Work":
-    - tab "Library"
-    - tab "Instructions"
-    - tab "Details"
-    - tab "Computer"
   - region "Bot settings":
     - button "Back to settings"
     - heading "Usage" [level=3]

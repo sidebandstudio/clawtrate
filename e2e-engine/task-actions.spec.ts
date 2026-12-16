@@ -3,7 +3,9 @@
 // reload, and a reload keeps it. Each check makes a bot of its own, and tasks of its own.
 
 import { expect, test, type Page } from "@playwright/test";
+import { ACTIVE_RUN_MESSAGE, refusedActiveRun } from "../packages/core/src/index.ts";
 import { schedule, seedBot, seedCommand, seedRoutine, seedTask } from "./seed.ts";
+import { openViewer, stampOf } from "./viewer.ts";
 
 const SHARED = process.env.CLAWTRATE_E2E_URL!;
 const transcript = (page: Page) => page.getByTestId("transcript");
@@ -180,6 +182,30 @@ test("F-278: Delete, confirmed, stops the task's running turn first, then remove
   await botRow(page, "Melilot").click();
   await expect(taskRow(page, "Melilot", "Stays listed")).toHaveCount(1);
   await expect(taskRow(page, "Melilot", "Delete me")).toHaveCount(0);
+});
+
+test("settling a working task without Stop, the engine's task.archive refuses it by the refusal's own kind, and the task stays", async ({
+  page,
+}) => {
+  const { key, second } = await twoWindows(page, "Primula", "Busy settle");
+  await taskRow(page, "Primula", "Busy settle").click();
+  await send(page, "Please wait");
+  await expect(said(page, "Working on it.")).toBeVisible();
+  const viewer = await openViewer(SHARED);
+  try {
+    const settle = { type: "archiveTask", key, stamp: stampOf(viewer) };
+    const refused = await viewer.call({ ...settle, stop: false }).catch((error: unknown) => error);
+    expect(refusedActiveRun(refused)).toBe(true);
+    expect((refused as Error).message).toBe(ACTIVE_RUN_MESSAGE);
+    for (const on of [page, second])
+      await expect(taskRow(on, "Primula", "Busy settle")).toHaveCount(1);
+    // With Stop it goes.
+    await viewer.call({ ...settle, stop: true });
+    for (const on of [page, second])
+      await expect(taskRow(on, "Primula", "Busy settle")).toHaveCount(0);
+  } finally {
+    viewer.close();
+  }
 });
 
 test("F-277: Stop and settle stops a working task's turn and settles it; reopened, its history is as it was", async ({

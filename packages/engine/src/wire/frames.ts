@@ -1402,6 +1402,13 @@ export type ClientFrame =
 /** `revoked`: sent to a device's open socket when its session is revoked, then it closes. */
 export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
 
+/**
+ * What a refusal is about, beside its sentence, for a client to act on: `active-run`, a task that
+ * has a turn running or a question open, which `task.archive` without `stop` leaves alone. A
+ * client reads this, never the sentence; one that knows no kind reads the sentence as before.
+ */
+export type RefusalKind = "active-run";
+
 export type ServerFrame =
   | {
       t: "welcome";
@@ -1436,9 +1443,10 @@ export type ServerFrame =
   | { t: "result"; id: string; ok: true; committed: boolean; sequence: number; made: string[] }
   /**
    * A refused command. `taskId`, when it was refused for one task it named (a link of
-   * `message.send` that cannot be made), is that task's id as the command sent it.
+   * `message.send` that cannot be made), is that task's id as the command sent it. `kind`, when the
+   * refusal is one a client acts on (`RefusalKind`).
    */
-  | { t: "result"; id: string; ok: false; reason: string; taskId?: string }
+  | { t: "result"; id: string; ok: false; reason: string; taskId?: string; kind?: RefusalKind }
   | { t: "answer"; id: string; ok: true; value: unknown }
   | { t: "answer"; id: string; ok: false; reason: string }
   | ({ t: "shell" } & Shell)

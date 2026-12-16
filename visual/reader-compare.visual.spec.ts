@@ -196,7 +196,7 @@ test.describe("reader compare behaviour", () => {
   test("F-638: a long changed line wraps inside its row by default, its number and sign at its first line and its marked words on their words; unwrapped, the comparison scrolls sideways as one with the numbers kept and a fade at the edge; the choice is kept", async ({
     page,
   }) => {
-    await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "360"));
+    await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "392"));
     await openNotes(page);
     await compareWith(page);
     await choice(page, 1).click();
@@ -358,7 +358,7 @@ for (const size of [WIDE, PHONE])
       page,
     }) => {
       if (size === WIDE)
-        await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "360"));
+        await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "392"));
       await openNotes(page);
       await compareWith(page);
       await choice(page, 1).click();
