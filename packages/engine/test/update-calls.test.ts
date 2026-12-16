@@ -3,11 +3,12 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import {
   outcomeOf,
+  inAppUpdateOn,
   TURNS_RUNNING,
   updateCallers,
   updateStarter,
@@ -16,6 +17,15 @@ import {
 import { callScope } from "../src/wire/scopes.ts";
 import { createTask, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+
+// The calls as they are where the switch is on, whatever system the test runs on; where it is off
+// is `update-calls-off.test.ts`.
+import type * as UpdateCalls from "../src/update-calls.ts";
+
+vi.mock("../src/update-calls.ts", async (actual) => ({
+  ...(await actual<typeof UpdateCalls>()),
+  IN_APP_UPDATE: true,
+}));
 
 const signal = new AbortController().signal;
 
@@ -254,5 +264,12 @@ describe("the program's start", () => {
     ).toBe(undefined);
     expect(commands.length).toBe(1);
     expect(readdirSync(home)).toEqual([]);
+  });
+});
+
+describe("the switch", () => {
+  it("is on for macOS and off for Linux, where an update from the app has not run on a real machine", () => {
+    expect(inAppUpdateOn("darwin")).toBe(true);
+    expect(inAppUpdateOn("linux")).toBe(false);
   });
 });

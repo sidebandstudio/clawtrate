@@ -9,12 +9,20 @@ import {
   type Task,
 } from "@clawtrate/core";
 import type { Payload } from "@clawtrate/engine/wire";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { RETRY_MAX_MS } from "../src/clock.ts";
 import { createEngineUpdates, RESTART_WAIT_MS, WAIT_AGAIN_MS } from "../src/engine-update.ts";
 import { NotAvailable, OutcomeUnknownError } from "../src/errors.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../src/requests.ts";
 import { connected, engine, manualClock, peer, until } from "./engine.ts";
+import type * as UpdateCalls from "../../engine/src/update-calls.ts";
+
+// The engine's calls as they are where its switch is on, whatever system the test runs on: it is
+// off on Linux.
+vi.mock("../../engine/src/update-calls.ts", async (actual) => ({
+  ...(await actual<typeof UpdateCalls>()),
+  IN_APP_UPDATE: true,
+}));
 
 /** The flow on a store of its own, connected to an engine on `1.0.0` whose start is `start-1`. */
 function stand() {

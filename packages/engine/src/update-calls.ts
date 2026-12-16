@@ -10,6 +10,18 @@ import type { EngineRecord } from "./record.ts";
 import type { DirectCall } from "./server.ts";
 import { VERSION_PATTERN } from "./version.ts";
 
+/** Whether an engine on `platform` has the two calls (`IN_APP_UPDATE`). */
+export const inAppUpdateOn = (platform: NodeJS.Platform): boolean => platform !== "linux";
+
+/**
+ * Whether the engine has the two calls at all. Off, neither is registered nor given a scope, so a
+ * connected app gets what an engine from before them answers to a call it has never heard of, and
+ * takes this engine for one of those. The command itself is the same either way. Off on Linux
+ * until an update from the app has run on a real Linux machine: its detach and its service's stop
+ * and restart are tested there only with stand-ins.
+ */
+export const IN_APP_UPDATE: boolean = inAppUpdateOn(process.platform);
+
 /** What either call answers, from what `clawtrate-engine update --json` printed. */
 export type UpdateOutcome =
   | { result: "available"; current: string; newest: string }
@@ -105,17 +117,6 @@ export function updateCallers(options: {
   };
 }
 
-/**
- * The systems where an app may update the engine (`engine.update` and `engine.update.check`). Elsewhere
- * both answer `not-supported`, and the app says to run `clawtrate-engine update` on that computer,
- * which still works there. Linux stays off until an update from the app has run on a real Linux
- * machine: its detach and its service's stop and restart are tested only with stand-ins.
- */
-export const IN_APP_UPDATE: Readonly<Partial<Record<NodeJS.Platform, boolean>>> = {
-  darwin: true,
-  linux: false,
-};
-
 /** How much of the end of the program's output is read: its answer is one short line there. */
 const MAX_READ = 64 * 1024;
 
@@ -124,8 +125,8 @@ const MAX_READ = 64 * 1024;
  * process group leaves alone: on macOS, launchd ends the job's process group when it takes the job
  * out. On Linux systemd ends every process in the service's control group whatever its session, so
  * there it runs as a scope of its own, `systemd-run --user --scope`, which starts it as this
- * engine's child in a control group apart. Nowhere else, nowhere `IN_APP_UPDATE` leaves off, and
- * where `systemd-run` can't be started, nothing starts. Its standard output goes to a file in `home`, never a pipe: a pipe's reader ends
+ * engine's child in a control group apart. Nowhere else, and where `systemd-run` can't be started,
+ * nothing starts. Its standard output goes to a file in `home`, never a pipe: a pipe's reader ends
  * with this engine, and a write to it then would end the update in the middle of its rollback.
  */
 export const updateStarter =
@@ -134,10 +135,8 @@ export const updateStarter =
     entry: string,
     platform: NodeJS.Platform,
     spawn: typeof nodeSpawn = nodeSpawn,
-    systems: typeof IN_APP_UPDATE = IN_APP_UPDATE,
   ): StartUpdate =>
   async (args, home) => {
-    if (systems[platform] !== true) return undefined;
     const program = [node, entry, "update", ...args];
     const command =
       platform === "darwin"
