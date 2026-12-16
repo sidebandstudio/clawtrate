@@ -127,7 +127,9 @@ for (const size of [WIDE, PHONE])
           return answer;
         };
       });
-      await folderRow(page, "Otto's workspace").click();
+      await filesPanel(page)
+        .getByRole("button", { name: "Otto's workspace, all files, by folder" })
+        .click();
       await folderRow(page, "out").click();
       await folderRow(page, "locked.txt").click();
       const failed = page.getByTestId("file-reader").getByTestId("reader-failed");
@@ -188,7 +190,9 @@ for (const size of [WIDE, PHONE])
           return answer;
         };
       });
-      await folderRow(page, "Otto's workspace").click();
+      await filesPanel(page)
+        .getByRole("button", { name: "Otto's workspace, all files, by folder" })
+        .click();
       await folderRow(page, "out").click();
       await folderRow(page, "damaged.png").click();
       const cannot = page.getByTestId("file-reader").getByTestId("reader-cannot");
