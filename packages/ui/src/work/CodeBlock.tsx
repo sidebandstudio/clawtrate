@@ -8,6 +8,7 @@
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useConversationAnnounce } from "../Messages.tsx";
+import { CommandText } from "../CommandText.tsx";
 import { selectContents } from "../clipboard.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { CopyIcon, ChevronIcon, DownloadIcon, ExpandIcon } from "../icons.tsx";
@@ -372,7 +373,11 @@ export function ReplyCodeBlock({
               {shown.map((tokens, index) => (
                 <Fragment key={index}>
                   {index > 0 && "\n"}
-                  <Pieces line={tokens} />
+                  {block.name === null ? (
+                    <CommandText command={tokens[0]?.text ?? ""} />
+                  ) : (
+                    <Pieces line={tokens} />
+                  )}
                 </Fragment>
               ))}
             </code>

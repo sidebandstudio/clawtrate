@@ -920,6 +920,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE tasks ADD COLUMN can_use_mac INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 50,
+    // What a refusal is about, when a client acts on it, so a repeat answers with it too. Null on
+    // every receipt from before, which answers with its sentence alone, as it did.
+    sql: "ALTER TABLE receipts ADD COLUMN refused_kind TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

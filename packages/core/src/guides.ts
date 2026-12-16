@@ -158,6 +158,30 @@ const END_LINE = /^<!-- clawtrate:guides end -->[ \t]*(?:\r?\n|$)/m;
 /** Any line that looks like one of the markers, well formed or not. */
 const ANY_MARKER = /^<!-- clawtrate:guides\b[^\n]*(?:\n|$)/gm;
 
+/** A line that is one HTML comment and nothing else, as the section's notice and markers are. */
+const COMMENT_LINE = /^[ \t]*<!--.*-->[ \t]*$/;
+
+/**
+ * Clawtrate's section as a person reads it: what lies between its two markers, without the
+ * markers and without the comment lines the section carries (its notice). Only a text that opens
+ * with the begin marker and has its end marker is read so; anything else gives null, and is shown
+ * as it is. Lines after the end marker are not the section's and are left out.
+ */
+export function guideReading(section: string): string | null {
+  const text = (section.startsWith("\uFEFF") ? section.slice(1) : section).replaceAll("\r\n", "\n");
+  const begin = BEGIN_LINE.exec(text);
+  if (!begin || begin.index !== 0) return null;
+  const inner = text.slice(begin[0].length);
+  const end = END_LINE.exec(inner);
+  if (!end) return null;
+  return inner
+    .slice(0, end.index)
+    .split("\n")
+    .filter((line) => !COMMENT_LINE.test(line))
+    .join("\n")
+    .trim();
+}
+
 const hash = (text: string) => sha256Hex(utf8Bytes(text));
 
 /** Between the markers: the notice, then the guides. Its SHA-256 is in the first marker. */

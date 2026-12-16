@@ -13,6 +13,7 @@ import type { AgentModel } from "../packages/agents/src/index.ts";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { HELLO, startModelEngine, type ModelEngine } from "./model-engine.ts";
 import { command, seedBot } from "./seed.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const GPT6: AgentModel = {
   id: "gpt-6",
@@ -174,7 +175,7 @@ test("F-042 F-043: a bot's effort is one of its model's levels, chosen in its se
     await botRow(page, "Juniper").click();
     if (!(await page.getByTestId("work-panel").isVisible()))
       await page.keyboard.press("ControlOrMeta+\\");
-    await page.getByRole("button", { name: "Bot settings" }).click();
+    await openBotSettings(page);
     const settings = page.getByTestId("bot-settings");
     await expect(settings).toBeVisible();
     return settings;
