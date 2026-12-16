@@ -16,9 +16,9 @@ import {
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { spawnCodex } from "../../agents/src/codex/transport.ts";
+import * as transport from "../../agents/src/codex/transport.ts";
 import { ScriptedAcp } from "../../agents/test/acp/scripted.ts";
 import { KIRO_LINES } from "../src/agents/installers.ts";
 import { startEngine, type ShellAgent } from "../src/index.ts";
@@ -177,6 +177,7 @@ describe("Kiro, offered", () => {
     let installed = false;
     let signedIn = false;
     const launches: string[][] = [];
+    const paths: (string | undefined)[] = [];
     const adapter = new AcpAdapter({
       agent: KIRO,
       version: "1",
@@ -185,6 +186,7 @@ describe("Kiro, offered", () => {
         exists: (file) => installed && file.toLowerCase() === program.toLowerCase(),
       },
       startProgram(call) {
+        paths.push(call.env.Path);
         launches.push([call.command.toLowerCase(), ...call.args]);
         return {
           ended: Promise.resolve(
@@ -194,6 +196,7 @@ describe("Kiro, offered", () => {
         };
       },
       start(launch) {
+        paths.push(launch.env.Path);
         launches.push([launch.command.toLowerCase(), ...launch.args]);
         const acp = new ScriptedAcp();
         if (!signedIn)
@@ -226,6 +229,9 @@ describe("Kiro, offered", () => {
       [program.toLowerCase(), "acp", "--agent-engine=v3"],
     ];
     expect(launches).toEqual([...look, ...look]);
+    // Check again finds Kiro without adding its folder to the engine's or any child's PATH.
+    expect(env.Path?.split(";")).not.toContain("D:\\Local Data\\Kiro-Cli");
+    expect(paths).toEqual(launches.map(() => env.Path));
     expect(setUp.started).toEqual([]);
     expect(fetched).toEqual([]);
   });
@@ -322,18 +328,27 @@ describe("Kiro, offered", () => {
 
   it("F-097: Stop on Kiro leaves the first reply and no second reply when the task reopens", async () => {
     const file = fileURLToPath(new URL("../../agents/test/acp/fake-kiro.mjs", import.meta.url));
+    const env = ownEnvironment({ Path: "", LocalAppData: "D:\\Local Data" }, "win32", "D:\\Home");
+    const installed = "D:\\Local Data\\Kiro-Cli\\kiro-cli.exe";
     const exits: Promise<void>[] = [];
+    // Supplying start to the adapter skips program lookup. Substitute Node only at spawn time.
+    const { spawnCodex } = transport;
+    const spawn = vi.spyOn(transport, "spawnCodex").mockImplementation((launch) => {
+      const child = spawnCodex({
+        ...launch,
+        command: process.execPath,
+        args: [file, ...launch.args],
+      });
+      exits.push(new Promise((resolve) => child.transport.onExit(() => resolve())));
+      return child;
+    });
+    onTestFinished(() => spawn.mockRestore());
     const program = new AcpAdapter({
       agent: KIRO,
       version: "1",
-      start(launch) {
-        const child = spawnCodex({
-          ...launch,
-          command: process.execPath,
-          args: [file, ...launch.args],
-        });
-        exits.push(new Promise((resolve) => child.transport.onExit(() => resolve())));
-        return child;
+      host: {
+        platform: "win32",
+        exists: (path) => path.toLowerCase() === installed.toLowerCase(),
       },
     });
     const { adapter } = kiro({ found: true, signedIn: true, models: MODELS }, []);
@@ -342,7 +357,7 @@ describe("Kiro, offered", () => {
         ...adapter,
         openSession: (input) => program.openSession(input),
       },
-      { PATH: "" },
+      env,
     );
     await shellWith(peer, settled);
     const { taskId } = await botOn(peer);
@@ -353,6 +368,9 @@ describe("Kiro, offered", () => {
     };
     await message("Hello");
     expect(endOf(await ended(peer)).status).toBe("finished");
+    const [launch] = spawn.mock.calls[0]!;
+    expect(launch.command.toLowerCase()).toBe(installed.toLowerCase());
+    expect(launch.env.Path).toBe(env.Path);
     await message("Ask before running the shell");
     // Wait for the prompt to reach the child before pressing Stop.
     const asking = (frame: Frame) =>

@@ -126,8 +126,6 @@ export function installerFolders(
   return [
     win32.join(profile, ".local", "bin"),
     win32.join(local, "Programs", "OpenAI", "Codex", "bin"),
-    // The Windows MSI puts kiro-cli.exe here. Its PATH update reaches only new processes.
-    win32.join(local, "Kiro-Cli"),
   ];
 }
 

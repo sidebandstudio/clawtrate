@@ -100,7 +100,6 @@ describe("the installers' folders on the agents' PATH", () => {
         "D:\\Tools",
         "d:\\people\\someone\\.local\\bin",
         "D:\\People\\Someone\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin",
-        "D:\\People\\Someone\\AppData\\Local\\Kiro-Cli",
       ].join(";"),
       USERPROFILE: "D:\\People\\Someone",
     });
