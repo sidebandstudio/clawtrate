@@ -5,7 +5,7 @@ name: iOS
 #   within 120 minutes. It runs when a pull request changes the iPhone app, this workflow, the
 #   engine packages the phone runs on, or a file the checks import from elsewhere
 #   (test/ci-ios-gate.test.ts checks that list).
-# - The 09:00 nightly and a run started by hand run every check: six "engine-" jobs and "duo",
+# - The 09:00 nightly and a run started by hand run every check: thirteen "engine-" jobs and "duo",
 #   each within 180 minutes. A run by hand can name one check instead.
 #
 # Every check runs on Clawtrate's own engine, so no Simulator job installs OpenClaw. The nightly
@@ -76,7 +76,7 @@ jobs:
   # failure doesn't stop the others, so a run reports every job's result. A run started by hand
   # that names a check runs one job, "check", instead. A pull request's run has one job, "pr",
   # with jobs.ts's PR_CHECKS. Every other run (scheduled, or started by hand with no check) has
-  # "engine-1" to "engine-6", jobs.ts's ENGINE_JOBS, and "duo", which runs the iPhone Duo checks on
+  # "engine-1" to "engine-13", jobs.ts's ENGINE_JOBS, and "duo", which runs the iPhone Duo checks on
   # that device. A pull request that changes the Duo's layout gets a run by hand naming its check
   # before it merges.
   simulator:
@@ -85,7 +85,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '["engine-1", "engine-2", "engine-3", "engine-4", "engine-5", "engine-6", "duo"]')) }}
+        job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '["engine-1", "engine-2", "engine-3", "engine-4", "engine-5", "engine-6", "engine-7", "engine-8", "engine-9", "engine-10", "engine-11", "engine-12", "engine-13", "duo"]')) }}
     # A numbered job: about 1.25 times the longest seen on GitHub's runner, 143 minutes on a loaded
     # one. An engine job: about 95 minutes of checks by their medians, set-up and a slow runner's
     # pace on top. The pull request's job: about 1.25 times the 95 minutes it needs on GitHub's runner
