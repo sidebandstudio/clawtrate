@@ -27,6 +27,7 @@ import {
 } from "../presentation/gateway-state.ts";
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -91,13 +92,14 @@ import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
 import type { Panes } from "../presentation/panes.ts";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { useReduceMotion, useSheetAnimation } from "../components/motion.ts";
-import { FONTS, S, stacked, type BubblePreference, useTheme } from "../theme/index.ts";
+import { FONTS, S, stacked, type Appearance, useTheme } from "../theme/index.ts";
 
+const STILL: { direction: 1 | -1; animate: boolean } = { direction: 1, animate: false };
 const LICENSES_TITLE = "Licenses";
 const NOTIFICATIONS = "Notifications";
 /** Clawtrate's own notification page in iOS Settings (`openNotificationSettingsURLString`). */
 const NOTIFICATION_SETTINGS_URL = "app-settings:notifications";
-const MESSAGES = "Your messages";
+const MESSAGES = "Message color";
 const NOTIFICATION_KINDS: { kind: PushKind; label: string; line: string | null }[] = [
   { kind: "finished", label: "Task completed", line: null },
   { kind: "question", label: "Bot asks a question", line: null },
@@ -509,7 +511,7 @@ export function Settings({
   layout,
   fullScreen = false,
 }: {
-  appearance: BubblePreference;
+  appearance: Appearance;
   state: Pick<
     ClawtrateState,
     | "connection"
@@ -537,6 +539,7 @@ export function Settings({
   const gatewayHeading = useRef<ComponentRef<typeof Text>>(null);
   const headingWasShown = useRef<Page | null>(null);
   const [bubbleSaveFailed, setBubbleSaveFailed] = useState(false);
+  const [recentSaveFailed, setRecentSaveFailed] = useState(false);
   const [usage, setUsage] = useState<{
     botId: string | null;
     botName?: string;
@@ -544,8 +547,7 @@ export function Settings({
     overview?: UsageSnapshot;
   } | null>(null);
   const [settingsReveal, setSettingsReveal] = useState<BackReveal | null>(null);
-  const [progress] = useState(() => new Animated.Value(1));
-  const [direction, setDirection] = useState(1);
+  const [turn, setTurn] = useState(STILL);
   const reduceMotion = useReduceMotion(visible);
   const sheet = useSheetAnimation();
   const vertical = useVerticalBar();
@@ -554,6 +556,7 @@ export function Settings({
   const railActions = vertical && (indexUsesBar || usage !== null);
   if (!visible && (usage || page)) {
     setPage(null);
+    setTurn(STILL);
     setUsage(null);
   }
   const update = state.engineUpdate;
@@ -592,6 +595,10 @@ export function Settings({
   const seen = () => {
     if (result) void send({ type: "dismissEngineUpdate" }).catch(() => {});
   };
+  // A new value for each page: its first frame comes with the page that React mounts. Setting one
+  // value back to 0 would reach the native view a frame or more before the page did, moving the
+  // page that was leaving instead.
+  const progress = useMemo(() => new Animated.Value(turn.animate ? 0 : 1), [page, turn]);
   useEffect(() => {
     if (!visible || reduceMotion) {
       progress.setValue(1);
@@ -605,7 +612,7 @@ export function Settings({
     });
     animation.start();
     return () => animation.stop();
-  }, [page, progress, reduceMotion, visible]);
+  }, [progress, reduceMotion, visible]);
   const split = layout?.kind === "split" && usage !== null ? layout : null;
   const leftCovered = usage !== null && !split;
   const settingsShown = page === null && !leftCovered;
@@ -624,19 +631,19 @@ export function Settings({
   }, [headingShown, settingsShown, visible]);
   const close = () => {
     setPage(null);
+    setTurn(STILL);
     setUsage(null);
     setBubbleSaveFailed(false);
+    setRecentSaveFailed(false);
     seen();
     onClose();
   };
   const openPage = (next: Page) => {
-    progress.setValue(reduceMotion ? 1 : 0);
-    setDirection(1);
+    setTurn({ direction: 1, animate: !reduceMotion });
     setPage(next);
   };
   const goBack = (animate = true) => {
-    progress.setValue(animate && !reduceMotion ? 0 : 1);
-    setDirection(-1);
+    setTurn({ direction: -1, animate: animate && !reduceMotion });
     setPage(under);
   };
   const backFromUsage = () => {
@@ -764,8 +771,27 @@ export function Settings({
             label={MESSAGES}
             value={appearance.bubbles === "accent" ? "Accent" : "Neutral"}
             testID="bubbles-open"
-            onPress={sample ? undefined : () => openPage("messages")}
+            onPress={() => openPage("messages")}
           />
+          <SettingsDivider />
+          <View style={switchRow}>
+            <FastModeRow
+              id="recent-on-home"
+              label="Recent on Home"
+              on={appearance.recent}
+              line={null}
+              failure={recentSaveFailed ? "This iPhone couldn't save this choice." : undefined}
+              disabled={false}
+              onSwitch={(on) => {
+                try {
+                  appearance.chooseRecent(on);
+                  setRecentSaveFailed(false);
+                } catch {
+                  setRecentSaveFailed(true);
+                }
+              }}
+            />
+          </View>
         </SettingsGroup>
         {push && <NotificationsGroup push={push} onOpen={() => openPage("notifications")} />}
         {!sample && !engine && (
@@ -908,7 +934,7 @@ export function Settings({
               {
                 translateX: progress.interpolate({
                   inputRange: [0, 1],
-                  outputRange: [8 * direction, 0],
+                  outputRange: [8 * turn.direction, 0],
                 }),
               },
             ],

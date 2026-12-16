@@ -24,11 +24,12 @@ import { FILE_LINK } from "./file-links.ts";
 import { REDACTED } from "./host/secrets.ts";
 
 export type Inline =
-  | { t: "text"; text: string }
+  /** `mark`: inside the passage a sent quote jumped to, highlighted for a moment. */
+  | { t: "text"; text: string; mark?: true }
   | { t: "strong"; children: Inline[] }
   | { t: "em"; children: Inline[] }
   | { t: "del"; children: Inline[] }
-  | { t: "code"; text: string }
+  | { t: "code"; text: string; mark?: true }
   | { t: "thread"; link: ThreadLink; title: string }
   /** A link to a file the bot handed (`file-links.ts`): it never leaves the app. */
   | { t: "file"; url: string; children: Inline[] }
@@ -295,11 +296,39 @@ function blockInlines(nodes: PhrasingContent[], source: string): Inline[] {
   return linksApart(inlines(nodes, source));
 }
 
+// The passage to highlight while `parseMarkdown` runs, which is synchronous: threading it through
+// every block and inline would touch each call below for one caller.
+let marking: { start: number; end: number } | null = null;
+
+/** A text node's inlines, the part of it inside `marking` marked. */
+function markedText(node: Extract<PhrasingContent, { type: "text" }>, source: string): Inline[] {
+  const start = node.position?.start.offset;
+  const end = node.position?.end.offset;
+  if (!marking || start === undefined || end === undefined)
+    return [{ t: "text", text: node.value }];
+  const from = Math.max(marking.start, start);
+  const to = Math.min(marking.end, end);
+  if (from >= to) return [{ t: "text", text: node.value }];
+  // An escape or a character reference moves the words off their source: all of it is marked.
+  if (source.slice(start, end) !== node.value) return [{ t: "text", text: node.value, mark: true }];
+  const parts: Inline[] = [
+    { t: "text", text: node.value.slice(0, from - start) },
+    { t: "text", text: node.value.slice(from - start, to - start), mark: true },
+    { t: "text", text: node.value.slice(to - start) },
+  ];
+  return parts.filter((part) => part.t === "text" && part.text !== "");
+}
+
+const marked = (node: PhrasingContent) =>
+  !!marking &&
+  (node.position?.start.offset ?? Infinity) < marking.end &&
+  (node.position?.end.offset ?? -Infinity) > marking.start;
+
 function inlines(nodes: PhrasingContent[], source: string): Inline[] {
   return nodes.flatMap((node): Inline[] => {
     switch (node.type) {
       case "text":
-        return [{ t: "text", text: node.value }];
+        return markedText(node, source);
       case "strong":
         return [{ t: "strong", children: inlines(node.children, source) }];
       case "emphasis":
@@ -307,7 +336,7 @@ function inlines(nodes: PhrasingContent[], source: string): Inline[] {
       case "delete":
         return [{ t: "del", children: inlines(node.children, source) }];
       case "inlineCode":
-        return [{ t: "code", text: node.value }];
+        return [{ t: "code", text: node.value, ...(marked(node) && { mark: true as const }) }];
       case "break":
         return [{ t: "break" }];
       case "link": {
@@ -382,8 +411,17 @@ function blocks(nodes: RootContent[], source: string): Block[] {
   });
 }
 
-export function parseMarkdown(text: string): Block[] {
-  return blocks(markdownTree(text).children, text);
+/** `mark`: where in `text` a sent quote's passage is (`passageRange`), to highlight it. */
+export function parseMarkdown(
+  text: string,
+  mark: { start: number; end: number } | null = null,
+): Block[] {
+  marking = mark;
+  try {
+    return blocks(markdownTree(text).children, text);
+  } finally {
+    marking = null;
+  }
 }
 
 function markdownTree(text: string) {

@@ -582,6 +582,28 @@ it.each([true, false])(
   },
 );
 
+it.each(["A message.", null])(
+  "#3220: before its messages come, a task's header is the one they will need (preview %s)",
+  async (preview) => {
+    const { client } = await phone();
+    client.store.update((now) => ({
+      ...now,
+      tasksByBot: {
+        ...now.tasksByBot,
+        otto: now.tasksByBot.otto!.map((each) => (each.key === KEY ? { ...each, preview } : each)),
+      },
+      transcripts: {},
+    }));
+    try {
+      const drawn = await draw(client);
+      expect(all(drawn, "chat-header-compact")).toHaveLength(preview === null ? 0 : 1);
+      expect(all(drawn, "chat-header-overlay")).toHaveLength(preview === null ? 1 : 0);
+    } finally {
+      client.stop();
+    }
+  },
+);
+
 it("F-694: a task that isn't its bot's main conversation opens at its latest message, its name in view", async () => {
   const { client } = await phone();
   try {

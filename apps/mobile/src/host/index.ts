@@ -24,7 +24,7 @@ import { createSocketFactory, type WebSocketConstructor } from "./socket.ts";
 import { prepareScanner, type ScannerStatus } from "./scanner.ts";
 import { createKeychainStore } from "./store.ts";
 import { createDocumentPreviews, type DocumentPreviews, type NativePreview } from "./preview.ts";
-import { createPickers, type CameraCheck, type Pickers } from "./pickers.ts";
+import { createPickers, type CameraCheck, type NativePaste, type Pickers } from "./pickers.ts";
 import {
   apnsEnvironment,
   pushSender,
@@ -171,7 +171,7 @@ export function createIosHost(): IosHost {
   previews.sweep();
   // Files chosen in an earlier launch and not sent: they don't outlast it (`attached.ts`).
   const camera = requireNativeModule<CameraCheck>("ClawtrateCamera");
-  const pickers = createPickers(camera);
+  const pickers = createPickers(camera, requireNativeModule<NativePaste>("ClawtratePaste"));
   pickers.sweep();
   const fetch = requireNativeModule<SimulatorCheck & { deviceModel(): string }>("ClawtrateFetch");
   const sender = pushSender(process.env.EXPO_PUBLIC_CLAWTRATE_PUSH_URL, fetch);

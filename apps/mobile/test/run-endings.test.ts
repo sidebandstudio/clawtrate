@@ -553,7 +553,7 @@ describe("the iPhone run line", () => {
     model: null,
   };
   type SheetChoice = Parameters<MessageEnv["sheet"]>[1][number];
-  async function drawLine(hasDetails: boolean) {
+  async function drawLine(hasDetails: boolean, row = finished) {
     const toggled: boolean[] = [];
     const sheets: { title: string; choices: SheetChoice[] }[] = [];
     const held = {
@@ -570,8 +570,8 @@ describe("the iPhone run line", () => {
             id: RUN,
             taskKey: KEY,
             line: null,
-            finished,
-            text: finished.text,
+            finished: row,
+            text: row.text,
             hasDetails,
             bot: BOT,
             open: false,
@@ -609,6 +609,23 @@ describe("the iPhone run line", () => {
       line.props.onAccessibilityAction({ nativeEvent: { actionName: "copy" } }),
     );
     expect(native.copied).toEqual([RUN, RUN]);
+  });
+
+  it("F-090: a failed count is drawn in the line's own colour, as its other counts are", async () => {
+    const { renderer } = await drawLine(false, {
+      ...finished,
+      head: "Worked · 6 actions",
+      failed: "1 failed",
+      text: "Worked · 6 actions · 1 failed",
+    });
+    const words = renderer.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "run-line-text",
+    );
+    expect(words.findAll((node) => typeof node.type === "string").length).toBe(1);
+    expect(words.props.children).toContain(" · 1 failed");
+    expect(Object.assign({}, ...[words.props.style].flat(4)).color).toBe(
+      themeFor("dark").c["text-muted"],
+    );
   });
 
   it("F-090: with something to unfold it keeps its chevron and opens", async () => {

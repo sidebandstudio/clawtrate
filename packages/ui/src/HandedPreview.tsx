@@ -19,7 +19,8 @@ import {
 import { formatSize } from "./work/files-format.ts";
 import { CodeBlock } from "./work/CodeBlock.tsx";
 import { WorkLinksContext } from "./work/links.tsx";
-import { PageFrame, useLiveFrame, useOnScreen, usePreparedPage } from "./work/PageFrame.tsx";
+import { PageFrame, useOnScreen, usePreparedPage } from "./work/PageFrame.tsx";
+import { useLiveFrame } from "./work/live-frame.ts";
 
 const LIMIT = formatSize(MAX_DRAWN_PAGE_BYTES);
 

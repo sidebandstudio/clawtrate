@@ -457,10 +457,6 @@
   color: var(--text);
 }
 
-.run-failed {
-  color: var(--danger);
-}
-
 /* The gateway's skill notes, folded into the line of the run they follow (F-560): their words on
    the line, cut short on a narrow screen; opened, each note's own text and its undo. */
 .run-line > summary.event-line:has(.run-skill) {

@@ -23,8 +23,9 @@ import {
 import { NotAvailable } from "@clawtrate/engine-client";
 import { asOf, LIMITS_ERROR } from "../../../packages/ui/src/usage/words.ts";
 import { createElement, useSyncExternalStore, type ReactNode } from "react";
+import { Animated } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   DEVICE_SWITCHES,
   SETTINGS_WORDS,
@@ -37,7 +38,7 @@ import { Access } from "../src/components/Access.tsx";
 import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
 import { createSwitchSaves } from "../src/switch-saves.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
-import { themeFor, ThemeContext, useBubbleChoice } from "../src/theme/index.ts";
+import { themeFor, ThemeContext, useAppearance } from "../src/theme/index.ts";
 import { removeLegacyConversationSettings } from "../src/reads-store.ts";
 import type { ReadsStore } from "../src/reads.ts";
 import { DARK, TOUCH } from "../src/theme/tokens.ts";
@@ -48,6 +49,7 @@ import type { Permission } from "../src/host/push.ts";
 import type { Push, PushChoices, PushKind } from "../src/push.ts";
 
 const native = vi.hoisted(() => ({
+  reduce: true,
   focus: vi.fn(),
   copy: vi.fn(),
   settings: { get: vi.fn(), set: vi.fn() },
@@ -80,7 +82,7 @@ vi.mock("react-native", async () => {
     ...(await import("./swipe-back-native.ts")).swipeBackNative(),
     AccessibilityInfo: {
       addEventListener: () => ({ remove: () => {} }),
-      isReduceMotionEnabled: async () => true,
+      isReduceMotionEnabled: async () => native.reduce,
       sendAccessibilityEvent: native.focus,
     },
     AppState: native.app,
@@ -179,7 +181,7 @@ function settings(
     saves: createSwitchSaves(send, redact),
   } as unknown as Runtime;
   function Sheet({ visible, shown }: { visible: boolean; shown: Shown }) {
-    const appearance = useBubbleChoice(store);
+    const appearance = useAppearance(store);
     return createElement(
       RuntimeContext.Provider,
       { value: runtime },
@@ -311,6 +313,42 @@ function press(renderer: ReactTestRenderer, testID: string) {
   act(() => button.props.onPress({ nativeEvent: {} }));
 }
 
+it("#3220: a Settings page moves in from its own first frame, leaving the page it replaces still", async () => {
+  native.reduce = false;
+  onTestFinished(() => {
+    native.reduce = true;
+  });
+  const timing = vi
+    .spyOn(Animated, "timing")
+    .mockReturnValue({ start: () => {}, stop: () => {}, reset: () => {} });
+  onTestFinished(() => timing.mockRestore());
+  const { renderer } = settings(vi.fn());
+  await act(async () => {});
+  // The view that slides each page in: its value, and where the move starts.
+  const moving = () => {
+    const view = renderer.root.find(
+      (node) => (node.type as string) === "AnimatedView" && node.props.style.at?.(-1)?.opacity,
+    );
+    const { opacity, transform } = view.props.style.at(-1);
+    return { value: opacity.source, from: transform[0].translateX.outputRange[0] };
+  };
+  const index = moving();
+  expect(index.value.value).toBe(1);
+  press(renderer, "bubbles-open");
+  const page = moving();
+  // Set back to 0 on the value already drawn, the native view would move the leaving index first.
+  expect(index.value.value).toBe(1);
+  expect(page.value).not.toBe(index.value);
+  expect(page.value.value).toBe(0);
+  expect(page.from).toBe(8);
+  press(renderer, "messages-settings-back");
+  const back = moving();
+  expect(page.value.value).toBe(0);
+  expect(back.value.value).toBe(0);
+  expect(back.from).toBe(-8);
+  act(() => renderer.unmount());
+});
+
 it("F-064: Appearance reads and saves the choice on this iPhone, with Accent selected for an existing install", () => {
   const values = new Map<string, string>();
   const store = {
@@ -355,6 +393,65 @@ it("F-064: if the device cannot read or save the choice, Appearance keeps Accent
   press(renderer, "bubbles-neutral");
   expect(byRole(renderer, "radio", "Accent")[0]!.props.accessibilityState.checked).toBe(true);
   expect(byRole(renderer, "alert", "This iPhone couldn't save the message color.")).toHaveLength(1);
+  act(() => renderer.unmount());
+});
+
+it("#3216: Recent on Home is a switch in Appearance, off by default, kept on this iPhone across a restart", async () => {
+  const values = new Map<string, string>();
+  const store = {
+    get: (key: string) => values.get(key) ?? null,
+    set: (key: string, value: string) => void values.set(key, value),
+  };
+  const send = vi.fn();
+  const open = () => settings(send, initialState.connection, null, undefined, store).renderer;
+  let renderer = open();
+  expect(theSwitch(renderer, "Recent on Home").props.value).toBe(false);
+  await flip(renderer, "Recent on Home", true);
+  expect(theSwitch(renderer, "Recent on Home").props.value).toBe(true);
+  act(() => renderer.unmount());
+  renderer = open();
+  expect(theSwitch(renderer, "Recent on Home").props.value).toBe(true);
+  await flip(renderer, "Recent on Home", false);
+  act(() => renderer.unmount());
+  renderer = open();
+  expect(theSwitch(renderer, "Recent on Home").props.value).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+  act(() => renderer.unmount());
+});
+
+it("#3216: if the device cannot save Recent on Home, the switch stays off and says so", async () => {
+  const unavailable = () => {
+    throw new Error("unavailable");
+  };
+  const { renderer } = settings(vi.fn(), initialState.connection, null, undefined, {
+    get: unavailable,
+    set: unavailable,
+  });
+  await flip(renderer, "Recent on Home", true);
+  expect(theSwitch(renderer, "Recent on Home").props.value).toBe(false);
+  expect(byRole(renderer, "alert", "This iPhone couldn't save this choice.")).toHaveLength(1);
+  act(() => renderer.unmount());
+});
+
+it("#3216: Message color opens its page in sample mode too, titled by its name", () => {
+  const { renderer } = settings(
+    vi.fn(),
+    initialState.connection,
+    null,
+    undefined,
+    undefined,
+    false,
+    {
+      sample: { leave: () => {} },
+    } as Partial<Runtime>,
+  );
+  const row = byRole(renderer, "button", "Message color, Accent");
+  expect(row).toHaveLength(1);
+  press(renderer, "bubbles-open");
+  expect(
+    renderer.root.findAll((node) => node.props.testID === "messages-settings"),
+  ).not.toHaveLength(0);
+  expect(byRole(renderer, "radiogroup", "Message color")).toHaveLength(1);
   act(() => renderer.unmount());
 });
 
@@ -803,7 +900,12 @@ async function usageSettings(
           VerticalBarHost.Provider,
           { value: { shape, BarView: NativeBar } },
           createElement(Settings, {
-            appearance: { bubbles: "accent", chooseBubbles: () => {} },
+            appearance: {
+              bubbles: "accent",
+              chooseBubbles: () => {},
+              recent: false,
+              chooseRecent: () => {},
+            },
             state,
             now,
             layout,
@@ -2015,7 +2117,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
     } as unknown as Runtime;
     const store = { get: () => null, set: () => {} };
     function Sheet({ visible }: { visible: boolean }) {
-      const appearance = useBubbleChoice(store);
+      const appearance = useAppearance(store);
       const extra = useSyncExternalStore(shown.subscribe, shown.get);
       return createElement(
         RuntimeContext.Provider,

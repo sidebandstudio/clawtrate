@@ -177,6 +177,7 @@ async function draw(
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts,
     attached: createAttached(attachments, { read: async () => "", remove: () => {} }),
+    pickers: { pasted: () => () => {} },
   } as unknown as Runtime;
   function Live({ task, newTask, state: shape, bot = BOT, live: key }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
