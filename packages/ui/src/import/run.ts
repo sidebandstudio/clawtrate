@@ -493,8 +493,6 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   const startList = useRef<Shown[]>([]);
   /** Each one's hold, by press: kept out of what is drawn. */
   const startHolds = useRef(new Map<number, HeldStart>());
-  /** The press whose "Prevent a late start" is being confirmed. */
-  const [confirming, setConfirming] = useState<number | null>(null);
   const held = useRef<BringRun | null>(null);
   const bound = useRef<Bound | null>(null);
   const runs = useRef(0);
@@ -635,7 +633,6 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     (press: number) => {
       forgetStart(press);
       putStarts(startList.current.filter((each) => each.press !== press));
-      setConfirming((now) => (now === press ? null : now));
     },
     [forgetStart, putStarts],
   );
@@ -658,7 +655,6 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       const over = next.slice(0, Math.max(0, next.length - MAX_UNRESOLVED_STARTS));
       for (const each of over) forgetStart(each.press);
       putStarts(next.slice(over.length));
-      setConfirming((now) => (over.some((each) => each.press === now) ? null : now));
     },
     [forgetStart, putStarts],
   );
@@ -1124,7 +1120,6 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
         void bridge.invoke({ type: "importRelease", ref: hold.ref }).catch(() => {});
         hold.ref = null;
         hold.readOn = null;
-        setConfirming((now) => (now === press ? null : now));
         setStartState(press, found.state);
         return;
       }
@@ -1165,58 +1160,36 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     }
   }, [engine, onConnection, starts, readStart, setStartState]);
 
-  const canAdmin = connection.canAdmin;
-  useEffect(() => {
-    // A confirmation of something no longer on offer closes: another connection, another state of
-    // its start, or no longer allowed to manage.
-    if (confirming === null) return;
-    const hold = startHolds.current.get(confirming);
-    const shown = starts.find((each) => each.press === confirming);
-    if (shown?.state !== "preventable" || hold?.readOn !== onConnection || !canAdmin)
-      setConfirming(null);
-  }, [confirming, starts, onConnection, canAdmin]);
-
-  /** "Prevent a late start…": its confirmation, while a read on this connection said no start yet. */
-  const askPrevent = useCallback(
-    (press: number) => {
-      const hold = startHolds.current.get(press);
-      if (hold === undefined || hold.busy) return;
-      if (hold.readOn !== connectionKey(bridge.getState().connection)) return;
-      setConfirming(press);
-    },
-    [bridge],
-  );
-  const cancelPrevent = useCallback(() => setConfirming(null), []);
   /**
-   * "Don't let it start": the engine is asked once, on this connection, to keep the start from
-   * starting later, and then what became of it is read, whatever the answer was: only a read says
-   * it was kept from starting.
+   * "Prevent a late start": at once, one settle a press, only for the start pressed and on the
+   * connection its "no start yet" was read on, and then what became of it is read, whatever the
+   * answer was: only a read says it was kept from starting.
    */
-  const prevent = useCallback(async () => {
-    const press = confirming;
-    setConfirming(null);
-    if (press === null) return;
-    const hold = startHolds.current.get(press);
-    const now = bridge.getState().connection;
-    if (hold?.ref == null || hold.busy || !now.canAdmin) return;
-    if (engineOf(now) !== hold.on || hold.readOn !== connectionKey(now)) return;
-    hold.busy = true;
-    hold.readOn = null;
-    setStartState(press, "unknown");
-    try {
-      await bridge.invoke({
-        type: "importSettle",
-        ref: hold.ref,
-        stamp: { gatewayId: now.gatewayId, target: now.target, hello: now.hello },
-      });
-    } catch {
-      // Refused, or its answer lost: the read says what became of it.
-    }
-    hold.busy = false;
-    if (gone.current || startHolds.current.get(press) !== hold) return;
-    hold.triedOn = connectionKey(bridge.getState().connection);
-    await readStart(press);
-  }, [bridge, confirming, readStart, setStartState]);
+  const prevent = useCallback(
+    async (press: number) => {
+      const hold = startHolds.current.get(press);
+      const now = bridge.getState().connection;
+      if (hold?.ref == null || hold.busy || !now.canAdmin) return;
+      if (engineOf(now) !== hold.on || hold.readOn !== connectionKey(now)) return;
+      hold.busy = true;
+      hold.readOn = null;
+      setStartState(press, "unknown");
+      try {
+        await bridge.invoke({
+          type: "importSettle",
+          ref: hold.ref,
+          stamp: { gatewayId: now.gatewayId, target: now.target, hello: now.hello },
+        });
+      } catch {
+        // Refused, or its answer lost: the read says what became of it.
+      }
+      hold.busy = false;
+      if (gone.current || startHolds.current.get(press) !== hold) return;
+      hold.triedOn = connectionKey(bridge.getState().connection);
+      await readStart(press);
+    },
+    [bridge, readStart, setStartState],
+  );
   /**
    * Try again on a start that didn't start: its bringing over, all of it, as the one held. Never
    * for another: an old notice never acts on a newer run.
@@ -1248,13 +1221,6 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     retry,
     /** The starts whose outcome is unknown, on the engine the app is on now: each one's notice. */
     starts: shownStarts,
-    /** The start whose "Prevent a late start…" is being confirmed, on this engine. */
-    confirming:
-      confirming !== null && shownStarts.some((each) => each.press === confirming)
-        ? confirming
-        : null,
-    askPrevent,
-    cancelPrevent,
     prevent,
     closeStart: dropStart,
     retryStart,

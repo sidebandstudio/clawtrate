@@ -12,7 +12,7 @@ import {
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { Avatar, Creature } from "../Avatar.tsx";
-import { Confirm, Dialog } from "../bots/Dialog.tsx";
+import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -998,10 +998,7 @@ export function BringBotsOver({
 }
 
 /** What the notices of starts whose outcome is unknown show and do (`useBringOver`'s). */
-export type StartNotices = Pick<
-  BringOver,
-  "starts" | "confirming" | "askPrevent" | "cancelPrevent" | "prevent" | "closeStart" | "retryStart"
->;
+export type StartNotices = Pick<BringOver, "starts" | "prevent" | "closeStart" | "retryStart">;
 
 /** The notice when a run ended with its sheet closed: Show opens what came, Try again goes on. */
 export function BringNotice({
@@ -1047,7 +1044,7 @@ export function BringNotice({
           type="button"
           className="button"
           data-size="sm"
-          onClick={() => starts!.askPrevent(start.press)}
+          onClick={() => void starts!.prevent(start.press)}
         >
           {W.preventLateStart}
         </button>
@@ -1073,26 +1070,14 @@ export function BringNotice({
       </button>
     </div>
   ));
-  const confirm = starts?.confirming != null && (
-    <Confirm
-      title={W.preventTitle(where)}
-      text={W.preventText}
-      action={W.preventAction}
-      onAction={() => void starts.prevent()}
-      onCancel={starts.cancelPrevent}
-    />
-  );
   const front = runNotice({ run, onShow, onRetry, onClose, where, onCheckAgain, onDismiss });
-  if (front === null && unsure.length === 0) return confirm || null;
+  if (front === null && unsure.length === 0) return null;
   // A start left unconfirmed is never hidden by a later run: that run's notice goes above it.
   return (
-    <>
-      <div className="bring-notices">
-        {front}
-        {unsure}
-      </div>
-      {confirm}
-    </>
+    <div className="bring-notices">
+      {front}
+      {unsure}
+    </div>
   );
 }
 

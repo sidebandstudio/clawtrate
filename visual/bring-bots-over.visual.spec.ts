@@ -825,26 +825,20 @@ for (const theme of ["dark", "light"] as const) {
       const UNSURE =
         "We couldn't confirm whether the import started on this Mac. It may still be running.";
 
-      test("a start that couldn't be confirmed, read on the way back: Prevent a late start, its question, and kept from starting", async ({
+      test("a start that couldn't be confirmed, read on the way back: Prevent a late start, at once, and kept from starting", async ({
         page,
       }) => {
         const notice = await unconfirmed(page, [{ state: "no-receipt" }, { state: "settled" }]);
         await expect(notice).toHaveText(UNSURE);
-        await expect(notice.getByRole("button", { name: "Prevent a late start…" })).toHaveCount(0);
+        await expect(notice.getByRole("button", { name: "Prevent a late start" })).toHaveCount(0);
         await back(page);
-        const prevent = notice.getByRole("button", { name: "Prevent a late start…" });
+        const prevent = notice.getByRole("button", { name: "Prevent a late start" });
         await expect(prevent).toBeVisible();
         await expect(notice.getByRole("button", { name: "Try again" })).toHaveCount(0);
         await picture(page, name("start-prevent-notice"));
+        // At once: no question, and what the read after it found.
         await prevent.click();
-        const asked = page.getByRole("alertdialog", {
-          name: "Prevent this import from starting later on this Mac?",
-        });
-        await expect(asked).toContainText("If the import has already started, this won't stop it.");
-        await expect(asked.getByRole("button", { name: "Cancel" })).toBeFocused();
-        await picture(page, name("start-prevent-question"));
-        await asked.getByRole("button", { name: "Don't let it start" }).click();
-        await expect(asked).toHaveCount(0);
+        await expect(page.getByRole("alertdialog")).toHaveCount(0);
         await expect(notice).toHaveText(
           "This import didn't start on this Mac and won't start later.Try again",
         );
@@ -859,7 +853,7 @@ for (const theme of ["dark", "light"] as const) {
         await back(page);
         await expect(notice).toHaveText("This import didn't start on this Mac.Try again");
         await expect(notice.getByRole("button", { name: "Try again" })).toBeVisible();
-        await expect(notice.getByRole("button", { name: "Prevent a late start…" })).toHaveCount(0);
+        await expect(notice.getByRole("button", { name: "Prevent a late start" })).toHaveCount(0);
         await picture(page, name("start-refused"));
       });
 

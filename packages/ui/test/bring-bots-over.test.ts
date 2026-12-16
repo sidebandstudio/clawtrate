@@ -99,9 +99,6 @@ const idle: BringOver = {
   clear: () => {},
   retry: () => {},
   starts: [],
-  confirming: null,
-  askPrevent: () => {},
-  cancelPrevent: () => {},
   prevent: async () => {},
   closeStart: () => {},
   retryStart: () => {},
@@ -1062,11 +1059,7 @@ describe("the desk's round 3", () => {
   });
 
   it("a start that wasn't confirmed has its own notice, with only what it can do now", () => {
-    const notice = (
-      state: "unknown" | "preventable" | "refused" | "settled",
-      canRetry = false,
-      confirming: number | null = null,
-    ) =>
+    const notice = (state: "unknown" | "preventable" | "refused" | "settled", canRetry = false) =>
       renderToStaticMarkup(
         createElement(BringNotice, {
           run: null,
@@ -1076,9 +1069,6 @@ describe("the desk's round 3", () => {
           where: "homelab",
           starts: {
             starts: [{ press: 1, state, canRetry }],
-            confirming,
-            askPrevent: () => {},
-            cancelPrevent: () => {},
             prevent: async () => {},
             closeStart: () => {},
             retryStart: () => {},
@@ -1093,7 +1083,8 @@ describe("the desk's round 3", () => {
     expect(notice("unknown")).toContain('aria-label="Close"');
     // No start yet, read on this connection: the same words, and Prevent a late start.
     expect(text(notice("preventable"))).toContain(unsure);
-    expect(text(notice("preventable"))).toContain("Prevent a late start…");
+    expect(text(notice("preventable"))).toContain("Prevent a late start");
+    expect(text(notice("preventable"))).not.toContain("Prevent a late start…");
     expect(text(notice("preventable"))).not.toContain("Try again");
     // Known: its own words, Try again only for the bringing over still held.
     expect(text(notice("refused"))).toContain("This import didn't start on homelab.");

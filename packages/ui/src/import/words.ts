@@ -134,10 +134,7 @@ export const BRING_WORDS = {
   startUnsure: (where: string) =>
     `We couldn't confirm whether the import started on ${where}. It may still be running.`,
   /** On a start whose outcome is unknown, while nothing has started there: keeps it from starting. */
-  preventLateStart: "Prevent a late start…",
-  preventTitle: (where: string) => `Prevent this import from starting later on ${where}?`,
-  preventText: "If the import has already started, this won't stop it.",
-  preventAction: "Don't let it start",
+  preventLateStart: "Prevent a late start",
   /** That start, read on its machine: refused there, or kept from starting there. */
   startRefused: (where: string) => `This import didn't start on ${where}.`,
   startSettled: (where: string) => `This import didn't start on ${where} and won't start later.`,

@@ -1407,13 +1407,14 @@ describe("where a bringing over is shown, and what it says it did", () => {
       await settle();
       expect(steps).toHaveLength(2);
       expect(run.hold.starts).toMatchObject([{ state: "preventable", canRetry: false }]);
-      // Another connection again: what was read no longer stands, until it is read there.
+      // Another connection again: what was read no longer stands, until it is read there; a press
+      // meanwhile sends nothing.
       run.on.since = 5;
-      run.hold.askPrevent(run.hold.starts[0]!.press);
-      expect(run.hold.confirming).toBeNull();
+      await run.hold.prevent(run.hold.starts[0]!.press);
+      expect(steps.filter((step) => step.type === "importSettle")).toEqual([]);
     });
 
-    it("keeps it from starting later once confirmed, always reading after, and says so with Try again", async () => {
+    it("keeps it from starting later at once on a press, one settle and a read after, and says so with Try again", async () => {
       const { run, steps } = recovering({
         [`importStarted ${REF}`]: [read("no-receipt"), read("settled")],
         [`importSettle ${REF}`]: [new Error("The engine didn't confirm it.")],
@@ -1423,9 +1424,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
       run.move(1, 2);
       await settle();
       const press = run.hold.starts[0]!.press;
-      run.hold.askPrevent(press);
-      expect(run.hold.confirming).toBe(press);
-      await run.hold.prevent();
+      await run.hold.prevent(press);
       expect(steps.map((step) => step.type)).toEqual([
         "importStarted",
         "importSettle",
@@ -1453,8 +1452,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
       await settle();
       run.move(1, 2);
       await settle();
-      run.hold.askPrevent(run.hold.starts[0]!.press);
-      await run.hold.prevent();
+      await run.hold.prevent(run.hold.starts[0]!.press);
       expect(run.hold.starts).toMatchObject([{ state: "preventable", canRetry: false }]);
     });
 
@@ -1548,27 +1546,35 @@ describe("where a bringing over is shown, and what it says it did", () => {
       expect(plain.steps).toHaveLength(1);
     });
 
-    it("closes a confirmation once its connection, its start or the grant changes", async () => {
-      const { run } = recovering({
-        [`importStarted ${REF}`]: [read("no-receipt"), read("no-receipt")],
+    it("sends one settle for a press pressed twice, and none once the grant or the connection changed", async () => {
+      const { run, steps, waiting } = recovering({
+        [`importStarted ${REF}`]: [read("no-receipt"), read("no-receipt"), "wait"],
+        [`importSettle ${REF}`]: [undefined],
       });
       run.hold.start("home", "openclaw", [BOT]);
       await settle();
+      // Not allowed to manage: nothing goes.
+      run.on.canAdmin = false;
       run.move(1, 2);
       await settle();
-      const press = run.hold.starts[0]!.press;
-      run.hold.askPrevent(press);
-      expect(run.hold.confirming).toBe(press);
+      await run.hold.prevent(run.hold.starts[0]!.press);
+      expect(steps.filter((step) => step.type === "importSettle")).toEqual([]);
+      run.on.canAdmin = true;
       run.move(1, 3);
       await settle();
-      expect(run.hold.confirming).toBeNull();
-      // Read again on this connection, it is on offer again, until the grant goes.
-      expect(run.hold.starts).toMatchObject([{ state: "preventable" }]);
-      run.hold.askPrevent(press);
-      expect(run.hold.confirming).toBe(press);
-      run.on.canAdmin = false;
-      harness.redraw();
-      expect(run.hold.confirming).toBeNull();
+      const press = run.hold.starts[0]!.press;
+      // Pressed twice before the first is answered: one settle.
+      const first = run.hold.prevent(press);
+      const again = run.hold.prevent(press);
+      await again;
+      expect(steps.filter((step) => step.type === "importSettle")).toHaveLength(1);
+      // While its read is out, nothing more is on offer.
+      await settle();
+      expect(run.hold.starts).toMatchObject([{ state: "unknown" }]);
+      await run.hold.prevent(press);
+      expect(steps.filter((step) => step.type === "importSettle")).toHaveLength(1);
+      for (const go of waiting) go();
+      await first;
     });
 
     it("with two on screen, settling one leaves the other's notice and hold as they were, and sends nothing for it", async () => {
@@ -1587,8 +1593,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
       const [first, other] = run.hold.starts;
       expect([first!.state, other!.state]).toEqual(["preventable", "preventable"]);
       const before = steps.length;
-      run.hold.askPrevent(first!.press);
-      await run.hold.prevent();
+      await run.hold.prevent(first!.press);
       expect(steps.slice(before).map((step) => [step.type, step.ref])).toEqual([
         ["importSettle", REF],
         ["importStarted", REF],
@@ -1617,7 +1622,6 @@ describe("where a bringing over is shown, and what it says it did", () => {
       await settle();
       run.move(1, 2);
       await settle();
-      run.hold.askPrevent(run.hold.starts[0]!.press);
       const html = renderToStaticMarkup(
         createElement(BringNotice, {
           run: run.hold.run,
