@@ -6287,7 +6287,7 @@ describe("the iOS app", () => {
   // the device, and a run on a person's Mac would lose what they had copied.
   if (process.env.CI)
     it(
-      "on the engine: #3221: a picture copied on the Mac and pasted with the field's Paste sits above the field, the words kept",
+      "on the engine: pastes a picture #3221: a picture copied on the Mac and pasted with the field's Paste sits above the field, the words kept",
       { tags: ["engine"] },
       async () => {
         const engine = env.engine;
