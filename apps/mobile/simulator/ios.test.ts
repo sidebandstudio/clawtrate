@@ -3906,7 +3906,7 @@ describe("the iOS app", () => {
         waitGone(ASKING, 10_000),
         waitFor(lit("Notifications, On"), 20_000),
         scrollTo({ id: "notifications-words" }, "DOWN", SETTINGS_SCROLL_MS),
-        see(lit("Shows the first words of a bot's reply. Only this phone can read them.")),
+        see(lit("Shows replies, questions and approval requests. Only this phone can read them.")),
         still,
       ]);
       await shoot("notifications-words-off");
