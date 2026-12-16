@@ -33,11 +33,16 @@ function openRow(roster: HTMLElement): HTMLElement | null {
   return roster.querySelector<HTMLElement>('[data-bot][aria-current="true"]');
 }
 
-/** How far the list must scroll to show `row` whole, clear of its fading foot; 0 when it does. */
+/**
+ * How far the list must scroll to show `row` whole, clear of its fading foot while more of the list
+ * goes on below the row; 0 when it does. At the list's end nothing fades.
+ */
 export function scrollToShow(roster: HTMLElement, row: HTMLElement): number {
   const at = row.getBoundingClientRect();
   const box = roster.getBoundingClientRect();
-  const foot = box.bottom - rosterFade(roster);
+  const below =
+    contentTop(row, roster) + row.offsetHeight < roster.scrollHeight - heldOf(roster) - 1;
+  const foot = box.bottom - (below ? rosterFade(roster) : 0);
   if (at.top < box.top - 1) return Math.floor(at.top - box.top);
   if (at.bottom > foot + 1) return Math.ceil(at.bottom - foot);
   return 0;
@@ -283,7 +288,8 @@ export function useRosterRoom(
     },
     onScroll: () => {
       const rosterElement = roster.current;
-      if (!rosterElement) return;
+      // Folded, or not the rail's own list: no fade, nothing kept.
+      if (!rosterElement || !state.current.enabled) return;
       if (state.current.all) trim(rosterElement);
       noteOpen(rosterElement, state.current.all, openInView);
       markMore(rosterElement);
