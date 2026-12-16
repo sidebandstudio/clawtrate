@@ -1473,6 +1473,11 @@ for (const size of [WIDE, SIZES.find((each) => each.name === "1100")!, PHONE]) {
         expect(bar.y).toBeLessThan(line.y + line.height);
         expect(bar.x + bar.width).toBeLessThanOrEqual(reply.x + reply.width + 1);
         expect(bar.x).toBeGreaterThan(reply.x + reply.width / 2);
+        // The mouse moving straight down from the reply to the bar keeps it shown.
+        const x = bar.x + bar.width / 2;
+        await page.mouse.move(x, reply.y + reply.height - 4);
+        await page.mouse.move(x, bar.y + bar.height / 2, { steps: 12 });
+        expect(await shown(message.getByTestId("message-actions"))).toBe(true);
       }
     });
   });

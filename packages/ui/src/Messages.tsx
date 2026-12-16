@@ -396,8 +396,9 @@ export function MessageActions({
           ]
         : []),
       // A bot's reply spans the column, so above it is the message before: below it, past its
-      // reactions, beside the line of its actions.
-      ...(role === "user" ? [] : [{ top: Math.max(lowest, turnBox.height + 4), left: corner }]),
+      // reactions, beside the line of its actions. Flush with the message, so a mouse moving down
+      // to the bar never leaves it.
+      ...(role === "user" ? [] : [{ top: Math.max(lowest, turnBox.height), left: corner }]),
       { top: above, left: corner },
       { top: box.bottom - turnBox.top + 4, left: corner },
       { top: lowest, left: corner },
