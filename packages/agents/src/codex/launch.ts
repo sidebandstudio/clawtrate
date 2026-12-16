@@ -282,7 +282,7 @@ export function codexAskCall(
   codexPath?: string,
   host: LaunchHost = THIS_HOST,
 ): ProgramCall {
-  const args = codexExecArgs(toolServers, input, CODEX_NO_TOOLS);
+  const args = codexExecArgs(toolServers, input, ["--json", ...CODEX_NO_TOOLS]);
   return codexCall(args, input, askPrompt(input.prompt, input.schema), codexPath, host);
 }
 

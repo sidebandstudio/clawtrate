@@ -331,26 +331,26 @@ export function claudeAskCall(
   options: { readonly managedToolServers: boolean; readonly saveless: boolean },
 ): ProgramCall {
   const stdin = askPrompt(input.prompt, input.schema);
-  return claudePrintCall(input, executable, options, input.model, stdin, input.effort);
+  return claudePrintCall(input, executable, options, input.model, stdin);
 }
 
 function claudePrintCall(
-  input: Pick<NameTaskInput, "env" | "home" | "cwd">,
+  input: NameTaskInput | AskOnceInput,
   executable: string,
   options: { readonly managedToolServers: boolean; readonly saveless: boolean },
   model: string,
   stdin: string,
-  effort?: string,
 ): ProgramCall {
+  const question = "prompt" in input ? input : undefined;
   return {
     command: executable,
     args: [
       "-p",
       "--output-format",
-      "json",
+      ...(question ? ["stream-json", "--verbose", "--include-partial-messages"] : ["json"]),
       "--model",
       model,
-      ...(effort === undefined ? [] : ["--effort", effort]),
+      ...(question?.effort === undefined ? [] : ["--effort", question.effort]),
       "--tools",
       "",
       "--settings",
@@ -386,20 +386,10 @@ export function claudeNameOf(stdout: string): string | undefined {
 }
 
 /**
- * Claude Code's SDKResultMessage, also printed by -p --output-format json. Its stop_reason
- * comes from the Messages API. An API error has its own status, even on subtype "success".
+ * The result event's stop_reason comes from the Messages API. An API error has its own
+ * status, even on subtype "success".
  */
-export function claudeAskOf(stdout: string): AskOnceAnswer | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout);
-  } catch {
-    return undefined;
-  }
-  const result: unknown = Array.isArray(parsed) ? parsed.at(-1) : parsed;
-  if (typeof result !== "object" || result === null) return undefined;
-  const fields = result as Record<string, unknown>;
-  if (fields.type !== "result") return undefined;
+export function claudeAskOf(fields: Record<string, unknown>): AskOnceAnswer {
   const answer =
     fields.is_error !== true && typeof fields.result === "string" ? fields.result : undefined;
   if (answer === undefined && fields.api_error_status != null) {
