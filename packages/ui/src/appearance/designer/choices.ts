@@ -167,16 +167,7 @@ export function askableOf(
         {
           subscription: account.subscription!,
           name: pickerName(account),
-          ...(offer?.images
-            ? {
-                recipient:
-                  account.provider === "claude"
-                    ? "Anthropic"
-                    : account.provider === "codex"
-                      ? "OpenAI"
-                      : pickerName(account),
-              }
-            : {}),
+          ...(offer?.images ? { recipient: agentName(account.provider) ?? account.provider } : {}),
           models,
           ...(offer?.long ? { long: offer.long } : {}),
           ...(offer?.effort ? { effort: true as const } : {}),

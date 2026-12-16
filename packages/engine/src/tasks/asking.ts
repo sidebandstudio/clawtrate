@@ -3,9 +3,6 @@
 // one plain refusal. It starts no task and writes no conversation. The agent is started as a task's
 // name is asked of it (`AgentAdapter.askOnce`, beside `nameTask`), with no tools and no access.
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { crc32 } from "node:zlib";
 import {
   ASK_DEADLINE_MS,
@@ -34,6 +31,7 @@ import {
   type AskEndKind,
 } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import { questionFolder, removeQuestionFolder } from "./question-folders.ts";
 
 export { ASK_DEADLINE_MS };
 
@@ -60,7 +58,7 @@ const ASK_FIELDS = new Set([
   "wait",
   "images",
 ]);
-/** The same shared base64 budget as Studio. Only bounded, still PNGs reach a program. */
+/** Check the PNG structure and limits. Studio redraws its pictures. The engine forwards the bytes. */
 const PREVIEW_CHARS = 960 * 1024 - 512;
 function previews(value: unknown): value is string[] {
   if (!Array.isArray(value) || !value.length || value.length > 4) return false;
@@ -138,6 +136,9 @@ export const askLines = {
 };
 
 export interface AskerOptions {
+  /** The locked engine home, separate from every subscription home. */
+  home: string;
+  log?: (line: string) => void;
   record: EngineRecord;
   agents: ReadonlyMap<string, AgentAdapter>;
   /** The environment an agent's program runs with. */
@@ -464,7 +465,12 @@ export function createAsker(options: AskerOptions): Asker {
     let folder: string | undefined;
     try {
       // A fresh folder for this question alone, including any temporary image files.
-      folder = await mkdtemp(join(tmpdir(), "clawtrate-ask-"));
+      try {
+        folder = await questionFolder(options.home, images !== undefined);
+      } catch {
+        if (stop.signal.aborted) return stopped();
+        return { refused: askLines.noAnswer(who), kind: "failed" };
+      }
       if (stop.signal.aborted) return stopped();
       let ended: AskOnceAnswer | "stopped";
       try {
@@ -495,7 +501,7 @@ export function createAsker(options: AskerOptions): Asker {
       gone.removeEventListener("abort", end);
       if (asking.get(gone) === stop) asking.delete(gone);
       // Only the folder made above, which the program had for this one call.
-      if (folder !== undefined) await rm(folder, { recursive: true, force: true }).catch(() => {});
+      if (folder !== undefined) await removeQuestionFolder(folder, options.log);
     }
   };
 

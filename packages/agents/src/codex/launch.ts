@@ -274,7 +274,7 @@ export const CODEX_NO_TOOLS: readonly string[] = [
 /**
  * One `codex exec` that answers a question, as `codexNameCall` asks for a name, on the model the
  * person chose at the requested effort or its own default. Each tool is off (`CODEX_NO_TOOLS`)
- * on top of the read-only sandbox: it answers from the prompt alone.
+ * on top of the read-only sandbox: it answers from the prompt and any attached previews.
  */
 export function codexAskCall(
   input: AskOnceInput,

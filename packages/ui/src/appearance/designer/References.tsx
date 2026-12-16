@@ -185,8 +185,8 @@ export function useReferences(session: DesignerSession, studio: DesignerState, r
             <strong>{many ? photos.length + " references" : "Match colors"}</strong>
             {to && (
               <span role="status">
-                {studio.sendingTo ? "Using " : "Sending shares "}
-                {many ? "previews" : "a preview"} with {to}.
+                {studio.sendingTo ? "Sharing " : "Sending shares "}
+                {many ? "previews" : "a preview"} with the model {to} uses.
               </span>
             )}
           </div>

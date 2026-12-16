@@ -331,7 +331,7 @@ test("F-775: Surprise me asks for a named theme, and View in chat goes back", as
   await expect(settingsPage(page)).toHaveCount(0);
 });
 
-test("Studio sends only ordered, resized previews to the named provider over the question call", async ({
+test("Studio sends only ordered, resized previews to the selected program over the question call", async ({
   page,
 }) => {
   await appearance(page);
@@ -368,9 +368,11 @@ test("Studio sends only ordered, resized previews to the named provider over the
     }
     window.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer }));
   });
-  await expect(card.getByText("Sending shares previews with Anthropic.")).toBeVisible();
+  await expect(
+    card.getByText("Sending shares previews with the model Claude Code uses."),
+  ).toBeVisible();
   await box(page).press("Enter");
-  await expect(card.getByText("Using previews with Anthropic.")).toBeVisible();
+  await expect(card.getByText("Sharing previews with the model Claude Code uses.")).toBeVisible();
   await expect.poll(() => engine.asked.length).toBe(1);
   const asked = engine.asked[0]!;
   expect(asked.input.prompt).toContain(

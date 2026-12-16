@@ -570,6 +570,7 @@ async function designer(
   });
   Object.assign(agent, { reportsFirstOutput: true, acceptsAskImages: true });
   const asker = createAsker({
+    home: tempDir("question-home-"),
     record,
     agents: new Map(kinds.map((kind) => [kind, agent])),
     ...(deadlineMs === undefined ? {} : { deadlineMs }),

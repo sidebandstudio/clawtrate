@@ -2123,7 +2123,7 @@ describe("the theme designer's header", () => {
 });
 
 describe("Studio references", () => {
-  const choice = { ...CHOICE, recipient: "Anthropic" };
+  const choice = { ...CHOICE, recipient: "Claude Code" };
   const references = [
     { preview: "full", wire: "first" },
     { preview: "second full", wire: "second" },
@@ -2190,8 +2190,8 @@ describe("Studio references", () => {
       subscriptions: ["claude", "work", "codex"],
       asks: { claude: { effort: true, images: true }, codex: { effort: true } },
     });
-    expect(choiceOf(offered, CHOICE)?.recipient).toBe("Anthropic");
-    expect(offered.find((each) => each.subscription === "work")?.recipient).toBe("Anthropic");
+    expect(choiceOf(offered, CHOICE)?.recipient).toBe("Claude Code");
+    expect(offered.find((each) => each.subscription === "work")?.recipient).toBe("Claude Code");
     const codex = offered.find((each) => each.subscription === "codex")!;
     expect(
       choiceOf(offered, { ...choice, subscription: "codex", model: codex.models[0]!.id }),
@@ -2211,7 +2211,7 @@ describe("Studio references", () => {
       prompt: "Create a cohesive theme from these references. Match the color palette.",
       images: ["first", "second"],
     });
-    expect(session.get().sendingTo).toBe("Anthropic");
+    expect(session.get().sendingTo).toBe("Claude Code");
     answer({ kind: "bad-request", refused: "Bad preview." });
     expect(await rejected).toEqual({ failure: "Attach a PNG or JPEG under 12 MB and try again." });
     expect(session.get().references).toEqual(references);

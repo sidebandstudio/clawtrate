@@ -203,7 +203,7 @@ export class CodexAdapter implements AgentAdapter {
     const limits = { deadlineMs: input.deadlineMs ?? ASK_DEADLINE_MS, signal: input.signal };
     return withDeadline(program, limits, async (signal) => {
       const toolServers = await this.#toolServers(input, signal);
-      // Only Codex needs files. The engine removes this folder on every exit, including Stop.
+      // Only Codex needs files. The engine owns cleanup, including after Stop or a restart.
       for (const [index, data] of (input.images ?? []).entries()) {
         await writeFile(join(input.cwd, previewName(index)), Buffer.from(data, "base64"), {
           flag: "wx",

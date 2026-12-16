@@ -649,7 +649,15 @@ test("Studio accepts a picked, pasted or dropped reference and names the recipie
   await pick(Buffer.from("not a picture"));
   await expect(card.getByRole("alert")).toHaveText("Choose a readable PNG or JPEG image.");
   await pick(png);
-  await expect(card.getByText("Sending shares a preview with Anthropic.")).toBeVisible();
+  await expect(
+    card.getByText("Sending shares a preview with the model Claude Code uses."),
+  ).toBeVisible();
+  await card.getByRole("textbox").press("Enter");
+  await expect(card.getByText("Sharing a preview with the model Claude Code uses.")).toBeVisible();
+  await card.getByRole("button", { name: "Stop creating theme" }).click();
+  await expect(
+    card.getByText("Sending shares a preview with the model Claude Code uses."),
+  ).toBeVisible();
   await expect(card.getByRole("button", { name: "Surprise me" })).toBeDisabled();
   const sendFiles = (kind: string, count: number) =>
     page.evaluate(
@@ -686,12 +694,12 @@ test("Studio accepts a picked, pasted or dropped reference and names the recipie
   await expect(card.getByRole("alert")).toHaveCount(0);
   await card.getByRole("button", { name: /Choose theme model/ }).click();
   await page.getByRole("menuitemradio", { name: "Luna" }).click();
-  await expect(card.getByText("Sending shares previews with OpenAI.")).toBeVisible();
+  await expect(card.getByText("Sending shares previews with the model Codex uses.")).toBeVisible();
   await card.getByRole("textbox").press("Enter");
-  await expect(card.getByText("Using previews with OpenAI.")).toBeVisible();
+  await expect(card.getByText("Sharing previews with the model Codex uses.")).toBeVisible();
   await expect(card.getByRole("button", { name: "Remove image 1" })).toBeDisabled();
   await card.getByRole("button", { name: "Stop creating theme" }).click();
-  await expect(card.getByText("Sending shares previews with OpenAI.")).toBeVisible();
+  await expect(card.getByText("Sending shares previews with the model Codex uses.")).toBeVisible();
 });
 
 test("Surprise me from empty Refine leaves New's words and picture intact after Stop", async ({
