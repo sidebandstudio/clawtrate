@@ -25,19 +25,30 @@ export function personalityExcerpt(text: string): string | null {
   }
 }
 
-/** Parse the full draft on demand, with the same limits and worker as the file reader. */
-export function Personality({ text, id }: { text: string; id: string }) {
+/**
+ * `text` parsed for its preview, with the same limits and worker as the file reader: null while it
+ * is prepared, then its tree or the reason there is none.
+ */
+export function useMarkdownPreview(text: string): MarkdownPreview | null {
   const [preview, setPreview] = useState<{ text: string; result: MarkdownPreview } | null>(null);
   useEffect(() => {
     let current = true;
-    void readMarkdownPreview(text, () => current).then((result) => {
-      if (current && result) setPreview({ text, result });
-    });
+    // Whatever stops the parse, the sheet closed meanwhile included, ends here: never unhandled.
+    readMarkdownPreview(text, () => current)
+      .catch((): MarkdownPreview => ({ why: "failed" }))
+      .then((result) => {
+        if (current && result) setPreview({ text, result });
+      });
     return () => {
       current = false;
     };
   }, [text]);
-  const result = preview?.text === text ? preview.result : null;
+  return preview?.text === text ? preview.result : null;
+}
+
+/** Parse the full draft on demand, with the same limits and worker as the file reader. */
+export function Personality({ text, id }: { text: string; id: string }) {
+  const result = useMarkdownPreview(text);
   return (
     <div
       className="instructions-preview"

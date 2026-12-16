@@ -26,6 +26,7 @@ import { createKeychainStore } from "./store.ts";
 import { createDocumentPreviews, type DocumentPreviews, type NativePreview } from "./preview.ts";
 import { createPickers, type CameraCheck, type Pickers } from "./pickers.ts";
 import {
+  apnsEnvironment,
   pushSender,
   tapOf,
   type Briefs,
@@ -119,7 +120,7 @@ function iosShareSystem(native: NativeShare): ShareSystem {
 }
 
 /** Alerts, sounds and the badge: not provisional, time-sensitive or critical (design 4.1). */
-const iosPushSystem: PushSystem = {
+const iosPushSystem = (device: SimulatorCheck): PushSystem => ({
   permission: async () => (await getPermissionsAsync()).status,
   ask: async () =>
     (
@@ -128,12 +129,11 @@ const iosPushSystem: PushSystem = {
       })
     ).status,
   registration: async () => {
-    const environment = await getIosPushNotificationServiceEnvironmentAsync();
-    if (environment === null) return null;
+    const entitlement = await getIosPushNotificationServiceEnvironmentAsync();
     const { data } = await getDevicePushTokenAsync();
-    return { apnsToken: String(data), environment };
+    return { apnsToken: String(data), environment: apnsEnvironment(entitlement, device) };
   },
-};
+});
 
 // A remote notification's own keys are in its trigger's payload; `data` holds only a `body` key.
 const tapIn = (response: NotificationResponse | null) => {
@@ -181,7 +181,7 @@ export function createIosHost(): IosHost {
         ? null
         : {
             sender,
-            system: iosPushSystem,
+            system: iosPushSystem(fetch),
             briefs:
               process.env.EXPO_PUBLIC_CLAWTRATE_BRIEFS === "1"
                 ? requireNativeModule<Briefs>("ClawtrateBriefs")

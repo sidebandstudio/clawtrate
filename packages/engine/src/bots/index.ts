@@ -75,6 +75,9 @@ import {
 } from "./skills.ts";
 import {
   BOT_FILE_MAX_BYTES,
+  FILE_GONE,
+  FILE_NOT_ALLOWED,
+  FILE_UNREADABLE,
   hasForbiddenControlCharacter,
   INSTRUCTIONS_CONTROL_REFUSED,
   INSTRUCTIONS_MAX_BYTES,
@@ -1116,13 +1119,23 @@ export function readBotPiece(
   length: number,
   max: number,
 ): FilePiece {
-  return guard(label(id), () => {
+  try {
     const parts = partsInside(path);
     const folders = walk(openBot(root, id, "read").folder, parts.slice(0, -1), false);
     const piece = folders && readPiece(folders, parts.at(-1) as string, offset, length, max);
-    if (piece === undefined) throw new BotError("not-found", "no such file");
+    if (piece === undefined) throw new BotError("not-found", asMessage(FILE_GONE));
     return piece;
-  });
+  } catch (error) {
+    if (error instanceof BotError) throw error;
+    const code = codeOf(error);
+    if (code === "EACCES" || code === "EPERM") {
+      throw new BotError("unavailable", asMessage(FILE_NOT_ALLOWED));
+    }
+    if (code === "ENOENT") {
+      throw new BotError("not-found", asMessage(FILE_GONE));
+    }
+    throw new BotError("unavailable", asMessage(FILE_UNREADABLE));
+  }
 }
 
 export type { PathFacts };

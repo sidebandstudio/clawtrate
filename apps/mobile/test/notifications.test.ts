@@ -16,7 +16,13 @@ import { pairLink } from "../../../packages/engine/src/serve.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { EngineSession } from "../src/host/engine-session.ts";
 import type { IosHost } from "../src/host/index.ts";
-import { pushSender, tapOf, type Permission, type PushHost } from "../src/host/push.ts";
+import {
+  apnsEnvironment,
+  pushSender,
+  tapOf,
+  type Permission,
+  type PushHost,
+} from "../src/host/push.ts";
 import { HOME, tappedRoute } from "../src/navigation.ts";
 import type { Runtime } from "../src/runtime.ts";
 
@@ -754,5 +760,16 @@ describe("the sender a build names", () => {
     expect(pushSender(undefined, device(false, "http://127.0.0.1:9"))).toBeNull();
     expect(pushSender(undefined, device(true, "http://127.0.0.1:9"))).toBe("http://127.0.0.1:9");
     expect(pushSender(undefined, device(true, "http://192.0.2.1:9"))).toBeNull();
+  });
+});
+
+describe("the APNs environment a token is for", () => {
+  const on = (simulator: boolean) => ({ isSimulator: () => simulator });
+
+  it("is the profile's, else production on a phone, as in a TestFlight build, and development in the Simulator", () => {
+    expect(apnsEnvironment("development", on(false))).toBe("development");
+    expect(apnsEnvironment("production", on(true))).toBe("production");
+    expect(apnsEnvironment(null, on(false))).toBe("production");
+    expect(apnsEnvironment(null, on(true))).toBe("development");
   });
 });

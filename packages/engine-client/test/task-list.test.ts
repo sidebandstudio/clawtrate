@@ -318,7 +318,7 @@ describe("the task list on the engine", () => {
   });
 });
 
-describe("an archive the engine refuses", () => {
+describe("F-770: an archive the engine refuses", () => {
   /** `archiveTask` on a client whose engine refuses `task.archive` with `refusal`. */
   const archive = (refusal: EngineRefusal) => {
     const client = {

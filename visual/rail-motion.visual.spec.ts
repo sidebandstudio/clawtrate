@@ -276,7 +276,7 @@ const drawnPlaces = (page: Page) =>
 test.describe("the bot list's motion", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("a dragged row lifts and the others glide aside on transform alone, 240 ms on the design's curve; the drop settles every row into its place with the settle curve, under 360 ms", async ({
+  test("F-624: a dragged row lifts and the others glide aside on transform alone, 240 ms on the design's curve; the drop settles every row into its place with the settle curve, under 360 ms", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
@@ -327,7 +327,7 @@ test.describe("the bot list's motion", () => {
     expect(seen.played.some((each) => each.id === "row-lift" && each.duration === 150)).toBe(true);
   });
 
-  test("a drag interrupted leaves nothing mid-way: a drag reversed puts everything back; a second drag during the settle lands both moves; Escape and a drop outside the rail put it back", async ({
+  test("F-624: a drag interrupted leaves nothing mid-way: a drag reversed puts everything back; a second drag during the settle lands both moves; Escape and a drop outside the rail put it back", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
@@ -426,7 +426,7 @@ test.describe("the bot list's motion", () => {
     ONLY_TRANSFORM_AND_OPACITY((await seenMotion(page)).properties);
   });
 
-  test("a move by key glides the rows to their places, and keys pressed again mid-glide land every move", async ({
+  test("F-624: a move by key glides the rows to their places, and keys pressed again mid-glide land every move", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
@@ -453,7 +453,7 @@ test.describe("the bot list's motion", () => {
     await expect(bot(page, "Juniper")).toBeFocused();
   });
 
-  test("on the gateway's order, a drop and a move by key glide once the gateway answers: the rows wait where they are drawn, and a refused move glides back", async ({
+  test("F-624: on the gateway's order, a drop and a move by key glide once the gateway answers: the rows wait where they are drawn, and a refused move glides back", async ({
     page,
   }) => {
     await openFixture(page, `scene=rail-write&${OTTO_DISK}`);
@@ -530,7 +530,7 @@ test.describe("the bot list's motion", () => {
     expect(await listOrder(page)).toEqual(now);
   });
 
-  test("All bots eases the rows in on opening and the open bot's tasks back on closing, on the design's timing; pressed again mid-way, it ends shown and still", async ({
+  test("F-766: All bots eases the rows in on opening and the open bot's tasks back on closing, on the design's timing; pressed again mid-way, it ends shown and still", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
@@ -589,7 +589,7 @@ test.describe("the bot list's motion", () => {
     await expect(page.getByRole("searchbox", { name: "Filter bots" })).toBeVisible();
   });
 
-  test("All bots closed while rows are still arriving: each eases back from where it is drawn, faint and raised as it waits", async ({
+  test("F-766: All bots closed while rows are still arriving: each eases back from where it is drawn, faint and raised as it waits", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
@@ -637,7 +637,7 @@ test.describe("the bot list's motion", () => {
     await evenlyPlaced(page);
   });
 
-  test("a row lifted while it is still arriving ends its arrival and follows the pointer at once", async ({
+  test("F-624: a row lifted while it is still arriving ends its arrival and follows the pointer at once", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
@@ -691,7 +691,7 @@ test.describe("the bot list's motion", () => {
     await evenlyPlaced(page);
   });
 
-  test("a move by key while a row is held puts the drag back: the drop moves nothing more", async ({
+  test("F-624: a move by key while a row is held puts the drag back: the drop moves nothing more", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
@@ -716,7 +716,7 @@ test.describe("the bot list's motion", () => {
     expect(await listOrder(page)).toEqual(moved);
   });
 
-  test("a drag whose row the filter takes away before the next frame drops nothing", async ({
+  test("F-624: a drag whose row the filter takes away before the next frame drops nothing", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
@@ -744,7 +744,7 @@ test.describe("the bot list's motion", () => {
     );
   });
 
-  test.describe("under reduced motion", () => {
+  test.describe("F-624 F-766: under reduced motion", () => {
     test.use({ reducedMotion: "reduce" });
 
     test("under reduced motion nothing moves: the others stand aside at once, the drop and a key's move land at once, All bots opens and closes at once", async ({
@@ -790,7 +790,7 @@ test.describe("the bot list's motion", () => {
     });
   });
 
-  test.describe("with the system's motion on", () => {
+  test.describe("F-624 F-766: with the system's motion on", () => {
     test.use({ reducedMotion: "no-preference" });
 
     test("the app's own Reduce motion setting holds it as still", async ({ page }) => {
@@ -855,7 +855,7 @@ async function crowd(page: Page, total: number): Promise<number> {
 test.describe("a hundred bots", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("with 100 bots, opening and closing ease only the rows in view, scrolling and dragging render no row again, filtering keeps the rows it shows, and only pictures in view move", async ({
+  test("F-766: with 100 bots, opening and closing ease only the rows in view, scrolling and dragging render no row again, filtering keeps the rows it shows, and only pictures in view move", async ({
     page,
   }) => {
     // The page's own clock: frames are measured as the browser draws them.

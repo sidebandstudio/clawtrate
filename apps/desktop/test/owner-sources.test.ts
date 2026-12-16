@@ -42,6 +42,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/memory-items.ts:blocks>found":
     "one call's blocks of one memory file, at most 256 KiB (`MAX_MEMORY_BYTES`), returned",
   "packages/core/src/bot-profile.ts:INSTRUCTION_FILES": "static, two workspace filenames",
+  "packages/core/src/instructions.ts:SHORTEN_STEPS":
+    "static, the five share steps for instructions over the save limit",
   "packages/core/src/diagnostics-bot.ts:WORDS":
     "static, the gateway's fixed sentences for each failure reason",
   "packages/core/src/diagnostics.ts:HELP_CHECK_IDS": "static, the six checks of Get help",

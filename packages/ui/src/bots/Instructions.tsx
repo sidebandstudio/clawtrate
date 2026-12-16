@@ -9,7 +9,10 @@
 
 import {
   instructionContent,
+  instructionsTooLong,
   isJobDocument,
+  MAX_INSTRUCTION_EDIT_BYTES,
+  utf8Bytes,
   type ConnectionState,
   type GatewayStamp,
   type HostInfo,
@@ -26,6 +29,7 @@ import { botListStamp, editStamp, sameShown, type ShownStamp } from "../stamp.ts
 import { GrantedBar, Note, useGranted } from "./parts.tsx";
 import { clock, ENGINE_AGENT_NAMES } from "./words.ts";
 import { atStart, engineMachine } from "../format.ts";
+import { folderWords } from "../live.ts";
 
 /** What each file is called on screen: what it is, never its file name (that is in the "i" alone). */
 export const FILE_TITLE: Record<InstructionFile, string> = {
@@ -246,6 +250,7 @@ export function useInstructionsEditor({
   const bridge = useBridge();
   const state = useClawtrateState();
   const online = connection.status === "connected";
+  const missing = folderWords(state.bots.find((bot) => bot.id === botId));
   // On the engine, the machine the bot lives on and the agent it runs on, named where the gateway was.
   const on = engineMachine(connection);
   const place = placeOf(connection.engine === true, on);
@@ -285,7 +290,7 @@ export function useInstructionsEditor({
     };
   }, []);
   useEffect(() => {
-    if (!online || !visible || !stamp) return;
+    if (!online || !visible || !stamp || missing) return;
     let active = true;
     bridge
       .invoke({ type: "readBotInstructions", botId, stamp })
@@ -298,7 +303,7 @@ export function useInstructionsEditor({
     return () => {
       active = false;
     };
-  }, [bridge, botId, stamp, online, visible, revision]);
+  }, [bridge, botId, stamp, online, visible, revision, missing]);
 
   const draftOf = (read: InstructionRead): Draft =>
     drafts[read.name] ?? { text: read.text, base: read };
@@ -309,9 +314,20 @@ export function useInstructionsEditor({
     keep(key, name, draft);
     setDrafts((current) => ({ ...current, [name]: draft }));
   };
+  const tooLongErrorOf = (base: InstructionRead, text: string): string | null => {
+    if (base.tooLong) return null;
+    const bytes = utf8Bytes(instructionContent(base, text)).length;
+    return bytes > MAX_INSTRUCTION_EDIT_BYTES
+      ? instructionsTooLong(bytes, MAX_INSTRUCTION_EDIT_BYTES)
+      : null;
+  };
   const changed = (reads ?? []).filter((read) => {
     const draft = draftOf(read);
     return !draft.base.tooLong && draft.text !== draft.base.text;
+  });
+  const anyTooLong = changed.some((read) => {
+    const draft = draftOf(read);
+    return tooLongErrorOf(draft.base, draft.text) !== null;
   });
   // The page takes the live connection's bot list read when it has none, and a newer one (after
   // admin access was granted, say) while nothing typed waits to be saved; text typed on one read
@@ -332,6 +348,11 @@ export function useInstructionsEditor({
     base: InstructionRead,
     again: boolean,
   ) => {
+    const tooLong = tooLongErrorOf(base, text);
+    if (tooLong !== null) {
+      setOutcomes((current) => ({ ...current, [file]: { kind: "failed", error: tooLong } }));
+      return false;
+    }
     let result: InstructionWrite;
     try {
       // Sent nothing unless the bot list shown is still the read the page opened on.
@@ -446,6 +467,7 @@ export function useInstructionsEditor({
     canEdit,
     needsAdmin,
     granted,
+    missing,
     reads,
     readError,
     retry: () => setRevision((n) => n + 1),
@@ -456,6 +478,8 @@ export function useInstructionsEditor({
     saving,
     setSaving,
     changed,
+    anyTooLong,
+    tooLongErrorOf,
     live,
     saveFile,
     save,
@@ -495,6 +519,7 @@ export function BotInstructions({
     canEdit,
     needsAdmin,
     granted,
+    missing,
     reads,
     readError,
     retry,
@@ -505,6 +530,8 @@ export function BotInstructions({
     saving,
     setSaving,
     changed,
+    anyTooLong,
+    tooLongErrorOf,
     live,
     saveFile,
     save,
@@ -514,6 +541,7 @@ export function BotInstructions({
   const field = (read: InstructionRead) => {
     const draft = draftOf(read);
     const outcome = outcomes[read.name];
+    const tooLongError = canEdit ? tooLongErrorOf(draft.base, draft.text) : null;
     const id = `instructions-${read.name.replace(".", "-")}`;
     const document =
       connection.engine &&
@@ -580,11 +608,15 @@ export function BotInstructions({
             {FILE_TITLE[read.name]}: saved, read back at {clock(outcome.at)}
           </p>
         )}
-        {outcome?.kind === "failed" && (
+        {tooLongError ? (
+          <p className="b-field-error" role="alert">
+            {tooLongError}
+          </p>
+        ) : outcome?.kind === "failed" ? (
           <p className="b-field-error" role="alert">
             {outcome.error}
           </p>
-        )}
+        ) : null}
         {outcome?.kind === "unknown" && (
           <>
             <p className="b-hint">{FILE_TITLE[read.name]}: couldn't check</p>
@@ -619,7 +651,12 @@ export function BotInstructions({
                   type="button"
                   className="button"
                   data-size="sm"
-                  disabled={saving || !canEdit || outcome.now.tooLong}
+                  disabled={
+                    saving ||
+                    !canEdit ||
+                    outcome.now.tooLong ||
+                    tooLongErrorOf(outcome.now, draft.text) !== null
+                  }
                   onClick={async () => {
                     setSaving(true);
                     const done = await saveFile(read.name, draft.text, outcome.now, true);
@@ -673,8 +710,13 @@ export function BotInstructions({
       </InfoCard>
       {granted && <GrantedBar />}
       {!online && <p className="b-hint">Connect to {place.where} to read the instructions.</p>}
-      {online && !reads && !readError && <p role="status">Loading instructions…</p>}
-      {readError && !reads && (
+      {missing && (
+        <p role="alert">
+          {missing.title} {missing.reason}
+        </p>
+      )}
+      {!missing && online && !reads && !readError && <p role="status">Loading instructions…</p>}
+      {!missing && readError && !reads && (
         <p role="alert">
           Couldn't read the instructions. {readError}{" "}
           <button type="button" className="button" onClick={retry}>
@@ -682,8 +724,8 @@ export function BotInstructions({
           </button>
         </p>
       )}
-      {reads && (personalityFirst ? [...reads].reverse() : reads).map(field)}
-      {reads && canEdit && (
+      {!missing && reads && (personalityFirst ? [...reads].reverse() : reads).map(field)}
+      {!missing && reads && canEdit && (
         <div className="b-actions">
           {changed.length > 0 && (
             <button
@@ -702,7 +744,7 @@ export function BotInstructions({
             type="button"
             className="button"
             data-variant="primary"
-            disabled={saving || changed.length === 0}
+            disabled={saving || changed.length === 0 || anyTooLong}
             onClick={() => void save()}
           >
             {saving ? "Saving…" : "Save"}

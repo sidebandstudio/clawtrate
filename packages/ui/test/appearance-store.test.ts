@@ -226,7 +226,7 @@ const LIGHT_SIX = { ...SIX, background: "#f7f4ec", sidebar: "#efe9dc", text: "#1
 const DRAFT = { name: "Harbour", light: LIGHT_SIX, dark: SIX };
 const PLAIN = /^(?:#[0-9a-f]{6}(?:[0-9a-f]{2})?|transparent)$/;
 
-describe("themes made on this device", () => {
+describe("F-774: themes made on this device", () => {
   it("keeps a theme across a restart, and uses it", () => {
     const here = device();
     const store = createAppearanceStore(here.host().host);
@@ -376,7 +376,7 @@ describe("themes made on this device", () => {
   });
 });
 
-describe("Undo for a pick", () => {
+describe("F-775: Undo for a pick", () => {
   it("steps back through themes picked and modes chosen, one write each, newest first", () => {
     const here = device();
     const store = createAppearanceStore(here.host().host);

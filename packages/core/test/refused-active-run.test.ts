@@ -10,7 +10,7 @@ import {
   refusedActiveRun,
 } from "../src/index.ts";
 
-describe("refusedActiveRun", () => {
+describe("F-770: refusedActiveRun", () => {
   it("is true only for the field", () => {
     expect(refusedActiveRun(new ActiveRunError())).toBe(true);
     expect(refusedActiveRun(Object.assign(new Error("Any words."), { kind: "active-run" }))).toBe(

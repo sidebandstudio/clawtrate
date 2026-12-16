@@ -1944,6 +1944,7 @@ export function Shell({
                       onOpenPanel={() => setPanel(true)}
                       onBack={backToList}
                       onReload={reload}
+                      onDeleteBot={setDeleting}
                       strip={
                         strip && (
                           <StatusStrip
@@ -2220,10 +2221,7 @@ export function Shell({
             onShow={openBring}
             onRetry={bringOver.retry}
             onClose={bringOver.clear}
-            startUnsureOn={
-              bringOver.startUnsure ? (state.connection.computer ?? "this computer") : null
-            }
-            onCloseStartUnsure={bringOver.dismissStartUnsure}
+            starts={bringOver}
             where={state.connection.computer ?? "this computer"}
             onCheckAgain={bringOver.checkAgain}
             onDismiss={bringOver.dismissNotice}

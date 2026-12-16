@@ -205,6 +205,7 @@ export class ClaudeAdapter implements AgentAdapter {
       const result = await this.#print(input, signal, (executable, options) =>
         claudeAskCall(input, executable, options),
       );
+      if (result.stdoutCut) return { failure: { kind: "output_cut" } };
       const ended = claudeAskOf(result.stdout);
       if (ended === undefined) throw new Error(`${program} gave no answer`);
       return ended;

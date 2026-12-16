@@ -42,6 +42,7 @@ const connection = {
 } as const;
 const state = {
   connection,
+  bots: [{ id: "pip", name: "Pip" }],
   discovery: { botsRead: { gatewayId: "engine-a", target: 1, connectedAt: 1 } },
   accounts: { bindings: [] },
 };
@@ -149,5 +150,21 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
     page.forgetInstructions("engine-a", "pip");
     expect((await open()).hasUnsaved("engine-a", "pip")).toBe(false);
     expect(field().props.value).toBe("Waters the beds.");
+  });
+
+  it("F-040: instructions over the save limit warn before saving, disable Save, and keep what was typed", async () => {
+    await open();
+    const oversized = "a".repeat(80_000);
+    await type(oversized);
+    const alerts = tree!.root.findAll((node) => node.props.role === "alert");
+    expect(alerts.map((node) => node.props.children)).toContain(
+      "These instructions are too long to save. Shorten them by about a fifth.",
+    );
+    expect(button("Save")!.props.disabled).toBe(true);
+    expect(field().props.value).toBe(oversized);
+    expect(writes).toEqual([]);
+    await type("Short enough.");
+    expect(tree!.root.findAll((node) => node.props.role === "alert")).toEqual([]);
+    expect(button("Save")!.props.disabled).toBe(false);
   });
 });

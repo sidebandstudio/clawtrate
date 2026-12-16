@@ -926,6 +926,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     // every receipt from before, which answers with its sentence alone, as it did.
     sql: "ALTER TABLE receipts ADD COLUMN refused_kind TEXT;",
   },
+  { version: 51, sql: "ALTER TABLE messages ADD COLUMN quotes_json TEXT;" },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

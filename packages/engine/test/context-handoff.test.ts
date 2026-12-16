@@ -186,9 +186,13 @@ async function engine(agents: Record<string, AgentAdapter>, botAgent = "codex") 
     return frame;
   };
   /** Sends `text`, runs `during`, and waits for its turn to end. */
-  const send = async (text: string, during?: () => Promise<void>): Promise<Frame> => {
+  const send = async (
+    text: string,
+    quotes?: Frame[],
+    during?: () => Promise<void>,
+  ): Promise<Frame> => {
     const before = ((await shown()).turns as Frame[]).length;
-    await command(peer, "message.send", { taskId, text });
+    await command(peer, "message.send", { taskId, text, quotes });
     await during?.();
     for (;;) {
       const now = await shown();
@@ -288,6 +292,20 @@ describe("a task's new agent conversation", () => {
     expect(items.map((item) => item.status)).toEqual(["completed", "completed"]);
   });
 
+  it("F-778 hands a quote-only message to a replacement session", async () => {
+    const codex = agent("codex", [[say("On Friday.")], [say("Noted.")]], {
+      capabilities: RESUMES,
+      gone: true,
+    });
+    const e = await engine({ codex: codex.adapter });
+    const first = await e.send("When?");
+    const messageId = (first.messages as Frame[]).at(-1)!.id;
+    await e.send("", [{ messageId, at: 3, text: "Friday", comment: "Make it earlier." }]);
+    e.clock.advance(SESSION_IDLE_MS);
+    await e.send("Check again");
+    expect(handedIn(codex.prompts[2])).toContain("> Quoting Ada:\n> Friday\n\nMake it earlier.");
+  });
+
   it("F-723: is handed the conversation so far when the program says the stored one is gone", async () => {
     const codex = agent("codex", [[say("Noted.")]], { capabilities: RESUMES, gone: true });
     const e = await engine({ codex: codex.adapter });
@@ -383,7 +401,7 @@ describe("a task's new agent conversation", () => {
     await command(e.peer, "bot.update", { botId: e.botId, agent: "claude" });
 
     hold();
-    await e.send("try again", async () => {
+    await e.send("try again", undefined, async () => {
       await vi.waitFor(() => expect(skillSteps.waiting).toHaveLength(1));
       // While the new session's step waits, no session opens and nothing is said.
       expect(claude.opened).toEqual([]);
@@ -422,7 +440,7 @@ describe("a task's new agent conversation", () => {
     await command(e.peer, "bot.update", { botId: e.botId, agent: "claude" });
 
     hold();
-    const stopped = await e.send("try again", async () => {
+    const stopped = await e.send("try again", undefined, async () => {
       await vi.waitFor(() => expect(skillSteps.waiting).toHaveLength(1));
       const turnId = ((await e.shown()).turns as Frame[]).at(-1)?.id;
       await command(e.peer, "turn.stop", { turnId });

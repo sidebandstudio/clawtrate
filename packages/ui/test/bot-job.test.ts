@@ -12,7 +12,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { JOB_ROW, JobRow } from "../src/bots/JobRow.tsx";
-import { JOB_FIELD, settlement } from "../src/bots/settings-request.ts";
+import { JOB_FIELD, PERSONALITY_BUTTON, settlement } from "../src/bots/settings-request.ts";
 import {
   askWords,
   canChangeJob,
@@ -158,6 +158,19 @@ describe("F-627: the job in Settings, for every bot", () => {
         s === JOB_FIELD || s === "[data-bs-job]" ? "usable" : null,
       ),
     ).toEqual({ focus: JOB_FIELD, press: false });
+  });
+
+  it("F-040: a request for what a bot is for lands on View personality and never presses it, so the pane stays on Settings", () => {
+    const request = { botId: "pip", part: "job" as const, seq: 1 };
+    // A full personality's row has only "View personality", which would open the Instructions tab.
+    const drawn = (s: string) =>
+      s === "[data-bs-job]" || s === PERSONALITY_BUTTON ? ("usable" as const) : null;
+    expect(settlement(request, "pip", drawn)).toEqual({ focus: PERSONALITY_BUTTON, press: false });
+    // The plain row is still pressed open, as before.
+    expect(settlement(request, "pip", (s) => (s === "[data-bs-job]" ? "usable" : null))).toEqual({
+      focus: "[data-bs-job]",
+      press: true,
+    });
   });
 
   it("F-627: Change model opens the model menu, and Change account the Change account page; each where it can", () => {

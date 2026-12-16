@@ -354,7 +354,7 @@ describe("#1370: a file opens at a reading width", () => {
       expect(readReadingWidth()).toBeNull();
     });
 
-    it("a narrow reading width kept from when the pane could be 360 px is kept, brought up to its narrowest now", () => {
+    it("F-773: a narrow reading width kept from when the pane could be 360 px is kept, brought up to its narrowest now", () => {
       for (const [stored, read] of [
         ["360", PANEL_DEFAULT],
         ["375", PANEL_DEFAULT],

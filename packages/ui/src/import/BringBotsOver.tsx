@@ -997,14 +997,16 @@ export function BringBotsOver({
   );
 }
 
+/** What the notices of starts whose outcome is unknown show and do (`useBringOver`'s). */
+export type StartNotices = Pick<BringOver, "starts" | "prevent" | "closeStart" | "retryStart">;
+
 /** The notice when a run ended with its sheet closed: Show opens what came, Try again goes on. */
 export function BringNotice({
   run,
   onShow,
   onRetry,
   onClose,
-  startUnsureOn = null,
-  onCloseStartUnsure = () => {},
+  starts = null,
   where = "this computer",
   onCheckAgain = () => {},
   onDismiss = onClose,
@@ -1018,26 +1020,58 @@ export function BringNotice({
   onCheckAgain?: () => void;
   /** Close on a run whose end couldn't be read: the notice goes, the run and its id stay. */
   onDismiss?: () => void;
-  /** Where a start went whose outcome is unknown, on that machine only: its notice, until closed. */
-  startUnsureOn?: string | null;
-  onCloseStartUnsure?: () => void;
+  /** The starts whose outcome is unknown, on the machine the app is on: each one's notice. */
+  starts?: StartNotices | null;
 }) {
-  const unsure = startUnsureOn !== null && (
-    <div className="bring-notice" role="status" data-testid="bring-notice">
-      <p>{W.startUnsure(startUnsureOn)}</p>
+  // Newest first, each with only what it can do now.
+  const unsure = [...(starts?.starts ?? [])].reverse().map((start) => (
+    <div
+      className="bring-notice"
+      role="status"
+      data-testid="bring-notice"
+      data-start={start.state}
+      key={start.press}
+    >
+      <p>
+        {start.state === "refused"
+          ? W.startRefused(where)
+          : start.state === "settled"
+            ? W.startSettled(where)
+            : W.startUnsure(where)}
+      </p>
+      {start.state === "preventable" && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          onClick={() => void starts!.prevent(start.press).catch(() => {})}
+        >
+          {W.preventLateStart}
+        </button>
+      )}
+      {start.canRetry && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          onClick={() => starts!.retryStart(start.press)}
+        >
+          {W.tryAgain}
+        </button>
+      )}
       <button
         type="button"
         className="icon-button"
         aria-label={W.close}
         title={W.close}
-        onClick={onCloseStartUnsure}
+        onClick={() => starts!.closeStart(start.press)}
       >
         <CloseIcon />
       </button>
     </div>
-  );
+  ));
   const front = runNotice({ run, onShow, onRetry, onClose, where, onCheckAgain, onDismiss });
-  if (front === null && !unsure) return null;
+  if (front === null && unsure.length === 0) return null;
   // A start left unconfirmed is never hidden by a later run: that run's notice goes above it.
   return (
     <div className="bring-notices">
