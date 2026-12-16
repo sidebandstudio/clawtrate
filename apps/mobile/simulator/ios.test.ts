@@ -3921,13 +3921,91 @@ describe("the iOS app", () => {
         tap({ text: "Allow" }),
         waitGone(ASKING, 10_000),
         waitFor(lit("Notifications, On"), 20_000),
-        scrollTo({ id: "notifications-words" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "notifications" }),
+        waitFor({ id: "notifications-settings" }, 20_000),
+        see({ id: "notifications-words" }),
         see(lit("Shows replies, questions and approval requests. Only this phone can read them.")),
         still,
       ]);
       await shoot("notifications-words-off");
       await steps("notifications-words-on", [tap({ id: "notifications-words" }), still]);
       await shoot("notifications-words-on");
+    },
+  );
+
+  /** A fresh install that allows notifications from Settings, left on Settings. */
+  const allowFromSettings = async (name: string) => {
+    const push = await standInSender();
+    reinstall();
+    launch({ fresh: true, engine: true, push });
+    await steps(name, [
+      waitFor({ id: "home" }, 120_000),
+      ...openSettings,
+      scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+      tap({ id: "notifications" }),
+      waitFor(ASKING, 30_000),
+      tap({ text: "Allow" }),
+      waitGone(ASKING, 10_000),
+      waitFor(lit("Notifications, On"), 20_000),
+    ]);
+  };
+
+  it(
+    "on the engine: F-789: on iPhone, the Notifications page has a switch for each kind, all on until one is switched off",
+    { tags: ["engine"] },
+    async () => {
+      if (!env.engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      await allowFromSettings("notification-kinds-allow");
+      await steps("notification-kinds-on", [
+        tap({ id: "notifications" }),
+        waitFor({ id: "notifications-settings" }, 20_000),
+        see({ id: "notifications-finished" }),
+        see({ id: "notifications-question" }),
+        see({ id: "notifications-approval" }),
+        see({ id: "notifications-failed" }),
+        scrollTo({ id: "notifications-routine" }, "DOWN", SETTINGS_SCROLL_MS),
+        see(lit("When a routine's run ends with a reply.")),
+        still,
+      ]);
+      await shoot("notification-kinds-on");
+      await steps("notification-kinds-finished-off", [
+        scrollTo({ id: "notifications-finished" }, "UP", SETTINGS_SCROLL_MS),
+        tap({ id: "notifications-finished" }),
+        still,
+      ]);
+      await shoot("notification-kinds-finished-off");
+      await steps("notification-kinds-back", [
+        tap({ id: "notifications-back" }),
+        waitFor(lit("Notifications, On"), 20_000),
+      ]);
+    },
+  );
+
+  it(
+    "on the engine: F-795: on iPhone, a bot's profile has a Notifications switch once notifications are on, on until switched off",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Juniper"]));
+      const [juniper] = await engineBots(engine.url, engine.credential, ["Juniper"]);
+      await allowFromSettings("bot-notifications-allow");
+      const toggle = { id: "bot-notifications" };
+      await steps("bot-notifications-on", [
+        tap({ id: "settings-close" }),
+        waitFor({ id: "home" }),
+        homeRow({ id: `bot-${juniper}` }),
+        ...openBotTasks(juniper!),
+        waitFor({ id: `bot-tasks-${juniper}` }, 20_000),
+        tap({ id: "bot-name", text: "Juniper" }),
+        waitFor({ id: "bot-profile" }, 20_000),
+        scrollTo(toggle, "DOWN", SETTINGS_SCROLL_MS),
+        see(lit("On this iPhone.")),
+        still,
+      ]);
+      await shoot("bot-notifications-on");
+      await steps("bot-notifications-off", [tap(toggle), still]);
+      await shoot("bot-notifications-off");
     },
   );
 
