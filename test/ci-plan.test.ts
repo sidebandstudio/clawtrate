@@ -98,6 +98,7 @@ describe("the plan", () => {
     expect(pr(["apps/desktop/test/engine-process.test.ts"])).toEqual(desktop);
     expect(pr(["apps/desktop/test/engine-utility.test.ts"])).toEqual(desktop);
     expect(pr(["apps/desktop/test/machines/windows-forward.test.ts"])).toEqual(desktop);
+    expect(pr(["packages/engine-client/src/client.ts"])).toEqual(desktop);
     // The macos job packages the app, so its code brings that in too.
     expect(pr(["apps/desktop/src/engine/process.ts"])).toEqual({ ...desktop, macos: true });
     expect(pr(["apps/desktop/src/engine/utility.ts"])).toEqual({ ...desktop, macos: true });

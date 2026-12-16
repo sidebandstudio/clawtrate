@@ -223,6 +223,7 @@ export const WINDOWS_PATHS = [
   "packages/core/src/node/secure.ts",
   "packages/core/src/notifications.ts",
   "packages/engine/**",
+  "packages/engine-client/**",
   "packages/agents/**",
   "packages/import/**",
   "packages/machines/**",
