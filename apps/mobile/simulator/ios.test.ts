@@ -5093,7 +5093,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: #3216: on iPhone, Home shows no Recent until Settings turns it on, with All tasks beside Bots, and keeps the choice after relaunch",
+    "on the engine: issue 3216: on iPhone, Home shows no Recent until Settings turns it on, with All tasks beside Bots, and keeps the choice after relaunch",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
