@@ -20,8 +20,6 @@
         - listitem:
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
     - listitem:
-      - button "Show all 5 bots": All 5 bots
-    - listitem:
       - heading "Tasks" [level=2]
       - list "Otto's tasks":
         - listitem:
@@ -105,8 +103,6 @@
     - button "Save ridge-day.html": Save
     - status
     - iframe
-    - paragraph:
-      - button "Open ridge-day.html in the Work pane": Open in the pane
     - toolbar "Actions for Otto's message":
       - button "More for Otto's message"
     - status

@@ -305,7 +305,9 @@ test("#1370: a page, JSON and a table the bot hands over: the page drawn in its 
 
   // In the pane: the page in the same fence with Source beside it, the JSON laid out, the table.
   const reader = page.getByTestId("work-panel").getByTestId("artifact-reader");
-  await block.getByRole("button", { name: "Open ridge-loop.html in the Work pane" }).click();
+  await transcript
+    .getByRole("button", { name: /^ridge-loop\.html, HTML, .* Open in the Work pane\.$/ })
+    .click();
   await expect(reader).toHaveAttribute("data-body", "html", { timeout: 30_000 });
   await expect(reader.getByTitle("Page: ridge-loop.html")).toHaveAttribute("sandbox", "");
   await expect(

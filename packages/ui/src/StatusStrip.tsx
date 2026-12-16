@@ -12,6 +12,7 @@ import {
   type WaitStage,
 } from "./OtherComputer.tsx";
 import { detailText } from "./strip-detail.ts";
+import { ENGINE_RESTARTING } from "./engine-update.ts";
 
 export { DETAIL_SHOWN_CHARS, detailText } from "./strip-detail.ts";
 export { liveFlags, taskInSync, type SyncPhase } from "./live-flags.ts";
@@ -154,11 +155,14 @@ export function stripFor(
           countdown: false,
         };
       // On the engine, one calm wait through every try: its bot at work, no countdown, and
-      // Retry now as before.
+      // Retry now as before. The restart of its own update is said as such.
       if (connection.engine && stage !== null && stage !== "unreached" && stage !== "stopped")
         return {
           tone: "busy",
-          text: waitLine(stage, machineName(connection)),
+          text:
+            state.engineUpdate?.phase === "restarting"
+              ? ENGINE_RESTARTING
+              : waitLine(stage, machineName(connection)),
           more: null,
           action: "retry",
           countdown: false,

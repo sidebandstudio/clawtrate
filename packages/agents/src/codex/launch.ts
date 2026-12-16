@@ -273,8 +273,8 @@ export const CODEX_NO_TOOLS: readonly string[] = [
 
 /**
  * One `codex exec` that answers a question, as `codexNameCall` asks for a name, on the model the
- * person chose at its own effort, with each of Codex's own tools turned off (`CODEX_NO_TOOLS`) on
- * top of the read-only sandbox: it answers from the prompt alone.
+ * person chose at the requested effort or its own default. Each tool is off (`CODEX_NO_TOOLS`)
+ * on top of the read-only sandbox: it answers from the prompt alone.
  */
 export function codexAskCall(
   input: AskOnceInput,
@@ -282,7 +282,7 @@ export function codexAskCall(
   codexPath?: string,
   host: LaunchHost = THIS_HOST,
 ): ProgramCall {
-  const args = codexExecArgs(toolServers, { model: input.model }, CODEX_NO_TOOLS);
+  const args = codexExecArgs(toolServers, input, ["--json", ...CODEX_NO_TOOLS]);
   return codexCall(args, input, askPrompt(input.prompt, input.schema), codexPath, host);
 }
 

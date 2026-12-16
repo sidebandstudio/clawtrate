@@ -73,7 +73,7 @@ const allow = (page: Page) =>
     Storage.prototype.setItem = (window as unknown as { setItem: Storage["setItem"] }).setItem;
   });
 
-test.describe("two windows on one device", () => {
+test.describe("F-786: two windows on one device", () => {
   test.use(contextFor(WIDE, "dark"));
 
   test("a theme made and refined in one window is painted in the other without opening it again", async ({

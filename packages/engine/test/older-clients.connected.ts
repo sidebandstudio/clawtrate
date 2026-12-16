@@ -26,11 +26,11 @@ import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { ScriptedAgent, type AskOnceAnswer, type AskOnceInput } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createAsker, type EngineRecord } from "../src/index.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
-import { offerUnreleased } from "../src/wire/frames.ts";
+import { KNOWN_AGENTS, offerUnreleased } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { SECRET, serve } from "./socket.ts";
 
@@ -523,7 +523,13 @@ const question = {
 const askLine = `ask ${JSON.stringify(question)}`;
 
 /** One subscription with a scripted answer. With no script it waits for Stop. */
-async function designer(tag: string, commit: string, answers: AskOnceAnswer[] = []) {
+async function designer(
+  tag: string,
+  commit: string,
+  answers: (AskOnceAnswer | Promise<AskOnceAnswer>)[] = [],
+  deadlineMs?: number,
+  kinds: readonly string[] = ["codex"],
+) {
   const e = engine();
   const task = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
   const record = e.record();
@@ -549,10 +555,12 @@ async function designer(tag: string, commit: string, answers: AskOnceAnswer[] = 
   });
   expect(receipt.status).toBe("accepted");
   const inputs: AskOnceInput[] = [];
+  const started = Promise.withResolvers<void>();
   const agent = new ScriptedAgent({
     turns: [],
     async askOnce(input) {
       inputs.push(input);
+      started.resolve();
       const next = answers.shift();
       if (next) return next;
       return new Promise<AskOnceAnswer>((_, reject) => {
@@ -560,13 +568,18 @@ async function designer(tag: string, commit: string, answers: AskOnceAnswer[] = 
       });
     },
   });
-  const asker = createAsker({ record, agents: new Map([["codex", agent]]) });
+  Object.assign(agent, { reportsFirstOutput: true });
+  const asker = createAsker({
+    record,
+    agents: new Map(kinds.map((kind) => [kind, agent])),
+    ...(deadlineMs === undefined ? {} : { deadlineMs }),
+  });
   onTestFinished(() => asker.close());
   const { port } = await serve(record, { callers: asker.callers });
   const older = await app(release(tag, commit), port, task);
   // The driver starts following before the socket is ready to take a call.
   expect((await holding(older)).bots).toContain("ada");
-  return { older, inputs };
+  return { older, inputs, asker, started: started.promise };
 }
 
 describe.each(DESIGNERS)(
@@ -576,6 +589,28 @@ describe.each(DESIGNERS)(
     it("lists just the subscriptions that can answer", async () => {
       const { older } = await designer(tag, commit);
       expect(await older.ask("askable")).toEqual({ subscriptions: ["codex"] });
+      expect((await older.ask("sent")).asks).toEqual({
+        codex: { effort: true, long: { firstReplyMs: 600_000, totalMs: 3_600_000 } },
+      });
+    });
+
+    it("lists only kinds this release reads and asks on one when all are offered", async () => {
+      offerUnreleased(true);
+      onTestFinished(() => offerUnreleased(false));
+      const { older } = await designer(
+        tag,
+        commit,
+        [{ answer: '{"accent":"amber"}' }],
+        undefined,
+        KNOWN_AGENTS,
+      );
+      const { subscriptions } = await older.ask("askable");
+      const { reads, asks } = await older.ask("sent");
+      const visible = KNOWN_AGENTS.filter((agent) => (reads as string[]).includes(agent)).sort();
+      expect((subscriptions as string[]).sort()).toEqual(visible);
+      expect(Object.keys(asks as object).sort()).toEqual(visible);
+      expect(await older.ask(askLine)).toEqual({ answer: { accent: "amber" } });
+      expect((await holding(older)).thrown).toEqual([]);
     });
 
     it("gets its checked answer on the usual model settings and deadline", async () => {
@@ -587,9 +622,22 @@ describe.each(DESIGNERS)(
         model: question.model,
         prompt: question.prompt,
         schema: question.schema,
-        deadlineMs: 90_000,
+        deadlineMs: 120_000,
       });
       expect(inputs[0]).not.toHaveProperty("effort");
+    });
+
+    it("accepts the released question fields with or without a schema", async () => {
+      const answer = { accent: "amber" };
+      const { older, inputs } = await designer(tag, commit, [
+        { answer: JSON.stringify(answer) },
+        { answer: "Amber" },
+      ]);
+      expect(await older.ask(askLine)).toEqual({ answer });
+      const plain = { ...question, schema: undefined };
+      expect(await older.ask(`ask ${JSON.stringify(plain)}`)).toEqual({ answer: "Amber" });
+      expect(inputs.map((input) => input.schema)).toEqual([question.schema, undefined]);
+      expect((await older.ask("sent")).refusalKinds).toEqual([]);
     });
 
     it("stops a question and gets the same stop sentence", async () => {
@@ -602,6 +650,37 @@ describe.each(DESIGNERS)(
       );
       expect(inputs[0]!.signal?.aborted).toBe(true);
       expect((await older.ask("sent")).refusalKinds).toEqual(["stopped"]);
+    });
+
+    it("drops a late answer after Stop even when the next question is under way", async () => {
+      const late = Promise.withResolvers<AskOnceAnswer>();
+      const next = Promise.withResolvers<AskOnceAnswer>();
+      const { older, inputs } = await designer(tag, commit, [late.promise, next.promise]);
+      older.send(askLine);
+      await expect.poll(() => inputs.length).toBe(1);
+      older.send("askstop");
+      expect([await older.read(), await older.read()]).toEqual(
+        expect.arrayContaining([{ done: true }, { refused: "The question was stopped." }]),
+      );
+      older.send(askLine);
+      await expect.poll(() => inputs.length).toBe(2);
+      late.resolve({ answer: '{"accent":"late"}' });
+      next.resolve({ answer: '{"accent":"amber"}' });
+      expect(await older.read()).toEqual({ answer: { accent: "amber" } });
+      expect((await older.ask("sent")).refusalKinds).toEqual(["stopped"]);
+    });
+
+    it("gets the usual sentence at the short time limit", async () => {
+      const { older, inputs, started } = await designer(tag, commit, [], 500);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      onTestFinished(() => void vi.useRealTimers());
+      older.send(askLine);
+      await started;
+      vi.advanceTimersByTime(500);
+      vi.useRealTimers();
+      expect(await older.read()).toEqual({ refused: "Codex didn't answer in time." });
+      expect(inputs[0]!.signal?.aborted).toBe(true);
+      expect((await older.ask("sent")).refusalKinds).toEqual(["timed-out"]);
     });
 
     it("settles every refusal with the sentence alone", async () => {
@@ -648,6 +727,24 @@ describe.each(DESIGNERS)(
         "usage-limit",
       ]);
       expect((await holding(older)).thrown).toEqual([]);
+    });
+
+    it("settles as the fourth caller with the engine's busy sentence alone", async () => {
+      const { older, inputs, asker } = await designer(tag, commit);
+      const pending = Array.from({ length: 3 }, () =>
+        asker.callers["agent.ask"]!(question, new AbortController().signal),
+      );
+      try {
+        await expect.poll(() => inputs.length).toBe(3);
+        expect(await older.ask(askLine)).toEqual({
+          refused: "The engine is busy with 3 other requests. Try again when one finishes.",
+        });
+        expect((await older.ask("sent")).refusalKinds).toEqual(["engine-busy"]);
+        expect(inputs).toHaveLength(3);
+      } finally {
+        asker.close();
+        await Promise.all(pending);
+      }
     });
 
     it("gets the busy sentence on a second question while the first waits", async () => {

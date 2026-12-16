@@ -1,0 +1,96 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+        - listitem:
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+        - listitem:
+          - button "Marlow, editing": Marlow editing
+        - listitem:
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+    - listitem:
+      - heading "Tasks" [level=2]
+      - button "New task"
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+          - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+        - listitem:
+          - button "North ridge trail"
+          - button "Settle North ridge trail"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+          - button "Settle Weekly backup check"
+        - listitem:
+          - button "Certificate renewal warning"
+          - button "Settle Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+          - button "Settle Router firmware"
+        - listitem:
+          - button "Printer offline again"
+          - button "Settle Printer offline again"
+        - listitem:
+          - button "Show all 15"
+        - listitem:
+          - button "Settled"
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, North ridge trail. Show details.": Otto ·North ridge trail
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "North ridge trail" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:39 PM
+    - group "You":
+      - paragraph: Which route should we take? Send the trail report, too.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group: 3 updates
+    - group "Otto":
+      - group "SVG":
+        - tablist "View":
+          - tab "Source"
+          - tab "Preview" [selected]
+        - button "Copy the code"
+        - button "Save source"
+        - button "Expand preview"
+        - tabpanel "Preview":
+          - iframe
+      - group "SVG":
+        - tablist "View":
+          - tab "Source"
+          - tab "Preview" [selected]
+        - button "Copy the code"
+        - button "Save source"
+        - button "Expand preview"
+        - tabpanel "Preview":
+          - iframe
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status: "Otto: code code"
+- status

@@ -202,7 +202,7 @@ const meets = (area: Area, other: Area, by = 0) =>
 function takenIn(scroller: HTMLElement, shown: Area, toolbar: HTMLElement): Area[] {
   const conversation = scroller.closest(".conversation") ?? scroller;
   const taken: Area[] = [];
-  for (const each of conversation.querySelectorAll(CONTROLS)) {
+  for (const each of conversation.querySelectorAll(`${CONTROLS}, iframe`)) {
     if (toolbar.contains(each) || each.closest("details:not([open]) > :not(summary)")) continue;
     const box = each.getBoundingClientRect();
     // Only a control whose touch area can reach where the transcript shows has its style read.
@@ -220,26 +220,18 @@ function takenIn(scroller: HTMLElement, shown: Area, toolbar: HTMLElement): Area
 
 type Placement = { top: number; left: number };
 
-/**
- * Where a message's bubble is, for its actions to sit beside: yours, its box; the bot's, drawn with
- * no bubble across the column (replies.css), its box up to where its words end, so a short message
- * has its actions just past its words, and a long one, whose words fill the column, above its
- * corner. A line of words ends where its words do; anything else, such as a list, a table or code,
- * where its box does.
- */
-function wordsBox(bubble: HTMLElement, role: MessageRef["role"]): DOMRect {
-  const box = bubble.getBoundingClientRect();
-  if (role === "user") return box;
+// A paragraph or heading can leave space beside its last line. Lists, tables and code own
+// their whole box, including the space between their words.
+function replyAreas(bubble: HTMLElement): DOMRect[] {
   const range = document.createRange();
-  let right = box.left;
+  const areas: DOMRect[] = [];
   for (const block of (bubble.querySelector(".md") ?? bubble).children) {
     if (/^(P|H[1-6])$/.test(block.tagName)) {
       range.selectNodeContents(block);
-      right = Math.max(right, range.getBoundingClientRect().right);
-    } else right = Math.max(right, block.getBoundingClientRect().right);
-    if (right >= box.right) return box;
+      for (const line of range.getClientRects()) areas.push(line);
+    } else areas.push(block.getBoundingClientRect());
   }
-  return right > box.left ? new DOMRect(box.left, box.top, right - box.left, box.height) : box;
+  return areas;
 }
 
 /** Find the closest free origin along the preferred column or the edges of the blocked areas. */
@@ -323,58 +315,67 @@ export function MessageActions({
     const bubble = bubbles[bubbles.length - 1];
     if (!bubble) return;
     const turnBox = turn.getBoundingClientRect();
-    const box = wordsBox(bubble, role);
+    const box = bubble.getBoundingClientRect();
+    const words = role === "user" ? [] : replyAreas(bubble);
+    // A bot's bubble fills the column, even when its words leave room beside them.
+    const end = words.reduce((right, area) => Math.max(right, area.right), box.left);
+    const edge = end > box.left ? Math.min(end, box.right) : box.right;
     const width = toolbar.offsetWidth;
     const height = toolbar.offsetHeight;
-    // A finger's bar goes where its touch areas show, past the fade under the header and the
-    // strip and within what a pinch zoom leaves on the screen, and where they cover no other
-    // touch area: beside the bubble where there is room, moved up or down only as far as it must;
-    // else at the outer corner, above the bubble, below it, below what is under it, or over the
-    // top of what shows of it. Keep a 2 px margin at the edges of what shows and at what else
-    // takes a touch, separate from the reach of the buttons' touch areas: the browser gives a
-    // touch within a pixel of an edge to what lies past it.
-    const scroller = touched.current ? turn.closest<HTMLElement>(".transcript") : null;
+    // A mouse on a touch screen still gets the larger hit areas. Leave another 2 px because
+    // the browser can give a touch within a pixel of an edge to what lies past it.
+    const scroller =
+      touched.current || role !== "user" ? turn.closest<HTMLElement>(".transcript") : null;
     const shown = scroller ? shownOf(scroller) : null;
     const reach = scroller ? reachPast(toolbar) : 0;
     const first = shown ? shown.top + reach + 2 - turnBox.top : -Infinity;
     const last = shown ? shown.bottom - reach - 2 - height - turnBox.top : Infinity;
-    const left =
-      role === "user" ? box.left - turnBox.left - width - 6 : box.right - turnBox.left + 6;
-    // Within the column: where there is no room beside it, it sits above the bubble's outer corner.
+    const left = role === "user" ? box.left - turnBox.left - width - 6 : edge - turnBox.left + 6;
     const max = turnBox.width - width;
     const leftmost = shown ? Math.max(0, shown.left + reach + 2 - turnBox.left) : 0;
-    const rightmost = shown ? Math.min(max, shown.right - reach - 2 - width - turnBox.left) : max;
+    const screenRight = shown ? shown.right - reach - 2 - width - turnBox.left : max;
+    const rightmost = Math.min(max, screenRight);
     const room = left >= leftmost && left <= rightmost;
     const top = box.top - turnBox.top;
     const corner = Math.max(
       leftmost,
-      Math.min(
-        rightmost,
-        role === "user" ? box.left - turnBox.left : box.right - turnBox.left - width,
-      ),
+      Math.min(rightmost, role === "user" ? box.left - turnBox.left : edge - turnBox.left - width),
     );
-    const blocked =
+    // A reply can carry controls outside its bubble, including a page's Expand and Restart.
+    const block = (area: Area, margin: number) => ({
+      top: area.top - turnBox.top - height - margin,
+      right: area.right - turnBox.left + margin,
+      bottom: area.bottom - turnBox.top + margin,
+      left: area.left - turnBox.left - width - margin,
+    });
+    const controls =
       scroller && shown
-        ? takenIn(scroller, shown, toolbar).map((area) => ({
-            top: area.top - turnBox.top - height - reach - 2,
-            right: area.right - turnBox.left + reach + 2,
-            bottom: area.bottom - turnBox.top + reach + 2,
-            left: area.left - turnBox.left - width - reach - 2,
-          }))
+        ? takenIn(scroller, shown, toolbar).map((area) => block(area, reach + 2))
         : [];
+    const blocked = [...controls];
+    if (role !== "user" && scroller && shown) {
+      for (const each of scroller.querySelectorAll(".msg > .bubble, .bot-files")) {
+        const bounds = each.getBoundingClientRect();
+        if (!meets(bounds, shown)) continue;
+        if (each === bubble && words.length) {
+          for (const line of words) if (meets(line, shown)) blocked.push(block(line, 0));
+        } else blocked.push(block(bounds, 0));
+      }
+    }
     const nudged = Math.min(last, Math.max(first, top));
     const above = top - height - 4;
     // Under the bubble: its reactions and replies link, as far as a touch on them reaches. As in
     // takenIn, only one whose touch area can reach where the transcript shows has its style read.
     let under = box.bottom;
-    if (shown)
+    if (touched.current && shown)
       for (const each of turn.querySelectorAll(CONTROLS)) {
         const at = each.getBoundingClientRect();
         if (toolbar.contains(each) || at.top < box.bottom || !meets(at, shown, TOUCH_REACH))
           continue;
         under = Math.max(under, touchArea(each).bottom);
       }
-    const lowest = under - turnBox.top + reach + (scroller ? 2 : 0);
+    const lowest = under - turnBox.top + (touched.current ? reach + 2 : 0);
+    const below = { top: Math.max(lowest, turnBox.height), left: corner };
     const places = [
       ...(room
         ? [
@@ -382,6 +383,10 @@ export function MessageActions({
             { top: nudged, left },
           ]
         : []),
+      // A bot's reply spans the column, so above it is the message before: below it, past its
+      // reactions, beside the line of its actions. Flush with the message, so a mouse moving down
+      // to the bar never leaves it.
+      ...(role === "user" ? [] : [below]),
       { top: above, left: corner },
       { top: box.bottom - turnBox.top + 4, left: corner },
       { top: lowest, left: corner },
@@ -394,11 +399,15 @@ export function MessageActions({
         ({ top, right, bottom, left }) =>
           place.top <= top || place.top >= bottom || place.left <= left || place.left >= right,
       );
+    // On a narrow screen the gap beside a wrapped line can include the column's padding.
+    const right = role === "user" ? rightmost : screenRight;
     setPlace(
       places.find(fits) ??
-        nearestFree(places[0]!, leftmost, rightmost, first, last, blocked) ??
-        places.find(shows) ??
-        places[0]!,
+        nearestFree(places[0]!, leftmost, right, first, last, blocked) ??
+        // Even when words fill the view, a control must still take the pointer.
+        (role === "user"
+          ? (places.find(shows) ?? places[0]!)
+          : (nearestFree(places[0]!, leftmost, right, first, last, controls) ?? below)),
     );
   }, [turnRef, role]);
 

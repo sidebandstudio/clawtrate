@@ -1,17 +1,19 @@
 // The push sender against a stand-in APNs: registering, each kind's alert, a gone address, the
 // limits, the Node entry's settings, and what it logs.
-import { randomBytes } from "node:crypto";
+import { createECDH, randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { BRIEF_MAX_BYTES, BRIEF_MAX_CHARS, sealBrief } from "../../engine/src/devices/brief.ts";
 import { APNS_TOKEN_MS, createApns } from "../src/apns.ts";
 import {
   createHandler,
   GONE_LINE,
   MAX_BODY_BYTES,
   MAX_BRIEF_CHARS,
+  MAX_ID_CHARS,
   PUSH_WINDOW_MS,
   PUSH_WORDS,
   PUSHES_PER_ADDRESS,
@@ -158,6 +160,27 @@ describe("the push sender", () => {
     expect(sent.aps).toMatchObject({ "mutable-content": 1 });
     expect(JSON.stringify({ ...sent, brief: undefined })).not.toContain("Otto");
     expect(Buffer.byteLength(JSON.stringify(sent))).toBeLessThanOrEqual(4096);
+  });
+
+  it("F-709: the largest sealed brief fits APNs even when every id needs JSON escaping", async () => {
+    const { apnsStandIn, register, push } = await setUp();
+    const address = await register({ apnsToken: TOKEN, environment: "production" });
+    const phone = createECDH("prime256v1");
+    const key = {
+      p256dh: phone.generateKeys().toString("base64url"),
+      auth: randomBytes(16).toString("base64url"),
+    };
+    const text = "é".repeat(BRIEF_MAX_BYTES - BRIEF_MAX_CHARS).padEnd(BRIEF_MAX_CHARS, "a");
+    const brief = sealBrief(key, text);
+    expect(brief).toHaveLength(MAX_BRIEF_CHARS);
+    const id = '"'.repeat(MAX_ID_CHARS);
+    for (const kind of Object.keys(PUSH_WORDS)) {
+      const response = await push(address, kind, { engineId: id, botId: id, taskId: id, brief });
+      expect(response.status).toBe(200);
+      const { payload } = apnsStandIn.pushed.at(-1)!;
+      expect(payload.brief).toBe(brief);
+      expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThanOrEqual(4096);
+    }
   });
 
   it("refuses an engine body it can't read, and an unknown kind", async () => {

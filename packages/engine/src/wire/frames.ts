@@ -1078,8 +1078,10 @@ export type SignInEnd = "finished" | "not-finished" | "code-refused" | "expired"
 export const ASK_END_KINDS = [
   "stopped",
   "busy",
+  "engine-busy",
   "closing",
   "timed-out",
+  "timed-out-first-reply",
   "answer-too-long",
   "wrong-shape",
   "declined",
@@ -1090,6 +1092,8 @@ export const ASK_END_KINDS = [
   "signed-out",
   "usage-limit",
   "model-not-offered",
+  "effort-not-offered",
+  "unsupported",
   "no-models",
   "no-subscription",
   "cannot-answer",
@@ -1116,6 +1120,8 @@ export interface AgentAskStop {
 /** `agent.ask.subscriptions`'s answer: the subscriptions whose agent can answer a question. */
 export interface AgentAskSubscriptions {
   subscriptions: string[];
+  /** By agent, shared by all of its subscriptions. Older engines give only the ids. */
+  asks?: Record<string, { effort: true; long?: { firstReplyMs: number; totalMs: number } }>;
 }
 
 /**
@@ -1465,6 +1471,8 @@ export type ServerFrame =
   | {
       t: "welcome";
       replyQuotes?: true;
+      /** `device.push.set` takes `offKinds`: an engine without it refuses the whole set. */
+      pushKinds?: true;
       protocol: number;
       engineId: string;
       startId: string;

@@ -21,8 +21,6 @@
         - listitem:
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
     - listitem:
-      - button "Show all 5 bots": All 5 bots
-    - listitem:
       - heading "Tasks" [level=2]
       - button "New task"
       - list "Marlow's tasks":
@@ -63,7 +61,6 @@
   - button "Change Marlow's label, editing": editing
   - region "Bot settings":
     - heading "About" [level=3]
-    - button "Instructions How it works, 4 lines · Personality, 1 line"
     - term: What it's for
     - definition:
       - 'button "What it''s for: Keeps my reading list and tells me what to read next.. Change"': Keeps my reading list and tells me what to read next.

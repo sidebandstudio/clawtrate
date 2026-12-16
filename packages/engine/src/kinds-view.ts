@@ -83,6 +83,11 @@ export function answerForKinds(
       const agent = typeof item === "string" ? agents.get(item) : undefined;
       return agent !== undefined && kinds.has(agent);
     });
+    const asks = (value as Record<string, unknown>).asks;
+    if (asks && typeof asks === "object") {
+      const visible = Object.entries(asks).filter(([agent]) => kinds.has(agent));
+      return { ...value, [listed.list]: kept, asks: Object.fromEntries(visible) };
+    }
     return kept.length === items.length ? value : { ...value, [listed.list]: kept };
   }
   const gone = listed.by === "botId" ? left() : undefined;

@@ -239,6 +239,7 @@ export function foldAccounts(
   shell: Shell,
   read: ReadStamp,
   now: number,
+  previous?: readonly ShellSubscription[] | null,
 ): ClawtrateState {
   const held = state.accounts;
   const computer = state.connection.computer ?? "this computer";
@@ -268,7 +269,21 @@ export function foldAccounts(
   };
   const shown = (each: AccountsState) =>
     JSON.stringify([each.status, each.readOn, each.labels, each.accounts, each.models]);
+  // Named catalogs stay in the shell. Refresh readers even when only one of those changed
+  // and the provider's shared catalog is identical.
+  const ownModelsChanged =
+    previous &&
+    shell.subscriptions.some((row, index) => {
+      const old = previous[index];
+      return (
+        !row.isDefault &&
+        (old?.id !== row.id ||
+          old.modelsAt !== row.modelsAt ||
+          old.modelsListed !== row.modelsListed)
+      );
+    });
   if (
+    !ownModelsChanged &&
     held.modelsStatus === next.modelsStatus &&
     held.bindings === bindings &&
     shown(held) === shown(next)

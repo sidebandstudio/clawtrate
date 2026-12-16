@@ -1,0 +1,14 @@
+- region "Theme designer":
+  - heading "Theme designer" [level=4]
+  - button "New"
+  - log "Theme conversation":
+    - alert: The model didn't start a reply within 10 minutes. Your prompt and theme are unchanged.
+  - textbox "Describe a theme":
+    - /placeholder: Describe a theme, like “midnight blue with soft gold accents”
+    - text: midnight blue with soft gold accents
+  - 'button "Choose theme model: Claude Code, Sonnet"': Claude Code Sonnet
+  - text: Quality High
+  - slider "Quality": "2"
+  - button "Surprise me"
+  - button "Apply and save theme"
+  - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.

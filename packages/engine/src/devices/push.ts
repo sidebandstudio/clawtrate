@@ -11,10 +11,12 @@ import { sealBrief, type PushKey } from "./brief.ts";
  */
 export type PushKind = "question" | "approval" | "finished" | "failed" | "routine";
 
+const PUSH_KINDS: readonly string[] = ["question", "approval", "finished", "failed", "routine"];
+
 /** The environment setting that names the sender's address, https only. */
 export const PUSH_URL_ENV = "CLAWTRATE_ENGINE_PUSH_URL";
 /** A notification's whole body is this many bytes at most: a brief that won't fit is omitted. */
-export const PUSH_BODY_MAX_BYTES = 2048;
+export const PUSH_BODY_MAX_BYTES = 4096;
 /** A network error or a 5xx is tried once more, this long after. */
 export const PUSH_RETRY_MS = 1000;
 /** An attempt the sender has not answered by then counts as a network error. */
@@ -125,12 +127,14 @@ export interface PushClockTime {
 
 /**
  * What a device chose about its notifications, as `device.push.set` gives them with its address:
- * quiet hours in its own time zone, the bots it switched off, and tasks with their own On or Off,
- * which is over their bot's switch.
+ * quiet hours in its own time zone, the kinds and the bots it switched off, and tasks with their
+ * own On or Off, which is over their bot's switch.
  */
 export interface PushChoices {
   /** As the desktop's `QuietHours`: `on: false` is none at all. */
   quiet?: { on?: boolean; from: PushClockTime; to: PushClockTime; timeZone: string };
+  /** Kinds the device wants none of, whatever the bot or task. */
+  offKinds?: PushKind[];
   off?: string[];
   tasks?: { taskId: string; on: boolean }[];
 }
@@ -175,8 +179,8 @@ const timeZoneOf = (value: unknown): string | undefined => {
  * payload with an address alone. Undefined when any part given can't be used.
  */
 export function pushChoicesFrom(payload: Record<string, unknown>): PushChoices | undefined {
-  if (!only(payload, ["address", "key", "quiet", "off", "tasks"])) return undefined;
-  const { quiet, off, tasks } = payload;
+  if (!only(payload, ["address", "key", "quiet", "offKinds", "off", "tasks"])) return undefined;
+  const { quiet, offKinds, off, tasks } = payload;
   const choices: PushChoices = {};
   if (quiet !== undefined) {
     if (!only(quiet, ["on", "from", "to", "timeZone"])) return undefined;
@@ -187,6 +191,15 @@ export function pushChoicesFrom(payload: Record<string, unknown>): PushChoices |
     if (start === undefined || end === undefined || zone === undefined) return undefined;
     if (on !== undefined && typeof on !== "boolean") return undefined;
     choices.quiet = { ...(on === undefined ? {} : { on }), from: start, to: end, timeZone: zone };
+  }
+  if (offKinds !== undefined) {
+    if (
+      !Array.isArray(offKinds) ||
+      !offKinds.every((kind) => typeof kind === "string" && PUSH_KINDS.includes(kind)) ||
+      new Set(offKinds).size !== offKinds.length
+    )
+      return undefined;
+    choices.offKinds = offKinds as PushKind[];
   }
   if (off !== undefined) {
     if (!Array.isArray(off) || off.length > PUSH_CHOICES_MAX || !off.every(isId)) return undefined;
@@ -207,19 +220,22 @@ export function pushChoicesFrom(payload: Record<string, unknown>): PushChoices |
 }
 
 /**
- * Whether a moment of the bot's task reaches a device with `choices` at `now`, as the desktop
- * decides (`noticesBetween`): never inside quiet hours, which run from the start's minute until the
- * end's on the device's clock, across midnight when the start is later, and are none when the two
- * are equal or `on` is false; else by the task's own On or Off, else by its bot's switch. Nothing is kept for later.
+ * Whether a moment of `kind` in the bot's task reaches a device with `choices` at `now`, as the
+ * desktop decides (`noticesBetween`): never inside quiet hours, which run from the start's minute
+ * until the end's on the device's clock, across midnight when the start is later, and are none when
+ * the two are equal or `on` is false; never for a kind switched off; else by the task's own On or
+ * Off, else by its bot's switch. Nothing is kept for later.
  */
 export function pushAllowed(
   choices: PushChoices | null,
+  kind: PushKind,
   botId: string,
   taskId: string,
   now: number,
 ): boolean {
   if (choices === null) return true;
-  const { quiet, off = [], tasks = [] } = choices;
+  const { quiet, offKinds = [], off = [], tasks = [] } = choices;
+  if (offKinds.includes(kind)) return false;
   if (quiet !== undefined && quiet.on !== false) {
     const minuteOf = (time: PushClockTime) => time.hour * 60 + time.minute;
     const parts = new Intl.DateTimeFormat("en-US", {
