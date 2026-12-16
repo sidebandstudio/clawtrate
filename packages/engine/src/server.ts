@@ -480,7 +480,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return { t: "result", id, ok: false, reason: NOT_SETTLEABLE };
       }
       if (receipt.status === "refused") {
-        const { refusedFor } = receipt;
+        const { refusedFor, refusedKind } = receipt;
         const reason = receipt.error ?? "refused";
         return {
           t: "result",
@@ -488,6 +488,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ok: false,
           reason,
           ...(refusedFor !== null && { taskId: refusedFor }),
+          ...(refusedKind !== null && { kind: refusedKind }),
         };
       }
       const { resultSequence: sequence, made } = receipt;
