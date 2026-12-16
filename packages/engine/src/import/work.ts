@@ -2,7 +2,7 @@
 // holds, and the effect that copies the chosen bots in. Only what the import package's readers
 // return is read, and nothing is ever written into the other product's home.
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, readdirSync, constants, type BigIntStats } from "node:fs";
+import { lstatSync, readdirSync, rmdirSync, constants, type BigIntStats } from "node:fs";
 import { lstat, open, type FileHandle } from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
 import { cleanText } from "@clawtrate/agents";
@@ -31,7 +31,7 @@ import {
   type UnreadableHome,
 } from "@clawtrate/import";
 import { checkLabel, checkPicture, PICTURE_MAX_BYTES } from "../bots/bot.ts";
-import { BotError, codeOf, hashText } from "../bots/files.ts";
+import { BotError, codeOf, confirmFolders, hashText, walk } from "../bots/files.ts";
 import {
   addSkillFile,
   BOT_FILE_MAX_BYTES,
@@ -239,6 +239,44 @@ const messageSource = (message: OpenClawMessage): string =>
 /** The name a skill gets under the bot's `skills/`, or undefined when it has none that fits. */
 const skillName = (skill: OpenClawBot["skills"][number]): string | undefined =>
   [skill.name, basename(skill.dir)].find((name) => SEGMENT.test(name));
+
+/** Case rules can differ even between two folders on one volume. Probe the actual destination. */
+function skillsIgnoreCase(folder: string): boolean {
+  const name = `.case-${randomUUID()}`;
+  const folders = walk(folder, ["skills", name], true);
+  if (!folders) return true;
+  try {
+    return (
+      lstatSync(join(folder, "skills", name.toUpperCase()), { throwIfNoEntry: false }) !== undefined
+    );
+  } finally {
+    confirmFolders(folders);
+    rmdirSync(join(folder, "skills", name));
+  }
+}
+
+/** Check the entire selection before writing even the first file of either skill. */
+function conflictingSkills(folder: string, skills: OpenClawSkill[]): Set<string> {
+  const names = skills.map(skillName).filter((name) => name !== undefined);
+  const conflicts = new Set<string>();
+  if (names.length === 0) return conflicts;
+  try {
+    const folders = walk(folder, ["skills"], false);
+    const existing = folders ? readdirSync(join(folder, "skills")) : [];
+    if (folders) confirmFolders(folders);
+    const groups = Map.groupBy([...names, ...existing], (name) => name.toLowerCase());
+    let ignoreCase: boolean | undefined;
+    for (const group of groups.values()) {
+      if (new Set(group).size < 2) continue;
+      ignoreCase ??= skillsIgnoreCase(folder);
+      if (ignoreCase) for (const name of group) conflicts.add(name);
+    }
+    return conflicts;
+  } catch {
+    // A destination whose names can't be checked isn't safe to merge into.
+    return new Set(names);
+  }
+}
 
 const add = (counts: Counts, code: string, by = 1): void => {
   if (by !== 0) counts[code] = (counts[code] ?? 0) + by;
@@ -849,13 +887,14 @@ export function importEffectHandlers(options: {
         const copied = record.view((state) => state.importedFiles(botId));
         const added: Record<string, string> = {};
         const left = (code: string, path: string) => leave(result, code, inHome(path));
+        const conflicts = conflictingSkills(join(botsRoot, botId), bot.skills);
         for (const skill of bot.skills) {
           const name = skillName(skill);
-          if (name === undefined) {
+          if (name !== undefined && copied[`skills/${name}`] !== undefined) continue;
+          if (name === undefined || conflicts.has(name)) {
             left("skillNames", skill.dir);
             continue;
           }
-          if (copied[`skills/${name}`] !== undefined) continue;
           const root = skillRoot(home, bot, skill);
           let files: ReturnType<typeof skillFiles>;
           try {

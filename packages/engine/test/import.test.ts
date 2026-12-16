@@ -1358,6 +1358,47 @@ describe("bringing bots over", () => {
     expect(tasksOf(e).find((task) => task.title === "Twice")).toEqual(twice);
   });
 
+  it.each(["together", "later"])(
+    "F-727: keeps Review and review separate when imported %s",
+    async (when) => {
+      const root = realpathSync.native(tempDir("oc-case-"));
+      const dir = join(root, ".openclaw");
+      write(join(dir, "openclaw.json"), "{}");
+      const skill = (folder: string, name: string) => {
+        write(join(dir, "skills", folder, "SKILL.md"), `---\nname: ${name}\n---\n`);
+        write(join(dir, "skills", folder, folder + ".md"), name);
+      };
+      skill("one", "Review");
+      skill("other", "other");
+      const e = await engine({ home: root, env: {} });
+      if (when === "later") await importAll(e);
+      skill("two", "review");
+      const row = await importAll(e);
+      expect(row.status).toBe("done");
+      const bot = row.bots[0]!;
+      const skills = join(e.botsRoot, bot.botId as string, "skills");
+      const separate = !statSync(join(skills, "OTHER"), { throwIfNoEntry: false });
+      const together = when === "together";
+      const names = readdirSync(skills).sort();
+      if (separate) {
+        expect(names).toEqual(["Review", "other", "review"]);
+        expect(readdirSync(join(skills, "Review")).sort()).toEqual(["SKILL.md", "one.md"]);
+        expect(readdirSync(join(skills, "review")).sort()).toEqual(["SKILL.md", "two.md"]);
+        expect(bot.came.skills).toBe(together ? 3 : 1);
+        expect(bot.left.skillNames).toBeUndefined();
+      } else {
+        expect(names).toEqual(together ? ["other"] : ["Review", "other"]);
+        if (!together)
+          expect(readdirSync(join(skills, "Review")).sort()).toEqual(["SKILL.md", "one.md"]);
+        expect(bot.left.skillNames).toBe(together ? 2 : 1);
+        expect(bot.came.skills ?? 0).toBe(together ? 1 : 0);
+        expect(
+          bot.items?.filter((item) => item.code === "skillNames").map((item) => item.where),
+        ).toEqual((together ? ["one", "two"] : ["two"]).map((name) => join("skills", name)));
+      }
+    },
+  );
+
   it("counts a skill file it cannot write and goes on to the next bot", async () => {
     const made = makeHome();
     // A name Windows keeps for a device.
