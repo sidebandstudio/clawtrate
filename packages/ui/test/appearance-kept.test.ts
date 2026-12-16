@@ -55,7 +55,8 @@ function device(start: Record<string, string> = {}) {
     fail(rule: Rule | null) {
       failing = rule;
     },
-    window() {
+    /** A window of the app; `search` is its address bar's query, as the gallery's scenes give one. */
+    window(search = "") {
       const me = { heard: [] as string[] };
       windows.push(me);
       const copy = new Map(storage);
@@ -83,7 +84,7 @@ function device(start: Record<string, string> = {}) {
           listeners.add(listener);
           return () => void listeners.delete(listener);
         },
-        search: () => "",
+        search: () => search,
         systemLight: () => false,
         onSystemChange: () => () => {},
         root: () => ({
@@ -142,6 +143,15 @@ const openedStore = (storage: Map<string, string>) =>
     root: () => null,
   });
 const opened = (storage: Map<string, string>) => openedStore(storage).get();
+/** A host that reads `storage`, with `search` in its address bar, and writes nothing. */
+const openedHost = (storage: Map<string, string>, search = ""): AppearanceHost => ({
+  read: (key) => storage.get(key) ?? null,
+  write: () => {},
+  search: () => search,
+  systemLight: () => false,
+  onSystemChange: () => () => {},
+  root: () => null,
+});
 
 const SIX: ThemeColours = {
   background: "#0e1a26",
@@ -880,5 +890,65 @@ describe("two windows saving before either has heard the other", () => {
     expect(b.changes()).toBe(seen);
     a.deliver();
     expect(names(a.store)).toEqual(["Dawn", "Harbour"]);
+  });
+});
+
+describe("Delete, then Undo", () => {
+  /** A theme saved and in use, with System chosen, in a window whose address sets the mode. */
+  function deletedThenUndone(search: string) {
+    const here = device();
+    const page = here.window(search);
+    const made = page.store.keepDraft(DRAFT);
+    if (!made.ok) throw new Error(made.line);
+    page.store.chooseMode("system");
+    const undo = page.store.deleteTheme(made.theme.id)!;
+    expect(undo.kept).toBe(true);
+    return { here, page, theme: made.theme, undo };
+  }
+
+  for (const [where, search] of [
+    ["", ""],
+    [", in a window whose address sets the mode", "?theme=dark"],
+  ] as const)
+    it(`brings the theme back kept, marked, counted and in storage${where}`, () => {
+      const { here, page, theme, undo } = deletedThenUndone(search);
+      expect(page.store.restoreTheme(undo)).toBe(true);
+      expect(page.store.get().saved).toEqual([theme]);
+      expect(page.store.keeps(theme.id)).toBe(true);
+      expect(page.store.unkept()).toBe(false);
+      // In storage: a restart has it.
+      expect(opened(here.storage).saved).toEqual([theme]);
+      expect(createAppearanceStore(openedHost(here.storage, search)).get().saved).toEqual([theme]);
+    });
+
+  it("brings it back in a second window open beside it", () => {
+    const here = device();
+    const a = here.window("?theme=dark");
+    const b = here.window("?theme=dark");
+    const made = a.store.keepDraft(DRAFT);
+    if (!made.ok) throw new Error(made.line);
+    a.store.chooseMode("system");
+    b.deliver();
+    const undo = a.store.deleteTheme(made.theme.id)!;
+    b.deliver();
+    expect(b.store.get().saved).toEqual([]);
+    expect(a.store.restoreTheme(undo)).toBe(true);
+    b.deliver();
+    for (const store of [a.store, b.store]) {
+      expect(store.get().saved).toEqual([made.theme]);
+      expect(store.keeps(made.theme.id)).toBe(true);
+    }
+    expect(opened(here.storage).saved).toEqual([made.theme]);
+  });
+
+  it("brings it back for this session when storage refuses the Undo: not marked, and said", () => {
+    const { here, page, theme, undo } = deletedThenUndone("?theme=dark");
+    here.fail(() => "throw");
+    // False: the gallery says changes last for this session.
+    expect(page.store.restoreTheme(undo)).toBe(false);
+    expect(page.store.get().saved).toEqual([theme]);
+    expect(page.store.keeps(theme.id)).toBe(false);
+    expect(page.store.unkept()).toBe(true);
+    expect(opened(here.storage).saved).toEqual([]);
   });
 });

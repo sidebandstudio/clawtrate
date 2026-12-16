@@ -172,6 +172,9 @@ const OWN_LIMIT = 32;
 /** The most stamps a window remembers having taken in. */
 const SEEN_LIMIT = 64;
 
+/** The keys a save writes, besides the stamp. */
+const KEYS = ["saved-themes", "themes", "theme", "bubbles", "paint"] as const;
+
 /** A saved theme as it is kept, to tell whether two are the same. */
 const recordOf = (theme: Theme) => JSON.stringify(savedRecord(theme));
 
@@ -278,6 +281,13 @@ export function createAppearanceStore(host: AppearanceHost) {
    */
   let base: Appearance | null = null;
   /**
+   * The keys as storage held them, word for word, when this window last wrote or read them. Not
+   * `base`: what is read is seen through the address bar (`?theme=`), and storage isn't.
+   */
+  let held = "";
+  /** The keys as storage holds them now. */
+  const raw = () => JSON.stringify(KEYS.map((key) => host.read(key)));
+  /**
    * What storage held at the last change this window followed from another window (or at launch):
    * what every other window is known to have had.
    */
@@ -301,6 +311,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     if (state) return state;
     state = stored();
     base = state;
+    held = raw();
     const mark = readStamp(host.read(STAMP_KEY));
     if (mark) remember(mark);
     heard = state;
@@ -422,6 +433,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     // Storage holds all of it already (a change taken back before it was kept): nothing to write.
     if (values.every(([key, value]) => host.read(key) === value)) {
       base = at;
+      held = raw();
       return true;
     }
     const mark = stamp();
@@ -436,6 +448,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     }
     remember(mark);
     base = at;
+    held = raw();
     own = [...own.slice(1 - OWN_LIMIT), { stamp: mark, at }];
     return true;
   }
@@ -482,7 +495,7 @@ export function createAppearanceStore(host: AppearanceHost) {
   function behind(mark: Written | null): mark is Written {
     if (!mark || !base) return false;
     if (!seen.some((each) => sameStamp(each, mark))) return true;
-    return sameStamp(mark, applied) && !same(stored(), base);
+    return sameStamp(mark, applied) && raw() !== held;
   }
 
   /**
@@ -506,6 +519,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     heard = next;
     own = [];
     base = next;
+    held = raw();
     let saved = [...next.saved];
     /** Themes changed in both windows: this window's, under the id it is kept beside the saved one. */
     const beside = new Map<string, string>();
