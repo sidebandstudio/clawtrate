@@ -5,6 +5,9 @@
 // the copy back only while the record has never been opened to apps.
 import { spawn } from "node:child_process";
 import {
+  existsSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
   rmSync,
   readdirSync,
@@ -524,21 +527,50 @@ describe("putting a copy back, against everything else in the home", () => {
     }
   });
 
-  it("refuses a copy put in place of the one made", async () => {
-    const { home, record } = oldHome();
-    await killedAt(home, "settling");
-    const made = readAttempt(home)!;
-    // Another file under the copy's name: same name, another file.
-    const copy = join(home, made.copy);
-    const bytes = readFileSync(copy);
-    rmSync(copy);
-    writeFileSync(copy, bytes, { mode: 0o600 });
-    writeSwitch({ from: "1.0.0", to: "2.0.0", kept: undefined, home, schema: BEFORE });
-    const rows = rowsAt(record);
-    expect(() => backAt(home, { version: "1.0.0", now: 1, reads: BEFORE })).toThrow(
-      RecordTooNewError,
-    );
-    expect(rowsAt(record)).toEqual(rows);
+  it("refuses a copy put in place of the one made, the same bytes or another record of its length, and keeps the one made for a retry", async () => {
+    for (const replacement of ["the same bytes", "another record of the same length"] as const) {
+      const { home, record, before } = oldHome();
+      await killedAt(home, "settling");
+      const made = readAttempt(home)!;
+      expect(made.copyLink).toMatch(/^\.record-copy-id-[0-9a-f]{12}$/);
+      const copy = join(home, made.copy);
+      const bytes = readFileSync(copy);
+      const original = lstatSync(copy).ino;
+      // Another file under the copy's name, made just after the name was freed. The copy's file
+      // lives on under its private name, so the system can't give the new file its inode.
+      let other = bytes;
+      if (replacement !== "the same bytes") {
+        const scratch = join(tempDir("held-other-"), "other.sqlite");
+        writeFileSync(scratch, bytes, { mode: 0o600 });
+        const db = new DatabaseSync(scratch);
+        db.exec(
+          "UPDATE meta SET value = 'ffffffff-ffff-4fff-bfff-ffffffffffff' WHERE key = 'engine_id'",
+        );
+        db.close();
+        other = readFileSync(scratch);
+        expect(other.length).toBe(bytes.length);
+        expect(other.equals(bytes)).toBe(false);
+      }
+      rmSync(copy);
+      writeFileSync(copy, other, { mode: 0o600 });
+      expect(lstatSync(copy).ino).not.toBe(original);
+      writeSwitch({ from: "1.0.0", to: "2.0.0", kept: undefined, home, schema: BEFORE });
+      const rows = rowsAt(record);
+      expect(() => backAt(home, { version: "1.0.0", now: 1, reads: BEFORE })).toThrow(
+        RecordTooNewError,
+      );
+      expect(rowsAt(record)).toEqual(rows);
+      // The file made is untouched under its private name: put back under its own, the next
+      // restore finds it and uses it.
+      expect(lstatSync(join(home, made.copyLink!)).ino).toBe(original);
+      rmSync(copy);
+      linkSync(join(home, made.copyLink!), copy);
+      expect(backAt(home, { version: "1.0.0", now: 1, reads: BEFORE })).toBe("restored");
+      expect(rowsAt(record)).toEqual(before);
+      // Both of its names go with it: nothing of it is left in the home.
+      expect(readdirSync(home).filter((name) => name.startsWith(".record-copy-id-"))).toEqual([]);
+      expect(existsSync(copy)).toBe(false);
+    }
   });
 
   it("is done by a protected older version with no switch, when the newer one never opened", async () => {

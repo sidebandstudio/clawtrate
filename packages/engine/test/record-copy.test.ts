@@ -2,7 +2,15 @@
 // date in each one's name, 7 days after it was made, never while a switch is unfinished. Only the
 // files the update wrote, by the exact names on its list, are ever removed, by the update's own
 // runs and by the engine, at its start and once a day.
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -54,11 +62,15 @@ function copyAndAside(folder: string, copied: number, restored: number) {
   return { copy: copy.name, aside };
 }
 
-/** The files in the home but the list of the files the update wrote. */
+/** The files in the home but the list of the files the update wrote, and copies' private links. */
 const files = (folder: string) =>
   readdirSync(folder)
-    .filter((name) => name !== WRITTEN_FILE)
+    .filter((name) => name !== WRITTEN_FILE && !name.startsWith(".record-copy-id-"))
     .sort();
+
+/** Copies' private second names in the home. */
+const links = (folder: string) =>
+  readdirSync(folder).filter((name) => name.startsWith(".record-copy-id-"));
 
 /** Names like the update's that it never wrote: never removed, whatever their dates. */
 const LOOKALIKES = [
@@ -81,10 +93,14 @@ describe("the copies kept", () => {
     expect(keptUntil(aside)).toBe(MADE + KEPT_MS);
     const all = files(folder);
     expect(all).toEqual([aside, copy, "record.sqlite"].sort());
+    // The copy's private second name is kept with it, and goes with it.
+    expect(links(folder)).toHaveLength(1);
     removeExpired(folder, MADE + KEPT_MS - 1);
     expect(files(folder)).toEqual(all);
+    expect(links(folder)).toHaveLength(1);
     removeExpired(folder, MADE + KEPT_MS);
     expect(files(folder)).toEqual(["record.sqlite"]);
+    expect(links(folder)).toEqual([]);
   });
 
   it("are never removed while a switch is unfinished, whatever their date", () => {
@@ -132,6 +148,38 @@ describe("what is removed", () => {
       removeCopies(folder);
       expect(files(folder)).toEqual(all);
       expect(all).toContain(copy);
+    }
+  });
+});
+
+describe("a copy's private second name", () => {
+  it("is the same file as the copy, on the list, and goes with the copy by every way, never left behind", () => {
+    const list = (folder: string) =>
+      (
+        JSON.parse(readFileSync(join(folder, WRITTEN_FILE), "utf8")) as {
+          written: { name: string; kind: string }[];
+        }
+      ).written;
+    for (const way of [
+      "expiry",
+      "a new copy",
+      "an update without a migration",
+      "a restore",
+    ] as const) {
+      const folder = home();
+      const copy = copyRecord(folder, MADE);
+      expect(copy.link).toMatch(/^\.record-copy-id-[0-9a-f]{12}$/);
+      expect(lstatSync(join(folder, copy.link)).ino).toBe(lstatSync(join(folder, copy.name)).ino);
+      expect(list(folder)).toContainEqual(
+        expect.objectContaining({ name: copy.link, kind: "link" }),
+      );
+      if (way === "expiry") removeExpired(folder, MADE + KEPT_MS);
+      else if (way === "a new copy") copyRecord(folder, MADE + 1);
+      else if (way === "an update without a migration") removeCopies(folder);
+      else restoreRecord(folder, copy.name, 51, MADE, () => {}, copy.link);
+      expect(existsSync(join(folder, copy.link))).toBe(false);
+      expect(list(folder).map((entry) => entry.name)).not.toContain(copy.link);
+      expect(links(folder)).toHaveLength(way === "a new copy" ? 1 : 0);
     }
   });
 });

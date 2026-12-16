@@ -1688,7 +1688,9 @@ const homeFiles = (s: Stand) =>
   readdirSync(s.home)
     .filter(
       (name) =>
-        !["bots", "record.sqlite-wal", "record.sqlite-shm", WRITTEN_FILE, HOME_LOCK].includes(name),
+        !["bots", "record.sqlite-wal", "record.sqlite-shm", WRITTEN_FILE, HOME_LOCK].includes(
+          name,
+        ) && !name.startsWith(".record-copy-id-"),
     )
     .sort();
 

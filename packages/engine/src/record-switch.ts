@@ -33,13 +33,12 @@ import { DatabaseSync } from "node:sqlite";
 import { openHomeRecord } from "./home.ts";
 import {
   copyWith,
-  fileId,
+  isCopyOf,
   isOwnCopy,
   RECORD,
   restoreRecord,
   schemaOf,
   SWITCH_FILE,
-  type FileId,
 } from "./record-copy.ts";
 import { HomeInUseError } from "./home.ts";
 import { readMeta, RecordTooNewError, SCHEMA_VERSION, transaction, writeMeta } from "./schema.ts";
@@ -83,8 +82,11 @@ export interface Attempt {
   failures: number;
   /** The copy this version made before its first migration: the one it, and only it, puts back. */
   copy: string;
-  /** That copy's identity on disk: a file put in its place is never taken for it. */
-  copyId?: FileId;
+  /**
+   * That copy's private second name (`record-copy.ts`): the copy is the very file made only while
+   * the two are one file, which a file put in its place can never be.
+   */
+  copyLink?: string;
   /** Why the last start failed, when it could say. */
   reason?: string;
   /**
@@ -130,22 +132,18 @@ const isVersion = (value: unknown): value is string =>
 export function readAttempt(home: string): Attempt | undefined {
   const said = readJson(join(home, ATTEMPT_FILE));
   if (said === undefined) return undefined;
-  const { version, from, to, failures, copy, copyId, reason, held } = said;
+  const { version, from, to, failures, copy, copyLink, reason, held } = said;
   // Any engine's own version word, a build from source's (`source`) included.
   const named = typeof version === "string" && /^[0-9A-Za-z.+-]{1,64}$/.test(version);
   if (!named || typeof copy !== "string") return undefined;
   if (![from, to, failures].every((each) => Number.isSafeInteger(each))) return undefined;
-  const id = copyId as Partial<FileId> | undefined;
-  const identified =
-    id !== undefined &&
-    [id.dev, id.ino, id.size].every((each) => typeof each === "number" && Number.isFinite(each));
   return {
     version,
     from: from as number,
     to: to as number,
     failures: failures as number,
     copy,
-    ...(identified && { copyId: { dev: id.dev!, ino: id.ino!, size: id.size! } }),
+    ...(typeof copyLink === "string" && { copyLink }),
     ...(typeof reason === "string" && { reason: reason.slice(0, 500) }),
     ...(held === true && { held: true }),
   };
@@ -316,7 +314,7 @@ export function restoreOwn(home: string, attempt: Attempt, schema: number, now: 
     (held) => {
       if (openedFor(held) >= schemaOf(held)) throw new Error("Opened to apps: never put back.");
     },
-    attempt.copyId,
+    attempt.copyLink,
   );
 }
 
@@ -373,12 +371,11 @@ export function openForStart(home: string, options: StartOpen): Opened {
   }
 }
 
-const sameId = (a: FileId | undefined, b: FileId): boolean =>
-  a !== undefined && a.dev === b.dev && a.ino === b.ino && a.size === b.size;
-
 /** Whether the copy `attempt` names is still the very file it made. */
 const ownCopy = (home: string, attempt: Attempt): boolean =>
-  isOwnCopy(home, attempt.copy) && sameId(attempt.copyId, fileId(join(home, attempt.copy)));
+  isOwnCopy(home, attempt.copy) &&
+  attempt.copyLink !== undefined &&
+  isCopyOf(home, attempt.copy, attempt.copyLink);
 
 function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   const { version, now } = options;
@@ -417,11 +414,12 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       }
       // A start that repeats reuses the copy from before the first migration, never a newer one.
       let copy = mine !== undefined && ownCopy(home, mine) ? mine.copy : undefined;
-      let copyId = copy === undefined ? undefined : mine!.copyId;
+      let copyLink = copy === undefined ? undefined : mine!.copyLink;
       if (copy === undefined) {
         try {
-          copy = copyWith(record, home, now).name;
-          copyId = fileId(join(home, copy));
+          const made = copyWith(record, home, now);
+          copy = made.name;
+          copyLink = made.link;
         } catch (error) {
           const code = (error as { code?: unknown }).code;
           throw new HeldStart(
@@ -436,7 +434,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
         to: reads,
         failures: (mine?.failures ?? 0) + 1,
         copy,
-        ...(copyId && { copyId }),
+        ...(copyLink && { copyLink }),
         ...(mine?.reason !== undefined && { reason: mine.reason }),
       };
       writeAttempt(home, attempt);
