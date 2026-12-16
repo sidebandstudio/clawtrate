@@ -57,6 +57,7 @@ for (const [size, theme] of [
       await field.press("Enter");
       await expect(composer.getByRole("button", { name: "Stop creating theme" })).toBeVisible();
       await expect(field).toHaveAttribute("readonly", "");
+      await expect(composer.getByAltText("Clawtrate")).toHaveCount(0);
       await picture(composer, `theme-command-asking-${theme}-${size.name}.png`);
       await answer(page, MIDNIGHT);
       await expect(page.getByTestId("theme-saved")).toContainText("Saved Midnight Gold");

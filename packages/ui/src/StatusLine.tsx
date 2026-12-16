@@ -59,7 +59,7 @@ export function StatusLine({
       )}
       {shown && (
         <span className="status-elapsed" aria-hidden="true">
-          {shown}
+          {view.ownTool ? `· ${shown}` : shown}
         </span>
       )}
     </>

@@ -13,6 +13,7 @@ import {
   lineOf,
   makeBotMainChat,
   openChatWith,
+  outcomeOf,
   readableOf,
   screenControlRefusal,
   tookOf,
@@ -48,9 +49,11 @@ import {
 import { RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
 import type { StepRawState } from "../cards/useCards.ts";
 import { OpenTaskContext, useStepHandover } from "../cards/context.tsx";
+import markUrl from "../assets/logo-mark.png";
 import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
 import { GetHelpButton } from "../GetHelp.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
+import { ownToolWords } from "../live.ts";
 import { useNow } from "../StatusLine.tsx";
 import { KindIcon } from "./icons.tsx";
 import { rawContentOf, thoughtRaw } from "./raw-content.ts";
@@ -119,6 +122,78 @@ function seen(call: ActionCall, env: ActionEnv): ActionCall {
 
 // The line --------------------------------------------------------------------------
 
+type RowLine = ActionLine & { clawtrate?: boolean; stateInLabel?: boolean };
+
+/** Keep the call's detail, status and duration. Only its name and recorded state give the label. */
+function rowLine(call: ActionCall, env: ActionEnv): RowLine {
+  const line = lineOf(call, env.ctx);
+  const words = ownToolWords(call, env.ctx, env.on !== undefined);
+  if (!words) return line;
+  const [action, running, done] = words;
+  // Read the call's codes alone. The output can look like a refusal, and a later stop
+  // of the whole run cannot turn an earlier failed call into a stopped one.
+  const outcome = outcomeOf({ ...call, text: null, runStopped: false }, env.ctx).outcome;
+  let label: string;
+  switch (outcome) {
+    case "running":
+      label = running;
+      break;
+    case "done":
+    case "made":
+      label = done;
+      break;
+    case "waiting":
+      label = `Waiting to ${action}`;
+      break;
+    case "refused":
+      label = `Declined to ${action}`;
+      break;
+    case "stopped":
+      label = `Stopped ${running[0]!.toLowerCase()}${running.slice(1)}`;
+      break;
+    case "failed":
+      label = `Failed to ${action}`;
+      break;
+    default:
+      // A call with no known result must never claim to have finished.
+      return { ...line, clawtrate: true, spoken: `${line.spoken} · Clawtrate` };
+  }
+  const stateInLabel = outcome === "failed" || outcome === "stopped";
+  const took = tookOf(call);
+  const state =
+    line.state.type === "word"
+      ? line.state.word.toLowerCase()
+      : line.state.type === "elapsed"
+        ? "running"
+        : took === null
+          ? "done"
+          : actionWords.spokenSeconds(took);
+  const name = `${label} · Clawtrate`;
+  return {
+    ...line,
+    clawtrate: true,
+    stateInLabel,
+    verb: "",
+    object: label,
+    title: [name, line.detail].filter(Boolean).join(" · "),
+    spoken: [name, line.detail, stateInLabel ? null : state].filter(Boolean).join(", "),
+  };
+}
+
+function ActionIcon({
+  clawtrate,
+  working,
+  icon,
+}: {
+  clawtrate?: boolean | undefined;
+  working: boolean;
+  icon: ActionLine["icon"];
+}) {
+  if (clawtrate)
+    return <img className="action-mark" src={markUrl} alt="Clawtrate" width={16} height={16} />;
+  return working ? <Glyph state="working" /> : <KindIcon icon={icon} />;
+}
+
 /** "0:42" once something has run for more than 2 seconds. */
 function Elapsed({ since }: { since: number | null }) {
   const now = useNow(since !== null);
@@ -126,7 +201,8 @@ function Elapsed({ since }: { since: number | null }) {
   return <span className="action-elapsed">{elapsedWords(now - since)}</span>;
 }
 
-function StateOf({ line, call }: { line: ActionLine; call: ActionCall }) {
+function StateOf({ line, call }: { line: RowLine; call: ActionCall }) {
+  if (line.stateInLabel) return null;
   const s = line.state;
   if (s.type === "time") {
     const took = tookOf(call);
@@ -167,6 +243,7 @@ function Detail({
  * line keeps its element when a card becomes a fold.
  */
 function LineSummary({
+  clawtrate,
   verb,
   object,
   icon,
@@ -180,6 +257,7 @@ function LineSummary({
   spoken,
   title,
 }: {
+  clawtrate?: boolean | undefined;
   verb: string;
   object: string;
   icon: ActionLine["icon"];
@@ -198,9 +276,9 @@ function LineSummary({
       {/* One run of text in a narrow command card, "Ran cat AGENTS.md"; elsewhere two cells. */}
       <span className="action-line">
         <span className="action-sentence">
-          <span className="action-verb">{verb}</span>{" "}
+          {verb && <span className="action-verb">{verb}</span>}{" "}
           <span className="action-what">
-            {working ? <Glyph state="working" /> : <KindIcon icon={icon} />}
+            <ActionIcon clawtrate={clawtrate} working={working} icon={icon} />
             {object ? <span className="action-object">{object}</span> : null}
           </span>
         </span>{" "}
@@ -471,7 +549,7 @@ function keepWhenSelecting(event: MouseEvent<HTMLElement>) {
 function FoldRow({ member, revision }: { member: FeedMember; revision: number }) {
   const env = useActionEnv();
   const call = seen(member.call, env);
-  const line = lineOf(call, env.ctx);
+  const line = rowLine(call, env);
   const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.call(call.id), false);
   const working = (line.outcome === "running" || line.outcome === "review") && !line.leaves;
   return (
@@ -487,7 +565,7 @@ function FoldRow({ member, revision }: { member: FeedMember; revision: number })
     >
       <summary aria-label={line.spoken} title={line.title} onClick={keepWhenSelecting}>
         <span className="step-node">
-          {working ? <Glyph state="working" /> : <KindIcon icon={line.icon} />}
+          <ActionIcon clawtrate={line.clawtrate} working={working} icon={line.icon} />
         </span>
         <span className="step-title">{[line.verb, line.object].filter(Boolean).join(" ")}</span>
         <span className="step-detail">
@@ -552,7 +630,7 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
   const calls = members.map((m) => seen(m.call, env));
   const first = calls[0]!.id;
   const single = calls.length === 1;
-  const line = single ? lineOf(calls[0]!, env.ctx) : null;
+  const line = single ? rowLine(calls[0]!, env) : null;
   const fold = single ? null : foldLineOf(calls, env.ctx);
   // A card that was open becomes a fold that is open, with that card as its open first row.
   const [cardOpen, setCardOpen] = useView<boolean>(env.taskKey, viewKeys.call(first), false);
@@ -653,6 +731,7 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
         data-testid="tool-call"
       >
         <LineSummary
+          clawtrate={line.clawtrate}
           verb={line.verb}
           object={line.object}
           icon={line.icon}

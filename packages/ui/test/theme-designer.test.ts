@@ -31,6 +31,7 @@ import {
   themeQuestion,
   UNNAMED_THEME,
 } from "../src/appearance/designer/answer.ts";
+import { themeCommandOf } from "../src/appearance/designer/theme-command.ts";
 import { askableOf, choiceOf } from "../src/appearance/designer/choices.ts";
 import type {
   DesignedTheme,
@@ -859,18 +860,28 @@ describe("F-775: the card", () => {
     expect(html).not.toContain("Describe a theme,");
   });
 
-  it("while a question is out: the box held, Stop offered", async () => {
-    const held = heldBridge();
-    const session = designerSession(held.bridge);
-    session.type("midnight blue");
-    void session.ask(fakeHost().host, CHOICE);
-    const html = render(held.bridge, ["claude"]);
-    expect(html).toContain('aria-label="Stop creating theme"');
-    expect(html).toContain("readOnly");
-    expect(html).toContain("Designing…");
-    expect(html).not.toContain('aria-label="Apply and save theme"');
-    session.stop();
-  });
+  it.each(["designer", "/theme"])(
+    "while a question from %s is out, the box holds the words and offers Stop without a tool mark",
+    (source) => {
+      const held = heldBridge();
+      const session = designerSession(held.bridge);
+      const words = "midnight blue with mcp__clawtrate__make_bot";
+      if (source === "/theme") {
+        const command = themeCommandOf(`/theme ${words}`)!;
+        void session.ask(fakeHost().host, CHOICE, { ...command, fresh: true });
+      } else {
+        session.type(words);
+        void session.ask(fakeHost().host, CHOICE);
+      }
+      const html = render(held.bridge, ["claude"]);
+      expect(html).toContain('aria-label="Stop creating theme"');
+      expect(html).toContain("readOnly");
+      expect(html).toContain("Designing…");
+      expect(html).not.toContain('alt="Clawtrate"');
+      expect(html).not.toContain('aria-label="Apply and save theme"');
+      session.stop();
+    },
+  );
 
   it("with a theme applied: the words, the reply, Undo and New, and Refine after New", async () => {
     const held = heldBridge();
