@@ -1,7 +1,7 @@
 // The window's frame on Windows: the app draws the title row, and Windows draws its own caption
 // buttons over the row's right end, in the row's colours.
 
-import type { BrowserWindowConstructorOptions, Input, PopupOptions, Size } from "electron";
+import type { BrowserWindowConstructorOptions, PopupOptions, Size } from "electron";
 
 /** The title row's height, and the caption buttons' with it, in DIP. */
 export const CAPTION_HEIGHT = 40;
@@ -89,41 +89,4 @@ export function menuAt(
   const inside = (value: number, size: number) => value >= 0 && value <= size;
   if (!inside(at.x, content.width) || !inside(at.y, content.height)) return null;
   return { ...at, sourceType: keyboard ? "keyboard" : "mouse" };
-}
-
-/** A key as the window gets it, before its page does (Electron's `before-input-event`). */
-export type WindowKey = Pick<
-  Input,
-  "type" | "key" | "isAutoRepeat" | "isComposing" | "shift" | "control" | "alt" | "meta"
->;
-
-/**
- * The keys that open the window's menu: F10, and Alt pressed and let go with nothing pressed while
- * it was held. The window watches for them before its page and every frame in it, so neither a
- * dialog that keeps its own keys nor a page in a frame holds them back. `press` says whether a key
- * opens the menu, and the window then keeps that key from the page. `forget` lets go of a held
- * Alt, as a mouse press does and the window losing focus.
- */
-export function menuKeys(): { press(key: WindowKey): boolean; forget(): void } {
-  let alone = false;
-  return {
-    press({ type, key, isAutoRepeat, isComposing, shift, control, alt, meta }) {
-      const plain = !shift && !control && !meta;
-      if (key === "Alt") {
-        if (type === "keyDown") {
-          if (!isAutoRepeat) alone = plain && !isComposing;
-          return false;
-        }
-        const opens = type === "keyUp" && alone;
-        alone = false;
-        return opens;
-      }
-      // AltGr comes as Control and then AltGraph: neither is Alt alone.
-      alone = false;
-      return type === "keyDown" && key === "F10" && plain && !alt && !isAutoRepeat;
-    },
-    forget() {
-      alone = false;
-    },
-  };
 }

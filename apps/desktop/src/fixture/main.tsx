@@ -47,7 +47,7 @@ import { fixtureNotifications } from "./notifications.ts";
 import { engineUpdateScene, isEngineUpdateScene } from "./engine-update.ts";
 import { withThemeDesigner } from "./theme-designer.ts";
 import { keepCaptionColor } from "../renderer/caption-color.ts";
-import { menuKeys } from "../main/window-frame.ts";
+import { menuKeys } from "../window-keys.ts";
 
 const params = new URLSearchParams(location.search);
 

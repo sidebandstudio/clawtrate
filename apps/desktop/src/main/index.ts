@@ -76,10 +76,10 @@ import {
   captionColors,
   contrastColors,
   menuAt,
-  menuKeys,
   windowFrame,
   type CaptionColors,
 } from "./window-frame.ts";
+import { menuKeys } from "../window-keys.ts";
 import { windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
 import { fromFramedPage } from "./framed.ts";
