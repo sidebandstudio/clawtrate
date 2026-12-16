@@ -514,6 +514,8 @@ test.describe("⌘B folds the sidebar, desktop", () => {
     await drag(page, 344);
     await page.keyboard.press("ControlOrMeta+b");
     await expect.poll(() => railWidth(page)).toBe(72);
+    // The edge is measured where the fold leaves it, not where it is drawn on the way.
+    await expect(page.locator("[data-folding]")).toHaveCount(0);
     const folded = (await edge(page).boundingBox())!;
     await drag(page, 300, { release: false });
     await expect.poll(() => railWidth(page)).toBe(300);

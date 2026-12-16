@@ -89,7 +89,8 @@ import {
 } from "./RailParts.tsx";
 import { useNamesFirst } from "./rail-width.ts";
 import { arrange, rosterScope, SORT_ORDERS, useRoster } from "./roster.ts";
-import { dropIndex, edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
+import { edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
+import { holdRowPlaces, useAllBotsMotion, useRowMoves } from "./rail-motion.ts";
 import {
   botRowLabel,
   summarize,
@@ -1519,6 +1520,12 @@ export function Rail({
     const without = shown.filter((other) => other !== id);
     const before = without[toIndex] ?? null;
     const restart = group === "list" && !manual;
+    // The rows glide to their new places from where they are drawn now.
+    holdRowPlaces(
+      document
+        .querySelector(`[data-drag-id="${CSS.escape(id)}"]`)
+        ?.closest<HTMLElement>(".bot-list") ?? null,
+    );
     if (restart) roster.setSort("manual");
     // One bot's move: every other bot keeps the place the arrangement holds, so another
     // device's moves made meanwhile survive.
@@ -1546,11 +1553,10 @@ export function Rail({
       setTip(null);
       setMenu(null);
     },
-    onDrop: (id, group, over, before) => {
-      const shown = (group === "pinned" ? arranged.pinned : arranged.list).map((bot) => bot.id);
-      moveBot(id, group, dropIndex(shown, id, over, before));
-    },
+    onDrop: moveBot,
   });
+  useRowMoves(listRef);
+  useAllBotsMotion(rosterRef, listRef, allBots.open, pictures);
 
   // A second press on the touch control that opened a menu closes it (`toggle`).
   const openBotMenu = (
@@ -2250,13 +2256,6 @@ export function Rail({
   };
 
   const draggable = !matches && !allBots.needle && roster.editable;
-  /** Where a dragged bot will land: the line before or after this row (F-624). */
-  const dropAt = (bot: Bot) =>
-    drag && drag.over === bot.id && drag.id !== bot.id
-      ? drag.before
-        ? "before"
-        : "after"
-      : undefined;
 
   /** A bot's tasks with its main conversation among them, listed or not yet. */
   const withMain = (bot: Bot) => {
@@ -2281,7 +2280,6 @@ export function Rail({
       <li
         key={bot.id}
         className="bot-group"
-        data-drop={place === "list" ? dropAt(bot) : undefined}
         data-drag-item={draggable && place === "list" ? "list" : undefined}
         data-drag-id={draggable && place === "list" ? bot.id : undefined}
       >
@@ -2361,7 +2359,6 @@ export function Rail({
     return (
       <li
         key={bot.id}
-        data-drop={dropAt(bot)}
         data-drag-item={draggable ? "pinned" : undefined}
         data-drag-id={draggable ? bot.id : undefined}
       >

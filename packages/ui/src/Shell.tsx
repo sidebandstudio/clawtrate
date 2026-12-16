@@ -49,6 +49,7 @@ import {
   writeRailUnfolded,
   writeRailWidth,
 } from "./rail-width.ts";
+import { useRailFold } from "./rail-fold.ts";
 import { readPreference, writePreference } from "./preferences.ts";
 import { Rail } from "./Rail.tsx";
 import { summarize, useSelection } from "./selection.ts";
@@ -333,6 +334,7 @@ export function Shell({
       : (railLive ?? railWidthShown(railKept ?? railDefault(shellWidth), shellWidth));
   // The width kept before ⌘B folded the sidebar (F-626), kept beside the width itself.
   const [railBefore, setRailBefore] = useState(readRailUnfolded);
+  const fold = useRailFold(shellRef, railWidth === RAIL_PICTURES);
   const keepRailWidth = useCallback((width: number | null, before: number | null = null) => {
     setRailLive(null);
     setRailKept(width);
@@ -349,6 +351,7 @@ export function Shell({
         // While its edge is dragged, the pointer has the width, and letting go decides it.
         if (railWidth === null || shellRef.current?.hasAttribute("data-resizing")) return;
         const next = railFoldToggled(railWidth, railKept, railBefore);
+        fold.prepare();
         keepRailWidth(next.kept, next.before);
       },
       inert,
