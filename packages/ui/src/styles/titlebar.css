@@ -239,11 +239,6 @@
   padding: 0;
 }
 
-.update-panel .engine-update .settings-card-title {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
 .update-panel-foot + .engine-update {
   margin-top: 16px;
   padding-top: 14px;

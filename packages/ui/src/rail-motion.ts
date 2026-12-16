@@ -1,7 +1,4 @@
-// The bot list's motion: rows glide to their new places when the order changes, and the list
-// eases in when "All N bots" opens or closes. Only unfolding a list changes its height.
-// Under reduced motion every state is reached at once.
-
+// Bot rows glide when their order changes. Only unfolding a list changes its height.
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 /**
@@ -19,12 +16,7 @@ const SETTLE_EASE = "cubic-bezier(.18,.91,.23,1.04)";
 const settleMs = (distance: number) => Math.min(SETTLE_MAX_MS, 205 + distance * 0.88);
 const SETTLE_MAX_MS = 360;
 
-/** The list easing in as "All N bots" opens or closes, row by row. */
-const REVEAL_EASE = "cubic-bezier(.19,.84,.22,1)";
-const REVEAL_MS = 205;
-const REVEAL_STEP_MS = 10;
 const MOVE = "rail-row-move";
-const REVEAL = "rail-reveal";
 
 /** The rows that move: each place in a group a bot can be dragged in, by its bot. */
 function movingRows(root: HTMLElement): Map<string, HTMLElement> {
@@ -151,21 +143,14 @@ export function playRowMoves(root: HTMLElement): void {
   });
 }
 
-/**
- * Stop every row's glide where it ends, and a row's easing in as "All N bots" opens: a drag starting
- * measures the rows in their places, and the row in hand follows the pointer at once. A change still
- * waiting for its order is drawn when it comes, without a glide.
- */
+/** A drag measures the rows in their places. Let any pending change land without a glide. */
 export function endRowMoves(root: HTMLElement): void {
   const hold = held.get(root);
   if (hold?.order) {
     cancelAnimationFrame(hold.frame);
     held.delete(root);
   }
-  for (const row of movingRows(root).values()) {
-    stop(row, MOVE);
-    stop(row, REVEAL);
-  }
+  for (const row of movingRows(root).values()) stop(row, MOVE);
 }
 
 /** After each render of the rail, the rows a change of order moved glide from where they were. */
@@ -175,55 +160,6 @@ export function useRowMoves(root: RefObject<HTMLElement | null>): void {
     // A row in hand is drawn where the pointer is; its drop plays the moves.
     if (element && !element.querySelector("[data-dragged]")) playRowMoves(element);
   });
-}
-
-export function useAllBotsMotion(
-  roster: RefObject<HTMLElement | null>,
-  open: boolean,
-  quiet: boolean,
-): void {
-  const was = useRef(open);
-  useLayoutEffect(() => {
-    const opened = open && !was.current;
-    const closed = !open && was.current;
-    was.current = open;
-    const scroller = roster.current;
-    if ((!opened && !closed) || !scroller) return;
-    // A press again mid-way starts from where each row is drawn, still in its delay included: the
-    // last easing ends first.
-    const all = [...scroller.querySelectorAll<HTMLElement>(".bot-group")];
-    const drawn = new Map<HTMLElement, Keyframe>();
-    for (const row of all) {
-      if (row.getAnimations().some((animation) => animation.id === REVEAL)) {
-        const style = getComputedStyle(row);
-        drawn.set(row, { opacity: style.opacity, transform: style.transform });
-      }
-      stop(row, REVEAL);
-    }
-    if (quiet || stillMotion()) return;
-    const view = scroller.getBoundingClientRect();
-    const rows = all.filter((row) => {
-      const at = row.getBoundingClientRect();
-      return at.bottom > view.top && at.top < view.bottom;
-    });
-    rows.forEach((row, index) => {
-      const from = drawn.get(row);
-      if (opened && index < 3 && !from) return;
-      row.animate(
-        [
-          from ?? { opacity: opened ? 0.2 : 0.77, transform: `translateY(${opened ? -8 : 4}px)` },
-          { opacity: 1, transform: "none" },
-        ],
-        {
-          id: REVEAL,
-          duration: REVEAL_MS,
-          delay: Math.max(0, index - 2) * REVEAL_STEP_MS,
-          easing: REVEAL_EASE,
-          fill: "backwards",
-        },
-      );
-    });
-  }, [open, quiet, roster]);
 }
 
 const CHAT_MOTION = { duration: 180, easing: "ease-out" };

@@ -1,6 +1,6 @@
 import type { Bot } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type SVGProps } from "react";
-import { ChevronIcon, CloseIcon, PlusIcon, SearchIcon } from "./icons.tsx";
+import { BackIcon, ChevronIcon, CloseIcon, PlusIcon, SearchIcon } from "./icons.tsx";
 
 /** "All N bots" is offered from this many bots on. */
 export const ALL_BOTS_FROM = 5;
@@ -49,8 +49,7 @@ export const ComposeIcon = (props: SVGProps<SVGSVGElement>) => (
 );
 
 /**
- * "All N bots": open, the bot list takes the rail and the search becomes a filter by name or
- * role; the open bot's tasks step aside until it closes. Nothing of it is kept.
+ * Keep the rows in place when search becomes a filter. Only a nonempty filter hides the chats.
  */
 export function useAllBots(off: boolean) {
   const [open, setOpen] = useState(false);
@@ -146,18 +145,18 @@ export function BotFilter({
 }
 
 /** The row under the bot list that shows every bot. */
-export function AllBotsRow({ total, onShow }: { total: number; onShow: () => void }) {
+export function AllBotsRow({ total, allBots }: { total: number; allBots: AllBots }) {
   return (
     <li className="rail-all-row">
       <button
         type="button"
-        className="rail-all-bots"
-        aria-label={`Show all ${total} bots`}
-        onClick={onShow}
+        className={allBots.open ? "rail-all-back" : "rail-all-bots"}
+        aria-label={allBots.open ? "Back to tasks" : `Show all ${total} bots`}
+        onClick={allBots.open ? allBots.close : allBots.show}
       >
-        <GridIcon />
-        <span>All {total} bots</span>
-        <ChevronIcon />
+        {allBots.open ? <BackIcon /> : <GridIcon />}
+        <span>{allBots.open ? "Back to tasks" : `All ${total} bots`}</span>
+        {!allBots.open && <ChevronIcon />}
       </button>
     </li>
   );

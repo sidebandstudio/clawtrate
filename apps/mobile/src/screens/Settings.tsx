@@ -79,6 +79,13 @@ import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
 import type { Push } from "../push.ts";
 import { Providers, PROVIDERS_TITLE } from "./Providers.tsx";
+import { EngineUpdateSheet } from "../components/EngineUpdateSheet.tsx";
+import {
+  UPDATE_ENGINE,
+  updateView,
+  workingBots,
+  type UpdatePress,
+} from "../presentation/engine-update.ts";
 import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
 import type { Panes } from "../presentation/panes.ts";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
@@ -451,7 +458,13 @@ export function Settings({
   appearance: BubblePreference;
   state: Pick<
     ClawtrateState,
-    "connection" | "discovery" | "bots" | "accounts" | DeviceSwitch["stateKey"]
+    | "connection"
+    | "discovery"
+    | "bots"
+    | "tasksByBot"
+    | "accounts"
+    | "engineUpdate"
+    | DeviceSwitch["stateKey"]
   >;
   now: number;
   layout?: Panes;
@@ -462,7 +475,7 @@ export function Settings({
   onOpenBot: (botId: string) => void;
 }) {
   const { connection } = state;
-  const { redact, sample, engine, engineSession, push } = useRuntime();
+  const { redact, send, sample, engine, engineSession, push } = useRuntime();
   const { c } = useTheme();
   const { fontScale } = useWindowDimensions();
   const [page, setPage] = useState<Page | null>(null);
@@ -489,6 +502,42 @@ export function Settings({
     setPage(null);
     setUsage(null);
   }
+  const update = state.engineUpdate;
+  const phase = update?.phase;
+  const manage = engine === true && !sample && connection.canAdmin;
+  // Whether an update was asked for: only that says why it failed, never a check alone.
+  const asked =
+    update?.phase === "failed" || update?.phase === "current"
+      ? update.asked === true
+      : phase !== undefined && phase !== "checking" && phase !== "available";
+  const result =
+    asked &&
+    (phase === "failed" || phase === "current" || phase === "updated" || phase === "rolled-back");
+  const machine = engine ? redact(phoneMachine(connection, engineSession)) : undefined;
+  const updateWords =
+    manage && machine !== undefined && update && (phase !== "failed" || asked)
+      ? updateView(update, {
+          computer: machine,
+          working: workingBots(state).map(redact),
+        })
+      : null;
+  const [updateOpen, setUpdateOpen] = useState(false);
+  if (updateOpen && (!visible || !updateWords)) setUpdateOpen(false);
+  // Once an opening, and not over an update under way or an end not yet seen.
+  const checked = useRef(false);
+  const connected = connection.status === "connected";
+  useEffect(() => {
+    if (!visible) checked.current = false;
+    else if (manage && connected && !checked.current) {
+      checked.current = true;
+      if (!asked && phase !== "checking") void send({ type: "checkEngineUpdate" }).catch(() => {});
+    }
+  }, [visible, manage, connected, phase, asked, send]);
+  const pressUpdate = (press: UpdatePress) => void send(press).catch(() => {});
+  // An end, once shown, goes: the next opening asks the engine again.
+  const seen = () => {
+    if (result) void send({ type: "dismissEngineUpdate" }).catch(() => {});
+  };
   useEffect(() => {
     if (!visible || reduceMotion) {
       progress.setValue(1);
@@ -523,6 +572,7 @@ export function Settings({
     setPage(null);
     setUsage(null);
     setBubbleSaveFailed(false);
+    seen();
     onClose();
   };
   const openPage = (next: Page) => {
@@ -542,7 +592,6 @@ export function Settings({
   const leftPageUsesBar = indexUsesBar && !split;
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
   // Each page's parent: on the engine, Machines under a machine's page.
-  const machine = engine ? redact(phoneMachine(connection, engineSession)) : undefined;
   const under: Page | null = engine && page === "gateway" ? "gateways" : null;
   const header = (
     title: string,
@@ -605,6 +654,19 @@ export function Settings({
             onPress={sample ? undefined : () => openPage(engine ? "gateways" : "gateway")}
             strong
           />
+          {updateWords && update && (
+            <>
+              <SettingsDivider />
+              <SettingsRow
+                label={UPDATE_ENGINE}
+                {...(update.phase === "available"
+                  ? { value: update.newest, valueID: "engine-update-version" }
+                  : { line: updateWords.title, lineID: "engine-update-row-line" })}
+                testID="engine-update-open"
+                onPress={() => setUpdateOpen(true)}
+              />
+            </>
+          )}
           {sample && (
             <View
               testID="settings-gateway-actions"
@@ -938,6 +1000,16 @@ export function Settings({
             {usagePage(usage)}
           </SwipeBack>
         </View>
+      )}
+      {updateOpen && updateWords && (
+        <EngineUpdateSheet
+          view={updateWords}
+          onPress={pressUpdate}
+          onClose={() => {
+            seen();
+            setUpdateOpen(false);
+          }}
+        />
       )}
     </View>
   );

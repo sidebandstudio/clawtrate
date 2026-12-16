@@ -46,7 +46,6 @@ import {
   ArchiveIcon,
   ArrowDownIcon,
   ArrowUpIcon,
-  BackIcon,
   CheckIcon,
   ChevronIcon,
   ClockIcon,
@@ -97,7 +96,6 @@ import { edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts
 import {
   holdRowPlaces,
   holdRowsUntil,
-  useAllBotsMotion,
   useRowMoves,
   useChatMotion,
   useTaskMoves,
@@ -715,6 +713,7 @@ export function Rail({
   onOpenPalette,
   paletteKeys = "⌘K",
   updating = null,
+  engineRestarting = false,
   settingsSlot = null,
   onCloseSettings,
 }: {
@@ -791,6 +790,8 @@ export function Rail({
   paletteKeys?: string;
   /** OpenClaw updating on the gateway, as the update engine knows it: the footer says so. */
   updating?: UpdatingHere | null;
+  /** The engine restarts on its own update: the footer says so, as the strip does. */
+  engineRestarting?: boolean;
   /**
    * While Settings is shown: where its list goes, in place of the bots. The bots stay as they were
    * underneath (scrolled where they were), and the sort and Routines buttons, which act on the
@@ -913,7 +914,7 @@ export function Rail({
   // Once nothing tries, the kept view isn't syncing: not connected, as without it.
   const stopped = wait.stage === "unreached" || wait.stage === "stopped";
   const loading =
-    footWords(connection, wait.stage) ??
+    footWords(connection, wait.stage, engineRestarting) ??
     (saved && (connection.status === "connected" || !stopped)
       ? OTHER_WORDS.syncing
       : connection.otherComputer?.current
@@ -993,7 +994,7 @@ export function Rail({
     [matches, arranged],
   );
   const openBot = selection.bot;
-  const inline = !pictures && query === null && !allBots.open;
+  const inline = !pictures && query === null && !allBots.needle;
   const selectedKey = selection.task?.key ?? null;
   useTaskHighlight(rosterRef, selectedKey);
   useLayoutEffect(() => {
@@ -1019,6 +1020,7 @@ export function Rail({
     [menu],
   );
   const openTask = (botId: string, key: string) => {
+    if (allBots.open) allBots.close();
     selection.selectTask(botId, key);
     onOpen();
   };
@@ -1100,6 +1102,7 @@ export function Rail({
 
   /** New task (F-054): an empty task under the bot, selected, with focus in its composer. */
   const newTask = (bot: Bot) => {
+    if (allBots.open) allBots.close();
     setMenu(null);
     // One create per activation: a second press while one is on its way does nothing.
     if (creating.has(bot.id)) return;
@@ -1419,6 +1422,7 @@ export function Rail({
 
   /** The main conversation's row in the task list. */
   const openMain = (bot: Bot) => {
+    if (allBots.open) allBots.close();
     selection.selectBot(bot.id);
     onOpen();
   };
@@ -1672,7 +1676,6 @@ export function Rail({
     onDrop: moveBot,
   });
   useRowMoves(listRef);
-  useAllBotsMotion(rosterRef, allBots.open, pictures);
 
   // A second press on the touch control that opened a menu closes it (`toggle`).
   const openBotMenu = (
@@ -2599,19 +2602,7 @@ export function Rail({
   );
   const botsHead = query === null && (
     <li className="rail-head rail-bots-head">
-      {pictures ? null : allBots.open ? (
-        <button
-          type="button"
-          className="rail-all-back"
-          aria-label="Back to tasks"
-          onClick={allBots.close}
-        >
-          <BackIcon />
-          All bots
-        </button>
-      ) : (
-        <h2>Bots</h2>
-      )}
+      {!pictures && <h2>Bots</h2>}
       <div className="rail-head-tools">
         {!pinnedFirst && foldAll}
         {!pictures && (
@@ -2661,7 +2652,6 @@ export function Rail({
       className="rail"
       aria-label="Bots"
       data-width={pictures ? "pictures" : undefined}
-      data-all={allBots.open || undefined}
       inert={inert}
     >
       <div className="rail-top">
@@ -2798,9 +2788,8 @@ export function Rail({
           )}
           {query === null &&
             !pictures &&
-            !allBots.open &&
-            (ordered.length >= ALL_BOTS_FROM || arranged.hidden.length > 0) && (
-              <AllBotsRow total={ordered.length} onShow={allBots.show} />
+            (allBots.open || ordered.length >= ALL_BOTS_FROM || arranged.hidden.length > 0) && (
+              <AllBotsRow total={ordered.length} allBots={allBots} />
             )}
           {discovery.partial && <li className="list-note">Showing the most recent tasks only.</li>}
         </ul>

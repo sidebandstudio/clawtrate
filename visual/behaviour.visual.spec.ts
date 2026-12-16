@@ -60,7 +60,7 @@ test.describe("the rail", () => {
     await expect(rows).toHaveCount(4);
   });
 
-  test("F-791: unfolding another bot leaves the conversation alone and survives opening other bots and reloading", async ({
+  test("F-796: unfolding another bot leaves the conversation alone and survives opening other bots and reloading", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");

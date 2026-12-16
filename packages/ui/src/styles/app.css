@@ -4785,22 +4785,6 @@ button.settings-card-open:hover {
   cursor: pointer;
 }
 
-.rail-all-back {
-  gap: 5px;
-  min-height: 34px;
-  margin-left: -12px;
-  padding: 0 8px;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-md);
-  font-weight: var(--weight-medium);
-  color: var(--text);
-}
-
-.rail-all-back .icon {
-  width: 17px;
-  height: 17px;
-}
-
 .rail-roster-view {
   display: flex;
   flex: 1 1 0;
@@ -4923,6 +4907,7 @@ button.settings-card-open:hover {
   color: var(--text-faint);
 }
 
+.rail-all-back,
 .rail-all-bots {
   gap: 12px;
   width: 100%;
@@ -4935,6 +4920,7 @@ button.settings-card-open:hover {
   color: var(--text-muted);
 }
 
+.rail-all-back > .icon,
 .rail-all-bots > .icon:first-child {
   width: 16px;
   height: 16px;

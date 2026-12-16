@@ -34,7 +34,7 @@ const byLabel = (tree: Renderer, label: string) =>
   tree.root.findAll((node) => node.props["aria-label"] === label && node.type === "button")[0];
 
 describe("the rail's structure", () => {
-  it("F-791: a bot's tasks open under it and only manually unfolded bots stay open", async () => {
+  it("F-796: a bot's tasks open under it and only manually unfolded bots stay open", async () => {
     storage.clear();
     const { address } = await engine([[{ type: "say", pieces: ["Checked."] }]]);
     const me = await peer(address);
@@ -149,9 +149,9 @@ describe("the rail's structure", () => {
     expect(textOf(all)).toContain(`All ${ALL_BOTS_FROM} bots`);
 
     await press(all);
-    // Every bot, a way back and the filter; the tasks step aside.
+    // Opening the filter leaves the list in place until the person types.
     expect(byLabel(tree, "Back to tasks")).toBeDefined();
-    expect(taskBlock(tree)).toBeUndefined();
+    expect(taskBlock(tree)).toBeDefined();
     expect(byClass(tree.root, "rail-all-bots")).toHaveLength(0);
     const filter = tree.root.findAllByProps({ "aria-label": "Filter bots" })[0]!;
     await act(async () => {
@@ -162,6 +162,7 @@ describe("the rail's structure", () => {
         .findAllByProps({ "aria-label": "Bot list" })[0]!
         .findAll((node) => node.type === "button" && node.props["data-testid"] === "bot")
         .map((node) => node.props["data-bot"]);
+    expect(taskBlock(tree)).toBeUndefined();
     expect(shown()).toEqual([eveId]);
 
     // A bot chosen there opens, and the list is the short one again, its tasks under it.
