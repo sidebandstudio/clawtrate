@@ -9,15 +9,24 @@ import {
   SIZES,
   THEMES,
 } from "./fixture.ts";
-import { agentRow, agents, answers, calls, firstRun, release, row } from "./first-run-sign-in.ts";
+import {
+  agentRow,
+  agents,
+  answers,
+  calls,
+  loseAnswer,
+  firstRun,
+  release,
+  row,
+} from "./first-run-sign-in.ts";
 
-const codex = (installing = false) =>
-  row("codex", "not-found", { installCommand: windowsInstallLine("codex"), installing });
+const codex = (state: "not-found" | "not-signed-in" = "not-found", installing = false) =>
+  row("codex", state, { installCommand: windowsInstallLine("codex"), installing });
 const claude = row("claude", "not-found", { installCommand: windowsInstallLine("claude") });
 
 async function fits(card: Locator) {
   const clipped = await card
-    .locator(".fr-step, .fr-code, code, button")
+    .locator(".fr-step, .fr-code, .fr-links a, code, button")
     .evaluateAll((elements) =>
       elements
         .filter(
@@ -28,7 +37,25 @@ async function fits(card: Locator) {
         .map((el) => el.tagName),
     );
   expect(clipped).toEqual([]);
+  // Each control can be scrolled to and pressed, with nothing such as the page's footer over it.
+  for (const control of await card.locator("button:enabled, a[href]").all())
+    await control.click({ trial: true });
 }
+
+/** At 125% page zoom too, nothing in the card is cut off or out of reach. */
+async function fitsZoomed(card: Locator) {
+  await fits(card);
+  await card.evaluate(() => {
+    document.documentElement.style.zoom = "1.25";
+  });
+  await fits(card);
+  await card.evaluate(() => {
+    document.documentElement.style.removeProperty("zoom");
+  });
+}
+
+/** Nothing on the page tells a person to change or get around a PowerShell policy. */
+const NO_POLICY_ADVICE = /Bypass|ExecutionPolicy|Unblock-File|Unrestricted|Set-ExecutionPolicy/;
 
 for (const size of SIZES.filter((size) => size.name === "1440" || size.name === "phone")) {
   for (const theme of THEMES) {
@@ -41,43 +68,78 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.name === 
         await expect(card).toContainText("Not on this PC");
         await card.getByRole("button", { name: "Set up" }).click();
         await expect(card).toContainText("Checking Codex");
-        await agents(page, [claude, codex(true)], "this PC");
+        await agents(page, [claude, codex("not-found", true)], "this PC");
         await expect(card).toContainText("Installing Codex");
         await expect(card).toContainText("Step 1 of 2");
         await card.getByRole("button", { name: "Show command" }).click();
         await expect(card.locator("code")).toHaveText(windowsInstallLine("codex"));
         await expect(card.getByRole("button", { name: "Set up" })).toBeDisabled();
-        await fits(card);
-        await card.evaluate(() => {
-          document.documentElement.style.zoom = "1.25";
-        });
-        await fits(card);
-        await card.evaluate(() => {
-          document.documentElement.style.removeProperty("zoom");
-        });
+        await fitsZoomed(card);
+        // A look finds the program while the installer still runs: no sign-in until it's checked.
+        await agents(page, [claude, codex("not-signed-in", true)], "this PC");
+        await expect(card).toContainText("Installing Codex");
+        await expect(card.getByRole("button", { name: "Sign in" })).toHaveCount(0);
+        await expect(card).not.toContainText("Ready");
         await agents(page, [claude, codex()], "this PC");
         await release(page, "installAgent", { result: "failed", reason: "cannot-start" });
-        await expect(card).toContainText("If scripts are blocked, use OpenAI");
-        await expect(card.locator("code")).toHaveText(windowsInstallLine("codex"));
+        // Setting it up by hand: the file, the line to run and the publisher's help, apart.
+        await expect(card).toContainText("The installer couldn't be started.");
+        await expect(card).toContainText("If PowerShell won't run it, follow OpenAI's Windows");
+        await expect(
+          card.getByRole("link", { name: "Download OpenAI's install.ps1" }),
+        ).toHaveAttribute("href", "https://chatgpt.com/codex/install.ps1");
+        await expect(
+          card.getByRole("link", { name: "OpenAI's Windows instructions" }),
+        ).toHaveAttribute("href", "https://developers.openai.com/codex/cli");
+        await expect(card.locator("code")).toHaveText(
+          "$env:CODEX_NON_INTERACTIVE='1'; & .\\install.ps1",
+        );
+        await expect(card.getByRole("button", { name: "Copy" })).toBeEnabled();
+        await expect(card.getByRole("button", { name: "Try again" })).toBeEnabled();
         await expect(card.getByRole("button", { name: "Check again" })).toBeEnabled();
         await expect(shown).not.toContainText(/this Mac|Terminal|install\.sh|bash|iex/);
-        await fits(card);
+        await expect(shown).not.toContainText(NO_POLICY_ADVICE);
+        await fitsZoomed(card);
         expect(await calls(page)).toEqual([{ type: "installAgent", agent: "codex" }]);
         await card.getByRole("button", { name: "Try again" }).click();
         await expect(card).toContainText("Checking Codex");
-        await agents(page, [claude, codex(true)], "this PC");
+        await agents(page, [claude, codex("not-found", true)], "this PC");
         await expect(card).toContainText("Installing Codex");
-        await agents(
-          page,
-          [claude, row("codex", "not-signed-in", { installCommand: windowsInstallLine("codex") })],
-          "this PC",
-        );
+        await agents(page, [claude, codex("not-signed-in")], "this PC");
+        // The answer, not a look, says the install was checked.
+        await expect(card).toContainText("Installing Codex");
         await release(page, "installAgent", { result: "installed" });
         await expect(card).toContainText("Step 2 of 2");
         await expect(card.getByRole("button", { name: "Sign in" })).toBeEnabled();
         await expect(card).not.toContainText("Ready");
         await fits(card);
         expect(await calls(page)).toEqual(Array(2).fill({ type: "installAgent", agent: "codex" }));
+      });
+
+      test("a lost answer stays unknown until the engine shows progress, and is never sent again", async ({
+        page,
+      }) => {
+        await firstRun(page, [claude, codex()], "this PC", true, theme);
+        const card = agentRow(page, "codex");
+        await card.getByRole("button", { name: "Set up" }).click();
+        await expect(card).toContainText("Checking Codex");
+        await loseAnswer(page, "installAgent");
+        await expect(card).toContainText("Set up's answer didn't arrive");
+        await expect(card).not.toContainText("couldn't be started");
+        await expect(card.getByRole("button", { name: "Try again" })).toHaveCount(0);
+        await expect(card.getByRole("button", { name: "Set up" })).toBeDisabled();
+        await expect(card.getByRole("button", { name: "Check again" })).toBeEnabled();
+        await fitsZoomed(card);
+        // A look meanwhile says nothing of the install: still unknown.
+        await agents(page, [claude, codex("not-signed-in")], "this PC");
+        await expect(card).toContainText("Set up's answer didn't arrive");
+        await expect(card.getByRole("button", { name: "Sign in" })).toHaveCount(0);
+        // The engine's record shows the installer running, then done and checked.
+        await agents(page, [claude, codex("not-signed-in", true)], "this PC");
+        await expect(card).toContainText("Installing Codex");
+        await agents(page, [claude, codex("not-signed-in")], "this PC");
+        await expect(card.getByRole("button", { name: "Sign in" })).toBeEnabled();
+        expect(await calls(page)).toEqual([{ type: "installAgent", agent: "codex" }]);
       });
     });
   }
@@ -90,7 +152,14 @@ test.describe("F-792: Windows manual recovery and Settings", () => {
     const card = agentRow(page, "claude");
     await card.getByRole("button", { name: "Set up" }).click();
     await release(page, "installAgent", { result: "failed", reason: "cannot-start" });
-    await expect(card).toContainText("If scripts are blocked, use Anthropic");
+    await expect(card).toContainText("If PowerShell won't run it, follow Anthropic's Windows");
+    await expect(
+      card.getByRole("link", { name: "Download Anthropic's install.ps1" }),
+    ).toHaveAttribute("href", "https://claude.ai/install.ps1");
+    await expect(
+      card.getByRole("link", { name: "Anthropic's Windows instructions" }),
+    ).toHaveAttribute("href", "https://code.claude.com/docs/en/setup#install-on-native-windows");
+    await expect(card.locator("code")).toHaveText("& .\\install.ps1");
     await card.getByRole("button", { name: "Check again" }).click();
     await agents(
       page,
@@ -106,7 +175,7 @@ test.describe("F-792: Windows manual recovery and Settings", () => {
   test("returning shows progress without making another request", async ({ page }) => {
     await openFixture(page, "scene=main&" + OTTO_DISK + "&access=admin");
     await answers(page, { installAgent: "hold" });
-    await agents(page, [claude, codex(true)], "this PC");
+    await agents(page, [claude, codex("not-signed-in", true)], "this PC");
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
     await settings
@@ -115,7 +184,9 @@ test.describe("F-792: Windows manual recovery and Settings", () => {
       .click();
     await settings.locator('[data-machine="here"] .mh-open').click();
     await settings.getByRole("button", { name: "What your bots run on" }).click();
-    await expect(agentRow(page, "codex")).toContainText("Installing Codex");
+    const card = agentRow(page, "codex");
+    await expect(card).toContainText("Installing Codex");
+    await expect(card.getByRole("button", { name: "Sign in" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Set up both" })).toHaveCount(0);
     expect(await calls(page)).toEqual([]);
     await page.getByTestId("first-run").getByRole("button", { name: "Done" }).click();

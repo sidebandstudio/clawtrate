@@ -47,6 +47,12 @@ export const AGENT_FACTS: Readonly<
  */
 export const BY_HAND: readonly EngineAgentKind[] = ["opencode", "kiro", "copilot"];
 
+/** Each publisher's own Windows setup instructions, for an installer PowerShell won't run. */
+export const WINDOWS_HELP: Partial<Record<EngineAgentKind, string>> = {
+  claude: "https://code.claude.com/docs/en/setup#install-on-native-windows",
+  codex: "https://developers.openai.com/codex/cli",
+};
+
 /** How an install that didn't finish ended, first in its sentence. */
 export const INSTALL_ENDS: Partial<Record<Failure, (name: string, where: string) => string>> = {
   "download-failed": () => "The download didn't finish.",
@@ -99,8 +105,15 @@ export const FIRST_RUN_WORDS = {
     `Try again, or run ${name}'s command in ${shell}, then press Check again.`,
   otherInstall: "Another copy started the installer. Check again when it finishes.",
   installTimedOut: "The installer took too long.",
-  tryWindows: (reason: string, maker: string) =>
-    `${reason} Save the file below as install.ps1 in a new folder and run the command there in PowerShell. If scripts are blocked, use ${maker}'s other Windows setup options. Then press Check again.`,
+  // A saved PowerShell installer on Windows, set up by hand: its file, how to run it, and the
+  // publisher's own instructions for when PowerShell won't.
+  byHandWindows: (maker: string) =>
+    `To set it up yourself, download ${maker}'s install.ps1, open PowerShell in the folder you saved it to and run the command below. If PowerShell won't run it, follow ${maker}'s Windows instructions instead. Then press Check again.`,
+  downloadInstaller: (maker: string) => `Download ${maker}'s install.ps1`,
+  windowsHelp: (maker: string) => `${maker}'s Windows instructions`,
+  noAnswer: "Set up's answer didn't arrive",
+  noAnswerLine:
+    "The connection dropped before the engine answered, so the installer may still be running. Press Check again to see where it is.",
   slow: "Installing is taking longer than usual.",
   slowLine: "It may still finish by itself. Press Check again in a minute.",
   signInLater: (account: string) => `With your ${account}, in your browser.`,

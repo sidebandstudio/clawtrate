@@ -228,6 +228,15 @@
   cursor: pointer;
 }
 
+/* A saved installer's file and its publisher's help, each its own link. */
+.fr-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 10px 0 0;
+  font-size: var(--text-sm);
+}
+
 /* The agent's tile (agent-logo.css), at first run's size. */
 .fr-mark {
   width: 36px;
