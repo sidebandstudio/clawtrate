@@ -141,8 +141,6 @@
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
   - region "Bot settings":
-    - heading "About" [level=3]
-    - button "Instructions How it works, 4 lines · Personality, 1 line"
     - heading "More" [level=3]
     - button "Memory"
     - heading "Manage" [level=3]

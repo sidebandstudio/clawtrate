@@ -145,8 +145,8 @@ describe("a bot's Settings on the engine", () => {
       expect(html).not.toContain('data-testid="usage-row"');
       expect(html).not.toContain('data-bs="runs-on"');
       expect(html).not.toContain("gateway");
-      // What stays: the bot's instructions and its memory.
-      expect(html).toContain('data-bs="instructions"');
+      // What stays: its memory. Its instructions are the Work pane's Instructions tab.
+      expect(html).not.toContain('data-bs="instructions"');
       expect(html).toContain('data-bs="memory"');
       // Nothing of the bot's account or model while there is no binding to draw them from.
       expect(html).not.toContain('data-bs="account"');

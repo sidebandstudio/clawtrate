@@ -73,31 +73,29 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
     - status
-  - button "Attach files"
-  - textbox "Message Otto"
-  - button "Send" [disabled]
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
   - status
 - button "Close work panel"
 - dialog "Work":
-  - button "Back"
-  - heading "Settings" [level=2]
+  - button "Bot settings"
   - button "Close work panel"
-  - button "Change Otto's picture"
-  - heading "Otto" [level=2]:
-    - button "Otto. Rename": Otto
-  - button "Change Otto's label, home server operations": home server operations
-  - region "Bot settings":
-    - button "Back to settings"
-    - heading "Instructions" [level=3]
-    - button "About Otto's instructions"
-    - text: How it works
-    - textbox "How it works": "# How you work Keep answers short. Say what you changed and what you left. Ask before you delete anything."
-    - text: Personality
-    - textbox "Personality": Brisk and exact.
-    - paragraph: "Personality: couldn't check"
-    - text: "Clawtrate couldn't read Personality back: The gateway didn't answer. Your text is kept here. Check again only reads it."
-    - button "Check again"
-    - button "Discard changes"
-    - button "Save"
-  - status: "Personality: couldn't check"
+  - heading "Otto" [level=2]
+  - button "About changing Otto's name"
+  - paragraph: home server operations
+  - tablist "Work":
+    - tab "Library"
+    - tab "Instructions" [selected]
+    - tab "Details"
+    - tab "Computer"
+  - tabpanel "Instructions":
+    - strong: AGENTS.md
+    - text: Applies to all tasks
+    - button "Preview formatting"
+    - text: "# How you work Keep answers short. Say what you changed and what you left. Ask before you delete anything. Read only. Changing Otto's instructions needs admin access."
+    - button "Clawtrate guidance Read only"
+    - button "Personality SOUL.md"
+    - button "Memory MEMORY.md"
+  - status
 - status

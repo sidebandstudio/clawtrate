@@ -1,61 +1,7 @@
-- banner: Clawtrate
 - status
-- navigation "Bots":
-  - button "Search"
-  - button "Collapse sidebar"
-  - list:
-    - listitem:
-      - heading "Bots" [level=2]
-      - button "Fold all bots"
-      - 'button "Sort bots: Recent activity"'
-      - button "Add a bot"
-    - listitem:
-      - list "Bot list":
-        - listitem:
-          - button "Otto's chats" [expanded]
-          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
-          - button "New task with Otto"
-          - list "Otto's tasks":
-            - listitem:
-              - button "Main"
-            - listitem:
-              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
-              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
-            - listitem:
-              - button "Disk almost full on the media box"
-              - button "Settle Disk almost full on the media box"
-            - listitem:
-              - button "Weekly backup check, unread": Weekly backup check
-              - button "Settle Weekly backup check"
-            - listitem:
-              - button "Show 11 more"
-            - listitem:
-              - button "Settled"
-        - listitem:
-          - button "Juniper's chats"
-          - button "Juniper, 3 tasks, unread, research": Juniper research
-          - button "New task with Juniper"
-        - listitem:
-          - button "Marlow's chats"
-          - button "Marlow, editing": Marlow editing
-          - button "New task with Marlow"
-        - listitem:
-          - button "Pip's chats"
-          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
-          - button "New task with Pip"
-        - listitem:
-          - button "Quartermaster of the Family Calendar and Errands's chats"
-          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
-          - button "New task with Quartermaster of the Family Calendar and Errands"
-    - listitem:
-      - button "Show all 5 bots": All 5 bots
-  - status
-  - button "Routines"
-  - button "This Mac, running."
-  - button "Settings"
-- separator "Sidebar width"
 - region "Conversation":
-  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
   - button "Hide work panel" [pressed]
   - region "Transcript":
     - heading "Disk almost full on the media box" [level=1]
@@ -131,32 +77,31 @@
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
-- complementary "Work":
-  - separator "Work pane width"
-  - button "Back"
-  - heading "Settings" [level=2]
+- button "Close work panel"
+- dialog "Work":
+  - button "Bot settings"
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
-  - region "Bot settings":
-    - heading "About" [level=3]
-    - button "Instructions Not written yet"
-    - term: What it's for
-    - definition:
-      - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.
-    - heading "Model" [level=3]
-    - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
-    - 'button "Model: Codex''s default"': Codex's default
-    - heading "Permissions" [level=3]
-    - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
-    - switch "Ask before changes"
-    - heading "More" [level=3]
-    - button "Memory"
-    - heading "Manage" [level=3]
-    - button "Duplicate…"
-    - button "Export…"
-    - button "Delete bot…"
+  - tablist "Work":
+    - tab "Library"
+    - tab "Instructions" [selected]
+    - tab "Details"
+    - tab "Computer"
+  - tabpanel "Instructions":
+    - strong: AGENTS.md
+    - text: Applies to all tasks
+    - button "Preview formatting"
+    - textbox "Edit AGENTS.md":
+      - /placeholder: Tell Otto how to work…
+      - text: "# How you work Keep answers short. Say what you changed and what you left. Ask before you delete anything."
+    - status: Type to edit
+    - button "Cancel" [disabled]
+    - button "Save" [disabled]
+    - button "Clawtrate guidance Read only"
+    - button "Personality SOUL.md"
+    - button "Memory MEMORY.md"
   - status
 - status

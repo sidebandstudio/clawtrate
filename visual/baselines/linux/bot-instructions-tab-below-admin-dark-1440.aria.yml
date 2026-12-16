@@ -8,50 +8,39 @@
       - heading "Bots" [level=2]
       - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
-      - button "Add a bot"
     - listitem:
       - list "Bot list":
         - listitem:
           - button "Otto's chats" [expanded]
           - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
-          - button "New task with Otto"
           - list "Otto's tasks":
             - listitem:
               - button "Main"
             - listitem:
               - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
-              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
             - listitem:
               - button "Disk almost full on the media box"
-              - button "Settle Disk almost full on the media box"
             - listitem:
               - button "Weekly backup check, unread": Weekly backup check
-              - button "Settle Weekly backup check"
             - listitem:
               - button "Show 11 more"
-            - listitem:
-              - button "Settled"
         - listitem:
           - button "Juniper's chats"
           - button "Juniper, 3 tasks, unread, research": Juniper research
-          - button "New task with Juniper"
         - listitem:
           - button "Marlow's chats"
           - button "Marlow, editing": Marlow editing
-          - button "New task with Marlow"
         - listitem:
           - button "Pip's chats"
           - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
-          - button "New task with Pip"
         - listitem:
           - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
-          - button "New task with Quartermaster of the Family Calendar and Errands"
     - listitem:
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "This Mac, running."
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
@@ -127,28 +116,30 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
     - status
-    - alert:
-      - paragraph: Otto's folder is missing.
-      - paragraph: Put it back at /Volumes/Work/Clawtrate/bots/otto, or remove Otto.
-      - button "Check again"
-      - button "Remove bot…"
-  - button "Attach files"
-  - textbox "Message Otto"
-  - button "Send" [disabled]
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
   - status
 - complementary "Work":
   - separator "Work pane width"
-  - button "Back"
-  - heading "Settings" [level=2]
+  - button "Bot settings"
   - button "Close work panel"
-  - button "Change Otto's picture"
-  - heading "Otto" [level=2]:
-    - button "Otto. Rename": Otto
-  - button "Change Otto's label, home server operations": home server operations
-  - region "Bot settings":
-    - button "Back to settings"
-    - heading "Instructions" [level=3]
-    - button "About Otto's instructions"
-    - alert: Otto's folder is missing. Put it back at /Volumes/Work/Clawtrate/bots/otto, or remove Otto.
+  - heading "Otto" [level=2]
+  - button "About changing Otto's name"
+  - paragraph: home server operations
+  - tablist "Work":
+    - tab "Library"
+    - tab "Instructions" [selected]
+    - tab "Details"
+    - tab "Computer"
+  - tabpanel "Instructions":
+    - strong: AGENTS.md
+    - text: Applies to all tasks
+    - button "Preview formatting"
+    - button "Expand editor"
+    - text: "# How you work Keep answers short. Say what you changed and what you left. Ask before you delete anything. Read only. Changing Otto's instructions needs admin access."
+    - button "Clawtrate guidance Read only"
+    - button "Personality SOUL.md"
+    - button "Memory MEMORY.md"
   - status
 - status
