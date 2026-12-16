@@ -566,6 +566,34 @@ describe("the Windows control channel", () => {
     expect(readFileSync(join(home, CONTROL_FILE), "utf8")).toBe(other);
   });
 
+  it("keeps the port it kept when a start fails at its control file", async () => {
+    const home = join(tempDir("control-windows-"), "home");
+    const fixedPort = { fallback: await freePort(), free: async () => true };
+    const serve = (port?: number) =>
+      startEngine({
+        home,
+        ownerSecret: SECRET,
+        agents: agents(),
+        env: {},
+        clock: manualClock(),
+        control: { platform: "win32" },
+        fixedPort,
+        ...(port === undefined ? {} : { port }),
+      });
+    const first = await serve();
+    await first.close();
+    // Another program's file at the control file's place fails a start on another port.
+    const other = join(home, CONTROL_FILE);
+    writeFileSync(other, "another program's\n");
+    await expect(serve(await freePort())).rejects.toThrow(
+      `${other} is not the engine's control file; it is left as it is.`,
+    );
+    unlinkSync(other);
+    const again = await serve();
+    onTestFinished(() => again.close());
+    expect(again.port).toBe(first.port);
+  });
+
   it("reads only a control file the engine could have written, and finds no engine without one", async () => {
     const home = tempDir("control-windows-");
     const path = join(home, CONTROL_FILE);

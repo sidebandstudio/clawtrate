@@ -362,13 +362,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       throw new PortTakenError(port);
     }
     const recorded = tunnelRecorded(options.control);
+    /** Whether the start has done all it does: one that fails keeps the port kept before it. */
+    let running = false;
     /**
      * The port is kept while something points at it (a device session, an entry or a leftover of
      * the tunnel on record) and forgotten once nothing does.
      */
     const settlePort = (): void => {
       try {
-        if (server === undefined || record === undefined) return;
+        if (!running || server === undefined || record === undefined) return;
         const needed =
           fixedPort !== undefined ||
           record.deviceRows().all().length > 0 ||
@@ -440,7 +442,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       throw fixed !== undefined && taken ? new PortTakenError(fixed) : error;
     });
     tunnel?.listening(server.port);
-    settlePort();
     // On the local network again when it was on, with the key and certificate kept: a taken port or
     // a missing certificate is said, and the engine serves on as it does without it.
     await lan?.start();
@@ -507,6 +508,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     scheduler = createCheckInScheduler({ record, clock });
     scheduler.start();
     // No agent program is looked at until a client follows the shell.
+    running = true;
+    settlePort();
   } catch (error) {
     await shutDown();
     throw error;
