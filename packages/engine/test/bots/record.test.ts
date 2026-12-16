@@ -1651,7 +1651,8 @@ describe("bots in the record", () => {
     const elsewhere = { ...given, ino: given.ino + 1n };
     expect(refused(() => moveBot(root, "found", "found-2", {}, elsewhere))).toBe("unavailable");
     expect(existsSync(join(root, "found-2"))).toBe(false);
-    // Another folder takes its path as it is moved: it lands at the new id, with nothing written.
+    // Another folder takes its path within the rename itself, after the last look: it lands at the
+    // new id, with nothing written.
     const other = join(root, ".other");
     cpSync(folder, other, { recursive: true });
     let swapped = false;
@@ -1660,6 +1661,8 @@ describe("bots in the record", () => {
         swapped = true;
         renameSync(from, join(root, ".given"));
         renameSync(other, from);
+        // As POSIX renames onto the empty folder at the new id: this one try lands everywhere.
+        rmdirSync(to);
       }
       renameSync(from, to);
     };
@@ -1671,6 +1674,88 @@ describe("bots in the record", () => {
     renameSync(join(root, ".given"), folder);
     expect(moveBot(root, "found", "found-2", {}, given).id).toBe("found-2");
     expect(lstatSync(join(root, "found-2"), { bigint: true }).ino).toBe(given.ino);
+  });
+
+  // Another folder takes the bot's path between the check and a rename: just after the new id is
+  // taken, while a folder held by another program is waited for, or once the new id's empty folder
+  // was taken away so the rename could land there.
+  for (const when of [
+    "the new id is taken",
+    "a held folder is waited for",
+    "the new id is cleared",
+  ]) {
+    it(`leaves a folder put in place of the given one as ${when} at its path, untouched`, () => {
+      const root = tempDir("bots-");
+      createBot(root, { id: "found", name: "Found", job: "", agent: "claude" });
+      const folder = join(root, "found");
+      const json = readFileSync(join(folder, "bot.json"), "utf8");
+      const entry = lstatSync(folder, { bigint: true });
+      const given = { dev: entry.dev, ino: entry.ino };
+      const other = join(root, ".other");
+      mkdirSync(other);
+      writeFileSync(join(other, "notes.md"), "another folder's\n");
+      const was = everyEntry(other);
+      let swapped = false;
+      const swap = () => {
+        swapped = true;
+        renameSync(folder, join(root, ".given"));
+        renameSync(other, folder);
+      };
+      const landed = join(root, "found-2");
+      const stat = (path: string) => {
+        const seen = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+        if (when === "the new id is taken" && !swapped && path === landed) swap();
+        return seen;
+      };
+      let renames = 0;
+      const rename = (from: string, to: string) => {
+        renames += 1;
+        if (when !== "the new id is taken" && !swapped) {
+          swap();
+          const code = when === "a held folder is waited for" ? "EBUSY" : "EPERM";
+          throw Object.assign(new Error(`${code}: rename`), { code });
+        }
+        renameSync(from, to);
+      };
+      let code: unknown = "moved";
+      try {
+        moveBot(root, "found", "found-2", { stat, rename }, given);
+      } catch (error) {
+        code = (error as { code?: unknown }).code;
+      }
+      expect(swapped).toBe(true);
+      expect(code).toBe("unavailable");
+      // The folder that took the path is still there, as it was; the new id holds nothing.
+      expect(everyEntry(folder)).toEqual(was);
+      expect(existsSync(landed)).toBe(false);
+      expect(renames).toBe(when === "the new id is taken" ? 0 : 1);
+      expect(readFileSync(join(root, ".given", "bot.json"), "utf8")).toBe(json);
+    });
+  }
+
+  it("reads a moved bot's bot.json only in the folder it was given, and moves nothing else", () => {
+    const root = tempDir("bots-");
+    createBot(root, { id: "found", name: "Found", job: "", agent: "claude" });
+    createBot(root, { id: "other", name: "Other", job: "", agent: "claude" });
+    const folder = join(root, "found");
+    const entry = lstatSync(folder, { bigint: true });
+    const given = { dev: entry.dev, ino: entry.ino };
+    const was = [everyEntry(folder), everyEntry(join(root, "other"))];
+    // Once the check finds the folder given at its path, another bot's folder takes it.
+    let swapped = false;
+    const stat = (path: string) => {
+      const seen = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      if (!swapped && path === folder && seen?.ino === given.ino) {
+        swapped = true;
+        renameSync(folder, join(root, ".given"));
+        renameSync(join(root, "other"), folder);
+      }
+      return seen;
+    };
+    expect(() => moveBot(root, "found", "found-2", { stat }, given)).toThrow();
+    expect(swapped).toBe(true);
+    expect(existsSync(join(root, "found-2"))).toBe(false);
+    expect([everyEntry(join(root, ".given")), everyEntry(folder)]).toEqual(was);
   });
 
   it("writes a moved bot's files only in the folder it checked, though another takes the new path after the check", () => {

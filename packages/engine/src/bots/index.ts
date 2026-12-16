@@ -359,11 +359,23 @@ function releaseClaim(claim: Claim, calls: FolderCalls): void {
  * claim. Where a folder cannot be renamed onto another (Windows), the claim is removed and the
  * rename made at once. A rename refused while the folder may be held is tried again a few times.
  * Something other than the claim at the name fails as unavailable and stays; any other failure is
- * the rename's own, and the claim is removed while it is still the folder made.
+ * the rename's own, and the claim is removed while it is still the folder made. `before` runs ahead
+ * of each try: when it throws, nothing is renamed, the claim goes the same way, and that is thrown.
  */
-function renameOntoClaim(from: string, claim: Claim, calls: FolderCalls): void {
+function renameOntoClaim(
+  from: string,
+  claim: Claim,
+  calls: FolderCalls,
+  before: () => void = () => {},
+): void {
   let ours = true;
   for (let retries = 0; ;) {
+    try {
+      before();
+    } catch (error) {
+      if (ours) releaseClaim(claim, calls);
+      throw error;
+    }
     try {
       calls.rename(from, claim.path);
       return;
@@ -389,10 +401,11 @@ function renameOntoClaim(from: string, claim: Claim, calls: FolderCalls): void {
 
 /**
  * Moves a bot to the folder `to`, which must be free, and gives it that id. With `checked`, the ids
- * of the folder its caller checked, the folder at `from` must be that one, or nothing is moved, and
- * the folder that lands at `to` must be it too, or nothing is written in it. Its `bot.json` and the
- * repair after are held to those ids at every step: another folder put at `to` meanwhile gets
- * nothing.
+ * of the folder its caller checked, the folder at `from` must be that one before its `bot.json` is
+ * read and before each try at the rename, or nothing is moved: another folder put at its path stays
+ * there as it is. The folder that lands at `to` must be it too, or nothing is written in it. Its
+ * `bot.json` and the repair after are held to those ids at every step: another folder put at `to`
+ * meanwhile gets nothing.
  */
 export function moveBot(
   root: string,
@@ -403,10 +416,13 @@ export function moveBot(
 ): Bot {
   return guard(label(from), () => {
     const calls = { ...SYSTEM_CALLS, ...given };
-    const { folder, bot } = openBot(root, from);
     const changed = () => new BotError("unavailable", "the folder changed while it was moved");
-    if (checked !== undefined && !sameIds(calls.stat(folder), checked)) throw changed();
-    renameOntoClaim(folder, claimExact(root, to, calls), calls);
+    const source = () => {
+      if (checked !== undefined && !sameIds(calls.stat(join(root, from)), checked)) throw changed();
+    };
+    source();
+    const { folder, bot } = openBot(root, from, "write", checked);
+    renameOntoClaim(folder, claimExact(root, to, calls), calls, source);
     if (checked !== undefined && !sameIds(calls.stat(join(root, to)), checked)) throw changed();
     // Adopted under a new id, open to everyone.
     const { closedTo: _closedTo, ...open } = bot;
