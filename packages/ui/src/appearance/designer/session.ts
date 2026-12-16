@@ -120,7 +120,7 @@ export type DesignerState = Draft & {
   /** New was pressed: the next question makes a new theme rather than refining one. */
   fresh: boolean;
   /** The themes this designer saved or changed, newest last, each with what puts back the one before. */
-  kept: (KeptTheme & { turn: number })[];
+  kept: (KeptTheme & { turn: number; updated?: true })[];
 };
 
 export const canSuggest = (state: DesignerState) =>
@@ -434,7 +434,13 @@ export function createDesignerSession(
       fresh: false,
       kept: [
         ...state.kept,
-        { name: kept.name, undo: kept.undo, ...(kept.live ? { live: kept.live } : {}), turn: id },
+        {
+          name: kept.name,
+          undo: kept.undo,
+          ...(kept.live ? { live: kept.live } : {}),
+          ...(updated ? { updated: true as const } : {}),
+          turn: id,
+        },
       ],
     });
     return { kept, turn: id };
