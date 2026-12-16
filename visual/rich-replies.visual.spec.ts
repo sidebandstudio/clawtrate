@@ -158,7 +158,7 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
       }
       await expect(page).toHaveScreenshot(`rich-drawing-dark-${size.name}.png`);
     });
-    test("F-065: in dark mode a drawing shorter than its frame sits on its card, white only behind its own box", async ({
+    test("F-065: in dark mode a drawing shorter than its frame sits on its card, white only behind its own box, and words beside it read light", async ({
       page,
     }) => {
       await reply(page, drawing);
@@ -174,6 +174,7 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
       );
       expect(behind).not.toContain("rgb(255, 255, 255)");
       await expect(svg).toHaveCSS("background-color", "rgb(255, 255, 255)");
+      await expect(frame.contentFrame().locator("body")).not.toHaveCSS("color", "rgb(0, 0, 0)");
     });
     test("F-065: in dark mode a drawing with no fill or background of its own stays black on white", async ({
       page,
