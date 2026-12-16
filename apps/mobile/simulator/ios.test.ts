@@ -6294,7 +6294,8 @@ describe("the iOS app", () => {
         if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
         onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Ada"]));
         const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
-        const key = await engineTask(engine.url, engine.credential, ada!, "Paste the screenshot");
+        const first = "Paste the screenshot";
+        const key = await engineTask(engine.url, engine.credential, ada!, first);
         const folder = mkdtempSync(join(tmpdir(), "clawtrate-ios-paste-"));
         onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
         const png = join(folder, "shot.png");
@@ -6345,8 +6346,10 @@ describe("the iOS app", () => {
             waitFor({ ...field, text: lit(words) }, 15_000),
           ]);
           await shoot("engine-paste-image", "dark");
-          // Nothing is sent until Send.
-          expect(await engineSent(engine.url, engine.credential, key)).toEqual([]);
+          // Nothing is sent until Send: the task has only the message it was made with.
+          expect(
+            (await engineSent(engine.url, engine.credential, key)).map((sent) => sent.text),
+          ).toEqual([first]);
         } finally {
           simctlOnce(["ui", env.device, "appearance", "light"]);
         }
