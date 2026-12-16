@@ -3954,6 +3954,9 @@ export async function film(name: string, act: () => Promise<void>) {
       await new Promise((resolve) => setTimeout(resolve, 500));
       await act();
       await new Promise((resolve) => setTimeout(resolve, 800));
+      // A film that ended early would show the move's start as all of it.
+      if (recorder.exitCode !== null || recorder.signalCode !== null)
+        throw new Error("recordVideo stopped before the move ended.");
     } finally {
       recorder.kill("SIGINT");
       await ended;
