@@ -106,7 +106,7 @@ describe("a bot's Notifications row", () => {
     expect(html).toContain('aria-checked="true"');
   });
 
-  it("F-786 while notifications are off on this Mac, the bot switch keeps its value, is disabled and says why", () => {
+  it("F-788 while notifications are off on this Mac, the bot switch keeps its value, is disabled and says why", () => {
     const htmlOn = row({ ...ON, enabled: false, system: "off" });
     expect(htmlOn).toContain('data-inactive="true"');
     expect(htmlOn).toContain('aria-checked="true"');

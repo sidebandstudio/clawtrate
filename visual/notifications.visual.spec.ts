@@ -328,7 +328,7 @@ test.describe("quiet hours", () => {
 test.describe("notifications on this Mac", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("F-786: on by default above quiet hours; off keeps quiet hours, bot and task values and shows them disabled", async ({
+  test("F-788: on by default above quiet hours; off keeps quiet hours, bot and task values and shows them disabled", async ({
     page,
   }) => {
     const settings = await conversationSettings(page, "quiet");
@@ -367,7 +367,7 @@ test.describe("notifications on this Mac", () => {
     await expect(to).toBeEnabled();
   });
 
-  test("F-786: a failed toggle puts Notifications on this Mac back and says so; absent in web preview", async ({
+  test("F-788: a failed toggle puts Notifications on this Mac back and says so; absent in web preview", async ({
     page,
   }) => {
     const settings = await conversationSettings(page, "failing");
@@ -379,7 +379,7 @@ test.describe("notifications on this Mac", () => {
     await expect(web.getByTestId("device-notifications")).toHaveCount(0);
   });
 
-  test("F-786: while off on this Mac, a bot's switch and a task's choice keep their values and show disabled", async ({
+  test("F-788: while off on this Mac, a bot's switch and a task's choice keep their values and show disabled", async ({
     page,
   }) => {
     await openFixture(page, `${PANE}&notify=bot-off`);
@@ -929,7 +929,7 @@ for (const size of [WIDE, PHONE]) {
         await picture(page, `quiet-hours-${name}-dark-${size.name}.png`);
       });
 
-    test(`F-786: Notifications on this Mac off in Settings › General, ${size.name}`, async ({
+    test(`F-788: Notifications on this Mac off in Settings › General, ${size.name}`, async ({
       page,
     }) => {
       const settings = await conversationSettings(page, "quiet");

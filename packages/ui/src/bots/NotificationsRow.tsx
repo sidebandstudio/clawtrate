@@ -132,7 +132,7 @@ export function NotificationsRow({
 }
 
 /**
- * Notifications on this device and quiet hours (F-203, F-368, F-786), in Settings › General, under
+ * Notifications on this device and quiet hours (F-203, F-368, F-788), in Settings › General, under
  * Notifications. Each change is kept at once; one that isn't kept puts the row back and says so.
  */
 export function QuietHoursRow({ announce }: { announce: (text: string) => void }) {

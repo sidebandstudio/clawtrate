@@ -1037,7 +1037,7 @@ describe("a task's own setting (section 8)", () => {
   });
 });
 
-describe("notifications on this device (F-786)", () => {
+describe("notifications on this device (F-788)", () => {
   const choice = (key: string, on: boolean): TaskNotifyChoice => ({
     gatewayId: GATEWAY,
     taskKey: key,
@@ -1045,7 +1045,7 @@ describe("notifications on this device (F-786)", () => {
     on,
   });
 
-  it("F-786 off silences every event for every bot and task, including tasks set to On", () => {
+  it("F-788 off silences every event for every bot and task, including tasks set to On", () => {
     const before = state({
       marlow: [running(A), running("agent:marlow:c")],
       pip: [running(B), running("agent:pip:d")],
@@ -1069,7 +1069,7 @@ describe("notifications on this device (F-786)", () => {
     ).toEqual([]);
   });
 
-  it("F-786 turning off suppresses held Finished. notices, replays nothing on re-enable, and resumes on the next move", () => {
+  it("F-788 turning off suppresses held Finished. notices, replays nothing on re-enable, and resumes on the next move", () => {
     let view: NoticeView = { ...VIEW, enabled: true };
     const shown: TaskNotice[] = [];
     const timers: (() => void)[] = [];

@@ -736,7 +736,7 @@ describe("the desktop host's notifications", () => {
     expect(writes).toEqual([fileOf(["marlow", "pip"])]);
   });
 
-  it("F-202 F-203 F-367 F-786 each of the seven channels answers only the app's own page; anything else gets nothing", async () => {
+  it("F-202 F-203 F-367 F-788 each of the seven channels answers only the app's own page; anything else gets nothing", async () => {
     const run = await host({ focused: true });
     const handlers = new Map<string, (caller: string, ...args: unknown[]) => unknown>();
     serveNotifications(run.notifications, (caller: string) => caller === "app", {
@@ -1124,7 +1124,7 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     expect(run.shown.map((each) => each.text.title)).toEqual(["Marlow"]);
   });
 
-  it("F-203 F-786 an older file with only the bots' switches is enabled, quiet hours off and no task's own setting", () => {
+  it("F-203 F-788 an older file with only the bots' switches is enabled, quiet hours off and no task's own setting", () => {
     expect(readNotificationFile(JSON.stringify({ off: ["pip"] }))).toEqual({
       enabled: true,
       off: ["pip"],
@@ -1133,7 +1133,7 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     });
   });
 
-  it("F-203 F-367 F-786 the file is read field by field: what is unknown, of the wrong kind or out of range is as its default, never the whole file", () => {
+  it("F-203 F-367 F-788 the file is read field by field: what is unknown, of the wrong kind or out of range is as its default, never the whole file", () => {
     const good = { gateway: GATEWAY, key: "agent:marlow:a", session: "s-1", on: false };
     expect(
       readNotificationFile(
@@ -1185,7 +1185,7 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     expect(run.written).toEqual([fileOf(["pip"], { quiet: NIGHT, tasks: own })]);
   });
 
-  it("F-203 F-367 F-786 the most the file can hold, at every bound at once, fits MAX_NOTIFICATION_FILE_BYTES", () => {
+  it("F-203 F-367 F-788 the most the file can hold, at every bound at once, fits MAX_NOTIFICATION_FILE_BYTES", () => {
     const longest = (n: number, size: number) => `${n}`.padStart(size, "~");
     const most = notificationFileText({
       enabled: false,
@@ -1304,11 +1304,11 @@ describe("a task's own setting on the desktop host (docs/design/notifications.md
   });
 });
 
-describe("notifications on this Mac (F-786)", () => {
+describe("notifications on this Mac (F-788)", () => {
   const NIGHT = { on: true, from: { hour: 22, minute: 0 }, to: { hour: 8, minute: 0 } };
   const OWN = [{ ...TARGET_A, on: true }];
 
-  it("F-786 on by default; off silences every event, bot and task, even tasks set to On", async () => {
+  it("F-788 on by default; off silences every event, bot and task, even tasks set to On", async () => {
     const run = await host({ file: fileOf(["marlow"], { tasks: OWN }) });
     expect((await run.notifications.get()).enabled).toBe(true);
     const off = await run.notifications.setEnabled(false);
@@ -1338,7 +1338,7 @@ describe("notifications on this Mac (F-786)", () => {
     expect(run.shown).toEqual([]);
   });
 
-  it("F-786 turning off keeps bots, tasks and quiet hours; turning back on restores them without replaying", async () => {
+  it("F-788 turning off keeps bots, tasks and quiet hours; turning back on restores them without replaying", async () => {
     const run = await host({ file: fileOf(["pip"], { quiet: NIGHT, tasks: OWN }), at: at(12) });
     await run.notifications.setEnabled(false);
     expect(await run.notifications.get()).toMatchObject({
@@ -1365,7 +1365,7 @@ describe("notifications on this Mac (F-786)", () => {
     expect(run.shown.map((each) => each.text.title)).toEqual(["Marlow"]);
   });
 
-  it("F-786 turning off while a Finished. waits suppresses it, and rejects non-boolean values", async () => {
+  it("F-788 turning off while a Finished. waits suppresses it, and rejects non-boolean values", async () => {
     const run = await host();
     run.notifications.update(state([task("agent:marlow:a")]), true);
     run.notifications.update(state([task("agent:marlow:a", { status: "done" })]), true);
@@ -1382,7 +1382,7 @@ describe("notifications on this Mac (F-786)", () => {
     expect(run.written).toHaveLength(writes);
   });
 
-  it("F-786 a failed write leaves enabled unchanged and fires no change event", async () => {
+  it("F-788 a failed write leaves enabled unchanged and fires no change event", async () => {
     const run = await host({ write: () => Promise.reject(new Error("disk full")) });
     await expect(run.notifications.setEnabled(false)).rejects.toThrow("disk full");
     expect((await run.notifications.get()).enabled).toBe(true);
