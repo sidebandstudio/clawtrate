@@ -112,8 +112,8 @@ const named = ([first, second, ...rest]: string[]) =>
 
 /**
  * What the sheet says and offers in `update`'s phase, or null while there is nothing to say: a
- * check under way, or the engine on the newest release. `computer` is the machine's name and
- * `working` the bots at work.
+ * check under way, or a check that found the engine on the newest release. `computer` is the
+ * machine's name and `working` the bots at work.
  */
 export function updateView(
   update: EngineUpdateState,
@@ -122,8 +122,15 @@ export function updateView(
   const one = working.length === 1;
   switch (update.phase) {
     case "checking":
-    case "current":
       return null;
+    case "current":
+      return update.asked
+        ? {
+            title: `The engine is on ${update.current}, the newest release.`,
+            line: "A newer engine isn't out yet.",
+            secondary: [],
+          }
+        : null;
     case "available": {
       const title = `Engine ${update.newest} is available`;
       if (working.length === 0)

@@ -2150,6 +2150,13 @@ describe("F-791: Update engine in iPhone Settings", () => {
       buttons: [],
     },
     {
+      name: "already on the newest, as another device updated it first",
+      update: { phase: "current", current: "1.2.0", asked: true },
+      title: "The engine is on 1.2.0, the newest release.",
+      line: "A newer engine isn't out yet.",
+      buttons: [],
+    },
+    {
       name: "rolled back",
       update: { phase: "rolled-back", version: "1.0.0" },
       title: "The new engine didn't start, so Garden Mac went back to 1.0.0.",
@@ -2157,42 +2164,42 @@ describe("F-791: Update engine in iPhone Settings", () => {
     },
     {
       name: "failed: not packaged",
-      update: { phase: "failed", reason: "not-packaged" },
+      update: { phase: "failed", reason: "not-packaged", asked: true },
       title: "Couldn't update the engine.",
       line: "This engine wasn't installed from a release, so update it the way it was installed.",
       buttons: [],
     },
     {
       name: "failed: an engine from before updates from the app",
-      update: { phase: "failed", reason: "not-available" },
+      update: { phase: "failed", reason: "not-available", asked: true },
       title: "Couldn't update the engine.",
       line: "This engine is too old to update from the app, so run clawtrate-engine update on Garden Mac once.",
       buttons: [],
     },
     {
       name: "failed: a computer that can't run the update outside the engine",
-      update: { phase: "failed", reason: "not-supported" },
+      update: { phase: "failed", reason: "not-supported", asked: true },
       title: "Couldn't update the engine.",
       line: "Garden Mac can't update its engine from the app, so run clawtrate-engine update there.",
       buttons: [],
     },
     {
       name: "failed: no update server",
-      update: { phase: "failed", reason: "no-feed" },
+      update: { phase: "failed", reason: "no-feed", asked: true },
       title: "Couldn't update the engine.",
       line: "Couldn't reach the update server.",
       buttons: [again],
     },
     {
       name: "failed: run as an administrator",
-      update: { phase: "failed", reason: "root" },
+      update: { phase: "failed", reason: "root", asked: true },
       title: "Couldn't update the engine.",
       line: "The engine runs as an administrator account, so it can't update itself.",
       buttons: [],
     },
     {
       name: "failed: not back",
-      update: { phase: "failed", reason: "not-running" },
+      update: { phase: "failed", reason: "not-running", asked: true },
       state: { connection: { ...managing, status: "reconnecting" } },
       title: "Couldn't update the engine.",
       line: "The engine hasn't come back after 5 minutes.",
@@ -2230,7 +2237,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
     const view = open(available);
     press(view.renderer, "engine-update-open");
     press(view.renderer, "engine-update-start");
-    view.set({ engineUpdate: { phase: "failed", reason: "not-supported" } });
+    view.set({ engineUpdate: { phase: "failed", reason: "not-supported", asked: true } });
     const line = visible(view.renderer, "engine-update-line")[0]!;
     expect(textOf(line)).toBe(
       "Garden Mac can't update its engine from the app, so run clawtrate\u2011engine update there.",
@@ -2239,6 +2246,17 @@ describe("F-791: Update engine in iPhone Settings", () => {
       "Garden Mac can't update its engine from the app, so run clawtrate-engine update there.",
     );
     act(() => view.renderer.unmount());
+  });
+
+  it("an update's failure shows when Settings mounts again and asks nothing over it; a check's does not", () => {
+    const asked = open({ phase: "failed", reason: "no-feed", asked: true });
+    expect(asked.checks()).toBe(0);
+    expect(said(asked.renderer, "engine-update-row-line")).toEqual(["Couldn't update the engine."]);
+    act(() => asked.renderer.unmount());
+    const checked = open({ phase: "failed", reason: "no-feed" });
+    expect(checked.checks()).toBe(1);
+    expect(visible(checked.renderer, "engine-update-open")).toEqual([]);
+    act(() => checked.renderer.unmount());
   });
 
   it("an end, once seen, is put away when the sheet or Settings closes; an offer or a wait stays", () => {

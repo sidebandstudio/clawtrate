@@ -2139,6 +2139,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     current: object<Extract<EngineUpdateState, { phase: "current" }>>()({
       phase: ENUM,
       current: NAME,
+      asked: FLAG,
     }),
     waiting: object<Extract<EngineUpdateState, { phase: "waiting" }>>()({ phase: ENUM }),
     updating: object<Extract<EngineUpdateState, { phase: "updating" }>>()({ phase: ENUM }),
@@ -2156,6 +2157,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     failed: object<Extract<EngineUpdateState, { phase: "failed" }>>()({
       phase: ENUM,
       reason: ENUM,
+      asked: FLAG,
     }),
   }),
   showChannelChats: FLAG,

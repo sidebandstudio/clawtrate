@@ -901,7 +901,8 @@ const START_AGAIN = "To start it: clawtrate-engine service install";
  * with `previous` as it was, and waited for again: back on `from` is `rolled-back`, and not even
  * that `not-running`. Gives whether a service runs `to` now, or false when there is none. Once it
  * has given, the switch has happened: nothing after it changes the answer. `back` is for
- * `update --back`, whose `to` is the version kept from before.
+ * `update --back`, whose `to` is the version kept from before. With `home`, a service that runs
+ * another home is left running: its turns were never asked about.
  */
 async function switchTo(
   options: UpdateOptions,
@@ -910,13 +911,15 @@ async function switchTo(
   to: string,
   wait: number,
   back = false,
+  home?: string,
 ): Promise<boolean> {
   const service = packagedService({ platform: options.platform, ...options.service }, root);
   const kept = previousOf(root);
   // `previous` first: once `current` moves, the version it leaves is already kept.
   swapLink(root, PREVIOUS_LINK, from);
   swapLink(root, CURRENT_LINK, to);
-  if (service === undefined) return false;
+  if (service === undefined || (home !== undefined && !sameFolder(service.home, home)))
+    return false;
   if (await cameUp(service, to, options.ask, wait)) return true;
   swapLink(root, CURRENT_LINK, from);
   if (kept === undefined) rmSync(join(root, PREVIOUS_LINK), { force: true });
@@ -940,11 +943,17 @@ async function switchTo(
 
 /** `update`, `update --back` or `update --check`, as `argv` says. */
 export async function runUpdate(options: UpdateOptions): Promise<void> {
-  let values: { back?: boolean; check?: boolean; json?: boolean };
+  // `--home` is what `engine.update` adds: the update restarts a service only when it runs that home.
+  let values: { back?: boolean; check?: boolean; json?: boolean; home?: string };
   try {
     ({ values } = parseArgs({
       args: [...options.argv],
-      options: { back: { type: "boolean" }, check: { type: "boolean" }, json: { type: "boolean" } },
+      options: {
+        back: { type: "boolean" },
+        check: { type: "boolean" },
+        json: { type: "boolean" },
+        home: { type: "string" },
+      },
       strict: true,
       allowPositionals: false,
     }));
@@ -966,7 +975,7 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
     letGo = takeLock(root);
     tidy(root);
     if (values.back === true) await goBack(options, root, waits.up, say, answer);
-    else await update(options, root, waits, say, answer);
+    else await update(options, root, waits, say, answer, values.home);
   } catch (error) {
     // An error of the computer's own may name a path the feed gave: only the fixed sentence is said.
     throw error instanceof Refusal ? error : refuse("failed");
@@ -1041,6 +1050,7 @@ async function update(
   waits: typeof UPDATE_WAITS,
   say: Say,
   answer: Answer,
+  home: string | undefined,
 ): Promise<void> {
   const { fetch, version: from } = options;
   const release = await newerRelease(options, waits, say, answer);
@@ -1074,7 +1084,7 @@ async function update(
     }
   }
   // 10 and 11.
-  const running = await switchTo(options, root, from, to, waits.up);
+  const running = await switchTo(options, root, from, to, waits.up, false, home);
   tidy(root);
   say(
     running

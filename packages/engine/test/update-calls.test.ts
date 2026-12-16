@@ -42,7 +42,8 @@ describe("engine.update", () => {
     expect(starts).toEqual([]);
     const now = calls["engine.update"]!({ now: true }, signal);
     await expect.poll(() => starts.length).toBe(1);
-    expect(starts[0]!.args).toEqual(["--json"]);
+    // The home goes with it: a service that runs another home is not restarted.
+    expect(starts[0]!.args).toEqual(["--home", "/engine/home", "--json"]);
     expect(starts[0]!.home).toBe("/engine/home");
     starts[0]!.answer('{"updated":false,"current":"1.0.0"}\n');
     expect(await now).toEqual({ value: { result: "current", current: "1.0.0" } });
@@ -69,6 +70,19 @@ describe("engine.update", () => {
     running = false;
     void calls["engine.update"]!({}, signal);
     await expect.poll(() => starts.length).toBe(2);
+  });
+
+  it("answers an update waiting for this engine's restart again, starting nothing", async () => {
+    const { start, starts } = standIn();
+    const calls = callers(start);
+    const first = calls["engine.update"]!({}, signal);
+    await expect.poll(() => starts.length).toBe(1);
+    starts[0]!.answer('{"updated":true,"from":"1.0.0","to":"2.0.0"}\n');
+    const installed = { value: { result: "updated", from: "1.0.0", to: "2.0.0" } };
+    expect(await first).toEqual(installed);
+    expect(await calls["engine.update.check"]!({}, signal)).toEqual(installed);
+    expect(await calls["engine.update"]!({}, signal)).toEqual(installed);
+    expect(starts).toHaveLength(1);
   });
 
   it("checks with --check, one at a time, whatever turns run", async () => {

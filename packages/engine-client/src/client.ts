@@ -491,6 +491,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // What waits goes again before anything sees the connection, so a request a listener of
         // the connected state makes is sent once, never again with it.
         requests.resend(send, frame.replyQuotes === true);
+        updates.welcomed(frame.startId, frame.version);
         // Connected, and in the same state each task followed behind until its follow on this
         // connection is answered: nothing reads it as in sync in between.
         update((state) => {
@@ -505,8 +506,6 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             transcripts,
           };
         });
-        // Once its version is in the state: an update under way reads it.
-        updates.welcomed(frame.startId);
         pictures.restart();
         return;
       }
@@ -779,6 +778,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
 
   /** Another engine at the same address: nothing held of the old one stays, or is sent to it. */
   const forgetEngine = () => {
+    updates.forget();
     requests.forget();
     for (const wait of reaching) wait.fail(new OutcomeUnknownError());
     reaching.clear();
@@ -891,6 +891,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       openSocket();
     },
     disconnect() {
+      updates.forget();
       close();
       verified = false;
       address = null;

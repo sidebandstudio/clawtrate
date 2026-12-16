@@ -1,3 +1,4 @@
 - dialog "Engine update":
-  - text: Couldn't update the engine. Couldn't reach the update server.
-  - button "Try again"
+  - group "Engine update":
+    - status: Couldn't update the engine. Couldn't reach the update server.
+    - button "Try again"

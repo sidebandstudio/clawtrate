@@ -15,9 +15,9 @@ export type UpdateOutcome =
   | { result: "available"; current: string; newest: string }
   | { result: "current"; current: string }
   /**
-   * Only when the update did not restart this engine: no service of its layout runs it, so the new
-   * version runs once it next starts. An update that restarts it stops this engine, and the call is
-   * never answered.
+   * Only when the update did not restart this engine: no service of its layout runs its home, so
+   * the new version runs once it next starts. Both calls answer it again until then. An update that
+   * restarts it stops this engine, and the call is never answered.
    */
   | { result: "updated"; from: string; to: string }
   /** The program's refusal (`refusal.ts`), `turns-running`, or `not-supported`. */
@@ -84,17 +84,23 @@ export function updateCallers(options: {
   // One of each at a time: a second call while one runs gets the first one's answer.
   let checking: Promise<UpdateOutcome> | undefined;
   let updating: Promise<UpdateOutcome> | undefined;
+  // This engine's own program is no longer `current`, so the command would refuse `not-packaged`.
+  let installed: UpdateOutcome | undefined;
   return {
     async "engine.update.check"() {
+      if (installed !== undefined) return { value: installed };
       checking ??= run(["--check"]).finally(() => (checking = undefined));
       return { value: await checking };
     },
     async "engine.update"(payload) {
+      if (installed !== undefined) return { value: installed };
       if (updating === undefined) {
         if (payload.now !== true && record.turnsRunning()) return { value: TURNS_RUNNING };
-        updating = run([]).finally(() => (updating = undefined));
+        updating = run(["--home", home]).finally(() => (updating = undefined));
       }
-      return { value: await updating };
+      const outcome = await updating;
+      if (outcome.result === "updated") installed = outcome;
+      return { value: outcome };
     },
   };
 }

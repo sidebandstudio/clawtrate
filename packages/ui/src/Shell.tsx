@@ -1844,7 +1844,8 @@ export function Shell({
             cover && onePane ? (
               <div className="rail-cover">{cover}</div>
             ) : state.connection.engine ? (
-              <EngineUpdatedNotice />
+              // Another engine's welcome puts away a notice of the one before.
+              <EngineUpdatedNotice key={state.connection.gatewayId} />
             ) : (
               <DevicesAsking onReview={() => onOpenSettings("gateway")} />
             )

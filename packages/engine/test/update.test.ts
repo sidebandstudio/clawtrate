@@ -378,6 +378,29 @@ describe("update", () => {
     expect(s.ran.find((each) => each.command[0] === "tar")!.env).toEqual({ PATH: "/usr/bin:/bin" });
   });
 
+  it("with --home, restarts the service only when it runs that home", async () => {
+    const s = stand();
+    await installService(s);
+    mkdirSync(s.home, { recursive: true });
+    const other = join(s.root, "..", "other home");
+    mkdirSync(other);
+    serve(s, systemPackage("2.0.0"));
+    expect(await s.update(["--json", "--home", other])).toBeUndefined();
+    expect(JSON.parse(s.printed())).toEqual({ updated: true, from: "1.0.0", to: "2.0.0" });
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    // The service's engine, whose turns were never asked about, keeps running.
+    expect(restarts(s)).toBe(0);
+    expect(s.engine).toBe("1.0.0");
+
+    const t = stand();
+    await installService(t);
+    mkdirSync(t.home, { recursive: true });
+    serve(t, systemPackage("2.0.0"));
+    expect(await t.update(["--json", "--home", t.home])).toBeUndefined();
+    expect(restarts(t)).toBe(1);
+    expect(t.engine).toBe("2.0.0");
+  });
+
   it("says each step to a person", async () => {
     const s = stand();
     serve(s, systemPackage("2.0.0"));

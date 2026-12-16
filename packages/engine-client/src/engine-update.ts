@@ -74,8 +74,13 @@ export function createEngineUpdates(options: {
   call(kind: string, payload: Payload): Promise<unknown>;
   clock: EngineClock;
 }): EngineUpdates & {
-  /** The engine welcomed this client, with the id of its start. */
-  welcomed(startId: string): void;
+  /**
+   * The engine welcomes this client, with the id of its start and its version: before the state
+   * says it is connected, as a waiting update sends at that.
+   */
+  welcomed(startId: string, version: string): void;
+  /** This client let go of the engine, and of the update with it: what it waits on is dropped. */
+  forget(): void;
 } {
   const { store, call, clock } = options;
   /** Raised at each step: an answer or a timer of an earlier one is dropped. */
@@ -111,10 +116,11 @@ export function createEngineUpdates(options: {
     // The engine answered, so it was not restarted: the new version runs at its next start.
     if (result === "updated" && typeof was === "string" && typeof to === "string")
       return { phase: "updated", from: was, to, atNextStart: true };
-    // Its service was restarted, but not this engine: one of another home runs the same program.
-    if (reason === "rolled-back") return { phase: "rolled-back", version: from };
     return { phase: "failed", reason: failure(reason) };
   };
+  /** The answer to an update the person asked for, which a check's never is. */
+  const asked = (state: EngineUpdateState): EngineUpdateState =>
+    state.phase === "current" || state.phase === "failed" ? { ...state, asked: true } : state;
 
   /**
    * Sends the update once no bot this client sees is at work. After the engine said turns run, it
@@ -150,13 +156,13 @@ export function createEngineUpdates(options: {
       (answer) => {
         if (mine !== step) return;
         if ((answer as Payload | null)?.reason === "turns-running" && !now) return wait(true);
-        set(shown(answer));
+        set(asked(shown(answer)));
       },
       (error: unknown) => {
         // Another engine, or none: what this client held of the update went with it.
         if (mine !== step || phase() !== "updating") return;
         if (!(error instanceof OutcomeUnknownError))
-          return set({ phase: "failed", reason: failureOf(error) });
+          return set({ phase: "failed", reason: failureOf(error), asked: true });
         set({ phase: "restarting" });
         cancelTimer = clock.after(RESTART_WAIT_MS, () => {
           if (mine === step && phase() === "restarting")
@@ -184,7 +190,7 @@ export function createEngineUpdates(options: {
       const { connection } = store.get();
       if (connection.status !== "connected") {
         nextStep();
-        return set({ phase: "failed", reason: "not-connected" });
+        return set({ phase: "failed", reason: "not-connected", asked: true });
       }
       if (now) send();
       else wait(false);
@@ -195,19 +201,21 @@ export function createEngineUpdates(options: {
       nextStep();
       set(undefined);
     },
-    welcomed(id) {
+    welcomed(id, version) {
       startId = id;
       if (phase() !== "restarting") return;
       // The same start: the drop was not its restart, and the update may still run there, which a
       // second call joins. A new start says by its version whether the update took.
       if (id === sentTo) return send();
       nextStep();
-      const version = store.get().connection.serverVersion;
       set(
-        version !== null && version !== from
+        version !== from
           ? { phase: "updated", from, to: version }
           : { phase: "rolled-back", version: from },
       );
+    },
+    forget() {
+      nextStep();
     },
   };
 }

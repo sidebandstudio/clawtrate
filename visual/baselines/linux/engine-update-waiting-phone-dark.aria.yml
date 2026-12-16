@@ -1,4 +1,5 @@
 - dialog "Engine update":
-  - text: The engine updates once Otto finishes.
-  - button "Update now"
-  - button "Cancel"
+  - group "Engine update":
+    - status: The engine updates once Otto finishes.
+    - button "Update now"
+    - button "Cancel"

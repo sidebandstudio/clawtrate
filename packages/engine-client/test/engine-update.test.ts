@@ -35,19 +35,20 @@ function stand() {
     call: (kind, payload) =>
       new Promise((answer, fail) => calls.push({ kind, payload, answer, fail })),
   });
-  updates.welcomed("start-1");
+  updates.welcomed("start-1", "1.0.0");
   const shown = (): EngineUpdateState | undefined => store.get().engineUpdate;
   const tasks = (status: Task["status"]) =>
     store.update((state) => ({
       ...state,
       tasksByBot: { ada: [{ key: "task-1", botId: "ada", status } as Task] },
     }));
+  /** As the client has it: the start first, then the connected state. */
   const welcome = (startId: string, serverVersion: string) => {
+    updates.welcomed(startId, serverVersion);
     store.update((state) => ({
       ...state,
       connection: { ...state.connection, status: "connected", serverVersion },
     }));
-    updates.welcomed(startId);
   };
   /** Lets the answers given settle. */
   const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -98,6 +99,16 @@ describe("checking", () => {
     await s.settle();
     expect(s.shown()).toBeUndefined();
   });
+
+  it("drops a check cut off when the client lets go of the engine", async () => {
+    const s = stand();
+    s.updates.check();
+    s.updates.forget();
+    s.store.update((state) => ({ ...initialState, connection: state.connection }));
+    s.calls[0]!.fail(new Error(NOT_CONNECTED));
+    await s.settle();
+    expect(s.shown()).toBeUndefined();
+  });
 });
 
 describe("updating", () => {
@@ -108,7 +119,7 @@ describe("updating", () => {
     expect(s.calls.map((call) => [call.kind, call.payload])).toEqual([["engine.update", {}]]);
     s.calls[0]!.answer({ result: "current", current: "1.0.0" });
     await s.settle();
-    expect(s.shown()).toEqual({ phase: "current", current: "1.0.0" });
+    expect(s.shown()).toEqual({ phase: "current", current: "1.0.0", asked: true });
 
     const t = stand();
     t.tasks("running");
@@ -142,7 +153,7 @@ describe("updating", () => {
     expect(s.calls).toHaveLength(3);
     s.calls[2]!.answer({ result: "current", current: "1.0.0" });
     await s.settle();
-    expect(s.shown()).toEqual({ phase: "current", current: "1.0.0" });
+    expect(s.shown()).toEqual({ phase: "current", current: "1.0.0", asked: true });
   });
 
   it("ends a wait when dismissed, or updates now from it", async () => {
@@ -169,12 +180,12 @@ describe("updating", () => {
         { phase: "updated", from: "1.0.0", to: "2.0.0", atNextStart: true },
       ],
       [
-        { result: "failed", reason: "rolled-back" },
-        { phase: "rolled-back", version: "1.0.0" },
+        { result: "current", current: "1.0.0" },
+        { phase: "current", current: "1.0.0", asked: true },
       ],
       [
         { result: "failed", reason: "bad-package" },
-        { phase: "failed", reason: "bad-package" },
+        { phase: "failed", reason: "bad-package", asked: true },
       ],
     ];
     for (const [answer, state] of answers) {
@@ -220,7 +231,27 @@ describe("updating", () => {
     expect(s.calls.map((call) => call.payload)).toEqual([{}, {}]);
     s.calls[1]!.answer({ result: "current", current: "1.0.0" });
     await s.settle();
-    expect(s.shown()).toEqual({ phase: "current", current: "1.0.0" });
+    expect(s.shown()).toEqual({ phase: "current", current: "1.0.0", asked: true });
+  });
+
+  it("sends a waiting update to the start that welcomed it last", async () => {
+    const s = stand();
+    s.tasks("running");
+    s.updates.update(false);
+    s.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, status: "reconnecting" },
+    }));
+    s.tasks("done");
+    expect(s.calls).toEqual([]);
+    // The update goes as the state says connected, and is sent to that start.
+    s.welcome("start-2", "1.0.0");
+    expect(s.calls).toHaveLength(1);
+    s.calls[0]!.fail(new OutcomeUnknownError());
+    await s.settle();
+    s.welcome("start-2", "1.0.0");
+    expect(s.shown()).toEqual({ phase: "updating" });
+    expect(s.calls).toHaveLength(2);
   });
 
   it("says the engine is not running when it does not come back", async () => {
@@ -241,7 +272,7 @@ describe("updating", () => {
       connection: { ...state.connection, status: "reconnecting" },
     }));
     s.updates.update(true);
-    expect(s.shown()).toEqual({ phase: "failed", reason: "not-connected" });
+    expect(s.shown()).toEqual({ phase: "failed", reason: "not-connected", asked: true });
     expect(s.calls).toEqual([]);
 
     const t = stand();
@@ -323,6 +354,7 @@ describe("through the session", () => {
     ).toEqual({
       phase: "current",
       current: "1.0.0",
+      asked: true,
     });
     // One program, which the second call joined; both calls asked to update now.
     expect(answers).toHaveLength(1);

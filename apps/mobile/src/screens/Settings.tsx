@@ -506,16 +506,16 @@ export function Settings({
   const phase = update?.phase;
   const manage = engine === true && !sample && connection.canAdmin;
   // Whether an update was asked for: only that says why it failed, never a check alone.
-  const [asked, setAsked] = useState(false);
-  const askedNow =
-    phase === "available" || phase === "failed"
-      ? asked
-      : phase !== undefined && phase !== "checking" && phase !== "current";
-  if (askedNow !== asked) setAsked(askedNow);
-  const result = askedNow && (phase === "failed" || phase === "updated" || phase === "rolled-back");
+  const asked =
+    update?.phase === "failed" || update?.phase === "current"
+      ? update.asked === true
+      : phase !== undefined && phase !== "checking" && phase !== "available";
+  const result =
+    asked &&
+    (phase === "failed" || phase === "current" || phase === "updated" || phase === "rolled-back");
   const machine = engine ? redact(phoneMachine(connection, engineSession)) : undefined;
   const updateWords =
-    manage && machine !== undefined && update && (phase !== "failed" || askedNow)
+    manage && machine !== undefined && update && (phase !== "failed" || asked)
       ? updateView(update, {
           computer: machine,
           working: workingBots(state).map(redact),
@@ -530,14 +530,10 @@ export function Settings({
     if (!visible) checked.current = false;
     else if (manage && connected && !checked.current) {
       checked.current = true;
-      if (!askedNow && phase !== "checking")
-        void send({ type: "checkEngineUpdate" }).catch(() => {});
+      if (!asked && phase !== "checking") void send({ type: "checkEngineUpdate" }).catch(() => {});
     }
-  }, [visible, manage, connected, phase, askedNow, send]);
-  const pressUpdate = (press: UpdatePress) => {
-    if (press.type === "updateEngine") setAsked(true);
-    void send(press).catch(() => {});
-  };
+  }, [visible, manage, connected, phase, asked, send]);
+  const pressUpdate = (press: UpdatePress) => void send(press).catch(() => {});
   // An end, once shown, goes: the next opening asks the engine again.
   const seen = () => {
     if (result) void send({ type: "dismissEngineUpdate" }).catch(() => {});

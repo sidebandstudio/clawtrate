@@ -257,7 +257,8 @@ function FailureDetails({
 function focusResultOnRemoval(button: HTMLButtonElement | null) {
   if (button)
     return () => {
-      if (document.activeElement === button) button.closest<HTMLElement>(".update-result")?.focus();
+      if (document.activeElement === button)
+        button.closest<HTMLElement>(".update-result, .engine-update")?.focus();
     };
 }
 
@@ -354,23 +355,33 @@ export function EngineUpdate({
   const card = engineCard(engine, state);
   if (!card) return null;
   return (
-    <div className="settings-card-row engine-update" aria-busy={card.busy}>
+    <div
+      className="settings-card-row engine-update"
+      aria-busy={card.busy}
+      tabIndex={-1}
+      role="group"
+      aria-label="Engine update"
+    >
       <div className="settings-card-text">
-        <span className="settings-card-title">{card.title}</span>
-        {typeof card.line === "string" && <small>{card.line}</small>}
-        {typeof card.line === "object" && (
-          <small>
-            {card.line[0]}
-            <code>
-              <CommandText command="clawtrate-engine update" />
-            </code>
-            {card.line[1]}
-          </small>
-        )}
+        {/* What it says changes as the update goes, with the buttons outside what is read out. */}
+        <div className="settings-card-text" role="status">
+          <span className="settings-card-title">{card.title}</span>
+          {typeof card.line === "string" && <small>{card.line}</small>}
+          {typeof card.line === "object" && (
+            <small>
+              {card.line[0]}
+              <code>
+                <CommandText command="clawtrate-engine update" />
+              </code>
+              {card.line[1]}
+            </small>
+          )}
+        </div>
         {card.actions.length > 0 && (
           <div className="settings-actions">
             {card.actions.map(({ label, send, filled }) => (
               <button
+                ref={focusResultOnRemoval}
                 key={label}
                 type="button"
                 className="button"
