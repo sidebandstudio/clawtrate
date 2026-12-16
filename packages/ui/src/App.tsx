@@ -6,7 +6,17 @@ import {
   TailscaleCheckProvider,
   WaitPressProvider,
 } from "./OtherComputer.tsx";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
 import { appearanceStore } from "./appearance/store.ts";
@@ -14,17 +24,22 @@ import { readPreference } from "./preferences.ts";
 import { screenFor, setupHolds } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
-import { Settings, type SettingsSection } from "./Settings.tsx";
+import type { SettingsSection } from "./settings-meta.ts";
 import type { Machine } from "./setup/MachinesSection.tsx";
 import { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { Shell } from "./Shell.tsx";
 import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { OpenSettings } from "./settings-close.ts";
-import { GetHelp, HelpProvider } from "./GetHelp.tsx";
+import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
+
+const Settings = lazy(() =>
+  import("./Settings.tsx").then((module) => ({ default: module.Settings })),
+);
+const GetHelp = lazy(() => import("./GetHelp.tsx").then((module) => ({ default: module.GetHelp })));
 
 /**
  * Touch sizes when the primary pointer is coarse, and reduced motion when the
@@ -214,7 +229,21 @@ export function App({
   const lost = status !== "connected";
   const unsentHere = useUnsentHere();
   const waitingMessages = restartWaitingMessages(state, unsentHere);
-  const openUpdates = () => openSettings("updates");
+  const openUpdates = useCallback(() => openSettings("updates"), [openSettings]);
+  const railTop = useMemo(
+    () => (
+      <>
+        <Brand reading={updated} />
+        <UpdateButton
+          reading={updated}
+          waitingMessages={waitingMessages}
+          onOpenUpdates={openUpdates}
+          round
+        />
+      </>
+    ),
+    [updated, waitingMessages, openUpdates],
+  );
   // Settings' "Message" after a bot is moved onto the person's plan opens its conversation (#1657).
   const botLink = useRef<((botId: string) => void) | null>(null);
   const openBot = useCallback((botId: string) => {
@@ -233,21 +262,23 @@ export function App({
   }, []);
   const covered = settingsOpen || helpOpen;
   const settings = settingsOpen && (
-    <Settings
-      key={settingsOpened}
-      connection={state.connection}
-      info={info}
-      accounts={state.accounts}
-      bots={state.bots}
-      waitingMessages={waitingMessages}
-      updateReading={updated}
-      initialSection={openSection}
-      initialAccount={openAccount}
-      initialMachine={openMachine}
-      atOpenClaw={atOpenClaw}
-      onClose={closeSettings}
-      onOpenBot={screen === "shell" ? openBot : null}
-    />
+    <Suspense fallback={null}>
+      <Settings
+        key={settingsOpened}
+        connection={state.connection}
+        info={info}
+        accounts={state.accounts}
+        bots={state.bots}
+        waitingMessages={waitingMessages}
+        updateReading={updated}
+        initialSection={openSection}
+        initialAccount={openAccount}
+        initialMachine={openMachine}
+        atOpenClaw={atOpenClaw}
+        onClose={closeSettings}
+        onOpenBot={screen === "shell" ? openBot : null}
+      />
+    </Suspense>
   );
   return (
     <OtherComputerSheetProvider
@@ -272,16 +303,18 @@ export function App({
                 (updated.snapshot?.state.kind === "preparing" ||
                   updated.snapshot?.state.kind === "handing-off") && <Restarting state={state} />}
               {helpOpen && (
-                <GetHelp
-                  key={
-                    helpSubject
-                      ? `${helpSubject.botId}:${helpSubject.run?.runId ?? helpSubject.routine ?? ""}`
-                      : "menu"
-                  }
-                  subject={helpSubject}
-                  build={updated.snapshot?.build}
-                  onClose={() => setHelpOpen(false)}
-                />
+                <Suspense fallback={null}>
+                  <GetHelp
+                    key={
+                      helpSubject
+                        ? `${helpSubject.botId}:${helpSubject.run?.runId ?? helpSubject.routine ?? ""}`
+                        : "menu"
+                    }
+                    subject={helpSubject}
+                    build={updated.snapshot?.build}
+                    onClose={() => setHelpOpen(false)}
+                  />
+                </Suspense>
               )}
               {drawn !== "shell" && settings}
               {drawn === "shell" ? (
@@ -307,17 +340,7 @@ export function App({
                       : {})}
                     info={info}
                     onUnreadCount={onUnreadCount}
-                    railTop={
-                      <>
-                        <Brand reading={updated} />
-                        <UpdateButton
-                          reading={updated}
-                          waitingMessages={waitingMessages}
-                          onOpenUpdates={openUpdates}
-                          round
-                        />
-                      </>
-                    }
+                    railTop={railTop}
                     onOpenSettings={openSettings}
                     settings={settings || null}
                     onCloseSettings={closeSettings}

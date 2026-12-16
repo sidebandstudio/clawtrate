@@ -53,6 +53,7 @@ import {
 import { liveRead } from "./TaskModel.tsx";
 import {
   Fragment,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -81,7 +82,7 @@ import {
   type SetupAsk,
 } from "./bots/setup-ask.ts";
 import { spokenReply, useAnnouncer } from "./announcer.ts";
-import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
+import { shallowEqual, useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
 import {
   CardScope,
@@ -179,7 +180,7 @@ const draftsPerEngineSince = () => {
  * One transcript item. Your message is a bubble; the bot's item is its
  * bubbles, action cards and "Thought" lines in their order (section 7).
  */
-function Turn({
+const Turn = memo(function Turn({
   taskKey,
   item,
   incomplete = false,
@@ -272,7 +273,7 @@ function Turn({
       {incomplete && <IncompleteCaption />}
     </div>
   );
-}
+});
 
 export { cutRow, echoesError, heldByEngine, historyEnding };
 
@@ -472,7 +473,7 @@ export function EarlierNotShown({
 
 /** What the reading of an action needs beyond each call: the bots' names, as the cards name them. */
 function useReading(): ReadingContext {
-  const bots = useClawtrateState().bots;
+  const bots = useClawtrateSelector((s) => s.bots);
   return useMemo(
     () => ({ botName: (id: string) => bots.find((each) => each.id === id)?.name ?? null }),
     [bots],
@@ -582,10 +583,19 @@ function useHoldPlace(
     record();
     observer.observe(element);
     if (element.firstElementChild) observer.observe(element.firstElementChild);
-    element.addEventListener("scroll", record, { passive: true });
+    let scrollFrame: number | null = null;
+    const onScroll = () => {
+      if (scrollFrame !== null) return;
+      scrollFrame = requestAnimationFrame(() => {
+        scrollFrame = null;
+        record();
+      });
+    };
+    element.addEventListener("scroll", onScroll, { passive: true });
     return () => {
+      if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
       observer.disconnect();
-      element.removeEventListener("scroll", record);
+      element.removeEventListener("scroll", onScroll);
     };
   }, [scroller, following, toEnd]);
 }
@@ -617,7 +627,16 @@ function TranscriptView({
   wrap: HTMLDivElement | null;
 }) {
   const reading = useReading();
-  const { bots, tasksByBot, connection, openclawUpdating, discovery } = useClawtrateState();
+  const { bots, tasksByBot, connection, openclawUpdating, discovery } = useClawtrateSelector(
+    (s) => ({
+      bots: s.bots,
+      tasksByBot: s.tasksByBot,
+      connection: s.connection,
+      openclawUpdating: s.openclawUpdating,
+      discovery: s.discovery,
+    }),
+    shallowEqual,
+  );
   const starter = useMemo(() => starterOf(task, bots, tasksByBot), [task, bots, tasksByBot]);
   // The gateway's update notice is drawn as a line only in the main bot's main conversation (F-590).
   const noticeScope = useMemo(
@@ -1434,6 +1453,8 @@ type LiveOptions = {
   leaving: { key: string; run: Run } | null;
 };
 
+const renderRunReply = (each: Run) => <RunReply run={each} />;
+
 export function buildLive(
   bot: Bot,
   task: Task,
@@ -1497,9 +1518,7 @@ export function buildLive(
       // No row of history draws its calls, so they come from the engine's record, in its place.
       engineRuns.push(run);
       drawsCards.add(run.id);
-      list.push(
-        <RunFeed key={`feed-${run.id}`} runId={run.id} reply={(each) => <RunReply run={each} />} />,
-      );
+      list.push(<RunFeed key={`feed-${run.id}`} runId={run.id} reply={renderRunReply} />);
     }
     list.push(
       <RunEnding
@@ -1578,17 +1597,13 @@ export function buildLive(
       // its text beside calls, its reply.
       engineRuns.push(run);
       drawsCards.add(run.id);
-      foot.push(
-        <RunFeed key={`feed-${run.id}`} runId={run.id} reply={(each) => <RunReply run={each} />} />,
-      );
+      foot.push(<RunFeed key={`feed-${run.id}`} runId={run.id} reply={renderRunReply} />);
     } else if (!run.anchorItemId || !shown.has(run.anchorItemId)) {
       // A run whose message history does not show yet is drawn from the engine's record, its
       // actions with its cards, under that message: what the engine holds is never left out.
       engineRuns.push(run);
       drawsCards.add(run.id);
-      foot.push(
-        <RunFeed key={`feed-${run.id}`} runId={run.id} reply={(each) => <RunReply run={each} />} />,
-      );
+      foot.push(<RunFeed key={`feed-${run.id}`} runId={run.id} reply={renderRunReply} />);
     }
     signature.push(
       `${run.id}:${run.state}:${run.text.length}:${run.steps.map((step) => step.status[0]).join("")}:${run.preambles?.length ?? 0}`,
@@ -1737,7 +1752,7 @@ function MissingFolder({
   onRemove: (() => void) | null;
 }) {
   const bridge = useBridge();
-  const { connection } = useClawtrateState();
+  const connection = useClawtrateSelector((s) => s.connection);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const online = connection.status === "connected";
@@ -2107,7 +2122,10 @@ export function Conversation({
   // each phrase. A repeated message is spoken again.
   // A removed bot's status, still the line, is not left to be read; the bot shown with the same
   // status owns the line instead.
-  const { bots, tasksByBot } = useClawtrateState();
+  const { bots, tasksByBot } = useClawtrateSelector(
+    (s) => ({ bots: s.bots, tasksByBot: s.tasksByBot }),
+    shallowEqual,
+  );
   const needs = bot && needsYouOf(bot, bots, transcript, { canApprove, canAnswer });
   const lifecycle = bot ? lifecycleWords(bot, active, ended, needs?.title) : null;
   const waiting = useMemo(

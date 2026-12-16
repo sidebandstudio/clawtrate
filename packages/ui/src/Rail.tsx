@@ -24,6 +24,7 @@ import {
 } from "@clawtrate/core";
 import {
   createContext,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -685,7 +686,7 @@ function tidy(entries: MenuEntry[]): MenuEntry[] {
   );
 }
 
-export function Rail({
+export const Rail = memo(function Rail({
   id,
   pictures = false,
   bots,
@@ -3014,4 +3015,4 @@ export function Rail({
       )}
     </nav>
   );
-}
+});

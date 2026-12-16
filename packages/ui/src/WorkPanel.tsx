@@ -13,6 +13,9 @@ import {
 } from "@clawtrate/core";
 import { TaskModel, taskModelRef } from "./TaskModel.tsx";
 import {
+  lazy,
+  memo,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -26,15 +29,14 @@ import { Avatar } from "./Avatar.tsx";
 import { EditPicture } from "./bots/EditPicture.tsx";
 import { HeroText } from "./bots/InPlace.tsx";
 import { TaskNotificationsRow } from "./bots/NotificationsRow.tsx";
-import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { useBridge, useClawtrateSelector } from "./bridge.tsx";
 import { botListStamp, editStamp, type ShownStamp } from "./stamp.ts";
 import { engineMachine, stampTime } from "./format.ts";
 import { BackIcon, CloseIcon, GearIcon } from "./icons.tsx";
 import { taskIdentity, taskNotifyTarget } from "./notify.ts";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
-import { MacComputer } from "./work/MacComputer.tsx";
 import { ComputerTab } from "./work/ComputerTab.tsx";
-import type { ArtifactRequest } from "./work/ArtifactReader.tsx";
+import type { ArtifactRequest } from "./work/artifact-request.ts";
 import { FilesTab } from "./work/FilesTab.tsx";
 import { InstructionsTab } from "./work/InstructionsTab.tsx";
 import { useHasUnsaved } from "./bots/Instructions.tsx";
@@ -42,6 +44,10 @@ import type { FileRequest } from "./work/links.tsx";
 import { TabBar } from "./work/TabBar.tsx";
 import "./work/files.css";
 import "./work/instructions.css";
+
+const MacComputer = lazy(() =>
+  import("./work/MacComputer.tsx").then((module) => ({ default: module.MacComputer })),
+);
 
 /** One opening of Edit picture, and what it is bound to. */
 type PictureSession = {
@@ -86,7 +92,7 @@ export function isWorkTab(value: string | null): value is WorkTab {
  * The bot's work beside the conversation: who, then four tabs. A drawer and
  * modal below the docking width, an ordinary part of the page above it.
  */
-export function WorkPanel({
+export const WorkPanel = memo(function WorkPanel({
   bot,
   task,
   transcript,
@@ -195,7 +201,15 @@ export function WorkPanel({
   // The name and the label (F-038, F-039): edited in place on a live admin connection of a host
   // that writes, and only on the bot list's own read of that connection (`botListStamp`). Below
   // admin, they are text with the reason behind an "i"; with no such read, text alone.
-  const { discovery } = useClawtrateState();
+  const discovery = useClawtrateSelector((s) => s.discovery);
+  // Mount each tab lazily on first visit and keep it mounted once opened so state and DOM persist.
+  const [visitedTabs, setVisitedTabs] = useState<Set<WorkTab>>(() => new Set([tab]));
+  const hasVisited = (name: WorkTab) => name === tab || visitedTabs.has(name);
+  if (!visitedTabs.has(tab)) {
+    const next = new Set(visitedTabs);
+    next.add(tab);
+    setVisitedTabs(next);
+  }
   const notifyTarget = task ? taskNotifyTarget(task, discovery.tasksRead, connection) : null;
   const notifyScope = notifyTarget && taskIdentity(notifyTarget);
   if (announcement?.task && announcement.task !== notifyScope) setAnnouncement(null);
@@ -518,32 +532,33 @@ export function WorkPanel({
           tabIndex={-1}
           hidden={tab !== "files"}
         >
-          {task && bot ? (
-            <FilesTab
-              key={task.key}
-              bridge={bridge}
-              botId={bot.id}
-              bot={name}
-              taskKey={task.key}
-              transcript={transcript}
-              visible={tab === "files"}
-              online={online}
-              connectedAt={connectedAt}
-              request={fileRequest}
-              artifactRequest={artifactRequest}
-              drawer={drawer}
-              now={now}
-              announce={announce}
-              onShowInChat={onShowInChat}
-              onShowArtifact={onShowArtifact}
-              onPathChange={onFilePath}
-              wide={wide}
-              onWide={onWide}
-              creature={<Avatar bot={bot} />}
-            />
-          ) : (
-            <p className="work-note">Pick one of {name}'s tasks to see its files.</p>
-          )}
+          {hasVisited("files") &&
+            (task && bot ? (
+              <FilesTab
+                key={task.key}
+                bridge={bridge}
+                botId={bot.id}
+                bot={name}
+                taskKey={task.key}
+                transcript={transcript}
+                visible={tab === "files"}
+                online={online}
+                connectedAt={connectedAt}
+                request={fileRequest}
+                artifactRequest={artifactRequest}
+                drawer={drawer}
+                now={now}
+                announce={announce}
+                onShowInChat={onShowInChat}
+                onShowArtifact={onShowArtifact}
+                onPathChange={onFilePath}
+                wide={wide}
+                onWide={onWide}
+                creature={<Avatar bot={bot} />}
+              />
+            ) : (
+              <p className="work-note">Pick one of {name}'s tasks to see its files.</p>
+            ))}
         </div>
         <div
           role="tabpanel"
@@ -552,23 +567,24 @@ export function WorkPanel({
           tabIndex={-1}
           hidden={tab !== "instructions"}
         >
-          {bot ? (
-            <InstructionsTab
-              // Another bot or connection: another editor, and no answer of this one's lands on it.
-              key={`${bot.id}\n${connection.gatewayId ?? ""}\n${connection.target}`}
-              botId={bot.id}
-              name={name}
-              connection={connection}
-              info={info}
-              visible={tab === "instructions"}
-              announce={announce}
-              wide={widened}
-              onWide={setEditorWide}
-              personality={personality}
-            />
-          ) : (
-            <p className="work-note">Pick a bot to see its instructions.</p>
-          )}
+          {hasVisited("instructions") &&
+            (bot ? (
+              <InstructionsTab
+                // Another bot or connection: another editor, and no answer of this one's lands on it.
+                key={`${bot.id}\n${connection.gatewayId ?? ""}\n${connection.target}`}
+                botId={bot.id}
+                name={name}
+                connection={connection}
+                info={info}
+                visible={tab === "instructions"}
+                announce={announce}
+                wide={widened}
+                onWide={setEditorWide}
+                personality={personality}
+              />
+            ) : (
+              <p className="work-note">Pick a bot to see its instructions.</p>
+            ))}
         </div>
         {(!engine || mac) && (
           <div
@@ -578,48 +594,51 @@ export function WorkPanel({
             tabIndex={0}
             hidden={tab !== "computer"}
           >
-            {mac && task && online && connection.gatewayId ? (
-              tab === "computer" && (
-                <MacComputer
-                  key={`${connection.gatewayId}:${connection.hello}:${task.key}`}
+            {hasVisited("computer") &&
+              (mac && task && online && connection.gatewayId ? (
+                tab === "computer" && (
+                  <Suspense fallback={null}>
+                    <MacComputer
+                      key={`${connection.gatewayId}:${connection.hello}:${task.key}`}
+                      taskKey={task.key}
+                      stamp={{
+                        gatewayId: connection.gatewayId,
+                        target: connection.target,
+                        hello: connection.hello,
+                      }}
+                    />
+                  </Suspense>
+                )
+              ) : mac && task ? (
+                <p className="work-note">
+                  {/* Connected with no hello yet is still on its way back. */}
+                  {connection.status === "idle" ||
+                  connection.status === "disconnected" ||
+                  connection.status === "error"
+                    ? "Not connected. This Mac shows here once Clawtrate connects again."
+                    : "Reconnecting… This Mac shows here once Clawtrate is back."}
+                </p>
+              ) : task && bot && !mac ? (
+                <ComputerTab
+                  key={task.key}
+                  bridge={bridge}
+                  bot={bot}
+                  bots={bots}
                   taskKey={task.key}
-                  stamp={{
-                    gatewayId: connection.gatewayId,
-                    target: connection.target,
-                    hello: connection.hello,
-                  }}
+                  transcript={transcript}
+                  computer={computer}
+                  connection={connection}
+                  working={computerWorking(transcripts)}
+                  interactive={interactive}
+                  visible={tab === "computer"}
+                  announce={announce}
+                  onShowInChat={onShowStep}
+                  onShowQuestion={onShowQuestion}
+                  onRequestAccess={onRequestAccess}
                 />
-              )
-            ) : mac && task ? (
-              <p className="work-note">
-                {/* Connected with no hello yet is still on its way back. */}
-                {connection.status === "idle" ||
-                connection.status === "disconnected" ||
-                connection.status === "error"
-                  ? "Not connected. This Mac shows here once Clawtrate connects again."
-                  : "Reconnecting… This Mac shows here once Clawtrate is back."}
-              </p>
-            ) : task && bot && !mac ? (
-              <ComputerTab
-                key={task.key}
-                bridge={bridge}
-                bot={bot}
-                bots={bots}
-                taskKey={task.key}
-                transcript={transcript}
-                computer={computer}
-                connection={connection}
-                working={computerWorking(transcripts)}
-                interactive={interactive}
-                visible={tab === "computer"}
-                announce={announce}
-                onShowInChat={onShowStep}
-                onShowQuestion={onShowQuestion}
-                onRequestAccess={onRequestAccess}
-              />
-            ) : (
-              <p className="work-note">Pick one of {name}'s tasks to see its computer.</p>
-            )}
+              ) : (
+                <p className="work-note">Pick one of {name}'s tasks to see its computer.</p>
+              ))}
           </div>
         )}
         <div
@@ -629,27 +648,28 @@ export function WorkPanel({
           tabIndex={0}
           hidden={tab !== "settings"}
         >
-          {bot ? (
-            <BotSettingsWithUsage
-              bot={bot}
-              task={task}
-              accounts={accounts}
-              bots={bots}
-              tasks={tasks}
-              transcripts={transcripts}
-              connection={connection}
-              info={info}
-              visible={tab === "settings"}
-              announce={announce}
-              onDeleteBot={onDeleteBot ? () => onDeleteBot(bot) : null}
-              onDuplicateBot={onDuplicateBot ? () => onDuplicateBot(bot) : null}
-              onExportBot={onExportBot ? () => onExportBot(bot) : null}
-              onMessage={onMessageBot ?? null}
-              onPersonality={viewPersonality}
-            />
-          ) : (
-            <p className="work-note">Pick a bot to see its settings.</p>
-          )}
+          {hasVisited("settings") &&
+            (bot ? (
+              <BotSettingsWithUsage
+                bot={bot}
+                task={task}
+                accounts={accounts}
+                bots={bots}
+                tasks={tasks}
+                transcripts={transcripts}
+                connection={connection}
+                info={info}
+                visible={tab === "settings"}
+                announce={announce}
+                onDeleteBot={onDeleteBot ? () => onDeleteBot(bot) : null}
+                onDuplicateBot={onDuplicateBot ? () => onDuplicateBot(bot) : null}
+                onExportBot={onExportBot ? () => onExportBot(bot) : null}
+                onMessage={onMessageBot ?? null}
+                onPersonality={viewPersonality}
+              />
+            ) : (
+              <p className="work-note">Pick a bot to see its settings.</p>
+            ))}
         </div>
       </div>
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="work-announcer">
@@ -657,4 +677,4 @@ export function WorkPanel({
       </p>
     </aside>
   );
-}
+});

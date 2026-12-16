@@ -1,11 +1,20 @@
-import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ChatFile } from "@clawtrate/core";
 import { HandedNote, useHandedText } from "../HandedPreview.tsx";
 import { CloseIcon, EyeIcon, DownloadIcon, ExpandIcon, RefreshIcon } from "../icons.tsx";
 import { useLiveFrame, useOnScreen } from "./PageFrame.tsx";
 
-declare const __CLAWTRATE_PAGE_RUNTIME__: { frame: string; worker: string };
+type PageRuntime = { frame: string; worker: string };
+let cachedRuntime: PageRuntime | null = null;
+let runtimePromise: Promise<PageRuntime> | null = null;
+function loadPageRuntime(): Promise<PageRuntime> {
+  if (cachedRuntime) return Promise.resolve(cachedRuntime);
+  return (runtimePromise ??= import("./page-runtime.ts").then((mod) => {
+    cachedRuntime = mod.pageRuntime;
+    return cachedRuntime;
+  }));
+}
 
 export const interactivePage = (file: ChatFile) =>
   file.mimeType === "application/vnd.clawtrate.page" && file.artifactId !== null;
@@ -25,10 +34,26 @@ function PageSurface({
 }) {
   const element = useRef<HTMLIFrameElement>(null);
   const [error, setError] = useState("");
+  const [runtime, setRuntime] = useState<PageRuntime | null>(() => cachedRuntime);
   const close = useEffectEvent(onClose);
+  useEffect(() => {
+    if (runtime !== null) return;
+    let alive = true;
+    void loadPageRuntime().then(
+      (loaded) => {
+        if (alive) setRuntime(loaded);
+      },
+      () => {
+        if (alive) setError("The page didn’t start.");
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [runtime]);
   useLayoutEffect(() => {
     const frame = element.current;
-    if (!frame) return;
+    if (!frame || !runtime) return;
     let started = false;
     const root = document.documentElement;
     const scheme = window.matchMedia("(prefers-color-scheme: dark)");
@@ -38,7 +63,7 @@ function PageSurface({
       frame?.contentWindow?.postMessage(
         {
           openPage: true,
-          ...(started ? {} : { source, runtime: __CLAWTRATE_PAGE_RUNTIME__.worker }),
+          ...(started ? {} : { source, runtime: runtime!.worker }),
           dark: styles.colorScheme === "dark",
           theme: {
             "--background": color("--bg"),
@@ -92,7 +117,7 @@ function PageSurface({
       scheme.removeEventListener("change", update);
       window.removeEventListener("message", receive);
     };
-  }, [source, onHeight, error]);
+  }, [source, onHeight, error, runtime]);
   if (error)
     return (
       <p className="handed-note" role="status">
@@ -108,13 +133,14 @@ function PageSurface({
         </button>
       </p>
     );
+  if (!runtime) return null;
   return (
     <iframe
       ref={element}
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
       title={title}
-      srcDoc={__CLAWTRATE_PAGE_RUNTIME__.frame}
+      srcDoc={runtime.frame}
     />
   );
 }

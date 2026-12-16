@@ -45,7 +45,7 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import type { Root as MarkdownRoot } from "mdast";
 import { Markdown } from "../Markdown.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
-import { screenStamp, type ShownStamp } from "../stamp.ts";
+import { screenStamp } from "../stamp.ts";
 import {
   ARTIFACT_WORDS,
   bodyOf,
@@ -108,47 +108,8 @@ import { TableView } from "./TableView.tsx";
 import { artifactWhere, useReadPlace } from "./useReadPlace.ts";
 import { keepPlayed, keepZoom, keptPlayed, keptZoom } from "./read-places.ts";
 
-/** What "Open in the Work pane" on a handed-over file asks the pane to show. */
-export type ArtifactRequest = {
-  /** The task whose conversation drew the file: the pane opens it only for that task. */
-  taskKey: string;
-  file: ChatFile;
-  /** When its message was sent, when the conversation knows. */
-  sentAt: number | null;
-  /** The gateway that drew the row: the file is read only while the host still has it. */
-  shown: ShownStamp;
-  /** The row's element, for "Show in chat". */
-  rowId: string;
-  /** The connection the file was opened on, when it was pressed: it is kept only on that one. */
-  openedOn: ShownStamp;
-  /** Grows with every request, so the same file asked twice opens twice. */
-  nonce: number;
-  /** Opened from "Sent in chat" in Files (F-635): Previous and Next follow that list. */
-  list?: "files";
-};
-
-/**
- * Whether `request` belongs to the connection live now and the task open now: the same task, on
- * the very connection it was opened on (the host's target, the connection's start and the
- * gateway's name, each the same). A new connection of any kind, a reconnect included, or a gateway
- * whose name isn't known, is not where it belongs: the file is cleared and opened again with one
- * press. So another gateway at the same address never shows it, even with the same task key.
- */
-export function artifactBelongs(
-  request: Pick<ArtifactRequest, "taskKey" | "openedOn">,
-  connection: { gatewayId: string | null; target: number; connectedAt: number | null },
-  taskKey: string | null,
-): boolean {
-  const opened = request.openedOn;
-  return (
-    request.taskKey === taskKey &&
-    opened.gatewayId !== null &&
-    opened.gatewayId === connection.gatewayId &&
-    opened.target === connection.target &&
-    opened.connectedAt !== null &&
-    opened.connectedAt === connection.connectedAt
-  );
-}
+import type { ArtifactRequest } from "./artifact-request.ts";
+export { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
 
 /** The pane's scroll, as the reading place keeps it (`useReadPlace.ts`). */
 const paneScroller = (body: HTMLElement) => body.closest<HTMLElement>(".work-sections");
