@@ -1,8 +1,8 @@
 // Who the theme designer can ask: the person's own subscriptions the engine says can answer a
-// question, Claude Code's and Codex's first, each with the models its agent listed. What was
+// question, Claude Code's and Codex's first, each with the models it offers. What was
 // chosen is remembered on this device as `clawtrate.themeDesigner`: a subscription and a model.
 
-import type { AccountsState } from "@clawtrate/core";
+import type { AccountsState, AskableSubscriptions } from "@clawtrate/core";
 import { ENGINE_AGENT_NAMES } from "../../bots/words.ts";
 import { readPreference, writePreference } from "../../preferences.ts";
 
@@ -25,17 +25,21 @@ const rank = (agent: string) => {
   return at === -1 ? AGENT_ORDER.length : at;
 };
 
-/** The subscriptions `askable` names that the accounts list, with their agent's models. */
-export function askableOf(accounts: AccountsState, askable: readonly string[]): Askable[] {
+/** The subscriptions `askable` names that the accounts list, with their own models or their agent's. */
+export function askableOf(
+  accounts: AccountsState,
+  { subscriptions, ownModels }: AskableSubscriptions,
+): Askable[] {
   return accounts.accounts
     .filter(
-      (account) => account.subscription !== undefined && askable.includes(account.subscription),
+      (account) =>
+        account.subscription !== undefined && subscriptions.includes(account.subscription),
     )
     .map((account, index) => ({ account, index }))
     .sort((a, b) => rank(a.account.provider) - rank(b.account.provider) || a.index - b.index)
     .flatMap(({ account }) => {
       const agent = ENGINE_AGENT_NAMES[account.provider] ?? account.provider;
-      const models = accounts.models
+      const models = (ownModels?.[account.subscription!] ?? accounts.models)
         .filter((model) => model.provider === account.provider && model.id !== DEFAULT_MODEL)
         .map((model) => ({ id: model.id, name: model.name ?? model.id }));
       if (models.length === 0) return [];

@@ -44,6 +44,7 @@ import {
   loadQuery,
   modelsQueryOptions,
   NO_SESSION_PERSISTENCE_REFUSED,
+  refusedOption,
   SIGN_IN_BROWSER,
   type RunQuery,
 } from "./launch.ts";
@@ -205,6 +206,12 @@ export class ClaudeAdapter implements AgentAdapter {
       const result = await this.#print(input, signal, (executable, options) =>
         claudeAskCall(input, executable, options),
       );
+      if (
+        input.effort !== undefined &&
+        result.code !== 0 &&
+        refusedOption(result.stderr ?? "") === "effort"
+      )
+        return { failure: { kind: "effort_refused" } };
       if (result.stdoutCut) return { failure: { kind: "output_cut" } };
       const ended = claudeAskOf(result.stdout);
       if (ended === undefined) throw new Error(`${program} gave no answer`);

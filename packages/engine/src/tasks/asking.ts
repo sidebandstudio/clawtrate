@@ -13,7 +13,7 @@ import {
   type AskOnceAnswer,
 } from "@clawtrate/agents";
 import { z } from "zod";
-import type { KeptModel } from "../agents/models.ts";
+import { entryFor, isId, type KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
 import type { DirectCall } from "../server.ts";
 import {
@@ -25,6 +25,7 @@ import {
 import type { Payload } from "../types.ts";
 import {
   AGENT_NAMES,
+  MODEL_TEXT_MAX_CHARS,
   isOffered,
   type AgentAskAnswer,
   type AgentAskStop,
@@ -43,6 +44,10 @@ export const ASK_SCHEMA_MAX_CHARS = 16_000;
 export const ASK_ANSWER_MAX_CHARS = 32_000;
 /** The longest model id a question may name. */
 const MODEL_MAX_CHARS = 200;
+
+const ASK_FIELDS = new Set(["subscription", "model", "prompt", "schema", "effort"]);
+const ASK_UNSUPPORTED = "Update the engine to use this.";
+const ASK_EFFORT_NOT_OFFERED = "That model doesn't offer this quality level. Choose another level.";
 
 export const ASK_CLOSING = "The engine is closing.";
 export const ASK_BUSY = "A question is already being answered here. Wait for it, or stop it.";
@@ -160,7 +165,11 @@ export function createAsker(options: AskerOptions): Asker {
   };
 
   /** Why `subscription` can't answer on `model` now, from what the record keeps; or none. */
-  const whyNot = (subscription: Subscription, model: string): Refusal | undefined => {
+  const whyNot = (
+    subscription: Subscription,
+    model: string,
+    effort: string | undefined,
+  ): Refusal | undefined => {
     const who = whoOf(subscription);
     if (answererOf(subscription) === undefined)
       return { refused: askLines.cannotAnswer(who), kind: "cannot-answer" };
@@ -177,10 +186,11 @@ export function createAsker(options: AskerOptions): Asker {
       // The list a turn on it goes by: its own, else its agent's.
       const stored = own?.models ?? state.subscriptionState(agent)?.models ?? null;
       if (stored === null) return { refused: askLines.noModels(who), kind: "no-models" };
-      const models = JSON.parse(stored) as KeptModel[];
-      return models.some((each) => each.id === model)
-        ? undefined
-        : { refused: askLines.notOffered(who), kind: "model-not-offered" };
+      const entry = entryFor(JSON.parse(stored) as KeptModel[], model);
+      if (!entry) return { refused: askLines.notOffered(who), kind: "model-not-offered" };
+      if (effort !== undefined && !entry.efforts.includes(effort))
+        return { refused: ASK_EFFORT_NOT_OFFERED, kind: "effort-not-offered" };
+      return undefined;
     });
   };
 
@@ -211,6 +221,8 @@ export function createAsker(options: AskerOptions): Asker {
           return { refused: askLines.signedOut(who), kind: "signed-out" };
         case "model_refused":
           return { refused: askLines.notOffered(who), kind: "model-not-offered" };
+        case "effort_refused":
+          return { refused: ASK_EFFORT_NOT_OFFERED, kind: "effort-not-offered" };
         case "program_limit":
           return { refused: askLines.noAnswer(who), kind: "program-limit" };
         case "output_cut":
@@ -246,13 +258,22 @@ export function createAsker(options: AskerOptions): Asker {
     if (closed) return { refused: ASK_CLOSING, kind: "closing" };
     if (gone.aborted) return { refused: ASK_STOPPED, kind: "stopped" };
     if (asking.has(gone)) return { refused: ASK_BUSY, kind: "busy" };
-    const { subscription: subscriptionId, model, prompt, schema } = payload;
+    if (Object.keys(payload).some((key) => !ASK_FIELDS.has(key)))
+      return { refused: ASK_UNSUPPORTED, kind: "unsupported" };
+    const { subscription: subscriptionId, model, prompt, schema, effort } = payload;
     if (typeof prompt !== "string" || prompt.trim() === "")
       return { refused: ASK_NOT_A_QUESTION, kind: "bad-request" };
     if (prompt.length > ASK_PROMPT_MAX_CHARS)
       return { refused: ASK_TOO_LONG, kind: "question-too-long" };
     if (typeof model !== "string" || model.trim() === "" || model.length > MODEL_MAX_CHARS) {
       return { refused: ASK_NO_MODEL, kind: "bad-request" };
+    }
+    // Bound the input before cleaning it. A listed id can take two UTF-16 units per code point.
+    if (
+      effort !== undefined &&
+      (typeof effort !== "string" || effort.length > 2 * MODEL_TEXT_MAX_CHARS || !isId(effort))
+    ) {
+      return { refused: ASK_EFFORT_NOT_OFFERED, kind: "effort-not-offered" };
     }
     let shape: z.ZodType | undefined;
     if (schema !== undefined) {
@@ -268,7 +289,7 @@ export function createAsker(options: AskerOptions): Asker {
         : undefined;
     if (subscription === undefined)
       return { refused: ASK_NO_SUBSCRIPTION, kind: "no-subscription" };
-    const why = whyNot(subscription, model);
+    const why = whyNot(subscription, model, effort);
     if (why !== undefined) return why;
     // Never on a folder that moved or changed, as for a turn or a name.
     if (!checkHome(subscription, (report) => commit("subscription.home", report))) {
@@ -297,6 +318,7 @@ export function createAsker(options: AskerOptions): Asker {
         prompt,
         ...(schema === undefined ? {} : { schema: schema as Record<string, unknown> }),
         model,
+        ...(effort === undefined ? {} : { effort }),
         env,
         ...(subscription.home === null ? {} : { home: subscription.home }),
         cwd: folder,

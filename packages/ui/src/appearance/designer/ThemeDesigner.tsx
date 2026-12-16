@@ -2,6 +2,7 @@
 // of the person's own agents, and put in use across the app at once, with Refine, New and Undo.
 // An engine without the question call (an older one) shows no card at all.
 
+import type { AskableSubscriptions } from "@clawtrate/core";
 import {
   useContext,
   useEffect,
@@ -29,7 +30,8 @@ const PLACEHOLDER = "Describe a theme, like “midnight blue with soft gold acce
 const NEW_PLACEHOLDER = "Describe a new theme…";
 
 /** What `agent.ask.subscriptions` said: none yet, the ids, or that this engine can't ask. */
-type Asked = { status: "reading" } | { status: "ready"; ids: string[] } | { status: "none" };
+type Asked =
+  { status: "reading" } | { status: "ready"; listed: AskableSubscriptions } | { status: "none" };
 
 function Spark() {
   return (
@@ -84,7 +86,7 @@ function useAskable(): Asked {
   useEffect(() => {
     let alive = true;
     bridge.invoke({ type: "listAskableSubscriptions" }).then(
-      ({ subscriptions }) => alive && setAsked({ status: "ready", ids: subscriptions }),
+      (listed) => alive && setAsked({ status: "ready", listed }),
       // An engine without the call, or no engine: no designer.
       () => alive && setAsked({ status: "none" }),
     );
@@ -155,16 +157,15 @@ function Picker({
 /** The card, once the engine has said which subscriptions can be asked; none where it can't. */
 export function ThemeDesigner({ host }: { host: ThemeDesignerHost }) {
   const asked = useAskable();
-  return asked.status === "ready" ? <DesignerCard host={host} askableIds={asked.ids} /> : null;
+  return asked.status === "ready" ? <DesignerCard host={host} listed={asked.listed} /> : null;
 }
 
 export function DesignerCard({
   host,
-  askableIds,
+  listed,
 }: {
   host: ThemeDesignerHost;
-  /** The subscriptions `agent.ask.subscriptions` named. */
-  askableIds: readonly string[];
+  listed: AskableSubscriptions;
 }) {
   const bridge = useBridge();
   const { accounts } = useClawtrateState();
@@ -185,7 +186,7 @@ export function DesignerCard({
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [studio.turns]);
 
-  const askable = askableOf(accounts, askableIds);
+  const askable = askableOf(accounts, listed);
   const choice = picked ?? choiceOf(askable);
   const close = useContext(CloseSettings);
   // Refining: the theme in use, by its name, which the next question changes.

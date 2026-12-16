@@ -100,6 +100,8 @@ export interface AskOnceInput {
   readonly schema?: Readonly<Record<string, unknown>>;
   /** The model the person chose: the call runs on it and on no other. */
   readonly model: string;
+  /** A level the model lists. Omit it to leave the program's default in force. */
+  readonly effort?: string;
   /** The environment the agent's program runs with: nothing else reaches it. */
   readonly env: Readonly<Record<string, string>>;
   /** The folder the program keeps its settings and sign-in in, as for a session; none for its own. */
@@ -121,7 +123,7 @@ export type AskOnceAnswer =
   | {
       readonly failure:
         | TurnFailure
-        | { readonly kind: "program_limit" | "output_cut" }
+        | { readonly kind: "program_limit" | "output_cut" | "effort_refused" }
         // Keep only the trimmed length of text previously treated as an answer. The engine
         // uses it to keep the same refusal sentence and subscription marks for older clients.
         | { readonly kind: "declined" | "incomplete"; readonly answerChars?: number };

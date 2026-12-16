@@ -331,7 +331,7 @@ export function claudeAskCall(
   options: { readonly managedToolServers: boolean; readonly saveless: boolean },
 ): ProgramCall {
   const stdin = askPrompt(input.prompt, input.schema);
-  return claudePrintCall(input, executable, options, input.model, stdin);
+  return claudePrintCall(input, executable, options, input.model, stdin, input.effort);
 }
 
 function claudePrintCall(
@@ -340,6 +340,7 @@ function claudePrintCall(
   options: { readonly managedToolServers: boolean; readonly saveless: boolean },
   model: string,
   stdin: string,
+  effort?: string,
 ): ProgramCall {
   return {
     command: executable,
@@ -349,6 +350,7 @@ function claudePrintCall(
       "json",
       "--model",
       model,
+      ...(effort === undefined ? [] : ["--effort", effort]),
       "--tools",
       "",
       "--settings",
@@ -364,6 +366,9 @@ function claudePrintCall(
     stdin,
   };
 }
+
+/** Which launch option Claude Code refused, when it names one on standard error. */
+export const refusedOption = (stderr: string) => /option '--(model|effort)\b/.exec(stderr)?.[1];
 
 /** The reply in a print-mode call's JSON: its result, or nothing when it failed or printed none. */
 export function claudeNameOf(stdout: string): string | undefined {

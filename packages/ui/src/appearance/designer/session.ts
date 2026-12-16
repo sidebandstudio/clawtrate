@@ -99,6 +99,8 @@ function failureOf(end: AgentAskEnd | undefined): string {
     case "declined":
     case "incomplete":
     case "program-limit":
+    case "effort-not-offered":
+    case "unsupported":
       return NO_THEME;
     case undefined:
       // Older engines give only the sentence.

@@ -1090,6 +1090,8 @@ export const ASK_END_KINDS = [
   "signed-out",
   "usage-limit",
   "model-not-offered",
+  "effort-not-offered",
+  "unsupported",
   "no-models",
   "no-subscription",
   "cannot-answer",

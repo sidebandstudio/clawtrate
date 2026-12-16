@@ -426,7 +426,7 @@ describe("a save that storage doesn't keep", () => {
         bridge: full,
         children: createElement(DesignerCard, {
           host: storeHost(device().window().store),
-          askableIds: ["claude"],
+          listed: { subscriptions: ["claude"] },
         }),
       }),
     );

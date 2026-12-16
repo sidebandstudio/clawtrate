@@ -4,7 +4,7 @@
 // bot and nothing is added to the task. Alone, it opens Settings › Appearance. Where the engine
 // can't ask a question (an older one) or on a gateway it is not special at all.
 
-import type { ClawtrateBridge, MenuRow } from "@clawtrate/core";
+import type { AskableSubscriptions, ClawtrateBridge, MenuRow } from "@clawtrate/core";
 import { useCallback, useContext, useState, useSyncExternalStore } from "react";
 import { useBridge, useClawtrateState } from "../../bridge.tsx";
 import { OpenSettings } from "../../settings-close.ts";
@@ -57,18 +57,19 @@ export type ThemeCommandEnd =
   | { stopped: true };
 
 /** Whether the engine on this connection can ask a question: read once a connection. */
-const reads = new WeakMap<object, { key: string; read: Promise<string[] | null> }>();
+const reads = new WeakMap<object, { key: string; read: Promise<AskableSubscriptions | null> }>();
 
-function askableIds(bridge: ClawtrateBridge, key: string): Promise<string[] | null> {
+function askableSubscriptions(
+  bridge: ClawtrateBridge,
+  key: string,
+): Promise<AskableSubscriptions | null> {
   const held = reads.get(bridge);
   if (held?.key === key) return held.read;
   const read = bridge
     .invoke({ type: "listAskableSubscriptions" })
     .then((answer) => {
       const listed: unknown = answer?.subscriptions;
-      return Array.isArray(listed) && listed.every((id) => typeof id === "string")
-        ? [...(listed as string[])]
-        : null;
+      return Array.isArray(listed) && listed.every((id) => typeof id === "string") ? answer : null;
     })
     // A gateway, or an engine from before the call: the command is not the app's there.
     .catch(() => null);
@@ -92,24 +93,26 @@ export function useThemeCommand() {
   const engine = bridge.info.engine === true;
   const connected = connection.status === "connected";
   const key = `${connection.gatewayId ?? ""}:${connected}`;
-  const [known, setKnown] = useState<{ key: string; ids: string[] | null } | null>(null);
+  const [known, setKnown] = useState<{ key: string; listed: AskableSubscriptions | null } | null>(
+    null,
+  );
 
   /** Whether `/theme` is the app's own here, read once a connection; false on a gateway. */
-  const check = useCallback(async (): Promise<string[] | null> => {
+  const check = useCallback(async (): Promise<AskableSubscriptions | null> => {
     if (!engine || !connected) return null;
-    const ids = await askableIds(bridge, key);
-    setKnown((was) => (was?.key === key && was.ids === ids ? was : { key, ids }));
-    return ids;
+    const listed = await askableSubscriptions(bridge, key);
+    setKnown((was) => (was?.key === key && was.listed === listed ? was : { key, listed }));
+    return listed;
   }, [bridge, connected, engine, key]);
 
   const run = useCallback(
-    async (words: string, ids: readonly string[]): Promise<ThemeCommandEnd> => {
+    async (words: string, listed: AskableSubscriptions): Promise<ThemeCommandEnd> => {
       if (words === "") {
         openSettings?.("appearance");
         return { opened: true };
       }
       if (session.get().asking) return { failure: ASK_BUSY_LINE };
-      const choice = choiceOf(askableOf(accounts, ids));
+      const choice = choiceOf(askableOf(accounts, listed));
       if (choice === null) return { failure: NO_AGENT_LINE };
       // Always a new theme: refining happens in Appearance.
       const end = await session.ask(designerHost, choice, { words, fresh: true });
@@ -131,7 +134,7 @@ export function useThemeCommand() {
 
   return {
     /** The last check found the command is the app's own here. */
-    on: known?.key === key && known.ids !== null,
+    on: known?.key === key && known.listed !== null,
     asking: studio.asking,
     check,
     run,

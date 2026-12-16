@@ -116,6 +116,7 @@ import type { ComputerUseChange } from "./not-run.ts";
 import { ASK_AGENT_PROMPT_MAX_CHARS, ASK_AGENT_SCHEMA_MAX_CHARS } from "./types.ts";
 import type {
   AgentAskEnd,
+  AskableSubscriptions,
   AgentInstallEnd,
   AgentSignInStart,
   EngineAgentKind,
@@ -1408,7 +1409,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   sendAgentSignInCode: void;
   askAgent: AgentAskEnd;
   stopAskingAgent: void;
-  listAskableSubscriptions: { subscriptions: string[] };
+  listAskableSubscriptions: AskableSubscriptions;
   importHomes: ImportHome[];
   importPreview: ImportPreview;
   /**

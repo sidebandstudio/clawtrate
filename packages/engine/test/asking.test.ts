@@ -4,6 +4,8 @@ import { existsSync, readdirSync, realpathSync, rmdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import {
   AcpAdapter,
+  ClaudeAdapter,
+  CodexAdapter,
   COPILOT,
   KIRO,
   OPENCODE,
@@ -11,6 +13,7 @@ import {
   type AgentAdapter,
   type AskOnceAnswer,
   type AskOnceInput,
+  type StartProgram,
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { CALL_SCOPES, createAsker, type EngineRecord } from "../src/index.ts";
@@ -30,13 +33,18 @@ const MODELS = [
 type AskOnce = (input: AskOnceInput) => Promise<AskOnceAnswer>;
 
 let reports = 0;
-/** What a look of the default Codex subscription kept: its models, and whether it is signed in. */
-function looked(record: EngineRecord, signedIn: boolean, models: unknown = MODELS) {
+/** What a look of a subscription kept: its models, and whether it is signed in. */
+function looked(
+  record: EngineRecord,
+  signedIn: boolean,
+  models: unknown = MODELS,
+  subscriptionId = "codex",
+) {
   record.commit({
     id: `${REPORT_ID_PREFIX}models-${++reports}`,
     kind: "subscription.models",
     payload: {
-      subscriptionId: "codex",
+      subscriptionId,
       models: signedIn ? models : null,
       seen: { version: "1.0.0", signedIn, plan: null },
       chosen: true,
@@ -110,6 +118,7 @@ describe("a question asked of a subscription's agent", () => {
     const { input } = question.asked[0]!;
     expect(input).toMatchObject({ prompt: "A warm theme?", model: MODEL, env: ENV });
     expect(input.home).toBeUndefined();
+    expect(input).not.toHaveProperty("effort");
     expect(readdirSync(input.cwd)).toEqual([]);
     question.asked[0]!.answer({ answer: "  Amber on charcoal.\n" });
     expect(await asking).toEqual({ value: { answer: "Amber on charcoal." } });
@@ -117,6 +126,134 @@ describe("a question asked of a subscription's agent", () => {
     expect(existsSync(input.cwd)).toBe(false);
     expect(codex.opened).toEqual([]);
     expect(record.shell(10_000).tasks).toEqual([]);
+  });
+
+  const effortRefusal = {
+    kind: "effort-not-offered",
+    refused: "That model doesn't offer this quality level. Choose another level.",
+  };
+
+  it("passes the listed effort to each program and reports its own refusal", async () => {
+    const record = testRecord(recordPath(), { newId: randomUUID });
+    const calls: string[][] = [];
+    let refuse = false;
+    const startProgram: StartProgram = ({ args }) => {
+      calls.push([...args]);
+      const claude = args.includes("-p");
+      const result = args.includes("list")
+        ? { code: 0, stdout: "[]" }
+        : refuse
+          ? {
+              code: 1,
+              stdout: "",
+              stderr: claude
+                ? "error: option '--effort <level>' is invalid"
+                : "Unsupported value for 'reasoning.effort'",
+            }
+          : {
+              code: 0,
+              stdout: claude ? JSON.stringify({ type: "result", result: "Amber" }) : "Amber",
+            };
+      return { ended: Promise.resolve(result), stop() {} };
+    };
+    const agents = new Map<string, AgentAdapter>([
+      [
+        "claude",
+        new ClaudeAdapter({
+          startProgram,
+          claudePath: process.execPath,
+          managedToolServersPath: recordPath(),
+        }),
+      ],
+      ["codex", new CodexAdapter({ startProgram, version: "1.0.0" })],
+    ]);
+    const asker = createAsker({ record, agents, env: ENV });
+    onTestFinished(() => asker.close());
+    const gone = new AbortController().signal;
+    for (const subscription of agents.keys()) {
+      looked(record, true, MODELS, subscription);
+      const ask = (effort: string) =>
+        asker.callers["agent.ask"]!(
+          { subscription, model: MODEL, prompt: "A warm theme?", effort },
+          gone,
+        );
+      calls.length = 0;
+      expect(await ask("high")).toEqual(effortRefusal);
+      expect(calls).toEqual([]);
+      refuse = false;
+      expect(await ask("low")).toEqual({ value: { answer: "Amber" } });
+      expect(calls.at(-1)?.join(" ")).toContain(
+        subscription === "claude" ? "--effort low" : '-c model_reasoning_effort="low"',
+      );
+      refuse = true;
+      expect(await ask("low")).toEqual(effortRefusal);
+    }
+  });
+
+  it("checks the exact effort on the named model before asking, including its length", async () => {
+    const inputs: AskOnceInput[] = [];
+    const { record, connection } = engine(async (input) => {
+      inputs.push(input);
+      return { answer: "Amber" };
+    });
+    const { ask } = connection();
+    const longest = "a".repeat(100);
+    const tooLong = longest + "a";
+    // Even a malformed list cannot make an invalid level valid.
+    looked(record, true, [
+      { ...MODELS[0], efforts: ["x", longest, tooLong, ""] },
+      { ...MODELS[1], efforts: [] },
+    ]);
+    for (const effort of ["", tooLong, null, 1, ["x"], {}, "X", " x", "other"]) {
+      expect(await ask({ effort })).toEqual(effortRefusal);
+    }
+    expect(await ask({ model: MODELS[1]!.id, effort: "x" })).toEqual(effortRefusal);
+    expect(inputs).toEqual([]);
+    for (const effort of ["x", longest]) {
+      expect(await ask({ effort })).toEqual({ value: { answer: "Amber" } });
+    }
+    expect(inputs.map((input) => input.effort)).toEqual(["x", longest]);
+  });
+
+  it("uses the subscription's own efforts once listed, even if the agent offers others", async () => {
+    const inputs: AskOnceInput[] = [];
+    const { record, connection } = engine(async (input) => {
+      inputs.push(input);
+      return { answer: "Amber" };
+    });
+    const home = realpathSync.native(tempDir("ask-home-"));
+    const { receipt } = record.commit({
+      id: randomUUID(),
+      kind: "subscription.add",
+      payload: { agent: "codex", name: "Work", home },
+      at: 6000,
+    });
+    expect(receipt.status).toBe("accepted");
+    const subscription = receipt.made[0]!;
+    const { ask } = connection();
+    expect(await ask({ subscription, effort: "low" })).toHaveProperty("value");
+    looked(record, true, [{ ...MODELS[0], efforts: ["high"] }], subscription);
+    expect(await ask({ subscription, effort: "low" })).toEqual(effortRefusal);
+    expect(await ask({ subscription, effort: "high" })).toHaveProperty("value");
+    expect(inputs.map((input) => input.effort)).toEqual(["low", "high"]);
+  });
+
+  it("refuses unknown fields before asking and accepts the released payload with or without a shape", async () => {
+    const inputs: AskOnceInput[] = [];
+    const { ask } = engine(async (input) => {
+      inputs.push(input);
+      return { answer: '{"accent":"amber"}' };
+    }).connection();
+    for (const extra of [{ future: null }, { constructor: true }]) {
+      expect(await ask(extra)).toEqual({
+        kind: "unsupported",
+        refused: "Update the engine to use this.",
+      });
+    }
+    expect(inputs).toEqual([]);
+    expect(await ask()).toEqual({ value: { answer: '{"accent":"amber"}' } });
+    expect(await ask({ schema: THEME })).toEqual({ value: { answer: { accent: "amber" } } });
+    for (const input of inputs) expect(input).not.toHaveProperty("effort");
   });
 
   it("gives the agent no tools: no tool server, no instructions, no session", async () => {
