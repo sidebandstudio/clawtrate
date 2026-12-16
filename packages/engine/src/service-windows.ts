@@ -648,23 +648,18 @@ export const STOP_LINES = [
   "  }",
   "  $true",
   "}",
-  // Whether the task's program is a launcher of ours, which lives in the engine's private home and
-  // runs nowhere else: only its processes are looked for beyond the runs Task Scheduler lists, and
-  // only they are ended through a handle. Any other program, Node itself say, runs elsewhere too.
+  // Whether the task's program is a launcher of ours: only a run of one is ended through a handle.
+  // A run of any other program, Node itself say, is waited for and never ended.
   "$launcher = [bool]$program -and ([IO.Path]::GetFileName($program) -match '^clawtrate-service-[0-9a-f]{8}\\.exe$')",
-  // The process of each run of ours, and any other process of the task's launcher, each held by a
-  // handle so that its end can be seen and its PID can't pass to another process; then each
-  // process one of those started after it began. A run whose process can't be opened, or is not
-  // the task's program, makes it unsure.
+  // The process of each run Task Scheduler lists for the task, each held by a handle so that its
+  // end can be seen and its PID can't pass to another process; then each process one of those
+  // started after it began. A run whose process can't be opened, or is not the task's program,
+  // makes it unsure. Another process of the same program is no run of the task, started by hand
+  // say, and is never held: a program's path says what runs, not who started it.
   "function Held($t) {",
   "  $held = [Collections.Generic.List[object]]::new()",
   "  $ids = [Collections.Generic.HashSet[int]]::new()",
   "  foreach ($i in @($t.GetInstances(0))) { if ([int]$i.EnginePID -le 0) { return $null }; [void]$ids.Add([int]$i.EnginePID) }",
-  "  if ($launcher) {",
-  "    foreach ($p in ([wmisearcher]'SELECT ProcessId, ExecutablePath FROM Win32_Process').Get()) {",
-  "      if ([string]::Equals([string]$p.ExecutablePath, $program, [StringComparison]::OrdinalIgnoreCase)) { [void]$ids.Add([int]$p.ProcessId) }",
-  "    }",
-  "  }",
   "  foreach ($id in $ids) {",
   "    $h = $kernel::OpenProcess(0x101001, $false, $id)",
   "    if ($h -eq [IntPtr]::Zero) { if (Listed $t $id) { Free $held; return $null }; continue }",

@@ -1175,9 +1175,14 @@ describe.runIf(process.platform === "win32")(
 
     /**
      * `Off` from the task script, on a stand-in task whose one run has `pid` as its process while
-     * that process runs (none for -1), and whose `Stop` does nothing or ends that process.
+     * that process runs (none for -1), and whose `Stop` does nothing, ends that process, or fails.
      */
-    async function off(pid: number, stop: "nothing" | "kill", waitMs = 6000, program = launcher) {
+    async function off(
+      pid: number,
+      stop: "nothing" | "kill" | "fail",
+      waitMs = 6000,
+      program = launcher,
+    ) {
       const said = await runWindowsPowerShell(
         [
           "$ErrorActionPreference = 'Stop'",
@@ -1186,7 +1191,7 @@ describe.runIf(process.platform === "win32")(
           ...STOP_LINES,
           "$t = [PSCustomObject]@{ Enabled = $true; Id = [int]$env:CLAWTRATE_PID; Stops = 0; Kills = ($env:CLAWTRATE_STOP -ceq 'kill') }",
           "$t.PSObject.Methods.Add([Management.Automation.PSScriptMethod]::new('GetInstances', { param($flags) if ($this.Id -lt 0) { return ,@() }; $on = $this.Id -eq 0; if (-not $on) { try { $on = -not [Diagnostics.Process]::GetProcessById($this.Id).HasExited } catch { } }; if ($on) { ,@([PSCustomObject]@{ EnginePID = $this.Id; InstanceGuid = '{0}' }) } else { ,@() } }))",
-          "$t.PSObject.Methods.Add([Management.Automation.PSScriptMethod]::new('Stop', { param($flags) $this.Stops++; if ($this.Kills) { [Diagnostics.Process]::GetProcessById($this.Id).Kill() } }))",
+          "$t.PSObject.Methods.Add([Management.Automation.PSScriptMethod]::new('Stop', { param($flags) $this.Stops++; if ($env:CLAWTRATE_STOP -ceq 'fail') { throw 'Task Scheduler refused the stop.' }; if ($this.Kills) { [Diagnostics.Process]::GetProcessById($this.Id).Kill() } }))",
           "$result = Off $t",
           "[Console]::Out.Write($result + '|' + [int][bool]$t.Enabled + '|' + $t.Stops)",
         ].join("\n"),
@@ -1219,11 +1224,41 @@ describe.runIf(process.platform === "win32")(
       await exitOf(child);
     });
 
-    it("holds and ends a process of the task's program that Task Scheduler does not list", async () => {
-      const { child, program } = await started();
+    it("never holds or ends a copy of the task's launcher that Task Scheduler does not list as its run", async () => {
+      // Started by hand, before the stop: the same program, but no run of the task.
+      const bystander = await started();
       expect(await off(-1, "nothing")).toEqual({ result: "done", enabled: false, stops: 0 });
-      expect(alive(program)).toBe(false);
-      await exitOf(child);
+      expect(alive(bystander.child.pid!)).toBe(true);
+      expect(alive(bystander.program)).toBe(true);
+    });
+
+    it("ends only the listed run when another copy of the same launcher runs beside it", async () => {
+      const run = await started();
+      const bystander = await started();
+      // Task Scheduler's stop leaves the run going, so it is ended through the handle at half the
+      // wait; the copy beside it, and what that started, are not held, and go on.
+      expect(await off(run.child.pid!, "nothing")).toEqual({
+        result: "done",
+        enabled: false,
+        stops: 1,
+      });
+      expect(alive(run.program)).toBe(false);
+      await exitOf(run.child);
+      expect(alive(bystander.child.pid!)).toBe(true);
+      expect(alive(bystander.program)).toBe(true);
+    });
+
+    it("ends nothing and turns the task back on when Task Scheduler refuses to stop a run it still lists", async () => {
+      const run = await started();
+      const bystander = await started();
+      expect(await off(run.child.pid!, "fail")).toEqual({
+        result: "stuck",
+        enabled: true,
+        stops: 1,
+      });
+      for (const pid of [run.child.pid!, run.program, bystander.child.pid!, bystander.program]) {
+        expect(alive(pid)).toBe(true);
+      }
     });
 
     it("changes nothing, and ends nothing, when a run's process is not the task's program or has none", async () => {
