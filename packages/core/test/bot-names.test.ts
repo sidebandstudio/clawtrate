@@ -2087,7 +2087,8 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     // another device took the same bot and run, and the reply is set aside.
     me.ctx.refreshBots = async () => {
       const raw = gw.state.record as
-        { rev: number; changes: NameRecordChange[]; claims: NameClaim[] } | undefined;
+        | { rev: number; changes: NameRecordChange[]; claims: NameClaim[] }
+        | undefined;
       if (!raw?.claims.length) return listed();
       gw.state.record = {
         ...raw,

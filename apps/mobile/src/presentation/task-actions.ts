@@ -27,7 +27,14 @@ import {
 
 /** What a listed task's sheet offers here, in the desktop's order. */
 export type HeldTaskAction =
-  "beside" | "rename" | "regenerate" | "pin" | "mark" | "copy" | "archive" | "delete";
+  | "beside"
+  | "rename"
+  | "regenerate"
+  | "pin"
+  | "mark"
+  | "copy"
+  | "archive"
+  | "delete";
 
 /**
  * Copy link is available for a conversation the gateway lists, including on read access.

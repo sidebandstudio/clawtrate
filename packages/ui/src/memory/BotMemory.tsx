@@ -10,7 +10,7 @@ import {
   type HostInfo,
   type MemoryDocument,
   type MemoryItem,
-  type MemoryList,
+  type MemoryList as MemoryNotesList,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useBridge } from "../bridge.tsx";
@@ -63,7 +63,7 @@ export const editDraft = (item: Item, stamp: GatewayStamp): Draft => ({
 
 /** One root file's first load: a failed read stands alone beside its own file. */
 export type RootLoad = { path: string; file: MemoryDocument | null; error: string | null };
-export type MemoryData = { root: RootLoad[]; notes: MemoryList };
+export type MemoryData = { root: RootLoad[]; notes: MemoryNotesList };
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

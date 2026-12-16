@@ -453,13 +453,12 @@ export function WorkPanel({
         )}
         {!onSettings && (
           <TabBar
-            tabs={WORK_TABS.filter((each) => !engine || mac || each.id !== "computer").map(
-              (each) =>
-                each.id === "computer" && active
-                  ? { ...each, mark: "Computer, in use" }
-                  : each.id === "instructions" && unsavedInstructions
-                    ? { ...each, mark: "Instructions, unsaved changes" }
-                    : each,
+            tabs={WORK_TABS.filter((each) => !engine || mac || each.id !== "computer").map((each) =>
+              each.id === "computer" && active
+                ? { ...each, mark: "Computer, in use" }
+                : each.id === "instructions" && unsavedInstructions
+                  ? { ...each, mark: "Instructions, unsaved changes" }
+                  : each,
             )}
             selected={tab}
             onSelect={onTab}
