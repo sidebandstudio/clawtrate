@@ -3,8 +3,8 @@
 // owner and access list of each folder on the way to the home, of the home and of the folders and
 // files that hold its secrets, and this module judges them. The home is refused when another
 // account on this computer could open those files, or move, delete or change the access of a
-// folder on the way to them; when it is on a network or removable disk, or one with no access
-// lists; when any of them is a link or a file has another name; and when the home, or a folder of
+// folder on the way to them; when it is on a network or removable disk, one with no access
+// lists, or a drive `subst` made for a folder; when any of them is a link or a file has another name; and when the home, or a folder of
 // the engine's in it, passes no entry on to what is made in it, which would then take the default
 // access list of the process that makes it. Nothing is repaired: what is refused is left as it is. `serve` makes a missing home
 // with an access list of this user's alone, inherited by what is made in it, and checks it again;
@@ -15,7 +15,7 @@
 // one the engine and the commands use from then on: a drive alone, or a folder from the current
 // one, names another place once a file's name is joined to it (`C:` and `control.json` make
 // `C:\control.json`, wherever `C:` resolves to).
-import { lstatSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { win32 } from "node:path";
 import { CONTROL_FILE, CONTROL_FILE_NEW, runWindowsPowerShell } from "./control-windows.ts";
 
@@ -341,6 +341,13 @@ const plainPath = (full: string): boolean =>
     .every((part) => part !== "" && !/[.\s]$/.test(part) && !/[:<>"|?*\p{Cc}]/u.test(part));
 
 /**
+ * The root Windows names a drive's disk by, from the disk itself: for a drive `subst` made, the
+ * folder it stands for. Elsewhere, where the tests judge made-up homes, a drive is itself.
+ */
+const diskRoot = (root: string): string =>
+  process.platform === "win32" ? realpathSync.native(root) : root;
+
+/**
  * Checks the home at `home` for `serve` (which makes it when missing) or for a command that reaches
  * it (`reach`, which finds it `missing`); throws a line when it is refused. Gives the full path it
  * checked, the one to use for everything in the home from then on.
@@ -349,6 +356,7 @@ export async function checkWindowsHome(
   home: string,
   use: "serve" | "reach",
   read: HomeFactsReader = readHomeFacts,
+  rootOf: (root: string) => string = diskRoot,
 ): Promise<{ home: string; found: "missing" | "ready" }> {
   // Two separators first, in any mix, name another computer or a device. `resolve` reads one that
   // is not complete, as `\\server` is, as a folder on this disk, while Windows would not.
@@ -388,6 +396,21 @@ export async function checkWindowsHome(
     return judgeWindowsHome(home, paths, facts, use);
   };
   let verdict = await judged(false);
+  // A drive `subst` made stands for a folder on another, whose own folders above were never read.
+  // Asked only once the check has found a disk of this computer's own, before anything is made.
+  if (verdict === "make" || verdict === "ready") {
+    let real: string;
+    try {
+      real = rootOf(root);
+    } catch (error) {
+      throw new Error(`The engine could not check who can open ${home}.`, { cause: error });
+    }
+    if (real.toUpperCase() !== root.toUpperCase()) {
+      throw new Error(
+        `${home} is on a drive that stands for ${real}; give the engine a home by its path there.`,
+      );
+    }
+  }
   // Made, then judged again as it now is: one that was there all along is judged as it is.
   if (verdict === "make") verdict = await judged(true);
   if (verdict === "make") throw new Error(`The engine could not make its home ${home}.`);

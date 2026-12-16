@@ -383,6 +383,43 @@ describe("the Windows home check's judgement", () => {
     }
   });
 
+  it("refuses a home on a drive subst made, whose folder's own folders above it were never read", async () => {
+    // `subst S: C:\Users\other\shared` gives S: the disk of the folder it stands for.
+    const home = "S:\\engine";
+    const shared = "C:\\Users\\other\\shared";
+    const there = windowsSays({ "S:\\": MADE, [home]: MADE });
+    const standsFor = (root: string) => (root.toUpperCase() === "S:\\" ? shared : root);
+    const refused = `${home} is on a drive that stands for ${shared}; give the engine a home by its path there.`;
+    await expect(checkWindowsHome(home, "serve", there.read, standsFor)).rejects.toThrow(refused);
+    await expect(checkWindowsHome(home, "reach", there.read, standsFor)).rejects.toThrow(refused);
+    // Refused before anything is made there.
+    const missing = windowsSays({ "S:\\": MADE }, { [home]: MADE });
+    await expect(checkWindowsHome(home, "serve", missing.read, standsFor)).rejects.toThrow(refused);
+    expect(missing.calls.map(({ make }) => make)).toEqual([false]);
+    // A command finds a missing home missing, wherever it is: nothing in it is read.
+    expect(
+      (await checkWindowsHome(home, "reach", windowsSays({ "S:\\": MADE }).read, standsFor)).found,
+    ).toBe("missing");
+    // A drive whose root can't be named is not taken; a drive that is its own disk keeps its result.
+    const unnamed = () => {
+      throw new Error("not named");
+    };
+    await expect(checkWindowsHome(home, "serve", there.read, unnamed)).rejects.toThrow(
+      `The engine could not check who can open ${home}.`,
+    );
+    expect((await checkWindowsHome(home, "serve", there.read, (root) => root)).found).toBe("ready");
+    expect(
+      (
+        await checkWindowsHome(
+          HOME,
+          "serve",
+          windowsSays({ ...ABOVE, [HOME]: MADE }).read,
+          standsFor,
+        )
+      ).found,
+    ).toBe("ready");
+  });
+
   it("refuses links, the wrong kind of entry and a disk that is not this computer's own", async () => {
     const link = { attributes: 0x10 | 0x400 };
     await expect(check({ ...ABOVE, "C:\\Users\\person": link, [HOME]: MADE })).rejects.toThrow(
@@ -492,7 +529,7 @@ describe("the Windows home check's judgement", () => {
       for (const path of kept("Q:")) expect(paths).not.toContain(path);
     }
     const made = windowsSays({ ...ABOVE }, { "Q:\\": MADE, "Q:\\fixture": MADE, [work]: MADE });
-    const serving = await checkWindowsHome("Q:", "serve", made.read);
+    const serving = await checkWindowsHome("Q:", "serve", made.read, (root) => root);
     expect(serving).toEqual({ home: work, found: "ready" });
     expect(made.calls.map(({ paths, home }) => paths[home])).toEqual([work, work]);
   });
