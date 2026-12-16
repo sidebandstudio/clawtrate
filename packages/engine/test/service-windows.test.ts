@@ -56,6 +56,7 @@ import {
   parseTaskLook,
   powerShellTasks,
   STOP_LINES,
+  TASK_LINES,
   TASK_PREFIX,
   taskEnded,
   taskProgram,
@@ -307,6 +308,10 @@ function stand() {
     busy: false,
     /** Whether the person has no session the task could start in. */
     noSession: false,
+    /** What Task Scheduler says when asked to start a run, when it refuses. */
+    refusesStart: undefined as "no-scheduler" | "unstarted" | undefined,
+    /** Whether `put` fails with no answer, before or after it registers the task. */
+    putFails: undefined as "before" | "after" | undefined,
     /** How a run the stand-in starts goes: on, or ended with this exit code. */
     runs: "on" as "on" | number,
     answer: undefined as ControlAnswer | undefined,
@@ -333,6 +338,7 @@ function stand() {
       task.enabled = true;
       if (task.running) return "done";
       if (s.noSession) return "no-session";
+      if (s.refusesStart !== undefined) return s.refusesStart;
       if (s.runs === "on") Object.assign(task, { running: true, result: 0x41301 });
       else Object.assign(task, { running: false, result: s.runs });
       return "done";
@@ -389,7 +395,9 @@ function stand() {
         const left = s.off();
         if (left !== undefined) return left;
       }
+      if (s.putFails === "before") throw new Error("Task Scheduler did not answer.");
       s.task = { xml: want, enabled: true, running: false, result: s.task?.result ?? 0x41303 };
+      if (s.putFails === "after") throw new Error("Task Scheduler did not answer.");
       return s.run(s.task);
     },
     start: async () => {
@@ -665,6 +673,43 @@ describe.runIf(process.platform === "win32")(
       );
       expect(s.task).toMatchObject({ enabled: true, running: false });
       expect(existsSync(s.launcher())).toBe(true);
+    });
+
+    it("keeps the launcher while a registered task names it, when the start fails or no answer comes", async () => {
+      for (const [refusesStart, line] of [
+        [
+          "unstarted",
+          `The task ${NAME} is in Task Scheduler, but Task Scheduler did not start it now; its triggers start it within a minute.`,
+        ],
+        [
+          "no-scheduler",
+          `The task ${NAME} is in Task Scheduler, but Task Scheduler's service is not running, so it can't start now; it starts once that service runs again.`,
+        ],
+      ] as const) {
+        const s = stand();
+        s.refusesStart = refusesStart;
+        await expect(runService(s.options(["install", "--home", s.home]))).rejects.toThrow(line);
+        expect(s.task).toMatchObject({ enabled: true, running: false });
+        expect(s.found()).toMatchObject({ program: [s.launcher(), ...launcherArgs(wantedSpec(s))] });
+        expect(existsSync(s.launcher())).toBe(true);
+      }
+      // No answer once the task is registered: it names the launcher, which stays.
+      const after = stand();
+      after.putFails = "after";
+      await expect(runService(after.options(["install", "--home", after.home]))).rejects.toThrow(
+        "Task Scheduler did not answer.",
+      );
+      expect(after.task).toBeDefined();
+      expect(existsSync(after.launcher())).toBe(true);
+      expect(after.calls).toEqual(["look", "look want", "put create", "look"]);
+      // No answer before it is: no task names the launcher built for it, which goes.
+      const before = stand();
+      before.putFails = "before";
+      await expect(runService(before.options(["install", "--home", before.home]))).rejects.toThrow(
+        "Task Scheduler did not answer.",
+      );
+      expect(before.task).toBeUndefined();
+      expect(existsSync(before.launcher())).toBe(false);
     });
 
     it("removes the launcher it built, and only that, when the task can't be put in place", async () => {
@@ -1300,6 +1345,128 @@ describe.runIf(process.platform === "win32")(
         stops: 1,
       });
       expect(alive(other.pid!)).toBe(true);
+    });
+  },
+);
+
+describe.runIf(process.platform === "win32")(
+  "changing the task on this computer",
+  { timeout: WINDOWS_MS },
+  () => {
+    /**
+     * `Act` from the task script on stand-ins for Task Scheduler's folder and a task of ours with
+     * no run, enabled as `enabled` says: `Run`, `RegisterTaskDefinition` and `DeleteTask` succeed,
+     * or throw a COM error with the HRESULT given; `GetInstances` throws from its call `failsAt`
+     * on. Gives what `Act` gave, or `threw`, then whether the task is on and what was called.
+     */
+    async function act(
+      what: "put" | "remove" | "restart",
+      {
+        mode = "create",
+        enabled = true,
+        run,
+        register,
+        remove,
+        failsAt = 0,
+      }: {
+        mode?: "create" | "update";
+        enabled?: boolean;
+        run?: number;
+        register?: number;
+        remove?: number;
+        failsAt?: number;
+      } = {},
+    ) {
+      const fails = (code: number | undefined) =>
+        code === undefined
+          ? ""
+          : `throw [Runtime.InteropServices.COMException]::new('refused', ${code})`;
+      const said = await runWindowsPowerShell(
+        [
+          "$ErrorActionPreference = 'Stop'",
+          "function Codes($e) { $codes = @(); $x = $e.Exception; while ($null -ne $x) { $codes += $x.HResult; $x = $x.InnerException }; $codes }",
+          "$program = ''",
+          "$wait = 3000",
+          ...STOP_LINES,
+          ...TASK_LINES,
+          "function Want() { 'wanted' }",
+          "$calls = [Collections.Generic.List[string]]::new()",
+          "$task = [PSCustomObject]@{ Enabled = ($env:CLAWTRATE_ENABLED -ceq '1'); Looks = 0 }",
+          `$task.PSObject.Methods.Add([Management.Automation.PSScriptMethod]::new('GetInstances', { param($flags) $this.Looks++; if ([int]$env:CLAWTRATE_FAILS_AT -gt 0 -and $this.Looks -ge [int]$env:CLAWTRATE_FAILS_AT) { throw 'lost' }; ,@() }))`,
+          `$task.PSObject.Methods.Add([Management.Automation.PSScriptMethod]::new('Run', { param($p) $calls.Add('run'); ${fails(run)} }))`,
+          "$root = [PSCustomObject]@{}",
+          `$root.PSObject.Methods.Add([Management.Automation.PSScriptMethod]::new('RegisterTaskDefinition', { param($n, $d, $flags, $u, $p, $l, $s) $calls.Add('register ' + $flags); ${fails(register)} }))`,
+          "$root.PSObject.Methods.Add([Management.Automation.PSScriptMethod]::new('GetTask', { param($n) $task }))",
+          `$root.PSObject.Methods.Add([Management.Automation.PSScriptMethod]::new('DeleteTask', { param($n, $f) $calls.Add('delete'); ${fails(remove)} }))`,
+          "$name = 'Clawtrate engine test'",
+          "$do = $env:CLAWTRATE_DO",
+          "$ours = $env:CLAWTRATE_MODE -ceq 'update' -or $do -cne 'put'",
+          "$kind = 'none'",
+          "if ($ours) { $kind = 'ours' }",
+          "try { $result = Act } catch { $result = 'threw' }",
+          "[Console]::Out.Write($result + '|' + [int][bool]$task.Enabled + '|' + ($calls -join ','))",
+        ].join("\n"),
+        {
+          CLAWTRATE_DO: what,
+          CLAWTRATE_TASK_MODE: mode,
+          CLAWTRATE_MODE: mode,
+          CLAWTRATE_ENABLED: enabled ? "1" : "0",
+          CLAWTRATE_FAILS_AT: String(failsAt),
+        },
+      );
+      const [result, on, calls] = said.trim().split("|");
+      return { result, enabled: on === "1", calls: calls === "" ? [] : calls!.split(",") };
+    }
+
+    it("says what came of a start once the task is registered, whatever Task Scheduler said", async () => {
+      expect(await act("put")).toEqual({
+        result: "done",
+        enabled: true,
+        calls: ["register 2", "run"],
+      });
+      // SCHED_E_USER_NOT_LOGGED_ON and ERROR_REQUEST_REFUSED: nobody logged in to start it for.
+      for (const code of [0x80041320 | 0, 0x800710e0 | 0]) {
+        expect(await act("put", { run: code })).toMatchObject({
+          result: "no-session",
+          enabled: true,
+        });
+      }
+      // SCHED_E_SERVICE_NOT_RUNNING is Task Scheduler's own service, not the person's session.
+      expect(await act("put", { run: 0x80041315 | 0 })).toMatchObject({
+        result: "no-scheduler",
+        enabled: true,
+      });
+      expect(await act("put", { run: 0x80070005 | 0, mode: "update" })).toEqual({
+        result: "unstarted",
+        enabled: true,
+        calls: ["register 4", "run"],
+      });
+    });
+
+    it("turns the task back as it was when registering, removing or seeing its run end fails", async () => {
+      for (const enabled of [true, false]) {
+        expect(
+          await act("put", { mode: "update", enabled, register: 0x80070005 | 0 }),
+        ).toEqual({ result: "threw", enabled, calls: ["register 4"] });
+        expect(await act("remove", { enabled, remove: 0x80070005 | 0 })).toEqual({
+          result: "threw",
+          enabled,
+          calls: ["delete"],
+        });
+        // Task Scheduler stops answering while the run is seen to end.
+        expect(await act("remove", { enabled, failsAt: 2 })).toEqual({
+          result: "threw",
+          enabled,
+          calls: [],
+        });
+      }
+      // A name something else took in between: nothing is registered over it.
+      expect(await act("put", { register: 0x800700b7 | 0 })).toEqual({
+        result: "taken",
+        enabled: true,
+        calls: ["register 2"],
+      });
+      expect(await act("remove")).toEqual({ result: "done", enabled: false, calls: ["delete"] });
     });
   },
 );

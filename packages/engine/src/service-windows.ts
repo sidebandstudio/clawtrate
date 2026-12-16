@@ -504,7 +504,11 @@ export type TaskDone =
    */
   | "unsure"
   /** Nobody is logged in as the person, so it can't start now; it starts at their next login. */
-  | "no-session";
+  | "no-session"
+  /** Task Scheduler's service is not running, so it can't start now. */
+  | "no-scheduler"
+  /** Task Scheduler refused to start it now for another reason; its triggers still start it. */
+  | "unstarted";
 
 /** Task Scheduler, as the service uses it. Each call is one look, then its change, in one run. */
 export interface WindowsTasks {
@@ -512,7 +516,9 @@ export interface WindowsTasks {
   look(want?: string): Promise<TaskLook>;
   /**
    * Registers `want`: only where nothing is (`create`) or over ours (`update`). Over ours, its run
-   * is stopped first and seen to end, as `restart` does. Then it is turned on and started.
+   * is stopped first and seen to end, as `restart` does. Then it is turned on and started. Once it
+   * is registered, what came of the start is no-session, no-scheduler or unstarted, with the task
+   * in place; anything but those and done changed nothing.
    */
   put(want: string, mode: "create" | "update", waitMs: number): Promise<TaskDone>;
   /** Turns ours on, and starts it when no run of it is going. */
@@ -572,7 +578,16 @@ export function parseTaskLook(
   const kind = said.get("task")?.[0];
   if (me === undefined || !/^S-1-[\d-]+$/.test(me) || name === undefined) return undefined;
   const doneWord = said.get("done")?.[0];
-  const dones: readonly string[] = ["done", "taken", "gone", "stuck", "unsure", "no-session"];
+  const dones: readonly string[] = [
+    "done",
+    "taken",
+    "gone",
+    "stuck",
+    "unsure",
+    "no-session",
+    "no-scheduler",
+    "unstarted",
+  ];
   if (doneWord !== undefined && !dones.includes(doneWord)) return undefined;
   const done = doneWord as TaskDone | undefined;
   if (kind === "none") return { me, name, found: { kind }, done };
@@ -710,15 +725,84 @@ export const STOP_LINES = [
   "  'done'",
   "}",
   // Its runs held before anything changes, then turned off so that no trigger starts one, and
-  // quiet: or turned back as it was, with why.
+  // quiet: or turned back as it was, with why, whatever stopped it.
   "function Off($t) {",
   "  $first = Held $t",
   "  if ($null -eq $first) { return 'unsure' }",
   "  $was = [bool]$t.Enabled",
-  "  $t.Enabled = $false",
-  "  $quiet = Quiet $t $first $wait",
+  "  try {",
+  "    $t.Enabled = $false",
+  "    $quiet = Quiet $t $first $wait",
+  "  } catch { try { $t.Enabled = $was } catch { }; throw }",
   "  if ($quiet -cne 'done') { $t.Enabled = $was }",
   "  $quiet",
+  "}",
+];
+
+/**
+ * The Windows PowerShell that changes the task, given what the script looked at (`$root`, `$name`,
+ * `$task`, `$kind`, `$ours`, `$do`, and `Want`, which makes the wanted definition): `Act` gives
+ * what came of it. A change over ours goes on only once `Off` stopped its runs, and turns it back
+ * as it was when it fails. Exported for the tests, which drive it with stand-ins.
+ */
+export const TASK_LINES = [
+  "function Go($t) {",
+  "  $t.Enabled = $true",
+  "  if (@($t.GetInstances(0)).Count -gt 0) { return 'done' }",
+  "  try { [void]$t.Run($null) } catch {",
+  "    $codes = Codes $_",
+  // SCHED_E_USER_NOT_LOGGED_ON, or ERROR_REQUEST_REFUSED, which a task that runs only while its
+  // user is logged on can get when they are not.
+  "    if ($codes -contains -2147216608 -or $codes -contains -2147020576) { return 'no-session' }",
+  // SCHED_E_SERVICE_NOT_RUNNING.
+  "    if ($codes -contains -2147216619) { return 'no-scheduler' }",
+  "    return 'unstarted'",
+  "  }",
+  "  'done'",
+  "}",
+  "function Act() {",
+  "  if ($do -ceq 'put') {",
+  "    $create = $env:CLAWTRATE_TASK_MODE -ceq 'create'",
+  "    if (($create -and $kind -cne 'none') -or (-not $create -and -not $ours)) { return 'taken' }",
+  "    $flags = 2",
+  "    if (-not $create) {",
+  "      $flags = 4",
+  "      $was = [bool]$task.Enabled",
+  "      $off = Off $task",
+  "      if ($off -cne 'done') { return $off }",
+  "    }",
+  "    try { [void]$root.RegisterTaskDefinition($name, (Want), $flags, $null, $null, 3, $null) } catch {",
+  "      if (-not $create) { $task.Enabled = $was }",
+  "      if ((Codes $_) -contains -2147024713) { return 'taken' }",
+  "      throw",
+  "    }",
+  // Registered: what is left only starts it, and says so when it can't.
+  "    try { $now = $root.GetTask($name) } catch { return 'unstarted' }",
+  "    return (Go $now)",
+  "  }",
+  "  if ($do -ceq 'start') {",
+  "    if (-not $ours) { return 'gone' }",
+  "    return (Go $task)",
+  "  }",
+  "  if ($do -ceq 'restart') {",
+  "    if (-not $ours) { return 'gone' }",
+  "    $off = Off $task",
+  "    if ($off -cne 'done') { return $off }",
+  "    return (Go $task)",
+  "  }",
+  "  if ($do -ceq 'remove') {",
+  "    if (-not $ours) { return 'gone' }",
+  "    $was = [bool]$task.Enabled",
+  "    $off = Off $task",
+  "    if ($off -cne 'done') { return $off }",
+  "    try { $root.DeleteTask($name, 0) } catch { try { $task.Enabled = $was } catch { }; throw }",
+  "    return 'done'",
+  "  }",
+  "  if ($do -ceq 'validate') {",
+  "    [void]$root.RegisterTaskDefinition($name, (Want), 1, $null, $null, 3, $null)",
+  "    return 'done'",
+  "  }",
+  "  throw 'Nothing to do.'",
   "}",
 ];
 
@@ -730,10 +814,10 @@ export const STOP_LINES = [
  * last result and its action, and with `CLAWTRATE_TASK_XML` whether its definition is that one,
  * both read through the same calls with the person named by SID. Then `CLAWTRATE_TASK_DO` changes
  * it, only when what it looked at allows: `put`, `start`, `restart`, `remove`, or `validate`,
- * which has Task Scheduler check the definition and registers nothing. A change that stops a run
- * first holds a handle to each process of it, and of the task's program, and goes on only once
- * each of those has ended (`Off`). Free text is printed as base64, so what is printed is ASCII
- * alone.
+ * which has Task Scheduler check the definition and registers nothing (`TASK_LINES`). A change
+ * that stops a run first holds a handle to each process of each run Task Scheduler lists, and goes
+ * on only once each of those has ended (`Off`). Free text is printed as base64, so what is printed
+ * is ASCII alone.
  */
 const SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
@@ -806,48 +890,8 @@ const SCRIPT = [
   "$program = ''",
   "if ($null -ne $exec) { $program = ([string]$exec.Path).Trim([char]34) }",
   ...STOP_LINES,
-  "function Go($t) {",
-  "  $t.Enabled = $true",
-  "  if (@($t.GetInstances(0)).Count -gt 0) { return 'done' }",
-  // No session to start in: 0x80041315, or ERROR_REQUEST_REFUSED (0x800710E0), which a task that
-  // runs only while its user is logged on can get when they are not.
-  "  try { [void]$t.Run($null) } catch { $codes = Codes $_; if ($codes -contains -2147216619 -or $codes -contains -2147020576) { return 'no-session' }; throw }",
-  "  'done'",
-  "}",
-  "if ($do -ceq 'put') {",
-  "  $create = $env:CLAWTRATE_TASK_MODE -ceq 'create'",
-  "  if (($create -and $kind -cne 'none') -or (-not $create -and -not $ours)) { 'done|taken'; exit 0 }",
-  "  $flags = 2",
-  "  if (-not $create) {",
-  "    $flags = 4",
-  "    $was = [bool]$task.Enabled",
-  "    $off = Off $task",
-  "    if ($off -cne 'done') { 'done|' + $off; exit 0 }",
-  "  }",
-  "  try { [void]$root.RegisterTaskDefinition($name, (Want), $flags, $null, $null, 3, $null) } catch {",
-  "    if (-not $create) { $task.Enabled = $was }",
-  "    if ((Codes $_) -contains -2147024713) { 'done|taken'; exit 0 }",
-  "    throw",
-  "  }",
-  "  'done|' + (Go $root.GetTask($name))",
-  "} elseif ($do -ceq 'start') {",
-  "  if (-not $ours) { 'done|gone'; exit 0 }",
-  "  'done|' + (Go $task)",
-  "} elseif ($do -ceq 'restart') {",
-  "  if (-not $ours) { 'done|gone'; exit 0 }",
-  "  $off = Off $task",
-  "  if ($off -cne 'done') { 'done|' + $off; exit 0 }",
-  "  'done|' + (Go $task)",
-  "} elseif ($do -ceq 'remove') {",
-  "  if (-not $ours) { 'done|gone'; exit 0 }",
-  "  $off = Off $task",
-  "  if ($off -cne 'done') { 'done|' + $off; exit 0 }",
-  "  $root.DeleteTask($name, 0)",
-  "  'done|done'",
-  "} elseif ($do -ceq 'validate') {",
-  "  [void]$root.RegisterTaskDefinition($name, (Want), 1, $null, $null, 3, $null)",
-  "  'done|done'",
-  "}",
+  ...TASK_LINES,
+  "'done|' + (Act)",
 ].join("\n");
 
 /** Runs Windows PowerShell's `script` with `values` as its environment, and gives what it printed. */

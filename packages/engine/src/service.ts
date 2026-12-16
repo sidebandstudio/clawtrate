@@ -1329,10 +1329,34 @@ function taskState(found: TaskFound): ServiceState {
   return found.state === 2 || found.state === 3 ? "stopped" : "unknown";
 }
 
+/** What `put` gives once the task is registered, whether or not it could start now. */
+const REGISTERED: readonly TaskDone[] = ["done", "no-session", "no-scheduler", "unstarted"];
+
+/** Whether a task of ours, as it is now, runs `launcher`; true when Task Scheduler can't say. */
+async function namesLauncher(tasks: WindowsTasks, launcher: string): Promise<boolean> {
+  try {
+    const { found } = await tasks.look();
+    const program = found.kind === "ours" ? found.program?.[0] : undefined;
+    return found.kind !== "none" && (program === undefined || samePath(program, launcher));
+  } catch {
+    return true;
+  }
+}
+
 /** A change to the task that did not happen as asked, as the error that says why. */
 function notDone(done: TaskDone, name: string, waitMs: number): Error | undefined {
   if (done === "done") return undefined;
   if (done === "no-session") return new Refusal(NO_SESSION_WINDOWS_LINE, "no-session");
+  if (done === "no-scheduler") {
+    return new Error(
+      `The task ${name} is in Task Scheduler, but Task Scheduler's service is not running, so it can't start now; it starts once that service runs again.`,
+    );
+  }
+  if (done === "unstarted") {
+    return new Error(
+      `The task ${name} is in Task Scheduler, but Task Scheduler did not start it now; its triggers start it within a minute.`,
+    );
+  }
   if (done === "stuck") {
     return new Error(
       `The task ${name} in Task Scheduler was still running ${Math.ceil(waitMs / 1000)} seconds after it was asked to stop; it is left as it was.`,
@@ -1571,10 +1595,15 @@ async function installWindows(
   try {
     done = await tasks.put(want, ours ? "update" : "create", waitMs);
   } catch (error) {
-    if (built !== undefined) await launchers.remove(launcher, built.final, built.id);
+    // Whether the task was registered before the failure is not known: the launcher built now
+    // goes only when no task of ours names it.
+    if (built !== undefined && !(await namesLauncher(tasks, launcher))) {
+      await launchers.remove(launcher, built.final, built.id);
+    }
     throw error;
   }
-  if (done !== "done" && done !== "no-session" && built !== undefined) {
+  const isRegistered = REGISTERED.includes(done);
+  if (!isRegistered && built !== undefined) {
     await launchers.remove(launcher, built.final, built.id);
   }
   // The launcher the task ran before, in the home it left or of an older text, goes once nothing
@@ -1582,16 +1611,16 @@ async function installWindows(
   const before = ours ? found.program?.[0] : undefined;
   const beforeHome = ours ? taskHome(found.program) : undefined;
   const leftAlone =
-    done === "done" &&
+    isRegistered &&
     before !== undefined &&
     beforeHome !== undefined &&
     !samePath(before, launcher)
       ? await removeLauncher(launchers, beforeHome, before)
       : undefined;
-  changed(done);
   if (leftAlone !== undefined && !json) {
     options.stdout.write(`${before} ${leftAlone}; it is left as it is.\n`);
   }
+  changed(done);
   return finish(
     ours
       ? `The task ${name} in Task Scheduler is rewritten.`
