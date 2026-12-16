@@ -28,12 +28,20 @@ function sources(dir: string): string[] {
       return NOT_SOURCE.has(name) || name.startsWith(".") || FIXTURE.test(path)
         ? []
         : sources(path);
-    return /\.(ts|tsx|mts|cts|js|mjs|cjs)$/.test(name) && !/\.test\./.test(name) ? [path] : [];
+    return /\.(ts|tsx|mts|cts|js|mjs|cjs)$/.test(name) &&
+      !/\.test\./.test(name) &&
+      !BUNDLE.test(path)
+      ? [path]
+      : [];
   });
 }
 
 /** The fixture mode has no gateway: what it names is never sent (#1131). */
 const FIXTURE = /[/\\]apps[/\\]desktop[/\\]src[/\\]fixture$/;
+
+/** The SwiftUI app's core.js is built from the sources read here (`pnpm ios:bridge`). */
+const BUNDLE =
+  /[/\\]apps[/\\]ios[/\\]ClawtrateKit[/\\]Sources[/\\]ClawtrateKit[/\\]Resources[/\\]core\.js$/;
 
 /** The text a constant expression spells: `"chat." + "send"` spells `chat.send`. */
 function spelled(node: ts.Node): string | undefined {

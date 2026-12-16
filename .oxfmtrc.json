@@ -13,6 +13,7 @@
     "tools/dev-gateway/.run",
     "assets/brand/generated.json",
     "site/creatures.js",
+    "apps/ios/ClawtrateKit/Sources/ClawtrateKit/Resources/core.js",
     "apps/mobile/ios",
     "apps/mobile/build",
     "apps/mobile/.expo",

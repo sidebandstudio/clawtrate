@@ -30,6 +30,7 @@
     "test:desktop-updates": "playwright test -c playwright.updates.config.ts",
     "check:packaged": "playwright test -c playwright.packaged.config.ts",
     "release:beta": "node apps/desktop/packaging/release-beta.ts",
+    "ios:bridge": "node apps/ios/bridge/build.ts",
     "mobile:build": "node apps/mobile/scripts/build.ts",
     "mobile:check": "node apps/mobile/scripts/check.ts",
     "dev-gateway": "node tools/dev-gateway/src/cli.ts",

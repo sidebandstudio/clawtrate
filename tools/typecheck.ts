@@ -35,7 +35,8 @@ const PRIORITY: Record<string, number> = {
 };
 
 function discoverConfigs(filters: string[]): string[] {
-  const configs: string[] = ["tsconfig.json"];
+  // The SwiftUI app's bridge is a workspace package one folder deeper than the groups' own.
+  const configs: string[] = ["tsconfig.json", "apps/ios/bridge/tsconfig.json"];
   for (const group of ["packages", "apps", "tools"]) {
     const groupDir = join(ROOT, group);
     if (!existsSync(groupDir)) continue;

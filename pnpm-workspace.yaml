@@ -1,6 +1,7 @@
 packages:
   - packages/*
   - apps/*
+  - apps/ios/bridge
   - tools/*
 # Electron 45 downloads its binary the first time it runs, so its install
 # script is declined explicitly. pnpm fails installs with unreviewed scripts.
