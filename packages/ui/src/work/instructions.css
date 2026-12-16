@@ -41,21 +41,16 @@
   padding: 12px 9px 8px 14px;
 }
 
-.ins-mark {
-  display: grid;
-  place-items: center;
+/* A part's picture: drawn in its own colours, the same in both themes. */
+.ins-art {
+  display: block;
   flex: none;
-  width: 32px;
-  height: 32px;
-  margin-right: 6px;
-  border-radius: var(--radius-md);
-  background: var(--accent-soft);
-  color: var(--accent);
+  pointer-events: none;
+  user-select: none;
 }
 
-.ins-mark .icon {
-  width: 18px;
-  height: 18px;
+.ins-sheet header > .ins-art {
+  margin: 0 4px 0 -1px;
 }
 
 .ins-title {
