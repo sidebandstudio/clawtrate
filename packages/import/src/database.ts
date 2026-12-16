@@ -151,7 +151,7 @@ type Looked = { path: string; files: (FileSeen | undefined)[] };
 function look(root: string, seen: RootSeen, rel: string): Looked | { why: string } {
   if (!stillLeads(root, seen)) return { why: WHY.outside };
   try {
-    const found = findInside(root, rel);
+    const found = findInside(root, rel, seen);
     if (!isFile(found)) return { why: "why" in found ? found.why : WHY.notFile };
     const files: (FileSeen | undefined)[] = [];
     for (const end of BESIDE) {

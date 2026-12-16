@@ -8,6 +8,7 @@ import {
   isFile,
   listInside,
   skipUnlessMissing,
+  stillLeads,
 } from "./files.ts";
 import type { OpenClawFile, OpenClawPicture, RootSeen, Skipped } from "./types.ts";
 
@@ -115,17 +116,20 @@ function readMemory(
 /** `identity.avatar`: a file inside the workspace, an http(s) address or a data URI. Never fetched. */
 export function readPicture(
   avatar: string | undefined,
-  workspace: string,
+  workspace: Workspace | undefined,
   skipped: Skipped[],
 ): OpenClawPicture | undefined {
   if (avatar === undefined) return undefined;
   if (/^https?:\/\//i.test(avatar)) return { kind: "url", url: avatar };
   if (/^data:/i.test(avatar)) return { kind: "data", uri: avatar };
-  const found = /^[a-z][a-z0-9+.-]*:|^~|\0/i.test(avatar)
-    ? { why: WHY.outside }
-    : findInside(workspace, avatar.replace(/\\/g, "/"));
-  if (isFile(found)) return { kind: "file", path: found.path };
-  const why = "why" in found ? found.why : WHY.notFile;
-  skipped.push({ what: "picture", where: join(workspace, avatar), why });
+  if (!workspace) return undefined;
+  const { path, seen } = workspace;
+  const found =
+    /^[a-z][a-z0-9+.-]*:|^~|\0/i.test(avatar) || !stillLeads(path, seen)
+      ? { why: WHY.outside }
+      : findInside(path, avatar.replace(/\\/g, "/"), seen);
+  if (isFile(found) && stillLeads(path, seen)) return { kind: "file", path: found.path };
+  const why = "why" in found ? found.why : isFile(found) ? WHY.outside : WHY.notFile;
+  skipped.push({ what: "picture", where: join(path, avatar), why });
   return undefined;
 }

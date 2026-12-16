@@ -1572,6 +1572,60 @@ describe("a folder that disappears while the reader lists it", () => {
   });
 });
 
+describe("protected folders inside a workspace", () => {
+  it.each(["credentials", "state", "agents/main/agent/codex-home"])(
+    "never lists, hashes or previews a picture below %s in memory",
+    (rel) => {
+      const made = homeWith({ identity: { avatar: "memory/private/avatar.png" } });
+      const hidden = join(made.workspace, "memory/private");
+      write(join(hidden, "note.md"), DECOY);
+      write(join(hidden, "avatar.png"), DECOY);
+      write(join(made.workspace, "memory/public/note.md"), "kept");
+      const link = join(made.dir, rel);
+      mkdirSync(dirname(link), { recursive: true });
+      symlinkSync(hidden, link, "junction");
+
+      const bot = readOpenClawHome(made.dir).bots[0];
+      expect(
+        callsAt(hidden).filter(([call, path]) => call === "readdir" || path !== hidden),
+      ).toEqual([]);
+      expect(bot?.files.map((file) => file.name)).toEqual(["SOUL.md", "memory/public/note.md"]);
+      expect(bot?.picture).toBeUndefined();
+    },
+  );
+
+  it("does not read a skill in a protected folder beside an allowed skill", () => {
+    const made = homeWith({});
+    const hidden = join(made.workspace, "skills/private");
+    write(join(hidden, "SKILL.md"), skillText("private", DECOY));
+    write(join(made.workspace, "skills/public/SKILL.md"), skillText("public", "kept"));
+    symlinkSync(hidden, join(made.dir, "credentials"), "junction");
+    const home = readOpenClawHome(made.dir);
+    expect(home.bots[0]?.skills.map((skill) => skill.name)).toEqual(["public"]);
+    expect(fake.opens.map((open) => open.path)).not.toContain(join(hidden, "SKILL.md"));
+  });
+});
+
+describe("an OpenClaw workspace replaced during picture lookup", () => {
+  it.each(["IDENTITY.md", "avatar.png"])("refuses the picture after the look at %s", (file) => {
+    const made = homeWith({ identity: { avatar: "avatar.png" } });
+    write(join(made.workspace, "avatar.png"), "original");
+    afterLstat(join(made.workspace, file), () => {
+      renameSync(made.workspace, join(made.root, "old"));
+      write(join(made.workspace, "avatar.png"), DECOY);
+    });
+    const home = readOpenClawHome(made.dir);
+    expect(fake.lstat).toBeUndefined();
+    expect(home.bots[0]?.picture).toBeUndefined();
+    expect(home.skipped).toContainEqual({
+      what: "picture",
+      where: join(made.workspace, "avatar.png"),
+      why: WHY.outside,
+    });
+    if (file === "IDENTITY.md") expect(callsAt(join(made.workspace, "avatar.png"))).toEqual([]);
+  });
+});
+
 describe("a memory file below a folder a link takes the place of", () => {
   it("is not hashed in an OpenClaw workspace, once its folder is listed or once it is first looked at", () => {
     // Just after the folder holding it is listed, or just after the file's first look.

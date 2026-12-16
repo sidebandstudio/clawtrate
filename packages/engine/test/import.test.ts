@@ -890,6 +890,19 @@ describe("bringing bots over", () => {
     },
   );
 
+  it("F-727: leaves a protected folder out of a skill before copying any of its files", async () => {
+    const made = makeHome();
+    const hidden = join(made.mainWorkspace, "skills/brew/private");
+    write(join(hidden, "note.md"), DECOY);
+    mkdirSync(join(made.dir, "agents/research/agent"), { recursive: true });
+    symlinkSync(hidden, join(made.dir, "agents/research/agent/codex-home"), "junction");
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const row = await importAll(e);
+    expect(row.bots[0]?.left.skillsUnreadable).toBe(1);
+    expect(looked.opened).not.toContain(join(hidden, "note.md"));
+    expectNoDecoy(e);
+  });
+
   it.each(["stable", "replaced"])(
     "uses each bot's own view of a shared workspace and agent folder when they are %s",
     async (state) => {

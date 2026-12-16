@@ -85,7 +85,12 @@ function allowed(policy: HomePolicy, path: string, seen: RootSeen): Root {
   if (policy.exact.includes(resolved) || policy.sealed.some((folder) => within(resolved, folder))) {
     return { why: WHY.neverRead };
   }
-  return { path, outside: !within(resolved, policy.real), seen };
+  const sealed = policy.sealed.filter((folder) => within(folder, resolved));
+  return {
+    path,
+    outside: !within(resolved, policy.real),
+    seen: sealed.length ? { ...seen, sealed } : seen,
+  };
 }
 
 /**
@@ -113,7 +118,7 @@ export function checkRoot(policy: HomePolicy, path: string): Root {
  */
 export function builtRoot(policy: HomePolicy, root: string, seen: RootSeen, rel: string): Root {
   if (!stillLeads(root, seen)) return { why: WHY.outside };
-  const found = findInside(root, rel);
+  const found = findInside(root, rel, seen);
   if (!isDir(found)) return { why: "why" in found ? found.why : WHY.missing };
   if (policy.unsure || policy.linkedAgents) return { why: WHY.unsure };
   const inside = seeInside(root, seen, rel);

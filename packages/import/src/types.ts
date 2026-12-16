@@ -187,7 +187,12 @@ export type OpenClawBot = {
  * and its volume and file id. What is read below it later is read only while it still leads there
  * (`stillLeads`).
  */
-export type RootSeen = { real: string; id: string };
+export type RootSeen = {
+  real: string;
+  id: string;
+  /** Protected folders under this otherwise readable root, as the system names them. */
+  sealed?: string[];
+};
 
 export type OpenClawHome = {
   dir: string;

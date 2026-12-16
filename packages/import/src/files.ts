@@ -49,7 +49,7 @@ export const WHY = {
 export type Found = { path: string; stat: Stats } | { why: string };
 
 /** The entry `rel` names inside `root`, or why it can't be read. */
-export function findInside(root: string, rel: string): Found {
+export function findInside(root: string, rel: string, seen?: RootSeen): Found {
   const clean = normalize(rel);
   if (isAbsolute(clean) || clean === ".." || clean.startsWith(`..${sep}`))
     return { why: WHY.outside };
@@ -60,6 +60,16 @@ export function findInside(root: string, rel: string): Found {
     stat = lstatSync(path, { throwIfNoEntry: false });
     if (!stat) return { why: WHY.missing };
     if (stat.isSymbolicLink()) return { why: WHY.link };
+    // A protected folder can itself point into an approved workspace. Stop at its
+    // boundary, including when a picture names it by a short name or another case.
+    if (seen?.sealed) {
+      try {
+        const real = realPath(path);
+        if (seen.sealed.some((folder) => within(real, folder))) return { why: WHY.neverRead };
+      } catch {
+        return { why: WHY.unsure };
+      }
+    }
   }
   return stat ? { path, stat } : { why: WHY.outside };
 }
@@ -259,7 +269,7 @@ function folderInside(
 ): { path: string; id: string } | Found {
   if (!stillLeads(root, seen)) return { why: WHY.outside };
   if (normalize(rel) === ".") return { path: root, id: seen.id };
-  const found = findInside(root, rel);
+  const found = findInside(root, rel, seen);
   if (!isDir(found)) return found;
   const stat = lstatSync(found.path, { bigint: true, throwIfNoEntry: false });
   if (!stat) return { why: WHY.missing };
@@ -323,7 +333,7 @@ function whyNotOpened(
   opened: BigIntStats,
 ): string | undefined {
   if (!stillLeads(root, seen)) return WHY.outside;
-  const now = findInside(root, rel);
+  const now = findInside(root, rel, seen);
   if (!isFile(now)) return "why" in now ? now.why : WHY.notFile;
   const at = lstatSync(now.path, { bigint: true });
   return at.ino === opened.ino && at.dev === opened.dev ? undefined : WHY.link;
@@ -345,7 +355,7 @@ export function openChecked(
   max: number,
 ): { fd: number; path: string; size: number } | { why: string } {
   if (!stillLeads(root, seen)) return { why: WHY.outside };
-  const found = findInside(root, rel);
+  const found = findInside(root, rel, seen);
   if (!isFile(found)) return { why: "why" in found ? found.why : WHY.notFile };
   if (found.stat.size > max) return { why: WHY.tooLarge };
   const fd = openNoFollow(found.path);

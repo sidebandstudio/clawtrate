@@ -483,7 +483,7 @@ function again(root: CopyRoot | undefined, path: string) {
     if (!isDir(folder)) return { why: "why" in folder ? folder.why : WHY.notFile };
   }
   if (!stillLeads(root.path, root.seen)) return { why: WHY.outside };
-  return findInside(root.path, relative(root.path, path));
+  return findInside(root.path, relative(root.path, path), root.seen);
 }
 
 /** What `readSource` makes of an entry `again` found that is not a plain file. */

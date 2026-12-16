@@ -356,10 +356,7 @@ function readBot(
   const theme = configured.theme ?? file.theme;
   const avatar = configured.avatar ?? file.avatar;
   // Without a workspace, only a picture that is an address comes.
-  const picture =
-    workspace || (avatar !== undefined && /^(https?|data):/i.test(avatar))
-      ? readPicture(avatar, workspace?.path ?? dir, skipped)
-      : undefined;
+  const picture = readPicture(avatar, workspace, skipped);
   const agentDir = entry.agentDir
     ? named(context, entry.agentDir)
     : builtRoot(context.policy, dir, context.seen, `agents/${id}/agent`);
