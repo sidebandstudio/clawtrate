@@ -298,12 +298,14 @@ test("an engine that doesn't state which questions take a level shows no scale a
     window.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer }));
   });
   await expect(card.getByRole("alert")).toContainText("can’t receive image references");
+  expect(engine.questions).toHaveLength(0);
   await expect(card.getByText("Uses your plan, like any message.", { exact: true })).toBeVisible();
   await expect(card.getByRole("slider", { name: "Quality" })).toHaveCount(0);
   const first = await ask(page, "midnight blue with soft gold accents", 1);
   expect(first.agent).toBe("claude");
   expect(engine.questions[0]).not.toHaveProperty("effort");
   expect(first.input).not.toHaveProperty("effort");
+  expect(engine.questions[0]).not.toHaveProperty("images");
 });
 
 test("F-775: an engine from before the call shows no designer, and Appearance is as it was", async ({

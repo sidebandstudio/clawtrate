@@ -909,6 +909,9 @@
   padding: 4px 8px;
   white-space: nowrap;
 }
+.td-composer :is(.td-attach, .td-surprise):disabled {
+  opacity: 0.43;
+}
 .td-link.td-attach .icon {
   width: 17px;
   height: 17px;
@@ -1051,7 +1054,7 @@
   color: var(--text-muted);
   font-size: 14px;
 }
-@container td (width < 795px) {
+@container ap (width < 795px) {
   .td-reference:not(.td-many) img {
     width: 44px;
   }

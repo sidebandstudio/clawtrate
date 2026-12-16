@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   fitReferences,
   inspectPicture,
@@ -59,5 +59,43 @@ describe("the picture Studio reads", () => {
       "Use up to four pictures. Remove one to add another.",
     );
     expect(await fitReferences(retained, [])).toEqual([{ preview: "full", wire: "full" }]);
+  });
+});
+
+describe("picture decoding", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const file = () => new File([png()], "sky.png", { type: "image/png" });
+  it("rejects unreadable pixels and checks the decoded size too", async () => {
+    const close = vi.fn();
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi
+        .fn()
+        .mockRejectedValueOnce(new Error("decoder failure"))
+        .mockResolvedValueOnce({ width: 8001, height: 4000, close }),
+    );
+    await expect(readPicture(file(), () => null)).rejects.toThrow(
+      "Choose a readable PNG or JPEG image.",
+    );
+    await expect(readPicture(file(), () => null)).rejects.toThrow(
+      "Choose a smaller image, up to 32 megapixels.",
+    );
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("explains a missing drawing surface or a preview still too large after shrinking", async () => {
+    const close = vi.fn();
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 1200, height: 600, close }));
+    const drawImage = vi.fn();
+    const getContext = vi.fn().mockReturnValueOnce(null).mockReturnValue({ drawImage });
+    const large = "data:image/png;base64," + "a".repeat(960 * 1024);
+    vi.stubGlobal("document", { createElement: () => ({ getContext, toDataURL: () => large }) });
+    await expect(fitReferences([], [file()])).rejects.toThrow(
+      "Couldn’t read the image on this device.",
+    );
+    await expect(fitReferences([], [file()])).rejects.toThrow("Choose a smaller photo.");
+    expect(drawImage.mock.calls[0]!.slice(1)).toEqual([0, 0, 960, 480]);
+    expect(close).toHaveBeenCalledTimes(2);
   });
 });

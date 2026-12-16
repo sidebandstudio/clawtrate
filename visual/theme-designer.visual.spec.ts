@@ -496,7 +496,7 @@ test.describe("theme designer header 1440 dark, during the reveal", () => {
       } else {
         await expect(top.getByRole("status")).toHaveCount(0);
         await expect(top.locator("strong")).toHaveText("New theme");
-        await expect(top.getByText("Start with a prompt.")).toBeVisible();
+        await expect(top.getByText("Start with a prompt or an image.")).toBeVisible();
       }
     });
   }
