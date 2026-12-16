@@ -121,8 +121,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
 `;
 
 // The record and byte readers are synchronous. Keep the pipe on a worker so it can
-// answer even then, with one Windows PowerShell process shared between calls. Only
-// one request is in flight at a time. Separate folder pages can hold handles at once.
+// answer even then. Folder reads wait asynchronously, so other requests can arrive
+// before the answer. The one PowerShell process answers in order.
 const PIPE = String.raw`
 const { parentPort, workerData } = require("node:worker_threads");
 const { spawn } = require("node:child_process");
@@ -133,21 +133,22 @@ const script = workerData;
 const child = spawn(path, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", script], {
   env: { SystemRoot: root }, windowsHide: true, stdio: ["pipe", "pipe", "ignore"]
 });
-let waiting;
+const waiting = [];
 let dead = false;
 function answer(result) {
-  if (!waiting) return;
-  Atomics.store(waiting.slot, 0, result);
-  Atomics.notify(waiting.slot, 0);
-  waiting = undefined;
+  const { slot } = waiting.shift();
+  Atomics.store(slot, 0, result);
+  Atomics.notify(slot, 0);
 }
 function fail() {
   if (dead) return;
   dead = true;
-  answer(-1);
   child.kill();
+  while (waiting.length) answer(-1);
   parentPort.postMessage("failed");
 }
+process.once("exit", () => { if (!dead) child.kill(); });
+parentPort.on("close", fail);
 child.on("error", fail);
 child.on("exit", fail);
 child.stdin.on("error", fail);
@@ -155,11 +156,16 @@ child.stdout.on("error", fail);
 createInterface({ input: child.stdout }).on("line", line => {
   if (line === "ready") return parentPort.postMessage("ready");
   const match = /^(\d+) ([012])$/.exec(line);
-  if (!match || !waiting || Number(match[1]) !== waiting.id) return fail();
+  if (!match || !waiting.length || Number(match[1]) !== waiting[0].id) return fail();
   answer(Number(match[2]) + 1);
 });
 parentPort.on("message", request => {
-  waiting = request;
+  if (request === "stop") {
+    fail();
+    parentPort.close();
+    return;
+  }
+  waiting.push(request);
   if (dead) answer(-1);
   else child.stdin.write(request.line + "\n");
 });
@@ -170,13 +176,22 @@ let serial = 0;
 let idle: NodeJS.Timeout | undefined;
 let held = 0;
 let retryAt = 0;
+let engines = 0;
+const closing = new Set<Promise<void>>();
+const WAIT_MS = 5_000;
 
 function stop(worker: Worker): void {
   if (pipe !== worker) return;
   clearTimeout(idle);
   pipe = undefined;
   held = 0;
-  void worker.terminate();
+  // Only the worker owns the child handle. Let it kill that child and drain its pipes.
+  if (worker.threadId === -1) return;
+  worker.ref();
+  const closed = new Promise<void>((resolve) => worker.once("exit", () => resolve()));
+  closing.add(closed);
+  void closed.then(() => closing.delete(closed));
+  worker.postMessage("stop");
 }
 
 // If the helper cannot run, refuse the rest of a batch without starting it for every file.
@@ -200,6 +215,7 @@ function start(): Worker | undefined {
     return undefined;
   }
   worker.on("error", () => unavailable(worker));
+  worker.on("exit", () => unavailable(worker));
   worker.on("message", (message) => {
     if (message === "failed") unavailable(worker);
   });
@@ -207,31 +223,63 @@ function start(): Worker | undefined {
   return worker;
 }
 
-/** Start the Windows helper while the engine opens, before a search spends its time budget. */
-export async function prepareFolderReads(): Promise<void> {
-  if (pipe) return;
-  const worker = (pipe = start());
-  if (!worker) return;
-  worker.ref();
-  idle = setTimeout(() => stop(worker), 10_000).unref();
-  await new Promise<void>((resolve) => {
-    worker.once("message", () => resolve());
-    worker.once("exit", () => resolve());
-  });
+function rest(worker: Worker): void {
+  if (worker !== pipe || held !== 0) return;
   worker.unref();
+  clearTimeout(idle);
+  idle = setTimeout(() => stop(worker), 10_000).unref();
 }
 
-function ask(worker: Worker, id: number, line: string): boolean {
-  if (worker !== pipe) return false;
+/** Warm the shared helper on startup. The last engine waits for its child on shutdown. */
+export async function prepareFolderReads(): Promise<() => Promise<void>> {
+  engines++;
+  if (!pipe) {
+    const worker = (pipe = start());
+    if (worker) {
+      worker.ref();
+      const timer = setTimeout(() => unavailable(worker), WAIT_MS);
+      await new Promise<void>((resolve) => {
+        worker.once("message", () => resolve());
+        worker.once("exit", () => resolve());
+      });
+      clearTimeout(timer);
+      rest(worker);
+    }
+  }
+  return async () => {
+    if (--engines !== 0) return;
+    if (pipe && held === 0) stop(pipe);
+    await Promise.all(closing);
+  };
+}
+
+function send(worker: Worker, id: number, line: string): Int32Array {
   clearTimeout(idle);
   const slot = new Int32Array(new SharedArrayBuffer(4));
   worker.postMessage({ id, line, slot });
-  Atomics.wait(slot, 0, 0, 10_000);
+  return slot;
+}
+
+function answered(worker: Worker, slot: Int32Array): boolean {
+  if (worker !== pipe) return false;
   const result = Atomics.load(slot, 0);
   if (result <= 0) unavailable(worker);
-  else if (held === 0) idle = setTimeout(() => stop(worker), 10_000).unref();
+  else rest(worker);
   if (result === 3) throw Object.assign(new Error("access denied"), { code: "EACCES" });
   return result === 2;
+}
+
+interface Request {
+  worker: Worker;
+  id: number;
+  line: string;
+}
+
+function ask({ worker, id, line }: Request): boolean {
+  if (worker !== pipe) return false;
+  const slot = send(worker, id, line);
+  Atomics.wait(slot, 0, 0, WAIT_MS);
+  return answered(worker, slot);
 }
 
 type Seen = Pick<Folder, "dev" | "ino">;
@@ -241,7 +289,7 @@ function request(
   top: Folder,
   names: readonly string[],
   entries: readonly (Seen | undefined)[],
-): (() => boolean) | undefined {
+): Request | undefined {
   if (names.length !== entries.length || !top.path.isWellFormed()) return undefined;
   const word = (s: string) => Buffer.from(s, "utf16le").toString("base64");
   const id = ++serial;
@@ -255,15 +303,7 @@ function request(
     fields.push(entry?.ino ?? "-", word(part));
   }
   const worker = (pipe ??= start());
-  if (!worker || !ask(worker, id, fields.join(" "))) return undefined;
-  if (operation === "check") return () => true;
-  held++;
-  clearTimeout(idle);
-  return () => {
-    if (worker !== pipe) return false;
-    held--;
-    return ask(worker, id, "end " + id);
-  };
+  return worker && { worker, id, line: fields.join(" ") };
 }
 
 /**
@@ -278,17 +318,17 @@ export function verifyPaths(top: Folder) {
     const absent = names.length === 1 && entries[0] === undefined ? names[0] : undefined;
     if (absent !== undefined && absent === missing) return true;
     missing = undefined;
-    if (!request("check", top, names, entries)) return false;
+    const check = request("check", top, names, entries);
+    if (!check || !ask(check)) return false;
     missing = absent;
     return true;
   };
 }
 
-/** Release in finally. A lost holder invalidates the whole read. */
-export function holdPath(
+function pathRequest(
   folders: readonly Folder[],
   file?: { name: string; entry: Seen },
-): (() => boolean) | undefined {
+): Request | undefined {
   const top = folders[0] as Folder;
   const entries: Seen[] = folders.slice(1);
   const names = folders.slice(1).map(({ path }) => basename(path));
@@ -297,4 +337,52 @@ export function holdPath(
     names.push(file.name);
   }
   return request(file ? "file" : "folder", top, names, entries);
+}
+
+/** Release in finally. A lost holder invalidates the whole read. */
+export function holdPath(
+  folders: readonly Folder[],
+  file: { name: string; entry: Seen },
+): (() => boolean) | undefined {
+  const open = pathRequest(folders, file);
+  if (!open || !ask(open)) return undefined;
+  const { worker, id } = open;
+  held++;
+  clearTimeout(idle);
+  return () => {
+    if (worker !== pipe) return false;
+    held--;
+    return ask({ worker, id, line: "end " + id });
+  };
+}
+
+/** Neither starting the helper nor waiting for a folder to close blocks other engine work. */
+export async function holdFolder(
+  folders: readonly Folder[],
+): Promise<(() => Promise<boolean>) | undefined> {
+  const open = pathRequest(folders);
+  if (!open) return undefined;
+  const { worker, id, line } = open;
+  const wait = async (message: string) => {
+    if (worker !== pipe) return false;
+    const slot = send(worker, id, message);
+    await Atomics.waitAsync(slot, 0, 0, WAIT_MS).value;
+    return answered(worker, slot);
+  };
+  // Count the pending request too. A synchronous read can finish while we wait.
+  worker.ref();
+  held++;
+  const done = () => {
+    if (worker !== pipe) return;
+    held--;
+    rest(worker);
+  };
+  let opened = false;
+  try {
+    opened = await wait(line);
+    if (!opened) return undefined;
+    return () => wait("end " + id).finally(done);
+  } finally {
+    if (!opened) done();
+  }
 }

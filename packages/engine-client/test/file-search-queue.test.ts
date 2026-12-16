@@ -26,6 +26,16 @@ function holdAnswers(me: Peer, kinds: Set<string>) {
     frame.t === "answer" &&
     me.sockets[0]!.sent.some((each) => each.id === frame.id && kinds.has(String(each.kind)));
   return {
+    async wait() {
+      // Wait for the actual answer before moving the client's clock or delivering it.
+      if (!me.hold.frames.length) {
+        await new Promise<void>((resolve) => {
+          me.hold.onHeld = resolve;
+        });
+        delete me.hold.onHeld;
+      }
+      expect(me.hold.frames).toHaveLength(1);
+    },
     free() {
       me.hold.when = null;
       for (const each of me.hold.frames.splice(0)) each.deliver();
@@ -161,7 +171,7 @@ describe("a file search waiting its turn on the engine (F-033, #2570)", () => {
     const botId = await gardenBot(me, started.home);
     const held = holdAnswers(me, new Set(["bot.workspace", "bot.workspace.search"]));
     const tab = me.apply({ type: "listWorkspace", botId, path: "", offset: 0 });
-    await settle();
+    await held.wait();
     const search = me.apply({ type: "searchFiles", query: "garden", botId, search: 1 });
     // The search is in the line, its 8 s to go counted from now, before any time passes.
     await settle();
@@ -169,7 +179,7 @@ describe("a file search waiting its turn on the engine (F-033, #2570)", () => {
     me.clock.advance(7_000);
     // The Files read answers: the search goes, and its own answer is held for 2 s.
     me.hold.frames.splice(0).forEach((each) => each.deliver());
-    await settle();
+    await held.wait();
     expect(queries(me)).toEqual(["garden"]);
     me.clock.advance(2_000);
     held.free();
@@ -212,7 +222,7 @@ describe("a file search waiting its turn on the engine (F-033, #2570)", () => {
     const held = holdAnswers(me, new Set(["bot.workspace.search"]));
     const first = me.apply({ type: "searchFiles", query: "garden", botId, search: 1 });
     const behind = me.apply({ type: "searchFiles", query: "garden", botId, search: 1 });
-    await settle();
+    await held.wait();
     me.clock.advance(WAIT);
     expect(await first).toEqual({ status: "timed-out", botId });
     expect(await behind).toEqual({ status: "unsent", botId });

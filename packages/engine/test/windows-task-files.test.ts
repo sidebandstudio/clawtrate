@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import type * as Fs from "node:fs";
 import { basename, dirname, join } from "node:path";
+import type * as Threads from "node:worker_threads";
 import { describe, expect, it, onTestFinished, type TestContext, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { changeNamer, LINK_LOOKUPS, NAME_LOOKUPS, type NamedReport } from "../src/turns/changes.ts";
@@ -100,6 +101,86 @@ function place() {
 
 const inside = (path: string) => ({ path, kind: "changed" });
 const outside = (path: string) => ({ path, kind: "changed", outside: true });
+
+describe.runIf(process.platform === "win32")("the Windows folder helper", () => {
+  it("F-033: gives a cold search its full walk and shares the helper with another search", async () => {
+    const { createBot, searchBotFolder, WORKSPACE_SEARCH_MAX_MS } =
+      await import("../src/bots/index.ts");
+    const root = tempDir("engine-search-");
+    const { id } = createBot(root, { name: "Ada", job: "", agent: "codex" });
+    writeFileSync(join(root, id, "report.txt"), "");
+    let time = 0;
+    const first = searchBotFolder(root, id, "report", 10, { now: () => time });
+    // The helper hasn't answered yet. Starting it can take longer than the whole walk.
+    time += WORKSPACE_SEARCH_MAX_MS + 1;
+    const second = searchBotFolder(root, id, "report", 10);
+    const found = { hits: [{ path: "report.txt", name: "report.txt" }], complete: true };
+    expect(await Promise.all([first, second])).toEqual([found, found]);
+  });
+
+  for (const mode of ["refusal", "bad reply", "timeout", "shutdown"] as const) {
+    it(`F-033: the helper releases its file on ${mode} without blocking the engine`, async () => {
+      const root = tempDir("engine-holder-");
+      const file = join(root, "held");
+      // A real child keeps the file open even after stdin closes. Replacing only its
+      // script exercises the worker, the pipe and the child's process handle.
+      const script = `
+        $held = [IO.File]::Create('${file.replaceAll("'", "''")}')
+        [Console]::Out.WriteLine('ready')
+        if ($null -ne ($request = [Console]::In.ReadLine())) {
+          $id = $request.Split(' ')[1]
+          if ('${mode}' -eq 'bad reply') { [Console]::Out.WriteLine('bad') }
+          if ('${mode}' -eq 'refusal') { [Console]::Out.WriteLine("$id 0") }
+        }
+        Start-Sleep -Seconds 12
+      `;
+      vi.resetModules();
+      vi.doMock("node:worker_threads", async (load) => {
+        const threads = await load<typeof Threads>();
+        return {
+          ...threads,
+          Worker: class extends threads.Worker {
+            constructor(code: string, options: Threads.WorkerOptions) {
+              super(code, {
+                ...options,
+                workerData: Buffer.from(script, "utf16le").toString("base64"),
+              });
+            }
+          },
+        };
+      });
+      onTestFinished(() => {
+        vi.doUnmock("node:worker_threads");
+        vi.resetModules();
+      });
+      const { prepareFolderReads } = await import("../src/bots/hold-windows.ts");
+      const { createBot, searchBotFolder } = await import("../src/bots/index.ts");
+      const { id } = createBot(root, { name: "Ada", job: "", agent: "codex" });
+      writeFileSync(join(root, id, "report.txt"), "");
+      const close = await prepareFolderReads();
+      const wait = vi.spyOn(Atomics, "wait");
+      try {
+        expect(lstatSync(file).isFile()).toBe(true);
+        expect(() => readFileSync(file)).toThrow();
+        if (mode !== "shutdown") {
+          const stopped = { hits: [], complete: false };
+          expect(await searchBotFolder(root, id, "report", 10)).toEqual(stopped);
+          if (mode !== "refusal") {
+            // Failure must free the file even while the engine stays open. A second
+            // search during the retry delay still has no verified result.
+            await vi.waitFor(() => expect(readFileSync(file)).toHaveLength(0));
+            expect(await searchBotFolder(root, id, "report", 10)).toEqual(stopped);
+          }
+          expect(wait).not.toHaveBeenCalled();
+        }
+      } finally {
+        wait.mockRestore();
+        await close();
+      }
+      unlinkSync(file);
+    });
+  }
+});
 
 describe.runIf(process.platform === "win32")("a reported path on Windows", () => {
   it("names the bot's folder by its short name, and with each folder above it in another case", (context) => {

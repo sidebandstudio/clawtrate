@@ -18,7 +18,7 @@ import {
 import { opendir } from "node:fs/promises";
 import { join } from "node:path";
 import { steadyPathFacts, type PathFacts } from "@clawtrate/agents";
-import { holdPath, verifyPaths } from "./hold-windows.ts";
+import { holdFolder, verifyPaths } from "./hold-windows.ts";
 import {
   AGENTS,
   BOT_FOLDER,
@@ -1146,12 +1146,12 @@ export async function listBotFolder(
     return { parts, folders };
   });
   for (let tries = 1; ; tries += 1) {
-    const release = guard(label(id), () => holdFolders(folders));
+    const release = process.platform === "win32" ? await holdFolders(id, folders) : undefined;
     let page;
     try {
       page = await folderPage(id, folders, parts, after, limit);
     } finally {
-      release?.();
+      if (release) await release();
     }
     if (page !== undefined) return page;
     if (tries === FOLDER_PAGE_TRIES) {
@@ -1161,16 +1161,19 @@ export async function listBotFolder(
 }
 
 /** A Windows folder and every folder on its way must stay put throughout enumeration. */
-function holdFolders(folders: readonly Folder[]): (() => void) | undefined {
-  if (process.platform !== "win32") return undefined;
+async function holdFolders(id: string, folders: readonly Folder[]): Promise<() => Promise<void>> {
   const changed = () => new BotError("invalid", "a folder changed while it was in use");
-  const end = holdPath(folders);
+  const end = await holdFolder(folders).catch((error: unknown) =>
+    guard(label(id), () => {
+      throw error;
+    }),
+  );
   if (!end) {
-    confirmFolders(folders);
+    guard(label(id), () => confirmFolders(folders));
     throw changed();
   }
-  return () => {
-    if (!end()) throw changed();
+  return async () => {
+    if (!(await end())) throw changed();
   };
 }
 
@@ -1285,7 +1288,8 @@ const fold = (text: string): string => {
  * `WORKSPACE_SEARCH_MAX_DEPTH` folders below the bot's folder, and leaves out the
  * engine's own files. `complete` is false when it stopped first: at `limit` with more to find, or
  * past `WORKSPACE_SEARCH_MAX_ENTRIES` entries (`maxEntries` in a test) or `WORKSPACE_SEARCH_MAX_MS`
- * by `now`, or with a folder left out past the depth limit. A folder that cannot be read, or
+ * by `now`, with a folder left out past the depth limit or when Windows cannot hold a folder.
+ * The walk's clock starts once the root is held. A folder that cannot be read, or
  * changes as it is read, is passed over, as is every one once the bot's folder is not the very one
  * its `bot.json` was read from.
  */
@@ -1299,21 +1303,29 @@ export async function searchBotFolder(
   const { maxEntries = WORKSPACE_SEARCH_MAX_ENTRIES, now = Date.now } = bounds;
   const top = guard(label(id), () => openBot(root, id, "read").folders[0] as Folder);
   const folded = fold(query);
-  const until = now() + WORKSPACE_SEARCH_MAX_MS;
+  let until: number | undefined;
   const hits: { path: string; name: string }[] = [];
   const stopped = { hits, complete: false };
   let visited = 0;
-  // A folder past the depth limit is not gone into: the search is not complete then.
-  let tooDeep = false;
+  let complete = true;
   const waiting: string[][] = [[]];
   for (let parts = waiting.shift(); parts !== undefined; parts = waiting.shift()) {
     const entries: Dirent[] = [];
-    let release: (() => void) | undefined;
+    let release: (() => Promise<void>) | undefined;
     try {
       const folders = guard(label(id), () => walk(top, parts, false));
       if (folders === undefined) continue;
       const at = folders.at(-1)?.path as string;
-      release = guard(label(id), () => holdFolders(folders));
+      if (process.platform === "win32") {
+        try {
+          release = await holdFolders(id, folders);
+        } catch {
+          if (parts.length === 0) return stopped;
+          complete = false;
+          continue;
+        }
+      }
+      until ??= now() + WORKSPACE_SEARCH_MAX_MS;
       const folder = await opendir(at, { bufferSize: FOLDER_READ_BATCH });
       for await (const entry of folder) {
         visited += 1;
@@ -1326,7 +1338,7 @@ export async function searchBotFolder(
         const path = [...parts, entry.name];
         if (entry.isDirectory()) {
           if (SKIPPED.has(entry.name)) continue;
-          if (path.length > WORKSPACE_SEARCH_MAX_DEPTH) tooDeep = true;
+          if (path.length > WORKSPACE_SEARCH_MAX_DEPTH) complete = false;
           else waiting.push(path);
           continue;
         }
@@ -1341,10 +1353,10 @@ export async function searchBotFolder(
       // An unreadable or changed folder contributes neither hits nor subfolders.
       continue;
     } finally {
-      release?.();
+      if (release) await release();
     }
   }
-  return { hits, complete: !tooDeep };
+  return { hits, complete };
 }
 
 /** The bot's picture file and its bytes, or undefined when it has none. */

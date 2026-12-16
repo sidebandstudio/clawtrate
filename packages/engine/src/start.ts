@@ -266,6 +266,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let tunnel: Tunnel | undefined;
   let lan: Lan | undefined;
   const folderReads = new Map<AbortSignal, Promise<unknown>>();
+  let closeFolderReads: (() => Promise<void>) | undefined;
 
   const shutDown = async (): Promise<void> => {
     try {
@@ -304,13 +305,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       await Promise.race([stopped, giveUp]);
       cancel();
     } finally {
+      if (closeFolderReads) await closeFolderReads();
       record?.close();
     }
   };
 
   try {
     const { recordPath, botsRoot } = prepareHome(folder);
-    if (process.platform === "win32") await prepareFolderReads();
+    if (process.platform === "win32") closeFolderReads = await prepareFolderReads();
     // A subscription's home is never the engine's own folder or inside it.
     const deciders = {
       ...subscriptionDeciders({ engineHome: folder }),
