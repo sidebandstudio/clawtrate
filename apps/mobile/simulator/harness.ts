@@ -5,7 +5,7 @@
 // protected address for the gateway.
 
 import { isUtf8 } from "node:buffer";
-import { execFile, execFileSync, spawnSync, type ChildProcess } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import {
   closeSync,
   copyFileSync,
@@ -3921,4 +3921,87 @@ export async function shoot(name?: string, drawn?: "light" | "dark", picture?: s
   simctl("ui", env.device, "appearance", "light");
   await new Promise((resolve) => setTimeout(resolve, 1000));
   return true;
+}
+
+/**
+ * Film the screen while `act` runs, and with pictures on, save each frame that changed as tiles of
+ * `<name>-<n>-light.png`: a page's move between two screens, frame by frame, without the frames
+ * that only a creature's blink changed. Nothing is filmed without pictures on.
+ */
+export async function film(name: string, act: () => Promise<void>) {
+  if (!(await shoot())) return act();
+  ffmpeg ??= findFfmpeg();
+  const work = mkdtempSync(join(tmpdir(), "clawtrate-film-"));
+  const clip = join(work, "clip.mp4");
+  const active =
+    process.env.CLAWTRATE_IOS_FORM === "duo" ? (displays().find((d) => d.active) ?? null) : null;
+  const recorder = spawn(
+    "xcrun",
+    [
+      "simctl",
+      "io",
+      env.device,
+      "recordVideo",
+      "--codec=h264",
+      "--force",
+      ...(active ? [`--display=${active.id}`] : []),
+      clip,
+    ],
+    { stdio: ["ignore", "ignore", "pipe"] },
+  );
+  const ended = new Promise<void>((resolve) => recorder.once("exit", () => resolve()));
+  await new Promise<void>((resolve, reject) => {
+    let said = "";
+    const limit = setTimeout(() => reject(new Error(`recordVideo did not start: ${said}`)), 30_000);
+    recorder.stderr.on("data", (chunk: Buffer) => {
+      said += chunk.toString();
+      if (/Recording started/i.test(said)) {
+        clearTimeout(limit);
+        resolve();
+      }
+    });
+  });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await act();
+    await new Promise((resolve) => setTimeout(resolve, 800));
+  } finally {
+    recorder.kill("SIGINT");
+    await ended;
+  }
+  // Frames whose change from the one before is a few thousandths of the screen or more: a page
+  // moving or a layer showing, not a creature's breath.
+  const result = spawnSync(
+    ffmpeg,
+    [
+      "-loglevel",
+      "error",
+      "-i",
+      clip,
+      "-vf",
+      "select='eq(n\\,0)+gt(scene\\,0.003)',scale=320:-2,tile=6x3:padding=6:color=gray",
+      "-fps_mode",
+      "passthrough",
+      join(work, "tiles-%02d.png"),
+    ],
+    { encoding: "utf8" },
+  );
+  if (result.status !== 0) throw new Error(`ffmpeg: ${result.stderr}`);
+  const tiles = readdirSync(work)
+    .filter((file) => file.startsWith("tiles-"))
+    .sort();
+  for (const [index, tile] of tiles.entries())
+    await shoot(`${name}-${index + 1}`, "light", join(work, tile));
+  rmSync(work, { recursive: true, force: true });
+}
+
+let ffmpeg: string | undefined;
+
+function findFfmpeg(): string {
+  const found = spawnSync("sh", ["-c", "command -v ffmpeg"], { encoding: "utf8" });
+  if (found.status === 0) return found.stdout.trim();
+  // A hand-started run's films only: the runner's image may come without it.
+  const brew = spawnSync("brew", ["install", "--quiet", "ffmpeg"], { encoding: "utf8" });
+  if (brew.status !== 0) throw new Error(`brew install ffmpeg: ${brew.stderr}`);
+  return spawnSync("sh", ["-c", "command -v ffmpeg"], { encoding: "utf8" }).stdout.trim();
 }
