@@ -47,7 +47,9 @@ const FIRST = ["Hello ", "from ", "the scripted ", "model."];
 
 /** One reply of the scripted model: words, a held answer or a request to write a file. */
 type Reply =
-  { readonly say: readonly string[] } | { readonly hold: string } | { readonly write: string };
+  | { readonly say: readonly string[] }
+  | { readonly hold: string }
+  | { readonly write: string };
 
 const chunk = (delta: unknown, finish: string | null = null) =>
   `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
