@@ -624,6 +624,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const canSignInHere = setUp !== undefined && platform !== "win32";
   const kinds = AGENTS.filter((agent) => agents.get(agent)?.look !== undefined);
   const defaults = new Map<BotAgent, Seen>();
+  const commands = new Map<BotAgent, string>();
   /** Named subscriptions' last looks, for `agents.look`. */
   const named = new Map<string, Looked & { lookedAt: number; identity: string | null }>();
   /** The folder a named subscription is on now, as the record says; undefined while it can't run. */
@@ -792,7 +793,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         installCommand: line,
         // A sign-in the person runs is shown for them to copy.
         signInCommand:
-          canSignIn || signedInBy(agent) === "person" ? signInCommand(agent, platform) : null,
+          canSignIn || signedInBy(agent) === "person"
+            ? (commands.get(agent) ?? signInCommand(agent, platform))
+            : null,
         installing: installersRunning.has(agent),
         installUnfinished: seen?.installUnfinished ?? false,
         signingIn: signIns.get(agent)?.child !== undefined,
@@ -925,6 +928,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         return read;
       };
       try {
+        // Remember the launcher at discovery. Listing the shell must not search PATH.
+        if (isDefault && isKnown(target.agent))
+          commands.set(target.agent, signInCommand(target.agent, platform, adapter, env));
         const input = { env, cwd, signal: cut.signal, readModels };
         const seen = adapter
           .look(isDefault ? input : { ...input, home: target.home! })

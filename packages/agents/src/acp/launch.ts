@@ -159,6 +159,17 @@ export interface AcpAgent {
   };
 }
 
+/** The launcher Windows found, before following a plain npm forwarder to its executable. */
+export function windowsLauncher(
+  agent: AcpAgent,
+  env: Readonly<Record<string, string>>,
+  programPath: string | undefined,
+  host: LaunchHost,
+): string | undefined {
+  const resolved = resolveOnWindows(programPath ?? agent.program, env, host);
+  return host.exists(resolved) ? resolved : undefined;
+}
+
 /**
  * The agent's program: `programPath`, or the first on the session's PATH; undefined when none. On
  * Windows, npm's shim for it is followed to the program it runs (`npmProgram`) where that is there.
@@ -170,8 +181,8 @@ export async function findAcpProgram(
   host: LaunchHost = THIS_HOST,
 ): Promise<string | undefined> {
   if (host.platform === "win32") {
-    const resolved = resolveOnWindows(programPath ?? agent.program, env, host);
-    if (!host.exists(resolved)) return undefined;
+    const resolved = windowsLauncher(agent, env, programPath, host);
+    if (resolved === undefined) return undefined;
     return (await behindNpmShim(agent, resolved, host)) ?? resolved;
   }
   if (programPath !== undefined) return (await isProgram(programPath)) ? programPath : undefined;

@@ -315,6 +315,7 @@ describe.skipIf(!ENABLED)("real OpenCode on the engine, scripted model, no accou
         )!;
       };
       expect(row.state).toBe("not-found");
+      expect(row.installCommand).toBe("npm.cmd install -g opencode-ai@1");
       const prefix = join(root, "npm");
       const bin = join("node_modules", "opencode-ai", "bin");
       mkdirSync(join(prefix, bin), { recursive: true });
@@ -322,7 +323,10 @@ describe.skipIf(!ENABLED)("real OpenCode on the engine, scripted model, no accou
       const executable = join(prefix, bin, "opencode.exe");
       linkSync(join(PREFIX!, bin, "opencode.exe"), executable);
       expect(await findAcpProgram(OPENCODE, env)).toBe(executable);
-      expect((await checkAgain()).state).toBe("not-signed-in");
+      expect(await checkAgain()).toMatchObject({
+        state: "not-signed-in",
+        signInCommand: "opencode.cmd auth login",
+      });
       writeFileSync(config, profile);
       // A usable model with no credential makes no claim about sign-in.
       expect((await checkAgain()).state).toBe("unknown");

@@ -5,7 +5,10 @@
 // stand-in with OpenCode's capabilities, and the look's answer is the test's.
 import { join } from "node:path";
 import {
+  AcpAdapter,
+  OPENCODE,
   ScriptedAgent,
+  SignInNeededError,
   type AgentAdapter,
   type AgentLook,
   type OpenSessionInput,
@@ -70,14 +73,18 @@ function setUpStand() {
   };
 }
 
-async function engineWith(adapter: AgentAdapter, platform: NodeJS.Platform = "darwin") {
+async function engineWith(
+  adapter: AgentAdapter,
+  platform: NodeJS.Platform = "darwin",
+  env: Record<string, string> = { PATH: tempDir("path-") },
+) {
   const setUp = setUpStand();
   const fetched: string[] = [];
   const engine = await startEngine({
     home: join(tempDir("engine-opencode-"), "home"),
     ownerSecret: SECRET,
     agents: new Map([["opencode", adapter]]),
-    env: { PATH: tempDir("path-") },
+    env,
     clock: manualClock(),
     setUp: {
       start: setUp.start,
@@ -351,6 +358,79 @@ describe("OpenCode, offered", () => {
     expect(await modelOf({ agent: "codex", model: null })).toBeNull();
     expect(await modelOf({ agent: "opencode", model: "bravo/small" })).toBe("bravo/small");
   });
+
+  it.each([
+    ["win32", "standalone", "opencode.exe"],
+    ["win32", "npm", "opencode.cmd"],
+    ["win32", "standalone;npm", "opencode.exe"],
+    ["win32", "npm;standalone", "opencode.cmd"],
+    ["win32", "custom;npm", "opencode.bat"],
+    ["win32", "override", "opencode.cmd"],
+    ["win32", "untrusted", "opencode"],
+    ["darwin", "npm;standalone", "opencode"],
+    ["linux", "npm;standalone", "opencode"],
+  ] as const)(
+    "F-753: setup and both sign-in refusals use the launcher on %s with %s",
+    async (platform, order, program) => {
+      const folder = (name: string) => `D:\\Tools & Test\\${name}`;
+      const files = ["standalone\\opencode.exe", "npm\\opencode.cmd", "custom\\opencode.bat"].map(
+        folder,
+      );
+      const env = {
+        Path: (order === "override" ? "standalone" : order).split(";").map(folder).join(";"),
+      };
+      const custom = folder("work\\opencode.cmd");
+      const unknown = folder("untrusted\\opencode.cmd & other");
+      files.push(custom, unknown);
+      const agent = new AcpAdapter({
+        agent: OPENCODE,
+        version: "1",
+        ...(order === "override" ? { programPath: custom } : {}),
+        ...(order === "untrusted" ? { programPath: unknown } : {}),
+        host: {
+          platform,
+          exists: (path) => files.some((file) => file.toLowerCase() === path.toLowerCase()),
+        },
+      });
+      const { adapter } = openCode({ found: true, signedIn: true, models: MODELS }, [
+        [
+          {
+            type: "end",
+            outcome: "failed",
+            failure: { kind: "auth_required", message: "private" },
+          },
+        ],
+      ]);
+      let first = true;
+      const scripted = Object.assign(agent, {
+        look: adapter.look!,
+        async openSession(input: OpenSessionInput) {
+          if (!first) return adapter.openSession(input);
+          first = false;
+          throw new SignInNeededError("private");
+        },
+      });
+      const { peer } = await engineWith(scripted, platform, env);
+      const row = rowOf(await shellWith(peer, settled))!;
+      const command = `${program} auth login`;
+      expect(row.signInCommand).toBe(command);
+      const { taskId } = await botOn(peer);
+      for (const text of ["Open", "Prompt"]) {
+        expect(await send(peer, "command", "message.send", { taskId, text })).toMatchObject({
+          ok: true,
+        });
+        const frame = await ended(peer);
+        const end = (frame.events as { kind: string; payload: Frame }[]).find(
+          (event) => event.kind === "turn.ended",
+        )!;
+        expect(end.payload, text).toMatchObject({
+          status: "failed",
+          failureKind: "auth-required",
+          failureMessage: `OpenCode isn't signed in for this model. Run ${command} in Terminal, then try again.`,
+        });
+      }
+    },
+  );
 
   it("a turn it refuses for want of a sign-in says to run its own sign-in", async () => {
     const { adapter } = openCode({ found: true, signedIn: true, models: MODELS }, [

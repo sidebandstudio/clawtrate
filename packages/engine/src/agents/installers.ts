@@ -4,6 +4,7 @@
 // the limits in `install.ts` (the fetch's hosts, size and deadline, a fixed environment and a
 // lock every copy shares). No folder is ever read here.
 import { posix, win32 } from "node:path";
+import { AcpAdapter, type AgentAdapter } from "@clawtrate/agents";
 import { SIGN_IN_COMMANDS, type KnownAgent } from "../wire/frames.ts";
 
 /** The systems an installer line is given for. */
@@ -27,7 +28,7 @@ type InstallSystem = "posix" | "windows";
  * (docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli), pinned to the major version its
  * adapter is built for, as OpenCode's is. It needs npm where the bot runs.
  */
-/** PowerShell can block npm's .ps1 shims. The Windows lines name the .cmd files explicitly. */
+/** PowerShell can block npm's .ps1 shim. The Windows install names npm.cmd explicitly. */
 export const OPENCODE_LINE = "npm install -g opencode-ai@1";
 
 /** Kiro's lines: copied by the person, never run here. */
@@ -100,10 +101,18 @@ export function installLine(agent: KnownAgent, platform: NodeJS.Platform): strin
 export const installedBy = (agent: KnownAgent): "engine" | "person" => INSTALLERS[agent].by;
 
 /** The command a person runs to sign in to `agent`'s program on its own computer, as text. */
-export const signInCommand = (agent: KnownAgent, platform: NodeJS.Platform): string =>
-  agent === "opencode" && platform === "win32"
-    ? "opencode.cmd auth login"
-    : SIGN_IN_COMMANDS[agent];
+export function signInCommand(
+  agent: KnownAgent,
+  platform: NodeJS.Platform | undefined,
+  adapter?: AgentAdapter,
+  env: Readonly<Record<string, string>> = {},
+): string {
+  if (agent !== "opencode") return SIGN_IN_COMMANDS[agent];
+  // Before installation the row describes the npm install it offers.
+  const suffix = adapter instanceof AcpAdapter ? adapter.launcherSuffix(env) : undefined;
+  const extension = suffix ?? (platform === "win32" ? ".cmd" : "");
+  return extension ? `opencode${extension} auth login` : SIGN_IN_COMMANDS.opencode;
+}
 
 /** A variable's value, read the way the system reads its names; blank is none. */
 function variable(

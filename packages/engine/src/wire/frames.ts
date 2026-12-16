@@ -769,8 +769,8 @@ export const CHOICE_REQUIRED: Readonly<Record<KnownAgent, boolean>> = {
  * A turn's line when its agent, one the person signs in to in a terminal of their own, refused it
  * for want of a sign-in: what to run there. The command is the agent's own (`signInCommand`).
  */
-export const signInNeededLine = (agent: KnownAgent): string =>
-  `${AGENT_NAMES[agent]} isn't signed in for this model. Run ${SIGN_IN_COMMANDS[agent]} in Terminal, then try again.`;
+export const signInNeededLine = (agent: KnownAgent, command = SIGN_IN_COMMANDS[agent]): string =>
+  `${AGENT_NAMES[agent]} isn't signed in for this model. Run ${command} in Terminal, then try again.`;
 
 /** Each known kind's own sign-in, as a person runs it on the engine's computer. */
 export const SIGN_IN_COMMANDS: Readonly<Record<KnownAgent, string>> = {
