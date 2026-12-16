@@ -23,10 +23,10 @@
     - radio "System"
     - radio "Light"
     - radio "Dark" [checked]
-  - region "Theme designer":
+  - region "Studio":
     - status: Current theme
     - strong: Clawtrate
-    - heading "Theme designer" [level=4]
+    - heading "Studio" [level=4]
     - textbox "Describe a theme":
       - /placeholder: Describe a theme, like “midnight blue with soft gold accents”
     - 'button "Choose theme model: Claude Code, Sonnet" [expanded]': Claude Code Sonnet

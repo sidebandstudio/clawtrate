@@ -56,7 +56,7 @@ async function designer(page: Page) {
   const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
   await expect(settings.locator("#b-section-title")).toHaveText("Appearance");
-  const card = page.getByRole("region", { name: "Theme designer" });
+  const card = page.getByRole("region", { name: "Studio", exact: true });
   await expect(card).toBeVisible();
   return card;
 }
@@ -304,8 +304,8 @@ for (const [size, theme] of [
 
 /** The six swatches the header shows for Midnight Gold, in its order, on each appearance. */
 const SWATCHES = {
-  dark: "Designer palette #101828, #0b1220, #7d93c7, #d4a84b, #26334d, #f2ede1",
-  light: "Designer palette #f7f3ea, #ece4d3, #53689c, #9a6b12, #e8dcc0, #1d2433",
+  dark: "Studio palette #101828, #0b1220, #7d93c7, #d4a84b, #26334d, #f2ede1",
+  light: "Studio palette #f7f3ea, #ece4d3, #53689c, #9a6b12, #e8dcc0, #1d2433",
 };
 
 const headerOf = (card: Locator) => card.locator(".td-header");
@@ -507,7 +507,7 @@ test.describe("theme designer header 1440 dark, leaving Appearance", () => {
     await expect(settings.locator("#b-section-title")).toHaveText("General");
     await page.clock.setFixedTime(new Date(NOW.getTime() + 80_000));
     await settings.getByRole("button", { name: "Appearance", exact: true }).click();
-    card = page.getByRole("region", { name: "Theme designer" });
+    card = page.getByRole("region", { name: "Studio", exact: true });
     await expect(headerOf(card).getByRole("status")).toHaveText("Designing colors");
     await expect(headerOf(card).getByRole("timer")).toHaveText("1:20");
 
