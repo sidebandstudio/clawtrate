@@ -2422,6 +2422,7 @@ describe("Undo a prompt copied over New", () => {
       const theme = store.shownTheme();
       const kept = session.get().kept;
       expect(card()).toContain(notice);
+      expect(card()).toContain('aria-label="Undo replacing your draft"');
       expect(session.get()).toMatchObject({
         question: "midnight blue",
         references: [],

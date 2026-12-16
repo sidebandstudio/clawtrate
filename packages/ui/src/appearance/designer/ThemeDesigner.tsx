@@ -509,6 +509,7 @@ export function DesignerCard({
                   <button
                     type="button"
                     className="td-link"
+                    aria-label="Undo replacing your draft"
                     disabled={studio.asking || refs.reading}
                     onClick={() => {
                       session.undoReuse();

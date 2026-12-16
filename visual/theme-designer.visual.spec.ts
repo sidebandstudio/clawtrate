@@ -815,8 +815,11 @@ for (const size of [WIDE, PHONE]) {
         .getByRole("status")
         .filter({ hasText: "Copied the prompt into New, replacing your draft." });
       await expect(notice).toBeVisible();
-      await expect(card.getByRole("button", { name: "Undo", exact: true })).toHaveCount(2);
-      await notice.getByRole("button", { name: "Undo" }).click();
+      await expect(card.getByRole("button", { name: "Undo", exact: true })).toHaveCount(1);
+      const undoDraft = notice.getByRole("button");
+      await expect(undoDraft).toHaveAccessibleName("Undo replacing your draft");
+      await expect(undoDraft).toHaveText("Undo");
+      await undoDraft.click();
       await expect(box).toHaveValue("save this draft");
       await expect(box).toBeFocused();
       await expect(notice).toHaveCount(0);
