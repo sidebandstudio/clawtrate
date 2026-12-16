@@ -9,15 +9,14 @@ import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { isInteractivePage } from "../src/presentation/bot-files.ts";
-import {
-  InteractivePage,
+import InteractivePage, {
   PAGE_WORDS,
-  PageSlotHost,
   refuseNavigation,
 } from "../src/components/InteractivePage.tsx";
 
 const web = vi.hoisted(() => ({ mounts: 0, unmounts: 0, injected: [] as string[], reloads: 0 }));
 vi.mock("clawtrate-page-host", () => ({ default: "<!doctype html><title>host</title>" }));
+vi.mock("expo", () => ({ requireNativeView: () => "Slot" }));
 vi.mock("react-native-webview", async () => {
   const { createElement, forwardRef, useEffect, useImperativeHandle } = await import("react");
   return {
@@ -83,19 +82,15 @@ async function mount() {
   let drawn: ReactTestRenderer;
   await act(async () => {
     drawn = create(
-      createElement(
-        PageSlotHost.Provider,
-        { value: { Slot: "Slot" as never } },
-        createElement(InteractivePage, {
-          taskKey: "task-1",
-          file: PAGE,
-          drawnOn: { gatewayId: "engine", target: 1, connectedAt: 1 } as never,
-          onScreen: true,
-          onSave: () => {},
-          saving: false,
-          note: null,
-        }),
-      ),
+      createElement(InteractivePage, {
+        taskKey: "task-1",
+        file: PAGE,
+        drawnOn: { gatewayId: "engine", target: 1, connectedAt: 1 } as never,
+        onScreen: true,
+        onSave: () => {},
+        saving: false,
+        note: null,
+      }),
     );
     renders.push(drawn);
   });
@@ -178,7 +173,7 @@ it("#3227: Expand shows the same running page full screen, and Close brings it b
   expect(id).toMatch(/^interactive-page-web-/);
   expect(drawn.root.findAll((node) => String(node.type) === "Modal")).toHaveLength(0);
 
-  await act(async () => button("interactive-page-expand").props.onPress());
+  await act(async () => button("interactive-page-expand").props.onPress({ nativeEvent: {} }));
   // The slot borrows this very WebView, by its testID: nothing new is mounted or opened.
   const slot = drawn.root.find((node) => String(node.type) === "Slot");
   expect(slot.props.page).toBe(id);
@@ -186,14 +181,14 @@ it("#3227: Expand shows the same running page full screen, and Close brings it b
   expect(view().props.scrollEnabled).toBe(true);
   expect(button("interactive-page-close").props.spoken).toBe("Close Counter");
 
-  await act(async () => button("interactive-page-close").props.onPress());
+  await act(async () => button("interactive-page-close").props.onPress({ nativeEvent: {} }));
   expect(drawn.root.findAll((node) => String(node.type) === "Slot")).toHaveLength(0);
   expect(view().props.scrollEnabled).toBe(false);
   expect({ mounts: web.mounts, unmounts: web.unmounts }).toEqual({ mounts: 1, unmounts: 0 });
   expect(web.injected.filter((code) => code.includes(".open("))).toHaveLength(1);
 
   // Restart starts the page over in the same WebView.
-  await act(async () => button("interactive-page-restart").props.onPress());
+  await act(async () => button("interactive-page-restart").props.onPress({ nativeEvent: {} }));
   expect(web.injected.at(-1)).toBe("window.page?.restart(); true;");
   expect(web.mounts).toBe(1);
 });
@@ -202,12 +197,12 @@ it("#3227: a page that stops says so, closes its full screen, and can be tried a
   const { drawn, say, button, height } = await mount();
   await say({ ready: true });
   await say({ height: 240 });
-  await act(async () => button("interactive-page-expand").props.onPress());
+  await act(async () => button("interactive-page-expand").props.onPress({ nativeEvent: {} }));
   await say({ error: true });
   expect(drawn.root.findAll((node) => String(node.type) === "Modal")).toHaveLength(0);
   expect(button("interactive-page-failed").props.children).toBe(PAGE_WORDS.stopped);
   expect(height()).toBe(0);
-  await act(async () => button("interactive-page-retry").props.onPress());
+  await act(async () => button("interactive-page-retry").props.onPress({ nativeEvent: {} }));
   expect(web.reloads).toBe(1);
   expect(drawn.root.findAllByProps({ testID: "interactive-page-failed" })).toHaveLength(0);
 });

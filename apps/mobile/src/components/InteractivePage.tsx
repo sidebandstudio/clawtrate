@@ -6,15 +6,8 @@
 
 import { toBase64, type ChatFile } from "@clawtrate/core";
 import pageHost from "clawtrate-page-host";
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type ComponentType,
-} from "react";
+import { requireNativeView } from "expo";
+import { useEffect, useId, useRef, useState } from "react";
 import { AccessibilityInfo, Modal, View, type ViewProps } from "react-native";
 import WebView, { type WebViewMessageEvent, type WebViewNavigation } from "react-native-webview";
 import { readBotFile } from "../bot-files.ts";
@@ -37,9 +30,7 @@ export const PAGE_WORDS = {
 } as const;
 
 /** Where an expanded page shows: the app's native slot (`ClawtratePageSlot.swift`). */
-export const PageSlotHost = createContext<{
-  Slot: ComponentType<ViewProps & { page: string }>;
-} | null>(null);
+const Slot = requireNativeView<ViewProps & { page: string }>("ClawtratePageSlot");
 
 const source = { html: pageHost };
 // Every address reaches the handler below, which refuses all but the two documents the page
@@ -54,7 +45,8 @@ type Read =
   | { status: "shown"; source: string }
   | { status: "failed"; note: string; retry: boolean };
 
-export function InteractivePage({
+// Loaded only when a chat has a page (`BotFiles.tsx`), as the desktop viewer is.
+export default function InteractivePage({
   taskKey,
   file,
   drawnOn,
@@ -73,7 +65,6 @@ export function InteractivePage({
 }) {
   const { send, client } = useRuntime();
   const { c, scheme } = useTheme();
-  const slot = useContext(PageSlotHost);
   const title = file.name.replace(/\.html?$/i, "");
   // The slot finds the WebView by this, so it is this page's alone.
   const webId = `interactive-page-web-${useId()}`;
@@ -219,16 +210,14 @@ export function InteractivePage({
           onPress={() => setExpanded(false)}
         />
       ) : (
-        slot && (
-          <Button
-            small
-            label={PAGE_WORDS.expand}
-            spoken={`Expand ${title}`}
-            disabled={!started || failure !== null}
-            testID="interactive-page-expand"
-            onPress={() => setExpanded(true)}
-          />
-        )
+        <Button
+          small
+          label={PAGE_WORDS.expand}
+          spoken={`Expand ${title}`}
+          disabled={!started || failure !== null}
+          testID="interactive-page-expand"
+          onPress={() => setExpanded(true)}
+        />
       )}
     </View>
   );
@@ -320,7 +309,7 @@ export function InteractivePage({
           />
         </View>
       )}
-      {slot && expanded && (
+      {expanded && (
         <Modal
           supportedOrientations={SHEET_TURNS}
           visible
@@ -337,7 +326,7 @@ export function InteractivePage({
             <ClockRow style={{ paddingHorizontal: S["space-4"], paddingVertical: S["space-2"] }}>
               {tools(true)}
             </ClockRow>
-            <slot.Slot page={webId} style={{ flex: 1 }} />
+            <Slot page={webId} style={{ flex: 1 }} />
           </ScreenFrame>
         </Modal>
       )}

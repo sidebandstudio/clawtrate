@@ -15,7 +15,6 @@ import {
 } from "./components/VerticalBar.tsx";
 import { ChatBackdropHost, type ChatBackdropProps } from "./components/ChatBackdrop.tsx";
 import { ChatMenuHost, type ChatMenuButton } from "./components/ChatMenuButton.tsx";
-import { PageSlotHost } from "./components/InteractivePage.tsx";
 import type { WindowShape } from "./presentation/panes.ts";
 
 const LayoutView = requireNativeView<
@@ -30,7 +29,6 @@ const ScrollHeaderGuide = requireNativeView<ScrollHeaderGuideProps>(
 const BarView = requireNativeView<BarProps>("ClawtrateBar");
 const ChatBackdrop = requireNativeView<ChatBackdropProps>("ClawtrateChatBackdrop");
 const MenuButton = requireNativeView<ComponentProps<typeof ChatMenuButton>>("ClawtrateMenuButton");
-const PageSlot = requireNativeView<ViewProps & { page: string }>("ClawtratePageSlot");
 
 const ShapeContext = createContext<WindowShape | null>(null);
 
@@ -48,9 +46,7 @@ export function WindowShapeProvider({ children }: { children: ReactNode }) {
       />
       <VerticalBarHost.Provider value={{ shape, insets, BarView, ScrollHeaderGuide }}>
         <ChatBackdropHost.Provider value={{ BackdropView: ChatBackdrop }}>
-          <ChatMenuHost.Provider value={{ MenuButton }}>
-            <PageSlotHost.Provider value={{ Slot: PageSlot }}>{children}</PageSlotHost.Provider>
-          </ChatMenuHost.Provider>
+          <ChatMenuHost.Provider value={{ MenuButton }}>{children}</ChatMenuHost.Provider>
         </ChatBackdropHost.Provider>
       </VerticalBarHost.Provider>
     </ShapeContext.Provider>
