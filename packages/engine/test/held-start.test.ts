@@ -4,7 +4,7 @@
 // then puts the record back; three in a row hold it closed. The version an update came from puts
 // the copy back only while the record has never been opened to apps.
 import { spawn } from "node:child_process";
-import {
+import fs, {
   existsSync,
   linkSync,
   lstatSync,
@@ -16,6 +16,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { createServer, connect as connectTcp } from "node:net";
 import { join } from "node:path";
 import { Writable } from "node:stream";
@@ -25,11 +26,12 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { askControl, type ControlAnswer } from "../src/control.ts";
 import { HomeInUseError } from "../src/home.ts";
-import { isOwnCopy, restoreSeam, WRITTEN_FILE } from "../src/record-copy.ts";
+import { isOwnCopy, restoreSeam, schemaOf, SWITCH_FILE, WRITTEN_FILE } from "../src/record-copy.ts";
 import {
   ATTEMPT_FILE,
   backFromNewer,
   CLOSED_MS,
+  markOpened,
   MAX_FAILED_STARTS,
   NewerVersionError,
   OPENED_KEY,
@@ -38,13 +40,16 @@ import {
   openForStart,
   readSwitch,
   restoreOwn,
+  retireAtCommit,
   takeHomeLock,
   writeSwitch,
+  type Attempt,
   type StartOpen,
 } from "../src/record-switch.ts";
 import { openDatabase, RecordTooNewError, SCHEMA_VERSION } from "../src/schema.ts";
 import { runStatus } from "../src/serve.ts";
 import { PortTakenError, startEngine, type StartEngineOptions } from "../src/start.ts";
+import { sendBack } from "../src/update.ts";
 import { BEFORE_QUOTES } from "./helpers.ts";
 import { manualClock, owner, SECRET } from "./socket.ts";
 
@@ -581,5 +586,112 @@ describe("putting a copy back, against everything else in the home", () => {
     expect(backAt(home, { version: "1.0.0", now: 1, reads: BEFORE })).toBe("restored");
     expect(rowsAt(record)).toEqual(before);
     expect(readAttempt(home)).toBeUndefined();
+  });
+});
+
+describe("an update sending the engine back while the new version retires its switch", () => {
+  for (const at of ["after it looked at the links", "just before it removes the switch"] as const) {
+    it(`leaves the old version its way to the new one, paused ${at}`, () => {
+      const base = tempDir("held-race-");
+      const root = join(base, "program");
+      const home = join(base, "home");
+      mkdirSync(join(root, "1.0.0"), { recursive: true });
+      mkdirSync(join(root, "2.0.0"));
+      mkdirSync(home, { mode: 0o700 });
+      symlinkSync("2.0.0", join(root, "current"));
+      symlinkSync("1.0.0", join(root, "previous"));
+      // 2.0.0 committed: the record is marked.
+      const db = openDatabase(join(home, "record.sqlite"));
+      markOpened(db, SCHEMA_VERSION);
+      db.close();
+      const pending = { from: "1.0.0", to: "2.0.0", kept: undefined, home, schema: BEFORE };
+      writeSwitch(pending);
+      // Another process, the update, sends the engine back right there, once, and ends.
+      let sent = false;
+      const send = () => {
+        if (!sent) {
+          sent = true;
+          sendBack(root, pending);
+        }
+      };
+      const { statSync, rmSync: remove } = fs;
+      if (at === "after it looked at the links") {
+        fs.statSync = ((path: string, ...rest: []) => {
+          const found = statSync(path, ...rest);
+          if (path === join(root, "2.0.0")) send();
+          return found;
+        }) as typeof fs.statSync;
+      } else {
+        fs.rmSync = (path, ...rest) => {
+          if (path === join(home, SWITCH_FILE)) send();
+          remove(path, ...rest);
+        };
+      }
+      syncBuiltinESMExports();
+      try {
+        retireAtCommit(home, "2.0.0", root);
+      } finally {
+        fs.statSync = statSync;
+        fs.rmSync = remove;
+        syncBuiltinESMExports();
+      }
+      expect(sent).toBe(true);
+      expect(readlinkSync(join(root, "current"))).toBe("1.0.0");
+      // Its service starts 1.0.0, again and again: each start points current at 2.0.0 again.
+      for (const now of [1, 2]) {
+        expect(() => openForStart(home, { version: "1.0.0", reads: BEFORE, root, now })).toThrow(
+          NewerVersionError,
+        );
+        expect(readlinkSync(join(root, "current"))).toBe("2.0.0");
+        expect(readlinkSync(join(root, "previous"))).toBe("1.0.0");
+      }
+      const opened = openForStart(home, { version: "2.0.0", root, now: 3 });
+      expect(opened.mode).toBe("open");
+      expect(openedFor(opened.db)).toBe(SCHEMA_VERSION);
+      opened.db.close();
+      opened.lock.release();
+    });
+  }
+});
+
+describe("a restore that ended just after the copy became the record", () => {
+  it("is finished at the next start, which copies the record afresh, and later restores put it back", async () => {
+    const { home, record, before } = oldHome();
+    await killedAt(home, "settling");
+    writeSwitch({ from: "1.0.0", to: "2.0.0", kept: undefined, home, schema: BEFORE });
+    const first = readAttempt(home)!;
+    // The old version's restore ends right after its rename, before the copy's names go.
+    restoreSeam.afterReplace = () => {
+      throw new Error("ended");
+    };
+    onTestFinished(() => (restoreSeam.afterReplace = undefined));
+    expect(() => backAt(home, { version: "1.0.0", now: 1, reads: BEFORE })).toThrow("ended");
+    restoreSeam.afterReplace = undefined;
+    expect(lstatSync(join(home, first.copy)).ino).toBe(lstatSync(record).ino);
+    expect(schemaAt(record)).toBe(BEFORE);
+    // 2.0.0 starts again: never on that copy, which is the record, but on a copy of its own.
+    const again = openForStart(home, { version: "2.0.0", now: 2 });
+    expect(again.mode).toBe("closed");
+    const copy = (again as { attempt: Attempt }).attempt.copy;
+    expect(existsSync(join(home, first.copy))).toBe(copy === first.copy);
+    expect(lstatSync(join(home, copy)).ino).not.toBe(lstatSync(record).ino);
+    const kept = new DatabaseSync(join(home, copy), { readOnly: true });
+    expect(schemaOf(kept)).toBe(BEFORE);
+    kept.close();
+    // It ends before it commits; the old version puts its copy back.
+    again.db.close();
+    again.lock.release();
+    expect(backAt(home, { version: "1.0.0", now: 3, reads: BEFORE })).toBe("restored");
+    expect(rowsAt(record)).toEqual(before);
+    // Starts of 2.0.0 that keep ending before they commit: the last holds it, put back as it was.
+    let mode: string | undefined;
+    for (let now = 4; now < 4 + MAX_FAILED_STARTS + 1; now += 1) {
+      const opened = openForStart(home, { version: "2.0.0", now });
+      mode = opened.mode;
+      opened.db.close();
+      opened.lock.release();
+    }
+    expect(mode).toBe("held");
+    expect(rowsAt(record)).toEqual(before);
   });
 });

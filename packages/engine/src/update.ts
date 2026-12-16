@@ -50,7 +50,15 @@ import {
   roomFor,
   type FreeBytes,
 } from "./record-copy.ts";
-import { readSwitch, retireSwitch, writeSwitch, type PendingSwitch } from "./record-switch.ts";
+import {
+  readBack,
+  readSwitch,
+  retireBack,
+  retireSwitch,
+  writeBack,
+  writeSwitch,
+  type PendingSwitch,
+} from "./record-switch.ts";
 import { Refusal, type RefusalReason } from "./refusal.ts";
 import {
   CURRENT_LINK,
@@ -962,7 +970,7 @@ function tidy(root: string): void {
 }
 
 /** A point between the two link changes that send an engine back, where a test stops the run. */
-export const switchSeam: { betweenLinks?: (() => Promise<void>) | undefined } = {};
+export const switchSeam: { betweenLinks?: (() => void) | undefined } = {};
 
 /** What the link `previous` names, or undefined when there is none. */
 function previousOf(root: string): string | undefined {
@@ -1154,7 +1162,7 @@ async function switchWith(
     } catch {
       // Left as it is: `current` is what decides.
     }
-    if (pending !== undefined) retireSwitch(pending.home, pending);
+    if (pending !== undefined) endSwitch(pending);
     throw refuse("failed");
   }
   if (service === undefined || pending === undefined) return { running: false };
@@ -1165,7 +1173,7 @@ async function switchWith(
   }
   const outcome = await committed(service, to, options, waits, true);
   if (outcome === "committed") {
-    retireSwitch(pending.home, pending);
+    endSwitch(pending);
     return { running: true };
   }
   return goBackFrom(options, root, service, waits, pending);
@@ -1190,7 +1198,7 @@ async function switchLive(
   }: { from: string; to: string; kept: string | undefined; back: boolean; pending: PendingSwitch },
 ): Promise<boolean> {
   if (await cameUp(service, to, options, waits)) {
-    retireSwitch(pending.home, pending);
+    endSwitch(pending);
     // A copy kept from an update that migrated goes once one that doesn't has come up.
     removeCopies(service.home);
     return true;
@@ -1198,7 +1206,7 @@ async function switchLive(
   pointBack(root, from, kept);
   const upAgain = await cameUp(service, from, options, waits);
   // Until `from` runs again, `to` is kept, and so is the switch, for the next run.
-  if (upAgain) retireSwitch(pending.home, pending);
+  if (upAgain) endSwitch(pending);
   else swapLink(root, PREVIOUS_LINK, to);
   tidy(root);
   const first = back
@@ -1251,6 +1259,27 @@ async function committed(
 }
 
 /**
+ * Points the links of `root` back to `pending.from`, its note of doing so written first
+ * (`BACK_FILE`), and the switch with it, since `to` may have committed, and retired it, just before
+ * this run gave up on it. Whatever stops this run, or retires the switch meanwhile, `from`, finding
+ * the record opened, points `current` at `to` again by that note. `previous` names `to`, and
+ * before `current` moves, so the one version that reads the record stays linked throughout.
+ */
+export function sendBack(root: string, pending: PendingSwitch): void {
+  writeBack(pending);
+  writeSwitch(pending);
+  swapLink(root, PREVIOUS_LINK, pending.to);
+  switchSeam.betweenLinks?.();
+  swapLink(root, CURRENT_LINK, pending.from);
+}
+
+/** Ends a switch whose outcome is durable: the switch and this update's note of sending it back. */
+function endSwitch(pending: PendingSwitch): void {
+  retireSwitch(pending.home, pending);
+  retireBack(pending.home, pending);
+}
+
+/**
  * Sends a service whose engine did not commit on `to` back to `from`: `current` back, `previous`
  * as it was, one restart. `from`, at its own start, puts back the copy `to` made when `to` never
  * opened to apps, and retires the switch; when `to` did open, `from` points `current` at it again,
@@ -1265,18 +1294,10 @@ async function goBackFrom(
   pending: PendingSwitch,
 ): Promise<{ running: boolean }> {
   const { from, to, kept } = pending;
-  // `to` may have committed, and retired the switch, just before this run gave up on it: written
-  // again, sending it back, before any link moves. Whatever stops this run, `from` finding the
-  // record opened points `current` at `to` again, and `to` does not retire it meanwhile.
-  writeSwitch({ ...pending, back: true });
-  // `previous` names `to` until `from` runs on a record it reads, and before `current` moves: the
-  // one version that reads the record stays linked whatever stops this run.
-  swapLink(root, PREVIOUS_LINK, to);
-  await switchSeam.betweenLinks?.();
-  swapLink(root, CURRENT_LINK, from);
+  sendBack(root, pending);
   const upAgain = await committed(service, from, options, waits, true);
   if (upAgain === "committed" && sameFolder(join(root, CURRENT_LINK), join(root, from))) {
-    retireSwitch(pending.home, pending);
+    endSwitch(pending);
     if (kept === undefined) rmSync(join(root, PREVIOUS_LINK), { force: true });
     else swapLink(root, PREVIOUS_LINK, kept);
     tidy(root);
@@ -1293,22 +1314,16 @@ async function goBackFrom(
   // `from` found the record opened by `to` and pointed `current` at it: `to` runs it.
   if (sameFolder(join(root, CURRENT_LINK), join(root, to))) {
     if ((await committed(service, to, options, waits, false)) === "committed") {
-      retireSwitch(pending.home, pending);
+      endSwitch(pending);
       return { running: true };
     }
   }
   // `from` did not come back: `current` goes to `to` again, which reads the record and, failing,
-  // holds it closed and says why; both versions and the switch, if `from` did not retire it, are
-  // kept, no longer sending it back.
-  const found = readSwitch(pending.home);
-  if (found?.from === from && found.to === to && found.back === true) {
-    const { back: _back, ...forward } = found;
-    writeSwitch(forward);
-  }
+  // holds it closed and says why; both versions and the switch are kept.
   pointBack(root, to, from);
   // `to` may have committed just as it was sent back: then it runs, and nothing was put back.
   if ((await committed(service, to, options, waits, true)) === "committed") {
-    retireSwitch(pending.home, pending);
+    endSwitch(pending);
     return { running: true };
   }
   throw new Refusal(
@@ -1333,7 +1348,8 @@ async function finishSwitch(
 ): Promise<void> {
   const service = serviceFor(options, root, undefined);
   if (service === undefined) return;
-  const pending = readSwitch(service.home);
+  // The switch, or, retired by `to` at its commit, this update's note of sending it back.
+  const pending = readSwitch(service.home) ?? readBack(service.home);
   if (pending === undefined || !sameFolder(pending.home, service.home)) return;
   const on = (version: string) => sameFolder(join(root, CURRENT_LINK), join(root, version));
   if (on(pending.to)) {
@@ -1349,7 +1365,7 @@ async function finishSwitch(
     if (outcome === "committed") {
       // A run stopped while sending it back may have left `previous` at `to` too.
       if (existsSync(join(root, pending.from))) swapLink(root, PREVIOUS_LINK, pending.from);
-      retireSwitch(pending.home, pending);
+      endSwitch(pending);
       say(`An update to ${pending.to} that did not finish is finished: ${pending.to} is running.`);
       return;
     }
@@ -1372,7 +1388,7 @@ async function finishSwitch(
     const answer = await options.ask(service.home).catch(() => undefined);
     const running = answer?.ok === true && answer.version === pending.from;
     if (running || (await committed(service, pending.from, options, waits, true)) === "committed") {
-      retireSwitch(pending.home, pending);
+      endSwitch(pending);
       say(`An update to ${pending.to} that did not finish was undone: ${pending.from} is running.`);
       return;
     }
@@ -1381,7 +1397,7 @@ async function finishSwitch(
       on(pending.to) &&
       (await committed(service, pending.to, options, waits, false)) === "committed"
     ) {
-      retireSwitch(pending.home, pending);
+      endSwitch(pending);
       say(`An update to ${pending.to} that did not finish is finished: ${pending.to} is running.`);
       return;
     }
@@ -1429,7 +1445,10 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
     await finishSwitch(options, root, waits, say);
     // A switch still unresolved keeps every version and lets no other start: nothing is tidied.
     const unresolved = serviceFor(options, root, undefined);
-    if (unresolved !== undefined && readSwitch(unresolved.home) !== undefined) {
+    if (
+      unresolved !== undefined &&
+      (readSwitch(unresolved.home) ?? readBack(unresolved.home)) !== undefined
+    ) {
       throw new Refusal(
         "An earlier update of this engine is not finished; nothing is changed. To see why: clawtrate-engine status",
         "not-running",

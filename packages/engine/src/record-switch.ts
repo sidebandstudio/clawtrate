@@ -33,6 +33,7 @@ import { DatabaseSync } from "node:sqlite";
 import { openHomeRecord } from "./home.ts";
 import {
   copyWith,
+  finishRestores,
   isCopyOf,
   isOwnCopy,
   RECORD,
@@ -174,18 +175,20 @@ export interface PendingSwitch {
    * retires, once `to` has come up or the engine is back on `from`.
    */
   migrates?: boolean;
-  /**
-   * Set by an update sending the engine back to `from`, before any link moves: `to` may have
-   * committed just before it gave up. Until `from` runs, or points `current` at `to` again, `to`
-   * never retires it, so the version that reads the record is always pointed to again.
-   */
-  back?: boolean;
 }
 
-export function readSwitch(home: string): PendingSwitch | undefined {
-  const said = readJson(join(home, SWITCH_FILE));
+/**
+ * The switch an update is sending back to `from`, written by the update before any link moves, as
+ * `to` may have committed, and retired the switch, just before the update gave up on it. Only an
+ * update, under its own lock, ever removes it; an engine only reads it, so no retirement of the
+ * switch can race it away. `from`, finding the record opened, points `current` at `to` by it.
+ */
+export const BACK_FILE = "update-back.json";
+
+const readPending = (path: string): PendingSwitch | undefined => {
+  const said = readJson(path);
   if (said === undefined) return undefined;
-  const { from, to, kept, home: switched, schema, migrates, back } = said;
+  const { from, to, kept, home: switched, schema, migrates } = said;
   if (!isVersion(from) || !isVersion(to) || (kept !== undefined && !isVersion(kept))) {
     return undefined;
   }
@@ -197,12 +200,25 @@ export function readSwitch(home: string): PendingSwitch | undefined {
     home: switched,
     schema: schema as number,
     ...(migrates === false && { migrates: false }),
-    ...(back === true && { back: true }),
   };
-}
+};
 
+export const readSwitch = (home: string): PendingSwitch | undefined =>
+  readPending(join(home, SWITCH_FILE));
 export const writeSwitch = (pending: PendingSwitch): void =>
   writeWhole(join(pending.home, SWITCH_FILE), pending);
+export const readBack = (home: string): PendingSwitch | undefined =>
+  readPending(join(home, BACK_FILE));
+export const writeBack = (pending: PendingSwitch): void =>
+  writeWhole(join(pending.home, BACK_FILE), pending);
+
+/** Removes the switch sent back in `home` only when it is the one named. For an update alone. */
+export function retireBack(home: string, named: { from: string; to: string }): void {
+  const found = readBack(home);
+  if (found?.from === named.from && found.to === named.to) {
+    rmSync(join(home, BACK_FILE), { force: true });
+  }
+}
 
 /** Retires the switch in `home` only when it is the one named: from and to both. Never another. */
 export function retireSwitch(home: string, named: { from: string; to: string }): void {
@@ -213,15 +229,13 @@ export function retireSwitch(home: string, named: { from: string; to: string }):
 }
 
 /**
- * At the commit of `version`, the switch to it is over: retired, unless an update is sending the
- * engine back (`back`) or `current` no longer names it. Either way the version it came from, finding
- * the record opened, points `current` here again.
+ * At the commit of `version`, the switch to it is over: retired, while `current` names it. An
+ * update sending the engine back meanwhile keeps its own note of it (`BACK_FILE`), which this never
+ * touches, so the version it came from, finding the record opened, points `current` here again.
  */
 export function retireAtCommit(home: string, version: string, root: string | undefined): void {
   const pending = readSwitch(home);
-  if (pending?.to === version && pending.back !== true && linksAgree(root, version)) {
-    retireSwitch(home, pending);
-  }
+  if (pending?.to === version && linksAgree(root, version)) retireSwitch(home, pending);
 }
 
 /** A start that does not migrate, and holds the record closed: its reason is said by `status`. */
@@ -412,6 +426,8 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   const { version, now } = options;
   const reads = options.reads ?? SCHEMA_VERSION;
   const recordPath = join(home, RECORD);
+  // A restore that ended after the copy became the record: its names of the record go first.
+  finishRestores(home);
   const found = readAttempt(home);
   let mine = found?.version === version && found.to === reads ? found : undefined;
   // A start after one that held the record closed is a deliberate restart: it tries again.
@@ -509,8 +525,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   const pending = readSwitch(home);
   if (
     pending !== undefined &&
-    (pending.from === version ||
-      (pending.to === version && pending.migrates !== false && pending.back !== true)) &&
+    (pending.from === version || (pending.to === version && pending.migrates !== false)) &&
     linksAgree(options.root, version)
   ) {
     retireSwitch(home, pending);
@@ -574,15 +589,12 @@ export function backFromNewer(home: string, options: StartOpen, _lock: HomeLock)
     if (pending !== undefined) retireSwitch(home, pending);
     return "restored";
   }
-  if (schema > reads && marked && pending?.from === version && options.root !== undefined) {
-    // No longer sent back: `to`, which reads the record, retires the switch once it runs on it.
-    if (pending.back === true) {
-      const { back: _back, ...forward } = pending;
-      writeSwitch(forward);
-    }
+  // The switch, or, retired by `to` at its commit, the update's own note of sending it back.
+  const named = pending ?? readBack(home);
+  if (schema > reads && marked && named?.from === version && options.root !== undefined) {
     pointLink(options.root, "previous", version);
-    pointLink(options.root, "current", pending.to);
-    throw new NewerVersionError(recordPath, pending.to);
+    pointLink(options.root, "current", named.to);
+    throw new NewerVersionError(recordPath, named.to);
   }
   // As `openDatabase` refuses it, for a record no switch of this version's explains.
   throw new RecordTooNewError(recordPath, schema);

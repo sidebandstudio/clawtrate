@@ -2260,10 +2260,11 @@ describe("a commit just before the update gives up on it, with `current` still a
     it(`killed between the links that send it back: the version that reads the record stays linked and runs, on ${platform}`, async () => {
       const { s, path } = await migrating(SCHEMA_VERSION, platform);
       if (platform === "darwin") launchd(s);
+      // The run ends there: nothing after it is done.
       switchSeam.betweenLinks = () => {
         s.dead = true;
         s.died();
-        return new Promise<void>(() => {});
+        throw new Error("killed");
       };
       onTestFinished(() => (switchSeam.betweenLinks = undefined));
       void s.update(["--json"], { ask: deaf(s) });

@@ -24,8 +24,10 @@ import {
   KEPT_MS,
   keptUntil,
   removeCopies,
+  recordSchema,
   removeExpired,
   restoreRecord,
+  restoreSeam,
   SWITCH_FILE,
   WRITTEN_FILE,
 } from "../src/record-copy.ts";
@@ -210,6 +212,54 @@ describe("a copy's private second name", () => {
       removeCopies(folder);
       expect(lstatSync(join(folder, copy.name)).ino).toBe(theirs);
     }
+  });
+});
+
+/** Puts another file, the same bytes, in the place of `name` in `folder`; gives its inode. */
+function replace(folder: string, name: string): bigint {
+  const bytes = readFileSync(join(folder, name));
+  rmSync(join(folder, name));
+  writeFileSync(join(folder, name), bytes);
+  return lstatSync(join(folder, name), { bigint: true }).ino;
+}
+const inoOf = (folder: string, name: string) => lstatSync(join(folder, name), { bigint: true }).ino;
+
+describe("a file put in the place of one the update wrote", () => {
+  it("of a copy's private name, is kept by every way of removing it, and the copy still goes", () => {
+    for (const way of ["expiry", "a new copy", "an update without a migration"] as const) {
+      const folder = home();
+      const copy = copyRecord(folder, MADE);
+      const theirs = replace(folder, copy.link);
+      if (way === "expiry") removeExpired(folder, MADE + KEPT_MS + 1);
+      else if (way === "a new copy") copyRecord(folder, MADE + 1);
+      else removeCopies(folder);
+      expect(inoOf(folder, copy.link)).toBe(theirs);
+      expect(existsSync(join(folder, copy.name))).toBe(false);
+      expect(list(folder).map((entry) => entry.name)).not.toContain(copy.link);
+    }
+  });
+
+  it("of a record set aside, is kept when its date comes", () => {
+    const folder = home();
+    const copy = copyRecord(folder, MADE);
+    const { aside, until } = restoreRecord(folder, copy.name, 51, MADE, () => {}, copy.link);
+    const theirs = replace(folder, aside);
+    removeExpired(folder, until + 1);
+    expect(inoOf(folder, aside)).toBe(theirs);
+    expect(list(folder).map((entry) => entry.name)).not.toContain(aside);
+  });
+
+  it("of the copy, while a restore puts it back, is kept, and the copy made is the record", () => {
+    const folder = home();
+    const copy = copyRecord(folder, MADE);
+    let theirs: bigint | undefined;
+    restoreSeam.beforeReplace = () => void (theirs = replace(folder, copy.name));
+    onTestFinished(() => (restoreSeam.beforeReplace = undefined));
+    restoreRecord(folder, copy.name, 51, MADE, () => {}, copy.link);
+    expect(inoOf(folder, copy.name)).toBe(theirs);
+    expect(existsSync(join(folder, copy.link))).toBe(false);
+    expect(recordSchema(folder)).toBe(50);
+    expect(list(folder).map((entry) => entry.name)).not.toContain(copy.name);
   });
 });
 
