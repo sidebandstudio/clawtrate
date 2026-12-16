@@ -248,6 +248,22 @@ interface Stand {
   onOpen: (db: DatabaseSync, version: string) => void;
   /** The versions that refused the record as newer than they read, in order. */
   refusedNewer: string[];
+  /**
+   * Whether the engine says, as engines do since, its start's id and that its start finished; an
+   * engine from before says neither.
+   */
+  marks: boolean;
+  /** The engines started so far: each start's id. */
+  starts: number;
+  /**
+   * How many answers the engine on a version gives before it ends and the system starts it again;
+   * undefined for one that runs on.
+   */
+  lives: (version: string) => number | undefined;
+  /** The answers the engine running now has given. */
+  answered: number;
+  /** The time the update sees: it moves only when the update waits. */
+  now: number;
   printed: () => string;
   /** The service's programs: recorded, and a restart starts the engine on `current`. */
   starter: (command: readonly string[]) => Promise<ServiceRun>;
@@ -279,6 +295,11 @@ function stand(
     held: undefined,
     onOpen: () => {},
     refusedNewer: [],
+    marks: false,
+    starts: 0,
+    lives: () => undefined,
+    answered: 0,
+    now: 0,
     printed: () => chunks.join(""),
     options: (argv = [], change = {}) => {
       const running = change.version ?? versions[0]!;
@@ -311,17 +332,31 @@ function stand(
         fetch,
         run,
         service: { unitFolder: s.unitFolder, uid: 501, starter: s.starter },
-        ask: (home) =>
-          home === s.home && s.engine !== undefined
-            ? Promise.resolve({ ok: true, version: s.engine } as ControlAnswer)
-            : Promise.reject(new NoEngineError("no socket")),
+        ask: (home) => {
+          if (home !== s.home || s.engine === undefined) {
+            return Promise.reject(new NoEngineError("no socket"));
+          }
+          const lives = s.lives(s.engine);
+          if (lives !== undefined && s.answered >= lives) {
+            // It ended, and the system started it again.
+            s.engine = engineOn(s, readlinkSync(join(root, "current")));
+            if (s.engine === undefined) return Promise.reject(new NoEngineError("no socket"));
+          }
+          s.answered += 1;
+          const marks = s.marks ? { start: `start-${s.starts}`, running: true } : {};
+          return Promise.resolve({ ok: true, version: s.engine, ...marks } as ControlAnswer);
+        },
         stdout: new Writable({
           write(chunk: Buffer, _encoding, done) {
             chunks.push(chunk.toString("utf8"));
             done();
           },
         }),
-        waits: { up: 200, version: 2000 },
+        waits: { up: 200, settle: 2000, version: 2000 },
+        clock: {
+          now: () => s.now,
+          sleep: (ms) => ((s.now += ms), Promise.resolve()),
+        },
         ...change,
       };
     },
@@ -358,6 +393,8 @@ function stand(
 function engineOn(s: Stand, version: string): string | undefined {
   s.held?.close();
   s.held = undefined;
+  s.starts += 1;
+  s.answered = 0;
   const reads = s.reads.get(version);
   const path = join(s.home, "record.sqlite");
   if (reads === undefined || !existsSync(path)) return s.up(version) ? version : undefined;
@@ -1599,5 +1636,68 @@ describe("an update that migrates the record", () => {
     expect(heldRows(s)).toEqual(before);
     expect(homeFiles(s)).toEqual([`record.before-schema-${BEFORE}.sqlite`, "record.sqlite"]);
     expect(readdirSync(join(s.home, `record.before-schema-${BEFORE}.sqlite`))).toEqual(["theirs"]);
+  });
+});
+
+describe("an engine judged running", () => {
+  it("only once it has answered from one finished start for the whole settling", async () => {
+    const s = stand();
+    s.marks = true;
+    await installService(s);
+    const started = s.starts;
+    serve(s, systemPackage("2.0.0"));
+    let asked = 0;
+    const options = s.options(["--json"]);
+    const ask = options.ask;
+    expect(
+      await runUpdate({ ...options, ask: (home) => ((asked += 1), ask(home)) }).then(
+        () => undefined,
+      ),
+    ).toBeUndefined();
+    expect(JSON.parse(s.printed())).toEqual({ updated: true, from: "1.0.0", to: "2.0.0" });
+    // The first answer, then one every half second for the 2 s the test's settling lasts.
+    expect(asked).toBe(1 + 2000 / 500);
+    expect(s.now).toBe(2000);
+    expect(s.starts).toBe(started + 1);
+  });
+
+  it("rolls back a new version that answers once, then ends and is started again, and again", async () => {
+    const s = stand();
+    s.marks = true;
+    await installService(s);
+    s.lives = (version) => (version === "2.0.0" ? 1 : undefined);
+    serve(s, systemPackage("2.0.0"));
+    expect(await s.update(["--json"])).toBe("rolled-back");
+    expect(s.engine).toBe("1.0.0");
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "current"]);
+  });
+
+  it("rolls back one that migrated, then crashes after each answer, onto the record as it was", async () => {
+    const { s, before } = await migrating();
+    s.marks = true;
+    s.lives = (version) => (version === "2.0.0" ? 1 : undefined);
+    expect(await s.update(["--json"])).toBe("rolled-back");
+    expect(s.engine).toBe("1.0.0");
+    expect(s.refusedNewer).toEqual([]);
+    expect(heldRows(s)).toEqual(before);
+  });
+
+  it("rolls back one that answers but whose start never finishes", async () => {
+    const s = stand();
+    await installService(s);
+    serve(s, systemPackage("2.0.0"));
+    const options = s.options(["--json"]);
+    const ask = options.ask;
+    const unfinished: UpdateOptions["ask"] = (home) =>
+      ask(home).then((answer) =>
+        answer.ok && answer.version === "2.0.0"
+          ? { ...answer, start: "start-1", running: false }
+          : answer,
+      );
+    await expect(runUpdate({ ...options, ask: unfinished })).rejects.toThrow(
+      expect.objectContaining({ reason: "rolled-back" }),
+    );
+    expect(s.engine).toBe("1.0.0");
   });
 });

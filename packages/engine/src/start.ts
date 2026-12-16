@@ -1,4 +1,5 @@
 // Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
+import { randomUUID } from "node:crypto";
 import type { Writable } from "node:stream";
 import type { AgentAdapter } from "@clawtrate/agents";
 import { retryEffectHandlers } from "./turns/retry.ts";
@@ -271,8 +272,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let control: ControlSocket | undefined;
   let tunnel: Tunnel | undefined;
   let lan: Lan | undefined;
+  // What the control socket says of this start (`ControlEngine`).
+  const start = randomUUID();
+  let running = false;
 
   const shutDown = async (): Promise<void> => {
+    running = false;
     try {
       // No check-in fires once the close has begun.
       scheduler?.stop();
@@ -459,7 +464,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       const { platform } = options.control;
       control = await startControlSocket(
         folder,
-        { port, engineId: record.engineId, owner },
+        { port, engineId: record.engineId, owner, start, running: () => running },
         { clock, platform },
       );
     }
@@ -515,6 +520,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // The check-ins that come due from now on.
     scheduler = createCheckInScheduler({ record, clock });
     scheduler.start();
+    running = true;
     // No agent program is looked at until a client follows the shell.
   } catch (error) {
     await shutDown();

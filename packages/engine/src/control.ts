@@ -77,6 +77,13 @@ export interface ControlEngine {
   port: number;
   engineId: string;
   owner: ServerOwner;
+  /**
+   * This start's own id, and whether the start has finished: the record open, the bots checked,
+   * the turns' runner, the worker and the check-ins started. `update` waits for both before it
+   * calls a new version running, and a new id says the engine started again meanwhile.
+   */
+  start?: string;
+  running?: () => boolean;
 }
 
 /**
@@ -146,6 +153,10 @@ export async function answerControl(
       devices: sharing.devices,
       tunnel,
       lan: owner.lan() ?? null,
+      ...(engine.start !== undefined && {
+        start: engine.start,
+        running: engine.running?.() === true,
+      }),
     };
   }
   if ((kind === "tunnel-on" || kind === "tunnel-off") && keys.length === 0) {

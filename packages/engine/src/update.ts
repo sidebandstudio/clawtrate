@@ -99,8 +99,13 @@ export const UPDATE_WAITS = {
   codesign: 30_000,
   /** The new version answering `--version --json`. */
   version: 15_000,
-  /** The service's engine answering on the new version after its restart. */
+  /** The service's engine answering on the new version after its restart, its start finished. */
   up: 60_000,
+  /**
+   * Then how long it must go on answering from that same start before it is called running: an
+   * engine that answers and then ends, or that the system starts again, within it has not come up.
+   */
+  settle: 15_000,
 };
 /** How often the service's engine is asked for its version while it comes up. */
 const UP_POLL_MS = 500;
@@ -151,7 +156,16 @@ export interface UpdateOptions {
   stdout: Writable;
   /** Shorter waits, for tests. */
   waits?: Partial<typeof UPDATE_WAITS>;
+  /** The time, and a wait, while an engine comes up; the system's own when none is given. */
+  clock?: UpdateClock;
 }
+
+export interface UpdateClock {
+  now(): number;
+  sleep(ms: number): Promise<void>;
+}
+
+const SYSTEM_CLOCK: UpdateClock = { now: () => Date.now(), sleep: (ms) => sleep(ms) };
 
 type UpdateRefusal = Extract<
   RefusalReason,
@@ -903,25 +917,52 @@ function previousOf(root: string): string | undefined {
   }
 }
 
-/** Restarts the service and waits for its engine to answer on `version`. */
+/**
+ * Restarts the service and waits for its engine on `version` to be running: within `waits.up`, an
+ * answer on `version` that says its start has finished, then answers from that same start, each
+ * saying so, for `waits.settle`. An answer that does not come, or comes from another start, within
+ * the settling ends the wait: the engine ended, or the system started it again. An engine from
+ * before starts said whether they had finished is running from its first answer on `version`.
+ */
 async function cameUp(
   service: PackagedService,
   version: string,
-  ask: UpdateOptions["ask"],
-  wait: number,
+  options: UpdateOptions,
+  waits: Pick<typeof UPDATE_WAITS, "up" | "settle">,
 ): Promise<boolean> {
+  const { ask } = options;
+  const clock = options.clock ?? SYSTEM_CLOCK;
   try {
     await service.restart();
   } catch {
     return false;
   }
-  const until = Date.now() + wait;
+  const until = clock.now() + waits.up;
+  let start: unknown;
   for (;;) {
     const answer = await ask(service.home).catch(() => undefined);
-    if (answer?.ok === true && answer.version === version) return true;
-    if (Date.now() >= until) return false;
-    await sleep(UP_POLL_MS);
+    if (answer?.ok === true && answer.version === version) {
+      if (answer.running === undefined) return true;
+      if (answer.running === true && typeof answer.start === "string") {
+        start = answer.start;
+        break;
+      }
+    }
+    if (clock.now() >= until) return false;
+    await clock.sleep(UP_POLL_MS);
   }
+  const settled = clock.now() + waits.settle;
+  while (clock.now() < settled) {
+    await clock.sleep(UP_POLL_MS);
+    const answer = await ask(service.home).catch(() => undefined);
+    const same =
+      answer?.ok === true &&
+      answer.version === version &&
+      answer.running === true &&
+      answer.start === start;
+    if (!same) return false;
+  }
+  return true;
 }
 
 /** The line that says how to start the service again, when neither version came up. */
@@ -966,7 +1007,7 @@ async function switchTo(
   root: string,
   from: string,
   to: string,
-  wait: number,
+  waits: typeof UPDATE_WAITS,
   { back = false, home, migrates = false }: Switch = {},
 ): Promise<boolean> {
   const service = serviceFor(options, root, home);
@@ -980,7 +1021,7 @@ async function switchTo(
       copy = copyRecord(service.home);
     } catch {
       // Nothing is switched: the engine starts again on `from`, and the folder placed for `to` goes.
-      await cameUp(service, from, options.ask, wait);
+      await cameUp(service, from, options, waits);
       tidy(root);
       throw refuse("no-copy");
     }
@@ -989,7 +1030,7 @@ async function switchTo(
   swapLink(root, PREVIOUS_LINK, from);
   swapLink(root, CURRENT_LINK, to);
   if (service === undefined) return false;
-  if (await cameUp(service, to, options.ask, wait)) {
+  if (await cameUp(service, to, options, waits)) {
     // A copy is kept from the last update that migrated, until one that doesn't succeeds.
     if (!migrates) removeCopies(service.home);
     return true;
@@ -1012,7 +1053,7 @@ async function switchTo(
   swapLink(root, CURRENT_LINK, from);
   if (kept === undefined) rmSync(join(root, PREVIOUS_LINK), { force: true });
   else swapLink(root, PREVIOUS_LINK, kept);
-  const upAgain = await cameUp(service, from, options.ask, wait);
+  const upAgain = await cameUp(service, from, options, waits);
   // Until `from` runs on a record it reads, `to` is kept.
   if (!upAgain) swapLink(root, PREVIOUS_LINK, to);
   tidy(root);
@@ -1090,7 +1131,7 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
     if (values.check === true) return await check(options, waits, say, answer);
     letGo = takeLock(root);
     tidy(root);
-    if (values.back === true) await goBack(options, root, waits.up, say, answer);
+    if (values.back === true) await goBack(options, root, waits, say, answer);
     else await update(options, root, waits, say, answer, values.home);
   } catch (error) {
     // An error of the computer's own may name a path the feed gave: only the fixed sentence is said.
@@ -1215,7 +1256,7 @@ async function update(
     }
   }
   // 10 and 11.
-  const running = await switchTo(options, root, from, to, waits.up, { home, migrates });
+  const running = await switchTo(options, root, from, to, waits, { home, migrates });
   tidy(root);
   say(
     running
@@ -1230,7 +1271,7 @@ async function update(
 async function goBack(
   options: UpdateOptions,
   root: string,
-  wait: number,
+  waits: typeof UPDATE_WAITS,
   say: Say,
   answer: Answer,
 ): Promise<void> {
@@ -1250,7 +1291,7 @@ async function goBack(
   ) {
     throw refuse("no-previous");
   }
-  const running = await switchTo(options, root, from, to, wait, { back: true });
+  const running = await switchTo(options, root, from, to, waits, { back: true });
   say(
     running
       ? `Now running ${to}, the version kept from before.`
