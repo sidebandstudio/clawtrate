@@ -819,7 +819,7 @@ export type BotStatus = "creating" | "ready" | "failed" | "removed";
 
 /**
  * Why the last work on a bot's folder or `bot.json` failed: the file work's own code, `missing`
- * when its folder was gone at start, or `interrupted` when the engine stopped before a create made
+ * when its folder was gone, or `interrupted` when the engine stopped before a create made
  * the folder.
  */
 export type BotFailure = BotErrorCode | "missing" | "interrupted";
@@ -861,8 +861,16 @@ export const INSTRUCTIONS_CONTROL_REFUSED =
 export const SOUL_CONTROL_REFUSED =
   "A bot's soul cannot hold a control character other than a tab or a line break.";
 
+export function missingFolderWords(name: string, path: string) {
+  const title = `${name}'s folder is missing.`;
+  const reason = `Put it back at ${path}, or remove ${name}.`;
+  return { title, reason };
+}
+
 /** What the shell carries of a bot. */
 export interface ShellBot {
+  /** The expected path on the engine's machine, only while the bot's folder is missing. */
+  missingFolder?: string;
   canUseMac?: boolean;
   id: string;
   name: string;
