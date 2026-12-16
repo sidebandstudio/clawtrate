@@ -863,7 +863,7 @@ function render(bridge: ClawtrateBridge, askableIds: string[], host = fakeHost()
 describe("F-775: the card", () => {
   it("at rest: the box, the picker on the first agent that can be asked, and the cost line", () => {
     const html = render(heldBridge().bridge, ["claude", "codex"]);
-    expect(html).toContain("Theme designer");
+    expect(html).toContain('<h4 id="td-title">Studio</h4>');
     expect(html).toContain('aria-label="Describe a theme"');
     expect(html).toContain("Describe a theme, like “midnight blue with soft gold accents”");
     expect(html).toContain('aria-label="Choose theme model: Claude Code, Sonnet"');
@@ -2005,7 +2005,7 @@ describe("the theme designer's header", () => {
     expect(html).toContain('<span role="status" aria-atomic="true">Current theme</span>');
     expect(html).toContain('<strong title="Midnight Gold">Midnight Gold</strong>');
     expect(html).toContain(
-      'role="img" aria-label="Designer palette #101828, #0b1220, #7d93c7, #d4a84b, #26334d, #f2ede1"',
+      'role="img" aria-label="Studio palette #101828, #0b1220, #7d93c7, #d4a84b, #26334d, #f2ede1"',
     );
     expect([...html.matchAll(/background:(#[0-9a-f]{6})/g)].map((found) => found[1])).toEqual(
       swatchesOf(MIDNIGHT, "dark"),
