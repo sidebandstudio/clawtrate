@@ -137,7 +137,12 @@ for (const size of [WIDE, PHONE]) {
       await open(page);
       await report(page);
       const source = reader(page).locator(".md-diagram-source").first();
-      await source.locator("summary").click();
+      const summary = source.locator("summary");
+      const chevron = summary.locator(".chevron");
+      await expect(summary).toHaveCSS("list-style-type", "none");
+      await expect(chevron).toHaveCSS("transform", "none");
+      await summary.click();
+      await expect(chevron).toHaveCSS("transform", "matrix(0, 1, -1, 0, 0, 0)");
       await expect(source.locator("code")).toContainText("participant CI as Build server");
       await source.scrollIntoViewIfNeeded();
       await rest(page);

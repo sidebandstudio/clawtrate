@@ -260,24 +260,18 @@ function OpenInPane({
   );
 }
 
-/** An id for a block, for "Show in chat" to come back to. */
-const useBlockId = (prefix: string) => `${prefix}-${useId().replace(/[^\w-]/g, "")}`;
-
 /** A page a bot handed over, drawn under its row in a frame of a fixed height. */
 export function HandedPage({
   onRun,
   taskKey,
   file,
-  sentAt,
 }: {
   taskKey: string;
   file: ChatFile;
-  sentAt: number | null;
   onRun?: () => void;
 }) {
   const [onScreen, watch] = useOnScreen<HTMLDivElement>();
-  const [read, retry, shown] = useHandedText(taskKey, file, onScreen);
-  const blockId = useBlockId("handed-page");
+  const [read, retry] = useHandedText(taskKey, file, onScreen);
   const live = useLiveFrame(onScreen && read.status === "shown");
   // Made ready only while it is alive; whatever goes wrong in that ends here, as a line.
   const prepared = usePreparedPage(read.status === "shown" && live ? read.text : null);
@@ -290,8 +284,7 @@ export function HandedPage({
     return (
       <div
         ref={watch}
-        id={blockId}
-        className="handed"
+        className="handed handed-page"
         data-testid="handed-page"
         data-state="unreadable"
         hidden
@@ -300,7 +293,6 @@ export function HandedPage({
   return (
     <div
       ref={watch}
-      id={blockId}
       className="handed handed-page"
       data-testid="handed-page"
       data-state={
@@ -331,17 +323,16 @@ export function HandedPage({
       ) : (
         <HandedNote name={file.name} read={read} kind="page" onRetry={retry} />
       )}
-      <p className="handed-foot">
-        {onRun &&
-          read.status === "shown" &&
-          prepared?.status === "ready" &&
-          /<script\b[^>]*>\s*[^<\s]/i.test(read.text) && (
+      {onRun &&
+        read.status === "shown" &&
+        prepared?.status === "ready" &&
+        /<script\b[^>]*>\s*[^<\s]/i.test(read.text) && (
+          <p className="handed-foot">
             <button type="button" className="button" data-size="sm" onClick={onRun}>
               Run in chat
             </button>
-          )}
-        <OpenInPane taskKey={taskKey} file={file} sentAt={sentAt} shown={shown} blockId={blockId} />
-      </p>
+          </p>
+        )}
     </div>
   );
 }
@@ -358,7 +349,7 @@ export function HandedCode({
 }) {
   const [onScreen, watch] = useOnScreen<HTMLDivElement>();
   const [read, retry, shown] = useHandedText(taskKey, file, onScreen);
-  const blockId = useBlockId("handed-code");
+  const blockId = `handed-code-${useId().replace(/[^\w-]/g, "")}`;
   const language = languageOf(file.name, file.mimeType);
   // Cut to what is drawn before any line is built; Copy and Save give the whole file.
   const preview = useMemo(() => (read.status === "shown" ? previewOf(read.text) : null), [read]);

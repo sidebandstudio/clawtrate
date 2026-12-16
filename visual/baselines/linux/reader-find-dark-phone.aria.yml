@@ -61,11 +61,10 @@
     - button "ridge-day.html, HTML, 106 B. Open in the Work pane.": ridge-day.html HTML · 106 B
     - button "Save ridge-day.html": Save
     - status
-    - paragraph:
-      - button "Open ridge-day.html in the Work pane": Open in the pane
     - toolbar "Actions for Otto's message":
       - button "More for Otto's message"
     - status
+  - button "Jump to latest"
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
     - button "Request access"
