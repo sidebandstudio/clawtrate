@@ -131,10 +131,11 @@
   height: clamp(250px, 36vh, 360px);
 }
 
-/* A drawing sits on its card, not on the white a page is drawn on, so a drawing shorter
-   than its frame leaves no bright strip in dark mode. */
+/* A drawing sits on its card in the app's theme, not on the white a page is drawn on, so a
+   drawing shorter than its frame leaves no bright strip in dark mode. */
 .reply-code[data-page="svg"] .page-frame {
   background: transparent;
+  color-scheme: inherit;
 }
 
 .reply-frame-slot,

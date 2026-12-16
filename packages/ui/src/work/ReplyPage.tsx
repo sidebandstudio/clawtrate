@@ -8,7 +8,7 @@ import type { ReplyPage } from "../reply-markup.ts";
 import { PageFrame, useLiveFrame, useOnScreen, usePreparedPage } from "./PageFrame.tsx";
 
 const drawing = (svg: string) =>
-  "<!doctype html><style>html,body{height:100%;margin:0}body{display:grid;place-items:center}" +
+  "<!doctype html><style>:root{color-scheme:light dark}html,body{height:100%;margin:0}body{display:grid;place-items:center}" +
   "body>svg{display:block;max-width:100%;max-height:100%}</style>" +
   svg;
 
