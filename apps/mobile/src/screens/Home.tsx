@@ -1,13 +1,21 @@
 import {
   botMainConversationKey,
   createStore,
+  type Bot,
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
 import { LIST_WORDS, listNote } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
-import { useCallback, useContext, useState } from "react";
-import { Pressable, StyleSheet, useWindowDimensions, View, type FlatListProps } from "react-native";
+import { useCallback, useContext, useState, type ReactElement } from "react";
+import {
+  LayoutAnimation,
+  Pressable,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+  type FlatListProps,
+} from "react-native";
 import { useHomeRefresh } from "../components/HomeRefresh.tsx";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import type { FirstBotFlow } from "../presentation/first-bot.ts";
@@ -16,7 +24,16 @@ import { StarterCard } from "../components/StarterCard.tsx";
 import { Avatar } from "../components/Avatar.tsx";
 import { ChatMenuHost } from "../components/ChatMenuButton.tsx";
 import { useBotActions, type HeldBot } from "../components/BotActions.tsx";
-import { ChevronIcon } from "../components/icons.tsx";
+import { ChevronIcon, HouseIcon } from "../components/icons.tsx";
+import { useReduceMotion } from "../components/motion.ts";
+import { loadFolded, toggleFolded, UNFOLDED_KEY } from "../folded.ts";
+import { READS_STORE } from "../reads-store.ts";
+import {
+  conversationRows,
+  TASKS_SHOWN,
+  type ConversationRow,
+  type MoreRow,
+} from "../presentation/conversation-list.ts";
 import { SwipeRow } from "../components/SwipeRow.tsx";
 import type { HeldRow } from "../components/TaskActions.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
@@ -286,6 +303,165 @@ function Tile({
   );
 }
 
+/** The chevron at a bot row's leading edge that shows its chats under it (F-791). */
+function ChatsToggle({ bot, open, onToggle }: { bot: Bot; open: boolean; onToggle: () => void }) {
+  const { c } = useTheme();
+  const { redact } = useRuntime();
+  return (
+    <Pressable
+      testID={`chats-toggle-${redact(bot.id)}`}
+      accessibilityRole="button"
+      accessibilityLabel={redact(`${bot.name}'s chats`)}
+      accessibilityState={{ expanded: open }}
+      onPress={() => onToggle()}
+      style={({ pressed }) => ({
+        width: TOUCH.taskRow,
+        minHeight: TOUCH.row,
+        alignItems: "center",
+        justifyContent: "center",
+        borderRadius: S["radius-sm"],
+        backgroundColor: pressed ? c["bg-hover"] : "transparent",
+      })}
+    >
+      <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
+        <ChevronIcon size={12} color={c["text-faint"]} />
+      </View>
+    </Pressable>
+  );
+}
+
+/** The line an unfolded bot's chats hang off, under the middle of its avatar. */
+function GuideLine({ inset }: { inset: number }) {
+  const { c } = useTheme();
+  return (
+    <View
+      style={{
+        width: StyleSheet.hairlineWidth * 2,
+        marginLeft: inset,
+        marginRight: S["space-2"],
+        backgroundColor: c.border,
+      }}
+    />
+  );
+}
+
+/** One of an unfolded bot's chats: Main, pinned, then the most recent, with its state or time. */
+function InlineChat({
+  chat,
+  inset,
+  onOpen,
+}: {
+  chat: ConversationRow;
+  inset: number;
+  onOpen: () => void;
+}) {
+  const { c } = useTheme();
+  const { redact } = useRuntime();
+  const stack = stacked(useWindowDimensions().fontScale);
+  const main = !chat.nested;
+  // The Main chat's title is the bot's name, which the row above already says.
+  const title = main ? "Main" : redact(chat.title);
+  const spoken = main ? `Main${chat.spoken.slice(chat.title.length)}` : chat.spoken;
+  const mark = main ? (
+    <HouseIcon size={14} color={c["text-faint"]} />
+  ) : chat.pinned ? (
+    <View testID={`home-chat-pin-${redact(chat.key)}`} collapsable={false}>
+      <PinIcon size={14} color={c["text-faint"]} />
+    </View>
+  ) : null;
+  return (
+    <View style={{ flexDirection: "row" }}>
+      <GuideLine inset={inset} />
+      <Pressable
+        testID={`home-chat-${redact(chat.key)}`}
+        accessibilityRole="button"
+        accessibilityLabel={redact(`${spoken}, ${chat.bot.name}`)}
+        accessibilityState={{ selected: chat.selected }}
+        onPress={() => onOpen()}
+        style={({ pressed }) => ({
+          flex: 1,
+          minHeight: TOUCH.taskRow,
+          flexDirection: "row",
+          alignItems: stack ? "flex-start" : "center",
+          gap: S["space-2"],
+          paddingHorizontal: S["space-2"],
+          paddingVertical: stack ? S["space-2"] : 0,
+          borderRadius: S["radius-sm"],
+          backgroundColor: pressed
+            ? c["bg-hover"]
+            : chat.selected
+              ? c["bg-selected"]
+              : "transparent",
+        })}
+      >
+        {mark}
+        <Name
+          size={S["text-base"]}
+          weight="strong"
+          color={main || chat.unread || chat.state === "working" ? "text" : "text-muted"}
+          numberOfLines={stack ? undefined : 1}
+          style={{ flex: 1 }}
+        >
+          {title}
+        </Name>
+        {chat.state ? (
+          <StateMark state={chat.state} />
+        ) : chat.unread ? (
+          <UnreadDot />
+        ) : chat.time ? (
+          <Txt
+            size={S["text-xs"]}
+            color="text-faint"
+            numberOfLines={1}
+            style={{ fontVariant: ["tabular-nums"] }}
+          >
+            {chat.time}
+          </Txt>
+        ) : null}
+      </Pressable>
+    </View>
+  );
+}
+
+/** Under an unfolded bot with more chats than fit: Show N more, then Show less (F-792). */
+function MoreChats({
+  more,
+  inset,
+  onToggle,
+}: {
+  more: MoreRow;
+  inset: number;
+  onToggle: () => void;
+}) {
+  const { c } = useTheme();
+  const { redact } = useRuntime();
+  const words = more.all ? "Show less" : `Show ${more.count - TASKS_SHOWN} more`;
+  return (
+    <View style={{ flexDirection: "row" }}>
+      <GuideLine inset={inset} />
+      <Pressable
+        testID={`home-chats-more-${redact(more.bot.id)}`}
+        accessibilityRole="button"
+        accessibilityLabel={redact(`${words}, ${more.bot.name}'s chats`)}
+        accessibilityState={{ expanded: more.all }}
+        onPress={() => onToggle()}
+        style={({ pressed }) => ({
+          flex: 1,
+          minHeight: TOUCH.taskRow,
+          justifyContent: "center",
+          paddingHorizontal: S["space-2"],
+          borderRadius: S["radius-sm"],
+          backgroundColor: pressed ? c["bg-hover"] : "transparent",
+        })}
+      >
+        <Txt size={S["text-md"]} color="text-muted">
+          {words}
+        </Txt>
+      </Pressable>
+    </View>
+  );
+}
+
 function WorkItem({
   row,
   group,
@@ -453,7 +629,9 @@ type Entry =
   | { kind: "row"; id: string; row: BotRow; group: BotRow[] }
   | { kind: "section"; id: string; name: string }
   | { kind: "hidden-toggle"; id: string }
-  | { kind: "hidden"; id: string; row: BotRow };
+  | { kind: "hidden"; id: string; row: BotRow }
+  | { kind: "chat"; id: string; chat: ConversationRow }
+  | { kind: "chats-more"; id: string; more: MoreRow };
 
 export function Home({
   state,
@@ -469,6 +647,7 @@ export function Home({
   kept,
   active = true,
   onOpenBot,
+  onOpenChat,
   onNewBot,
   onProfile,
   onNewTask,
@@ -489,6 +668,8 @@ export function Home({
   kept: string | null;
   active?: boolean;
   onOpenBot: (botId: string) => void;
+  /** A chat listed under an unfolded bot, opened as from the bot's task list. */
+  onOpenChat: (target: { botId: string; key: string }) => void;
   onNewBot?: () => void;
   onProfile: (botId: string) => void;
   /** A held bot's New task: its new task's chat. */
@@ -498,6 +679,7 @@ export function Home({
   onSearch: () => void;
 }) {
   const { redact, sample, drafts } = useRuntime();
+  const reduceMotion = useReduceMotion(true);
   const [hosts] = useState(() => createStore<ReadonlyMap<string, TaskActions>>(new Map()));
   const { c } = useTheme();
   const refresh = useHomeRefresh<Entry>(active);
@@ -543,6 +725,50 @@ export function Home({
     if (swiped !== null) return setSwiped(null);
     onOpenBot(botId);
   };
+  // The bots whose chats show under them, kept on this phone for the gateway's bots. Until the
+  // gateway names itself there is nothing to keep them under: no chevrons.
+  const settings = sample?.readsStore ?? READS_STORE;
+  const gatewayId = state.connection.gatewayId;
+  const [unfoldedKept, setUnfoldedKept] = useState(() => loadFolded(settings, UNFOLDED_KEY));
+  const unfolded = new Set(
+    (gatewayId === null ? [] : (unfoldedKept[gatewayId] ?? [])).filter((id) =>
+      state.bots.some((bot) => bot.id === id),
+    ),
+  );
+  const [chatsAll, setChatsAll] = useState<ReadonlySet<string>>(() => new Set());
+  const animateNext = () => {
+    if (!reduceMotion) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+  };
+  const toggleChats = (botId: string) => {
+    if (gatewayId === null) return;
+    animateNext();
+    // Written with only the bots that still exist, so a deleted bot's id goes with this change.
+    const kept = { ...unfoldedKept, [gatewayId]: [...unfolded] };
+    setUnfoldedKept(toggleFolded(settings, kept, gatewayId, botId, UNFOLDED_KEY));
+  };
+  const toggleChatsAll = (botId: string) => {
+    animateNext();
+    setChatsAll((before) => {
+      const after = new Set(before);
+      if (!after.delete(botId)) after.add(botId);
+      return after;
+    });
+  };
+  const openChat = (chat: ConversationRow) => {
+    if (swiped !== null) return setSwiped(null);
+    if (!chat.selected) onOpenChat({ botId: chat.bot.id, key: chat.key });
+  };
+  const withToggle = (bot: Bot, drawn: ReactElement, key?: string) =>
+    gatewayId === null ? (
+      drawn
+    ) : (
+      <View key={key} style={{ flexDirection: "row" }}>
+        <ChatsToggle bot={bot} open={unfolded.has(bot.id)} onToggle={() => toggleChats(bot.id)} />
+        <View style={{ flex: 1 }}>{drawn}</View>
+      </View>
+    );
+  // The guide line sits under the middle of the bot's avatar: past the chevron and the row's inset.
+  const chatsInset = TOUCH.taskRow + (work ? S["space-3"] : 10) + TOUCH.avatarRow / 2;
   const selectedBot = (row: BotRow | undefined) =>
     !!row && selectedKey === botMainConversationKey(row.bot.id, state.tasksByBot[row.bot.id]);
   const listed = (row: BotRow, index: number, group: BotRow[], animate: boolean) => {
@@ -550,23 +776,26 @@ export function Home({
     const pinned = group === model.pinned;
     const before = group[index - 1] ?? (group === model.rows ? model.pinned.at(-1) : undefined);
     const swipe = actions.swipe(row.bot, () => setSwiped(null), pinned);
-    const drawn = (key?: string) => (
-      <Row
-        key={key}
-        compact={!!work}
-        pinned={pinned}
-        selected={selectedBot(row)}
-        divided={!!work && !!before && !selectedBot(before) && !selectedBot(row)}
-        row={row}
-        animate={animate}
-        onOpen={() => open(id)}
-        held={actions.held(row.bot, {
-          pinned,
-          hidden: false,
-          moves: movesAt(index, group.length),
-        })}
-      />
-    );
+    const drawn = (key?: string) =>
+      withToggle(
+        row.bot,
+        <Row
+          key={key}
+          compact={!!work}
+          pinned={pinned}
+          selected={selectedBot(row) && !unfolded.has(id)}
+          divided={!!work && !!before && !selectedBot(before) && !selectedBot(row)}
+          row={row}
+          animate={animate}
+          onOpen={() => open(id)}
+          held={actions.held(row.bot, {
+            pinned,
+            hidden: false,
+            moves: movesAt(index, group.length),
+          })}
+        />,
+        key,
+      );
     return swipe.length === 0 ? (
       drawn(id)
     ) : (
@@ -628,6 +857,15 @@ export function Home({
         entries.push({ kind: "heading", id: "bots", name: "Bots", bots: true });
     }
   }
+  const addChats = (bot: Bot) => {
+    if (!unfolded.has(bot.id)) return;
+    for (const chat of conversationRows(state, [bot], seen, now, selectedKey, chatsAll))
+      entries.push(
+        "count" in chat
+          ? { kind: "chats-more", id: `chats:${chat.key}`, more: chat }
+          : { kind: "chat", id: `chats:${chat.key}`, chat },
+      );
+  };
   if (!all) {
     const addMain = (row: BotRow, group: BotRow[], pinned: boolean) =>
       entries.push({ kind: "main", id: `main:${row.bot.id}`, row, group, pinned });
@@ -640,9 +878,12 @@ export function Home({
       if (tiles.length) entries.push({ kind: "pin", id: `pin:${tiles[0]!.bot.id}`, rows: tiles });
       tiles = [];
     };
+    if (!work && model.pinned.length)
+      entries.push({ kind: "section", id: "pinned-caption", name: "Pinned" });
     for (const row of model.pinned) {
       if (work) {
         entries.push({ kind: "row", id: `row:${row.bot.id}`, row, group: model.pinned });
+        addChats(row.bot);
         continue;
       }
       if (row === main) {
@@ -656,8 +897,10 @@ export function Home({
     addTiles();
     const addRows = (group: BotRow[]) => {
       for (const row of group) {
-        if (row !== main) entries.push({ kind: "row", id: `row:${row.bot.id}`, row, group });
-        else if (!lifted) addMain(row, group, false);
+        if (row !== main) {
+          entries.push({ kind: "row", id: `row:${row.bot.id}`, row, group });
+          addChats(row.bot);
+        } else if (!lifted) addMain(row, group, false);
       }
     };
     addRows(model.rows);
@@ -668,8 +911,10 @@ export function Home({
     }
     if (model.hidden.length) entries.push({ kind: "hidden-toggle", id: "hidden-toggle" });
     if (hiddenOpen)
-      for (const row of model.hidden)
+      for (const row of model.hidden) {
         entries.push({ kind: "hidden", id: `hidden:${row.bot.id}`, row });
+        addChats(row.bot);
+      }
   }
   const hiddenToggle = (
     <View testID="hidden-section" style={{ marginTop: S["space-2"] }}>
@@ -992,14 +1237,17 @@ export function Home({
               return (
                 <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
                   <View style={{ flex: 1 }}>
-                    <Row
-                      selected={selectedBot(row)}
-                      compact={!!work}
-                      row={row}
-                      animate={animate}
-                      onOpen={() => open(row.bot.id)}
-                      held={actions.held(row.bot, { pinned: false, hidden: true })}
-                    />
+                    {withToggle(
+                      row.bot,
+                      <Row
+                        selected={selectedBot(row) && !unfolded.has(row.bot.id)}
+                        compact={!!work}
+                        row={row}
+                        animate={animate}
+                        onOpen={() => open(row.bot.id)}
+                        held={actions.held(row.bot, { pinned: false, hidden: true })}
+                      />,
+                    )}
                   </View>
                   {unhide && (
                     <Button
@@ -1013,6 +1261,22 @@ export function Home({
                 </View>
               );
             }
+            case "chat":
+              return (
+                <InlineChat
+                  chat={item.chat}
+                  inset={chatsInset}
+                  onOpen={() => openChat(item.chat)}
+                />
+              );
+            case "chats-more":
+              return (
+                <MoreChats
+                  more={item.more}
+                  inset={chatsInset}
+                  onToggle={() => toggleChatsAll(item.more.bot.id)}
+                />
+              );
           }
         }}
         ListFooterComponent={

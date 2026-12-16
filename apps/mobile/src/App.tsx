@@ -682,6 +682,7 @@ function Screens({
           : undefined
       }
       onOpenBot={openBot}
+      onOpenChat={(target) => selectTask(target, HOME)}
       onNewBot={() => setNewBotOpen(true)}
       onProfile={(botId) => openProfile(botId, true)}
       onNewTask={newForBot}
