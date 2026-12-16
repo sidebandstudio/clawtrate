@@ -4,7 +4,8 @@ name: iOS
 # - A pull request runs one Simulator job, "pr": the few engine checks jobs.ts's PR_CHECKS names,
 #   within 120 minutes. It runs when a pull request changes the iPhone app, this workflow, the
 #   engine packages the phone runs on, or a file the checks import from elsewhere
-#   (test/ci-ios-gate.test.ts checks that list).
+#   (test/ci-ios-gate.test.ts checks that list). It is skipped when the files it reads are the
+#   same as in an earlier run of that pull request whose job passed.
 # - The 09:00 nightly and a run started by hand run every check: six "engine-" jobs and "duo",
 #   each within 180 minutes. A run by hand can name one check instead.
 #
@@ -55,7 +56,33 @@ jobs:
     timeout-minutes: 5
     outputs:
       check: ${{ steps.check.outputs.check }}
+      passed: ${{ steps.passed.outputs.cache-hit }}
+      key: ${{ steps.files.outputs.key }}
     steps:
+      # A pull request's Simulator job is skipped when every file it can read is the same as in an
+      # earlier run of this pull request whose job passed, as after main moves on with only desktop,
+      # site or docs changes. The key is every tracked file's content but the folders the job never
+      # reads; test/ci-ios-gate.test.ts holds that list to what the job reaches. `passed` below
+      # saves the key once the job passes.
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+      - id: files
+        if: github.event_name == 'pull_request'
+        run: |
+          key=$({
+            git ls-files -s -- . ':(exclude).github' ':(exclude)apps/desktop' ':(exclude)docs' \
+              ':(exclude)site' ':(exclude)visual' ':(exclude)e2e*' ':(exclude)test'
+            git ls-files -s -- .github/workflows/ios.yml apps/desktop/src/host/runtime.ts \
+              apps/desktop/src/host/engine-runtime.ts
+          } | sha256sum | cut -c1-64)
+          echo "key=ios-pr-passed-$key" >> "$GITHUB_OUTPUT"
+      - id: passed
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/ios-pr-passed
+          key: ${{ steps.files.outputs.key }}
+          lookup-only: true
       # The characters the checks' titles use, and no line break, so the start can't add a line of
       # its own to the output. Whether it starts exactly one title is jobs.ts's question, below.
       - id: check
@@ -81,6 +108,7 @@ jobs:
   # before it merges.
   simulator:
     needs: resolve
+    if: needs.resolve.outputs.passed != 'true'
     runs-on: xcode-27
     strategy:
       fail-fast: false
@@ -244,3 +272,17 @@ jobs:
             gh label create "$LABEL" --force --color b60205 --description "$about"
             gh issue create --title "$title" --label "$LABEL" --body "$message"
           fi
+
+  # Records that a pull request's Simulator job passed on these files, for resolve's key above. A
+  # cache saved by a pull request's run is read only by that pull request's later runs.
+  passed:
+    needs: [resolve, simulator]
+    if: github.event_name == 'pull_request' && needs.simulator.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: touch "$RUNNER_TEMP/ios-pr-passed"
+      - uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/ios-pr-passed
+          key: ${{ needs.resolve.outputs.key }}

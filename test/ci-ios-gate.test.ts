@@ -162,6 +162,46 @@ describe("the iOS workflow's gate", () => {
   });
 });
 
+describe("a pull request's Simulator job, skipped for files it passed on", () => {
+  const { resolve, simulator, passed } = workflow.jobs;
+  const files = resolve.steps.find((step) => step.id === "files")!;
+  const restore = resolve.steps.find((step) => step.id === "passed")!;
+  /** Each `git ls-files` command's pathspecs, as the step's shell reads them. */
+  const pathspecs = files
+    .run!.replace(/\\\n\s*/g, "")
+    .split("\n")
+    .flatMap((line) => /git ls-files -s -- (.+)$/.exec(line.trim())?.[1] ?? [])
+    .map((specs) => specs.split(/\s+/).map((spec) => spec.replace(/^'(.*)'$/, "$1")));
+  const hashed = new Set(pathspecs.flatMap((specs) => tracked(...specs)));
+
+  it("keys on every file the job reaches, in packages/ too", () => {
+    expect(pathspecs).toHaveLength(2);
+    const reach = reached([...reachedByChecks()], { packages: true });
+    expect([...reach].filter((file) => !hashed.has(file))).toEqual([]);
+    expect(hashed.has(".github/workflows/ios.yml")).toBe(true);
+    expect(hashed.has("pnpm-lock.yaml")).toBe(true);
+  });
+
+  it("runs unless that key passed, and saves it only after the job passes", () => {
+    expect(files.if).toBe("github.event_name == 'pull_request'");
+    expect(restore).toMatchObject({
+      if: "github.event_name == 'pull_request'",
+      uses: "actions/cache/restore@v6",
+      with: { key: "${{ steps.files.outputs.key }}", "lookup-only": true },
+    });
+    expect(resolve.outputs.passed).toBe("${{ steps.passed.outputs.cache-hit }}");
+    expect((simulator as Job & { if?: string }).if).toBe("needs.resolve.outputs.passed != 'true'");
+    expect((passed as Job & { if?: string }).if).toBe(
+      "github.event_name == 'pull_request' && needs.simulator.result == 'success'",
+    );
+    const save = passed!.steps.find((step) => step.uses === "actions/cache/save@v6")!;
+    expect(save.with).toEqual({
+      path: restore.with!.path,
+      key: "${{ needs.resolve.outputs.key }}",
+    });
+  });
+});
+
 describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
   const { inputs } = workflow.on.workflow_dispatch;
   const { resolve, simulator } = workflow.jobs;
