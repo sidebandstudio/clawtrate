@@ -156,11 +156,11 @@ describe("a name already taken", () => {
     const copy = copyRecord(folder, MADE - DAY);
     const taken = asideName(51, MADE + KEPT_MS);
     writeFileSync(join(folder, taken), "theirs");
-    expect(() => restoreRecord(folder, copy.name, 51, MADE)).toThrow(
-      expect.objectContaining({ code: "EEXIST" }),
-    );
+    // The restore takes the next free name, a millisecond on, and leaves that one as it is.
+    const { aside } = restoreRecord(folder, copy.name, 51, MADE);
+    expect(aside).toBe(asideName(51, MADE + KEPT_MS + 1));
     expect(theirs(folder, taken)).toBe("theirs");
-    expect(files(folder)).toEqual([copy.name, taken, "record.sqlite"].sort());
+    expect(files(folder)).toEqual([aside, taken, "record.sqlite"].sort());
     removeExpired(folder, MADE + 365 * DAY);
     expect(files(folder)).toEqual([taken, "record.sqlite"].sort());
     expect(theirs(folder, taken)).toBe("theirs");

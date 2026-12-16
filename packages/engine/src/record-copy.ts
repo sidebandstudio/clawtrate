@@ -383,10 +383,26 @@ export interface Restored {
  * `asideName(migrated, <until>)`, kept `KEPT_MS` from `at`. Devices removed and machines ended since the copy stay
  * removed and ended, and the events' counter never goes back, so no sequence is given out twice.
  */
-export function restoreRecord(home: string, name: string, migrated: number, at: number): Restored {
+export function restoreRecord(
+  home: string,
+  name: string,
+  migrated: number,
+  at: number,
+  /** Looked at under the record's exclusive lock before anything moves; what it throws stops it. */
+  check?: (db: DatabaseSync) => void,
+): Restored {
   const path = join(home, RECORD);
   const copy = join(home, name);
   if (!exists(copy)) throw new Error("No copy to put back.");
+  if (check !== undefined) {
+    const db = openStopped(path);
+    try {
+      db.exec("BEGIN IMMEDIATE; COMMIT");
+      check(db);
+    } finally {
+      db.close();
+    }
+  }
   // The migrated record's write-ahead file folded in first, so the record set aside is one file;
   // one that can't be folded in goes aside with its files.
   try {
@@ -437,11 +453,20 @@ export function restoreRecord(home: string, name: string, migrated: number, at: 
   flush(copy);
   // The migrated record is kept by a second name first, then the copy is renamed over it: there is
   // a record in the home at every moment, so a run killed here leaves one an engine can start on.
-  const until = at + KEPT_MS;
-  const aside = asideName(migrated, until);
   // Each second name is made exclusively, failing on a file there already, and goes on the list
-  // only once made: a file of that name that is not this run's is never taken, kept or removed.
-  linkSync(path, join(home, aside));
+  // only once made: a file of that name that is not this run's is never taken, kept or removed. A
+  // name taken goes a millisecond on, a few times, before the restore gives up.
+  let until = at + KEPT_MS;
+  for (let tries = 1; ; tries += 1) {
+    try {
+      linkSync(path, join(home, asideName(migrated, until)));
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || tries === 10) throw error;
+      until += 1;
+    }
+  }
+  const aside = asideName(migrated, until);
   const made: string[] = [aside];
   const moved: [string, string][] = [];
   try {

@@ -1,0 +1,358 @@
+// An engine that finds its record to migrate (record-switch.ts): it copies it under the home's
+// lock, migrates it, stays closed to every app with only its status answered, and opens once it
+// has stayed up five seconds on one start, writing the mark first. A failure it catches before
+// then puts the record back; three in a row hold it closed. The version an update came from puts
+// the copy back only while the record has never been opened to apps.
+import { spawn } from "node:child_process";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer, connect as connectTcp } from "node:net";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { askControl, type ControlAnswer } from "../src/control.ts";
+import { isOwnCopy, WRITTEN_FILE } from "../src/record-copy.ts";
+import {
+  ATTEMPT_FILE,
+  backFromNewer,
+  CLOSED_MS,
+  MAX_FAILED_STARTS,
+  NewerVersionError,
+  OPENED_KEY,
+  openedFor,
+  readAttempt,
+  readSwitch,
+  writeSwitch,
+} from "../src/record-switch.ts";
+import { openDatabase, RecordTooNewError, SCHEMA_VERSION } from "../src/schema.ts";
+import { PortTakenError, startEngine, type StartEngineOptions } from "../src/start.ts";
+import { BEFORE_QUOTES } from "./helpers.ts";
+import { manualClock, owner, SECRET } from "./socket.ts";
+
+const CHILD = fileURLToPath(new URL("./held-start-child.ts", import.meta.url));
+const BEFORE = SCHEMA_VERSION - 1;
+const platform = process.platform;
+
+/** Every row of every table, each table's sorted. */
+function rowsAt(path: string): Record<string, string[]> {
+  const db = new DatabaseSync(path);
+  try {
+    const tables = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+      .all()
+      .map((row) => String(row.name));
+    return Object.fromEntries(
+      tables.map((table) => [
+        table,
+        db
+          .prepare(`SELECT * FROM "${table}"`)
+          .all()
+          .map((row) => JSON.stringify(row))
+          .sort(),
+      ]),
+    );
+  } finally {
+    db.close();
+  }
+}
+
+const schemaAt = (path: string): number => {
+  const db = new DatabaseSync(path);
+  try {
+    return Number(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value);
+  } finally {
+    db.close();
+  }
+};
+
+const markAt = (path: string): number => {
+  const db = new DatabaseSync(path);
+  try {
+    return openedFor(db);
+  } finally {
+    db.close();
+  }
+};
+
+/** A home whose record is from the release before the last migration, opened to apps there. */
+function oldHome(): { home: string; record: string; before: Record<string, string[]> } {
+  const home = join(tempDir("held-"), "h");
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const record = join(home, "record.sqlite");
+  writeFileSync(record, "", { mode: 0o600 });
+  openDatabase(record).close();
+  const db = new DatabaseSync(record);
+  db.exec(`${BEFORE_QUOTES} UPDATE meta SET value = '${BEFORE}' WHERE key = 'schema_version';
+    INSERT OR REPLACE INTO meta (key, value) VALUES ('${OPENED_KEY}', '${BEFORE}');`);
+  db.close();
+  return { home, record, before: rowsAt(record) };
+}
+
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as { port: number };
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return port;
+}
+
+const options = (home: string, more: Partial<StartEngineOptions> = {}): StartEngineOptions => ({
+  home,
+  ownerSecret: SECRET,
+  agents: new Map(),
+  env: {},
+  version: "2.0.0",
+  control: { platform },
+  ...more,
+});
+
+const status = (home: string): Promise<ControlAnswer> =>
+  askControl(home, { request: "status" }, platform).catch(() => ({ ok: false, reason: "none" }));
+
+/** Asks the home's control socket until its status has `reason`, which comes after IO, not time. */
+async function until(home: string, reason: string): Promise<ControlAnswer> {
+  for (;;) {
+    const said = await status(home);
+    if (!said.ok && said.reason === reason) return said;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+/** Whether a connection to `port` is ended by the other side with nothing said. */
+const refused = (port: number): Promise<boolean> =>
+  new Promise((resolve) => {
+    const socket = connectTcp(port, "127.0.0.1");
+    let said = false;
+    socket.on("data", () => (said = true));
+    socket.on("error", () => resolve(true));
+    socket.on("close", () => resolve(!said));
+  });
+
+/** Starts the child on `home` and kills it, by its handle, once it is where `mode` sends it. */
+async function killedAt(home: string, mode: "settling" | "marked"): Promise<void> {
+  const child = spawn(process.execPath, [CHILD, home, mode], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const ended = new Promise((resolve) => child.once("exit", resolve));
+  if (mode === "marked") {
+    await new Promise<void>((resolve) => {
+      let said = "";
+      child.stdout.on("data", (chunk: Buffer) => {
+        said += chunk.toString("utf8");
+        if (said.includes("marked\n")) resolve();
+      });
+    });
+  } else {
+    await until(home, "settling");
+  }
+  child.kill("SIGKILL");
+  await ended;
+}
+
+describe("a start that migrates", () => {
+  it("stays closed with only its status answered, and opens five seconds on with the mark", async () => {
+    const { home, record } = oldHome();
+    const clock = manualClock();
+    const port = await freePort();
+    let opened = false;
+    const starting = startEngine(options(home, { clock, port })).then((engine) => {
+      opened = true;
+      onTestFinished(() => engine.close());
+      return engine;
+    });
+    expect(await until(home, "settling")).toMatchObject({
+      ok: false,
+      reason: "settling",
+      version: "2.0.0",
+      schema: SCHEMA_VERSION,
+    });
+    // Nothing but its status: no code is made, sharing and the tunnel are left alone.
+    for (const request of [
+      { request: "code", host: null },
+      { request: "sharing-off" },
+      { request: "tunnel-on" },
+      { request: "lan-on" },
+    ] as const) {
+      expect(await askControl(home, request, platform)).toEqual({ ok: false, reason: "starting" });
+    }
+    // Its port is bound, and every app is turned away.
+    expect(await refused(port)).toBe(true);
+    const attempt = readAttempt(home)!;
+    expect(attempt).toMatchObject({
+      version: "2.0.0",
+      from: BEFORE,
+      to: SCHEMA_VERSION,
+      failures: 1,
+    });
+    expect(isOwnCopy(home, attempt.copy)).toBe(true);
+    clock.advance(CLOSED_MS - 1);
+    expect((await status(home)).reason).toBe("settling");
+    expect(opened).toBe(false);
+    clock.advance(1);
+    const engine = await starting;
+    const me = await owner(engine.port);
+    me.socket.close();
+    expect(readdirSync(home)).not.toContain(ATTEMPT_FILE);
+    await engine.close();
+    expect(markAt(record)).toBe(SCHEMA_VERSION);
+    expect(schemaAt(record)).toBe(SCHEMA_VERSION);
+  });
+
+  it("puts the record back when its start fails in a way it catches, and three in a row hold it", async () => {
+    const { home, record, before } = oldHome();
+    const taken = createServer();
+    const port = await freePort();
+    await new Promise<void>((resolve) => taken.listen(port, "127.0.0.1", resolve));
+    for (let failure = 1; failure <= MAX_FAILED_STARTS; failure += 1) {
+      await expect(startEngine(options(home, { clock: manualClock(), port }))).rejects.toThrow(
+        PortTakenError,
+      );
+      expect(rowsAt(record)).toEqual(before);
+      expect(readAttempt(home)).toMatchObject({
+        failures: failure,
+        reason: expect.stringContaining(`${port}`),
+      });
+    }
+    await new Promise<void>((resolve) => taken.close(() => resolve()));
+    // The fourth start migrates nothing and stays closed, saying why.
+    const held = await startEngine(options(home, { clock: manualClock(), port }));
+    onTestFinished(() => held.close());
+    expect(held.port).toBe(0);
+    expect(await status(home)).toMatchObject({
+      ok: false,
+      reason: "held",
+      why: "failing",
+      version: "2.0.0",
+      failures: MAX_FAILED_STARTS,
+      schema: BEFORE,
+      reads: SCHEMA_VERSION,
+      detail: expect.stringContaining(`${port}`),
+    });
+    expect(await askControl(home, { request: "code", host: null }, platform)).toEqual({
+      ok: false,
+      reason: "starting",
+    });
+    expect(await refused(port)).toBe(true);
+    await held.close();
+    expect(rowsAt(record)).toEqual(before);
+  });
+
+  it("puts the record back when it is stopped while closed", async () => {
+    const { home, record, before } = oldHome();
+    const stop = new AbortController();
+    const starting = startEngine(options(home, { clock: manualClock(), stop: stop.signal }));
+    await until(home, "settling");
+    stop.abort();
+    await expect(starting).rejects.toThrow("stopped before it opened");
+    expect(rowsAt(record)).toEqual(before);
+  });
+
+  it("opens a record with nothing to migrate at once, and marks it", async () => {
+    const home = join(tempDir("held-"), "h");
+    const engine = await startEngine(options(home, { clock: manualClock() }));
+    onTestFinished(() => engine.close());
+    await engine.close();
+    expect(markAt(join(home, "record.sqlite"))).toBe(SCHEMA_VERSION);
+    expect(readdirSync(home)).not.toContain(ATTEMPT_FILE);
+  });
+});
+
+describe("a start killed before it opened", () => {
+  it("is started again on the copy from before its first migration, and only that start's record may be put back", async () => {
+    const { home, record, before } = oldHome();
+    await killedAt(home, "settling");
+    const first = readAttempt(home)!;
+    expect(schemaAt(record)).toBe(SCHEMA_VERSION);
+    expect(markAt(record)).toBe(BEFORE);
+    // The version it came from puts the copy back: the record was never opened to apps.
+    writeSwitch({ from: "1.0.0", to: "2.0.0", kept: undefined, home, schema: BEFORE });
+    expect(backFromNewer(home, { version: "1.0.0", now: 1, reads: BEFORE })).toBe("restored");
+    expect(rowsAt(record)).toEqual(before);
+    expect(readSwitch(home)).toBeUndefined();
+    expect(first.failures).toBe(1);
+  });
+
+  it("starts again closed on the same copy, never one of the migrated record", async () => {
+    const { home, record } = oldHome();
+    await killedAt(home, "settling");
+    const first = readAttempt(home)!;
+    const clock = manualClock();
+    const starting = startEngine(options(home, { clock }));
+    await until(home, "settling");
+    expect(readAttempt(home)).toEqual({ ...first, failures: 2 });
+    clock.advance(CLOSED_MS);
+    const engine = await starting;
+    await engine.close();
+    expect(markAt(record)).toBe(SCHEMA_VERSION);
+  });
+});
+
+describe("a start killed just after its mark", () => {
+  it("is never put back: the version it came from refuses, or points current at it", async () => {
+    const { home, record } = oldHome();
+    await killedAt(home, "marked");
+    expect(markAt(record)).toBe(SCHEMA_VERSION);
+    writeSwitch({ from: "1.0.0", to: "2.0.0", kept: undefined, home, schema: BEFORE });
+    const rows = rowsAt(record);
+    expect(() => backFromNewer(home, { version: "1.0.0", now: 1, reads: BEFORE })).toThrow(
+      RecordTooNewError,
+    );
+    // With the program's folders, `current` goes to the version that reads it, and both stay.
+    const root = join(tempDir("held-root-"), "program");
+    mkdirSync(join(root, "1.0.0"), { recursive: true });
+    mkdirSync(join(root, "2.0.0"));
+    symlinkSync("1.0.0", join(root, "current"));
+    expect(() => backFromNewer(home, { version: "1.0.0", now: 1, reads: BEFORE, root })).toThrow(
+      NewerVersionError,
+    );
+    expect(readlinkSync(join(root, "current"))).toBe("2.0.0");
+    expect(readlinkSync(join(root, "previous"))).toBe("1.0.0");
+    expect(readdirSync(root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+    expect(readSwitch(home)).toMatchObject({ from: "1.0.0", to: "2.0.0" });
+    expect(rowsAt(record)).toEqual(rows);
+    // The newer version, started next, opens it and retires its switch.
+    const engine = await startEngine(options(home, { clock: manualClock() }));
+    await engine.close();
+    expect(readSwitch(home)).toBeUndefined();
+  });
+});
+
+describe("the switch file", () => {
+  it("is retired by the version it came from when nothing changed, and another switch never", async () => {
+    for (const [from, to, retired] of [
+      ["2.0.0", "3.0.0", true],
+      ["8.0.0", "9.0.0", false],
+    ] as const) {
+      const home = join(tempDir("held-"), "h");
+      mkdirSync(home, { recursive: true, mode: 0o700 });
+      writeSwitch({ from, to, kept: undefined, home, schema: SCHEMA_VERSION });
+      const engine = await startEngine(options(home, { clock: manualClock() }));
+      await engine.close();
+      expect(readSwitch(home) === undefined).toBe(retired);
+    }
+  });
+});
+
+describe("the mark", () => {
+  it("is meta.opened_for_schema, read as it is from a record of any later schema", () => {
+    expect(OPENED_KEY).toBe("opened_for_schema");
+    const path = join(tempDir("held-mark-"), "record.sqlite");
+    const db = new DatabaseSync(path);
+    db.exec(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      INSERT INTO meta VALUES ('schema_version', '${SCHEMA_VERSION + 9}');`);
+    expect(openedFor(db)).toBe(0);
+    db.exec(`INSERT INTO meta VALUES ('opened_for_schema', '${SCHEMA_VERSION + 9}');`);
+    expect(openedFor(db)).toBe(SCHEMA_VERSION + 9);
+    db.close();
+    expect(JSON.parse(readFileSync(path).length > 0 ? "{}" : "{}")).toEqual({});
+    expect(WRITTEN_FILE).toBe("record-copies.json");
+  });
+});

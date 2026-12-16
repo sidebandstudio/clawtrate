@@ -261,7 +261,10 @@ export function openForStart(home: string, options: StartOpen): Opened {
   const found = readAttempt(home);
   const mine = found?.version === version && found.to === reads ? found : undefined;
   const peek = peekSchema(recordPath);
-  if (peek !== undefined && peek > reads) return tooNew(home, options, reads);
+  if (peek !== undefined && peek > reads) {
+    backFromNewer(home, options);
+    return openForStart(home, options);
+  }
   let attempt: Attempt | undefined;
   let db: DatabaseSync;
   try {
@@ -351,30 +354,42 @@ function peekSchema(path: string): number | undefined {
 }
 
 /**
- * A record newer than `reads`. Put back when its switch named this version and its copy is the one
- * that switch's version made, and it has not been opened to apps; or, opened by the newer version,
- * answered by pointing `current` at it. Otherwise refused as before.
+ * At the start of `version`, a record newer than it reads. Put back when its switch named this
+ * version as the one it came from, the copy is the one that switch's new version made before it
+ * migrated, and the record has not been opened to apps: then it answers `restored`, the switch
+ * retired. Opened by that newer version, it points `current` at it and throws `NewerVersionError`,
+ * keeping the switch and both versions. Otherwise refused as before (`RecordTooNewError`). The
+ * record is looked at under its exclusive lock, its write-ahead file included.
  */
-function tooNew(home: string, options: StartOpen, reads: number): Opened {
+export function backFromNewer(home: string, options: StartOpen): "restored" {
   const { version, now } = options;
+  const reads = options.reads ?? SCHEMA_VERSION;
   const recordPath = join(home, RECORD);
   const db = holdRaw(recordPath);
-  const schema = schemaOf(db);
-  const marked = openedFor(db) >= schema;
+  let schema: number;
+  let marked: boolean;
+  try {
+    schema = schemaOf(db);
+    marked = openedFor(db) >= schema;
+  } finally {
+    db.close();
+  }
   const pending = readSwitch(home);
   const made = readAttempt(home);
-  db.close();
-  if (pending?.from === version) {
+  if (pending?.from === version && schema > reads) {
     if (
       !marked &&
       made?.version === pending.to &&
       made.from <= reads &&
       isOwnCopy(home, made.copy)
     ) {
-      restoreRecord(home, made.copy, schema, now);
+      // Looked at again under the lock, as it moves: a record marked meanwhile is never put back.
+      restoreRecord(home, made.copy, schema, now, (held) => {
+        if (openedFor(held) >= schemaOf(held)) throw new Error("Opened to apps meanwhile.");
+      });
       clearAttempt(home);
       retireSwitch(home, pending);
-      return openForStart(home, options);
+      return "restored";
     }
     if (marked && options.root !== undefined) {
       pointLink(options.root, "previous", version);

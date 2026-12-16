@@ -431,7 +431,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   };
 
   try {
-    const { recordPath, botsRoot } = prepareHome(folder);
+    const { botsRoot } = prepareHome(folder);
     // A subscription's home is never the engine's own folder or inside it.
     const deciders = {
       ...subscriptionDeciders({ engineHome: folder }),
