@@ -250,10 +250,12 @@ export function useChatMotion(open: boolean, expanded: boolean, all: boolean) {
       CHAT_MOTION,
     );
     motion.onfinish = () => {
-      if (!open) setPresent(false);
-      // At the end of the roster the new row had no scroll space until its list grew.
-      else if (!from)
-        box.querySelector('.task[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
+      if (!open) return setPresent(false);
+      // A row focused during the transition may only have room to scroll into view now.
+      const target =
+        box.querySelector(".task:focus:not(.show-all)") ??
+        (!from ? box.querySelector('.task[aria-current="true"]') : null);
+      target?.scrollIntoView({ block: "nearest" });
     };
     return () => {
       if (motion.playState === "running") previous.current = box.getBoundingClientRect().height;
