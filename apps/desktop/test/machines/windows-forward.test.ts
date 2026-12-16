@@ -73,7 +73,7 @@ const probe = (reply = "HTTP/1.1 404 Not Found\r\n\r\n", exit = 0) =>
 `);
 
 // Each script is its own connection. The echo also tests that diagnostics stay separate and drain.
-function engine(mode: "echo" | "refuse" | "pair" | "device") {
+function engine(mode: "echo" | "refuse" | "pair" | "device" | "close") {
   standIn(`
     const { Duplex } = require("node:stream");
     const http = require("node:http").createServer();
@@ -85,6 +85,7 @@ function engine(mode: "echo" | "refuse" | "pair" | "device") {
         ws.on("message", data => {
           if (mode === "echo") return ws.send(String(data));
           const frame = JSON.parse(String(data));
+          if (mode === "close" && frame.kind === "devices.list") return ws.close(1000);
           if (frame.t !== "hello") return;
           if (mode === "refuse") {
             ws.send(JSON.stringify({ t: "refused", reason: "revoked" }));
@@ -118,6 +119,18 @@ function transport() {
   });
   return made;
 }
+
+const computers = () =>
+  ({
+    client: { store: createStore(initialState), state: initialState },
+    paired: () => null,
+  }) as unknown as OtherComputerRuntime;
+const saved = {
+  name: "box",
+  current: true,
+  device: { id: "device", token: "test-session" },
+};
+const callWait = { timeout: call.timeoutMs };
 
 const stopped = (child: ChildProcesses.ChildProcess) =>
   child.exitCode !== null || child.signalCode !== null;
@@ -255,12 +268,52 @@ describe.runIf(process.platform === "win32")("Windows SSH streams", () => {
     await next.close();
   });
 
+  it("F-698: reconnects once after a clean close while saving the welcome", async () => {
+    const saving = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const machine = transport();
+    probe();
+    engine("close");
+    probe();
+    engine("device");
+    const runtime = await withMachines({
+      computers: computers(),
+      transport: machine,
+      pkg: null,
+      deviceName: "Desktop",
+      retryFirstMs: 10,
+      store: {
+        load: async () => saved,
+        save: async () => {
+          saving.resolve();
+          await release.promise;
+        },
+      },
+    });
+    try {
+      await saving.promise;
+      const first = runtime.devicesOn()!.client;
+      expect(first.state.connection.status).toBe("connected");
+      // The stand-in answers this read with a close handshake while the save still waits.
+      void first.read("devices.list", {}).catch(() => {});
+      await vi.waitFor(() => expect(first.state.connection.status).toBe("reconnecting"), callWait);
+      expect(children).toHaveLength(2);
+      release.resolve();
+      await vi.waitFor(
+        () => expect(runtime.client.state.connection.status).toBe("connected"),
+        callWait,
+      );
+      expect(runtime.devicesOn()!.client).not.toBe(first);
+      expect(children).toHaveLength(4);
+      expect(machine.run).toHaveBeenCalledTimes(4);
+      expect(ssh).toHaveBeenCalledTimes(4);
+    } finally {
+      release.resolve();
+      await runtime.close();
+    }
+  }, 35000);
+
   it("F-698: pairs again after revocation and retries a dropped stream with the saved session", async () => {
-    const callWait = { timeout: call.timeoutMs };
-    const computers = {
-      client: { store: createStore(initialState), state: initialState },
-      paired: () => null,
-    } as unknown as OtherComputerRuntime;
     let kept: KeptMachine | null = {
       name: "box",
       current: true,
@@ -269,7 +322,7 @@ describe.runIf(process.platform === "win32")("Windows SSH streams", () => {
     probe();
     engine("refuse");
     const runtime = await withMachines({
-      computers,
+      computers: computers(),
       transport: transport(),
       pkg: null,
       deviceName: "Desktop",

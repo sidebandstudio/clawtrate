@@ -515,16 +515,15 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const follow = () => {
     unfollow();
     const followed = client;
-    const unsubscribe =
-      followed?.store.subscribe(() => {
-        if (followed.state.connection.error?.code === DEVICE_SESSION_ENDED) revoked = true;
-        // A WebSocket close handshake can finish ssh cleanly even when the engine went away.
-        if (followed === client && followed.state.connection.status === "reconnecting")
-          forward?.streamDropped?.();
-        // Only the client in use: the one it replaced may still say something after the swap.
-        if (followed === client && followed.state.discovery.botsRead) carried = null;
-        refresh();
-      }) ?? (() => {});
+    const changed = () => {
+      if (followed !== client) return;
+      if (followed?.state.connection.error?.code === DEVICE_SESSION_ENDED) revoked = true;
+      // A WebSocket close handshake can finish ssh cleanly even when the engine went away.
+      if (followed?.state.connection.status === "reconnecting") forward?.streamDropped?.();
+      if (followed?.state.discovery.botsRead) carried = null;
+      refresh();
+    };
+    const unsubscribe = followed?.store.subscribe(changed) ?? (() => {});
     // A phone that joined with a code made here, as that engine says it, by the code's id.
     const unpaired =
       followed?.onDevicePaired(({ codeId, deviceId, name }) => {
@@ -537,7 +536,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       unsubscribe();
       unpaired();
     };
-    refresh();
+    // A close between the welcome and saving this machine can predate the subscription.
+    changed();
   };
 
   /** Each window's session, moved on a switch. On the machine, Try now reconnects at once. */
