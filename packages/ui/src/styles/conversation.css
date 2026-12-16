@@ -162,7 +162,8 @@
     linear-gradient(#000 0 0);
 }
 
-.presence[data-state="working"]::before {
+/* A creature at work sits at its laptop (avatar.ts); only a bot's own picture keeps the ring. */
+.presence[data-kind="image"][data-state="working"]::before {
   opacity: 1;
   animation: orbit var(--loop-work) linear infinite;
 }
@@ -179,6 +180,11 @@
   top: -3px;
   right: -3px;
   box-shadow: 0 0 0 2px var(--presence-surface, var(--bg));
+}
+
+/* A waiting creature asks with its own question, where the badge would cover it. */
+.presence:has([data-part="question"]) > .glyph[data-state="waiting"] {
+  display: none;
 }
 
 /* The status line ----------------------------------------------------------- */

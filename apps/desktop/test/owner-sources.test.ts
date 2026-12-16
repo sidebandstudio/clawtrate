@@ -392,28 +392,37 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/avatar.ts:PNG_SIGNATURE": "static, the eight bytes that start a PNG",
   "packages/core/src/avatar.ts:read": "the pictures already read, at most 64, oldest dropped first",
   "packages/core/src/avatar.ts:SMOOTH": "static, one easing curve",
+  "packages/core/src/avatar.ts:EASE_IN_OUT": "static, one easing curve",
+  "packages/core/src/avatar.ts:EASE_OUT": "static, one easing curve",
+  "packages/core/src/avatar.ts:IN": "static, one easing curve",
+  "packages/core/src/avatar.ts:OUT": "static, one easing curve",
+  "packages/core/src/avatar.ts:BOUNCE": "static, one easing curve",
+  // The tiny desk, the question and the done hop's motions (#3128).
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.set-down.frames":
+    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.hinge.frames":
+    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.stow.frames":
+    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.shut.frames":
+    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.ask.frames":
+    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.hello.frames":
+    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.spark.frames":
+    "static, one motion's keyframes or easing",
   "packages/core/src/avatar.ts:AVATAR_MOTIONS.blink.easing":
     "static, one motion's keyframes or easing",
   "packages/core/src/avatar.ts:AVATAR_MOTIONS.blink-large.easing":
     "static, one motion's keyframes or easing",
   "packages/core/src/avatar.ts:AVATAR_MOTIONS.bob.frames":
     "static, one motion's keyframes or easing",
-  "packages/core/src/avatar.ts:AVATAR_MOTIONS.lean.frames":
-    "static, one motion's keyframes or easing",
-  "packages/core/src/avatar.ts:AVATAR_MOTIONS.hop.easing":
-    "static, one motion's keyframes or easing",
   "packages/core/src/avatar.ts:AVATAR_MOTIONS.hop.frames":
     "static, one motion's keyframes or easing",
-  "packages/core/src/avatar.ts:AVATAR_MOTIONS.snap.easing":
-    "static, one motion's keyframes or easing",
-  "packages/core/src/avatar.ts:AVATAR_MOTIONS.snap.frames":
-    "static, one motion's keyframes or easing",
-  "packages/core/src/avatar.ts:AVATAR_MOTIONS.crawl.frames":
-    "static, one motion's keyframes or easing",
-  "packages/core/src/avatar.ts:AVATAR_MOTIONS.ping.easing":
-    "static, one motion's keyframes or easing",
-  "packages/core/src/avatar.ts:AVATAR_MOTIONS.ping.frames":
-    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:BODY_AT.working": "static, one point on the grid",
+  "packages/core/src/avatar.ts:BODY_AT.waiting": "static, one point on the grid",
+  "packages/core/src/avatar.ts:BODY_AT.done": "static, one point on the grid",
   "packages/core/src/avatar.ts:AVATAR_MOTIONS.glow.easing":
     "static, one motion's keyframes or easing",
   "packages/core/src/avatar.ts:AVATAR_MOTIONS.glow.frames":
@@ -450,10 +459,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/avatar.ts:AVATAR_NECKWEAR": "static, one accessory list",
   "packages/core/src/avatar.ts:SLOTS": "static, the three accessory slots",
   "packages/core/src/avatar.ts:WEAR_KEYS": "static, the three slots and the trim",
-  "packages/core/src/avatar.ts:AVATAR_MOTIONS.tip.easing":
-    "static, one motion's keyframes or easing",
-  "packages/core/src/avatar.ts:AVATAR_MOTIONS.tip.frames":
-    "static, one motion's keyframes or easing",
   "packages/core/src/avatar.ts:LANTERN_HEADPHONES.round.left": "static, one headphone cup's centre",
   "packages/core/src/avatar.ts:LANTERN_HEADPHONES.round.right":
     "static, one headphone cup's centre",
