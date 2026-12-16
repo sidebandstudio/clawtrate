@@ -1,6 +1,6 @@
 // The control socket when setting its mode fails, and the Windows channel when a file is put at
-// its control file's path while it starts, which only stand-ins for `chmodSync` and
-// `writeFileSync` can make happen: in a file of its own, so no other test runs with them.
+// its control file's path while it starts, which only stand-ins for `chmodSync` and `openSync`
+// can make happen: in a file of its own, so no other test runs with them.
 import { existsSync, readFileSync } from "node:fs";
 import type * as Fs from "node:fs";
 import { dirname, join } from "node:path";
@@ -13,7 +13,7 @@ import { startEngine } from "../src/start.ts";
 import { SECRET } from "./socket.ts";
 
 const failing = vi.hoisted(() => ({ on: false }));
-/** Another program's file, put at the control file's path once the new one is written. */
+/** Another program's file, put at the control file's path once the new one is made. */
 const placing = vi.hoisted(() => ({ text: undefined as string | undefined }));
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -29,12 +29,13 @@ vi.mock("node:fs", async (importOriginal) => {
       }
       fs.chmodSync(path, mode);
     },
-    writeFileSync: (...args: Parameters<typeof fs.writeFileSync>) => {
-      fs.writeFileSync(...args);
+    openSync: (...args: Parameters<typeof fs.openSync>) => {
+      const fd = fs.openSync(...args);
       const [path] = args;
       if (placing.text !== undefined && String(path).endsWith(CONTROL_FILE_NEW)) {
         fs.writeFileSync(join(dirname(String(path)), CONTROL_FILE), placing.text);
       }
+      return fd;
     },
   };
 });
