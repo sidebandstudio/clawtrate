@@ -696,8 +696,8 @@ function botFolder(
 }
 
 /** The bot's `bot.json`. It writes nothing. */
-export const readBot = (root: string, id: string): Bot =>
-  guard(label(id), () => openBot(root, id, "read").bot);
+export const readBot = (root: string, id: string, whole?: FoundBot["seen"]): Bot =>
+  guard(label(id), () => openBot(root, id, "read", whole).bot);
 
 /**
  * As `readBot`, then writes the engine's own files again where they differ from the engine's; with
@@ -769,9 +769,9 @@ export function listBots(root: string): BotList {
  * Writes `bot.json` as `bot` says, whole: the record's bot. Nothing of the old file is read or
  * kept, so one that is missing or not JSON is written over. `bot` must be one `bot.json` can hold.
  */
-export function writeBot(root: string, id: string, bot: Bot): Bot {
+export function writeBot(root: string, id: string, bot: Bot, whole?: FoundBot["seen"]): Bot {
   return guard(label(id), () => {
-    const { folder, folders } = botFolder(root, id);
+    const { folder, folders } = botFolder(root, id, whole);
     const next = held(bot, id);
     writeFile(folders, "bot.json", botJson(next));
     if (entryAt(join(folder, "CLAUDE.md")) === undefined)
@@ -791,9 +791,15 @@ function held(bot: Bot, id: string): Bot {
  * Gives the bot a picture file or a description, or none, and removes a picture file it replaced.
  * The rest of `bot.json` is written from `kept`, the record's bot, as `writeBot` writes it.
  */
-export function setPicture(root: string, id: string, input: PictureInput | null, kept: Bot): Bot {
+export function setPicture(
+  root: string,
+  id: string,
+  input: PictureInput | null,
+  kept: Bot,
+  whole?: FoundBot["seen"],
+): Bot {
   return guard(label(id), () => {
-    const { folder, folders } = botFolder(root, id);
+    const { folder, folders } = botFolder(root, id, whole);
     const picture = input === null ? undefined : checkPicture(input);
     const next = held({ ...kept, picture: picture?.picture ?? null }, id);
     if (picture?.bytes !== undefined) writeFile(folders, next.picture as string, picture.bytes);
@@ -801,6 +807,7 @@ export function setPicture(root: string, id: string, input: PictureInput | null,
     for (const file of PICTURE_FILES) {
       const entry = entryAt(join(folder, file));
       if (file !== next.picture && (entry?.isFile() || entry?.isSymbolicLink())) {
+        if (whole !== undefined) confirmFolders(folders);
         rmSync(join(folder, file));
       }
     }
@@ -837,9 +844,15 @@ function ownFile(name: string, read = false): string[] {
   return parts;
 }
 
-function readOwn(folder: string, name: string, max: number, cut = false): ReadResult | undefined {
+function readOwn(
+  folder: string,
+  name: string,
+  max: number,
+  cut = false,
+  whole?: FoundBot["seen"],
+): ReadResult | undefined {
   const parts = ownFile(name, true);
-  const folders = walk(folder, parts.slice(0, -1), false);
+  const folders = walk(folder, parts.slice(0, -1), false, whole);
   return folders === undefined ? undefined : readFile(folders, parts.at(-1) as string, max, cut);
 }
 
@@ -847,9 +860,15 @@ const hashOf = (read: ReadResult | undefined): string | null =>
   read === undefined ? null : hashText(read.text);
 
 /** One of the bot's instruction or memory files, by name, such as `SOUL.md` or `memory/notes.md`. */
-export function readBotFile(root: string, id: string, name: string): BotFile {
+export function readBotFile(
+  root: string,
+  id: string,
+  name: string,
+  whole?: FoundBot["seen"],
+): BotFile {
   return guard(label(id), () => {
-    const read = readOwn(openBot(root, id, "read").folder, name, BOT_FILE_MAX_BYTES);
+    const { folder } = openBot(root, id, "read", whole);
+    const read = readOwn(folder, name, BOT_FILE_MAX_BYTES, false, whole);
     return { text: read?.text ?? "", hash: hashOf(read) };
   });
 }

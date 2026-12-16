@@ -1055,6 +1055,66 @@ describe("bots in the record", () => {
     finish();
   });
 
+  it.runIf(process.platform === "win32")(
+    "F-762: Check again leaves a returned folder missing while a skill link leads outside it",
+    async () => {
+      const e = await engine();
+      const botId = await e.ready();
+      const folder = join(e.root, botId);
+      const away = join(e.root, ".away");
+      const check = () => e.read("bot.file", { botId, name: "AGENTS.md" });
+      renameSync(folder, away);
+      const missing = await check();
+      expect(missing).toMatchObject({ ok: false });
+
+      renameSync(away, folder);
+      const link = join(folder, ".claude", "skills", "alpha");
+      mkdirSync(dirname(link), { recursive: true });
+      symlinkSync(tempDir("elsewhere-"), link, "junction");
+      const before = everyEntry(folder);
+      checkBots({ record: e.record, botsRoot: e.root });
+      expect(await e.settle(botId)).toMatchObject({ failure: "missing" });
+      expect(await check()).toMatchObject({ ok: false, reason: missing.reason });
+      expect(await e.settle(botId)).toMatchObject({ failure: "missing" });
+      expect(everyEntry(folder)).toEqual(before);
+
+      rmdirSync(link);
+      expect(await check()).toMatchObject({ ok: true });
+      expect(await e.settle(botId)).toMatchObject({ status: "ready", failure: null });
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "F-762: queued changes leave a returned folder alone while a skill link leads outside it",
+    async () => {
+      const botsRoot = tempDir("bots-");
+      const record = testRecord(recordPath(), { botsRoot });
+      const botId = "bot-1";
+      commit(record, "bot.update", { botId, model: "m-1" }, "update-1");
+      commit(record, "bot.update", { botId, model: "m-2" }, "update-2");
+      const picture = { creature: "owl", colour: "teal" };
+      expect(commit(record, "bot.picture", { botId, picture }).receipt.status).toBe("accepted");
+      const handlers = botEffectHandlers(record, botsRoot);
+      const change = handlers["bot.change"]!;
+      const folder = join(botsRoot, botId);
+      let runs = 0;
+      let before: Record<string, string> | undefined;
+      handlers["bot.change"] = async (effect) => {
+        if (++runs === 2) {
+          const link = join(folder, ".agents", "skills", "alpha");
+          mkdirSync(dirname(link), { recursive: true });
+          symlinkSync(tempDir("elsewhere-"), link, "junction");
+          before = everyEntry(folder);
+        }
+        return change(effect);
+      };
+      await record.startWorker({ handlers }).drain();
+      expect(runs).toBe(2);
+      expect(everyEntry(folder)).toEqual(before);
+      expect(record.view((state) => state.bot(botId))).toMatchObject({ failure: "missing" });
+    },
+  );
+
   it("F-762: a read reports a missing folder while a bot change is queued", async () => {
     const botsRoot = tempDir("bots-");
     const record = testRecord(recordPath(), { botsRoot });
