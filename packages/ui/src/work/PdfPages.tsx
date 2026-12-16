@@ -244,8 +244,15 @@ export function PdfPageList({
   const viewerRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   useFillHeight(viewerRef);
-  // What the scroll shows: where it is, and how much room the pages have.
-  const [view, setView] = useState({ top: 0, height: 0, width: 0, end: false });
+  // What the scroll shows: where it is, in the layout it was scrolled in, and how much room the
+  // pages have.
+  const [view, setView] = useState({
+    top: 0,
+    height: 0,
+    width: 0,
+    end: false,
+    layout: null as Layout | null,
+  });
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
@@ -256,11 +263,13 @@ export function PdfPageList({
           height: scroller.clientHeight,
           width: scroller.clientWidth,
           end: atEnd(scroller),
+          layout: keptScroll.current.layout,
         };
         return now.top === next.top &&
           now.height === next.height &&
           now.width === next.width &&
-          now.end === next.end
+          now.end === next.end &&
+          now.layout === next.layout
           ? now
           : next;
       });
@@ -361,10 +370,11 @@ export function PdfPageList({
       if (at && restored.current && !own)
         keepPage(at.where, at.version, pageShare(keptScroll.current.layout, scroller.scrollTop));
       const end = atEnd(scroller);
+      const { layout } = keptScroll.current;
       setView((now) =>
-        now.top === scroller.scrollTop && now.end === end
+        now.top === scroller.scrollTop && now.end === end && now.layout === layout
           ? now
-          : { ...now, top: scroller.scrollTop, end },
+          : { ...now, top: scroller.scrollTop, end, layout },
       );
       // The page asked for by number holds until the person scrolls on from where it put them.
       if (!own) {
@@ -402,8 +412,20 @@ export function PdfPageList({
   const seen = view.end ? shown - 1 : view.top <= 0 ? 0 : pageAt(layout, view.top, view.height);
   const current = asked ?? seen;
   useEffect(() => onPage?.(current), [current, onPage]);
+  // A zoom scrolls to its new layout at once, and the pages are drawn in the last one a moment
+  // longer: which of them are near is read with the view's top in their layout.
+  const drawnTop =
+    view.layout && view.layout !== drawn.layout
+      ? scrollKeeping(
+          view.layout,
+          drawn.layout,
+          view.width,
+          { left: 0, top: view.top },
+          { x: 0, y: 0 },
+        ).top
+      : view.top;
   const near =
-    view.height > 0 && drawn.measured ? pagesNear(drawn.layout, view.top, view.height) : null;
+    view.height > 0 && drawn.measured ? pagesNear(drawn.layout, drawnTop, view.height) : null;
   // The pixels of every drawn page together stay within one budget; the page being read keeps
   // what it asks for.
   const nearFrom = near?.from ?? -1;
@@ -427,10 +449,10 @@ export function PdfPageList({
       MAX_PDF_DRAWN_PIXELS,
       (index) => {
         const top = drawn.layout.tops[index] ?? 0;
-        return top < view.top + view.height && top + (drawn.layout.heights[index] ?? 0) > view.top;
+        return top < drawnTop + view.height && top + (drawn.layout.heights[index] ?? 0) > drawnTop;
       },
     );
-  }, [nearFrom, nearTo, current, drawn.layout, view.top, view.height]);
+  }, [nearFrom, nearTo, current, drawn.layout, drawnTop, view.height]);
   // Pages whose text was longer than is laid over a page: one sentence says so.
   const [textCut, setTextCut] = useState<number[]>([]);
   const onTextCut = useCallback(
