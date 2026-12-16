@@ -6,6 +6,7 @@
 import { GUIDES_SECTION, type ClawtrateBridge, type InstructionRead } from "@clawtrate/core";
 import type { MarkdownPreview } from "../src/work/markdown-preview.ts";
 import { parseMarkdownTree } from "../src/work/markdown-tree.ts";
+import { PART_ART } from "../src/work/art/PartArt.tsx";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -477,7 +478,7 @@ describe("the Instructions tab's pictures", () => {
   const pictures = () => all((node) => node.type === "img");
 
   it("a clipboard beside AGENTS.md, masks beside Personality and a book beside Memory, none spoken", async () => {
-    const { PART_ART } = await open();
+    await open();
     const sheet = all((node) => node.props["data-testid"] === "instructions-AGENTS.md")[0]!;
     const header = sheet.findAll((node) => node.type === "header")[0]!;
     expect(header.findAll((node) => node.type === "img").map((node) => node.props.src)).toEqual([
@@ -498,7 +499,7 @@ describe("the Instructions tab's pictures", () => {
   });
 
   it("Personality's own sheet carries the masks beside SOUL.md", async () => {
-    const { PART_ART } = await open();
+    await open();
     await act(async () =>
       (all((node) => node.props["data-open"] === "SOUL.md")[0]!.props.onClick as () => void)(),
     );

@@ -31,36 +31,13 @@ import { BotMemory } from "../memory/BotMemory.tsx";
 import { FILE_TITLE, useInstructionsEditor } from "../bots/Instructions.tsx";
 import { GrantedBar, Note } from "../bots/parts.tsx";
 import { useMarkdownPreview } from "../bots/Personality.tsx";
-import agentsArt from "./art/agents.svg";
-import memoryArt from "./art/memory.svg";
-import personalityArt from "./art/personality.svg";
+import { PartArt } from "./art/PartArt.tsx";
 
 /** The line under each file's name. */
 export const FILE_ABOUT: Record<InstructionFile, string> = {
   "AGENTS.md": "Applies to all tasks",
   "SOUL.md": "Tone and style",
 };
-
-/** Each part's picture: a clipboard for AGENTS.md, masks for Personality, a book for Memory. */
-export const PART_ART = {
-  "AGENTS.md": agentsArt,
-  "SOUL.md": personalityArt,
-  memory: memoryArt,
-} as const;
-
-/** A part's picture, beside its name; it adds nothing a screen reader says. */
-function PartArt({ part, size }: { part: keyof typeof PART_ART; size: number }) {
-  return (
-    <img
-      className="ins-art"
-      src={PART_ART[part]}
-      alt=""
-      width={size}
-      height={size}
-      draggable={false}
-    />
-  );
-}
 
 /** What the sheet's footer says: the first that holds. */
 export function sheetStatus(state: {
