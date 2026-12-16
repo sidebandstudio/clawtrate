@@ -135,6 +135,8 @@ export type OpenClawMessage = {
 
 export type OpenClawChat = {
   source: SourceId;
+  /** The database or transcript that supplied this chat, for comparing a preview with a new read. */
+  sourceFile: { path: string; id: string };
   /** The bot's database (Hermes's `state.db`), or a transcript file an older OpenClaw wrote. */
   from: "database" | "file";
   key: string;

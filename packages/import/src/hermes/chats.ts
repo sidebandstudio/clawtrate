@@ -139,6 +139,7 @@ function listChats(
     const parentKey = text(row.parent_session_id);
     const chat: OpenClawChat = {
       source: { ...owner, session: key },
+      sourceFile: { path, id: database.id! },
       from: "database",
       key,
       ...(title === undefined ? {} : { title }),

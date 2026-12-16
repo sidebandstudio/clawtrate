@@ -13,6 +13,7 @@ import {
   listInside,
   readInside,
   skipUnlessMissing,
+  stillLeads,
 } from "../files.ts";
 import { frontMatter } from "../skills.ts";
 import type { OpenClawSkill, RootSeen, Skipped } from "../types.ts";
@@ -86,7 +87,7 @@ export function readHermesSkills(
   };
   const readSkill = (rel: string, folder: string) => {
     const dir = join(profile, rel);
-    const found = findInside(profile, rel);
+    const found = stillLeads(profile, seen) ? findInside(profile, rel) : { why: WHY.outside };
     if (!isDir(found)) {
       skipUnlessMissing(skipped, "skill", dir, found);
       return;

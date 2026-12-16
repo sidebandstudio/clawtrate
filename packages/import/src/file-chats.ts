@@ -139,6 +139,7 @@ export function readFileChats(
       };
       const chat: OpenClawChat = {
         source: { ...owner, session: key },
+        sourceFile: transcript.child,
         from: "file",
         key,
         ...(title === undefined ? {} : { title }),

@@ -352,6 +352,7 @@ function listChats(
     const updatedAt = time(node.updated_at) ?? time(entry.updatedAt);
     const chat: OpenClawChat = {
       source: { ...owner, session: key },
+      sourceFile: { path, id: store.database.id! },
       from: "database",
       key,
       ...(title === undefined ? {} : { title }),

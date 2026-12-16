@@ -230,8 +230,13 @@ function previewSource(product: Product, home: OpenClawHome, bot: OpenClawBot): 
     roots?.defaultAgent?.seen,
     roots?.homeSkills?.seen,
   ].map((seen) => seen && [seen.real, seen.id]);
-  return `${product}:${hash(JSON.stringify(folders)).slice(0, 16)}:${bot.id}`;
+  const skills = bot.skills.map((skill) => [skill.dir, skill.dirId]);
+  // A database can gain chats without becoming a different database.
+  const stores = new Map(bot.chats.map(({ sourceFile }) => [sourceFile.path, sourceFile.id]));
+  const identity = hash(JSON.stringify([folders, skills, [...stores]])).slice(0, 16);
+  return `${product}:${identity}:${bot.id}`;
 }
+
 const chatSource = (bot: string, chat: OpenClawChat): string => `${bot}:${chat.key}`;
 const messageSource = (message: OpenClawMessage): string =>
   `${message.source.session ?? ""}:${message.source.seq ?? ""}`;
@@ -1125,17 +1130,19 @@ export function importEffectHandlers(options: {
         return end("failed", "homeUnreadable");
       }
       homeDir = home.dir;
-      const bots = home.bots.filter((bot) => chosen.has(previewSource(found.product, home, bot)));
+      const bots = home.bots
+        .map((bot) => ({ bot, selection: previewSource(found.product, home, bot) }))
+        .filter(({ selection }) => chosen.has(selection));
       // Refuse the whole selection before creating anything, even if other bots still match.
       if (bots.length !== chosen.size) return end("failed", "homeNotFound");
       progress.bots.total = bots.length;
-      progress.chats.total = bots.reduce((total, bot) => total + bot.chats.length, 0);
+      progress.chats.total = bots.reduce((total, { bot }) => total + bot.chats.length, 0);
       try {
-        for (const bot of bots) {
+        for (const { bot, selection } of bots) {
           checkStop();
           const source = botSource(found.product, home, bot);
           const result: ImportedBot = {
-            source: previewSource(found.product, home, bot),
+            source: selection,
             botId: null,
             came: {},
             left: {},

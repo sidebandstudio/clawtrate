@@ -33,6 +33,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import {
   DECOY,
   holdAlone,
+  makeAgentDatabase,
   makeHome,
   message,
   treeHash,
@@ -903,8 +904,17 @@ describe("bringing bots over", () => {
     expectNoDecoy(e);
   });
 
-  it.each(["home", "workspace", "agent", "skills", "profile"])(
-    "F-751: requires another preview when the %s folder is replaced at the same path",
+  it.each([
+    "home",
+    "workspace",
+    "agent",
+    "skills",
+    "profile",
+    "skill",
+    "database",
+    "transcript",
+  ] as const)(
+    "F-751: requires another preview after replacing %s at the same path",
     async (part) => {
       const root = realpathSync.native(tempDir("oc-preview-"));
       const dir = join(root, part === "profile" ? ".hermes" : ".openclaw");
@@ -914,8 +924,11 @@ describe("bringing bots over", () => {
         agent: join(dir, "agents/main/agent"),
         skills: join(dir, "skills"),
         profile: join(dir, "profiles/writer"),
+        skill: join(dir, "skills/shared"),
+        database: join(dir, "agents/main/agent/openclaw-agent.sqlite"),
+        transcript: join(dir, "agents/main/sessions/a.jsonl"),
       };
-      const path = paths[part as keyof typeof paths];
+      const path = paths[part];
       const put = () => {
         if (part === "profile") {
           write(join(dir, "config.yaml"), "");
@@ -925,6 +938,14 @@ describe("bringing bots over", () => {
           write(join(paths.workspace, "SOUL.md"), "main");
           write(join(paths.agent, "skills/local/SKILL.md"), "local");
           write(join(paths.skills, "shared/SKILL.md"), "shared");
+          if (part === "database") makeAgentDatabase(path);
+          if (part === "transcript") {
+            write(
+              join(dir, "agents/main/sessions/sessions.json"),
+              JSON.stringify({ main: { sessionId: "a" } }),
+            );
+            write(path, JSON.stringify(message("m1", "user", "original")) + "\n");
+          }
         }
       };
       put();
