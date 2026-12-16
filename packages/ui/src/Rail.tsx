@@ -997,8 +997,14 @@ export function Rail({
   const inline = !pictures && query === null && !allBots.needle;
   const selectedKey = selection.task?.key ?? null;
   useTaskHighlight(rosterRef, selectedKey);
+  const revealedTask = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (!inline || settings) return;
+    if (settings) return;
+    // Closing Settings restores the saved scroll unless a different task opened there.
+    const reveal = inline ? selectedKey : null;
+    if (reveal === revealedTask.current) return;
+    revealedTask.current = reveal;
+    if (!inline) return;
     const roster = rosterRef.current;
     const current =
       roster?.querySelector<HTMLElement>('.task[aria-current="true"]') ??
@@ -1531,7 +1537,13 @@ export function Rail({
           `.task[data-key="${CSS.escape(focusTask.key)}"]`,
         )
       : null;
-    if (focusTask.key && !row) return;
+    // Wait for a restored task to arrive. An unpinned task past the cap is already listed.
+    if (
+      focusTask.key &&
+      !row &&
+      !tasksByBot[focusTask.bot]?.some((task) => task.key === focusTask.key)
+    )
+      return;
     focusedFor.current = focusTask;
     if (row) row.focus();
     else focusBot(focusTask.bot);

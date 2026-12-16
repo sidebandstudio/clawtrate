@@ -1112,9 +1112,11 @@ test("F-014: a task's Pin puts it first under its bot with a pin, and Unpin puts
   await page.getByRole("menuitem", { name: "Pin" }).click();
   await expect(tasksOf(page, "Otto").first()).toHaveAccessibleName(/^Router firmware, pinned/);
   await expect(tasksOf(page, "Otto").first()).toBeFocused();
+  await page.getByRole("button", { name: "Show less" }).click();
   await taskMenu(page, "Router firmware");
   await page.getByRole("menuitem", { name: "Unpin" }).click();
-  await expect(tasksOf(page, "Otto").first()).not.toHaveAccessibleName(/^Router firmware/);
+  await expect(taskRow(page, "Router firmware")).toHaveCount(0);
+  await expect(bot(page, "Otto")).toBeFocused();
 });
 
 test("F-021 F-057: a waiting creature asks with a question beside it, with no words on its row, its waiting task says it needs you, and a stopped or queued task its own mark", async ({
