@@ -116,6 +116,63 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.name === 
         expect(await calls(page)).toEqual(Array(2).fill({ type: "installAgent", agent: "codex" }));
       });
 
+      test("a policy refusal offers each publisher's instructions and no way around the policy", async ({
+        page,
+      }) => {
+        const shown = await firstRun(page, [claude, codex()], "this PC", true, theme);
+        for (const [agent, name, maker, help] of [
+          ["codex", "Codex", "OpenAI", "https://developers.openai.com/codex/cli"],
+          [
+            "claude",
+            "Claude Code",
+            "Anthropic",
+            "https://code.claude.com/docs/en/setup#install-on-native-windows",
+          ],
+        ] as const) {
+          const card = agentRow(page, agent);
+          await card.getByRole("button", { name: "Set up" }).click();
+          await release(page, "installAgent", { result: "failed", reason: "blocked-by-policy" });
+          await expect(card).toContainText(`${name} didn't finish installing.`);
+          await expect(card).toContainText(
+            "The PowerShell policy on this PC didn't let the installer run. Clawtrate doesn't change that setting. Follow " +
+              `${maker}'s Windows instructions to install ${name}, then press Check again.`,
+          );
+          await expect(
+            card.getByRole("link", { name: `${maker}'s Windows instructions` }),
+          ).toHaveAttribute("href", help);
+          // The refused file isn't offered again, nor the line that runs it.
+          await expect(card.getByRole("link", { name: /install\.ps1/ })).toHaveCount(0);
+          await expect(card.locator("code")).toHaveCount(0);
+          await expect(card.getByRole("button", { name: "Check again" })).toHaveAttribute(
+            "data-variant",
+            "primary",
+          );
+          await expect(card.getByRole("button", { name: "Try again" })).not.toHaveAttribute(
+            "data-variant",
+          );
+          await expect(shown).not.toContainText(NO_POLICY_ADVICE);
+          await fitsZoomed(card);
+        }
+        // Check again after following those instructions looks again and installs nothing.
+        await agentRow(page, "claude").getByRole("button", { name: "Check again" }).click();
+        await agents(
+          page,
+          [
+            row("claude", "not-signed-in", { installCommand: windowsInstallLine("claude") }),
+            codex(),
+          ],
+          "this PC",
+        );
+        await expect(
+          agentRow(page, "claude").getByRole("button", { name: "Sign in" }),
+        ).toBeEnabled();
+        expect(await calls(page)).toEqual([
+          { type: "installAgent", agent: "codex" },
+          { type: "installAgent", agent: "claude" },
+          expect.objectContaining({ type: "refreshAccounts", again: "claude" }),
+        ]);
+      });
+
       test("a lost answer stays unknown until the engine shows progress, and is never sent again", async ({
         page,
       }) => {

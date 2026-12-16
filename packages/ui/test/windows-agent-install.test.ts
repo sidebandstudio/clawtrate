@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { FirstRun, savedParts, settling, unanswered } from "../src/setup/FirstRun.tsx";
+import { FIRST_RUN_WORDS as W, INSTALL_ENDS } from "../src/setup/first-run-words.ts";
 
 const LINES = {
   claude: "& .\\install.ps1 # https://claude.ai/install.ps1",
@@ -96,6 +97,24 @@ describe("F-792: Windows Set up on the first-run page", () => {
     expect(unanswered(new Error("The engine didn't confirm it."))).toBe("unknown");
     expect(unanswered(new Error("Not connected to the engine."))).toBe("cannot-start");
     expect(unanswered(new Error("refused"))).toBe("cannot-start");
+  });
+
+  it("F-792: names a policy refusal and points to the publisher, never around the policy", () => {
+    const refused = INSTALL_ENDS["blocked-by-policy"]!;
+    for (const [name, maker] of [
+      ["Codex", "OpenAI"],
+      ["Claude Code", "Anthropic"],
+    ] as const) {
+      const said = `${refused(name, "this PC")} ${W.blockedWindows(name, maker)}`;
+      expect(said).toContain("The PowerShell policy on this PC didn't let the installer run.");
+      expect(said).toContain(`Follow ${maker}'s Windows instructions to install ${name}`);
+      expect(said).not.toMatch(/Bypass|ExecutionPolicy|Unblock|Unrestricted|administrator|\.ps1/i);
+    }
+    // The policy is the one on the computer the engine runs on.
+    expect(refused("Codex", "studio-pc")).toContain("on studio-pc");
+    // Any other failure keeps its own words.
+    expect(INSTALL_ENDS["cannot-start"]!("Codex", "this PC")).not.toContain("policy");
+    expect(INSTALL_ENDS["installer-failed"]!("Codex", "this PC")).not.toContain("policy");
   });
 
   it("F-792: gives the publisher's file and the line that runs it as separate parts", () => {

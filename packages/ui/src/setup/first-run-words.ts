@@ -60,6 +60,8 @@ export const INSTALL_ENDS: Partial<Record<Failure, (name: string, where: string)
   "still-not-found": (name, where) =>
     `The installer finished, but ${name} still isn't on ${where}.`,
   "cannot-start": () => "The installer couldn't be started.",
+  "blocked-by-policy": (_name, where) =>
+    `The PowerShell policy on ${where} didn't let the installer run.`,
 };
 
 export const FIRST_RUN_WORDS = {
@@ -109,6 +111,9 @@ export const FIRST_RUN_WORDS = {
   // publisher's own instructions for when PowerShell won't.
   byHandWindows: (maker: string) =>
     `To set it up yourself, download ${maker}'s install.ps1, open PowerShell in the folder you saved it to and run the command below. If PowerShell won't run it, follow ${maker}'s Windows instructions instead. Then press Check again.`,
+  // After that policy refused the saved file: the publisher's way, never one around the policy.
+  blockedWindows: (name: string, maker: string) =>
+    `Clawtrate doesn't change that setting. Follow ${maker}'s Windows instructions to install ${name}, then press Check again.`,
   downloadInstaller: (maker: string) => `Download ${maker}'s install.ps1`,
   windowsHelp: (maker: string) => `${maker}'s Windows instructions`,
   noAnswer: "Set up's answer didn't arrive",

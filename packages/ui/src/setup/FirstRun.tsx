@@ -1164,17 +1164,22 @@ export function FirstRun({
         // The file, the line to run it with and the publisher's own help, each on its own.
         const { run, source } = savedParts(row.installCommand!);
         const help = WINDOWS_HELP[agent];
+        // Windows refused the file: running it by hand would be refused too.
+        const blocked = mine.install === "blocked-by-policy";
         const reason =
           mine.install === "timed-out" ? W.installTimedOut : ended?.(facts.name, computer);
+        const next = blocked
+          ? W.blockedWindows(facts.name, facts.maker)
+          : W.byHandWindows(facts.maker);
         first = (
           <Step
             n={1}
             at="now"
             title={W.didntInstall(facts.name)}
-            line={`${reason ?? ""} ${W.byHandWindows(facts.maker)}`.trim()}
+            line={`${reason ?? ""} ${next}`.trim()}
           >
             <p className="fr-links">
-              {source && (
+              {source && !blocked && (
                 <a href={source} target="_blank" rel="noreferrer noopener" className="fr-link">
                   {W.downloadInstaller(facts.maker)}
                 </a>
@@ -1185,12 +1190,12 @@ export function FirstRun({
                 </a>
               )}
             </p>
-            <Code line={run} />
+            {!blocked && <Code line={run} />}
             <div className="fr-acts">
-              <Button primary={primary} onClick={() => install(agent)}>
+              <Button primary={primary && !blocked} onClick={() => install(agent)}>
                 {W.tryAgain}
               </Button>
-              <Button primary={false} onClick={() => checkAgain(agent)}>
+              <Button primary={primary && blocked} onClick={() => checkAgain(agent)}>
                 {W.checkAgain}
               </Button>
             </div>
