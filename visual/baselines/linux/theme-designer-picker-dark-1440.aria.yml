@@ -24,6 +24,8 @@
     - radio "Light"
     - radio "Dark" [checked]
   - region "Theme designer":
+    - status: Current theme
+    - strong: Clawtrate
     - heading "Theme designer" [level=4]
     - textbox "Describe a theme":
       - /placeholder: Describe a theme, like “midnight blue with soft gold accents”
@@ -33,9 +35,11 @@
       - menuitemradio "Sonnet" [checked]
       - text: Codex
       - menuitemradio "Luna"
-    - text: Uses your plan, like any message.
+    - text: Quality High
+    - slider "Quality": "2"
     - button "Surprise me"
     - button "Apply and save theme" [disabled]
+    - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.
   - heading "Themes" [level=4]
   - button "Add theme"
   - list "Themes":
@@ -99,9 +103,14 @@
       - button "Afterglow, light"
       - button "Afterglow, dark"
       - button "Options for Afterglow"
-  - text: Your messages
+  - heading "Your messages" [level=4]
   - radiogroup "Your messages":
     - radio "Accent" [checked]
     - radio "Neutral"
+  - heading "Sidebar pictures" [level=4]
+  - radiogroup "Sidebar pictures":
+    - radio "Small"
+    - radio "Medium" [checked]
+    - radio "Large"
   - status
 - status

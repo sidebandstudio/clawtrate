@@ -35,9 +35,14 @@ const sends = (page: Page) =>
   );
 const pane = (page: Page) => page.getByTestId("work-panel");
 
+/** The bot's Settings page: the pane opens on the page it was left on, Settings or a tab. */
 async function openSettings(page: Page) {
   if (!(await pane(page).isVisible())) await page.keyboard.press("ControlOrMeta+\\");
-  await page.getByRole("button", { name: "Bot settings" }).click();
+  const title = pane(page).getByRole("heading", { name: "Settings", exact: true });
+  const gear = page.getByRole("button", { name: "Bot settings" });
+  await expect(title.or(gear)).toBeVisible();
+  if (await gear.isVisible()) await gear.click();
+  await expect(title).toBeVisible();
 }
 
 async function closePane(page: Page) {
@@ -94,17 +99,14 @@ for (const size of [WIDE, PHONE]) {
       await setFirstJob(page);
       await offeredOnce(page);
 
-      // Another tab of the Work pane and back, by mouse, then by keyboard.
+      // Back to the Work pane's tab and to Settings again, by mouse, then by keyboard.
       await openSettings(page);
-      await page.getByRole("tab", { name: "Library" }).click();
+      const back = pane(page).getByRole("button", { name: "Back", exact: true });
+      await back.click();
       await page.getByRole("button", { name: "Bot settings" }).click();
-      await page.getByRole("tab", { name: "Library" }).focus();
+      await back.focus();
       await page.keyboard.press("Enter");
-      await expect(page.getByRole("button", { name: "Bot settings" })).toHaveAttribute(
-        "aria-pressed",
-        "false",
-      );
-      await page.getByRole("button", { name: "Bot settings" }).focus();
+      await expect(page.getByRole("button", { name: "Bot settings" })).toBeFocused();
       await page.keyboard.press("Enter");
       await offeredOnce(page);
 
@@ -113,7 +115,9 @@ for (const size of [WIDE, PHONE]) {
       await page.keyboard.press("ControlOrMeta+\\");
       await expect(pane(page)).toBeHidden();
       await page.keyboard.press("ControlOrMeta+\\");
-      await page.getByRole("button", { name: "Bot settings" }).click();
+      await expect(
+        pane(page).getByRole("heading", { name: "Settings", exact: true }),
+      ).toBeVisible();
       await expect(row(page)).toContainText(JOB);
       // On a phone the pane covers the conversation and closes from its own bar.
       await (
@@ -130,10 +134,10 @@ for (const size of [WIDE, PHONE]) {
       await showList(page);
       await page
         .getByTestId("bot-list")
-        .getByRole("button", { name: /^Otto\b/ })
+        .getByRole("button", { name: /^Otto(,|$)/ })
         .click();
       await showList(page);
-      const marlow = page.getByTestId("bot-list").getByRole("button", { name: /^Marlow\b/ });
+      const marlow = page.getByTestId("bot-list").getByRole("button", { name: /^Marlow(,|$)/ });
       await marlow.click();
       // One pane: the first press shows Marlow's tasks, the second opens it.
       if (size === PHONE) await marlow.click();

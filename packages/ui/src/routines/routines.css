@@ -478,6 +478,24 @@
   cursor: progress;
 }
 
+.b-switch:disabled {
+  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+  cursor: default;
+}
+
+.b-switch:disabled::after {
+  background: var(--border-strong);
+}
+
+.b-switch[aria-checked="true"]:disabled {
+  background: color-mix(in srgb, var(--bg-bubble) 70%, var(--text-faint));
+  box-shadow: none;
+}
+
+.b-switch[aria-checked="true"]:disabled::after {
+  background: var(--bg-bubble);
+}
+
 .r-row-note {
   margin: 0;
   padding: 0 14px 12px 38px;
@@ -938,6 +956,24 @@
   flex: none;
   align-items: center;
   gap: 9px;
+}
+
+/* Back and a row's "…" are plain marks: a fill shows only under the pointer. */
+.r-view .r-back,
+.r-view .r-more {
+  background: transparent;
+  box-shadow: none;
+}
+
+.r-view .r-back {
+  color: var(--text-muted);
+}
+
+.r-view .r-back:hover,
+.r-view .r-more:hover,
+.r-view .r-more[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text);
 }
 
 .r-schedule .b-switch {
@@ -1768,6 +1804,16 @@
 @media (max-width: 576px) {
   .r-pair.r-ident {
     grid-template-columns: minmax(0, 1fr) minmax(110px, 40%);
+  }
+
+  /* Every few hours or minutes: Repeats takes the row, so its choice reads whole, and the number
+     and its unit sit side by side under it. */
+  .r-pair:has(.r-unit) {
+    grid-template-columns: 1fr;
+  }
+
+  .r-inline:has(.r-unit) {
+    flex-wrap: nowrap;
   }
 
   .r-editor-foot {

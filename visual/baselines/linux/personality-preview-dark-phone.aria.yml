@@ -79,7 +79,7 @@
   - status
 - button "Close work panel"
 - dialog "Work":
-  - button "Bot settings" [pressed]
+  - button "Bot settings"
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
@@ -87,30 +87,29 @@
   - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Library"
-    - tab "Instructions"
+    - tab "Instructions" [selected]
     - tab "Details"
-  - region "Bot settings":
-    - button "Back to settings"
-    - heading "Instructions" [level=3]
-    - button "About Otto's instructions"
-    - text: Personality
-    - button "Source"
-    - region "Personality preview":
-      - heading "Trail planner" [level=1]
-      - paragraph:
-        - text: Plan
-        - strong: day hikes
-        - text: for our walking group. Find a route that everyone can finish before sunset.
-      - heading "Before we leave" [level=2]
-      - list:
-        - listitem: Check the latest trail notices.
-        - listitem: Flag closed footbridges and any change in the weather.
-        - listitem: Include distance and ascent.
-      - heading "How to describe the route" [level=2]
-      - paragraph: Start with the best option and say why. Compare alternatives in a table when there are several good choices. Include a map if a junction might be confusing.
-      - paragraph: If the park has not published a current report, say when the last update was.
-    - text: How it works
-    - textbox "How it works": "# How you work Keep answers short. Say what you changed and what you left. Ask before you delete anything."
+  - tabpanel "Instructions":
+    - button "Back to instructions"
+    - heading "Personality" [level=3]
+    - strong: SOUL.md
+    - text: Tone and style
+    - button "Edit"
+    - heading "Trail planner" [level=1]
+    - paragraph:
+      - text: Plan
+      - strong: day hikes
+      - text: for our walking group. Find a route that everyone can finish before sunset.
+    - heading "Before we leave" [level=2]
+    - list:
+      - listitem: Check the latest trail notices.
+      - listitem: Flag closed footbridges and any change in the weather.
+      - listitem: Include distance and ascent.
+    - heading "How to describe the route" [level=2]
+    - paragraph: Start with the best option and say why. Compare alternatives in a table when there are several good choices. Include a map if a junction might be confusing.
+    - paragraph: If the park has not published a current report, say when the last update was.
+    - status: Preview
+    - button "Cancel" [disabled]
     - button "Save" [disabled]
   - status
 - status

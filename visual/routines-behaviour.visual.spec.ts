@@ -18,7 +18,7 @@ const rail = (page: Page, bot: string) =>
 const openBot = (page: Page, bot: string) =>
   page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
     .click();
 
 async function open(page: Page, query = ROUTINES) {
@@ -470,6 +470,7 @@ test.describe("1440", () => {
   }) => {
     await openFixture(page, ROUTINES, "light");
     await onEngine(page);
+    await page.getByRole("button", { name: "Show 13 more" }).click();
     // Isolated agent routines whose latest run finished in the last 24 hours.
     await expect(rail(page, "Otto")).toHaveCount(2);
     await expect(rail(page, "Otto").filter({ hasText: "Nightly backup check" })).toHaveAttribute(
@@ -603,6 +604,7 @@ test.describe("1440", () => {
     await rail(page, "Marlow").click();
     await expect(view(page).getByTestId("scheduled-message")).toContainText("Summarise the notes");
     await openBot(page, "Otto");
+    await page.getByRole("button", { name: "Show 13 more" }).click();
     await rail(page, "Otto").filter({ hasText: "Nightly backup check" }).click();
     await expect(view(page).getByRole("heading", { name: "Nightly backup check" })).toBeVisible();
     await expect(view(page)).toContainText("Loading this run…");
@@ -626,6 +628,7 @@ test.describe("1440", () => {
     await rail(page, "Marlow").click();
     await expect(view(page).getByTestId("scheduled-message")).toBeVisible();
     await openBot(page, "Otto");
+    await page.getByRole("button", { name: "Show 13 more" }).click();
     await rail(page, "Otto").filter({ hasText: "Nightly backup check" }).click();
     const error = view(page).getByTestId("read-error");
     await expect(error).toContainText("Couldn't load this run.");

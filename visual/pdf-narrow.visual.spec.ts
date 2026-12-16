@@ -36,7 +36,7 @@ for (const size of [WIDE, PHONE, SMALL]) {
     }) => {
       // At 1440, the docked pane at its narrowest.
       if (size === WIDE)
-        await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "360"));
+        await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "392"));
       await openPdf(page, "artifact-guide", "lake-and-ridge-field-guide.pdf");
       await expect(row(page).getByRole("group", { name: "Zoom" })).toBeVisible();
       await expect(row(page).getByRole("textbox", { name: "Go to page" })).toBeVisible();

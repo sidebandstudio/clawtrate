@@ -153,6 +153,8 @@ import {
   ENGINE_CHANGER,
   ENGINE_ASKER,
   ENGINE_COMPUTER,
+  ENGINE_NEWEST,
+  serveBehindEngine,
   ENGINE_DRAFTER,
   ENGINE_DRAFT_REPLY,
   ENGINE_FILED,
@@ -3905,13 +3907,151 @@ describe("the iOS app", () => {
         tap({ text: "Allow" }),
         waitGone(ASKING, 10_000),
         waitFor(lit("Notifications, On"), 20_000),
-        scrollTo({ id: "notifications-words" }, "DOWN", SETTINGS_SCROLL_MS),
-        see(lit("Shows the first words of a bot's reply. Only this phone can read them.")),
+        tap({ id: "notifications" }),
+        waitFor({ id: "notifications-settings" }, 20_000),
+        see({ id: "notifications-words" }),
+        see(lit("Shows replies, questions and approval requests. Only this phone can read them.")),
         still,
       ]);
       await shoot("notifications-words-off");
       await steps("notifications-words-on", [tap({ id: "notifications-words" }), still]);
       await shoot("notifications-words-on");
+    },
+  );
+
+  /** A fresh install that allows notifications from Settings, left on Settings. */
+  const allowFromSettings = async (name: string) => {
+    const push = await standInSender();
+    reinstall();
+    launch({ fresh: true, engine: true, push });
+    await steps(name, [
+      waitFor({ id: "home" }, 120_000),
+      ...openSettings,
+      scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+      tap({ id: "notifications" }),
+      waitFor(ASKING, 30_000),
+      tap({ text: "Allow" }),
+      waitGone(ASKING, 10_000),
+      waitFor(lit("Notifications, On"), 20_000),
+    ]);
+  };
+
+  it(
+    "on the engine: F-789: on iPhone, the Notifications page has a switch for each kind, all on until one is switched off",
+    { tags: ["engine"] },
+    async () => {
+      if (!env.engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      await allowFromSettings("notification-kinds-allow");
+      await steps("notification-kinds-on", [
+        tap({ id: "notifications" }),
+        waitFor({ id: "notifications-settings" }, 20_000),
+        see({ id: "notifications-finished" }),
+        see({ id: "notifications-question" }),
+        see({ id: "notifications-approval" }),
+        see({ id: "notifications-failed" }),
+        scrollTo({ id: "notifications-routine" }, "DOWN", SETTINGS_SCROLL_MS),
+        see(lit("When a routine's run ends with a reply.")),
+        still,
+      ]);
+      await shoot("notification-kinds-on");
+      await steps("notification-kinds-finished-off", [
+        scrollTo({ id: "notifications-finished" }, "UP", SETTINGS_SCROLL_MS),
+        tap({ id: "notifications-finished" }),
+        still,
+      ]);
+      await shoot("notification-kinds-finished-off");
+      await steps("notification-kinds-back", [
+        tap({ id: "notifications-back" }),
+        waitFor(lit("Notifications, On"), 20_000),
+      ]);
+    },
+  );
+
+  it(
+    "on the engine: F-795: on iPhone, a bot's profile has a Notifications switch once notifications are on, on until switched off",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Juniper"]));
+      const [juniper] = await engineBots(engine.url, engine.credential, ["Juniper"]);
+      await allowFromSettings("bot-notifications-allow");
+      const toggle = { id: "bot-notifications" };
+      await steps("bot-notifications-on", [
+        tap({ id: "settings-close" }),
+        waitFor({ id: "home" }),
+        homeRow({ id: `bot-${juniper}` }),
+        ...openBotTasks(juniper!),
+        waitFor({ id: `bot-tasks-${juniper}` }, 20_000),
+        tap({ id: "bot-name", text: "Juniper" }),
+        waitFor({ id: "bot-profile" }, 20_000),
+        scrollTo(toggle, "DOWN", SETTINGS_SCROLL_MS),
+        see(lit("On this iPhone.")),
+        still,
+      ]);
+      await shoot("bot-notifications-on");
+      await steps("bot-notifications-off", [tap(toggle), still]);
+      await shoot("bot-notifications-off");
+    },
+  );
+
+  it(
+    "on the engine: F-791: on iPhone, Settings offers Update engine when a newer engine is out, and an engine not installed from a release says why it didn't update",
+    { tags: ["engine"] },
+    async () => {
+      const shared = env.engine;
+      if (!shared) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      // An engine of this check's own, whose update program offers a newer engine: the shared
+      // one, run from source, offers none.
+      const behind = await serveBehindEngine();
+      onTestFinished(() => behind.close());
+      await engineBots(behind.url, behind.credential, ["Pip"]);
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      process.env.CLAWTRATE_IOS_ENGINE = behind.url;
+      process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL = behind.credential;
+      try {
+        launch({ fresh: true, engine: true });
+      } finally {
+        process.env.CLAWTRATE_IOS_ENGINE = shared.url;
+        process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL = shared.credential;
+      }
+      await steps("engine-update-offer", [
+        waitFor({ id: "home" }, 120_000),
+        ...openSettings,
+        waitFor({ id: "engine-update-open", text: lit(`Update engine, ${ENGINE_NEWEST}`) }, 30_000),
+        still,
+      ]);
+      await shoot("engine-update-offer", "dark");
+      await steps("engine-update-ready", [
+        tap({ id: "engine-update-open" }),
+        waitFor(
+          { id: "engine-update-title", text: lit(`Engine ${ENGINE_NEWEST} is available`) },
+          20_000,
+        ),
+        see({ id: "engine-update-line", text: `${lit("Updating restarts the engine on ")}.*` }),
+        see({ id: "engine-update-start", text: "Update engine" }),
+        still,
+      ]);
+      await shoot("engine-update-ready", "dark");
+      // The update goes to the engine, whose program refuses it: not installed from a release.
+      await steps("engine-update-not-packaged", [
+        tap({ id: "engine-update-start" }),
+        waitFor({ id: "engine-update-title", text: lit("Couldn't update the engine.") }, 60_000),
+        see({
+          id: "engine-update-line",
+          text: lit(
+            "This engine wasn't installed from a release, so update it the way it was installed.",
+          ),
+        }),
+        notSee({ id: "engine-update-again" }),
+        still,
+      ]);
+      await shoot("engine-update-not-packaged", "dark");
+      // Seen, the end is put away with the sheet, and with it the row.
+      await steps("engine-update-seen", [
+        tap({ id: "engine-update-close" }),
+        waitGone({ id: "engine-update-open" }, 20_000),
+      ]);
     },
   );
 
@@ -5059,8 +5199,8 @@ describe("the iOS app", () => {
       expect(near(read(x + side / 2, y + side / 2), rgb(photoColor))).toBe(true);
       expect(near(read(x + 1, y + 1), rgb(LIGHT.bg))).toBe(true);
 
-      // While Lark works its Lantern conducts with its lure; with Reduce Motion
-      // on it holds the pose still, the lure upright as at rest.
+      // While Lark works its Lantern types at its laptop; with Reduce Motion on
+      // it holds the pose still, sat up behind the laptop with the lure upright.
       const run = await engineWorking(url, credential, pip!);
       onTestFinished(() => engineStop(url, credential, run));
       const working = async (name: string) => {
@@ -5083,7 +5223,11 @@ describe("the iOS app", () => {
       const look = await moves(still.region, still.wide);
       void annotate(lookWords(look));
       expect(look.answer).toBe("still");
-      expectPaint(still.at, screen(still.wide), pip!, lantern, [[30.6, 10.2, AVATAR_BALL]]);
+      // The ball where it is at rest, 5 grid units higher: a working Lantern sits up (avatar.ts).
+      const { fit } = avatarScene(lantern, "idle", avatarVariation(pip!));
+      expectPaint(still.at, screen(still.wide), pip!, lantern, [
+        [30.6, 10.2 - 5 / fit, AVATAR_BALL],
+      ]);
     },
   );
 
@@ -7168,6 +7312,7 @@ describe("the iOS app", () => {
       const spare = mkdtempSync(join(tmpdir(), "clawtrate-ios-spare-"));
       await engineSubscription(url, credential, "Spare", spare);
       const fast = { id: "bot-fast-mode" };
+      const prune = { text: lit("prune, Cuts back what has overgrown.") };
       // The profile's very top. Scrolling up stops once the name counts as in view, which it can
       // do under the header; two more swipes down take it to the top, where they only bounce.
       const pullDown: Step = { swipe: { start: "50%,35%", end: "50%,85%", duration: 400 } };
@@ -7233,7 +7378,7 @@ describe("the iOS app", () => {
             see({ id: "task-model-choice", text: "Garden Large" }),
             see({ id: "task-model-choice", text: "Garden Small" }),
             notSee({ text: ".*garden-.*" }),
-            scrollTo({ id: "task-model-inherit" }, "DOWN"),
+            scrollTo({ id: "task-model-inherit" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
             see({ id: "task-model-inherit", text: lit("Use Ada's own") }),
           ]);
           await shoot(`engine-profile-picker-${tag}`, "dark");
@@ -7268,8 +7413,18 @@ describe("the iOS app", () => {
           await steps(`engine-profile-skills-${tag}`, [
             scrollTo({ id: "profile-AGENTS.md" }, "DOWN", SETTINGS_SCROLL_MS),
             see({ id: "profile-SOUL.md" }),
-            scrollTo({ text: lit("seed, Sows the next row.") }, "DOWN", SETTINGS_SCROLL_MS),
-            see({ text: lit("prune, Cuts back what has overgrown.") }),
+            // At the largest size on a folded Duo, scrolling to seed puts prune's centre under the header.
+            {
+              scrollUntilVisible: {
+                element: prune,
+                direction: "DOWN",
+                timeout: SETTINGS_SCROLL_MS,
+                visibilityPercentage: 50,
+                centerElement: true,
+              },
+            },
+            still,
+            see(prune),
             notSee({ text: ".*review.*" }),
             notSee({ text: "Status unavailable.*" }),
             notSee("Try again"),
@@ -7277,7 +7432,7 @@ describe("the iOS app", () => {
           await shoot(`engine-profile-skills-${tag}`, "dark");
           // The bot's own skill shows its text; the agent's, one line and no text.
           await steps(`engine-profile-skill-own-${tag}`, [
-            tap({ text: lit("prune, Cuts back what has overgrown.") }),
+            tap(prune),
             waitFor({ id: "profile-detail" }, 20_000),
             see("Use when…"),
             waitFor(
@@ -8859,6 +9014,9 @@ describe("the iOS app", () => {
         see({ id: `need-call-${approval}`, text: lit(ENGINE_TO_APPROVE) }),
         waitFor({ id: `recent-${recent}` }),
         waitFor({ id: `recent-${working}`, text: ".*Working.*" }),
+        { swipe: { from: home, direction: "DOWN" } },
+        still,
+        see({ id: `need-${question}` }),
         see(start),
         see({ id: "settings-button" }),
         see({ id: "search-button" }),

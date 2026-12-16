@@ -10,6 +10,8 @@ export type Theme = {
   dark: Palette;
   /** Made or imported on this device, not one of the gallery's own. */
   saved?: true;
+  /** Made by the theme designer here, which refines it rather than starting a new one. */
+  designed?: true;
 };
 
 /** The app's own theme: nothing is painted over the stylesheet. */

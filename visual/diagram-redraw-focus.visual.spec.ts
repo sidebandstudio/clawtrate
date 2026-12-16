@@ -8,7 +8,15 @@
 // through or runs them, so the view closes while the blocks are drawing and no deadline ends a
 // read on its own. The scene is `artifact-diagram` (apps/desktop/src/fixture/bot-files.ts).
 import { test, type Locator, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  pressFileRow,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -33,8 +41,7 @@ const larger = (scope: Locator, label: string) =>
 /** The flowchart report open in the pane, its three flowcharts drawn: the first two's texts. */
 async function flowcharts(page: Page) {
   await openFixture(page, `scene=artifact-diagram&${OTTO_DISK}&panel=closed`, "dark");
-  await opener(page, "disk-flowcharts.md").scrollIntoViewIfNeeded();
-  await opener(page, "disk-flowcharts.md").click();
+  await pressFileRow(page, opener(page, "disk-flowcharts.md"));
   await expect(reader(page)).toHaveAttribute("data-body", "markdown");
   const images = reader(page).locator(".md .md-diagram img");
   await expect(images).toHaveCount(3);

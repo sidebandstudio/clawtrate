@@ -30,7 +30,7 @@ import type { Bubbles } from "./paint.ts";
 import { ThemeDesigner } from "./designer/ThemeDesigner.tsx";
 import { storeHost } from "./designer/store-host.ts";
 import { previewStyle } from "./preview.ts";
-import { appearanceStore, useAppearance, type ModeChoice } from "./store.ts";
+import { appearanceStore, SESSION_LINE, useAppearance, type ModeChoice } from "./store.ts";
 import { themeFileName, themeFileText } from "./theme-file.ts";
 import { ThemeDialog, type ThemeDialogView } from "./ThemeDialog.tsx";
 import { THEMES, type Theme } from "./themes.ts";
@@ -52,7 +52,7 @@ function Segments<T extends string>({
   className,
 }: {
   label: string;
-  choices: ReadonlyArray<{ id: T; name: string; mark: ReactNode }>;
+  choices: ReadonlyArray<{ id: T; name: string; mark?: ReactNode }>;
   value: T;
   onChoose: (id: T) => void;
   className?: string;
@@ -100,6 +100,23 @@ function Segments<T extends string>({
   );
 }
 
+/**
+ * What a card's "…" menu and the dialog report: the words to show, and Undo when it applies.
+ * `session` when it applies in this window but wasn't kept: not a success, so no check mark.
+ */
+type Notice = { text: string; undo?: () => void; session?: true };
+
+const SESSION: Notice = { text: SESSION_LINE, session: true };
+
+/**
+ * Where the page's notice line is shown: the section, while it is open. The mode switch beside the
+ * section's title reports through it too.
+ */
+const noticeLines = new Set<(notice: Notice) => void>();
+const saySession = () => {
+  for (const say of noticeLines) say(SESSION);
+};
+
 /** Light, dark or the system's: beside the section's title. */
 export function AppearanceModes() {
   const { mode } = useAppearance();
@@ -108,7 +125,7 @@ export function AppearanceModes() {
       label="Appearance"
       className="ap-modes"
       value={mode}
-      onChoose={appearanceStore().chooseMode}
+      onChoose={(choice) => appearanceStore().chooseMode(choice) || saySession()}
       choices={(["system", "light", "dark"] as const).map((id) => ({
         id,
         name: MODE_NAMES[id],
@@ -117,9 +134,6 @@ export function AppearanceModes() {
     />
   );
 }
-
-/** What a card's "…" menu and the dialog report: the words to show, and Undo when it applies. */
-type Notice = { text: string; undo?: () => void };
 
 function ThemeMenu({
   theme,
@@ -164,7 +178,7 @@ function ThemeMenu({
       icon: <CopyIcon />,
       onSelect: run(() => {
         const copy = store.duplicateTheme(theme.id);
-        if (copy) onNotice({ text: `Created ${copy.name}` });
+        if (copy) onNotice(store.unkept() ? SESSION : { text: `Created ${copy.name}` });
       }),
     },
     {
@@ -181,8 +195,8 @@ function ThemeMenu({
         label: `Use for ${side} mode`,
         checked: at[side] === theme.id,
         onSelect: run(() => {
-          store.chooseTheme(theme.id, side);
-          onNotice({ text: `${MODE_NAMES[side]} mode uses ${theme.name}` });
+          const kept = store.chooseTheme(theme.id, side);
+          onNotice(kept ? { text: `${MODE_NAMES[side]} mode uses ${theme.name}` } : SESSION);
         }),
       });
   if (theme.saved)
@@ -195,9 +209,9 @@ function ThemeMenu({
         const undo = store.deleteTheme(theme.id);
         if (!undo) return;
         onNotice({
-          text: `Removed ${theme.name}`,
+          ...(undo.kept ? { text: `Removed ${theme.name}` } : SESSION),
           undo: () => {
-            store.restoreTheme(undo);
+            if (!store.restoreTheme(undo)) onNotice(SESSION);
             // The keyboard goes back to the theme it brought back.
             requestAnimationFrame(() =>
               document
@@ -276,11 +290,11 @@ function ThemeCard({
         type="button"
         className="ap-choose"
         aria-pressed={active}
-        onClick={() => store.chooseTheme(theme.id)}
+        onClick={() => store.chooseTheme(theme.id) || onNotice(SESSION)}
       >
         <span>{theme.name}</span>
       </button>
-      {theme.saved && (
+      {theme.saved && store.keeps(theme.id) && (
         <span className="ap-saved" role="img" aria-label="Saved theme" title="Saved theme">
           <BookmarkIcon />
         </span>
@@ -297,7 +311,7 @@ function ThemeCard({
               aria-pressed={used}
               aria-label={`${theme.name}, ${MODE_NAMES[side].toLowerCase()}`}
               title={`${theme.name} · ${MODE_NAMES[side]}`}
-              onClick={() => store.chooseTheme(theme.id, side)}
+              onClick={() => store.chooseTheme(theme.id, side) || onNotice(SESSION)}
             >
               <span className="ap-pearl" data-side={side} aria-hidden="true">
                 <span style={previewStyle(theme[side], side)} />
@@ -337,15 +351,16 @@ function NoticeLine({ notice, onDone }: { notice: Notice & { at: number }; onDon
       onFocus={() => setHeld(true)}
       onBlur={() => setHeld(false)}
     >
-      <CheckIcon />
+      {!notice.session && <CheckIcon />}
       <span>{notice.text}</span>
       {notice.undo && (
         <button
           ref={undo}
           type="button"
           onClick={() => {
-            notice.undo?.();
+            // Cleared first: what Undo says (that it lasts for this session) is the next notice.
             onDone();
+            notice.undo?.();
           }}
         >
           Undo
@@ -359,25 +374,31 @@ function NoticeLine({ notice, onDone }: { notice: Notice & { at: number }; onDon
 const DESIGNER_HOST = storeHost();
 
 export function AppearanceSection() {
-  const { bubbles, saved } = useAppearance();
+  const { bubbles, sidebarPictures, saved } = useAppearance();
+  // Saved means kept on this device: a theme that lasts for this session only isn't counted.
+  const kept = saved.filter((theme) => appearanceStore().keeps(theme.id));
   const [dialog, setDialog] = useState<ThemeDialogView | null>(null);
   const [notice, setNotice] = useState<(Notice & { at: number }) | null>(null);
   const [savedOnly, setSavedOnly] = useState(false);
-  const filtered = savedOnly && saved.length > 0;
+  const filtered = savedOnly && kept.length > 0;
   // Each notice is its own, by count: two in the same millisecond are still two.
   const say = useCallback(
     (next: Notice) => setNotice((was) => ({ ...next, at: (was?.at ?? 0) + 1 })),
     [],
   );
   const clear = useCallback(() => setNotice(null), []);
+  useEffect(() => {
+    noticeLines.add(say);
+    return () => void noticeLines.delete(say);
+  }, [say]);
   return (
     <div className="settings-cards ap-page">
       <ThemeDesigner host={DESIGNER_HOST} />
       <div className="ap-heading">
-        <h4 className="b-group" id="ap-themes">
+        <h4 className="ap-title" id="ap-themes">
           Themes
         </h4>
-        {saved.length > 0 && (
+        {kept.length > 0 && (
           <button
             type="button"
             className="ap-filter"
@@ -387,21 +408,16 @@ export function AppearanceSection() {
             onClick={() => setSavedOnly(!filtered)}
           >
             <BookmarkIcon />
-            {saved.length} saved
+            {kept.length} saved
           </button>
         )}
-        <button
-          type="button"
-          className="button ap-add"
-          data-size="sm"
-          onClick={() => setDialog({ kind: "add" })}
-        >
+        <button type="button" className="ap-add" onClick={() => setDialog({ kind: "add" })}>
           <PlusIcon />
           Add theme
         </button>
       </div>
       <ul className="ap-grid" aria-labelledby="ap-themes">
-        {(filtered ? saved : [...saved, ...THEMES]).map((theme) => (
+        {(filtered ? kept : [...saved, ...THEMES]).map((theme) => (
           <ThemeCard
             key={theme.id}
             theme={theme}
@@ -410,27 +426,38 @@ export function AppearanceSection() {
           />
         ))}
       </ul>
-      <div className="facts settings-card ap-messages">
-        <div className="b-row">
-          <span>Your messages</span>
-          <Segments<Bubbles>
-            label="Your messages"
-            value={bubbles}
-            onChoose={appearanceStore().chooseBubbles}
-            choices={[
-              { id: "accent", name: "Accent", mark: <i data-fill="accent" /> },
-              { id: "neutral", name: "Neutral", mark: <i data-fill="neutral" /> },
-            ]}
-          />
-        </div>
+      <div className="ap-messages">
+        <h4 className="ap-title">Your messages</h4>
+        <Segments<Bubbles>
+          label="Your messages"
+          value={bubbles}
+          onChoose={(choice) => appearanceStore().chooseBubbles(choice) || say(SESSION)}
+          choices={[
+            { id: "accent", name: "Accent", mark: <i data-fill="accent" /> },
+            { id: "neutral", name: "Neutral", mark: <i data-fill="neutral" /> },
+          ]}
+        />
+      </div>
+      <div className="ap-messages">
+        <h4 className="ap-title">Sidebar pictures</h4>
+        <Segments<typeof sidebarPictures>
+          label="Sidebar pictures"
+          value={sidebarPictures}
+          onChoose={(choice) => appearanceStore().chooseSidebarPictures(choice) || say(SESSION)}
+          choices={[
+            { id: "small", name: "Small" },
+            { id: "medium", name: "Medium" },
+            { id: "large", name: "Large" },
+          ]}
+        />
       </div>
       {notice && <NoticeLine key={notice.at} notice={notice} onDone={clear} />}
       {dialog && (
         <ThemeDialog
           view={dialog}
-          onClose={(text) => {
+          onClose={(notice) => {
             setDialog(null);
-            if (text) say({ text });
+            if (notice) say(notice);
           }}
         />
       )}

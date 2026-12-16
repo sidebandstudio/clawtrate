@@ -57,10 +57,35 @@ describe("the appearance store", () => {
       light: "clawtrate",
       dark: "clawtrate",
       bubbles: "accent",
+      sidebarPictures: "medium",
       saved: [],
     });
     expect(page.dataset).toMatchObject({ theme: "dark", palette: "clawtrate" });
     expect(page.style.size).toBe(0);
+  });
+
+  it("keeps the sidebar picture size on this device", () => {
+    const here = device();
+    const page = here.host();
+    const store = createAppearanceStore(page.host);
+    store.start();
+    expect(store.chooseSidebarPictures("large")).toBe(true);
+    expect(page.dataset.sidebarPictures).toBe("large");
+    expect(createAppearanceStore(here.host().host).get().sidebarPictures).toBe("large");
+  });
+
+  it("retries a sidebar picture size that storage refused, then leaves it saved", () => {
+    const here = device();
+    const { host } = here.host();
+    const write = vi.spyOn(host, "write").mockImplementationOnce(() => {});
+    const store = createAppearanceStore(host);
+    expect(store.chooseSidebarPictures("large")).toBe(false);
+    expect(store.get().sidebarPictures).toBe("large");
+    expect(store.chooseSidebarPictures("large")).toBe(true);
+    expect(createAppearanceStore(here.host().host).get().sidebarPictures).toBe("large");
+    write.mockClear();
+    expect(store.chooseSidebarPictures("large")).toBe(true);
+    expect(write).not.toHaveBeenCalled();
   });
 
   it("repaints at once for a chosen theme, and keeps it across a restart", () => {
@@ -226,7 +251,7 @@ const LIGHT_SIX = { ...SIX, background: "#f7f4ec", sidebar: "#efe9dc", text: "#1
 const DRAFT = { name: "Harbour", light: LIGHT_SIX, dark: SIX };
 const PLAIN = /^(?:#[0-9a-f]{6}(?:[0-9a-f]{2})?|transparent)$/;
 
-describe("themes made on this device", () => {
+describe("F-774: themes made on this device", () => {
   it("keeps a theme across a restart, and uses it", () => {
     const here = device();
     const store = createAppearanceStore(here.host().host);
@@ -373,6 +398,60 @@ describe("themes made on this device", () => {
     store.start();
     expect(store.get()).toMatchObject({ saved: [], light: "clawtrate", dark: "clawtrate" });
     expect(page.style.size).toBe(0);
+  });
+});
+
+describe("F-775: Undo for a pick", () => {
+  it("steps back through themes picked and modes chosen, one write each, newest first", () => {
+    const here = device();
+    const store = createAppearanceStore(here.host().host);
+    expect(store.picks()).toEqual([]);
+    store.chooseTheme("ember");
+    store.chooseMode("light");
+    store.chooseTheme("ocean", "dark");
+    expect(store.picks().map((each) => each.kind)).toEqual(["theme", "mode", "theme"]);
+    const writes: string[] = [];
+    const listen = store.subscribe(() => writes.push(JSON.stringify(store.get())));
+    store.undoPick();
+    expect(store.get()).toMatchObject({ mode: "light", light: "ember", dark: "ember" });
+    expect(writes).toHaveLength(1);
+    store.undoPick();
+    expect(store.get()).toMatchObject({ mode: "dark", light: "ember", dark: "ember" });
+    store.undoPick();
+    expect(store.get()).toMatchObject({ mode: "dark", light: "clawtrate", dark: "clawtrate" });
+    expect(store.picks()).toEqual([]);
+    listen();
+    expect(here.storage.get("theme")).toBe("dark");
+  });
+
+  it("is cleared by a theme kept, edited, imported or removed, whose own Undo it then is", () => {
+    const store = createAppearanceStore(device().host().host);
+    store.chooseTheme("ember");
+    const kept = store.keepDraft(DRAFT);
+    if (!kept.ok) throw new Error(kept.line);
+    expect(store.picks()).toEqual([]);
+    // Your messages' fill isn't a pick, and leaves the picks as they are.
+    store.chooseTheme("ocean");
+    store.chooseBubbles("neutral");
+    expect(store.picks()).toHaveLength(1);
+  });
+
+  it("keeps whether the theme designer made a theme, across a restart", () => {
+    const here = device();
+    const store = createAppearanceStore(here.host().host);
+    const made = store.keepDraft(DRAFT, undefined, { designed: true });
+    const plain = store.keepDraft({ ...DRAFT, name: "Plain" });
+    if (!made.ok || !plain.ok) throw new Error("not kept");
+    // Edited by hand, it is still the designer's.
+    const { designed: _made, ...edited } = made.theme;
+    store.saveTheme({ ...edited, name: "Harbour edited" });
+    const restarted = createAppearanceStore(here.host().host);
+    const saved = restarted.get().saved;
+    expect(saved.find((theme) => theme.id === made.theme.id)).toMatchObject({
+      name: "Harbour edited",
+      designed: true,
+    });
+    expect(saved.find((theme) => theme.id === plain.theme.id)?.designed).toBeUndefined();
   });
 });
 

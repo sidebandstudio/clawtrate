@@ -20,7 +20,7 @@ const field = (page: Page) => page.getByTestId("composer-input");
 const shelf = (page: Page) => page.getByTestId("shelf-row");
 const tasksOf = (page: Page, bot: string) => page.getByRole("list", { name: `${bot}'s tasks` });
 const botRow = (page: Page, bot: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}\\b`) });
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}(,|$)`) });
 const said = (page: Page, text: string) => transcript(page).getByText(text, { exact: true });
 
 /** The scripted replies: to a message that asks for nothing, to an approval, to a question. */
@@ -357,9 +357,7 @@ test("F-058: two tasks of one bot run at the same time", async ({ page }) => {
   await newBot(page, "Sedum");
   await send(page, "Please wait");
   await expect(said(page, "Working on it.")).toBeVisible();
-  // New task is the open bot's, at the head of its tasks.
-  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", /^New task for Sedum /);
-  await page.getByTestId("new-task-row").click();
+  await page.getByRole("button", { name: "New task with Sedum", exact: true }).click();
   await expect(said(page, "Working on it.")).toHaveCount(0);
   await send(page, "Second of two at once.");
   // The second is answered and done while the first still runs.

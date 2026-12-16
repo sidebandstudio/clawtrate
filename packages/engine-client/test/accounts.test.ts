@@ -226,6 +226,20 @@ describe("accounts' words on the engine", () => {
   });
 });
 
+it("F-775: refreshes accounts when only a named subscription's model list changes", () => {
+  const shell = (modelsAt: number) =>
+    shellOf(
+      [subscription("codex", { id: "work", isDefault: false, modelsListed: true, modelsAt })],
+      [agentRow("codex")],
+    );
+  const before = shell(10);
+  const first = foldAccounts(welcomedOn(MAC), before, READ, 10);
+  expect(foldAccounts(first, before, READ, 11, before.subscriptions)).toBe(first);
+  const after = foldAccounts(first, shell(12), READ, 12, before.subscriptions);
+  expect(after.accounts.readAt).toBe(12);
+  expect(after.accounts.models).toBe(first.accounts.models);
+});
+
 describe("accounts on the engine", () => {
   it("lists each default subscription as an account with the agent's default model", async () => {
     const { address } = await engine([]);

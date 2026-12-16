@@ -613,12 +613,16 @@ test.describe("the status line", () => {
       }),
     );
     expect(still.flat().every((name) => name === "none")).toBe(true);
-    // The working state still shows: the arc is held in place.
+    // The working state still shows: the creature holds still at its open laptop.
+    const presence = page.locator(".status-line .presence");
     expect(
-      await page
-        .locator(".status-line .presence")
-        .evaluate((el) => getComputedStyle(el, "::before").opacity),
-    ).toBe("1");
+      await presence
+        .locator("svg.creature *")
+        .evaluateAll((all) => all.filter((el) => getComputedStyle(el).animationName !== "none")),
+    ).toHaveLength(0);
+    const desk = presence.locator('[data-part="desk"]');
+    expect(await desk.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+    expect(await desk.evaluate((el) => getComputedStyle(el).scale)).toBe("none");
     // A reply that arrives whole takes the dots' place at once: no fade.
     await open(page, "run-streaming", "&motion=reduce");
     await expect(page.getByTestId("reply-writing")).toBeVisible();

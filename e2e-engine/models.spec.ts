@@ -13,6 +13,7 @@ import type { AgentModel } from "../packages/agents/src/index.ts";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { HELLO, startModelEngine, type ModelEngine } from "./model-engine.ts";
 import { command, seedBot } from "./seed.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const GPT6: AgentModel = {
   id: "gpt-6",
@@ -106,7 +107,7 @@ const tasksOf = async (botId: string) =>
   (await tasksNow(botId)).filter((each) => each.isMain !== true).map((each) => each.key);
 
 const botRow = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
 
 /**
  * Presses Refresh in the open Model menu, waiting out each answer, until one says `line`: the
@@ -174,7 +175,7 @@ test("F-042 F-043: a bot's effort is one of its model's levels, chosen in its se
     await botRow(page, "Juniper").click();
     if (!(await page.getByTestId("work-panel").isVisible()))
       await page.keyboard.press("ControlOrMeta+\\");
-    await page.getByRole("button", { name: "Bot settings" }).click();
+    await openBotSettings(page);
     const settings = page.getByTestId("bot-settings");
     await expect(settings).toBeVisible();
     return settings;
@@ -223,9 +224,7 @@ async function turn(page: Page, text: string) {
 /** A new task of Bracken's from the rail's New menu, open with its Details; its key. */
 async function newTask(page: Page): Promise<string> {
   await botRow(page, "Bracken").click();
-  // New task is the open bot's, at the head of its tasks.
-  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", /^New task for Bracken /);
-  await page.getByTestId("new-task-row").click();
+  await page.getByRole("button", { name: "New task with Bracken", exact: true }).click();
   await expect(page.getByTestId("composer-input")).toBeFocused();
   await turn(page, "Say hello");
   const current = page

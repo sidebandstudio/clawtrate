@@ -1,4 +1,6 @@
 import {
+  initialState,
+  type ClawtrateBridge,
   type DesktopUpdateFailure,
   type DesktopUpdateSnapshot,
   type DesktopUpdateState,
@@ -7,6 +9,7 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
 import { filledUpdate, Updates, showUpdateFooter } from "../src/Updates.tsx";
 import { versionLabel } from "../src/version-label.ts";
 import {
@@ -32,6 +35,15 @@ const snapshot: DesktopUpdateSnapshot = {
   lastAttempt: null,
   install: { kind: "unavailable-in-this-build", reason: "no-verified-download" },
 };
+/** Not on the engine: its update says nothing on this page. */
+const withBridge = (children: ReturnType<typeof createElement>) =>
+  createElement(BridgeProvider, {
+    bridge: {
+      getState: () => initialState,
+      subscribe: () => () => {},
+    } as unknown as ClawtrateBridge,
+    children,
+  });
 function render(
   state: DesktopUpdateState,
   extra: Partial<DesktopUpdateSnapshot> = {},
@@ -39,19 +51,21 @@ function render(
 ) {
   const s = { ...snapshot, ...extra, state };
   const html = renderToStaticMarkup(
-    createElement(Updates, {
-      pending: pending ?? s.pendingTrack,
-      snapshot: s,
-      localChoice: null,
-      working: false,
-      message: null,
-      retryRead: async () => {},
-      chooseTrack: async () => {},
-      check: async () => {},
-      restart: async () => {},
-      download: async () => {},
-      setBackgroundDownload: async () => {},
-    }),
+    withBridge(
+      createElement(Updates, {
+        pending: pending ?? s.pendingTrack,
+        snapshot: s,
+        localChoice: null,
+        working: false,
+        message: null,
+        retryRead: async () => {},
+        chooseTrack: async () => {},
+        check: async () => {},
+        restart: async () => {},
+        download: async () => {},
+        setBackgroundDownload: async () => {},
+      }),
+    ),
   ).replaceAll("&#x27;", "'");
   return {
     html,
@@ -747,25 +761,27 @@ it("F-231: offers background downloads only where Download itself is offered", (
 
 it("Settings › Updates as cards: one card, this build and its action first, Credits and licenses last", () => {
   const html = renderToStaticMarkup(
-    createElement(Updates, {
-      pending: null,
-      snapshot: {
-        ...snapshot,
-        state: { kind: "offered", version: "1.1.0", releaseDate: "2026-10-01", offerId: "o" },
-        build: { releaseDate: "2026-10-01T00:00:00Z", commit: "abc" },
-        whatsNew: { coming: [{ version: "1.1.0", items: ["New (#2)"] }], running: ["Old (#1)"] },
-      },
-      localChoice: null,
-      working: false,
-      message: null,
-      retryRead: async () => {},
-      chooseTrack: async () => {},
-      check: async () => {},
-      restart: async () => {},
-      download: async () => {},
-      setBackgroundDownload: async () => {},
-      last: createElement("div", { id: "last-row" }, "Credits and licenses"),
-    }),
+    withBridge(
+      createElement(Updates, {
+        pending: null,
+        snapshot: {
+          ...snapshot,
+          state: { kind: "offered", version: "1.1.0", releaseDate: "2026-10-01", offerId: "o" },
+          build: { releaseDate: "2026-10-01T00:00:00Z", commit: "abc" },
+          whatsNew: { coming: [{ version: "1.1.0", items: ["New (#2)"] }], running: ["Old (#1)"] },
+        },
+        localChoice: null,
+        working: false,
+        message: null,
+        retryRead: async () => {},
+        chooseTrack: async () => {},
+        check: async () => {},
+        restart: async () => {},
+        download: async () => {},
+        setBackgroundDownload: async () => {},
+        last: createElement("div", { id: "last-row" }, "Credits and licenses"),
+      }),
+    ),
   ).replaceAll("&#x27;", "'");
   expect(html.match(/class="facts settings-card updates-card"/g)).toHaveLength(1);
   const at = (needle: string) => {

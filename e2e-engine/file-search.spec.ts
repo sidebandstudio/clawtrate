@@ -273,7 +273,7 @@ async function searchFor(page: Page, text: string) {
   await page.goto(host.url);
   const list = page.getByTestId("bot-list");
   for (const name of NAMES)
-    await expect(list.getByRole("button", { name: new RegExp(`^${name}\\b`) })).toBeVisible({
+    await expect(list.getByRole("button", { name: new RegExp(`^${name}(,|$)`) })).toBeVisible({
       timeout: 20_000,
     });
   await page.keyboard.press("ControlOrMeta+K");
@@ -298,7 +298,9 @@ test("F-033: a search waits for another view's Files tab on the same connection,
 }) => {
   const from = proxy.reads.length;
   await page.goto(host.url);
-  await expect(page.getByTestId("bot-list").getByRole("button", { name: /^Sage\b/ })).toBeVisible({
+  await expect(
+    page.getByTestId("bot-list").getByRole("button", { name: /^Sage(,|$)/ }),
+  ).toBeVisible({
     timeout: 20_000,
   });
   // Another view's Files tab reads Sage's folder; its answer is held, so the read is still out.

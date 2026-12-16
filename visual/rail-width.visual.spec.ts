@@ -13,7 +13,7 @@ const rail = (page: Page) => page.getByRole("navigation", { name: "Bots" });
 const railWidth = async (page: Page) => Math.round((await rail(page).boundingBox())!.width);
 const kept = (page: Page) => page.evaluate(() => localStorage.getItem("clawtrate.railWidth"));
 const bot = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 
 /** Press on the edge's middle and move the pointer to `to`, in steps, then let go there. */
 async function drag(page: Page, to: number, { release = true, steps = 12 } = {}) {
@@ -147,13 +147,13 @@ test.describe("the sidebar's width, desktop", () => {
       const box = (await each.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(72);
     }
-    // Search, the fold, New task and Add a bot stack above the bots; Routines, the gateway and
+    // The fold, Search, New task and Add a bot stack above the bots; Routines, the gateway and
     // Settings below them (on a connection that writes, so New task and + are there too).
     await openFixture(page, `scene=rail-write&${OTTO_DISK}`);
     expect(await railWidth(page)).toBe(72);
     const firstBot = (await rail(page).locator(".bot, .pin").first().boundingBox())!;
     let below = 0;
-    for (const name of ["Search", "Expand sidebar", "New task", "Add a bot"]) {
+    for (const name of ["Expand sidebar", "Search", "New task", "Add a bot"]) {
       const button = rail(page).getByRole("button", { name, exact: true });
       const box = (await button.boundingBox())!;
       expect(box.y, name).toBeGreaterThanOrEqual(below);

@@ -154,6 +154,26 @@
   min-width: 68px;
 }
 
+/* Before any edit Cancel is plain words and Save a muted pill; with changes, Save is in the accent,
+   as the app's other primary actions in a form are. */
+.ins-sheet footer .button[data-variant="quiet"] {
+  color: var(--text);
+}
+
+.ins-sheet footer .button[data-variant="quiet"]:disabled {
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.ins-sheet footer .button[data-variant="primary"]:enabled {
+  background: var(--accent);
+  color: var(--accent-on);
+}
+
+.ins-sheet footer .button[data-variant="primary"]:enabled:hover {
+  background: var(--accent-strong);
+}
+
 /* Read only: the lock and the reason on the sheet's own fill, apart from a field. */
 .ins-sheet:not([data-editable]) {
   border-style: dashed;
@@ -217,6 +237,12 @@
 
 .ins-guidance p {
   margin: 0 0 8px;
+}
+
+/* The guide drawn as Markdown: its headings a step above the text, not the size of a message's. */
+.ins-guidance .md :is(h1, h2, h3, h4) {
+  font-size: var(--text-md);
+  color: var(--text);
 }
 
 .ins-guidance pre {
@@ -284,6 +310,13 @@
 @media (prefers-reduced-motion: reduce) {
   .ins-guidance-chevron {
     transition: none;
+  }
+}
+
+/* One pane: the Work pane already fills the window, so there is nothing to expand. */
+@container app (max-width: 687px) {
+  .ins-wide {
+    display: none;
   }
 }
 

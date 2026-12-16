@@ -2,7 +2,10 @@
 // engine in this process.
 import { ActiveRunError, MAX_HISTORY_ITEMS, tasksUnderBot, type Task } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import type { EngineClient } from "../src/client.ts";
+import { TASK_LIST_COMMANDS } from "../src/commands/task-list.ts";
 import { NO_SUCH_TASK } from "../src/fold/transcript.ts";
+import { EngineRefusal } from "../src/requests.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const row = (me: Peer, botId: string, key: string): Task | undefined =>
@@ -312,5 +315,36 @@ describe("the task list on the engine", () => {
     const found = await me.apply({ type: "searchMessages", query: "carrot", botId: null });
     expect(found.hits.map((hit) => hit.sessionKey)).toEqual([kept]);
     expect(found.archivedExcluded).toBe(1);
+  });
+});
+
+describe("F-770: an archive the engine refuses", () => {
+  /** `archiveTask` on a client whose engine refuses `task.archive` with `refusal`. */
+  const archive = (refusal: EngineRefusal) => {
+    const client = {
+      state: { connection: { gatewayId: "engine-1", target: 1 } },
+      command: () => Promise.reject(refusal),
+    } as unknown as EngineClient;
+    const command = { type: "archiveTask", key: "t1", stop: false, stamp: stamp(client) } as const;
+    return TASK_LIST_COMMANDS.archiveTask(command, { client } as never);
+  };
+
+  it("is a working task's by its kind, whatever its words", async () => {
+    for (const words of ["That task has a turn running.", "Some newer sentence."]) {
+      await expect(
+        archive(new EngineRefusal(words, undefined, undefined, "active-run")),
+      ).rejects.toBeInstanceOf(ActiveRunError);
+    }
+  });
+
+  it("fallback for an engine that sends no kind: a working task's by one of its two sentences", async () => {
+    for (const words of ["That task has a turn running.", "That task has a question open."]) {
+      await expect(archive(new EngineRefusal(words))).rejects.toBeInstanceOf(ActiveRunError);
+    }
+  });
+
+  it("is the engine's own refusal with neither", async () => {
+    const refusal = new EngineRefusal("That task does not exist.");
+    await expect(archive(refusal)).rejects.toBe(refusal);
   });
 });

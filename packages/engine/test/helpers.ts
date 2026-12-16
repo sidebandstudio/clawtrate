@@ -4,9 +4,14 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
-/** Permissions weren't kept before migration 49. Each earlier record builds on this one. */
+export const BEFORE_QUOTES = "ALTER TABLE messages DROP COLUMN quotes_json;";
+/** Refusals' kinds weren't kept before migration 50. Each earlier record builds on this one. */
+export const BEFORE_REFUSAL_KINDS =
+  BEFORE_QUOTES + " ALTER TABLE receipts DROP COLUMN refused_kind;";
+/** Permissions weren't kept before migration 49. */
 export const BEFORE_COMPUTER =
-  "ALTER TABLE bots DROP COLUMN can_use_mac; ALTER TABLE tasks DROP COLUMN can_use_mac;";
+  BEFORE_REFUSAL_KINDS +
+  " ALTER TABLE bots DROP COLUMN can_use_mac; ALTER TABLE tasks DROP COLUMN can_use_mac;";
 export const BEFORE_ANSWERS = BEFORE_COMPUTER + " ALTER TABLE messages DROP COLUMN answers_json;";
 
 /**

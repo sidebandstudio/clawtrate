@@ -14,7 +14,7 @@ const runRows = (page: Page, bot: string) =>
 const openBot = (page: Page, bot: string) =>
   page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
     .click();
 
 test.use(contextFor(SIZES[0]!));
@@ -35,6 +35,7 @@ test("F-563: a routine's runs are not rows in its bot's tasks until Show session
   await expect(page.getByTestId("bot").first()).toBeVisible();
   // Otto's and Marlow's routines ran in the last day. By default the rail lists only a run that
   // failed, which the person needs to know about, and it opens that run.
+  await page.getByRole("button", { name: "Show 12 more" }).click();
   await expect(runRows(page, "Otto")).toHaveCount(1);
   await expect(runRows(page, "Otto")).toHaveAttribute("data-state", "failed");
   await expect(runRows(page, "Otto")).toHaveAccessibleName(
@@ -64,12 +65,12 @@ test("F-563: a routine's runs are not rows in its bot's tasks until Show session
   await expect(runRows(page, "Marlow")).toHaveCount(1);
 });
 
-test("F-563: the Archived group lists another tool's archived session once the switch is on, and leaves it out again when off", async ({
+test("F-563: the Settled group lists another tool's settled session once the switch is on, and leaves it out again when off", async ({
   page,
 }) => {
   await openFixture(page, "scene=rail-write&bot=otto", "light");
-  await page.getByRole("button", { name: "Archived" }).click();
-  const archived = page.getByRole("list", { name: "Otto's archived tasks" });
+  await page.getByRole("button", { name: "Settled" }).click();
+  const archived = page.getByRole("list", { name: "Otto's settled tasks" });
   await expect(archived.getByTestId("archived-task")).toHaveCount(2);
   // The open group reads the list again when the switch changes.
   await showOthers(page, true);

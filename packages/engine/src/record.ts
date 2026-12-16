@@ -35,6 +35,7 @@ import type {
 import { createWorker, type Worker, type WorkerOptions } from "./worker.ts";
 
 export interface RecordOptions {
+  botsRoot?: string;
   /** Added to the built-in deciders, by command kind. */
   deciders?: Record<string, Decider>;
   /** Added to the built-in projectors, by event kind. */
@@ -65,12 +66,15 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   error: row.error === null ? null : String(row.error),
   made: JSON.parse(String(row.made_json)) as string[],
   refusedFor: row.refused_for == null ? null : String(row.refused_for),
+  // Only a kind this engine knows: anything else in the column answers with no kind.
+  refusedKind: row.refused_kind === "active-run" ? "active-run" : null,
 });
 
 export class EngineRecord {
   /** Made when the record was created and kept with it. */
   readonly engineId: string;
   readonly #db: DatabaseSync;
+  readonly #botsRoot: string | undefined;
   readonly #deciders: Record<string, Decider>;
   readonly #projectors: Record<string, Projector>;
   readonly #newId: () => string;
@@ -82,6 +86,7 @@ export class EngineRecord {
 
   constructor(db: DatabaseSync, options: RecordOptions) {
     this.#db = db;
+    this.#botsRoot = options.botsRoot;
     this.#deciders = { ...DECIDERS, ...options.deciders };
     this.#projectors = { ...PROJECTORS, ...options.projectors };
     this.#newId = options.newId ?? randomUUID;
@@ -167,7 +172,7 @@ export class EngineRecord {
           this.#db,
           withCheckIns(
             this.#db,
-            listBotRows(this.#db).map((bot) => ({
+            listBotRows(this.#db, this.#botsRoot).map((bot) => ({
               ...toShellBot(bot),
               ...(computer && bot.worksOn === null && { canUseMac: bot.canUseMac }),
             })),
@@ -194,6 +199,15 @@ export class EngineRecord {
   /** The device sessions and the sharing switch, which no command or event touches. */
   deviceRows(): DeviceRows {
     return deviceRows(this.#db);
+  }
+
+  /** Whether a turn is running or queued: what an engine's restart would stop. */
+  turnsRunning(): boolean {
+    return (
+      this.#db
+        .prepare("SELECT 1 FROM turns WHERE status IN ('queued', 'running') LIMIT 1")
+        .get() !== undefined
+    );
   }
 
   /** The machines bots work on that some bot works on, by their sessions' ids. */
@@ -236,7 +250,7 @@ export class EngineRecord {
 
   /** Reads the state as a decider sees it, in one read. */
   view<T>(read: (state: StateView) => T): T {
-    return transaction(this.#db, () => read(stateView(this.#db)), "DEFERRED");
+    return transaction(this.#db, () => read(stateView(this.#db, this.#botsRoot)), "DEFERRED");
   }
 
   follow(cursor: FollowCursor): FollowResult {
@@ -305,18 +319,19 @@ export class EngineRecord {
     if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
     // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
     const made: string[] = [];
-    const decision = decide(stateView(db), command, () => {
+    const decision = decide(stateView(db, this.#botsRoot), command, () => {
       const id = this.#newId();
       made.push(id);
       return id;
     });
     const settle = db.prepare(
       `UPDATE receipts SET status = ?, error = ?, result_sequence = ?, made_json = ?,
-         refused_for = ? WHERE command_id = ?`,
+         refused_for = ?, refused_kind = ? WHERE command_id = ?`,
     );
     if ("refused" in decision) {
-      const { refused, refusedFor = null } = decision;
-      settle.run("refused", refused, log.headSequence(db), "[]", refusedFor, command.id);
+      const { refused, refusedFor = null, refusedKind = null } = decision;
+      const head = log.headSequence(db);
+      settle.run("refused", refused, head, "[]", refusedFor, refusedKind, command.id);
       return {
         result: { committed: true, receipt: this.#receipt(command.id), events: [] },
         queued: false,
@@ -336,7 +351,15 @@ export class EngineRecord {
     for (const effect of decision.effects) {
       enqueueEffect(db, this.#newId(), command.id, effect, command.at);
     }
-    settle.run("accepted", null, log.headSequence(db), JSON.stringify(made), null, command.id);
+    settle.run(
+      "accepted",
+      null,
+      log.headSequence(db),
+      JSON.stringify(made),
+      null,
+      null,
+      command.id,
+    );
     return {
       result: { committed: true, receipt: this.#receipt(command.id), events },
       queued: decision.effects.length > 0,

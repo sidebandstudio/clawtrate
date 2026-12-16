@@ -111,7 +111,10 @@ describe("a bot's main task", () => {
     checkMainTasks(record, 1000);
     const old = mainOf(record, "bot-1").id;
     for (const kind of ["task.archive", "task.delete"]) {
-      expect(run(record, kind, { taskId: old }).receipt.error).toBe(MAIN_TASK_STAYS);
+      expect(run(record, kind, { taskId: old }).receipt).toMatchObject({
+        error: MAIN_TASK_STAYS,
+        refusedKind: null,
+      });
     }
     expect(run(record, "task.pin", { taskId: old, pinned: true }).receipt.status).toBe("accepted");
 

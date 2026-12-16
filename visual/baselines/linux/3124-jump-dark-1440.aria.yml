@@ -1,0 +1,129 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Animation timing"
+              - button "Settle Animation timing"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Animation timing. Show details.": Otto ·Animation timing
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Animation timing" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:40 PM
+    - group "You":
+      - paragraph: How should the animation start?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: At the start, bubbles drift up. When the light fades, bubbles drift up again.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group "You":
+      - paragraph: What controls the timing?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Try these values.
+      - code: speed = 2 delay = 4
+      - button "Copy the text"
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group "Otto":
+      - paragraph: Here is the timing for each frame.
+      - list:
+        - listitem: Frame 1 at 250 ms
+        - listitem: Frame 2 at 500 ms
+        - listitem: Frame 3 at 750 ms
+        - listitem: Frame 4 at 1000 ms
+        - listitem: Frame 5 at 1250 ms
+        - listitem: Frame 6 at 1500 ms
+        - listitem: Frame 7 at 1750 ms
+        - listitem: Frame 8 at 2000 ms
+        - listitem: Frame 9 at 2250 ms
+        - listitem: Frame 10 at 2500 ms
+        - listitem: Frame 11 at 2750 ms
+        - listitem: Frame 12 at 3000 ms
+        - listitem: Frame 13 at 3250 ms
+        - listitem: Frame 14 at 3500 ms
+        - listitem: Frame 15 at 3750 ms
+        - listitem: Frame 16 at 4000 ms
+        - listitem: Frame 17 at 4250 ms
+        - listitem: Frame 18 at 4500 ms
+        - listitem: Frame 19 at 4750 ms
+        - listitem: Frame 20 at 5000 ms
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "Otto bubbles drift up"
+    - paragraph: Slow down here.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - status
+  - button "Back"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- status

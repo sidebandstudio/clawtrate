@@ -20,6 +20,7 @@ import {
 } from "./accounts-engine.ts";
 import { STARTER_BOTS } from "../packages/core/src/starter-bots.ts";
 import { command } from "./seed.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 /** The ask New bot sends a bot made with a job, as its first message (`MADE_SETUP_ASK`). */
 const SETUP_ASK = "Set yourself up for the job you were made for.";
@@ -71,11 +72,11 @@ test("F-679: a bot moved to Claude Code from its Runs on sheet is on Claude Code
 
     await page
       .getByTestId("bot-list")
-      .getByRole("button", { name: /^Tamsin\b/ })
+      .getByRole("button", { name: /^Tamsin(,|$)/ })
       .click();
     if (!(await page.getByTestId("work-panel").isVisible()))
       await page.keyboard.press("ControlOrMeta+\\");
-    await page.getByRole("button", { name: "Bot settings" }).click();
+    await openBotSettings(page);
     const settings = page.getByTestId("bot-settings");
     const runsOn = settings.locator('[data-bs="subscription"]');
     await expect(runsOn).toHaveAccessibleName(/^Runs on, Codex\b/);
@@ -157,7 +158,7 @@ test("F-034 F-472 F-476: New bot lists two named subscriptions of one agent, mak
 
     // Its first turn is the ask New bot sends a bot made with a job, and nothing else is sent.
     await expect(
-      page.getByTestId("bot-list").getByRole("button", { name: /^Wrenna\b/ }),
+      page.getByTestId("bot-list").getByRole("button", { name: /^Wrenna(,|$)/ }),
     ).toHaveAttribute("aria-current", "true");
     const transcript = page.getByTestId("transcript");
     await expect(transcript.locator('.msg[data-role="user"]')).toHaveText([SETUP_ASK]);
@@ -459,7 +460,7 @@ test("F-676: the first New bot with Sol and Keeper ticked makes three bots, each
     // Keeper's empty conversation says what to ask it, from its starter's job.
     await page
       .getByTestId("bot-list")
-      .getByRole("button", { name: /^Keeper\b/ })
+      .getByRole("button", { name: /^Keeper(,|$)/ })
       .click();
     await expect(
       page.getByText("Ask Keeper about its machine’s disks, logs and backups.", { exact: true }),

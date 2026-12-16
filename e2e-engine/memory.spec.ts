@@ -8,6 +8,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
 import { seedBot, seedReadMemory, seedWriteMemory } from "./seed.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const original = "Keep a weekly release log.";
 const revised = "Update the release log on Friday.";
@@ -33,7 +34,7 @@ async function openMemory(page: Page) {
   await page.goto(own.url);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Otto\b/ })
+    .getByRole("button", { name: /^Otto(,|$)/ })
     .click();
   const pane = page.getByTestId("work-panel");
   // The conversation's own button says whether the panel is open, once the bot's page is drawn.
@@ -41,7 +42,7 @@ async function openMemory(page: Page) {
   await expect(toggle).toBeVisible();
   if ((await toggle.getAttribute("aria-label")) === "Show work panel") await toggle.click();
   await expect(pane).toBeVisible();
-  await pane.getByRole("button", { name: "Bot settings" }).click();
+  await openBotSettings(page);
   await page.getByRole("button", { name: "Memory", exact: true }).click();
   const memory = page.getByTestId("memory-page");
   await expect(memory.getByRole("heading", { name: "What Otto remembers" })).toBeVisible();
@@ -129,9 +130,7 @@ test("F-216 F-375: a new task's agent is given the memory the bot holds, without
 }) => {
   await openMemory(page);
   await page.getByRole("button", { name: "Hide work panel" }).click();
-  // New task is the open bot's, at the head of its tasks.
-  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", /^New task for Otto /);
-  await page.getByTestId("new-task-row").click();
+  await page.getByRole("button", { name: "New task with Otto", exact: true }).click();
   // The main chat's composer has focus too: only the new task's row says it has opened.
   await expect(
     page

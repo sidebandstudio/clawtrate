@@ -29,7 +29,7 @@ const palette = (page: Page) => page.evaluate(() => document.documentElement.dat
 
 for (const size of [WIDE, PHONE]) {
   for (const theme of ["dark", "light"] as const) {
-    test.describe(`theme editing ${size.name} ${theme}`, () => {
+    test.describe(`F-774: theme editing ${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
 
       test("Add theme: Custom colors previews as it changes and Cancel puts the theme back", async ({

@@ -151,6 +151,35 @@ const BASELINES: Array<{ scene: string; rows: string; prepare?: (page: Page) => 
 ];
 
 for (const size of SIZES) {
+  if (size.name === "1440" || size.phone) {
+    test.describe(`opened actions ${size.name} dark`, () => {
+      test.use(contextFor(size));
+
+      test("F-090: the run id has the card's round copy button", async ({ page }) => {
+        await open(page, "actions-long", "dark");
+        await line(page.getByTestId("run-line")).click();
+        const copy = page.getByRole("button", { name: "Copy run id" });
+        await expect(copy).toHaveCSS("border-radius", "50%");
+        await expect(copy).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        await expect(copy).toHaveCSS("width", size.phone ? "32px" : "24px");
+        await settle(page);
+        await expect(page).toHaveScreenshot(`actions-run-record-dark-${size.name}.png`);
+      });
+
+      test("F-293: an edit shows its path once beside Open file", async ({ page }) => {
+        await open(page, "actions-long", "dark");
+        const fold = cards(page).filter({ hasText: "Edited 2 files" });
+        await line(fold).click();
+        const edit = fold.locator(".step").first();
+        await line(edit).click();
+        const panel = edit.getByRole("tabpanel");
+        await expect(panel.locator(".step-file-link code")).toHaveText("house/heat-pump.md");
+        await expect(panel.getByText("house/heat-pump.md", { exact: true })).toHaveCount(1);
+        await atReadingLine(line(fold));
+        await expect(page).toHaveScreenshot(`actions-edit-dark-${size.name}.png`);
+      });
+    });
+  }
   for (const theme of THEMES) {
     test.describe(`actions ${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));

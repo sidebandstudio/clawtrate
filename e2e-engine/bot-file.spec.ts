@@ -8,6 +8,7 @@ import { expect, test } from "@playwright/test";
 import { botFile, botNamed, keptBot, pictureBytes } from "./bot-folder.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { PNG, seedFullBot } from "./seed.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 const AGENTS = "# Vetch\n\nKeep the garden notes short.\n";
@@ -20,11 +21,11 @@ test("F-049 F-265: a bot exported to a file holding exactly what it showed is im
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Vetch\b/ })
+    .getByRole("button", { name: /^Vetch(,|$)/ })
     .click();
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
-  await pane.getByRole("button", { name: "Bot settings" }).click();
+  await openBotSettings(page);
   await pane.getByRole("button", { name: "Export…", exact: true }).click();
   const dialog = page.getByTestId("export-bot");
   await expect(dialog.getByTestId("export-facts")).toContainText("codex/gpt-5");
@@ -72,7 +73,7 @@ test("F-049 F-265: a bot exported to a file holding exactly what it showed is im
     await expect(review.getByTestId("import-add")).toBeEnabled();
     await review.getByTestId("import-add").click();
     await expect(
-      page.getByTestId("bot-list").getByRole("button", { name: /^Vetch\b/ }),
+      page.getByTestId("bot-list").getByRole("button", { name: /^Vetch(,|$)/ }),
     ).toBeVisible();
 
     const madeId = botNamed("Vetch", record.run);

@@ -1,7 +1,8 @@
 // The theme designer's answers, for `designer=on`: Claude Code and Codex as subscriptions an engine
-// says can be asked, each with one model, and a question that waits until the check answers it
-// (`clawtrateDesigner.answer`) or it is stopped. Every other scene answers none of them, as a
-// gateway or an engine from before the call does, so its Appearance shows no designer.
+// says can be asked, each with one model, Claude Code's listing five quality levels and Codex's
+// none, on an engine that takes a level for both; and a question that waits until the check
+// answers it (`clawtrateDesigner.answer`) or it is stopped. Every other scene answers none of
+// them, as a gateway or an engine from before the call does, so its Appearance shows no designer.
 import type {
   AgentAskEnd,
   BridgeCommand,
@@ -26,14 +27,13 @@ const subscription = (provider: string, title: string): GatewayAccount => ({
   subscription: provider,
 });
 
-const model = (provider: string, id: string, name: string) => ({
-  provider,
-  id,
-  name,
-  available: true,
-  levels: [],
-  defaultLevel: null,
-});
+const model = (
+  provider: string,
+  id: string,
+  name: string,
+  levels: string[] = [],
+  defaultLevel: string | null = null,
+) => ({ provider, id, name, available: true, levels, defaultLevel });
 
 const STOPPED: AgentAskEnd = { refused: "The question was stopped." };
 
@@ -51,19 +51,24 @@ export function withThemeDesigner(
       ],
       models: [
         ...state.accounts.models,
-        model("claude", "sonnet", "Sonnet"),
+        model("claude", "sonnet", "Sonnet", ["low", "medium", "high", "xhigh", "max"], "high"),
         model("codex", "gpt-6-luna", "Luna"),
       ],
     },
   }));
   let waiting: ((end: AgentAskEnd) => void) | null = null;
+  let asked: BridgeCommand | null = null;
   const own = bridge.invoke.bind(bridge);
   bridge.invoke = (<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> => {
     const answered = (value: unknown) => Promise.resolve(value as BridgeResultFor<C>);
     switch (command.type) {
       case "listAskableSubscriptions":
-        return answered({ subscriptions: ["claude", "codex"] });
+        return answered({
+          subscriptions: ["claude", "codex"],
+          asks: { claude: { effort: true }, codex: { effort: true } },
+        });
       case "askAgent":
+        asked = command;
         return new Promise<AgentAskEnd>((resolve) => (waiting = resolve)) as Promise<
           BridgeResultFor<C>
         >;
@@ -80,6 +85,10 @@ export function withThemeDesigner(
     answer(value: unknown) {
       waiting?.({ answer: value });
       waiting = null;
+    },
+    /** The quality level the last question carried, if it carried one. */
+    effort() {
+      return asked?.type === "askAgent" ? asked.effort : undefined;
     },
     /** Ends it with the engine's refusal. */
     refuse(line: string) {
