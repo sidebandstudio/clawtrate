@@ -15,6 +15,7 @@ import {
 import { win32 } from "node:path";
 
 export const MARKER = ".clawtrate-attempt";
+export const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 const identity = (dir: string, file: string, fd: number, bytes: Uint8Array) => {
   const folder = lstatSync(dir, { bigint: true });
@@ -28,23 +29,43 @@ const identity = (dir: string, file: string, fd: number, bytes: Uint8Array) => {
     marker.nlink !== 1n
   )
     throw Error("not an install attempt");
-  return [
-    win32.basename(dir),
-    folder.ino,
-    script.ino,
-    marker.ino,
-    createHash("sha256").update(bytes).digest("hex"),
-  ].join("|");
+  const text = [win32.basename(dir), folder.ino, script.ino, marker.ino, digest(bytes)].join("|");
+  return { script, text };
 };
 
-export function markAttempt(dir: string, bytes: Uint8Array): () => void {
+export function writeAttempt(dir: string, bytes: Uint8Array, zone: string): () => void {
   const file = win32.join(dir, "install.ps1");
   const path = win32.join(dir, MARKER);
-  const marker = openSync(path, "wx");
+  const mark = lstatSync(path);
+  if (!mark.isFile() || mark.size > 256) throw Error("invalid install marker");
+  const marker = openSync(path, "r");
   let expected: string;
   try {
-    expected = identity(dir, file, marker, bytes);
-    writeFileSync(marker, expected);
+    const original = identity(dir, file, marker, bytes);
+    expected = original.text;
+    if (readFileSync(marker, "utf8") !== expected) throw Error("install attempt changed");
+    // Only write to the empty file preparation created. Mark it as an internet download
+    // before writing any of the script, so Windows applies the person's policy.
+    const script = openSync(file, "r+");
+    try {
+      const target = fstatSync(script, { bigint: true });
+      if (
+        target.size !== 0n ||
+        target.nlink !== 1n ||
+        target.ino !== original.script.ino ||
+        target.dev !== original.script.dev
+      )
+        throw Error("install file changed");
+      writeFileSync(file + ":Zone.Identifier", zone, { flag: "wx" });
+      writeFileSync(script, bytes);
+    } finally {
+      closeSync(script);
+    }
+    if (
+      readFileSync(file + ":Zone.Identifier", "utf8") !== zone ||
+      !Buffer.from(bytes).equals(readFileSync(file))
+    )
+      throw Error("invalid installer");
   } finally {
     closeSync(marker);
   }
@@ -63,7 +84,7 @@ export function markAttempt(dir: string, bytes: Uint8Array): () => void {
     try {
       if (
         readFileSync(fd, "utf8") !== expected ||
-        identity(dir, file, fd, readFileSync(file)) !== expected
+        identity(dir, file, fd, readFileSync(file)).text !== expected
       )
         return;
       unlinkSync(file);

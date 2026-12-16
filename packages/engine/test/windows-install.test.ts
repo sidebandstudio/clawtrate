@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -44,6 +45,19 @@ import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
 const until = (test: () => void) => vi.waitFor(test, { timeout: 5000, interval: 10 });
+
+// Stand in for the preparation process when a test controls the interpreter's exit.
+function prepareFiles(launch: ProgramLaunch) {
+  const dir = launch.env.CLAWTRATE_ATTEMPT!;
+  const script = join(dir, "install.ps1");
+  const marker = join(dir, ".clawtrate-attempt");
+  mkdirSync(dir);
+  writeFileSync(script, "", { flag: "wx" });
+  writeFileSync(marker, "", { flag: "wx" });
+  const ids = [dir, script, marker].map((path) => lstatSync(path, { bigint: true }).ino);
+  writeFileSync(marker, [basename(dir), ...ids, launch.env.CLAWTRATE_SHA256!].join("|"));
+  return dir;
+}
 
 function computer(
   agent: "claude" | "codex",
@@ -109,11 +123,11 @@ function computer(
   };
   const attempts = () => readdirSync(home).filter((name) => name.startsWith(".clawtrate-install-"));
   const answer = (code: number) => exit.at(-1)!({ started: true, signal: null, code });
-  const prepare = async () => {
+  const prepare = async (beforeExit?: (dir: string) => void) => {
     const count = launches.length;
     await until(() => expect(launches).toHaveLength(count + 1));
-    const attempt = launches.at(-1)!.env.CLAWTRATE_ATTEMPT!;
-    mkdirSync(attempt);
+    const attempt = prepareFiles(launches.at(-1)!);
+    beforeExit?.(attempt);
     answer(0);
     return attempt;
   };
@@ -237,7 +251,7 @@ function real(
     const holder = launch.env.CLAWTRATE_PROGRAM !== undefined;
     const phase = holder ? "installer" : "folder";
     if (!holder && options.prepare !== true) {
-      mkdirSync(launch.env.CLAWTRATE_ATTEMPT!);
+      prepareFiles(launch);
       log.push(`folder made by the test ${at()}`);
       return {
         exited: Promise.resolve({ code: 0, signal: null, started: true }),
@@ -414,7 +428,7 @@ describe.runIf(process.platform === "win32")("F-792: Windows install processes",
     const failed = real(pc);
     pc.start.mockImplementation((launch) => {
       if (launch.env.CLAWTRATE_PROGRAM !== undefined) throw Error("no interpreter");
-      mkdirSync(launch.env.CLAWTRATE_ATTEMPT!);
+      prepareFiles(launch);
       return {
         exited: Promise.resolve({ code: 0, signal: null, started: true }),
         end: async () => {},
@@ -441,7 +455,14 @@ describe.runIf(process.platform === "win32")("F-792: Windows install processes",
           "$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User",
           "$rules=$acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])",
           "if (!$acl.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].IdentityReference -ne $sid) {exit 1}",
-          "if ($env:CODEX_NON_INTERACTIVE -ne '1' -or $env:EXAMPLE -or $env:CLAWTRATE_HOLD -or $env:CLAWTRATE_PROGRAM -or $env:CLAWTRATE_ATTEMPT -or $env:NODE_OPTIONS -or $env:PSExecutionPolicyPreference) {exit 1}",
+          // Check each file separately. The default file owner can be Administrators even
+          // when the folder belongs to the user.
+          "foreach ($name in 'install.ps1','.clawtrate-attempt') {",
+          "$file=[IO.File]::GetAccessControl([IO.Path]::Combine($PSScriptRoot,$name))",
+          "$rules=$file.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])",
+          "if (!$file.AreAccessRulesProtected -or $file.GetOwner([Security.Principal.SecurityIdentifier]) -ne $sid -or $rules.Count -ne 1 -or $rules[0].IdentityReference -ne $sid) {exit 1}",
+          "}",
+          "if ($env:CODEX_NON_INTERACTIVE -ne '1' -or $env:EXAMPLE -or $env:CLAWTRATE_HOLD -or $env:CLAWTRATE_PROGRAM -or $env:CLAWTRATE_ATTEMPT -or $env:CLAWTRATE_SHA256 -or $env:NODE_OPTIONS -or $env:PSExecutionPolicyPreference) {exit 1}",
           "if ($env:TEMP -ne $PSScriptRoot -or $PWD.Path -ne $PSScriptRoot) {exit 1}",
           "[IO.File]::WriteAllText((Join-Path $env:USERPROFILE 'running'),'ready')",
           "Start-Sleep -Seconds 120",
@@ -715,6 +736,10 @@ describe.runIf(process.platform === "win32")("F-792: Windows install processes",
     writeFileSync(join(changed, "install.ps1"), "changed");
     const marked = await leftover();
     writeFileSync(join(marked, ".clawtrate-attempt"), "wrong");
+    const copied = await leftover();
+    const marker = join(copied, ".clawtrate-attempt");
+    renameSync(marker, join(outside, "original-marker"));
+    writeFileSync(marker, readFileSync(join(outside, "original-marker")));
     const hard = await leftover();
     linkSync(join(hard, "install.ps1"), join(outside, "another"));
     const moved = await leftover();
@@ -723,7 +748,7 @@ describe.runIf(process.platform === "win32")("F-792: Windows install processes",
     for (const name of readdirSync(join(outside, "folder")))
       renameSync(join(outside, "folder", name), join(moved, name));
     const other = await leftover("claude");
-    const kept = [extra, linked, replaced, changed, marked, hard, moved, other];
+    const kept = [extra, linked, replaced, changed, marked, copied, hard, moved, other];
     for (const dir of kept) utimesSync(dir, old, old);
     kept.push(await leftover());
     const before = kept.map((dir) => readdirSync(dir));
@@ -947,6 +972,19 @@ describe.runIf(process.platform === "win32")("F-792: Windows install processes",
     expect(await waiting).toEqual(failure("cannot-start"));
     expect(pc.attempts()).toEqual([]);
     expect(pc.row().installing).toBe(false);
+
+    // A replacement with the same bytes between preparation and writing is not ours.
+    for (const name of ["install.ps1", ".clawtrate-attempt"]) {
+      const pending = pc.install();
+      const folder = await pc.prepare((dir) => {
+        const original = join(pc.home, name);
+        renameSync(join(dir, name), original);
+        writeFileSync(join(dir, name), readFileSync(original));
+      });
+      expect(await pending).toEqual(failure("cannot-start"));
+      expect(readFileSync(join(folder, "install.ps1"), "utf8")).toBe("");
+      expect(existsSync(join(folder, "install.ps1:Zone.Identifier"))).toBe(false);
+    }
   });
 
   it("ends the attempt and releases its folder on timeout and on engine close", async () => {

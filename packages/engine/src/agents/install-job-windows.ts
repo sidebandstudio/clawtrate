@@ -23,6 +23,54 @@ export const attemptPrefix = (agent: Program) => ".clawtrate-install-" + agent +
 const kernel32 = (name: string, returns: string, takes: string) =>
   `$k.DefinePInvokeMethod('${name}','kernel32.dll','Public, Static, PinvokeImpl','Standard',${returns},[Type[]]@(${takes}),'Winapi','Unicode').SetImplementationFlags('PreserveSig')`;
 
+// Preparation records the IDs on the handles that created the files. Reclamation reads
+// them the same way. BY_HANDLE_FILE_INFORMATION gives attributes, link count and file ID.
+const FILE_HANDLES = [
+  "$k=[AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('ClawtrateInstall'),'Run').DefineDynamicModule('ClawtrateInstall').DefineType('Kernel32','Public, Class')",
+  kernel32(
+    "CreateFileW",
+    "[IntPtr]",
+    "[String],[UInt32],[UInt32],[IntPtr],[UInt32],[UInt32],[IntPtr]",
+  ),
+  kernel32("GetFileInformationByHandle", "[Boolean]", "[IntPtr],[byte[]]"),
+  kernel32("CloseHandle", "[Boolean]", "[IntPtr]"),
+];
+const FILE_ID = [
+  "function File-Id($h) {",
+  "$info=[byte[]]::new(52)",
+  "if (!$k::GetFileInformationByHandle($h,$info) -or ([BitConverter]::ToUInt32($info,0) -band 0x400) -or [BitConverter]::ToUInt32($info,40) -ne 1) {throw 'not an attempt'}",
+  "([uint64][BitConverter]::ToUInt32($info,44) -shl 32) -bor [BitConverter]::ToUInt32($info,48)",
+  "}",
+];
+
+// The token's default owner can be Administrators. Create both files for the user explicitly,
+// so a later attempt can require that exact owner. Never take ownership of an existing file.
+export const PREPARE_FILES = [
+  ...FILE_HANDLES,
+  "$k=$k.CreateType()",
+  ...FILE_ID,
+  "$security=[Security.AccessControl.FileSecurity]::new()",
+  "$security.SetOwner($sid)",
+  "$security.SetAccessRuleProtection($true,$false)",
+  "$security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','Allow'))",
+  "function New-PrivateFile($name) {",
+  "$rights=[Security.AccessControl.FileSystemRights]'Read, Write'",
+  "[IO.FileStream]::new([IO.Path]::Combine($path,$name),'CreateNew',$rights,'None',4096,'None',$security)",
+  "}",
+  "$h=$k::CreateFileW($path,0x80,3,[IntPtr]::Zero,3,0x02200000,[IntPtr]::Zero)",
+  "if ($h -eq [IntPtr](-1)) {exit 1}",
+  "$mark=$scriptFile=$null",
+  "try {",
+  "$folderId=File-Id $h",
+  "$scriptFile=New-PrivateFile 'install.ps1'",
+  "$mark=New-PrivateFile '" + MARKER + "'",
+  "foreach ($f in $mark,$scriptFile) {if ($f.GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier]) -ne $sid) {exit 1}}",
+  "$ids=$dir.Name,$folderId,(File-Id $scriptFile.SafeFileHandle.DangerousGetHandle()),(File-Id $mark.SafeFileHandle.DangerousGetHandle())",
+  "$bytes=[Text.Encoding]::ASCII.GetBytes(($ids+$env:CLAWTRATE_SHA256) -join '|')",
+  "$mark.Write($bytes,0,$bytes.Length)",
+  "} finally {if ($scriptFile) {$scriptFile.Dispose()}; if ($mark) {$mark.Dispose()}; [void]$k::CloseHandle($h)}",
+];
+
 // A job with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (0x2000) and no breakaway holds this process and
 // everything the installer starts. The job is made before the lock, so when this process ends,
 // however it ends, Windows closes the job first and ends the installer's processes with it.
@@ -34,7 +82,7 @@ export function holderScript(agent: Program): string {
   return [
     "$ErrorActionPreference='Stop'",
     REQUIRE_FULL_LANGUAGE,
-    "$k=[AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('ClawtrateInstall'),'Run').DefineDynamicModule('ClawtrateInstall').DefineType('Kernel32','Public, Class')",
+    ...FILE_HANDLES,
     kernel32("CreateJobObjectW", "[IntPtr]", "[IntPtr],[IntPtr]"),
     kernel32("SetInformationJobObject", "[Boolean]", "[IntPtr],[Int32],[IntPtr],[UInt32]"),
     kernel32(
@@ -44,14 +92,7 @@ export function holderScript(agent: Program): string {
     ),
     kernel32("AssignProcessToJobObject", "[Boolean]", "[IntPtr],[IntPtr]"),
     kernel32("GetCurrentProcess", "[IntPtr]", ""),
-    kernel32(
-      "CreateFileW",
-      "[IntPtr]",
-      "[String],[UInt32],[UInt32],[IntPtr],[UInt32],[UInt32],[IntPtr]",
-    ),
-    kernel32("GetFileInformationByHandle", "[Boolean]", "[IntPtr],[byte[]]"),
     kernel32("SetFileInformationByHandle", "[Boolean]", "[IntPtr],[Int32],[byte[]],[UInt32]"),
-    kernel32("CloseHandle", "[Boolean]", "[IntPtr]"),
     "$k=$k.CreateType()",
     "$m=[Runtime.InteropServices.Marshal]",
     "$job=$k::CreateJobObjectW([IntPtr]::Zero,[IntPtr]::Zero)",
@@ -71,12 +112,8 @@ export function holderScript(agent: Program): string {
       ".'+$sid.Value),[ref]$created)",
     "if (!$created) {exit " + LOCK_BUSY + "}",
     // Keep the folder and both files open without sharing deletion. Compare and delete by
-    // those same handles. BY_HANDLE_FILE_INFORMATION gives attributes, link count and file ID.
-    "function File-Id($h) {",
-    "$info=[byte[]]::new(52)",
-    "if (!$k::GetFileInformationByHandle($h,$info) -or ([BitConverter]::ToUInt32($info,0) -band 0x400) -or [BitConverter]::ToUInt32($info,40) -ne 1) {throw 'not an attempt'}",
-    "([uint64][BitConverter]::ToUInt32($info,44) -shl 32) -bor [BitConverter]::ToUInt32($info,48)",
-    "}",
+    // those same handles.
+    ...FILE_ID,
     "function Remove-Attempt($dir,$name) {",
     "$seen=[IO.DirectoryInfo]::new($dir)",
     "if ($seen.Attributes -band [IO.FileAttributes]::ReparsePoint) {return}",

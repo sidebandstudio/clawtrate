@@ -1,17 +1,18 @@
 // The Windows counterpart of lockf and bash. Only fixed PowerShell code goes on the
 // command line. Paths travel in the environment and the download stays a file.
 import { randomUUID } from "node:crypto";
-import { lstatSync, readFileSync, realpathSync, rmdirSync, writeFileSync } from "node:fs";
+import { lstatSync, realpathSync, rmdirSync } from "node:fs";
 import { win32 } from "node:path";
 import { sameProgram, sessionStart, type LaunchHost, type ProgramLaunch } from "@clawtrate/agents";
 import type { TurnClock } from "../turns/runner.ts";
 import { holdWindowsInstall, windowsInstallHeld } from "./install-lock-windows.ts";
-import { markAttempt } from "./install-attempt-windows.ts";
+import { digest, writeAttempt } from "./install-attempt-windows.ts";
 import { canRun, fetchInstaller, INSTALLERS, LOCK_BUSY } from "./install.ts";
 import {
   ALREADY,
   attemptPrefix,
   holderScript,
+  PREPARE_FILES,
   REFUSED,
   REQUIRE_FULL_LANGUAGE,
   UNHELD,
@@ -39,7 +40,8 @@ const PRIVATE_FOLDER = [
   "$dir=[IO.Directory]::CreateDirectory($path,$acl)",
   "$actual=$dir.GetAccessControl()",
   "$rules=$actual.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])",
-  "if (!$actual.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].IdentityReference -ne $sid -or $rules[0].AccessControlType -ne 'Allow' -or $rules[0].FileSystemRights -ne 'FullControl' -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {exit 1}",
+  "if (!$actual.AreAccessRulesProtected -or $actual.GetOwner([Security.Principal.SecurityIdentifier]) -ne $sid -or $rules.Count -ne 1 -or $rules[0].IdentityReference -ne $sid -or $rules[0].AccessControlType -ne 'Allow' -or $rules[0].FileSystemRights -ne 'FullControl' -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {exit 1}",
+  ...PREPARE_FILES,
 ].join("\n");
 
 const localPath = (path: string) =>
@@ -142,7 +144,12 @@ export async function installWindows(
   let hold: ReturnType<typeof holdWindowsInstall> | undefined;
   let cleanup: (() => void) | undefined;
   try {
-    const prepared = await run(PRIVATE_FOLDER, home, { CLAWTRATE_ATTEMPT: attempt }, PREPARE_MS);
+    const prepared = await run(
+      PRIVATE_FOLDER,
+      home,
+      { CLAWTRATE_ATTEMPT: attempt, CLAWTRATE_SHA256: digest(bytes) },
+      PREPARE_MS,
+    );
     if (prepared === REFUSED) return failed("blocked-by-policy");
     if (prepared !== 0) return failed("cannot-start");
     if (
@@ -151,17 +158,7 @@ export async function installWindows(
         win32.join(realpathSync.native(home), win32.basename(attempt))
     )
       return failed("cannot-start");
-    // The file is born with its internet mark, as a browser's download is, so the computer's
-    // policy treats it as one. Without the mark it never runs.
-    const file = win32.join(attempt, "install.ps1");
-    writeFileSync(file + ":Zone.Identifier", INTERNET_ZONE, { flag: "wx" });
-    writeFileSync(file, bytes, { flag: "r+" });
-    if (
-      readFileSync(file + ":Zone.Identifier", "utf8") !== INTERNET_ZONE ||
-      !Buffer.from(bytes).equals(readFileSync(file))
-    )
-      return failed("cannot-start");
-    cleanup = markAttempt(attempt, bytes);
+    cleanup = writeAttempt(attempt, bytes, INTERNET_ZONE);
     const fresh = await look();
     if (!fresh.finished || stopped.aborted) return failed("cannot-start");
     if (fresh.state !== "not-found") return { result: "already" };
