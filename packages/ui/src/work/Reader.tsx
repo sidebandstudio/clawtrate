@@ -24,7 +24,7 @@ import { CopyFace, useCopied } from "../copied.tsx";
 import { clockTime, machineName, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon, DownloadIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
-import { ARTIFACT_WORDS, typeWords } from "./artifact.ts";
+import { ARTIFACT_WORDS, contentDigest, typeWords } from "./artifact.ts";
 import { collect, isShown, type Shown, type Unshown } from "./content.ts";
 import { useCopyForm } from "./copy-form.ts";
 import { readMarkdownPreview, type MarkdownPreview } from "./markdown-preview.ts";
@@ -44,7 +44,8 @@ import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
 import { drawnKind, drawnPdf, hasPreview, kindScope, WorkspaceKind } from "./WorkspaceKind.tsx";
 import { ArtifactBodyView } from "./ArtifactReader.tsx";
 import { ZoomGroup, type PdfZoom } from "./PdfPages.tsx";
-import { headPdfControls, zoomAfter, zoomKey, type Zoom } from "./pdf-view.ts";
+import { headPdfControls, reopenedZoom, zoomAfter, zoomKey, type Zoom } from "./pdf-view.ts";
+import { keepZoom, keptZoom } from "./read-places.ts";
 
 /** Where the file is read from. */
 /**
@@ -299,14 +300,30 @@ export function Reader({
     views.push("source");
     if (changes.length > 0 || checkout) views.push("changes");
   }
-  // Where it was read last in this session, and in which view (F-634).
+  // Where it was read last in this session, and in which view (F-634). A PDF's content is its
+  // digest, as a handed-over PDF's is: its page and zoom are kept for that content only.
+  const where = useFileWhere(bridge, source);
+  const pdfVersion = useMemo(() => (pdfShown ? contentDigest(pdfShown.data) : null), [pdfShown]);
   const [view, setView] = useReadPlace(
-    useFileWhere(bridge, source),
+    where,
     null,
     initialView,
-    shown?.hash ?? null,
+    shown?.hash ?? pdfVersion,
     bodyRef,
   );
+  // A PDF reopens at the zoom it was read at, for the same content, as a handed-over one does:
+  // set as its content arrives, in the same render, so no page is drawn at another zoom first.
+  const [zoomOf, setZoomOf] = useState<string | null>(null);
+  if (where && pdfVersion !== null && zoomOf !== pdfVersion) {
+    const reopened = reopenedZoom(keptZoom(where, pdfVersion));
+    setZoomOf(pdfVersion);
+    setZoom(reopened);
+    if (reopened !== "fit") setScale(reopened);
+  }
+  useEffect(() => {
+    if (!where || pdfVersion === null || zoomOf !== pdfVersion) return;
+    keepZoom(where, pdfVersion, { kind: "pdf", zoom });
+  }, [where, pdfVersion, zoomOf, zoom]);
   const current: View | null = view && views.includes(view) ? view : (views[0] ?? null);
   const tools = useReaderTools({
     scope: kindScope(drawn, shown, current, name),
@@ -330,8 +347,10 @@ export function Reader({
           ? { open: pdfOpen, fieldRef: pdfField, onClose: pdfClose }
           : null,
       onPlace: setPdfPlace,
+      // The page it was read at, for the same content.
+      place: where && pdfVersion !== null ? { where, version: pdfVersion } : null,
     }),
-    [zoom, slot, pdfOpen, pdfField, pdfClose],
+    [zoom, slot, pdfOpen, pdfField, pdfClose, where, pdfVersion],
   );
   const pdfControls = pdfShown ? headPdfControls(pdfPlace) : [];
 
