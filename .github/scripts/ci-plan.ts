@@ -2,8 +2,7 @@
 //
 //   node .github/scripts/ci-plan.ts            in ci.yml's changes job: the plan, to $GITHUB_OUTPUT
 //   node .github/scripts/ci-plan.ts [base]     anywhere else (`pnpm ci:plan`): this branch's plan as
-//                                              a pull request to `base`, origin/clawtrate-engine-v2
-//                                              unless named
+//                                              a pull request to `base`, origin/main unless named
 //   node .github/scripts/ci-plan.ts verdict    in ci.yml's check job: each job's result against the
 //                                              plan, from $NEEDS (`toJSON(needs)`)
 //
@@ -12,7 +11,7 @@
 // that cannot be computed. test/ci-plan.test.ts and the gate tests beside it hold each list to
 // what its job runs.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 
 /** ci.yml's jobs besides `changes` and `check`, each with the changes job's output that switches it. */
 export const SWITCHES = {
@@ -31,9 +30,19 @@ export type Switch = (typeof SWITCHES)[keyof typeof SWITCHES];
 /** Each switch, and `code`: whether anything but documentation changed. */
 export type Plan = Record<Switch | "code", boolean>;
 
-/** Files that change no test's outcome but the unit tests' (they read docs/parity.md). */
+/** Documentation and template files: only Prettier checks them, unless a unit test reads them. */
 const DOCS =
   /^(docs\/|[^/]+\.md$|LICENSE$|\.github\/ISSUE_TEMPLATE\/|\.github\/pull_request_template\.md$)/;
+
+/** Documentation files read directly by unit tests (bounds, release runbook, credits). */
+export const TESTED_DOCS = new Set([
+  "docs/decisions.md",
+  "docs/development/packaging.md",
+  "docs/development/releases.md",
+  "README.md",
+  "CREDITS.md",
+  "THIRD_PARTY_NOTICES.md",
+]);
 
 /**
  * Everything at the top of the repository, as the plan knows it. A change anywhere else runs
@@ -64,12 +73,10 @@ export const KNOWN = [
   "eslint.config.js",
   "package.json",
   "packages",
-  "playwright.config.ts",
   "playwright.engine.config.ts",
   "playwright.packaged.config.ts",
   "playwright.updates.config.ts",
   "playwright.visual.config.ts",
-  "plugins",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
   "site",
@@ -85,12 +92,10 @@ export const KNOWN = [
 // The lists below are git pathspecs, read with :(glob).
 
 // The macos job runs on a pull request only when it changes one of MACOS_PATHS, the files the
-// job's steps use, or a Linux baseline that has a macOS twin (#392). A change that redraws a
-// picture in the macOS set redraws its Linux twin too, and the Linux job fails until that is
-// recorded, so the twin brings in the macos job. test/ci-macos-gate.test.ts checks the list
-// against the job's steps. Workspace packages under packages/ are left out, as they hold no macOS
-// code and the Linux and Windows jobs test them on every change, except the engine and the
-// packages it runs: `pnpm package:mac` bundles them into the app.
+// job's steps use (#392). test/ci-macos-gate.test.ts checks the list against the job's steps.
+// Workspace packages under packages/ are left out, as they hold no macOS code and the Linux and
+// Windows jobs test them on every change, except the engine and the packages it runs:
+// `pnpm package:mac` bundles them into the app.
 export const MACOS_PATHS = [
   ".github/workflows/ci.yml",
   "package.json",
@@ -98,7 +103,6 @@ export const MACOS_PATHS = [
   "pnpm-workspace.yaml",
   "vitest.config.ts",
   "playwright.updates.config.ts",
-  "playwright.visual.config.ts",
   "apps/desktop/package.json",
   "apps/desktop/electron.vite.config.ts",
   "apps/desktop/src/main/**",
@@ -115,17 +119,9 @@ export const MACOS_PATHS = [
   "apps/desktop/src/host/gateway-before.ts",
   "apps/desktop/src/host/window-recovery.ts",
   "apps/desktop/src/engine/**",
-  "apps/desktop/src/web-host/setup-look.ts",
   "apps/desktop/packaging/**",
   "apps/desktop/resources/**",
   "apps/desktop/test/update/**",
-  "apps/desktop/test/fixtures/local-gateway.ts",
-  "apps/desktop/test/fixtures/openclaw-outputs.ts",
-  "apps/desktop/test/settings-reader.test.ts",
-  "apps/desktop/test/local-prove.test.ts",
-  "apps/desktop/test/local-connect.test.ts",
-  "apps/desktop/test/setup-connect-boundaries.test.ts",
-  "apps/desktop/test/local-setup.test.ts",
   "apps/mobile/config/briefs/Brief.swift",
   "apps/mobile/test/brief-open.test.ts",
   "apps/mobile/test/fixtures/brief-*",
@@ -142,12 +138,6 @@ export const MACOS_PATHS = [
   "e2e/ports.ts",
   "e2e-updates/**",
   "e2e-packaged/**",
-  "visual/fixture.ts",
-  "visual/shortcuts.visual.spec.ts",
-  "visual/search.visual.spec.ts",
-  "visual/messages.visual.spec.ts",
-  "visual/shell.visual.spec.ts",
-  "visual/baselines/darwin/**",
   "packages/ui/package.json",
   "packages/ui/src/styles/tokens.css",
   "packages/engine/**",
@@ -185,19 +175,13 @@ export const WINDOWS_PATHS = [
   "apps/desktop/src/host/gateway-before.ts",
   "apps/desktop/src/host/window-recovery.ts",
   "apps/desktop/src/engine/**",
-  "apps/desktop/src/web-host/setup-look.ts",
   "apps/desktop/packaging/**",
   "apps/desktop/resources/**",
   "apps/desktop/test/update/**",
   "apps/desktop/test/engine-utility.test.ts",
   "apps/desktop/test/engine-process.test.ts",
-  "apps/desktop/test/fixtures/local-gateway.ts",
-  "apps/desktop/test/local-connect.test.ts",
-  "apps/desktop/test/settings-reader.test.ts",
   "apps/desktop/test/windows-secure-storage.test.ts",
   "tools/dev-gateway/src/**",
-  "tools/dev-gateway/test/fixtures.ts",
-  "tools/dev-gateway/test/windows-native-identity.test.ts",
   "tools/brand/src/make-icons.ts",
   "tools/brand/src/png.ts",
   "tools/credits/manual.json",
@@ -321,8 +305,6 @@ export interface Run {
   files?: readonly string[] | null | undefined;
   /** A run by hand's inputs. */
   inputs?: { keychain?: boolean; macos?: boolean; visual?: boolean };
-  /** Whether a picture under visual/baselines/linux/, by its path from there, has a macOS twin. */
-  hasMacTwin?: (name: string) => boolean;
 }
 
 export interface Decision {
@@ -379,17 +361,14 @@ export function plan(run: Run): Decision {
     decided.plan[output] = file !== undefined;
     if (file !== undefined) decided.why[output] = why!;
   };
-  // The unit tests read docs/parity.md, so these run for every change.
-  for (const output of ["lint", "typecheck", "test"] as const) set(output, "", "every change");
+  set("lint", "", "every change");
   set("code", code[0]);
+  set("typecheck", code[0]);
+  set("test", code[0] ?? files.find((file) => TESTED_DOCS.has(file)));
   // Jobs that test code run only when code changed.
   set(
     "macos",
-    code.find((file) => inMacos(file)) ??
-      code.find((file) => {
-        const name = /^visual\/baselines\/linux\/(.+)$/.exec(file)?.[1];
-        return name !== undefined && (run.hasMacTwin?.(name) ?? true);
-      }),
+    code.find((file) => inMacos(file)),
   );
   set(
     "engine",
@@ -477,8 +456,8 @@ function main(args: string[]): void {
     return;
   }
   if (env.GITHUB_ACTIONS !== "true") {
-    const files = changed(args[0] ?? "origin/clawtrate-engine-v2", "HEAD");
-    print(plan({ event: "pull_request", files, hasMacTwin: macTwin }), files);
+    const files = changed(args[0] ?? "origin/main", "HEAD");
+    print(plan({ event: "pull_request", files }), files);
     return;
   }
   const event = env.GITHUB_EVENT_NAME ?? "";
@@ -496,13 +475,10 @@ function main(args: string[]): void {
       macos: env.MACOS_INPUT === "true",
       visual: env.VISUAL_INPUT !== "false",
     },
-    hasMacTwin: macTwin,
   });
   print(decided, files);
   for (const output of OUTPUTS)
     appendFileSync(env.GITHUB_OUTPUT!, `${output}=${decided.plan[output]}\n`);
 }
-
-const macTwin = (name: string) => existsSync(`visual/baselines/darwin/${name}`);
 
 if (import.meta.main) main(process.argv.slice(2));

@@ -12,7 +12,6 @@ export default defineConfig({
       "tools/*/test/**/*.test.ts",
       "apps/*/test/**/*.test.ts",
       "test/**/*.test.ts",
-      "plugins/*/test/**/*.test.ts",
     ],
     exclude: [...configDefaults.exclude, ...extraExclude],
     // The run's own temporary folder, removed when it ends; tests that pass leave it empty.

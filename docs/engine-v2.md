@@ -928,14 +928,6 @@ GitHub Copilot's are the person's too. Its row shows `installCommand` `npm insta
   - It belongs to who started it: the paired device, by its device id, so it may send the code after reconnecting, or the owner. `agent.sign-in.away.stop` (`manage`) stops it for its starter or the owner; anyone else is refused with "No sign-in of yours is running." `agent.sign-in.stop` stays the owner's and stops any sign-in.
   - It shows as any sign-in does (`signingIn`, `lastSignIn`). Every sign-in the engine starts, here or away, has its own random mark, `id`, in its start's answer; the agent's row carries the mark of the one whose end `lastSignIn` is, as `lastSignInId`. A page tells its own sign-in's end from an earlier one's by that mark, whichever reaches it first, its end or the answer that started it; the mark says nothing else and is never kept past the engine's run. It ends at the look that finds it signed in (`finished`); the stop (`not-finished`); its limit, `AWAY_SIGN_IN_LIMIT_MS` (5 minutes) from its start, which `expiresAt` gives, or Codex saying its code ran out (`expired`); a code written and then the program ended without signing it in (`code-refused`); or any other end before it was signed in (`failed`).
 
-## Working on the branch
-
-- Branch from `clawtrate-engine-v2` and open your pull request against it.
-- Keep changes to shared lists additive: the scope tables, `DECIDERS`, `PROJECTORS`, `READERS`, the `index.ts` exports and `MIGRATIONS`. Add your entries; don't reorder or rename others'.
-- A schema change takes the next migration number. If another pull request takes the same number first, renumber yours. Migrations merge in number order: a record runs only those above the version it has, so one merged after a higher number has run is never run on that record.
-- A field a client sees goes in `src/wire/frames.ts`.
-- Each change comes with its tests, using the scripted agent or a recording.
-
 ## What is untested on Windows today
 
 On Windows these refuse today, each with its line on standard error and exit 1:

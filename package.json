@@ -14,7 +14,6 @@
     "test:older-clients": "vitest run -c vitest.older-clients.config.ts",
     "ci:plan": "node .github/scripts/ci-plan.ts",
     "bounds": "vitest run apps/desktop/test/documented-bounds.test.ts",
-    "e2e": "playwright test",
     "e2e:engine": "playwright test -c playwright.engine.config.ts",
     "engine:build": "pnpm --filter @clawtrate/engine build",
     "engine:package": "node apps/desktop/packaging/engine-package.ts",

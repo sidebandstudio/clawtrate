@@ -1,8 +1,7 @@
-// Writes the design prototype's and the website's copies of the creature spec:
+// Writes the website's copy of the creature spec:
 // the shared `packages/core/src/avatar.ts` with its types stripped, as a classic
-// script that sets `window.ClawtrateCreatures`. The prototype pages open from
-// disk and the site has no build step, so neither can import the TypeScript
-// module itself.
+// script that sets `window.ClawtrateCreatures`. The site has no build step, so
+// it cannot import the TypeScript module itself.
 //
 //   node tools/brand/src/make-creatures.ts      (or: pnpm brand:creatures)
 //
@@ -15,10 +14,9 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 export const SPEC_PATH = join(ROOT, "packages/core/src/avatar.ts");
-export const CREATURES_PATH = join(ROOT, "docs/design/prototype/js/creatures.js");
 export const SITE_CREATURES_PATH = join(ROOT, "site/creatures.js");
 
-/** The prototype's script for the spec's source. */
+/** The browser script for the spec's source. */
 export function creaturesScript(source: string): string {
   const names = [...source.matchAll(/^export (?:const|function|let) ([A-Za-z0-9_]+)/gm)].map(
     (match) => match[1]!,
@@ -41,8 +39,6 @@ export function creaturesScript(source: string): string {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const script = creaturesScript(readFileSync(SPEC_PATH, "utf8"));
-  for (const path of [CREATURES_PATH, SITE_CREATURES_PATH]) {
-    writeFileSync(path, script);
-    console.log(`wrote ${path.slice(ROOT.length + 1)}`);
-  }
+  writeFileSync(SITE_CREATURES_PATH, script);
+  console.log(`wrote ${SITE_CREATURES_PATH.slice(ROOT.length + 1)}`);
 }

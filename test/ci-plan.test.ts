@@ -42,6 +42,17 @@ const ALL: Plan = {
   windows: true,
   keychain: false,
 };
+const DOCS_ONLY: Plan = {
+  ...ALL,
+  code: false,
+  typecheck: false,
+  test: false,
+  "e2e-engine": false,
+  macos: false,
+  visual: false,
+  engine: false,
+  windows: false,
+};
 const UNIT_ONLY: Plan = {
   ...ALL,
   code: false,
@@ -52,13 +63,15 @@ const UNIT_ONLY: Plan = {
   windows: false,
 };
 const pr = (files: string[], rest: Partial<Run> = {}) =>
-  plan({ event: "pull_request", files, hasMacTwin: () => false, ...rest }).plan;
+  plan({ event: "pull_request", files, ...rest }).plan;
 
 describe("the plan", () => {
-  it("runs only the unit tests, lint and typecheck for documentation", () => {
-    expect(pr(["docs/parity.md", "README.md", ".github/pull_request_template.md"])).toEqual(
-      UNIT_ONLY,
+  it("runs only lint for plain documentation, and adds unit tests for docs that tests read", () => {
+    expect(pr(["AGENTS.md", "docs/README.md", ".github/pull_request_template.md"])).toEqual(
+      DOCS_ONLY,
     );
+    expect(pr(["docs/decisions.md"])).toEqual({ ...DOCS_ONLY, test: true });
+    expect(pr(["README.md"])).toEqual({ ...DOCS_ONLY, test: true });
   });
 
   it("runs no desktop job for the iPhone app alone", () => {
@@ -121,12 +134,6 @@ describe("the plan", () => {
     });
     expect(pr(["pnpm-lock.yaml"])).toEqual(ALL);
     expect(pr([".github/workflows/ci.yml"])).toEqual(ALL);
-  });
-
-  it("brings in the macos job for a Linux picture with a macOS twin", () => {
-    const twin = (name: string) => name === "shell/dark.png";
-    expect(pr(["visual/baselines/linux/shell/dark.png"], { hasMacTwin: twin }).macos).toBe(true);
-    expect(pr(["visual/baselines/linux/bots/dark.png"], { hasMacTwin: twin }).macos).toBe(false);
   });
 
   it("runs everything for a path it does not know, or files it could not list", () => {
@@ -207,7 +214,6 @@ describe("what the skipped jobs run", () => {
     ]);
     const app = [
       "apps/desktop/src/main/index.ts",
-      "apps/desktop/src/setup/settings-parse.ts",
       "apps/desktop/src/engine/utility.ts",
       "apps/desktop/src/preload/index.ts",
       ...tracked("apps/desktop/src/renderer/*.ts", "apps/desktop/src/renderer/*.tsx"),
@@ -251,35 +257,28 @@ describe("ci.yml", () => {
     expect(check.steps.at(-1)!.run).toBe("node .github/scripts/ci-plan.ts verdict");
   });
 
-  it("runs the engine's suite on its own and the gateway's in a workflow of its own", () => {
+  it("runs the engine's suite and evenly sharded unit tests with no OpenClaw or browser install", () => {
     expect(workflow.jobs.e2e).toBeUndefined();
     const runs = (job: string) => workflow.jobs[job]!.steps.map((step) => step.run);
     expect(runs("e2e-engine")).toContain("pnpm e2e:engine --shard=${{ matrix.shard }}/6");
-    expect(runs("test")).toContain("pnpm test ${ENV_UNIT_TESTS//,/ }");
-    expect(runs("test")).toContain("pnpm test --shard=$(( ${{ matrix.shard }} - 1 ))/7");
+    expect(runs("test")).toContain("pnpm test --shard=${{ matrix.shard }}/8");
+    expect(runs("test").join("\n")).not.toContain("openclaw@");
+    expect(runs("test").join("\n")).not.toContain("install-browser.sh");
     expect(Object.keys(workflow.on).sort()).toEqual([
       "merge_group",
       "pull_request",
       "push",
       "workflow_dispatch",
     ]);
-    expect(workflow.on.push).toEqual({ branches: ["main", "clawtrate-engine-v2"] });
+    expect(workflow.on.push).toEqual({ branches: ["main"] });
   });
 
-  it("runs every OpenClaw- or Chromium-dependent unit test on shard 1", () => {
-    const testJob = workflow.jobs.test as Job & { env?: Record<string, string> };
-    const envTests = new Set(
-      (testJob.env?.ENV_UNIT_TESTS ?? "")
-        .split(",")
-        .map((entry) => entry.trim())
-        .filter(Boolean),
-    );
+  it("no unit test needs OpenClaw or launches Playwright Chromium", () => {
     const unitFiles = tracked(
       "packages/*/test/**/*.test.ts",
       "tools/*/test/**/*.test.ts",
       "apps/*/test/**/*.test.ts",
       "test/**/*.test.ts",
-      "plugins/*/test/**/*.test.ts",
     );
     const needsEnv = unitFiles.filter((file) => {
       if (file === "test/no-machine-openclaw.test.ts" || file === "test/ci-plan.test.ts")
@@ -287,11 +286,10 @@ describe("ci.yml", () => {
       const source = readFileSync(join(ROOT, file), "utf8");
       return (
         /\b(OPENCLAW_PACKAGE_DIR|CLAWTRATE_PINNED_OPENCLAW)\b/.test(source) ||
-        (/from\s+["']@playwright\/test["']/.test(source) && /\bchromium\b/.test(source)) ||
-        /toHaveScreenshot\(/.test(source)
+        (/from\s+["']@playwright\/test["']/.test(source) && /\bchromium\b/.test(source))
       );
     });
-    expect(needsEnv.filter((file) => !envTests.has(file))).toEqual([]);
+    expect(needsEnv).toEqual([]);
   });
 });
 

@@ -533,7 +533,6 @@ describe("web host listen choice", () => {
     "rotate-access-secret": false,
     "no-access-token": false,
     "dev-gateway": false,
-    "setup-look": false,
   };
 
   it("listens on loopback with the token off, unless an address is named", () => {
@@ -585,7 +584,7 @@ describe("web host listen choice", () => {
 
   it("refuses private mode with the disposable flags, and its own flags without it", () => {
     const own = { ...flags, private: true };
-    for (const flag of ["no-access-token", "dev-gateway", "setup-look"] as const) {
+    for (const flag of ["no-access-token", "dev-gateway"] as const) {
       expect(() => listenChoice({ ...own, [flag]: true })).toThrow(
         `--private cannot be used with --${flag}`,
       );

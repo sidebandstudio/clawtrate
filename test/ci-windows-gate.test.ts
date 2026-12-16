@@ -26,7 +26,6 @@ const APP = [
   "apps/desktop/package.json",
   "apps/desktop/electron.vite.config.ts",
   "apps/desktop/src/main/index.ts",
-  "apps/desktop/src/setup/settings-parse.ts",
   "apps/desktop/src/engine/utility.ts",
   "apps/desktop/src/preload/index.ts",
 ];
@@ -45,15 +44,7 @@ const STEPS: { step: string; uses: string[] }[] = [
     uses: ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "apps/desktop/package.json"],
   },
   {
-    step: "vitest run apps/desktop/test/settings-reader.test.ts",
-    uses: ["vitest.config.ts"],
-  },
-  {
     step: "vitest run ./test/windows.test.ts",
-    uses: ["vitest.config.ts"],
-  },
-  {
-    step: "vitest run ./tools/dev-gateway/test/windows-native-identity.test.ts",
     uses: ["vitest.config.ts"],
   },
   {

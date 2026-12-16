@@ -9,7 +9,6 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MACOS_PATHS } from "../.github/scripts/ci-plan.ts";
-import { MACOS_SPECS } from "../playwright.visual.config.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
@@ -28,15 +27,10 @@ const APP = [
   "apps/desktop/package.json",
   "apps/desktop/electron.vite.config.ts",
   "apps/desktop/src/main/index.ts",
-  "apps/desktop/src/setup/settings-parse.ts",
   "apps/desktop/src/preload/index.ts",
 ];
 
-/**
- * What each step uses besides the test files its command names. A path may be a folder. The
- * screenshot step's pictures draw the whole interface; a change to it redraws their Linux twins,
- * which the changes job also counts, so the interface's own files are not listed for it.
- */
+/** What each step uses besides the test files its command names. A path may be a folder. */
 const STEPS: { step: string; uses: string[] }[] = [
   { step: "actions/checkout", uses: [] },
   { step: "pnpm/action-setup", uses: ["package.json"] },
@@ -58,28 +52,11 @@ const STEPS: { step: string; uses: string[] }[] = [
       "apps/mobile/test/fixtures/brief-vector.json",
     ],
   },
-  { step: "sudo -n chown root", uses: [] },
-  {
-    step: "vitest run apps/desktop/test/settings-reader.test.ts",
-    uses: ["vitest.config.ts", "apps/desktop/packaging/mac"],
-  },
   { step: "require('electron')", uses: ["apps/desktop/package.json"] },
   {
     step: "vitest run apps/desktop/test/update/asar-trees.test.ts",
     uses: ["vitest.config.ts", "apps/desktop/test/update/asar-trees.electron.ts"],
   },
-  { step: "npm install --global openclaw@", uses: [] },
-  { step: "sudo -n -u nobody", uses: [] },
-  {
-    step: "CLAWTRATE_LOCAL_GATEWAY=1 pnpm exec vitest run",
-    uses: ["vitest.config.ts", "apps/desktop/packaging/mac"],
-  },
-  { step: "playwright install chromium", uses: ["pnpm-lock.yaml"] },
-  {
-    step: "pnpm visual",
-    uses: ["playwright.visual.config.ts", ...MACOS_SPECS, "visual/baselines/darwin"],
-  },
-  { step: "actions/upload-artifact", uses: [] },
   {
     step: "pnpm test:desktop-updates",
     uses: ["playwright.updates.config.ts", "e2e-updates", ...APP],

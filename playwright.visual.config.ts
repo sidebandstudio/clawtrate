@@ -13,31 +13,12 @@ import { fileURLToPath } from "node:url";
 const PORT = Number(process.env.CLAWTRATE_FIXTURE_PORT ?? 5341);
 
 /**
- * Pictures. Unset: none is taken or compared. `capture`: each is saved under
- * test-results/visual/pictures/ by its name, compared with nothing. `compare`: each is also
- * compared with the PNG under visual/baselines/<platform>/; font rendering differs between
- * systems, so those are only valid on the system in their path, and in that mode the records
- * are read from there too.
+ * Pictures. Unset: none is taken. `capture`: each is saved under
+ * test-results/visual/pictures/ by its name, compared with nothing.
  */
 export const PICTURES = process.env.CLAWTRATE_VISUAL_PICTURES || undefined;
-if (PICTURES !== undefined && PICTURES !== "capture" && PICTURES !== "compare")
-  throw new Error(
-    `CLAWTRATE_VISUAL_PICTURES is "${PICTURES}": leave it unset, or capture, or compare`,
-  );
-
-/**
- * The macOS set: the specs where macOS draws what the Linux image cannot (#392), the
- * shortcuts sheet's ⌘ ⇧ ⌥ ⌃, search's ↵, the reactions' emoji, and the whole window as macOS
- * rasterises its text. Only these keep pictures under visual/baselines/darwin/, so a Mac
- * comparing pictures runs only these, and so does CI's macos job. CLAWTRATE_VISUAL_ALL_SPECS
- * lists every spec there too, for the parity check's listing.
- */
-export const MACOS_SPECS = [
-  "visual/shortcuts.visual.spec.ts",
-  "visual/search.visual.spec.ts",
-  "visual/messages.visual.spec.ts",
-  "visual/shell.visual.spec.ts",
-];
+if (PICTURES !== undefined && PICTURES !== "capture")
+  throw new Error(`CLAWTRATE_VISUAL_PICTURES is "${PICTURES}": leave it unset, or capture`);
 
 /**
  * The specs whose words differ by system, so their text records are kept per system, under
@@ -45,11 +26,6 @@ export const MACOS_SPECS = [
  * sans-serif font, and its size in kilobytes is in the words.
  */
 export const SYSTEM_RECORDS = ["visual/picture-zoom.visual.spec.ts"];
-
-const macosSetOnly =
-  process.platform === "darwin" &&
-  !process.env.CLAWTRATE_VISUAL_ALL_SPECS &&
-  (PICTURES === "compare" || !!process.env.CI);
 
 /**
  * Light scenes. Unset: every test runs. `twinless`, as CI's pull request runs set it: a test whose
@@ -95,14 +71,10 @@ function lightTwins(): RegExp {
 
 export default defineConfig({
   testDir: "visual",
-  ...(macosSetOnly ? { testMatch: MACOS_SPECS } : {}),
   // A folder of its own: Playwright empties its output folder when a run starts, and the
   // end-to-end runs keep theirs under test-results/ while they run.
   outputDir: "test-results/visual",
-  snapshotPathTemplate:
-    PICTURES === "compare"
-      ? "{testDir}/baselines/{platform}/{arg}{ext}"
-      : "{testDir}/baselines/linux/{arg}{ext}",
+  snapshotPathTemplate: "{testDir}/baselines/linux/{arg}{ext}",
   timeout: 60_000,
   fullyParallel: true,
   // Playwright's default is half the cores, which is one worker on CI's three-core macOS runner.

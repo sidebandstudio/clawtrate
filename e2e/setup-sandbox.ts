@@ -57,7 +57,7 @@ export function writeSandbox(options: {
   const file = join(root, SANDBOX_FILE);
   const description = {
     instance,
-    run: options.run ?? currentRun(instance),
+    run: options.run ?? "0".repeat(48),
     ...(options.scenario ? { scenario: options.scenario } : {}),
   };
   writeFileSync(file, JSON.stringify(description), { mode: 0o600 });

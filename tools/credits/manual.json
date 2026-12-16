@@ -26,16 +26,6 @@
           "shipsIn": []
         },
         {
-          "repoPath": "apps/desktop/test/fixtures/install-cli-6ea542f/install_node.sh",
-          "upstream": "scripts/install-cli.sh (install_node, v2026.11.13)",
-          "shipsIn": []
-        },
-        {
-          "repoPath": "apps/desktop/test/fixtures/install-cli-6ea542f/prepare_tmpdir.sh",
-          "upstream": "scripts/install-cli.sh (prepare_tmpdir, v2026.11.13)",
-          "shipsIn": []
-        },
-        {
           "repoPath": "packages/import/src/home.ts",
           "upstream": "src/gateway/agent-list.ts, src/agents/agent-roster.ts, src/agents/agent-scope-config.ts (the gateway's own agent: resolveGatewayAgentSelectionState, v2026.10.6)",
           "shipsIn": []
@@ -152,16 +142,6 @@
       "copyright": "Copyright (c) 2025-2026 T3 Tools Inc.",
       "shipsIn": ["desktop", "mobile"],
       "files": [
-        {
-          "repoPath": "packages/relay-protocol/src/register-proof.ts",
-          "upstream": "packages/shared/src/dpop.ts, infra/relay/src/auth/DpopProofs.ts (commit 18d1c4db)",
-          "shipsIn": ["desktop", "mobile"]
-        },
-        {
-          "repoPath": "packages/relay-protocol/test/register-proof.test.ts",
-          "upstream": "packages/shared/src/dpop.test.ts, infra/relay/src/auth/DpopProofs.verifyAndConsume.test.ts (commit 18d1c4db)",
-          "shipsIn": []
-        },
         {
           "repoPath": "apps/desktop/src/engine/login-path.ts",
           "upstream": "packages/shared/src/shell.ts, apps/server/src/os-jank.ts (reading PATH from the login shell, commit c1c461d0)",
@@ -399,22 +379,6 @@
         {
           "repoPath": "packages/agents/src/codex/protocol",
           "upstream": "codex-rs/app-server-protocol/schema/typescript (tag rust-v0.171.0, the files the Codex adapter uses and what they import)",
-          "shipsIn": []
-        }
-      ]
-    },
-    {
-      "id": "cacophony",
-      "name": "Cacophony test vectors",
-      "sourceUrl": "https://github.com/haskell-cryptography/cacophony",
-      "version": "commit 8ee9d41e",
-      "license": "Unlicense",
-      "note": "packages/relay-protocol/test/vectors/cacophony-ik.json holds the Noise_IK_25519_ChaChaPoly_SHA256 vectors from vectors/cacophony.txt. Cacophony is released into the public domain under the Unlicense; no notice is required, and the source is named as a courtesy.",
-      "shipsIn": [],
-      "files": [
-        {
-          "repoPath": "packages/relay-protocol/test/vectors/cacophony-ik.json",
-          "upstream": "vectors/cacophony.txt (commit 8ee9d41e)",
           "shipsIn": []
         }
       ]

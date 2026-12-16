@@ -29,7 +29,7 @@ const PRIORITY: Record<string, number> = {
 
 function discoverConfigs(): string[] {
   const configs: string[] = ["tsconfig.json"];
-  for (const group of ["packages", "apps", "tools", "plugins"]) {
+  for (const group of ["packages", "apps", "tools"]) {
     const groupDir = join(ROOT, group);
     if (!existsSync(groupDir)) continue;
     for (const entry of readdirSync(groupDir, { withFileTypes: true })) {

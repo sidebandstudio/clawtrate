@@ -24,7 +24,7 @@ A screen shows what the engine recorded and no more. Where the engine lacks some
 
 ### Done means a passing check
 
-`docs/parity.md` is the definition of done. Every flow has a stable id such as `F-012`. Work is done when its flow passes an automated check whose title begins with that id.
+Work is done when the behavior has a passing automated check whose title names it. Existing checks keep their `F-NNN` ids as plain names. New checks start with their issue number, such as `#3035: ...`. `test/parity.test.ts` checks that titled ids are valid and non-repeating, and that test files naming ids do not call `skip`, `fixme`, `todo` or `only`.
 
 Every change a person can see follows [docs/design/standard.md](docs/design/standard.md).
 
@@ -57,11 +57,10 @@ The name Clawtrate and the slogan "Your agents, orchestrated." are fixed. Saying
 - **Bridge** is the contract between a host and the interface, in `packages/core/src/bridge.ts`. `packages/engine-client` answers it from the engine.
 - **Scripted agent** is the stand-in for an agent program, in `packages/agents/src/scripted.ts`. The tests, the web preview and a development build of the desktop app run it.
 - **Fixture mode** is the real interface fed fixed sample data, with no engine. The visual tests run against it.
-- **Row** is one behavior in `docs/parity.md`, the behavior checklist, with its id.
 
 ## The three ways to hurt yourself
 
-1. **Touching a person's real agents or engine.** Develop against the scripted agent: the tests, `pnpm preview:web` and `pnpm desktop` run it. Never run or read a real `claude` or `codex`, their homes, or an OpenClaw home from a check or a tool. The one test that runs a real agent program is off unless `CLAWTRATE_REAL_AGENTS` turns it on. Run the engine's `serve` only with a `--home` of your own: its default home is a person's own engine. The development gateway behind `pnpm e2e` and the iPhone's checks is being removed; while it is here, never run `openclaw` without `--dev` or `--profile clawtrate-dev-<name>`, and never read or write `~/.openclaw`.
+1. **Touching a person's real agents or engine.** Develop against the scripted agent: the tests, `pnpm preview:web` and `pnpm desktop` run it. Never run or read a real `claude` or `codex`, their homes, or an OpenClaw home from a check or a tool. The one test that runs a real agent program is off unless `CLAWTRATE_REAL_AGENTS` turns it on. Run the engine's `serve` only with a `--home` of your own: its default home is a person's own engine. Never run `openclaw` without `--dev` or `--profile clawtrate-dev-<name>`, and never read or write `~/.openclaw`.
 2. **Killing by name.** Stop only processes you started, by PID. Never kill by process name. Other checkouts and other agents run engines and preview hosts on the same machine.
 3. **Publishing something private.** Everything pushed is public at once, and history keeps it after a fix. Check before you push, not after.
 
@@ -78,11 +77,11 @@ The name Clawtrate and the slogan "Your agents, orchestrated." are fixed. Saying
 - `apps/desktop` is the Electron app: the main process, the engine's own utility process (`src/engine`), the preload script, the renderer entry, the web preview host, the fixture mode and the packaging configuration. The same renderer also runs in a browser through the web preview host.
 - `apps/mobile` is the Expo iOS app. It joins a machine's engine through `packages/engine-client`. It is in development on `main` and has no release yet.
 - `tools/brand` makes the icons from the logo. `tools/credits` generates `CREDITS.md`, `THIRD_PARTY_NOTICES.md` and the shipped desktop, web and iPhone license notices (`pnpm credits:build`).
-- `e2e-engine/` holds the end-to-end tests on the engine, `e2e-packaged/` the launch check for a packaged app, `e2e-updates/` the desktop update flow, `visual/` the visual tests and their records, and `test/` the repository-wide unit tests, such as the parity check.
-- `docs/` holds the plan, the definition of done, the design, the research and the decisions. [docs/README.md](docs/README.md) lists them.
+- `e2e-engine/` holds the end-to-end tests on the engine, `e2e-packaged/` the launch check for a packaged app, `e2e-updates/` the desktop update flow, `visual/` the visual tests and their records, and `test/` the repository-wide unit tests, including the test-title and CI gate guards.
+- `docs/` holds the development guides, the engine guide, the UI standard and `docs/decisions.md`. [docs/README.md](docs/README.md) lists every document.
 - `site/` is the website at clawtrate.dev: static files with no build step, `site/docs/`, the docs for people using the app, and `site/install.sh`, the optional Terminal install for the Mac beta.
 
-The code from when the app was a client of an OpenClaw gateway is being removed: the gateway client in `packages/core`, `packages/relay-protocol`, `apps/desktop/src/setup`, `plugins/`, `tools/dev-gateway` and the `e2e/` suite. Build nothing new on it.
+The remaining legacy code from when the app was a client of an OpenClaw gateway (`packages/core/src/client.ts`, the gateway mode of `apps/desktop/src/web-host`, and shared helpers in `tools/dev-gateway` and `e2e/`) is being phased out. Build nothing new on it.
 
 Workspace packages are named under the `@clawtrate` scope. A builder may change this layout when it has a reason. Record the reason in `docs/decisions.md`.
 
@@ -98,7 +97,7 @@ A check that fails only sometimes is a defect. Find out whether the app or the c
 - `main` gets one squashed commit per pull request, and its whole message is the pull request's title with its number. The title has to make sense on its own in `git log`. The body stays on the pull request.
 - The title is `type: what changes for the person using Clawtrate`, under 72 characters. Types are `feat`, `fix`, `docs`, `test`, `ci`, `refactor` and `chore`. Name what someone can now do or what stops going wrong, not the function you changed. `fix: a stopped run no longer restarts after a reconnect` is right. `fix(core): guard the lease generation in releaseControl` is not. Neither is a title that lists every part of the change in one long sentence.
 - Describe the problem in a sentence or two, then explain the change and how you checked it. Use short, plain sentences, active voice and concrete words. Delete the template's comments.
-- Interface changes need before and after screenshots at desktop and phone width.
+- Interface changes need before and after screenshots at desktop and phone width. Upload screenshots to the pull request body; never commit screenshots into the repository.
 - CodeRabbit reviews every pull request into `main` that is not a draft. Treat its comments like any other review: check each against the code, fix the real ones, and reply with the reason when one is wrong. Nothing waits on it.
 - Commits on a branch are small and describe the change. Leave co-author trailers, "generated with" lines and tool credits out of commit messages and PR titles.
 
@@ -108,7 +107,6 @@ A check that fails only sometimes is a defect. Find out whether the app or the c
 - `site/docs/index.html` is the docs page for people using Clawtrate, at clawtrate.dev/docs/. Update it when the words on a screen or the steps of a flow change. It says only what a released build does. The same holds for `site/use-cases/index.html`, the use cases page.
 - `docs/development/` explains how to run, test and package Clawtrate. Update it when a command or a flag changes. `docs/engine-v2.md` explains the engine; update it when the engine changes.
 - `docs/decisions.md` records why things are the way they are, where the code cannot show it. When a decision changes, rewrite its section instead of adding a second account below it.
-- `docs/parity.md` changes only in the rows your work covers. Never renumber a row.
-- Research that the plan relies on goes in `docs/research/`. Plans, scratch notes and agent working files stay out of the repository, and work is tracked in issues.
+- Plans, scratch notes, screenshots and agent working files stay out of the repository. Track work in issues.
 - Do not document what the code already says. Link to the source instead of copying it.
 - Write plainly. Use short sentences, the active voice and concrete words, and no marketing language.
