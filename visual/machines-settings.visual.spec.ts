@@ -343,6 +343,62 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("ssh-ended"));
       });
 
+      test("F-716: the SSH machine's page, not connected, once Connect again's check ended: Try again asks again", async ({
+        page,
+      }) => {
+        const check = (state: "waiting" | "ended") =>
+          page.evaluate(
+            ({ state, key }) => {
+              const fixture = (
+                window as unknown as {
+                  clawtrateFixture: {
+                    setState(change: (state: ClawtrateState) => ClawtrateState): void;
+                  };
+                }
+              ).clawtrateFixture;
+              fixture.setState((shown) => ({
+                ...shown,
+                connection: {
+                  ...shown.connection,
+                  machine: {
+                    kept: { name: "homelab", current: true, revoked: true, removal: null },
+                    run: null,
+                    check: { state, name: "homelab", key },
+                  },
+                },
+              }));
+            },
+            { state, key: NOW.getTime() },
+          );
+        const retries = () =>
+          page.evaluate(
+            () =>
+              (
+                window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
+              ).clawtrateFixture.sent.filter((command) => command.type === "retry").length,
+          );
+        const settings = await open(page, theme, onBox(ENDED));
+        await machinePage(page, settings, "ssh");
+        const card = settings.getByTestId("other-ended");
+        // Connect again's try waits on Tailscale's check: the prompt opens by itself, once.
+        await check("waiting");
+        const prompt = page.getByTestId("tailscale-check");
+        await expect(prompt.getByRole("heading")).toHaveText("Verify access to homelab");
+        await prompt.getByRole("button", { name: "Later" }).click();
+        await expect(card).toContainText("Tailscale needs you to verify access to homelab.");
+        await expect(card.getByRole("button")).toHaveText(["Verify"]);
+
+        // Its code ran out with the check unanswered: the page offers a new try, no stale page.
+        await check("ended");
+        await expect(prompt).toHaveCount(0);
+        await expect(card).toContainText("Tailscale's check for homelab ended");
+        await expect(card.getByRole("button")).toHaveText(["Try again"]);
+        // The host answers the retry with Connect again, which makes a new code.
+        const before = await retries();
+        await card.getByRole("button", { name: "Try again" }).click();
+        expect(await retries()).toBe(before + 1);
+      });
+
       test("Remove: what it does, then Remove", async ({ page }) => {
         const settings = await open(page, theme, onBox());
         await machinePage(page, settings, "ssh");
