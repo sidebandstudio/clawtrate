@@ -583,19 +583,10 @@ function useHoldPlace(
     record();
     observer.observe(element);
     if (element.firstElementChild) observer.observe(element.firstElementChild);
-    let scrollFrame: number | null = null;
-    const onScroll = () => {
-      if (scrollFrame !== null) return;
-      scrollFrame = requestAnimationFrame(() => {
-        scrollFrame = null;
-        record();
-      });
-    };
-    element.addEventListener("scroll", onScroll, { passive: true });
+    element.addEventListener("scroll", record, { passive: true });
     return () => {
-      if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
       observer.disconnect();
-      element.removeEventListener("scroll", onScroll);
+      element.removeEventListener("scroll", record);
     };
   }, [scroller, following, toEnd]);
 }

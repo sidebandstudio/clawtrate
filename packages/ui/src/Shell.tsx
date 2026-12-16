@@ -16,8 +16,6 @@ import { canWrite } from "./access.ts";
 import { focusPending, OpenTaskContext } from "./cards/index.ts";
 import { cardDomId } from "./cards/placement.ts";
 import {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -79,13 +77,15 @@ import {
 } from "./StatusStrip.tsx";
 import { useMachineChange } from "./machine-change.ts";
 import { updatingHere, updatingStripWords } from "./bots/update-words.ts";
+import { ShortcutList } from "./Shortcuts.tsx";
 import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
 import { useWindowShown } from "./usage/parts.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
+import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
-import type { View as BringView } from "./import/BringBotsOver.tsx";
+import { BringBotsOver, type View as BringView } from "./import/BringBotsOver.tsx";
 import { BringNotice } from "./import/BringParts.tsx";
 import { setBringOverHandler } from "./import/door.ts";
 import {
@@ -95,6 +95,7 @@ import {
   useFound,
   type ChosenNote,
 } from "./import/run.ts";
+import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
 import {
   backToProviders,
   pageOf,
@@ -113,16 +114,21 @@ import {
 } from "./bots/setup-offers.ts";
 import { firstBotModel } from "./bots/words.ts";
 import { FullControlOffer } from "./FullControl.tsx";
+import { DeleteBot } from "./bots/DeleteBot.tsx";
 import { copyOffer, copyUnavailable } from "./bots/copy-words.ts";
 import { importUnavailable } from "./bots/file-words.ts";
+import { DuplicateBot } from "./bots/DuplicateBot.tsx";
+import { ExportBot } from "./bots/ExportBot.tsx";
+import { ImportBot } from "./bots/ImportBot.tsx";
 import "./bots/bots.css";
+import { RoutinesView } from "./routines/RoutinesView.tsx";
 import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
 import { shownStamp } from "./stamp.ts";
 import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
 import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
-import type { SearchTarget } from "./search/SearchPalette.tsx";
+import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { DeviceRequestPrompt, DevicesAsking } from "./DeviceApproval.tsx";
 import { EngineUpdatedNotice } from "./Updates.tsx";
@@ -134,37 +140,6 @@ import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
 import { useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
-
-const ShortcutList = lazy(() =>
-  import("./Shortcuts.tsx").then((module) => ({ default: module.ShortcutList })),
-);
-const BotComputer = lazy(() =>
-  import("./setup/BotComputer.tsx").then((module) => ({ default: module.BotComputer })),
-);
-const BringBotsOver = lazy(() =>
-  import("./import/BringBotsOver.tsx").then((module) => ({ default: module.BringBotsOver })),
-);
-const WhereBotsLive = lazy(() =>
-  import("./setup/WhereBotsLive.tsx").then((module) => ({ default: module.WhereBotsLive })),
-);
-const DeleteBot = lazy(() =>
-  import("./bots/DeleteBot.tsx").then((module) => ({ default: module.DeleteBot })),
-);
-const DuplicateBot = lazy(() =>
-  import("./bots/DuplicateBot.tsx").then((module) => ({ default: module.DuplicateBot })),
-);
-const ExportBot = lazy(() =>
-  import("./bots/ExportBot.tsx").then((module) => ({ default: module.ExportBot })),
-);
-const ImportBot = lazy(() =>
-  import("./bots/ImportBot.tsx").then((module) => ({ default: module.ImportBot })),
-);
-const RoutinesView = lazy(() =>
-  import("./routines/RoutinesView.tsx").then((module) => ({ default: module.RoutinesView })),
-);
-const SearchPalette = lazy(() =>
-  import("./search/SearchPalette.tsx").then((module) => ({ default: module.SearchPalette })),
-);
 
 /**
  * Command for Try again on an open task: carries the failure text this view is retrying so the
@@ -1932,27 +1907,25 @@ export function Shell({
               key={`routines:${routinesMount}`}
               back={{ label: "Close Routines", onClick: closeRoutines }}
             >
-              <Suspense fallback={null}>
-                <RoutinesView
-                  workLinks={workLinks}
-                  state={state}
-                  info={info}
-                  owner={lastVerified}
-                  nav={routines}
-                  onNav={routinesNav}
-                  onClose={() => {
-                    if (routinesMountNow.current === routinesMount) closeRoutines();
-                  }}
-                  onOpenTask={(botId, key) => {
-                    if (routinesMountNow.current !== routinesMount) return;
-                    selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
-                    openDetail();
-                  }}
-                  narrow={onePane || (mainWidth !== null && mainWidth < 520)}
-                  phone={onePane}
-                  openBot={bot?.id ?? null}
-                />
-              </Suspense>
+              <RoutinesView
+                workLinks={workLinks}
+                state={state}
+                info={info}
+                owner={lastVerified}
+                nav={routines}
+                onNav={routinesNav}
+                onClose={() => {
+                  if (routinesMountNow.current === routinesMount) closeRoutines();
+                }}
+                onOpenTask={(botId, key) => {
+                  if (routinesMountNow.current !== routinesMount) return;
+                  selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
+                  openDetail();
+                }}
+                narrow={onePane || (mainWidth !== null && mainWidth < 520)}
+                phone={onePane}
+                openBot={bot?.id ?? null}
+              />
             </PanelBoundary>
           ) : (
             <PanelBoundary
@@ -2133,17 +2106,15 @@ export function Shell({
             onOpenChange={setDeviceSheetOpen}
           />
         )}
-        <Suspense fallback={null}>
-          {shortcuts && <ShortcutList onClose={() => setShortcuts(false)} />}
-          {searchOpen && (
-            <SearchPalette
-              state={state}
-              mac={mac}
-              onOpen={openFromSearch}
-              onClose={() => closePalette(true)}
-            />
-          )}
-        </Suspense>
+        {shortcuts && <ShortcutList onClose={() => setShortcuts(false)} />}
+        {searchOpen && (
+          <SearchPalette
+            state={state}
+            mac={mac}
+            onOpen={openFromSearch}
+            onClose={() => closePalette(true)}
+          />
+        )}
         {newBot && (
           <NewBot
             accounts={state.accounts}
@@ -2176,18 +2147,16 @@ export function Shell({
             while Settings is shown. */}
         <DialogsWait.Provider value={settingsShown}>
           {agentsPageOpen && whereFirst && (
-            <Suspense fallback={null}>
-              <WhereBotsLive
-                here={state.connection.computer ?? "this computer"}
-                run={machine?.run ?? null}
-                before={info.gatewayBefore}
-                onThisMac={() => setHereChosen(true)}
-                onClose={() => {
-                  setAgentsPage(false);
-                  gatewaySeen();
-                }}
-              />
-            </Suspense>
+            <WhereBotsLive
+              here={state.connection.computer ?? "this computer"}
+              run={machine?.run ?? null}
+              before={info.gatewayBefore}
+              onThisMac={() => setHereChosen(true)}
+              onClose={() => {
+                setAgentsPage(false);
+                gatewaySeen();
+              }}
+            />
           )}
           {agentsPageOpen && !whereFirst && (
             <FirstRun
@@ -2224,35 +2193,33 @@ export function Shell({
             />
           )}
           {bringOpen !== null && state.connection.engine && (
-            <Suspense fallback={null}>
-              <BringBotsOver
-                found={found}
-                over={bringOver}
-                agents={engineAgents}
-                running={state.engineImport}
-                bots={state.bots}
-                where={state.connection.computer ?? "this computer"}
-                initial={bringOpen}
-                onAgain={lookAgain}
-                onChooseFolder={chooseFolder}
-                onTypeFolder={typeFolder}
-                folderNote={folderNote}
-                onUpdates={() => {
-                  setBringOpen(null);
-                  onOpenSettings("updates");
-                }}
-                onOpen={(botId) => {
-                  setBringOpen(null);
-                  setAgentsPage(false);
-                  selection.selectBot(botId);
-                  lookAgain();
-                }}
-                onClose={() => {
-                  setBringOpen(null);
-                  lookAgain();
-                }}
-              />
-            </Suspense>
+            <BringBotsOver
+              found={found}
+              over={bringOver}
+              agents={engineAgents}
+              running={state.engineImport}
+              bots={state.bots}
+              where={state.connection.computer ?? "this computer"}
+              initial={bringOpen}
+              onAgain={lookAgain}
+              onChooseFolder={chooseFolder}
+              onTypeFolder={typeFolder}
+              folderNote={folderNote}
+              onUpdates={() => {
+                setBringOpen(null);
+                onOpenSettings("updates");
+              }}
+              onOpen={(botId) => {
+                setBringOpen(null);
+                setAgentsPage(false);
+                selection.selectBot(botId);
+                lookAgain();
+              }}
+              onClose={() => {
+                setBringOpen(null);
+                lookAgain();
+              }}
+            />
           )}
         </DialogsWait.Provider>
         {bringOpen === null && (
@@ -2267,79 +2234,77 @@ export function Shell({
             onDismiss={bringOver.dismissNotice}
           />
         )}
-        <Suspense fallback={null}>
-          {botComputer !== null && (
-            <BotComputer
-              bridge={bridge}
-              bot={state.bots.find((each) => each.id === botComputer)?.name ?? null}
-              onClose={() => setBotComputer(null)}
-            />
-          )}
-          {exporting && (
-            <ExportBot
-              bot={exporting}
-              accounts={state.accounts.accounts}
-              version={info.version}
-              on={engineMachine(state.connection)}
-              onClose={() => setExporting(null)}
-            />
-          )}
-          {importing && (
-            <ImportBot
-              connection={state.connection}
-              info={info}
-              onClose={(open) => {
-                setImporting(false);
-                if (open) selection.selectBot(open);
-              }}
-            />
-          )}
-          {duplicating && (
-            <DuplicateBot
-              bot={duplicating}
-              bots={state.bots}
-              connection={state.connection}
-              info={info}
-              accounts={state.accounts.accounts}
-              onClose={(open) => {
-                setDuplicating(null);
-                if (open) selection.selectBot(open);
-              }}
-            />
-          )}
-          {deleting && (
-            <DeleteBot
-              bot={deleting}
-              connection={state.connection}
-              info={info}
-              onClose={(deleted) => {
-                setDeleting(null);
-                // The rail already follows the gateway's list; the app lands on the Main Bot's latest
-                // task, or the Main Bot alone when it has none. While the gateway's own bot is out of
-                // view (F-562), on the first other bot the rail lists, or on it once it is the only one.
-                const kept = selection.listed.filter((each) => each.id !== deleting.id);
-                const main =
-                  kept.find((each) => each.isDefault) ??
-                  kept[0] ??
-                  state.bots.find((each) => each.isDefault);
-                if (deleted && main) {
-                  // The Work drawer closes first, so the conversation behind it can take focus.
-                  if (drawerOpen) setPanel(false);
-                  const latest = summarize(state.tasksByBot[main.id] ?? [], {}, null).latest;
-                  if (latest) selection.selectTask(main.id, latest.key);
-                  else selection.selectBot(main.id);
-                  // The composer, or, for a Main Bot with no task to write in, the page's heading.
-                  requestAnimationFrame(() =>
-                    (
-                      document.querySelector<HTMLElement>(".composer-input") ??
-                      document.querySelector<HTMLElement>(".conversation h1")
-                    )?.focus(),
-                  );
-                }
-              }}
-            />
-          )}
-        </Suspense>
+        {botComputer !== null && (
+          <BotComputer
+            bridge={bridge}
+            bot={state.bots.find((each) => each.id === botComputer)?.name ?? null}
+            onClose={() => setBotComputer(null)}
+          />
+        )}
+        {exporting && (
+          <ExportBot
+            bot={exporting}
+            accounts={state.accounts.accounts}
+            version={info.version}
+            on={engineMachine(state.connection)}
+            onClose={() => setExporting(null)}
+          />
+        )}
+        {importing && (
+          <ImportBot
+            connection={state.connection}
+            info={info}
+            onClose={(open) => {
+              setImporting(false);
+              if (open) selection.selectBot(open);
+            }}
+          />
+        )}
+        {duplicating && (
+          <DuplicateBot
+            bot={duplicating}
+            bots={state.bots}
+            connection={state.connection}
+            info={info}
+            accounts={state.accounts.accounts}
+            onClose={(open) => {
+              setDuplicating(null);
+              if (open) selection.selectBot(open);
+            }}
+          />
+        )}
+        {deleting && (
+          <DeleteBot
+            bot={deleting}
+            connection={state.connection}
+            info={info}
+            onClose={(deleted) => {
+              setDeleting(null);
+              // The rail already follows the gateway's list; the app lands on the Main Bot's latest
+              // task, or the Main Bot alone when it has none. While the gateway's own bot is out of
+              // view (F-562), on the first other bot the rail lists, or on it once it is the only one.
+              const kept = selection.listed.filter((each) => each.id !== deleting.id);
+              const main =
+                kept.find((each) => each.isDefault) ??
+                kept[0] ??
+                state.bots.find((each) => each.isDefault);
+              if (deleted && main) {
+                // The Work drawer closes first, so the conversation behind it can take focus.
+                if (drawerOpen) setPanel(false);
+                const latest = summarize(state.tasksByBot[main.id] ?? [], {}, null).latest;
+                if (latest) selection.selectTask(main.id, latest.key);
+                else selection.selectBot(main.id);
+                // The composer, or, for a Main Bot with no task to write in, the page's heading.
+                requestAnimationFrame(() =>
+                  (
+                    document.querySelector<HTMLElement>(".composer-input") ??
+                    document.querySelector<HTMLElement>(".conversation h1")
+                  )?.focus(),
+                );
+              }
+            }}
+          />
+        )}
         <p
           className="visually-hidden"
           role="status"

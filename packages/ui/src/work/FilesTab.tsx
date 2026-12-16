@@ -12,8 +12,6 @@ import {
   type WorkspaceEntry,
 } from "@clawtrate/core";
 import {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -41,12 +39,8 @@ import { FileRow, onRowKeys, type RowPin } from "./FileRow.tsx";
 import { folderOf, shownFolder } from "./files-format.ts";
 import type { FileRequest } from "./links.tsx";
 import { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
-import type { View } from "./Reader.tsx";
-
-const ArtifactReader = lazy(() =>
-  import("./ArtifactReader.tsx").then((module) => ({ default: module.ArtifactReader })),
-);
-const Reader = lazy(() => import("./Reader.tsx").then((module) => ({ default: module.Reader })));
+import { ArtifactReader } from "./ArtifactReader.tsx";
+import { Reader, type View } from "./Reader.tsx";
 import {
   handedFiles,
   opens,
@@ -564,67 +558,63 @@ export function FilesTab({
         />
       )}
       {level.kind === "file" && (
-        <Suspense fallback={null}>
-          <Reader
-            key={`${level.source}:${level.path}:${request?.nonce ?? 0}`}
-            bridge={bridge}
-            source={
-              level.source === "task"
-                ? {
-                    kind: "task",
-                    key: taskKey,
-                    path: level.path,
-                    name: level.name,
-                    folder: level.folder,
-                  }
-                : {
-                    kind: "workspace",
-                    botId,
-                    path: level.path,
-                    name: level.name,
-                    folder: level.folder,
-                    size: level.size,
-                    key: taskKey,
-                  }
-            }
-            bot={bot}
-            transcript={level.source === "task" ? transcript : undefined}
-            list={level.source === "task" ? files.list : null}
-            now={now}
-            initialView={level.view}
-            focusStep={level.stepId}
-            backLabel={backLabel(stack)}
-            onBack={back}
-            onShowInChat={(stepId) => onShowInChat(stepId, { path: level.path })}
-            announce={announce}
-            headingRef={headingRef}
-          />
-        </Suspense>
+        <Reader
+          key={`${level.source}:${level.path}:${request?.nonce ?? 0}`}
+          bridge={bridge}
+          source={
+            level.source === "task"
+              ? {
+                  kind: "task",
+                  key: taskKey,
+                  path: level.path,
+                  name: level.name,
+                  folder: level.folder,
+                }
+              : {
+                  kind: "workspace",
+                  botId,
+                  path: level.path,
+                  name: level.name,
+                  folder: level.folder,
+                  size: level.size,
+                  key: taskKey,
+                }
+          }
+          bot={bot}
+          transcript={level.source === "task" ? transcript : undefined}
+          list={level.source === "task" ? files.list : null}
+          now={now}
+          initialView={level.view}
+          focusStep={level.stepId}
+          backLabel={backLabel(stack)}
+          onBack={back}
+          onShowInChat={(stepId) => onShowInChat(stepId, { path: level.path })}
+          announce={announce}
+          headingRef={headingRef}
+        />
       )}
       {level.kind === "artifact" && (
-        <Suspense fallback={null}>
-          <ArtifactReader
-            key={`${level.request.rowId}:${level.request.nonce}:${fileKey(level.request.file)}`}
-            bridge={bridge}
-            request={level.request}
-            bot={bot}
-            backLabel={backLabel(stack)}
-            onBack={back}
-            onShowInChat={onShowArtifact}
-            announce={announce}
-            headingRef={headingRef}
-            wide={wide}
-            onWide={onWide}
-            others={others}
-            creature={creature}
-            stepper={place ? { place, onStep: (to) => step(place, to) } : null}
-            steps={
-              place && (
-                <ReaderSteps place={place} onStep={(to) => step(place, to)} focusRef={stepFocus} />
-              )
-            }
-          />
-        </Suspense>
+        <ArtifactReader
+          key={`${level.request.rowId}:${level.request.nonce}:${fileKey(level.request.file)}`}
+          bridge={bridge}
+          request={level.request}
+          bot={bot}
+          backLabel={backLabel(stack)}
+          onBack={back}
+          onShowInChat={onShowArtifact}
+          announce={announce}
+          headingRef={headingRef}
+          wide={wide}
+          onWide={onWide}
+          others={others}
+          creature={creature}
+          stepper={place ? { place, onStep: (to) => step(place, to) } : null}
+          steps={
+            place && (
+              <ReaderSteps place={place} onStep={(to) => step(place, to)} focusRef={stepFocus} />
+            )
+          }
+        />
       )}
     </div>
   );

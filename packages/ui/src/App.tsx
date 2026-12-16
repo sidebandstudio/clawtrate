@@ -7,8 +7,6 @@ import {
   WaitPressProvider,
 } from "./OtherComputer.tsx";
 import {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -24,22 +22,18 @@ import { readPreference } from "./preferences.ts";
 import { screenFor, setupHolds } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
-import type { SettingsSection } from "./settings-meta.ts";
+import { Settings, type SettingsSection } from "./Settings.tsx";
 import type { Machine } from "./setup/MachinesSection.tsx";
 import { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { Shell } from "./Shell.tsx";
 import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { OpenSettings } from "./settings-close.ts";
+import { GetHelp } from "./GetHelp.tsx";
 import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
-
-const Settings = lazy(() =>
-  import("./Settings.tsx").then((module) => ({ default: module.Settings })),
-);
-const GetHelp = lazy(() => import("./GetHelp.tsx").then((module) => ({ default: module.GetHelp })));
 
 /**
  * Touch sizes when the primary pointer is coarse, and reduced motion when the
@@ -262,23 +256,21 @@ export function App({
   }, []);
   const covered = settingsOpen || helpOpen;
   const settings = settingsOpen && (
-    <Suspense fallback={null}>
-      <Settings
-        key={settingsOpened}
-        connection={state.connection}
-        info={info}
-        accounts={state.accounts}
-        bots={state.bots}
-        waitingMessages={waitingMessages}
-        updateReading={updated}
-        initialSection={openSection}
-        initialAccount={openAccount}
-        initialMachine={openMachine}
-        atOpenClaw={atOpenClaw}
-        onClose={closeSettings}
-        onOpenBot={screen === "shell" ? openBot : null}
-      />
-    </Suspense>
+    <Settings
+      key={settingsOpened}
+      connection={state.connection}
+      info={info}
+      accounts={state.accounts}
+      bots={state.bots}
+      waitingMessages={waitingMessages}
+      updateReading={updated}
+      initialSection={openSection}
+      initialAccount={openAccount}
+      initialMachine={openMachine}
+      atOpenClaw={atOpenClaw}
+      onClose={closeSettings}
+      onOpenBot={screen === "shell" ? openBot : null}
+    />
   );
   return (
     <OtherComputerSheetProvider
@@ -303,18 +295,16 @@ export function App({
                 (updated.snapshot?.state.kind === "preparing" ||
                   updated.snapshot?.state.kind === "handing-off") && <Restarting state={state} />}
               {helpOpen && (
-                <Suspense fallback={null}>
-                  <GetHelp
-                    key={
-                      helpSubject
-                        ? `${helpSubject.botId}:${helpSubject.run?.runId ?? helpSubject.routine ?? ""}`
-                        : "menu"
-                    }
-                    subject={helpSubject}
-                    build={updated.snapshot?.build}
-                    onClose={() => setHelpOpen(false)}
-                  />
-                </Suspense>
+                <GetHelp
+                  key={
+                    helpSubject
+                      ? `${helpSubject.botId}:${helpSubject.run?.runId ?? helpSubject.routine ?? ""}`
+                      : "menu"
+                  }
+                  subject={helpSubject}
+                  build={updated.snapshot?.build}
+                  onClose={() => setHelpOpen(false)}
+                />
               )}
               {drawn !== "shell" && settings}
               {drawn === "shell" ? (
