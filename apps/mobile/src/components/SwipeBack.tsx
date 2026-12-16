@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Animated, PanResponder, StyleSheet, View, type ViewStyle } from "react-native";
 import { backOffset, endsBack, isBackSwipe, SWIPE_SLOP } from "../presentation/swipe.ts";
 import { useTheme } from "../theme/index.ts";
@@ -90,7 +90,12 @@ export function SwipeBack({
 }: SwipeBackProps & { children: ReactNode; onBack: (() => void) | undefined }) {
   const { c } = useTheme();
   const reduce = useReduceMotion(onBack !== undefined);
-  const [offset] = useState(() => new Animated.Value(0));
+  // Each gesture moves a value of its own. The layer a gesture uncovered can stay tied to its value
+  // on the native side after React lets it go, so a value set back to 0 later would move that
+  // layer, now on top, by its parallax; and set before React takes a page away, it would put the
+  // page back over the one it uncovered for a frame or more.
+  const [offset, setOffset] = useState(() => new Animated.Value(0));
+  const moving = useRef(offset);
   const [width, setWidth] = useState(0);
   const enabled = onBack !== undefined;
   const identity = JSON.stringify([page, left, width, enabled]);
@@ -109,20 +114,20 @@ export function SwipeBack({
   useLayoutEffect(() => {
     actions.current = { onBack, onPreview, left, width, reduce, identity };
   });
+  const still = () => {
+    moving.current = new Animated.Value(0);
+    setOffset(moving.current);
+  };
   useLayoutEffect(() => {
     return () => {
       start.current = null;
       const active = drag.current !== null;
       drag.current = null;
-      offset.setValue(0);
-      if (active) actions.current.onPreview?.(null);
+      if (!active) return;
+      still();
+      actions.current.onPreview?.(null);
     };
-  }, [identity, offset]);
-
-  const revealed = reveal !== null;
-  useEffect(() => {
-    if (!revealed) offset.setValue(0);
-  }, [revealed, offset]);
+  }, [identity]);
 
   // PanResponder.create registers callbacks. It does not run them while rendering.
   // eslint-disable-next-line react-hooks/refs
@@ -133,9 +138,7 @@ export function SwipeBack({
       if (complete) actions.current.onBack?.();
       actions.current.onPreview?.(null);
       setReveal(null);
-      // Set now, the native value would put the page back over the one it uncovered for a frame
-      // or more before React takes the page away: a page that went back stays off until then.
-      if (!complete) offset.setValue(0);
+      still();
     };
     const finish = (complete: boolean) => {
       const active = drag.current;
@@ -146,7 +149,7 @@ export function SwipeBack({
       };
       if (active.reduce) done();
       else if (complete)
-        Animated.timing(offset, {
+        Animated.timing(moving.current, {
           toValue: actions.current.width,
           duration: 140,
           useNativeDriver: true,
@@ -154,7 +157,7 @@ export function SwipeBack({
           if (finished) done();
         });
       else
-        Animated.spring(offset, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start(
+        Animated.spring(moving.current, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start(
           ({ finished }) => {
             if (finished) done();
           },
@@ -192,10 +195,10 @@ export function SwipeBack({
           reduce,
           settling: false,
         };
-        const next = { offset, width, reduce };
+        const next = { offset: moving.current, width, reduce };
         setReveal({ identity, layer: next });
         onPreview?.(next);
-        offset.setValue(backOffset(dx, width));
+        moving.current.setValue(backOffset(dx, width));
       },
       onPanResponderReject: () => {
         // Grant runs before the current responder decides whether to hand over.
@@ -214,7 +217,7 @@ export function SwipeBack({
         if (at > active.at) active.vx = (dx - active.dx) / (at - active.at);
         active.dx = dx;
         active.at = at;
-        offset.setValue(backOffset(dx, actions.current.width));
+        moving.current.setValue(backOffset(dx, actions.current.width));
       },
       onPanResponderRelease: ({ nativeEvent }) => {
         const from = start.current;
