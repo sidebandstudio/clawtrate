@@ -192,6 +192,13 @@ export function createAsker(options: AskerOptions): Asker {
   ): Answered => {
     const who = whoOf(subscription);
     const subscriptionId = subscription.id;
+    // A result with text cleared a past usage limit even if the answer failed its checks.
+    if (
+      ("answer" in ended || "answerChars" in ended.failure) &&
+      record.view((state) => state.subscriptionState(subscriptionId)?.outAt != null)
+    ) {
+      commit("subscription.back", { subscriptionId });
+    }
     if ("failure" in ended) {
       const { failure } = ended;
       switch (failure.kind) {
@@ -204,13 +211,24 @@ export function createAsker(options: AskerOptions): Asker {
           return { refused: askLines.signedOut(who), kind: "signed-out" };
         case "model_refused":
           return { refused: askLines.notOffered(who), kind: "model-not-offered" };
+        case "program_limit":
+          return { refused: askLines.noAnswer(who), kind: "program-limit" };
+        case "output_cut":
+          // The cut JSON used to be unreadable, unlike a complete but overlong answer.
+          return { refused: askLines.noAnswer(who), kind: "answer-too-long" };
+        case "declined":
+        case "incomplete": {
+          const chars = failure.answerChars ?? 0;
+          if (chars > ASK_ANSWER_MAX_CHARS)
+            return { refused: ASK_ANSWER_TOO_LONG, kind: failure.kind };
+          return {
+            refused: chars > 0 && shape !== undefined ? ASK_WRONG_SHAPE : askLines.noAnswer(who),
+            kind: failure.kind,
+          };
+        }
         default:
           return { refused: askLines.noAnswer(who), kind: "failed" };
       }
-    }
-    // An answer came: a usage limit it was marked with is over, as after a turn's answer.
-    if (record.view((state) => state.subscriptionState(subscriptionId)?.outAt != null)) {
-      commit("subscription.back", { subscriptionId });
     }
     const text = ended.answer.trim();
     if (text === "") return { refused: askLines.noAnswer(who), kind: "no-answer" };

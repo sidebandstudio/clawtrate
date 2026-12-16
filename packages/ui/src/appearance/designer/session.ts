@@ -82,6 +82,9 @@ function failureOf(end: AgentAskEnd | undefined): string {
     case "no-answer":
     case "answer-too-long":
     case "wrong-shape":
+    case "declined":
+    case "incomplete":
+    case "program-limit":
       return NO_THEME;
     case undefined:
       // Older engines give only the sentence.

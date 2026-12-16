@@ -153,6 +153,50 @@ describe("a question asked of a subscription's agent", () => {
     }
   });
 
+  it("keeps each sentence for a decline, a partial answer, a program limit or a cut read", async () => {
+    const cases: [AskOnceAnswer, string, string][] = [
+      [
+        { failure: { kind: "declined", answerChars: 3 } },
+        "declined",
+        "The answer wasn't in the shape asked for.",
+      ],
+      [{ failure: { kind: "declined", answerChars: 0 } }, "declined", "Codex gave no answer."],
+      [
+        { failure: { kind: "incomplete", answerChars: 5 } },
+        "incomplete",
+        "The answer wasn't in the shape asked for.",
+      ],
+      [
+        { failure: { kind: "incomplete", answerChars: 32_001 } },
+        "incomplete",
+        "The answer was too long.",
+      ],
+      [{ failure: { kind: "incomplete" } }, "incomplete", "Codex gave no answer."],
+      [{ failure: { kind: "program_limit" } }, "program-limit", "Codex gave no answer."],
+      [{ failure: { kind: "output_cut" } }, "answer-too-long", "Codex gave no answer."],
+    ];
+    for (const [end, kind, refused] of cases) {
+      const { ask } = engine(async () => end).connection();
+      expect(await ask({ schema: THEME })).toEqual({ kind, refused });
+    }
+  });
+
+  it("only a result previously read as an answer clears a past usage limit", async () => {
+    const answers: AskOnceAnswer[] = [
+      { failure: { kind: "usage_limit", resetsAt: "1970-01-01T00:00:05Z" } },
+      { failure: { kind: "incomplete" } },
+      { failure: { kind: "incomplete", answerChars: 5 } },
+    ];
+    const { record, connection } = engine(async () => answers.shift()!);
+    const { ask } = connection();
+    const marked = () => record.view((view) => view.subscriptionState("codex")?.outAt);
+    await ask();
+    await ask();
+    expect(marked()).toEqual(expect.any(Number));
+    await ask({ schema: THEME });
+    expect(marked()).toBeNull();
+  });
+
   it("uses bounded lower-case codes for questions", () => {
     for (const kind of ASK_END_KINDS) expect(kind).toMatch(/^[a-z-]{1,40}$/);
   });

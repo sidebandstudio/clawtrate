@@ -71,6 +71,24 @@ describe("a question asked of a subscription's agent, from the app", () => {
     });
   });
 
+  it("keeps the program's ending beside the engine's sentence", async () => {
+    const answers: AskOnceAnswer[] = [
+      { failure: { kind: "declined", answerChars: 3 } },
+      { failure: { kind: "incomplete" } },
+      { failure: { kind: "program_limit" } },
+      { failure: { kind: "output_cut" } },
+    ];
+    const me = await asking(async () => answers.shift()!);
+    const ask = () => me.apply({ ...question, prompt: "A warm theme?", schema: SHAPE });
+    expect(await ask()).toEqual({
+      kind: "declined",
+      refused: "The answer wasn't in the shape asked for.",
+    });
+    for (const kind of ["incomplete", "program-limit", "answer-too-long"]) {
+      expect(await ask()).toEqual({ kind, refused: "Codex gave no answer." });
+    }
+  });
+
   it("stops a question it asked", async () => {
     let started = false;
     const me = await asking(

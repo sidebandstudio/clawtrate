@@ -116,7 +116,16 @@ export interface AskOnceInput {
  * How one question ended: the program's answer as it gave it, untouched, which is data for the
  * caller and never an instruction; or the program's own failure, as a turn's would be told.
  */
-export type AskOnceAnswer = { readonly answer: string } | { readonly failure: TurnFailure };
+export type AskOnceAnswer =
+  | { readonly answer: string }
+  | {
+      readonly failure:
+        | TurnFailure
+        | { readonly kind: "program_limit" | "output_cut" }
+        // Keep only the trimmed length of text previously treated as an answer. The engine
+        // uses it to keep the same refusal sentence and subscription marks for older clients.
+        | { readonly kind: "declined" | "incomplete"; readonly answerChars?: number };
+    };
 
 export interface AgentAdapter {
   readonly kind: string;
@@ -480,9 +489,10 @@ export type TurnFailure =
   | { readonly kind: "usage_limit"; readonly resetsAt?: string; readonly message?: string }
   /** `not_found`: the agent's program is not on this computer. */
   | {
-      readonly kind: "not_found" | "not_signed_in" | "process_ended" | "other";
+      readonly kind: "not_found" | "not_signed_in" | "process_ended";
       readonly message?: string;
     }
+  | { readonly kind: "other"; readonly message?: string; readonly requestLimit?: true }
   /**
    * The program said this attempt needs a sign-in for the model it was made on, `choice`, the
    * exact one confirmed when the prompt was sent: that attempt's, not a sign-out of the program.

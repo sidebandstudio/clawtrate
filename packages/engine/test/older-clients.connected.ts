@@ -611,6 +611,18 @@ describe.each(DESIGNERS)(
         [{ answer: " " }, "Codex gave no answer."],
         [{ failure: { kind: "other" } }, "Codex gave no answer."],
         [
+          { failure: { kind: "declined", answerChars: 3 } },
+          "The answer wasn't in the shape asked for.",
+        ],
+        [{ failure: { kind: "declined", answerChars: 0 } }, "Codex gave no answer."],
+        [
+          { failure: { kind: "incomplete", answerChars: 5 } },
+          "The answer wasn't in the shape asked for.",
+        ],
+        [{ failure: { kind: "incomplete" } }, "Codex gave no answer."],
+        [{ failure: { kind: "program_limit" } }, "Codex gave no answer."],
+        [{ failure: { kind: "output_cut" } }, "Codex gave no answer."],
+        [
           { failure: { kind: "usage_limit" } },
           "Codex has reached its usage limit. Try again once it resets.",
         ],
@@ -627,6 +639,12 @@ describe.each(DESIGNERS)(
         "answer-too-long",
         "no-answer",
         "failed",
+        "declined",
+        "declined",
+        "incomplete",
+        "incomplete",
+        "program-limit",
+        "answer-too-long",
         "usage-limit",
       ]);
       expect((await holding(older)).thrown).toEqual([]);
