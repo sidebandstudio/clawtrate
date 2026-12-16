@@ -1,7 +1,7 @@
 // Files kept by serve on Windows. Node can check an open file, but renameSync looks up the
 // source again and overwrites an existing destination. Windows can rename the handle itself.
-import type { BigIntStats } from "node:fs";
-import { runWindowsPowerShellSync } from "../control-windows.ts";
+import { lstatSync, type BigIntStats } from "node:fs";
+import { runWindowsPowerShell, runWindowsPowerShellSync } from "../control-windows.ts";
 
 const identity = (found: BigIntStats): string => String(found.dev) + ":" + String(found.ino);
 
@@ -18,6 +18,7 @@ function Declare($name, $result, [type[]]$parameters) {
   $method.SetImplementationFlags('PreserveSig')
 }
 Declare CreateFileW ([IntPtr]) @([string],[int],[int],[IntPtr],[int],[int],[IntPtr])
+Declare GetFinalPathNameByHandleW ([int]) @([IntPtr],[Text.StringBuilder],[int],[int])
 Declare GetFileInformationByHandle ([bool]) @([IntPtr],[byte[]])
 Declare SetFileInformationByHandle ([bool]) @([IntPtr],[int],[byte[]],[int])
 $kernel = $api.CreateType()
@@ -80,5 +81,85 @@ export function publishWindowsUpload(
     CLAWTRATE_TO: to,
     CLAWTRATE_ID: identity(opened),
     CLAWTRATE_FOLDER: identity(folder),
+  });
+}
+
+const COPY =
+  HANDLES +
+  String.raw`
+function Discard($handle) {
+  if (-not $kernel::SetFileInformationByHandle($handle,4,[byte[]]@(1),1)) { throw 'Cannot discard' }
+}
+function FinalName($handle) {
+  $name = [Text.StringBuilder]::new(32768)
+  $count = $kernel::GetFinalPathNameByHandleW($handle,$name,$name.Capacity,0)
+  if (-not $count -or $count -ge $name.Capacity) { throw 'Unknown path' }
+  $name.ToString()
+}
+try {
+  $own = [IO.Path]::GetDirectoryName($to)
+  $task = [IO.Path]::GetDirectoryName($own)
+  Pin ([IO.Path]::GetDirectoryName($task)) $env:CLAWTRATE_ROOT
+  Pin $task $env:CLAWTRATE_TASK
+  Pin $own $env:CLAWTRATE_OWN
+  $parent = $pins[2].DangerousGetHandle()
+  $here = FinalName $parent
+  Pin ([IO.Path]::GetDirectoryName($from)) $env:CLAWTRATE_STORE
+  $source = [IO.FileStream]::new($from,'Open','Read','Read')
+  try {
+    Check $source.SafeFileHandle.DangerousGetHandle() $env:CLAWTRATE_ID $false
+    $part = $to + '.part'
+    if ($env:CLAWTRATE_CUT) {
+      $old = [IO.FileStream]::new($part,'Open',[Security.AccessControl.FileSystemRights]'Read,Delete',[IO.FileShare]'None',4096,'None')
+      try {
+        $handle = $old.SafeFileHandle.DangerousGetHandle()
+        Check $handle $env:CLAWTRATE_CUT $false
+        Discard $handle
+      } finally { $old.Dispose() }
+    }
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl = [Security.AccessControl.FileSecurity]::new()
+    $acl.SetOwner($me)
+    $acl.SetAccessRuleProtection($true,$false)
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($me,'FullControl','Allow'))
+    $rights = [Security.AccessControl.FileSystemRights]'Read,Write,Delete'
+    $copy = [IO.FileStream]::new($part,'CreateNew',$rights,[IO.FileShare]'None',4096,'None',$acl)
+    try {
+      $handle = $copy.SafeFileHandle.DangerousGetHandle()
+      Check $handle $null $false
+      Check $parent $env:CLAWTRATE_OWN $true
+      $expected = [IO.Path]::Combine($here,[IO.Path]::GetFileName($part))
+      if ((FinalName $handle) -cne $expected) { throw 'Wrong folder' }
+      $source.CopyTo($copy)
+      $copy.Flush()
+      Check $handle $null $false
+      Publish $handle $to
+    } catch {
+      Discard $handle
+      throw
+    } finally { $copy.Dispose() }
+  } finally { $source.Dispose() }
+} finally { foreach ($pin in $pins) { $pin.Dispose() } }
+`;
+
+/** Check the open source and the entire destination under task-files before writing a byte. */
+export async function copyWindowsTaskFile(
+  from: string,
+  to: string,
+  parents: readonly BigIntStats[],
+  store: BigIntStats,
+  cut?: BigIntStats,
+): Promise<void> {
+  const file = lstatSync(from, { bigint: true });
+  if (!file.isFile() || file.nlink !== 1n) throw new Error("Not a stored file.");
+  await runWindowsPowerShell(COPY, {
+    CLAWTRATE_FROM: from,
+    CLAWTRATE_TO: to,
+    CLAWTRATE_ID: identity(file),
+    CLAWTRATE_STORE: identity(store),
+    CLAWTRATE_ROOT: identity(parents[0]!),
+    CLAWTRATE_TASK: identity(parents[1]!),
+    CLAWTRATE_OWN: identity(parents[2]!),
+    ...(cut && { CLAWTRATE_CUT: identity(cut) }),
   });
 }

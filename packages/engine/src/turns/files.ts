@@ -14,11 +14,11 @@ import {
   rmSync,
   unlinkSync,
   type BigIntStats,
-  type Stats,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import type { TurnFile } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
+import { copyWindowsTaskFile } from "../tools/windows-files.ts";
 import { keptFolder, type FileStore } from "../tools/files.ts";
 
 /** Why a turn could not start with its files. */
@@ -67,44 +67,14 @@ export type AccessCheck = (
   paths: readonly (readonly [string, "folder" | "file"])[],
 ) => Promise<void>;
 
-/** What is at `path`, without following a link; undefined for nothing. */
-function foundAt(path: string): Stats | undefined {
-  try {
-    return lstatSync(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-}
-
-/** The same, with its numbers in full; undefined for nothing. */
 const lookAt = (path: string): BigIntStats | undefined =>
   lstatSync(path, { bigint: true, throwIfNoEntry: false });
-
-/** Which folder or file `found` is: its disk's and its own numbers, in full. */
-const idOf = (found: BigIntStats): string => `${found.dev}:${found.ino}`;
-
-/** A file of one name, as the engine makes a copy; anything else is refused. */
-const ownFile = (found: Stats): boolean => found.isFile() && found.nlink === 1;
 
 export function createTaskFiles(
   home: string,
   record: EngineRecord,
   store: FileStore,
-  /**
-   * With links refused, for `serve` on Windows: `task-files` is the folder there as this starts
-   * (`keptFolder`), for every copy and sweep after; each folder on the way to a copy is made one at
-   * a time and must be a folder, never a link, and the same folders again before a file in them is
-   * removed or renamed; a copy already there is handed over only when it is a file of one name; and
-   * a copy cut short is removed only as such a file. The new copy goes to a file made new
-   * (`FileStore.copy`), then is renamed in place, which never writes through a link.
-   *
-   * With `access` as well: a task's folder, a file's folder or a copy already there, which an
-   * earlier engine may have made under other rules than its folder's now, is judged by it before
-   * anything is written in it or it is handed over. Each is judged once for this run, known by its
-   * numbers: one put in its place since has others, and is judged anew. What this run makes takes
-   * the rules of a folder already judged.
-   */
+  /** Windows serve checks the folders and each file again for every handoff. */
   { linksRefused = false, access }: { linksRefused?: boolean; access?: AccessCheck } = {},
 ): TaskFiles {
   const folder = join(home, "task-files");
@@ -118,84 +88,77 @@ export function createTaskFiles(
     if (!ID.test(taskId)) throw new Error(FILES_NOT_READY);
     return join(folder, taskId);
   };
-  /** The folders and copies this run judged or made, by their numbers. */
-  const judged = new Set<string>();
-  /** With `access`: whether `path` is a folder or a file this run judged or made. */
-  const isJudged = (path: string): boolean => {
-    if (access === undefined) return true;
-    const found = lookAt(path);
-    return found !== undefined && judged.has(idOf(found));
-  };
-  /** With `access`: `path` was made by this run, in a folder it judged. */
-  const madeHere = (path: string): void => {
-    const found = access === undefined ? undefined : lookAt(path);
-    if (found !== undefined) judged.add(idOf(found));
-  };
-  /**
-   * With `access`: judges what is there of `places`, the folders and copies on the way to each
-   * copy from the task's folder down, that this run has not judged or made. A link, or a file
-   * where a folder goes, is refused before anything below it is looked at.
-   */
-  const judge = async (places: readonly (readonly [string, "folder" | "file"])[]) => {
-    if (access === undefined) return;
-    const unjudged = new Map<string, { place: "folder" | "file"; id: string }>();
-    for (const [path, place] of places) {
-      if (unjudged.has(path)) continue;
+  const inStore =
+    linksRefused && process.platform === "win32" ? keptFolder(join(home, "files")) : undefined;
+  // An unchanged file number says nothing about current permissions. Keep the identities for
+  // one check only, and compare them again after PowerShell returns.
+  const judge = async (
+    places: readonly (readonly [string, "folder" | "file"])[],
+    required: boolean,
+  ) => {
+    inFolder?.();
+    const seen = new Map<string, BigIntStats>();
+    for (const [path, kind] of places) {
+      if (seen.has(path)) continue;
       const found = lookAt(path);
-      if (found === undefined) continue;
-      if (found.isSymbolicLink() || found.isDirectory() !== (place === "folder")) {
+      if (!found && !required) continue;
+      if (
+        !found ||
+        (kind === "folder" ? !found.isDirectory() : !found.isFile() || found.nlink !== 1n)
+      ) {
         throw new Error(FILES_NOT_READY);
       }
-      if (!judged.has(idOf(found))) unjudged.set(path, { place, id: idOf(found) });
+      seen.set(path, found);
     }
-    if (unjudged.size === 0) return;
-    await access([...unjudged].map(([path, { place }]) => [path, place] as const));
-    // Taken as they were looked at: one put in a place meanwhile is not.
-    for (const [path, { id }] of unjudged) {
-      const found = lookAt(path);
-      if (found === undefined || idOf(found) !== id) throw new Error(FILES_NOT_READY);
-      judged.add(id);
-    }
-  };
-  /** Makes `path`, the copy of the stored file `hash`, unless it is there, with links refused. */
-  const copyChecked = (own: string, path: string, hash: string): void => {
-    inFolder?.();
-    const levels = [dirname(own), own].map((each) => {
-      let made = true;
-      try {
-        mkdirSync(each, { mode: 0o700 });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        made = false;
-      }
-      const level = keptFolder(each);
-      if (made) madeHere(each);
-      else if (!isJudged(each)) throw new Error(FILES_NOT_READY);
-      return level;
-    });
-    /** The kept folders are all still where they were, so the next step stays inside them. */
-    const inside = (): void => {
+    if (access && seen.size) {
+      await access(
+        [...seen].map(([path, found]) => [path, found.isDirectory() ? "folder" : "file"]),
+      );
       inFolder?.();
-      for (const level of levels) level();
-    };
-    inside();
-    const kept = foundAt(path);
-    if (kept !== undefined) {
-      if (!ownFile(kept) || !isJudged(path)) throw new Error(FILES_NOT_READY);
-      return;
+      for (const [path, before] of seen) {
+        const now = lookAt(path);
+        if (
+          !now ||
+          before.dev !== now.dev ||
+          before.ino !== now.ino ||
+          (before.isFile() && now.nlink !== 1n)
+        ) {
+          throw new Error(FILES_NOT_READY);
+        }
+      }
     }
-    // Whole or not at all: a copy cut short is never handed over later.
-    const part = `${path}.part`;
-    const cut = foundAt(part);
-    if (cut !== undefined) {
-      if (!ownFile(cut)) throw new Error(FILES_NOT_READY);
-      inside();
-      unlinkSync(part);
+    return seen;
+  };
+
+  /** A checked copy stays in place. A missing copy is published whole or not at all. */
+  const copyChecked = async (
+    own: string,
+    path: string,
+    hash: string,
+    seen: Map<string, BigIntStats>,
+  ) => {
+    inFolder?.();
+    const parents = [folder, dirname(own), own].map((each) => {
+      const before = seen.get(each);
+      if (!before) mkdirSync(each, { mode: 0o700 });
+      const now = lookAt(each);
+      if (!now?.isDirectory() || (before && (before.dev !== now.dev || before.ino !== now.ino)))
+        throw new Error(FILES_NOT_READY);
+      seen.set(each, now);
+      return now;
+    });
+    if (seen.has(path)) return;
+    const part = path + ".part";
+    const cut = lookAt(part);
+    if (cut && (!cut.isFile() || cut.nlink !== 1n)) throw new Error(FILES_NOT_READY);
+    if (inStore) {
+      await copyWindowsTaskFile(store.path(hash), path, parents, inStore(), cut);
+    } else {
+      if (cut) unlinkSync(part);
+      store.copy(hash, part);
+      inFolder?.();
+      renameSync(part, path);
     }
-    store.copy(hash, part);
-    inside();
-    renameSync(part, path);
-    madeHere(path);
   };
   /** Removes, without following a link, each task's folder whose task is gone. */
   const sweep = (): void => {
@@ -238,37 +201,33 @@ export function createTaskFiles(
         const name = String(row.name);
         handed.push({ own, path: join(own, safeName(name)), name, row });
       }
-      if (linksRefused) {
-        try {
-          await judge(
-            handed.flatMap(({ own, path }) => [
-              [dirname(own), "folder"] as const,
+      try {
+        if (linksRefused && handed.length > 0) {
+          const places = [
+            [folder, "folder"] as const,
+            [taskFolder(taskId), "folder"] as const,
+            ...handed.flatMap(({ own, path }) => [
               [own, "folder"] as const,
               [path, "file"] as const,
             ]),
-          );
-        } catch {
-          throw new Error(FILES_NOT_READY);
-        }
-      }
-      const files: TurnFile[] = [];
-      for (const { own, path, name, row } of handed) {
-        try {
-          if (linksRefused) {
-            copyChecked(own, path, String(row.hash));
-          } else if (!existsSync(path)) {
+          ];
+          const seen = await judge(places, false);
+          for (const { own, path, row } of handed)
+            await copyChecked(own, path, String(row.hash), seen);
+          await judge(places, true);
+        } else {
+          for (const { own, path, row } of handed) {
+            if (existsSync(path)) continue;
             mkdirSync(own, { recursive: true, mode: 0o700 });
-            // Whole or not at all: a copy cut short is never handed over later.
-            const part = `${path}.part`;
+            const part = path + ".part";
             store.copy(String(row.hash), part);
             renameSync(part, path);
           }
-          files.push({ path, name, mimeType: String(row.type) });
-        } catch {
-          throw new Error(FILES_NOT_READY);
         }
+        return handed.map(({ path, name, row }) => ({ path, name, mimeType: String(row.type) }));
+      } catch {
+        throw new Error(FILES_NOT_READY);
       }
-      return files;
     },
     folder: taskFolder,
     close: unsubscribe,

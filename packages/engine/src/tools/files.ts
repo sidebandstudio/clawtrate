@@ -2,6 +2,7 @@
 // content however many tasks hold it. A file no task holds any more is removed by `sweep`.
 import { createHash, randomUUID } from "node:crypto";
 import {
+  type BigIntStats,
   closeSync,
   constants,
   copyFileSync,
@@ -91,13 +92,14 @@ const NOT_KEPT = "The engine's folder is not the one it checked.";
  * unless that same folder is still there, itself and not a link, so a junction or another folder
  * put in its place since is never read, written or swept through.
  */
-export function keptFolder(path: string): () => void {
+export function keptFolder(path: string): () => BigIntStats {
   const kept = lstatSync(path, { bigint: true });
-  const check = (): void => {
+  const check = (): BigIntStats => {
     const found = lstatSync(path, { bigint: true, throwIfNoEntry: false });
     if (!found?.isDirectory() || found.dev !== kept.dev || found.ino !== kept.ino) {
       throw new Error(NOT_KEPT);
     }
+    return found;
   };
   check();
   return check;

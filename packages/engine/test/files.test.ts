@@ -16,7 +16,7 @@ import {
 import type * as NodeFs from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { DatabaseSync } from "node:sqlite";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   ScriptedAgent,
   type AgentAdapter,
@@ -27,6 +27,7 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { checkWindowsPlaces, readHomeFacts } from "../src/home-windows.ts";
 import * as control from "../src/control-windows.ts";
 import * as taskFiles from "../src/turns/files.ts";
 import { createFileStore } from "../src/tools/files.ts";
@@ -1103,6 +1104,147 @@ function swappedAtOpen(path: string, other: string, run: () => void): void {
 }
 
 describe("the files of an engine serve runs on Windows, where links are refused", () => {
+  function taskCopy(access: taskFiles.AccessCheck) {
+    const home = tempDir("engine-task-");
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    const store = createFileStore(home, { linksRefused: true });
+    const hash = store.hold(TEXT);
+    const result = record.commit({
+      id: "attachment",
+      kind: "file.put",
+      at: 2000,
+      payload: { taskId, name: "notes.txt", type: "text/plain", size: TEXT.length, hash },
+    });
+    const id = String(result.receipt.made[0]);
+    const files = taskFiles.createTaskFiles(home, record, store, { linksRefused: true, access });
+    onTestFinished(files.close);
+    const task = files.folder(taskId);
+    const own = join(task, id);
+    return {
+      give: () => files.give(taskId, [id]),
+      task,
+      own,
+      path: join(own, "notes.txt"),
+      stored: store.path(hash),
+    };
+  }
+
+  it.runIf(process.platform === "win32")(
+    "F-074 rechecks the same folders and copy when their access changes",
+    async () => {
+      let changed: string | undefined;
+      const { give, task, own, path } = taskCopy(async (places) => {
+        await checkWindowsPlaces(places, async (...args) => {
+          // Add a read rule only to the facts. Nothing on disk is shared.
+          const index = args[0].findIndex((name) => name === changed);
+          const lines = (await readHomeFacts(...args)).split(/\r?\n/);
+          if (index >= 0) lines[index + 2] += ";0,0,1179785,S-1-1-0";
+          return lines.join("\n");
+        });
+      });
+      expect(await give()).toMatchObject([{ path }]);
+      for (const place of [task, own, path]) {
+        changed = place;
+        const before = lstatSync(place, { bigint: true });
+        await expect(give()).rejects.toThrow(taskFiles.FILES_NOT_READY);
+        expect(lstatSync(place, { bigint: true }).ino).toBe(before.ino);
+      }
+      changed = undefined;
+      expect(await give()).toMatchObject([{ path }]);
+      expect(readFileSync(path)).toEqual(TEXT);
+    },
+    60_000,
+  );
+
+  it.runIf(process.platform === "win32")(
+    "F-074 a new copy starts with a protected access list for its owner alone",
+    async () => {
+      const { give, path } = taskCopy(checkWindowsPlaces);
+      await give();
+      const facts = await control.runWindowsPowerShell(
+        [
+          "$ErrorActionPreference = 'Stop'",
+          "$file = [IO.File]::GetAccessControl($env:COPY)",
+          "$me = [Security.Principal.WindowsIdentity]::GetCurrent().User",
+          "$file.GetOwner([Security.Principal.SecurityIdentifier]) -eq $me",
+          "$file.AreAccessRulesProtected",
+          "$rules = $file.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])",
+          "$rules.Count",
+          "$rules[0].IdentityReference -eq $me -and -not $rules[0].IsInherited",
+        ].join("\n"),
+        { COPY: path },
+      );
+      expect(facts.trim().split(/\r?\n/)).toEqual(["True", "True", "1", "True"]);
+    },
+    60_000,
+  );
+
+  it.runIf(process.platform === "win32")(
+    "F-074 a task junction installed as the store opens leaves no bytes outside",
+    async () => {
+      const outside = tempDir("engine-outside-");
+      const { give, task, own, stored } = taskCopy(checkWindowsPlaces);
+      const target = join(outside, basename(own));
+      mkdirSync(target);
+      const { lstatSync: lstat } = fs;
+      let swapped = false;
+      fs.lstatSync = ((name: PathLike, ...args: unknown[]) => {
+        if (!swapped && name === stored) {
+          swapped = true;
+          renameSync(task, task + "-kept");
+          folderLink(outside, task);
+        }
+        return (lstat as (...input: unknown[]) => unknown)(name, ...args);
+      }) as typeof lstat;
+      syncBuiltinESMExports();
+      try {
+        await expect(give()).rejects.toThrow(taskFiles.FILES_NOT_READY);
+      } finally {
+        fs.lstatSync = lstat;
+        syncBuiltinESMExports();
+        if (swapped && lstat(task).isSymbolicLink()) unlinkSync(task);
+      }
+      expect(swapped).toBe(true);
+      expect(readdirSync(target)).toEqual([]);
+    },
+    60_000,
+  );
+
+  it.runIf(process.platform === "win32")(
+    "F-074 the open folder cannot move and a failed publication discards the private part",
+    async () => {
+      const { give, own, path } = taskCopy(checkWindowsPlaces);
+      const run = control.runWindowsPowerShell;
+      const spy = vi.spyOn(control, "runWindowsPowerShell").mockImplementation((script, values) => {
+        if (values.CLAWTRATE_TO !== path) return run(script, values);
+        // Try to move the empty folder just before creation. Then put another file in the
+        // destination after the copy, so the rename must fail and remove only the part.
+        return run(
+          script
+            .replace(
+              "$copy = [IO.FileStream]",
+              [
+                "try { [IO.Directory]::Move($own, $own + '-moved') } catch [IO.IOException], [UnauthorizedAccessException] {}",
+                "$copy = [IO.FileStream]",
+              ].join("\n"),
+            )
+            .replace(
+              "Publish $handle $to",
+              "[IO.File]::WriteAllText($to,'kept')\nPublish $handle $to",
+            ),
+          values,
+        );
+      });
+      onTestFinished(() => spy.mockRestore());
+      await expect(give()).rejects.toThrow(taskFiles.FILES_NOT_READY);
+      expect(readdirSync(own)).toEqual(["notes.txt"]);
+      expect(readFileSync(path, "utf8")).toBe("kept");
+      expect(existsSync(own + "-moved")).toBe(false);
+    },
+    60_000,
+  );
+
   it("reads and copies a stored file only as the file of one name it looked at", () => {
     const home = join(tempDir("engine-files-"), "home");
     const store = createFileStore(home, { linksRefused: true });
@@ -1273,12 +1415,11 @@ describe("the files of an engine serve runs on Windows, where links are refused"
       const own = join(home, "task-files", task, fileId);
       trap(own, join(own, "notes.txt"));
       await command(peer, "message.send", { taskId: task, text: "Read", files: [fileId] });
-      await vi.waitFor(async () => {
-        const turns = (await snapshot(peer, task)).turns as Frame[];
-        expect(turns.map((turn) => [turn.status, turn.failureMessage])).toEqual([
-          ["failed", "The files sent with this message could not be made ready for the bot."],
-        ]);
-      });
+      // Wait for the turn, including the Windows permission check, to end.
+      const turns = (await ended(peer, task, 1, "failed")).turns as Frame[];
+      expect(turns.map((turn) => [turn.status, turn.failureMessage])).toEqual([
+        ["failed", "The files sent with this message could not be made ready for the bot."],
+      ]);
     };
     // A file whose copy is not made yet, stored as another name of a file elsewhere.
     const later = Buffer.from("a later file's bytes\n");
@@ -1326,7 +1467,7 @@ describe("the files of an engine serve runs on Windows, where links are refused"
       { path: join(own, "notes.txt"), bytes: PICTURE.toString("base64") },
     ]);
     expect(readdirSync(own)).toEqual(["notes.txt"]);
-  });
+  }, 90_000);
 
   it("reads, copies, stores and sweeps only in the files folder it kept, not one put in its place", () => {
     const home = join(tempDir("engine-files-"), "home");
@@ -1450,7 +1591,7 @@ describe("the files of an engine serve runs on Windows, where links are refused"
     await command(peer, "message.send", { taskId, text: "Again", files: [notes] });
     await ended(peer, taskId, 2);
     expect(given[1]?.files.map((file) => file.bytes)).toEqual([TEXT.toString("base64")]);
-  });
+  }, 60_000);
 });
 
 const TOO_MUCH_WAITING = "Too many files are waiting to be sent. Send or remove some first.";

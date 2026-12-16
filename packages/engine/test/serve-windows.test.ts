@@ -494,8 +494,8 @@ describe.runIf(process.platform === "win32")("serve on Windows", () => {
     await turnsEnded(me, taskId, [["finished", null]]);
     const folder = join(home, "task-files", taskId);
     expect(readdirSync(folder)).toEqual([notes]);
-    // Made by this engine, the task's folder needed no judging.
-    expect(homeCheck.placesAsked).toEqual([]);
+    // Even a copy this engine just made gets checked before the agent sees it.
+    expect(homeCheck.placesAsked.at(-1)).toContain(join(folder, notes, "notes.txt"));
     const rules = async () =>
       (await readHomeFacts([folder], parse(folder).root, -1, false)).split(/\r?\n/)[2];
     const before = await rules();
@@ -525,7 +525,7 @@ describe.runIf(process.platform === "win32")("serve on Windows", () => {
     expect(homeCheck.placesAsked.flat()).toContain(folder);
     expect(await rules()).toBe(before);
 
-    // As Windows says it is, the same folder is taken, and kept as judged. A file sent again by
+    // As Windows says it is, the same folder is taken. A file sent again by
     // its id is a new one, with a folder of its own.
     homeCheck.places = undefined;
     await made(again, "message.send", { taskId, text: "Now", files: [sheet] });
@@ -537,7 +537,8 @@ describe.runIf(process.platform === "win32")("serve on Windows", () => {
     const finished = ["finished", null] as const;
     const taken = [finished, refused, refused, finished, finished] as const;
     await turnsEnded(again, taskId, taken);
-    expect(homeCheck.placesAsked).toHaveLength(asked);
+    expect(homeCheck.placesAsked.slice(asked).flat()).toContain(folder);
+    const checked = homeCheck.placesAsked.length;
 
     // Another folder put in its place since is judged anew.
     renameSync(folder, `${folder}-before`);
@@ -545,7 +546,7 @@ describe.runIf(process.platform === "win32")("serve on Windows", () => {
     homeCheck.places = openToEveryone(folder);
     await made(again, "message.send", { taskId, text: "Last", files: [notes] });
     await turnsEnded(again, taskId, [...taken, refused]);
-    expect(homeCheck.placesAsked).toHaveLength(asked + 1);
+    expect(homeCheck.placesAsked).toHaveLength(checked + 1);
     expect(readdirSync(folder)).toEqual([]);
     await second.stop();
   }, 90_000);
