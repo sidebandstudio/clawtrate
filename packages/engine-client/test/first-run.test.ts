@@ -232,6 +232,30 @@ function page(state: ClawtrateState): string {
 }
 
 describe("the first-run page on the engine", () => {
+  it("F-792: never replays Set up after a drop or queues a press while disconnected", async () => {
+    const run = await setUp();
+    run.opened();
+    const viewer = await peer(run.address, { withhold: (frame) => frame.kind === "agent.install" });
+    await connected(viewer.client);
+    const press = () => viewer.apply({ type: "installAgent", agent: "codex" });
+    const lost = expect(press()).rejects.toMatchObject({ name: "OutcomeUnknownError" });
+    await vi.waitFor(() =>
+      expect(viewer.sockets[0]!.sent.some((frame) => frame.kind === "agent.install")).toBe(true),
+    );
+    viewer.sockets.at(-1)!.socket.terminate();
+    await lost;
+    await until(viewer.client, (state) => state.connection.status === "reconnecting");
+    await expect(press()).rejects.toThrow("Not connected to the engine.");
+    viewer.clock.advance(RETRY_FIRST_MS);
+    await connected(viewer.client);
+    expect(
+      viewer.sockets.map(
+        ({ sent }) => sent.filter((frame) => frame.kind === "agent.install").length,
+      ),
+    ).toEqual([1, 0]);
+    expect(run.installs()).toEqual([]);
+  });
+
   it("waits for the look, then shows each row's state", async () => {
     vi.stubGlobal("document", { activeElement: null });
     const run = await setUp();

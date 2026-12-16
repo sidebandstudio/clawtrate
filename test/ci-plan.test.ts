@@ -93,6 +93,19 @@ describe("the plan", () => {
     }
   });
 
+  it("F-792: runs Windows for agent installation, first run and the call's reconnect rules", () => {
+    for (const path of [
+      "packages/engine/src/agents/install-windows.ts",
+      "packages/engine/test/windows-install.test.ts",
+      "packages/engine-client/test/first-run.test.ts",
+      "packages/engine-client/src/commands/agents.ts",
+      "packages/engine-client/src/requests.ts",
+      "packages/ui/src/setup/FirstRun.tsx",
+      "packages/ui/src/setup/first-run-words.ts",
+    ])
+      expect(pr([path]).windows, path).toBe(true);
+  });
+
   it("runs the Windows job for the desktop app's engine process and the suites of it that job runs", () => {
     const desktop = { ...ALL, macos: false, engine: false };
     expect(pr(["apps/desktop/test/engine-process.test.ts"])).toEqual(desktop);

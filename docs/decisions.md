@@ -1821,6 +1821,14 @@ Each command of an install attempt is watched by a keeper that holds a shared lo
 | Attempt lock quiet time        | Milliseconds an attempt the lock can't speak for must be unchanged before it is offered                                                                                                                      | 960,000 |
 | Attempt lock age scan          | Entries of an attempt (nested ones included) the age check reads on a look                                                                                                                                   | 50,000  |
 
+## Installing Claude Code and Codex on Windows
+
+Set up asks the engine to install the program once. A dropped connection never repeats that request. Only a personal launch with `setUp` accepts it, and the caller needs `manage`. Signing in takes a separate press.
+
+Windows PowerShell runs the saved file under the computer's execution policy. The engine fetches [Claude Code](https://claude.ai/install.ps1) or [Codex](https://chatgpt.com/codex/install.ps1) with the same redirect, byte and time limits as on macOS. It writes the complete file into a new folder with a protected access list for the current user. Show command gives the invocation inside that folder and the source address. The installer gets a fixed environment and can change the person's programs and user PATH as its publisher allows.
+
+The interpreter holds a named mutex for that user and program across Windows sessions. A competing copy exits before it can run the file. Windows releases the handle even if the interpreter crashes. Setup checks the program again after exit and compares its path with the one a session would start. A successful exit alone proves nothing.
+
 ## iPhone Home starts with the work
 
 **On the iPhone and folded Duo, Home lists what needs you, then recent tasks, then bots.** People come back to the phone to pick up a task. The desktop stays bots-first because people work beside one bot at a time.

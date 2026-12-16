@@ -97,6 +97,10 @@ export const FIRST_RUN_WORDS = {
   didntInstall: (name: string) => `${name} didn't finish installing.`,
   tryOrRun: (name: string, shell: string) =>
     `Try again, or run ${name}'s command in ${shell}, then press Check again.`,
+  otherInstall: "Another copy started the installer. Check again when it finishes.",
+  installTimedOut: "The installer took too long.",
+  tryWindows: (reason: string, maker: string) =>
+    `${reason} Save the file below as install.ps1 in a new folder and run the command there in PowerShell. If scripts are blocked, use ${maker}'s other Windows setup options. Then press Check again.`,
   slow: "Installing is taking longer than usual.",
   slowLine: "It may still finish by itself. Press Check again in a minute.",
   signInLater: (account: string) => `With your ${account}, in your browser.`,

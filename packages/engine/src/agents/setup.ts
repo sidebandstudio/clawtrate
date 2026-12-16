@@ -74,7 +74,14 @@ import {
   type InstallerGet,
   type Reservation,
 } from "./install.ts";
-import { installedBy, installLine, signedInBy, signInCommand } from "./installers.ts";
+import {
+  installedBy,
+  installLine,
+  signedInBy,
+  signInCommand,
+  windowsInstallLine,
+} from "./installers.ts";
+import { installWindows } from "./install-windows.ts";
 
 /** How long a look's checks have; a look cut short finds nothing and nothing acts on it. */
 export const LOOK_DEADLINE_MS = 20_000;
@@ -86,9 +93,8 @@ export const FOLLOW_LOOK_MS = 60_000;
  */
 export const LOOK_AGAIN_MS = 5_000;
 /**
- * How long the engine waits for an installer. Then it stops waiting and answers `timed-out`; the
- * installer, the lock and the start record are left as they are, as the desktop app's copy of this
- * install leaves them: neither ever ends an installer.
+ * How long the engine waits for an installer. On macOS the installer keeps its lock and start
+ * record. On Windows the engine ends the interpreter and removes its private folder.
  */
 export const INSTALL_LIMIT_MS = 15 * 60_000;
 /**
@@ -164,7 +170,7 @@ export interface AgentSetUp {
   readonly home: string;
   /** An installer's `LANG`; `en_US.UTF-8` when not given. */
   readonly lang?: string;
-  /** This computer's system; installs are offered on macOS only. */
+  /** This computer's system. */
   readonly platform?: NodeJS.Platform;
   /** Fetches an installer; tests give a stand-in. */
   readonly fetch?: InstallerGet;
@@ -202,6 +208,7 @@ export const setUpStarter =
         stdio: ["ignore", "ignore", "ignore"],
         detached: false,
         shell: false,
+        ...(launch.command.endsWith("\\powershell.exe") && { windowsHide: true }),
         ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       }),
     );
@@ -437,8 +444,8 @@ export interface AgentWork {
   readonly callers: Readonly<Record<string, DirectCall>>;
   /**
    * From its first moment every call is refused and starts nothing, and no timer of this module is
-   * left armed. Looks and sign-ins under way end; a fetch in flight is stopped; an installer that
-   * has started is left to finish, and nothing of this engine watches or ends it.
+   * left armed. Looks, sign-ins and fetches stop. On Windows the installer stops too. On macOS
+   * an installer that has started is left to finish.
    */
   close(): Promise<void>;
   /**
@@ -631,8 +638,7 @@ const ASK_FIRST_UNCHECKED: readonly string[] = ["copilot"];
 export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const { record, agents, env, cwd, clock, setUp } = options;
   const platform = setUp?.platform ?? process.platform;
-  /** Installs are offered where the desktop app's install has been proven: macOS. */
-  const canInstallHere = setUp !== undefined && platform === "darwin";
+  const canInstallHere = setUp !== undefined && (platform === "darwin" || platform === "win32");
   const canSignInHere = setUp !== undefined;
   /** An away sign-in reads its program's output, and its `BROWSER` is a POSIX path: not on Windows. */
   const canSignInAwayHere = canSignInHere && platform !== "win32";
@@ -756,7 +762,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   /** The start records of `agent`'s installs, beside the lock every copy shares; none without installs. */
   const startRecordOf = (agent: BotAgent) => {
     const spec = INSTALLERS[agent];
-    if (!canInstallHere || spec === undefined) return undefined;
+    if (!canInstallHere || platform !== "darwin" || spec === undefined) return undefined;
     return startRecord(dirname(installLockFile(setUp!.home, spec)), spec.starts);
   };
 
@@ -782,7 +788,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const list = (): ShellAgent[] =>
     kinds.map((agent): ShellAgent => {
       const seen = defaults.get(agent);
-      const line = installLine(agent, platform) ?? null;
+      const line =
+        platform === "win32" &&
+        canInstallHere &&
+        installedBy(agent) === "engine" &&
+        (agent === "claude" || agent === "codex")
+          ? windowsInstallLine(agent)
+          : (installLine(agent, platform) ?? null);
       const canSignIn =
         signedInBy(agent) === "engine" && agents.get(agent)?.signInLaunch !== undefined;
       const looking = seen === undefined || showing.has(agent);
@@ -1066,6 +1078,24 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       ({ result: "failed", reason }) as const;
     // A kind the person installs has no installer here: nothing is fetched or started.
     if (spec === undefined) return failed("cannot-start");
+    if (platform === "win32") {
+      if (agent !== "claude" && agent !== "codex") return failed("not-supported");
+      return installWindows(
+        agent,
+        setUp!,
+        env,
+        host,
+        clock,
+        INSTALL_LIMIT_MS,
+        closing.signal,
+        () => look(defaultTarget(agent)),
+        (running) => {
+          if (running) installersRunning.add(agent);
+          else installersRunning.delete(agent);
+          changed();
+        },
+      );
+    }
     const lockFile = installLockFile(home, spec);
     const record = startRecord(dirname(lockFile), spec.starts);
     if (!lockUsable(lockFile, runnable)) return failed("cannot-start");
@@ -1602,7 +1632,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           return { value: { result: "failed", reason: "not-supported" } };
         }
         // Before anything is fetched: the installer's PATH is made of this home.
-        const homeRefused = installHomeRefused(setUp.home);
+        const homeRefused = platform === "darwin" ? installHomeRefused(setUp.home) : undefined;
         if (homeRefused !== undefined) return { refused: homeRefused };
         // One install of an agent at a time: a second call gets the first one's answer.
         let installing = installs.get(agent);
@@ -1697,6 +1727,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         return going.child?.end().catch(() => {});
       });
       signIns.clear();
+      if (platform === "win32") await Promise.all(installs.values());
       await Promise.all(ending);
     },
   };
