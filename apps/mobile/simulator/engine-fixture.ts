@@ -1749,6 +1749,7 @@ export function engineSent(url: string, credential: string, key: string) {
         text: item.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join(""),
         files: (item.attachments ?? []).map((file) => file.fileName),
         links: (item.links ?? []).map((link) => link.key),
+        ...(item.quotes?.length ? { quotes: item.quotes } : {}),
       }));
   });
 }

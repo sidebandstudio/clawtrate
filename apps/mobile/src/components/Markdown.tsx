@@ -117,7 +117,7 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
           case "text":
             return node.mark ? (
               // A bare Text keeps the weight and slant of the inline it sits in.
-              <Text key={index} testID="quote-mark" style={{ backgroundColor: quoted(c) }}>
+              <Text key={index} style={{ backgroundColor: quoted(c) }}>
                 {node.text}
               </Text>
             ) : (

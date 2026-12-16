@@ -673,7 +673,7 @@ function RowView({
           text={row.text}
           side="bot"
           bubbleKey={row.id}
-          testID="turn-bot"
+          testID={mark ? "turn-bot-quoted" : "turn-bot"}
           style={bubble}
         >
           <Markdown

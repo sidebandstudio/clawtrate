@@ -168,7 +168,7 @@ export function SentReplyQuotes({
         return (
           <View key={anchor} style={{ gap: S["space-1"] }}>
             <Pressable
-              testID="sent-quote"
+              testID="quoted-passage"
               accessibilityRole="button"
               accessibilityLabel={`Quoting ${bot}: ${redact(quote.text)}`}
               accessibilityHint="Shows it in the reply"
@@ -190,13 +190,13 @@ export function SentReplyQuotes({
               </Txt>
             </Pressable>
             {quote.comment !== "" && (
-              <Txt testID="sent-quote-comment" size={S["text-sm"]}>
+              <Txt testID="quoted-passage-comment" size={S["text-sm"]}>
                 {redact(quote.comment)}
               </Txt>
             )}
             {status && (
               <Txt
-                testID="sent-quote-status"
+                testID="quoted-passage-status"
                 accessibilityRole="text"
                 accessibilityLiveRegion="polite"
                 size={S["text-sm"]}
