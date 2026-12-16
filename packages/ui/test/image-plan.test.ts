@@ -1,0 +1,102 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ImageChoice } from "../src/appearance/designer/ImageChoice.tsx";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  imagePlan,
+  imagePreference,
+  rememberImages,
+} from "../src/appearance/designer/image-plan.ts";
+
+const fresh = {
+  extended: true,
+  available: true,
+  preference: undefined,
+  references: 0,
+  model: "Studio model",
+};
+const plan = "GPT Image uses your ChatGPT plan.";
+const keep = {
+  kind: "preserve",
+  source: "none",
+  line: "Keeps the current image. No image request.",
+};
+const vector = { kind: "vector", source: "none", line: "Only Studio model will design the theme." };
+
+describe("Studio's choice of artwork", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("needs both Extended and an engine offering generation, even after Yes", () => {
+    expect(imagePlan({ ...fresh, extended: false, preference: "yes" })).toBeUndefined();
+    expect(imagePlan({ ...fresh, available: false, preference: "yes" })).toBeUndefined();
+  });
+
+  it("offers a new illustration by default but keeps drawing an existing vector scene", () => {
+    expect(imagePlan(fresh)).toEqual({ kind: "paint", source: "none", line: plan });
+    expect(imagePlan({ ...fresh, base: "vector" })).toEqual(vector);
+    expect(imagePlan({ ...fresh, base: "vector", preference: "yes" })?.kind).toBe("paint");
+  });
+
+  it("names the previews being shared, even when they replace an earlier illustration", () => {
+    for (const base of ["illustration", "vector", { wallpaper: "local" }] as const) {
+      expect(imagePlan({ ...fresh, base, references: 4 })).toEqual({
+        kind: "paint",
+        source: "references",
+        line: plan + " Reference previews go to OpenAI.",
+      });
+      expect(imagePlan({ ...fresh, base, references: 1, preference: "no" })).toEqual(vector);
+    }
+  });
+
+  it("only an illustration Studio made can be sent back for editing", () => {
+    expect(imagePlan({ ...fresh, base: "illustration" })).toEqual({
+      kind: "revise",
+      source: "illustration",
+      line: plan + " Artwork edits share this illustration with OpenAI.",
+    });
+    expect(imagePlan({ ...fresh, base: "illustration", preference: "no" })).toEqual(keep);
+  });
+
+  it("requires a new Yes to replace a local wallpaper and never sends it", () => {
+    const local = { ...fresh, base: { wallpaper: "local" }, preference: "yes" } as const;
+    expect(imagePlan(local)).toEqual(keep);
+    expect(imagePlan({ ...local, replace: "another" })).toEqual(keep);
+    expect(imagePlan({ ...local, replace: "local", preference: "no" })).toEqual(keep);
+    expect(imagePlan({ ...local, replace: "local" })).toEqual({
+      kind: "paint",
+      source: "none",
+      line: plan + " This replaces your local wallpaper.",
+    });
+  });
+
+  it("remembers No for the next design and ignores a damaged preference", () => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: storage.get.bind(storage),
+      setItem: storage.set.bind(storage),
+    });
+    expect(imagePreference()).toBeUndefined();
+    rememberImages("no");
+    expect(imagePlan({ ...fresh, preference: imagePreference() })).toEqual(vector);
+    rememberImages("yes");
+    expect(imagePreference()).toBe("yes");
+    storage.set("clawtrate.studio.imageGeneration", "maybe");
+    expect(imagePreference()).toBeUndefined();
+  });
+});
+
+it("names the Yes and No buttons, shows the actual decision and locks both during a design", () => {
+  const view = (base: "illustration" | "vector", busy: boolean) =>
+    renderToStaticMarkup(
+      createElement(ImageChoice, { plan: imagePlan({ ...fresh, base })!, busy, choose() {} }),
+    );
+  const yes = view("illustration", false);
+  expect(yes).toContain('role="group" aria-label="Use GPT Image Gen"');
+  expect(yes).toContain('aria-pressed="true">Yes</button>');
+  expect(yes).toContain('aria-pressed="false">No</button>');
+  expect(yes).not.toContain("disabled");
+  const no = view("vector", true);
+  expect(no).toContain('aria-pressed="true">No</button>');
+  expect(no).toContain('aria-pressed="false">Yes</button>');
+  expect(no.match(/disabled=/g)).toHaveLength(2);
+});
