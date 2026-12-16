@@ -83,6 +83,8 @@ async function engine(home = join(tempDir("engine-agent-commands-"), "home")) {
   const started = (): TurnInput[] => agents.flatMap((agent) => agent.started);
   const clock = manualClock();
   const running = await startEngine({
+    // A record from before opens at once: what it stays closed for is held-start.test.ts's.
+    closedMs: 0,
     home,
     ownerSecret: SECRET,
     agents: new Map([["codex", adapter]]),
