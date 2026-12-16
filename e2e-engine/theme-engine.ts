@@ -128,6 +128,7 @@ export async function startThemeEngine(
       look: async () => ({ found: true, signedIn: true, models: shown ? [shown] : [] }),
       ...(listed && {
         reportsFirstOutput: true,
+        acceptsAskImages: true,
         askOnce: (input: AskOnceInput) =>
           new Promise<AskOnceAnswer>((resolve) => {
             // Keep the resolver after Stop so a late reply can really reach the engine.

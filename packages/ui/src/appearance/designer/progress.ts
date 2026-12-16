@@ -14,7 +14,7 @@ export type Making = "new" | "refine";
 
 /** The header's status for the whole wait. */
 export const statusOf = (making: Making) =>
-  making === "refine" ? "Refining theme" : "Designing colors";
+  making === "refine" ? "Refining theme" : "Designing theme";
 
 /** What the card says, quietly, once the person stops a question. */
 export const STOPPED_LINE = "Stopped designing the theme";

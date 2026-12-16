@@ -195,7 +195,9 @@ test("F-787 F-776: Stop, the time limit and a refused answer each keep the words
   const refused = await type(page, words, 4);
   refused.answer("Neon would look great.");
   await expect(
-    page.getByRole("alert").filter({ hasText: "No theme came back. Try again." }),
+    page
+      .getByRole("alert")
+      .filter({ hasText: "The theme data was missing or malformed. Your theme is unchanged." }),
   ).toBeVisible();
   await expect(field(page)).toHaveValue(words);
   expect(engine.turns).toEqual([]);

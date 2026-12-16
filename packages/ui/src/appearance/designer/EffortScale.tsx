@@ -18,7 +18,7 @@ export const HIGHER_COSTS = "Higher effort can take longer and cost more.";
 const LEVELS: Record<string, { name: string; line: string }> = {
   low: { name: "Low", line: "Make a quick first pass." },
   medium: { name: "Medium", line: "Balance speed and detail." },
-  high: { name: "High", line: "Check the colors and contrast." },
+  high: { name: "High", line: "Check the reference, colors and contrast." },
   xhigh: { name: "Extra high", line: "Compare designs and refine the details." },
   max: { name: "Max", line: "Take extra time to review the whole design." },
 };
@@ -57,11 +57,9 @@ export function EffortScale({
         <span className="td-quality-level">{levelName(level)}</span>
       </div>
       <div className="td-quality-scale">
-        {/* The ends are for a pointer; the slider alone carries the scale for keys and readers. */}
         <button
           type="button"
-          tabIndex={-1}
-          aria-hidden="true"
+          aria-label={"Faster, set quality to " + levelName(levels[0]!)}
           disabled={disabled}
           onClick={() => to(0)}
         >
@@ -85,15 +83,14 @@ export function EffortScale({
             value={at}
             disabled={disabled}
             aria-labelledby={`${id}-name`}
-            aria-valuetext={levelName(level)}
+            aria-valuetext={levelName(level) + " effort"}
             {...(tip === undefined ? {} : { "aria-describedby": `${id}-tip` })}
             onChange={(event) => to(Number(event.target.value))}
           />
         </span>
         <button
           type="button"
-          tabIndex={-1}
-          aria-hidden="true"
+          aria-label={"More detail, set quality to " + levelName(levels[last]!)}
           disabled={disabled}
           onClick={() => to(last)}
         >
