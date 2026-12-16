@@ -1077,6 +1077,25 @@ describe("opening a task on the engine that waits for an answer", () => {
     expect(moves()).toHaveLength(1);
   });
 
+  it("#3222: Jump to latest stays off the card the run waits on, and comes back once the card is out of view", async () => {
+    const drawn = await opened();
+    const { scroller } = await laidOut(drawn);
+    const at = (y: number) =>
+      act(async () =>
+        scroller.props.onScroll({
+          nativeEvent: {
+            contentOffset: { y },
+            contentSize: { height: 3_000 },
+            layoutMeasurement: { height: 600 },
+          },
+        }),
+      );
+    await at(1_500);
+    expect(all(drawn, "jump-to-latest")).toHaveLength(0);
+    await at(0);
+    expect(all(drawn, "jump-to-latest")).toHaveLength(1);
+  });
+
   it("goes no further than the end of the content", async () => {
     const drawn = await opened();
     await laidOut(drawn, 2_800);

@@ -9613,7 +9613,22 @@ describe("the iOS app", () => {
         id: `question-option-${letter}`,
         text: lit(`${letter}, ${label}`),
       });
-      /** The option's row wholly between the header's fade and the composer. */
+      /** A row brought to the middle of the transcript, scrolling the way it lies. */
+      const centred = (choice: (typeof choices)[number], direction: "UP" | "DOWN"): Step[] => [
+        {
+          scrollUntilVisible: {
+            element: option(choice),
+            direction,
+            timeout: 30_000,
+            centerElement: true,
+          },
+        },
+        still,
+      ];
+      /**
+       * The option's row wholly between the header's fade and the composer, and Jump to latest
+       * over none of the choices.
+       */
       const inView = (choice: (typeof choices)[number], keyboard: string) =>
         waitForLayout(
           `${keyboard}: choice ${choice.letter} wholly in view`,
@@ -9622,10 +9637,19 @@ describe("the iOS app", () => {
             const transcript = at.get("transcript")?.[0];
             const header = at.get("chat-header-overlay")?.[0];
             const composer = at.get("composer")?.[0];
+            const pill = at.get("jump-to-latest")?.[0];
             const top = header ? header.y2 + CHAT_HEADER_FADE : transcript?.y1;
+            const covered =
+              pill !== undefined &&
+              choices.some(({ letter }) =>
+                (at.get(`question-option-${letter}`) ?? []).some(
+                  (each) => each.y1 < pill.y2 && each.y2 > pill.y1,
+                ),
+              );
             return top !== undefined &&
               row &&
               composer &&
+              !covered &&
               row.y1 >= top - 1 &&
               row.y2 <= composer.y1 + 1
               ? true
@@ -9633,7 +9657,14 @@ describe("the iOS app", () => {
           },
           {
             describe: (at) =>
-              ["transcript", "chat-header-overlay", option(choice).id, "answer-bar", "composer"]
+              [
+                "transcript",
+                "chat-header-overlay",
+                option(choice).id,
+                "jump-to-latest",
+                "answer-bar",
+                "composer",
+              ]
                 .map((id) => `${id} ${JSON.stringify(at.get(id)?.[0] ?? null)}`)
                 .join("; "),
           },
@@ -9654,7 +9685,7 @@ describe("the iOS app", () => {
       ]);
       await shoot("question-choices-closed");
       for (const choice of choices) {
-        await steps(`choices-closed-${choice.letter}`, scrollToChat(option(choice), "DOWN"));
+        await steps(`choices-closed-${choice.letter}`, centred(choice, "DOWN"));
         await inView(choice, "keyboard closed");
       }
       await shoot("question-choices-closed-end");
@@ -9671,7 +9702,7 @@ describe("the iOS app", () => {
         await steps(`choices-keyboard-${choice.letter}`, [
           tap({ id: "composer-field" }),
           see(draft),
-          ...scrollToChat(option(choice), "UP"),
+          ...centred(choice, "UP"),
         ]);
         await inView(choice, "keyboard open");
       }
@@ -9680,7 +9711,7 @@ describe("the iOS app", () => {
       // The fifth choice answers the question like any other.
       const last = choices[4]!;
       await steps("choices-press-last", [
-        ...scrollToChat(option(last), "DOWN"),
+        ...centred(last, "DOWN"),
         tap(option(last)),
         waitFor({ id: "turn-user", text: said(last.label) }, 60_000),
         notSee({ id: "question-card" }),
