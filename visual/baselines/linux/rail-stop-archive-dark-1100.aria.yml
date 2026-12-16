@@ -28,20 +28,26 @@
       - list "Otto's tasks":
         - listitem:
           - button "Weekly backup check, pinned, unread": Weekly backup check
+          - button "Settle Weekly backup check"
         - listitem:
           - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+          - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
         - listitem:
           - button "Disk almost full on the media box"
+          - button "Settle Disk almost full on the media box"
         - listitem:
           - button "Certificate renewal warning"
+          - button "Settle Certificate renewal warning"
         - listitem:
           - button "Router firmware"
+          - button "Settle Router firmware"
         - listitem:
           - button "Printer offline again"
+          - button "Settle Printer offline again"
         - listitem:
           - button "Show all 15"
         - listitem:
-          - button "Archived"
+          - button "Settled"
   - status
   - button "Routines"
   - button "This Mac, running."
@@ -126,8 +132,8 @@
   - status
 - status
 - button "Cancel"
-- dialog "Stop and archive “Rotate the logs on every machine in the rack before the disks fill up again”?":
-  - heading "Stop and archive “Rotate the logs on every machine in the rack before the disks fill up again”?" [level=2]
-  - paragraph: Otto is still working on this task. Archiving it stops its run first.
+- dialog "Stop and settle “Rotate the logs on every machine in the rack before the disks fill up again”?":
+  - heading "Stop and settle “Rotate the logs on every machine in the rack before the disks fill up again”?" [level=2]
+  - paragraph: Otto is still working on this task. Settling it will stop this run.
   - button "Cancel"
-  - button "Stop and archive"
+  - button "Stop and settle"
