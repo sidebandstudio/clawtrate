@@ -6473,20 +6473,23 @@ describe("the iOS app", () => {
       const job = "Keeps my reading list.";
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
-        launch({ fresh: true, engine: true });
-        // At the largest size: the job field above the keyboard, and the accounts clear of Create.
-        textSize("accessibility-extra-extra-extra-large");
-        await steps("engine-new-bot-job-ax5", [
-          waitFor({ id: "home" }, 120_000),
-          waitFor({ id: "new-bot-open" }, 60_000),
-          tap({ id: "new-bot-open" }),
-          typeInto("new-bot-name", name),
-          // The name's Return goes on to the job field, as a person does.
-          { pressKey: "Enter" },
-          { inputText: job },
-          see({ id: "new-bot-job", text: lit(job) }),
-        ]);
-        await shoot("engine-new-bot-job-ax5", "dark");
+        const typeJob = async (size: "default" | "ax5") => {
+          launch({ fresh: true, engine: true });
+          textSize(size === "default" ? "large" : "accessibility-extra-extra-extra-large");
+          await steps(`engine-new-bot-job-${size}`, [
+            waitFor({ id: "home" }, 120_000),
+            waitFor({ id: "new-bot-open" }, 60_000),
+            tap({ id: "new-bot-open" }),
+            typeInto("new-bot-name", name),
+            // The name's Return goes on to the job field, as a person does.
+            { pressKey: "Enter" },
+            { inputText: job },
+            see({ id: "new-bot-job", text: lit(job) }),
+          ]);
+          await shoot(`engine-new-bot-job-${size}`, "dark");
+        };
+        if (await shoot()) await typeJob("default");
+        await typeJob("ax5");
         const typing = await layout();
         const [field] = typing.get("new-bot-job")!;
         const [typingFoot] = typing.get("new-bot-foot")!;
