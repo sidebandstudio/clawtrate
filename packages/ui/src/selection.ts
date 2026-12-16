@@ -228,7 +228,9 @@ export function useSelection(
   const [taskByBot, setTaskByBot] = useState<Record<string, string>>(() => readJson("tasks"));
   const [seen, setSeen] = useState<SeenMap>(() => readJson(SEEN_KEY));
   const [unfolded, setUnfolded] = useState(() => readIdSet("unfolded"));
+  const [folded, setFolded] = useState(() => readPreference("folded"));
   useEffect(() => writeIdSet("unfolded", unfolded), [unfolded]);
+  useEffect(() => writePreference("folded", folded), [folded]);
   const [showAll, setShowAll] = useState<Set<string>>(() => new Set());
   /** Tasks marked unread while open: leaving them does not mark them read again. */
   const [keptUnread, setKeptUnread] = useState<Set<string>>(() => new Set());
@@ -289,11 +291,12 @@ export function useSelection(
   }
   if ((bot?.id ?? null) !== onScreenHere) {
     setOnScreen(bot ? { id: bot.id, gatewayId, target } : null);
-    if (bot && !unfolded.has(bot.id)) setUnfolded(new Set(unfolded).add(bot.id));
+    if (bot && folded !== bot.id && folded !== null) setFolded(null);
   }
   // A list still loading can be empty even when the saved bots are all there.
-  if (state.discovery.status === "ready") {
+  if (state.discovery.status === "ready" && (unfolded.size || folded)) {
     const known = new Set(state.bots.map((each) => each.id));
+    if (folded && !known.has(folded)) setFolded(null);
     if ([...unfolded].some((id) => !known.has(id)))
       setUnfolded((ids) => new Set([...ids].filter((id) => known.has(id))));
   }
@@ -417,9 +420,20 @@ export function useSelection(
     });
   }, []);
 
-  const unfold = useCallback((id: string) => {
-    setUnfolded((ids) => (ids.has(id) ? ids : new Set(ids).add(id)));
-  }, []);
+  // Only an explicit unfold survives leaving the bot.
+  const isOpen = (id: string) => unfolded.has(id) || (id === bot?.id && folded !== id);
+  const toggleFold = (id: string) => {
+    const next = new Set(unfolded);
+    const open = isOpen(id);
+    if (open) next.delete(id);
+    else next.add(id);
+    setUnfolded(next);
+    if (id === bot?.id) setFolded(open ? id : null);
+  };
+  const foldAll = (fold: boolean) => {
+    setUnfolded(new Set(fold ? [] : listed.map((each) => each.id)));
+    setFolded(fold ? (bot?.id ?? null) : null);
+  };
 
   /**
    * Open a bot: its main conversation, also for the bot already open on one of its tasks
@@ -432,7 +446,7 @@ export function useSelection(
         key: task?.key ?? null,
       });
       // Opening a bot shows its tasks under it, also the open bot folded by hand.
-      unfold(id);
+      setFolded(null);
       if (!opening) return;
       const { key } = opening;
       markRead();
@@ -455,13 +469,13 @@ export function useSelection(
         return next;
       });
     },
-    [bot, task, markRead, unfold, keepIfLeftOut, state.tasksByBot],
+    [bot, task, markRead, keepIfLeftOut, state.tasksByBot],
   );
 
   /** Open a task under any bot: one operation for the bot, the task and what is read. */
   const selectTask = useCallback(
     (id: string, key: string, linkedTask: Task | null = null, sessionId: string | null = null) => {
-      unfold(id);
+      setFolded(null);
       setOpenedAs(sessionId === null ? null : { botId: id, key, sessionId });
       const linkedTo = linkTarget(state.tasksByBot[id], id, key, linkedTask);
       setLinked(linkedTo && { task: linkedTo, gatewayId });
@@ -489,7 +503,7 @@ export function useSelection(
         return next;
       });
     },
-    [bot, task, remembered, gatewayId, markRead, unfold, state.tasksByBot, keepIfLeftOut],
+    [bot, task, remembered, gatewayId, markRead, state.tasksByBot, keepIfLeftOut],
   );
 
   /** The conversation a bot has open: its remembered task, or else its main conversation. */
@@ -519,8 +533,9 @@ export function useSelection(
     seen,
     unreadSeen,
     showAll,
-    unfolded,
-    setUnfolded,
+    isOpen,
+    toggleFold,
+    foldAll,
     selectBot,
     selectTask,
     toggleShowAll,

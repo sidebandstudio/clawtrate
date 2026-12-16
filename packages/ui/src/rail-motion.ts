@@ -3,7 +3,7 @@
 // and played as the difference, never by animating layout. Under reduced motion nothing plays:
 // every state is reached at once.
 
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 /**
  * Whether the person asked for less motion, in the system or the app's own setting. With no way to
@@ -24,10 +24,6 @@ const SETTLE_MAX_MS = 360;
 const REVEAL_EASE = "cubic-bezier(.19,.84,.22,1)";
 const REVEAL_MS = 205;
 const REVEAL_STEP_MS = 10;
-/** The open bot's tasks coming back under the list as every bot's view closes. */
-const TASKS_EASE = "cubic-bezier(.18,.83,.2,1)";
-const TASKS_MS = 240;
-
 const MOVE = "rail-row-move";
 const REVEAL = "rail-reveal";
 
@@ -182,15 +178,8 @@ export function useRowMoves(root: RefObject<HTMLElement | null>): void {
   });
 }
 
-/**
- * "All N bots" opening or closing: the rows in view ease in, a few at a time, and on closing the
- * open bot's tasks rise back under the list as one block. Opening, the first rows stay still: they
- * are where they were. `quiet`: the change came with another (the rail turning to pictures), which
- * moves nothing of this.
- */
 export function useAllBotsMotion(
   roster: RefObject<HTMLElement | null>,
-  list: RefObject<HTMLElement | null>,
   open: boolean,
   quiet: boolean,
 ): void {
@@ -212,8 +201,6 @@ export function useAllBotsMotion(
       }
       stop(row, REVEAL);
     }
-    const tasks = closed ? list.current?.querySelector<HTMLElement>(".rail-tasks") : null;
-    if (tasks) stop(tasks, REVEAL);
     if (quiet || stillMotion()) return;
     const view = scroller.getBoundingClientRect();
     const rows = all.filter((row) => {
@@ -237,13 +224,78 @@ export function useAllBotsMotion(
         },
       );
     });
-    if (tasks)
-      tasks.animate(
-        [
-          { opacity: 0.2, transform: "translateY(12px)" },
-          { opacity: 1, transform: "none" },
-        ],
-        { id: REVEAL, duration: TASKS_MS, easing: TASKS_EASE },
-      );
-  }, [open, quiet, roster, list]);
+  }, [open, quiet, roster]);
+}
+
+const CHAT_MOTION = { duration: 180, easing: "ease-out" };
+
+/** Keep a closing list inert until it has faded. Use the height on screen if a press reverses it. */
+export function useChatMotion(open: boolean, expanded: boolean, all: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [present, setPresent] = useState(open);
+  if (open !== present && (open || stillMotion())) setPresent(open);
+  const previous = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const list = box.firstElementChild;
+    const height = open && list ? list.getBoundingClientRect().height : 0;
+    const from = previous.current;
+    previous.current = height;
+    if (from === null || (open && from === height) || stillMotion()) return;
+    const motion = box.animate(
+      [
+        { height: `${from}px`, opacity: from ? 1 : 0 },
+        { height: `${height}px`, opacity: open ? 1 : 0 },
+      ],
+      CHAT_MOTION,
+    );
+    motion.onfinish = () => {
+      if (!open) setPresent(false);
+    };
+    return () => {
+      if (motion.playState === "running") previous.current = box.getBoundingClientRect().height;
+      motion.onfinish = null;
+      motion.cancel();
+    };
+  }, [open, expanded, all]);
+  return { ref, present };
+}
+
+/** A new reply can reorder tasks without a press. Measure relative to their own list, not its scroll. */
+export function useTaskMoves(list: RefObject<HTMLUListElement | null>, keys: string) {
+  const places = useRef(new Map<HTMLElement, number>());
+  useLayoutEffect(() => {
+    const before = places.current;
+    const next = new Map<HTMLElement, number>();
+    if (list.current && !stillMotion()) {
+      for (const row of list.current.querySelectorAll<HTMLElement>(":scope > li"))
+        next.set(row, row.offsetTop);
+      for (const [row, top] of next) {
+        const from = before.get(row);
+        if (from === undefined || from === top) continue;
+        row.animate(
+          [{ transform: `translateY(${from - top}px)` }, { transform: "none" }],
+          CHAT_MOTION,
+        );
+      }
+    }
+    places.current = next;
+  }, [list, keys]);
+}
+
+/** Move just the fill, leaving the title and the keyboard ring in place. */
+export function useTaskHighlight(roster: RefObject<HTMLElement | null>, key: string | null) {
+  const last = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const row = roster.current?.querySelector<HTMLElement>('.task[aria-current="true"]') ?? null;
+    const from = last.current;
+    last.current = row;
+    if (!row || !from?.isConnected || row === from || stillMotion()) return;
+    const dy = from.getBoundingClientRect().top - row.getBoundingClientRect().top;
+    row.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], {
+      ...CHAT_MOTION,
+      pseudoElement: "::before",
+    });
+  }, [roster, key]);
 }

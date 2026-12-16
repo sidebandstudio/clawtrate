@@ -1,6 +1,3 @@
-// The rail's structure: the bots on top in a list of their own, the open bot's tasks in a block
-// under them (a bot never unfolds in place), "All N bots" with its filter, and Routines at the
-// foot. Runs the real Rail and useSelection over a real in-process engine.
 import { describe, expect, it } from "vitest";
 import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
 import { ALL_BOTS_FROM } from "../src/RailParts.tsx";
@@ -37,7 +34,7 @@ const byLabel = (tree: Renderer, label: string) =>
   tree.root.findAll((node) => node.props["aria-label"] === label && node.type === "button")[0];
 
 describe("the rail's structure", () => {
-  it("F-767: lists the bots on top and the open bot's tasks below them, its main conversation among them; no bot unfolds in place", async () => {
+  it("F-789: a bot's tasks open under it and only manually unfolded bots stay open", async () => {
     storage.clear();
     const { address } = await engine([[{ type: "say", pieces: ["Checked."] }]]);
     const me = await peer(address);
@@ -54,33 +51,30 @@ describe("the rail's structure", () => {
     );
     const tree = await drawRail(me);
 
-    // The bots' own list holds the bot rows, and no row holds a task list.
-    const roster = tree.root.findAllByProps({ "aria-label": "Bot list" })[0]!;
-    expect(roster.findAllByProps({ "data-testid": "bot" }).length).toBe(2);
-    for (const group of byClass(tree.root, "bot-group"))
-      expect(group.findAllByProps({ "data-testid": "task-list" })).toHaveLength(0);
-    expect(tree.root.findAll((node) => node.props.className === "icon-button bot-toggle")).toEqual(
-      [],
-    );
-
     await pressBot(tree, ottoId);
-    const block = taskBlock(tree)!;
-    expect(textOf(block.findAll((node) => node.type === "h2")[0]!)).toBe("Tasks");
-    const list = block.findAllByProps({ "data-testid": "task-list" })[0]!;
+    const group = byClass(tree.root, "bot-group").find(
+      (node) => node.findAllByProps({ "data-bot": ottoId }).length > 0,
+    )!;
+    const list = group.findAllByProps({ "data-testid": "task-list" })[0]!;
     expect(list.props["aria-label"]).toBe("Otto's tasks");
     expect(list.findAllByProps({ "data-testid": "task", "data-key": key })).toHaveLength(1);
-    const main = list.findAll(
-      (node) => node.type === "button" && node.props["data-testid"] === "main-task",
-    );
-    expect(main).toHaveLength(1);
-    expect(main[0]!.props["aria-label"]).toBe("Main");
-    expect(block.findAllByProps({ "data-testid": "new-task-row" }).length).toBeGreaterThan(0);
+    expect(list.findAllByProps({ "data-testid": "main-task" })).toHaveLength(1);
+    expect(group.findAllByProps({ "aria-label": "New task with Otto" })).toHaveLength(1);
 
-    // Another bot's tasks take the block's place.
     await pressBot(tree, pipId);
-    expect(
-      taskBlock(tree)!.findAllByProps({ "data-testid": "task-list" })[0]!.props["aria-label"],
-    ).toBe("Pip's tasks");
+    expect(taskBlock(tree)!.props["aria-label"]).toBe("Pip's tasks");
+    expect(tree.root.findAllByProps({ "data-testid": "task-list" })).toHaveLength(1);
+    await press(byLabel(tree, "Otto's chats")!);
+    expect(byLabel(tree, "Otto's chats")!.props["aria-expanded"]).toBe(true);
+    expect(botRow(tree, pipId)!.props["aria-current"]).toBe("true");
+    expect(JSON.parse(storage.get("clawtrate.unfolded")!)).toEqual([ottoId]);
+    await pressBot(tree, ottoId);
+    await pressBot(tree, pipId);
+    expect(tree.root.findAllByProps({ "data-testid": "task-list" })).toHaveLength(2);
+    await press(byLabel(tree, "Fold all bots")!);
+    expect(taskBlock(tree)!.props["aria-label"]).toBe("Pip's tasks");
+    await press(byLabel(tree, "Show all chats")!);
+    expect(tree.root.findAllByProps({ "data-testid": "task-list" })).toHaveLength(2);
 
     await act(async () => {
       tree.unmount();
@@ -173,9 +167,7 @@ describe("the rail's structure", () => {
     // A bot chosen there opens, and the list is the short one again, its tasks under it.
     await pressBot(tree, eveId);
     expect(byLabel(tree, "Back to tasks")).toBeUndefined();
-    expect(
-      taskBlock(tree)!.findAllByProps({ "data-testid": "task-list" })[0]!.props["aria-label"],
-    ).toBe("Eve's tasks");
+    expect(taskBlock(tree)!.props["aria-label"]).toBe("Eve's tasks");
     expect(shown()).toHaveLength(names.length + 1);
 
     await act(async () => {
