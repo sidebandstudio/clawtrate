@@ -11,7 +11,7 @@ import {
   type ClawtrateBridge,
   type ClawtrateState,
 } from "@clawtrate/core";
-import { createElement } from "react";
+import { createElement, StrictMode, useSyncExternalStore } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
@@ -45,14 +45,16 @@ import {
   SURPRISE_QUESTION,
   TOO_LONG,
   type DesignerClock,
+  type DesignerSession,
 } from "../src/appearance/designer/session.ts";
 import {
   COST_LINE,
   DesignerCard,
   ThemeDesigner,
   NO_AGENT_LINE,
+  unavailableLine,
 } from "../src/appearance/designer/ThemeDesigner.tsx";
-import { shownFor, subscriptionReplies, mountTheme } from "./theme-bridge.ts";
+import { act, shownFor, subscriptionReplies, mountTheme } from "./theme-bridge.ts";
 
 const SIX: ThemeColours = {
   background: "#101828",
@@ -1063,5 +1065,146 @@ describe("the theme designer's New and Refine drafts", () => {
     expect(store.get().saved.filter((theme) => theme.name === "Ocean copy")).toHaveLength(1);
     expect(store.shownTheme()).toMatchObject({ name: "Ocean copy" });
     expect(host.current().dark.accent).not.toBe(SIX.accent);
+  });
+});
+
+/** The line a `/theme` from a chat leaves where its remembered subscription can't be asked. */
+const LINE = unavailableLine("Claude Code · Work");
+
+describe("the line a /theme leaves when its subscription can't be asked", () => {
+  it("has the exact words, in one place", () => {
+    expect(LINE).toBe("Claude Code · Work isn't available now. Choose where to design this.");
+  });
+
+  it("is a quiet status, as the session line is: no alert, no check mark", () => {
+    const held = heldBridge();
+    designerSession(held.bridge).bring(fakeHost().host, "midnight blue", "Claude Code · Work");
+    const html = render(held.bridge, ["claude"]);
+    expect(html).toContain(`<p role="status" class="td-none">${LINE.replace("'", "&#x27;")}</p>`);
+    expect(html).not.toContain('role="alert"');
+    expect(html).not.toContain("td-reply");
+    expect(html).toContain(">midnight blue</textarea>");
+    expect(html).toContain("Describe a new theme…");
+    // The picker keeps its fallback, the first that can be asked.
+    expect(html).toContain('aria-label="Choose theme model: Claude Code, Sonnet"');
+  });
+
+  it("never shows when the designer is opened any other way", () => {
+    const held = heldBridge();
+    designerSession(held.bridge).type("midnight blue");
+    const html = render(held.bridge, ["claude"]);
+    expect(html).not.toContain("isn&#x27;t available now");
+    expect(html).not.toContain('role="status"');
+  });
+
+  it("puts the words on New over New's own, and parks words written to refine the theme in use", async () => {
+    const { host, session, card } = await designed();
+    session.type("a warmer sidebar");
+    session.bring(host, "a stormy sea", "Claude Code · Work");
+    expect(session.get()).toMatchObject({ fresh: true, question: "a stormy sea", turns: [] });
+    expect(card()).toContain(">Refine<");
+    session.refine(host);
+    expect(session.get().question).toBe("a warmer sidebar");
+    // Already on New with words of its own: the chat's take their place.
+    session.startNew(host);
+    session.type("a foggy morning");
+    session.bring(host, "a stormy sea", "Claude Code · Work");
+    expect(session.get()).toMatchObject({ fresh: true, question: "a stormy sea" });
+    session.refine(host);
+    expect(session.get().question).toBe("a warmer sidebar");
+  });
+
+  const ends: [string, (session: DesignerSession, host: ThemeDesignerHost) => unknown][] = [
+    ["a question sent", (session, host) => session.ask(host, CHOICE)],
+    ["Surprise me", (session, host) => session.surprise(host, CHOICE)],
+    ["New pressed", (session, host) => session.startNew(host)],
+  ];
+  for (const [how, end] of ends)
+    it(`goes away on ${how}`, async () => {
+      const { host, session, card } = await designed();
+      session.bring(host, "a stormy sea", "Claude Code · Work");
+      expect(card()).toContain("isn&#x27;t available now");
+      void end(session, host);
+      expect(session.get().unavailable).toBe("");
+      expect(card()).not.toContain("isn&#x27;t available now");
+      session.stop();
+    });
+
+  it("goes away on Refine pressed, and stays while the person types", async () => {
+    const { host, session } = await designed();
+    session.bring(host, "a stormy sea", "Claude Code · Work");
+    session.type("a stormy sea at dusk");
+    expect(session.get().unavailable).toBe("Claude Code · Work");
+    session.refine(host);
+    expect(session.get().unavailable).toBe("");
+  });
+
+  it("goes away when another subscription or model is picked, which is remembered with its name", async () => {
+    const written: [string, string][] = [];
+    const view = await mountTheme(
+      createElement(ThemeDesigner, { host: fakeHost().host }),
+      askableAccounts(),
+      ["old"],
+    );
+    vi.stubGlobal("localStorage", {
+      getItem: () => JSON.stringify({ subscription: "work", model: "gone" }),
+      setItem: (key: string, value: string) => void written.push([key, value]),
+    });
+    const session = designerSession(view.bridge);
+    try {
+      await act(() => session.bring(fakeHost().host, "a stormy sea", "Claude Code · Work"));
+      // The picker's own choice, as its menu makes it (the menu itself needs a page).
+      const [picker] = view.tree.root.findAll((node) => typeof node.props.onChoose === "function");
+      const choose = picker!.props.onChoose as (choice: {
+        subscription: string;
+        model: string;
+      }) => void;
+      await act(() => choose({ subscription: "work", model: "old" }));
+      expect(session.get()).toMatchObject({ unavailable: "", question: "a stormy sea" });
+      expect(written).toEqual([
+        [
+          "clawtrate.themeDesigner",
+          JSON.stringify({ subscription: "work", model: "old", name: "Claude Code · Work" }),
+        ],
+      ]);
+      expect(view.asked).toEqual([]);
+    } finally {
+      await view.close();
+    }
+  });
+
+  it("goes away when the person leaves Appearance, and not on strict mode's trial unmount", async () => {
+    // Appearance opens after /theme left the line, as Settings opens on it.
+    let open = false;
+    const heard = new Set<() => void>();
+    function Appearance() {
+      const shown = useSyncExternalStore(
+        (listener) => (heard.add(listener), () => void heard.delete(listener)),
+        () => open,
+      );
+      return shown ? createElement(ThemeDesigner, { host: fakeHost().host }) : null;
+    }
+    const toggle = (next: boolean) =>
+      act(() => {
+        open = next;
+        for (const listener of heard) listener();
+      });
+    const view = await mountTheme(
+      createElement(StrictMode, null, createElement(Appearance)),
+      askableAccounts(),
+      ["old"],
+    );
+    const session = designerSession(view.bridge);
+    try {
+      session.bring(fakeHost().host, "a stormy sea", "Claude Code · Work");
+      await toggle(true);
+      await flush();
+      expect(session.get().unavailable).toBe("Claude Code · Work");
+      await toggle(false);
+      await flush();
+      expect(session.get()).toMatchObject({ unavailable: "", question: "a stormy sea" });
+    } finally {
+      await view.close();
+    }
   });
 });

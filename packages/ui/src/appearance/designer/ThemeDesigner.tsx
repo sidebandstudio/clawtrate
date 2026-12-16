@@ -34,6 +34,9 @@ export const COST_LINE = "Uses your plan, like any message.";
 /** Where no agent of the person's can be asked yet. */
 export const NO_AGENT_LINE =
   "Designing a theme needs Claude Code or Codex. Set one up under Providers.";
+/** Where a chat's `/theme` brought its words: the subscription it remembered can't be asked. */
+export const unavailableLine = (name: string) =>
+  `${name} isn't available now. Choose where to design this.`;
 const PLACEHOLDER = "Describe a theme, like “midnight blue with soft gold accents”";
 const NEW_PLACEHOLDER = "Describe a new theme…";
 
@@ -162,6 +165,20 @@ function Picker({
 /** The card, once the engine has said which subscriptions can be asked; none where it can't. */
 export function ThemeDesigner({ host }: { host: ThemeDesignerHost }) {
   const listed = useAskable();
+  const session = designerSession(useBridge());
+  // Leaving Appearance ends the line a `/theme` left. A trial unmount and mount in the same commit
+  // (React's strict mode) is not leaving.
+  const leaving = useRef<{ back: boolean } | null>(null);
+  useEffect(() => {
+    if (leaving.current) leaving.current.back = true;
+    return () => {
+      const left = { back: false };
+      leaving.current = left;
+      queueMicrotask(() => {
+        if (!left.back) session.settle();
+      });
+    };
+  }, [session]);
   return listed ? <DesignerCard host={host} listed={listed} /> : null;
 }
 
@@ -209,8 +226,10 @@ export function DesignerCard({
       : null;
   const shown = studio.turns.at(-1);
   const choose = (next: Choice) => {
-    rememberChoice(next);
+    const name = askable.find((each) => each.subscription === next.subscription)?.name;
+    rememberChoice(name === undefined ? next : { ...next, name });
     setPicked(next);
+    session.settle();
   };
   const send = () => {
     if (choice && !studio.asking && studio.question.trim() !== "") void session.ask(host, choice);
@@ -289,7 +308,7 @@ export function DesignerCard({
         <p className="td-none">{NO_AGENT_LINE}</p>
       ) : (
         <>
-          {(shown || studio.failure || studio.note) && (
+          {(shown || studio.failure || studio.note || studio.unavailable) && (
             <div className="td-thread" role="log" aria-label="Theme conversation" ref={log}>
               {shown && (
                 <div className="td-turn" key={shown.id}>
@@ -314,6 +333,11 @@ export function DesignerCard({
               {studio.note && (
                 <p role="status" className="td-none">
                   {studio.note}
+                </p>
+              )}
+              {studio.unavailable && (
+                <p role="status" className="td-none">
+                  {unavailableLine(studio.unavailable)}
                 </p>
               )}
             </div>

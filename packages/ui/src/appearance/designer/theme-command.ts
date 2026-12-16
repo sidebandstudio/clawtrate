@@ -1,7 +1,8 @@
 // `/theme` in a chat: the app's own command, never a message. Typed with a description at the very
 // start of the box, it asks the agent the theme designer's picker last used for a new theme and
 // saves and uses it as the designer does, through the designer's own session; nothing reaches the
-// bot and nothing is added to the task. Alone, it opens Settings › Appearance. Where the engine
+// bot and nothing is added to the task. Where that agent can't be asked now, the description moves
+// to the designer, unsent, which says why. Alone, it opens Settings › Appearance. Where the engine
 // can't ask a question (an older one) or on a gateway it is not special at all.
 
 import type { AskableSubscriptions, ClawtrateBridge, MenuRow } from "@clawtrate/core";
@@ -14,6 +15,7 @@ import {
   choiceOf,
   readAskableSubscriptions,
   remembered,
+  rememberedName,
 } from "./choices.ts";
 import type { ThemeDesignerHost } from "./host.ts";
 import { designerSession, replyFor } from "./session.ts";
@@ -115,10 +117,14 @@ export function useThemeCommand() {
       if (key !== askableKey(bridge.getState())) return { stopped: true };
       const choice = choiceOf(askableOf(accounts, listed), kept);
       if (choice === null) return { failure: NO_AGENT_LINE };
-      // The picker shows its fallback. Chat cannot silently send the words to another account.
+      // The picker shows its fallback. Chat cannot silently send the words to another account:
+      // they go to the designer's box on New, unsent, with a line naming the one remembered, and the
+      // chat's box is cleared.
       if (kept && kept.subscription !== choice.subscription) {
-        openSettings?.("appearance");
-        return { stopped: true };
+        if (!openSettings) return { stopped: true };
+        session.bring(designerHost, words, rememberedName(accounts, kept) ?? "");
+        openSettings("appearance");
+        return { opened: true };
       }
       // Always a new theme: refining happens in Appearance.
       const end = await session.ask(designerHost, choice, { words, fresh: true });
