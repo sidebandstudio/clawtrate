@@ -11,12 +11,17 @@ export function isActive(task: Pick<Task, "status">): boolean {
   return task.status === "running" || task.status === "waiting" || task.status === "queued";
 }
 
-/** Pinned tasks first, then newest activity first, keeping input order on ties. */
+/** Main, then pinned tasks, then newest activity first, keeping input order on ties. */
 export function sortTasksPinnedFirst<
-  T extends { pinned?: boolean | undefined; updatedAt: number | null },
+  T extends {
+    isMain?: boolean | undefined;
+    pinned?: boolean | undefined;
+    updatedAt: number | null;
+  },
 >(tasks: readonly T[]): T[] {
   return [...tasks].sort(
     (a, b) =>
+      Number(b.isMain === true) - Number(a.isMain === true) ||
       Number(b.pinned === true) - Number(a.pinned === true) ||
       (b.updatedAt ?? 0) - (a.updatedAt ?? 0),
   );

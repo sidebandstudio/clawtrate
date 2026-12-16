@@ -310,7 +310,7 @@ clawtrate-engine update --check [--json]
 
 #### From the app: `engine.update.check` and `engine.update`
 
-Two calls let a paired app, a phone among them, check for and start the update. Both need `manage`, as `agent.install` does, and name nothing but `now`: the feed, the file and the keys stay the build's own. Each runs this engine's own program, `<node> <engine.mjs> update [--check] --json`, and answers what it printed last (`src/update-calls.ts`):
+Two calls let a paired app, a phone among them, check for and start the update. Both need `manage`, as `agent.install` does, and name nothing but `now`: the feed, the file and the keys stay the build's own. Each runs this engine's own program, `<node> <engine.mjs> update [--check] --json`, and answers what it printed last (`src/update-calls.ts`). Both are switched off in this build by the constant `IN_APP_UPDATE` in that file: an engine with it off answers them as calls it has never heard of.
 
 - `engine.update.check` answers `{"result":"available","current":"1.4.0","newest":"1.5.0"}`, `{"result":"current","current":"1.4.0"}`, or `{"result":"failed","reason":"<word>"}` with one of `update`'s words.
 - `engine.update` `{ "now"?: true }` refuses `{"result":"failed","reason":"turns-running"}` while a turn is running or queued, as the restart would stop it, unless `now` is true; it starts nothing then. Otherwise it answers `{"result":"current","current":…}` or `{"result":"failed","reason":"<word>"}` when the program ends while this engine still runs, and `{"result":"updated","from":…,"to":…}` only when no service of the layout runs this engine's home, so the new version runs at its next start. Until that start, both calls answer the same `updated` again, without running the program. An update that restarts the service stops this engine: the call is never answered, and the app sees its connection drop. The engine that starts then has no memory of the call: the app tells an update from a rollback by the version the new engine says in its `welcome`, and an engine that did not restart by its `startId`.
@@ -590,15 +590,15 @@ An engine that sends `replyQuotes: true` in its welcome accepts `quotes` on `mes
 
 ### Questions outside a task
 
-The theme designer uses [`agent.ask`](../packages/engine/src/tasks/asking.ts) to ask a subscription's agent one question without starting a task. Each connection can have one question in progress. A second on that connection gets `busy`, even when the engine is full.
+Studio, the theme designer in Settings › Appearance, uses [`agent.ask`](../packages/engine/src/tasks/asking.ts) to ask a subscription's agent one question without starting a task. Each connection can have one question in progress. A second on that connection gets `busy`, even when the engine is full.
 
 Across all connections the engine accepts up to three questions at once. A fourth gets `engine-busy` immediately. The engine starts no program and queues nothing for that request. The person can try again as soon as any question ends.
 
 The engine lists the subscriptions that can answer in `agent.ask.subscriptions`. Its `asks` entry for each agent says whether the engine accepts an effort and, for agents that can report a start, gives the first-reply and total limits in milliseconds. Older apps read the subscription ids alone.
 
-The designer and `/theme` send `wait: "long"` when the chosen agent lists both limits. The engine allows an hour from the call's arrival and 10 minutes from program launch for a reply to start. Claude Code reports its first text or thinking. Codex reports `turn.started` and can stay silent until its answer is complete. If the engine stops responding, the designer sends Stop one minute after the total limit.
+Studio and `/theme` send `wait: "long"` when the chosen agent lists both limits. The engine allows an hour from the call's arrival and 10 minutes from program launch for a reply to start. Claude Code reports its first text or thinking. Codex reports `turn.started` and can stay silent until its answer is complete. If the engine stops responding, Studio sends Stop one minute after the total limit.
 
-With no stated limits the designer leaves out `wait` and keeps its 90-second clock. The engine allows 90 seconds when `wait` is absent or `"short"`, or when the program cannot report a start. Other wait values get `unsupported`.
+With no stated limits Studio leaves out `wait` and keeps its 90-second clock. The engine allows 90 seconds when `wait` is absent or `"short"`, or when the program cannot report a start. Other wait values get `unsupported`.
 
 At the first limit reached, the engine stops the program and answers with `timed-out-first-reply` or `timed-out`. The adapter allows another 30 seconds as a backstop. Stop and both time limits discard late output and give the child two seconds to exit before killing it.
 
@@ -936,14 +936,6 @@ GitHub Copilot's are the person's too. Its row shows `installCommand` `npm insta
   - The address and the short code are in that one answer, to the client that asked; the pasted code is in that call and the one write. None is kept in the record, an event, an effect, a receipt, the shell, `lastError` or an error's text, logged, or sent to another client, and no later call gives them again: a client that has lost them stops the sign-in and starts another.
   - It belongs to who started it: the paired device, by its device id, so it may send the code after reconnecting, or the owner. `agent.sign-in.away.stop` (`manage`) stops it for its starter or the owner; anyone else is refused with "No sign-in of yours is running." `agent.sign-in.stop` stays the owner's and stops any sign-in.
   - It shows as any sign-in does (`signingIn`, `lastSignIn`). Every sign-in the engine starts, here or away, has its own random mark, `id`, in its start's answer; the agent's row carries the mark of the one whose end `lastSignIn` is, as `lastSignInId`. A page tells its own sign-in's end from an earlier one's by that mark, whichever reaches it first, its end or the answer that started it; the mark says nothing else and is never kept past the engine's run. It ends at the look that finds it signed in (`finished`); the stop (`not-finished`); its limit, `AWAY_SIGN_IN_LIMIT_MS` (5 minutes) from its start, which `expiresAt` gives, or Codex saying its code ran out (`expired`); a code written and then the program ended without signing it in (`code-refused`); or any other end before it was signed in (`failed`).
-
-## Working on the branch
-
-- Branch from `clawtrate-engine-v2` and open your pull request against it.
-- Keep changes to shared lists additive: the scope tables, `DECIDERS`, `PROJECTORS`, `READERS`, the `index.ts` exports and `MIGRATIONS`. Add your entries; don't reorder or rename others'.
-- A schema change takes the next migration number. If another pull request takes the same number first, renumber yours. Migrations merge in number order: a record runs only those above the version it has, so one merged after a higher number has run is never run on that record.
-- A field a client sees goes in `src/wire/frames.ts`.
-- Each change comes with its tests, using the scripted agent or a recording.
 
 ## What is untested on Windows today
 

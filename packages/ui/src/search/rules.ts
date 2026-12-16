@@ -381,7 +381,8 @@ export type OpeningHit = {
 
 /** What reading the task's history found for a message result (search.md §9). */
 export type OpeningOutcome =
-  { status: "open" } | { status: "gone" | "failed" | "earlier" | "missing"; line: string };
+  | { status: "open" }
+  | { status: "gone" | "failed" | "earlier" | "missing"; line: string };
 
 /**
  * A message opens only once its task's loaded history holds it (search.md §9), and only while

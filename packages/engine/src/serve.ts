@@ -301,7 +301,8 @@ const tunnelReason = (reason: unknown): string =>
 /** The tunnel as `status` shows it; undefined for an engine without one. */
 const tunnelOf = (status: Record<string, unknown>) =>
   (status.tunnel ?? undefined) as
-    { on: boolean; host?: string; command: string; leftover?: { command: string } } | undefined;
+    | { on: boolean; host?: string; command: string; leftover?: { command: string } }
+    | undefined;
 
 const homeFlag = (given: string | undefined): string =>
   given === undefined ? "" : ` --home ${given}`;

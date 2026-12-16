@@ -994,7 +994,8 @@ export type AskEndKind =
  * words for why there is none.
  */
 export type AgentAskEnd =
-  { answer: unknown } | { refused: string; kind?: AskEndKind | "connection-lost" };
+  | { answer: unknown }
+  | { refused: string; kind?: AskEndKind | "connection-lost" };
 
 /**
  * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's

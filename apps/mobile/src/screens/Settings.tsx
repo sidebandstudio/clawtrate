@@ -491,7 +491,13 @@ function GatewayDetails({ connection }: { connection: ConnectionState }) {
 }
 
 type Page =
-  "gateway" | "gateways" | "messages" | "notifications" | "conversation" | "licenses" | "providers";
+  | "gateway"
+  | "gateways"
+  | "messages"
+  | "notifications"
+  | "conversation"
+  | "licenses"
+  | "providers";
 
 export function Settings({
   appearance,

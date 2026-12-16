@@ -37,7 +37,11 @@ import { endPlaces, endingRows } from "./endings.ts";
 
 /** Core's commands for a message in the outbox. */
 export type MessageCommand =
-  "retryMessage" | "deleteMessage" | "cancelQueued" | "sendQueuedNow" | "takeBackMessage";
+  | "retryMessage"
+  | "deleteMessage"
+  | "cancelQueued"
+  | "sendQueuedNow"
+  | "takeBackMessage";
 
 /** The commands that only take a message away: they send nothing, so they need no write. */
 const TAKES_AWAY: ReadonlySet<MessageCommand> = new Set(["deleteMessage", "cancelQueued"]);

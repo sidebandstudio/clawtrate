@@ -73,7 +73,7 @@ test.describe("the title pill", () => {
 
 /** A bot's row, by the start of its accessible name. */
 const botRow = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 
 test.describe("bot search", () => {
   test.use(contextFor(WIDE, "light"));

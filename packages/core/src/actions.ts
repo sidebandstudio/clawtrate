@@ -50,7 +50,13 @@ type Rec = Record<string, unknown>;
  * `unreturned` when its run ended otherwise and no result is known.
  */
 export type CallStatus =
-  "running" | "waiting" | "review" | "returned" | "stopped" | "cut-off" | "unreturned";
+  | "running"
+  | "waiting"
+  | "review"
+  | "returned"
+  | "stopped"
+  | "cut-off"
+  | "unreturned";
 
 export type ActionCall = {
   /** The gateway's tool call id. */
@@ -1952,7 +1958,14 @@ export type StateMark =
   | {
       type: "word";
       glyph:
-        "working" | "sending" | "waiting" | "check" | "queued" | "stopped" | "blocked" | "failed";
+        | "working"
+        | "sending"
+        | "waiting"
+        | "check"
+        | "queued"
+        | "stopped"
+        | "blocked"
+        | "failed";
       word: string;
       tone?: "danger" | "warn" | "accent";
     };

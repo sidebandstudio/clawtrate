@@ -280,4 +280,5 @@ export type Reader = (
 ) => { value: unknown } | { refused: string };
 
 export type FollowResult =
-  { mode: "events"; events: StoredEvent[] } | { mode: "snapshot"; snapshot: Snapshot };
+  | { mode: "events"; events: StoredEvent[] }
+  | { mode: "snapshot"; snapshot: Snapshot };

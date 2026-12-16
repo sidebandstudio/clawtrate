@@ -3,7 +3,7 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import {
@@ -16,6 +16,13 @@ import {
 import { callScope } from "../src/wire/scopes.ts";
 import { createTask, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import type * as UpdateCalls from "../src/update-calls.ts";
+
+// The calls as they are with the switch on; `update-switch.test.ts` has the engine with it off.
+vi.mock("../src/update-calls.ts", async (actual) => ({
+  ...(await actual<typeof UpdateCalls>()),
+  IN_APP_UPDATE: true,
+}));
 
 const signal = new AbortController().signal;
 

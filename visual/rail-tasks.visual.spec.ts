@@ -13,11 +13,11 @@ const OTTO = "bot=otto&task=agent:otto:disk-space";
 const taskRow = (page: Page, title: string) =>
   page.getByTestId("task").filter({ hasText: title }).first();
 
-/** In one pane an unfolded bot shows three tasks: show them all to reach the one named. */
+/** Reveal older tasks beyond the first four rows. */
 async function reach(page: Page, title: string) {
   if (await taskRow(page, title).isVisible()) return;
   await page
-    .getByRole("button", { name: /^Show all/ })
+    .getByRole("button", { name: /^Show \d+ more$/ })
     .first()
     .click();
 }
@@ -78,7 +78,7 @@ export const RAIL_TASK_SCENES: Scene[] = [
         };
         clawtrateFixture.holdRail("regenerateTaskName");
       });
-      await page.getByTestId("new-task-row").click();
+      await page.getByRole("button", { name: "New task with Otto" }).click();
       await expect(page.locator(".title-pill-task")).toHaveText("New task");
       // A phone shows the new task's chat: back to the list.
       await showList(page);

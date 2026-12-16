@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 
 export type Read<T> =
-  { status: "loading" } | { status: "error"; error: string } | { status: "ready"; value: T };
+  | { status: "loading" }
+  | { status: "error"; error: string }
+  | { status: "ready"; value: T };
 
 /**
  * A read the gateway answers, keyed by what it is for (gateway, routine,

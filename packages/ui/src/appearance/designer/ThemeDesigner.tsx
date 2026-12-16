@@ -27,8 +27,10 @@ import {
   type Askable,
   type Choice,
 } from "./choices.ts";
+import { DesignerHeader } from "./DesignerHeader.tsx";
 import { EffortScale, HIGHER_COSTS } from "./EffortScale.tsx";
 import type { HostPick, ThemeDesignerHost } from "./host.ts";
+import { designerProgress, STOPPED_LINE, type DesignerProgress } from "./progress.ts";
 import { designerSession, QUESTION_MAX_CHARS, undoable, type DesignerSession } from "./session.ts";
 import "./designer.css";
 
@@ -80,6 +82,20 @@ function StopMark() {
       <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" />
     </svg>
   );
+}
+
+/** Send on the card: the header is told whether the question makes a new theme or refines one. */
+export const askFromCard = (
+  session: DesignerSession,
+  progress: DesignerProgress,
+  host: ThemeDesignerHost,
+  choice: Choice,
+) => progress.asking(session.refining(host) ? "refine" : "new", () => session.ask(host, choice));
+
+/** Stop and Escape on the card: the question ends as it always has, then the card says so. */
+export function stopFromCard(session: DesignerSession, progress: DesignerProgress) {
+  session.stop();
+  progress.stopped();
 }
 
 function useSession(session: DesignerSession) {
@@ -202,6 +218,12 @@ export function DesignerCard({
   const { accounts } = useClawtrateState();
   const session = designerSession(bridge);
   const studio = useSession(session);
+  const progress = designerProgress(session);
+  const stopped = useSyncExternalStore(
+    progress.subscribe,
+    () => progress.get().stopped,
+    () => progress.get().stopped,
+  );
   const picks = usePicks(host);
   const field = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -261,18 +283,20 @@ export function DesignerCard({
     if (choice) keep({ subscription: choice.subscription, model: choice.model, effort });
   };
   const send = () => {
-    if (asked && !studio.asking && studio.question.trim() !== "") void session.ask(host, asked);
+    if (asked && !studio.asking && studio.question.trim() !== "")
+      void askFromCard(session, progress, host, asked);
   };
   const surprise = () => {
-    if (asked && !studio.asking) void session.surprise(host, asked);
+    if (asked && !studio.asking) void progress.asking("new", () => session.surprise(host, asked));
   };
+  const stop = () => stopFromCard(session, progress);
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       send();
     } else if (event.key === "Escape" && studio.asking) {
       event.preventDefault();
-      session.stop();
+      stop();
     }
   };
 
@@ -282,9 +306,10 @@ export function DesignerCard({
       aria-labelledby="td-title"
       data-asking={studio.asking || undefined}
     >
+      <DesignerHeader host={host} designer={studio} record={progress} />
       <div className="td-top">
         <Spark />
-        <h4 id="td-title">Theme designer</h4>
+        <h4 id="td-title">Studio</h4>
         <div className="td-tools">
           {undoTitle !== null && (
             <button
@@ -307,6 +332,7 @@ export function DesignerCard({
               type="button"
               className="td-link"
               title="Refine the current theme"
+              disabled={studio.asking}
               onClick={() => {
                 session.refine(host);
                 field.current?.focus();
@@ -321,6 +347,7 @@ export function DesignerCard({
                 type="button"
                 className="td-link"
                 title="Start a new theme"
+                disabled={studio.asking}
                 onClick={() => {
                   session.startNew(host);
                   field.current?.focus();
@@ -337,7 +364,7 @@ export function DesignerCard({
         <p className="td-none">{NO_AGENT_LINE}</p>
       ) : (
         <>
-          {(shown || studio.failure || studio.note || studio.unavailable) && (
+          {(shown || studio.failure || studio.note || studio.unavailable || stopped) && (
             <div className="td-thread" role="log" aria-label="Theme conversation" ref={log}>
               {shown && (
                 <div className="td-turn" key={shown.id}>
@@ -367,6 +394,11 @@ export function DesignerCard({
               {studio.unavailable && (
                 <p role="status" className="td-none">
                   {unavailableLine(studio.unavailable.name)}
+                </p>
+              )}
+              {stopped && (
+                <p role="status" className="td-none">
+                  {STOPPED_LINE}
                 </p>
               )}
             </div>
@@ -427,7 +459,7 @@ export function DesignerCard({
                   type="button"
                   className="td-send"
                   aria-label="Stop creating theme"
-                  onClick={() => session.stop()}
+                  onClick={stop}
                 >
                   <StopMark />
                 </button>
@@ -444,7 +476,7 @@ export function DesignerCard({
               )}
             </div>
           </form>
-          <p className="td-cost">{studio.asking ? "Designing…" : costLine(scale !== null)}</p>
+          <p className="td-cost">{costLine(scale !== null)}</p>
         </>
       )}
     </section>

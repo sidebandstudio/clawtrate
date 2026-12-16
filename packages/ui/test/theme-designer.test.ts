@@ -57,13 +57,22 @@ import {
   type DesignerSession,
 } from "../src/appearance/designer/session.ts";
 import {
+  askFromCard,
   COST_LINE,
   costLine,
   DesignerCard,
+  stopFromCard,
   ThemeDesigner,
   NO_AGENT_LINE,
   unavailableLine,
 } from "../src/appearance/designer/ThemeDesigner.tsx";
+import {
+  designerProgress,
+  elapsedText,
+  statusOf,
+  STOPPED_LINE,
+} from "../src/appearance/designer/progress.ts";
+import { swatchesOf } from "../src/appearance/designer/light.ts";
 import { act, shownFor, subscriptionReplies, mountTheme } from "./theme-bridge.ts";
 
 const SIX: ThemeColours = {
@@ -854,7 +863,7 @@ function render(bridge: ClawtrateBridge, askableIds: string[], host = fakeHost()
 describe("F-775: the card", () => {
   it("at rest: the box, the picker on the first agent that can be asked, and the cost line", () => {
     const html = render(heldBridge().bridge, ["claude", "codex"]);
-    expect(html).toContain("Theme designer");
+    expect(html).toContain('<h4 id="td-title">Studio</h4>');
     expect(html).toContain('aria-label="Describe a theme"');
     expect(html).toContain("Describe a theme, like “midnight blue with soft gold accents”");
     expect(html).toContain('aria-label="Choose theme model: Claude Code, Sonnet"');
@@ -885,7 +894,10 @@ describe("F-775: the card", () => {
       const html = render(held.bridge, ["claude"]);
       expect(html).toContain('aria-label="Stop creating theme"');
       expect(html).toContain("readOnly");
-      expect(html).toContain("Designing…");
+      // The header carries the status; the line under the box keeps the plan line.
+      expect(html).toContain('<span role="status" aria-atomic="true">Designing colors</span>');
+      expect(html).not.toContain("Designing…");
+      expect(html).toContain(COST_LINE);
       expect(html).not.toContain('alt="Clawtrate"');
       expect(html).not.toContain('aria-label="Apply and save theme"');
       session.stop();
@@ -1290,7 +1302,7 @@ describe("F-776: the line a /theme leaves when its subscription can't be asked",
     designerSession(held.bridge).type("midnight blue");
     const html = render(held.bridge, ["claude"]);
     expect(html).not.toContain("isn&#x27;t available now");
-    expect(html).not.toContain('role="status"');
+    expect(html).not.toContain('<p role="status"');
   });
 
   it("puts the words on New over New's own, and parks words written to refine the theme in use", async () => {
@@ -1808,5 +1820,215 @@ describe("the theme designer's Quality scale", () => {
     } finally {
       await at.view.close();
     }
+  });
+});
+
+describe("the theme designer's header", () => {
+  /** The header's words, between its tags, from a render of the card. */
+  const header = (html: string) =>
+    /<div class="td-header"[\s\S]*?<\/strong>[\s\S]*?<\/div><\/div>/.exec(html)![0];
+  /** A clock the test moves, from 0. */
+  const clock = () => {
+    let at = 0;
+    return { now: () => at, set: (ms: number) => void (at = ms) };
+  };
+
+  it("says what each question makes for the whole wait", () => {
+    expect(statusOf("new")).toBe("Designing colors");
+    expect(statusOf("refine")).toBe("Refining theme");
+  });
+
+  it("at rest names the theme in use; after New, a new theme with a prompt to start", () => {
+    const held = heldBridge();
+    const { host } = fakeHost();
+    let html = header(render(held.bridge, ["claude"], host));
+    expect(html).toContain('<span role="status" aria-atomic="true">Current theme</span>');
+    expect(html).toContain('<strong title="Midnight Gold">Midnight Gold</strong>');
+    expect(html).toContain('data-phase="rest"');
+    expect(html).not.toContain("td-swatches");
+    expect(html).not.toContain('role="timer"');
+    designerSession(held.bridge).startNew(host);
+    html = header(render(held.bridge, ["claude"], host));
+    expect(html).toContain('<strong title="New theme">New theme</strong>');
+    expect(html).toContain("Start with a prompt.");
+    expect(html).not.toContain("Current theme");
+  });
+
+  it("reads Designing colors for a new theme and Refining theme for a refinement, with the time from the send", async () => {
+    const held = heldBridge();
+    const { host } = fakeHost();
+    const time = clock();
+    const session = designerSession(held.bridge);
+    const progress = designerProgress(session, time.now);
+    time.set(5_000);
+    session.type("midnight blue");
+    const first = askFromCard(session, progress, host, CHOICE);
+    let html = header(render(held.bridge, ["claude"], host));
+    expect(html).toContain('<span role="status" aria-atomic="true">Designing colors</span>');
+    expect(html).toContain('<strong title="New theme">New theme</strong>');
+    expect(html).toContain('<span role="timer" aria-live="off" class="td-duration">0:00</span>');
+    expect(html).toContain('data-phase="waiting"');
+    time.set(5_000 + 61_000);
+    expect(header(render(held.bridge, ["claude"], host))).toContain(">1:01</span>");
+    held.answer({ answer: MIDNIGHT });
+    await first;
+
+    // A theme made here is in use: the next question refines it, timed from its own send.
+    time.set(200_000);
+    session.type("a warmer sidebar");
+    const second = askFromCard(session, progress, host, CHOICE);
+    time.set(200_000 + 59_999);
+    html = header(render(held.bridge, ["claude"], host));
+    expect(html).toContain('<span role="status" aria-atomic="true">Refining theme</span>');
+    expect(html).toContain('<strong title="Midnight Gold">Midnight Gold</strong>');
+    expect(html).toContain(">0:59</span>");
+    stopFromCard(session, progress);
+    await second;
+  });
+
+  it("heads the card, above its title row", () => {
+    const html = render(heldBridge().bridge, ["claude"]);
+    expect(html.indexOf('class="td-header"')).toBeGreaterThan(-1);
+    expect(html.indexOf('class="td-header"')).toBeLessThan(html.indexOf('class="td-top"'));
+  });
+
+  it("turns New and Refine off while a question is out, so only Stop ends it", async () => {
+    const { session, card } = await designed();
+    const progress = designerProgress(session);
+    const host = fakeHost().host;
+    session.type("a warmer sidebar");
+    void askFromCard(session, progress, host, CHOICE);
+    expect(card()).toMatch(
+      /<button type="button" class="td-link" title="Start a new theme" disabled="">/,
+    );
+    stopFromCard(session, progress);
+    expect(card()).toMatch(/<button type="button" class="td-link" title="Start a new theme">/);
+    session.startNew();
+    session.type("a foggy morning");
+    void askFromCard(session, progress, host, CHOICE);
+    expect(card()).toMatch(
+      /<button type="button" class="td-link" title="Refine the current theme" disabled="">/,
+    );
+    stopFromCard(session, progress);
+  });
+
+  it("writes the time waited as m:ss from a start and a clock", () => {
+    expect(elapsedText(1_000, 1_000)).toBe("0:00");
+    expect(elapsedText(1_000, 60_999)).toBe("0:59");
+    expect(elapsedText(1_000, 61_000)).toBe("1:00");
+    expect(elapsedText(0, (61 * 60 + 5) * 1000)).toBe("61:05");
+  });
+
+  it("shows no timer for a question it did not see sent", () => {
+    const held = heldBridge();
+    const { host } = fakeHost();
+    const session = designerSession(held.bridge);
+    session.type("midnight blue");
+    void session.ask(host, CHOICE);
+    const html = header(render(held.bridge, ["claude"], host));
+    expect(html).toContain("Designing colors");
+    expect(html).not.toContain('role="timer"');
+    session.stop();
+  });
+
+  it("after Stop says it stopped, quietly, and what was typed stays", async () => {
+    const held = heldBridge();
+    const { host, did } = fakeHost();
+    const session = designerSession(held.bridge);
+    const progress = designerProgress(session);
+    session.type("midnight blue");
+    const asking = askFromCard(session, progress, host, CHOICE);
+    stopFromCard(session, progress);
+    // The stop is the session's own, unchanged: the question, then one stop, and nothing more.
+    expect(held.sent.map((command) => command.type)).toEqual(["askAgent", "stopAskingAgent"]);
+    await asking;
+    const html = render(held.bridge, ["claude"], host);
+    expect(STOPPED_LINE).toBe("Stopped designing the theme");
+    expect(html).toContain('<p role="status" class="td-none">Stopped designing the theme</p>');
+    expect(html).not.toContain('role="alert"');
+    expect(html).toContain(">midnight blue</textarea>");
+    expect(header(html)).toContain('<span role="status" aria-atomic="true">Current theme</span>');
+    expect(did).toEqual([]);
+    // Typing again: the line has done its work.
+    session.type("midnight blue, darker");
+    expect(render(held.bridge, ["claude"], host)).not.toContain(STOPPED_LINE);
+  });
+
+  it("changes nothing when an answer comes after Stop", async () => {
+    const held = heldBridge();
+    const { host, did } = fakeHost();
+    const session = designerSession(held.bridge);
+    const progress = designerProgress(session);
+    const shown = progress.show(host);
+    session.type("midnight blue");
+    void askFromCard(session, progress, host, CHOICE);
+    stopFromCard(session, progress);
+    const before = progress.get();
+    const html = render(held.bridge, ["claude"], host);
+    // The fixture's engine already answered Stop; this one comes late.
+    held.answer({ answer: { ...MIDNIGHT, name: "Too Late" } });
+    await flush();
+    expect(progress.get()).toBe(before);
+    expect(render(held.bridge, ["claude"], host)).toBe(html);
+    expect(did).toEqual([]);
+    shown();
+  });
+
+  it("shows the answer's name and six swatches, in their order, while the answer is revealed", async () => {
+    expect(swatchesOf(MIDNIGHT, "dark")).toEqual([
+      "#101828",
+      "#0b1220",
+      "#7d93c7",
+      "#d4a84b",
+      "#26334d",
+      "#f2ede1",
+    ]);
+    expect(swatchesOf(MIDNIGHT, "light")).toEqual([
+      "#f7f3ea",
+      "#0b1220",
+      "#7d93c7",
+      "#d4a84b",
+      "#26334d",
+      "#1d2433",
+    ]);
+    const held = heldBridge();
+    const { host } = fakeHost(undefined, { ...MIDNIGHT, name: "Clawtrate" });
+    const session = designerSession(held.bridge);
+    const progress = designerProgress(session);
+    const shown = progress.show(host);
+    session.type("midnight blue");
+    const asking = askFromCard(session, progress, host, CHOICE);
+    held.answer({ answer: MIDNIGHT });
+    await asking;
+    let html = header(render(held.bridge, ["claude"], host));
+    expect(html).toContain('data-phase="arrived"');
+    expect(html).toContain('<span role="status" aria-atomic="true">Current theme</span>');
+    expect(html).toContain('<strong title="Midnight Gold">Midnight Gold</strong>');
+    expect(html).toContain(
+      'role="img" aria-label="Studio palette #101828, #0b1220, #7d93c7, #d4a84b, #26334d, #f2ede1"',
+    );
+    expect([...html.matchAll(/background:(#[0-9a-f]{6})/g)].map((found) => found[1])).toEqual(
+      swatchesOf(MIDNIGHT, "dark"),
+    );
+    // Once the reveal is over, the header rests on the name, with no swatches.
+    progress.revealed(progress.get().run);
+    html = header(render(held.bridge, ["claude"], host));
+    expect(html).toContain('data-phase="rest"');
+    expect(html).toContain("Midnight Gold");
+    expect(html).not.toContain("td-swatches");
+    shown();
+  });
+
+  it("never reveals an answer that came while no card was shown", async () => {
+    const held = heldBridge();
+    const { host } = fakeHost();
+    const session = designerSession(held.bridge);
+    const progress = designerProgress(session);
+    session.type("midnight blue");
+    const asking = askFromCard(session, progress, host, CHOICE);
+    held.answer({ answer: MIDNIGHT });
+    await asking;
+    expect(progress.get().arrived).toBeNull();
+    expect(header(render(held.bridge, ["claude"], host))).toContain('data-phase="rest"');
   });
 });

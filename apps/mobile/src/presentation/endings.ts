@@ -98,7 +98,10 @@ export type RunLineRow = {
 };
 
 export type EndingRow =
-  StopNoteRow | TurnErrorRow | RunLineRow | { kind: "no-reply"; id: string; text: string };
+  | StopNoteRow
+  | TurnErrorRow
+  | RunLineRow
+  | { kind: "no-reply"; id: string; text: string };
 
 /** The desktop's words for an ending's parts (packages/ui/src/LiveTurn.tsx). */
 export const ENDING_WORDS = {

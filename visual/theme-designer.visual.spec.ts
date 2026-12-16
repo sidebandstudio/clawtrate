@@ -2,12 +2,17 @@
 // can be asked (`designer=on`): the card at rest, its agent and model picker, a question out with
 // Stop, a theme applied with Undo, New and View in chat, New and Refine each keeping their own
 // words, a refused answer's line, and the Quality scale of a model that lists levels, by pointer
-// and by keyboard, gone for a model that lists none. A scene without `designer=on` answers none of its commands,
+// and by keyboard, gone for a model that lists none. Its header: the wait for a new theme and for
+// a refinement, the answer's name and swatches, a stop, reduced motion, the timer across leaving
+// Appearance, and the moving light's frame loop, which runs only while it is seen and never after
+// the answer. A scene without `designer=on` answers none of its commands,
 // so its Appearance shows no card.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
+  escapeSettings,
   expect,
+  NOW,
   openFixture,
   OTTO_DISK,
   picture,
@@ -51,7 +56,7 @@ async function designer(page: Page) {
   const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
   await expect(settings.locator("#b-section-title")).toHaveText("Appearance");
-  const card = page.getByRole("region", { name: "Theme designer" });
+  const card = page.getByRole("region", { name: "Studio", exact: true });
   await expect(card).toBeVisible();
   return card;
 }
@@ -80,6 +85,8 @@ for (const size of [WIDE, PHONE]) {
         await answer(page, MIDNIGHT);
         await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
         await expect(card.getByRole("button", { name: "Undo" })).toBeVisible();
+        // The header's reveal is over: it rests on the theme's name.
+        await expect(card.locator(".td-header")).toHaveAttribute("data-phase", "rest");
         await picture(card, `theme-designer-applied-${theme}-${size.name}.png`);
       });
     });
@@ -164,6 +171,8 @@ for (const size of [WIDE, PHONE]) {
         expect(await sentLevel(page)).toBe("low");
         await answer(page, MIDNIGHT);
         await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
+        // The header's reveal is over before anything else is pictured: it rests on the name.
+        await expect(card.locator(".td-header")).toHaveAttribute("data-phase", "rest");
 
         // Luna lists no levels: no scale, the plan line alone under the box, and nothing sent.
         await card.getByRole("button", { name: /^Choose theme model/ }).click();
@@ -292,3 +301,277 @@ for (const [size, theme] of [
     }
   });
 }
+
+/** The six swatches the header shows for Midnight Gold, in its order, on each appearance. */
+const SWATCHES = {
+  dark: "Studio palette #101828, #0b1220, #7d93c7, #d4a84b, #26334d, #f2ede1",
+  light: "Studio palette #f7f3ea, #ece4d3, #53689c, #9a6b12, #e8dcc0, #1d2433",
+};
+
+const headerOf = (card: Locator) => card.locator(".td-header");
+
+/**
+ * Counts the animation frames the page has asked for and not yet had: from now on, every
+ * `requestAnimationFrame` (the page clock's, where it has one) is noted until it runs or is
+ * cancelled. Nothing else on Settings › Appearance asks for frames.
+ */
+const trackFrames = (page: Page) =>
+  page.evaluate(() => {
+    const pending = new Set<number>();
+    const ask = window.requestAnimationFrame.bind(window);
+    const cancel = window.cancelAnimationFrame.bind(window);
+    window.requestAnimationFrame = (run) => {
+      const id = ask((at) => {
+        pending.delete(id);
+        run(at);
+      });
+      pending.add(id);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      pending.delete(id);
+      cancel(id);
+    };
+    (window as unknown as { framesPending(): number }).framesPending = () => pending.size;
+  });
+const framesPending = (page: Page) =>
+  page.evaluate(() => (window as unknown as { framesPending(): number }).framesPending());
+
+/** The CPU six times slower, so nothing here holds only on a fast machine. */
+async function throttle(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+}
+
+/** The page as the system shows it when its window is hidden (`true`) or shown again. */
+const setHidden = (page: Page, hidden: boolean) =>
+  page.evaluate((hidden) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => (hidden ? "hidden" : "visible"),
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+
+async function ask(card: Locator, words: string) {
+  const box = card.getByRole("textbox", { name: "Describe a theme" });
+  await box.fill(words);
+  await box.press("Enter");
+  await expect(card.getByRole("button", { name: "Stop creating theme" })).toBeVisible();
+  return box;
+}
+
+for (const [size, theme] of [
+  [WIDE, "dark"],
+  [WIDE, "light"],
+  [PHONE, "dark"],
+] as const) {
+  test.describe(`theme designer header ${size.name} ${theme}`, () => {
+    test.use(contextFor(size, theme));
+
+    test("waits for a new theme and a refinement, shows the answer's name and swatches, and stops", async ({
+      page,
+    }) => {
+      await openFixture(page, SCENE, theme);
+      const card = await designer(page);
+      const top = headerOf(card);
+      await expect(top.getByRole("status")).toHaveText("Current theme");
+      await expect(top.locator("strong")).toHaveText("Clawtrate");
+      await picture(card, `theme-designer-header-rest-${theme}-${size.name}.png`);
+
+      // The page clock stands still from here, so the reveal waits for the check.
+      await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+      await ask(card, "midnight blue with soft gold accents");
+      await expect(top.getByRole("status")).toHaveText("Designing colors");
+      await expect(top.getByRole("timer")).toHaveText("0:00");
+      await expect(top.locator("strong")).toHaveText("New theme");
+      await expect(card.getByText("Designing…")).toHaveCount(0);
+      await expect(top).toHaveAttribute("data-motion", "moving");
+      // A second of the light, frame by frame, so it is drawn the same way every run.
+      await page.clock.runFor(1_000);
+      // The page's date stays where the fixture fixed it: the count reads the same in every run.
+      await expect(top.getByRole("timer")).toHaveText("0:00");
+      await picture(card, `theme-designer-header-new-${theme}-${size.name}.png`);
+
+      await answer(page, MIDNIGHT);
+      await expect(top).toHaveAttribute("data-phase", "arrived");
+      await expect(top.getByRole("status")).toHaveText("Current theme");
+      await expect(top.locator("strong")).toHaveText("Midnight Gold");
+      await expect(top.getByRole("img")).toHaveAccessibleName(SWATCHES[theme]);
+      await page.clock.runFor(500);
+      // The clock holds the reveal; the swatches' rise, which the clock doesn't hold, has ended.
+      await expect
+        .poll(() =>
+          top
+            .locator(".td-swatches")
+            .evaluate((strip) =>
+              strip.getAnimations({ subtree: true }).every((each) => each.playState === "finished"),
+            ),
+        )
+        .toBe(true);
+      await expect(top).toHaveAttribute("data-phase", "arrived");
+      await picture(card, `theme-designer-header-arrived-${theme}-${size.name}.png`);
+
+      // Once the reveal has run, the header rests on the name with no swatches.
+      await page.clock.resume();
+      await expect(top).toHaveAttribute("data-phase", "rest");
+      await expect(top.getByRole("img")).toHaveCount(0);
+      await expect(top.locator("strong")).toHaveText("Midnight Gold");
+      await expect(top.locator("canvas.td-moving")).toHaveCount(0);
+
+      // The page's date stands still again, so the timer reads the same in every run.
+      await page.clock.setFixedTime(new Date(NOW.getTime() + 120_000));
+      const box = await ask(card, "a warmer sidebar");
+      await expect(top.getByRole("status")).toHaveText("Refining theme");
+      await expect(top.locator("strong")).toHaveText("Midnight Gold");
+      await expect(top.getByRole("timer")).toHaveText("0:00");
+      await expect(top.locator("canvas.td-moving")).toHaveAttribute("data-frames", "running");
+      // New is off while the question is out: only Stop or Escape ends it.
+      await expect(card.getByRole("button", { name: "New", exact: true })).toBeDisabled();
+      await picture(card, `theme-designer-header-refine-${theme}-${size.name}.png`);
+
+      await box.press("Escape");
+      await expect(card.getByText("Stopped designing the theme")).toBeVisible();
+      await expect(
+        card.getByRole("status").filter({ hasText: "Stopped designing the theme" }),
+      ).toHaveCount(1);
+      await expect(card.getByRole("alert")).toHaveCount(0);
+      await expect(box).toHaveValue("a warmer sidebar");
+      await expect(card.getByRole("button", { name: "Stop creating theme" })).toHaveCount(0);
+      await expect(top.getByRole("status")).toHaveText("Current theme");
+      await expect(top.locator("canvas.td-moving")).toHaveCount(0);
+      await picture(card, `theme-designer-header-stopped-${theme}-${size.name}.png`);
+    });
+  });
+}
+
+test.describe("theme designer header 1440 dark, under reduced motion at 6x CPU throttle", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("says everything with nothing moving, and takes a change of the setting at once", async ({
+    page,
+  }) => {
+    await throttle(page);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openFixture(page, SCENE, "dark");
+    const card = await designer(page);
+    const top = headerOf(card);
+    await trackFrames(page);
+    await ask(card, "midnight blue with soft gold accents");
+    await expect(top.getByRole("status")).toHaveText("Designing colors");
+    await expect(top.getByRole("timer")).toHaveText("0:00");
+    await expect(top).toHaveAttribute("data-motion", "still");
+    await expect(top.locator("canvas.td-moving")).toHaveCount(0);
+    await expect(top.locator("canvas.td-still")).toHaveCount(1);
+    expect(await framesPending(page)).toBe(0);
+    await picture(card, "theme-designer-header-reduced-motion-dark-1440.png");
+
+    await answer(page, MIDNIGHT);
+    await expect(top).toHaveAttribute("data-phase", "arrived");
+    await expect(top.getByRole("img")).toHaveAccessibleName(SWATCHES.dark);
+    await expect(top.locator("canvas.td-moving")).toHaveCount(0);
+    expect(await framesPending(page)).toBe(0);
+    // The same stretch as the moving reveal, then the name alone.
+    await expect(top).toHaveAttribute("data-phase", "rest");
+    await expect(top.getByRole("img")).toHaveCount(0);
+
+    // Motion allowed while a question is out, then reduced again: the light stops at once.
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await ask(card, "a warmer sidebar");
+    await expect(top.locator("canvas.td-moving")).toHaveAttribute("data-frames", "running");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(top.locator("canvas.td-moving")).toHaveCount(0);
+    await expect(top).toHaveAttribute("data-motion", "still");
+    expect(await framesPending(page)).toBe(0);
+    await expect(top.getByRole("status")).toHaveText("Refining theme");
+    await card.getByRole("button", { name: "Stop creating theme" }).click();
+    await expect(card.getByText("Stopped designing the theme")).toBeVisible();
+  });
+});
+
+test.describe("theme designer header 1440 dark, leaving Appearance", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("keeps counting from the send when the person leaves and comes back", async ({ page }) => {
+    await openFixture(page, SCENE, "dark");
+    let card = await designer(page);
+    await ask(card, "midnight blue with soft gold accents");
+    await expect(headerOf(card).getByRole("timer")).toHaveText("0:00");
+    await page.clock.setFixedTime(new Date(NOW.getTime() + 75_000));
+    await expect(headerOf(card).getByRole("timer")).toHaveText("1:15");
+
+    // Another section, then back.
+    const settings = settingsPage(page);
+    await settings.getByRole("button", { name: "General", exact: true }).click();
+    await expect(settings.locator("#b-section-title")).toHaveText("General");
+    await page.clock.setFixedTime(new Date(NOW.getTime() + 80_000));
+    await settings.getByRole("button", { name: "Appearance", exact: true }).click();
+    card = page.getByRole("region", { name: "Studio", exact: true });
+    await expect(headerOf(card).getByRole("status")).toHaveText("Designing colors");
+    await expect(headerOf(card).getByRole("timer")).toHaveText("1:20");
+
+    // Settings closed and opened again.
+    await escapeSettings(page);
+    await page.clock.setFixedTime(new Date(NOW.getTime() + 95_000));
+    card = await designer(page);
+    await expect(headerOf(card).getByRole("timer")).toHaveText("1:35");
+    await answer(page, MIDNIGHT);
+    await expect(headerOf(card).locator("strong")).toHaveText("Midnight Gold");
+    await expect(headerOf(card).getByRole("timer")).toHaveCount(0);
+  });
+});
+
+test.describe("theme designer header 1440 dark, its light at 6x CPU throttle", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("draws only while seen, and asks for no frame once the answer's reveal is over", async ({
+    page,
+  }) => {
+    await throttle(page);
+    await openFixture(page, SCENE, "dark");
+    const card = await designer(page);
+    const top = headerOf(card);
+    const light = top.locator("canvas.td-moving");
+    await trackFrames(page);
+    expect(await framesPending(page)).toBe(0);
+    await ask(card, "midnight blue with soft gold accents");
+    await expect(light).toHaveAttribute("data-frames", "running");
+
+    // Hidden: the loop's frame is cancelled; shown again, it goes on.
+    await setHidden(page, true);
+    await expect(light).toHaveAttribute("data-frames", "paused");
+    expect(await framesPending(page)).toBe(0);
+    await setHidden(page, false);
+    await expect(light).toHaveAttribute("data-frames", "running");
+
+    // Off screen: scrolled out of view, the same.
+    await page.setViewportSize({ width: WIDE.width, height: 560 });
+    await top.evaluate((header) => {
+      for (let box = header.parentElement; box; box = box.parentElement)
+        if (
+          box.scrollHeight > box.clientHeight + 400 &&
+          getComputedStyle(box).overflowY !== "visible"
+        ) {
+          box.scrollTop = box.scrollHeight;
+          return;
+        }
+    });
+    await expect(light).toHaveAttribute("data-frames", "paused");
+    expect(await framesPending(page)).toBe(0);
+    await top.scrollIntoViewIfNeeded();
+    await expect(light).toHaveAttribute("data-frames", "running");
+
+    // The answer: the light turns to its colours, then ends, and asks for nothing more.
+    await answer(page, MIDNIGHT);
+    await expect(top.getByRole("img")).toHaveAccessibleName(SWATCHES.dark);
+    // The reveal runs on the page's frames, and a frame moves it on by 80 ms at most, so on a slow
+    // machine it outlasts any wait by the wall clock. The page clock carries it through instead,
+    // frame after frame, however long each one takes to draw.
+    for (let steps = 0; steps < 60 && (await top.getAttribute("data-phase")) !== "rest"; steps += 1)
+      await page.clock.runFor(250);
+    await expect(top).toHaveAttribute("data-phase", "rest");
+    await expect(light).toHaveCount(0);
+    expect(await framesPending(page)).toBe(0);
+  });
+});

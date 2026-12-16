@@ -1,7 +1,7 @@
 name: CodeQL
 
 # Code scanning for the languages the repository has: TypeScript and JavaScript, the workflow
-# files, the C helper and the Python script under apps/desktop/packaging. None needs a build.
+# files and the Python script under apps/desktop/packaging. None needs a build.
 # The Objective-C helpers are outside what CodeQL reads, and the one Swift file is a fragment the
 # mobile app's config plugin copies into a generated iOS project, with no project here to build.
 #
@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [actions, c-cpp, javascript-typescript, python]
+        language: [actions, javascript-typescript, python]
     steps:
       - uses: actions/checkout@v7
       - uses: github/codeql-action/init@v4

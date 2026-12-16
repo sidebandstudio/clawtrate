@@ -24,7 +24,6 @@ import {
   EditIcon,
   ExpandIcon,
   EyeIcon,
-  FileIcon,
   LockIcon,
 } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
@@ -32,6 +31,7 @@ import { BotMemory } from "../memory/BotMemory.tsx";
 import { FILE_TITLE, useInstructionsEditor } from "../bots/Instructions.tsx";
 import { GrantedBar, Note } from "../bots/parts.tsx";
 import { useMarkdownPreview } from "../bots/Personality.tsx";
+import { PartArt } from "./art/PartArt.tsx";
 
 /** The line under each file's name. */
 export const FILE_ABOUT: Record<InstructionFile, string> = {
@@ -209,6 +209,7 @@ export function InstructionsTab({
             data-open="SOUL.md"
             onClick={() => setSub("SOUL.md")}
           >
+            <PartArt part="SOUL.md" size={31} />
             <span className="ins-link-name">Personality</span>
             <span className="ins-link-tail">
               {soul && editor.changed.includes(soul) ? "Draft" : "SOUL.md"}
@@ -221,6 +222,7 @@ export function InstructionsTab({
             data-open="memory"
             onClick={() => setSub("memory")}
           >
+            <PartArt part="memory" size={31} />
             <span className="ins-link-name">Memory</span>
             <span className="ins-link-tail">MEMORY.md</span>
             <ChevronIcon />
@@ -348,9 +350,7 @@ function Sheet({
       onKeyDown={onKeyDown}
     >
       <header>
-        <span className="ins-mark" aria-hidden="true">
-          <FileIcon />
-        </span>
+        <PartArt part={read.name} size={33} />
         <div className="ins-title">
           <strong id={`${id}-name`}>{read.name}</strong>
           <span>{FILE_ABOUT[read.name]}</span>

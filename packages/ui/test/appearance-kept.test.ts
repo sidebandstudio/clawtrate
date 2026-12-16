@@ -891,6 +891,21 @@ describe("F-786: two windows saving before either has heard the other", () => {
     a.deliver();
     expect(names(a.store)).toEqual(["Dawn", "Harbour"]);
   });
+
+  it("paints what the other window saved when a picture size is chosen again to retry its save", () => {
+    const here = device();
+    const a = here.window();
+    const b = here.window();
+    here.fail(() => "throw");
+    expect(a.store.chooseSidebarPictures("large")).toBe(false);
+    here.fail(null);
+    expect(b.store.chooseTheme("ocean")).toBe(true);
+    // A can read B's write, but hasn't heard its event yet.
+    a.sync();
+    expect(a.store.chooseSidebarPictures("large")).toBe(true);
+    expect(a.dataset.palette).toBe("ocean");
+    expect(a.dataset.sidebarPictures).toBe("large");
+  });
 });
 
 describe("F-786: Delete, then Undo", () => {

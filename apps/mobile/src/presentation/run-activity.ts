@@ -37,7 +37,9 @@ export type ActivityRow = {
 };
 export type ApprovalNotice = { kind: "approval"; id: string };
 export type ConversationRow =
-  (ChatShownRow & { activityId?: string }) | ActivityRow | ApprovalNotice;
+  | (ChatShownRow & { activityId?: string })
+  | ActivityRow
+  | ApprovalNotice;
 
 /**
  * A run's line unfolds to its actions, or to the record of what the gateway reported (`RunRecord`),

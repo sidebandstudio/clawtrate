@@ -1,7 +1,8 @@
 // The engine's own update from the app (F-790): `engineupdate=<scene>` opens the fixture on
 // Devbox's engine, a release behind the app, at that step of `engineUpdate` as the engine's client
 // keeps it (packages/engine-client/src/engine-update.ts); no engine runs. Update and Cancel move it
-// as the client would, short of the engine's call.
+// as the client would, short of the engine's call, and the check is answered as an engine with the
+// calls answers it, or, at `older`, as one without them.
 
 import type { BridgeCommand, ClawtrateState, EngineUpdateState } from "@clawtrate/core";
 
@@ -9,9 +10,12 @@ import type { BridgeCommand, ClawtrateState, EngineUpdateState } from "@clawtrat
 const OLD = "0.0.9";
 const NEW = "0.1.0";
 
+/** What the check answered: the engine has the calls and a newer release is out. */
+const AVAILABLE: EngineUpdateState = { phase: "available", current: OLD, newest: NEW };
+
 const SCENES = {
-  ready: undefined,
-  working: undefined,
+  ready: AVAILABLE,
+  working: AVAILABLE,
   waiting: { phase: "waiting" },
   updating: { phase: "updating" },
   restarting: { phase: "restarting" },
@@ -20,10 +24,15 @@ const SCENES = {
   current: { phase: "current", current: OLD },
   "rolled-back": { phase: "rolled-back", version: OLD },
   "no-feed": { phase: "failed", reason: "no-feed" },
-  "not-available": { phase: "failed", reason: "not-available" },
+  "not-available": { phase: "failed", reason: "not-available", asked: true },
   root: { phase: "failed", reason: "root" },
   "not-packaged": { phase: "failed", reason: "not-packaged" },
+  // An engine without the calls (switched off, or from before them): the check is still out.
+  older: undefined,
 } satisfies Record<string, EngineUpdateState | undefined>;
+
+/** Whether the fixture's engine has the update's calls: all but `older`'s. */
+let calls = true;
 
 export type EngineUpdateScene = keyof typeof SCENES;
 
@@ -38,6 +47,7 @@ const working = (state: ClawtrateState) =>
 
 export function engineUpdateScene(scene: EngineUpdateScene, state: ClawtrateState): ClawtrateState {
   const engineUpdate: EngineUpdateState | undefined = SCENES[scene];
+  calls = scene !== "older";
   return {
     ...state,
     // Ready has no bot at work; the fixture's Otto rotates logs in every other scene.
@@ -66,7 +76,10 @@ export function engineUpdateScene(scene: EngineUpdateScene, state: ClawtrateStat
   };
 }
 
-/** Update waits while a bot works, unless it is now; Cancel ends a wait or clears an end. */
+/**
+ * The check answers that a newer release is out, or not at all where the engine has no calls; Update
+ * waits while a bot works, unless it is now; Cancel ends a wait or clears an end.
+ */
 export function engineUpdateCommand(
   command: BridgeCommand,
   get: () => ClawtrateState,
@@ -80,6 +93,13 @@ export function engineUpdateCommand(
     return undefined;
   const { engineUpdate, ...state } = get();
   const phase = engineUpdate?.phase;
+  const unanswered = { phase: "failed", reason: "not-available" } as const;
+  if (command.type === "checkEngineUpdate" && phase === undefined)
+    set({ ...state, engineUpdate: calls ? AVAILABLE : unanswered });
+  if (command.type === "updateEngine" && !calls) {
+    set({ ...state, engineUpdate: { ...unanswered, asked: true } });
+    return Promise.resolve();
+  }
   if (command.type === "dismissEngineUpdate" && phase !== "updating" && phase !== "restarting")
     set(state);
   if (command.type === "updateEngine" && phase !== "updating" && phase !== "restarting")

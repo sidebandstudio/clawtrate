@@ -116,7 +116,12 @@ export function gatewayWords(connection: ConnectionState): string {
 }
 
 export type SettingsSection =
-  "accounts" | "general" | "appearance" | "usage" | "gateway" | "updates";
+  | "accounts"
+  | "general"
+  | "appearance"
+  | "usage"
+  | "gateway"
+  | "updates";
 type Section = SettingsSection;
 /** The sections Settings registers, in its order, each with the line search shows for it. */
 export const SETTINGS_SECTIONS: Array<[Section, string, string]> = [
