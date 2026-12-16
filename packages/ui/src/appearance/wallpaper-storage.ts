@@ -1,6 +1,7 @@
 import { sha256Hex, utf8Bytes } from "@clawtrate/core";
 
-const SPACE = "There’s no space to save this wallpaper. Remove a saved photo or try a smaller image. Your theme is unchanged.";
+const SPACE =
+  "There’s no space to save this wallpaper. Remove a saved photo or try a smaller image. Your theme is unchanged.";
 const DAY = 24 * 60 * 60 * 1000;
 const PHOTOS = "pictures";
 const ORPHANS = "unused";
@@ -8,7 +9,10 @@ const ORPHANS = "unused";
 export const pictureId = (url: string) => sha256Hex(utf8Bytes(url));
 
 /** Only report a write after both stores have committed. Never hold a connection across calls. */
-function transaction(mode: IDBTransactionMode, run: (photos: IDBObjectStore, unused: IDBObjectStore) => void) {
+function transaction(
+  mode: IDBTransactionMode,
+  run: (photos: IDBObjectStore, unused: IDBObjectStore) => void,
+) {
   return new Promise<void>((resolve, reject) => {
     const open = indexedDB.open("clawtrate.studio.pictures", 1);
     let blocked = false;
@@ -44,7 +48,9 @@ export async function putPicture(url: string) {
     photos.put(url, id);
     // If saving the theme fails or the window closes, this picture can still be collected.
     unused.put(Date.now(), id);
-  }).catch(() => { throw new Error(SPACE); });
+  }).catch(() => {
+    throw new Error(SPACE);
+  });
   return id;
 }
 

@@ -134,7 +134,7 @@ function useAskable() {
       alive = false;
     };
   }, [bridge, key]);
-  return read?.key === key ? read.listed : null;
+  return read?.key === key ? read.listed : undefined;
 }
 
 function Picker({
@@ -211,7 +211,40 @@ export function ThemeDesigner({ host }: { host: ThemeDesignerHost }) {
       });
     };
   }, [session]);
-  return listed ? <DesignerCard host={host} listed={listed} /> : null;
+  if (listed === undefined) return null;
+  return listed ? (
+    <DesignerCard host={host} listed={listed} />
+  ) : host.wallpaper ? (
+    <LocalWallpaper host={host} />
+  ) : null;
+}
+
+function LocalWallpaper({ host }: { host: ThemeDesignerHost }) {
+  const session = designerSession(useBridge());
+  const studio = useSession(session);
+  const refs = useReferences(session, studio, host);
+  const last = undoable(studio).at(-1);
+  return (
+    <div className="td-card">
+      <form className="td-composer" ref={refs.anchor} onSubmit={(event) => event.preventDefault()}>
+        {refs.previews}
+        <div className="td-ask-line">
+          <span className="td-photo-notice">Drop a picture for a local wallpaper.</span>
+          {refs.add}
+          {last && (
+            <button
+              className="td-link"
+              type="button"
+              title={"Undo " + last.name}
+              onClick={() => session.undo()}
+            >
+              Undo
+            </button>
+          )}
+        </div>
+      </form>
+    </div>
+  );
 }
 
 export function DesignerCard({
@@ -296,7 +329,7 @@ export function DesignerCard({
   const setLevel = (effort: string) => {
     if (choice) keep({ subscription: choice.subscription, model: choice.model, effort });
   };
-  const refs = useReferences(session, studio, choice?.recipient);
+  const refs = useReferences(session, studio, host, choice?.recipient);
   const count = studio.references.length;
   const ready = !refs.reading && !refs.unsupported && (count > 0 || studio.question.trim() !== "");
   const send = () => {
@@ -393,7 +426,22 @@ export function DesignerCard({
         </div>
       </div>
       {askable.length === 0 || choice === null ? (
-        <p className="td-none">{NO_AGENT_LINE}</p>
+        <>
+          <p className="td-none">{NO_AGENT_LINE}</p>
+          {host.wallpaper && (
+            <form
+              className="td-composer"
+              ref={refs.anchor}
+              onSubmit={(event) => event.preventDefault()}
+            >
+              {refs.previews}
+              <div className="td-ask-line">
+                <span className="td-photo-notice">Drop a picture for a local wallpaper.</span>
+                {refs.add}
+              </div>
+            </form>
+          )}
+        </>
       ) : (
         <>
           {(shown || studio.failure || studio.note || studio.unavailable || stopped) && (

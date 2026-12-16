@@ -1,19 +1,27 @@
 import { ASK_IMAGE_COUNT } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CloseIcon, PictureIcon } from "../../icons.tsx";
 import { fitReferences, UNREADABLE } from "./picture.ts";
-import { NO_IMAGES, type DesignerSession, type DesignerState } from "./session.ts";
+import type { ThemeDesignerHost } from "./host.ts";
+import type { DesignerSession, DesignerState } from "./session.ts";
 
 /** The visible Appearance pane accepts pictures anywhere, including over the gallery. */
-export function useReferences(session: DesignerSession, studio: DesignerState, recipient?: string) {
+export function useReferences(
+  session: DesignerSession,
+  studio: DesignerState,
+  host: ThemeDesignerHost,
+  recipient?: string,
+) {
   const anchor = useRef<HTMLFormElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [dragging, drag] = useState(false);
   const [failure, fail] = useState("");
   const [reading, setReading] = useState(false);
   const pending = useRef<AbortController | null>(null);
+  const [saved, setSaved] = useState<{ mark: string; line: string }>();
   const photos = studio.references;
+  const note = saved && host.hasWallpaper?.() && host.mark() === saved.mark ? saved.line : "";
   const busy = reading || studio.asking;
   const to = studio.sendingTo ?? recipient;
   const many = photos.length > 1;
@@ -30,23 +38,16 @@ export function useReferences(session: DesignerSession, studio: DesignerState, r
     });
   }
 
-  async function update(files: File[], remove?: number) {
+  async function prepare(action: (active: () => boolean) => Promise<void>) {
     if (session.get().asking || pending.current) return;
-    if (!recipient && files.length) {
-      fail(NO_IMAGES);
-      reveal();
-      return;
-    }
     const job = new AbortController();
     pending.current = job;
     setReading(true);
     fail("");
     try {
-      const references = await fitReferences(
-        photos.filter((_, i) => i !== remove),
-        files,
+      await action(
+        () => !job.signal.aborted && session.get().references === photos && !session.get().asking,
       );
-      if (!job.signal.aborted && session.get().references === photos) session.attach(references);
     } catch (error) {
       if (!job.signal.aborted) fail(error instanceof Error ? error.message : UNREADABLE);
     } finally {
@@ -58,6 +59,34 @@ export function useReferences(session: DesignerSession, studio: DesignerState, r
     }
   }
 
+  function update(files: File[], remove?: number) {
+    setSaved(undefined);
+    return prepare(async (active) => {
+      const references = await fitReferences(
+        photos.filter((_, i) => i !== remove),
+        files,
+      );
+      if (active()) session.attach(references);
+    });
+  }
+
+  function install() {
+    const url = photos.length === 1 && photos[0]?.wallpaper;
+    if (!url) return;
+    void prepare(async (active) => {
+      const result = await host.wallpaper?.(url, active);
+      if (!result) return;
+      if ("refused" in result) return fail(result.refused);
+      session.installed(result);
+      setSaved({
+        mark: host.mark(),
+        line: result.session
+          ? `Applied ${result.name} for this session. No image was sent.`
+          : `Saved ${result.name} on this device. No image was sent.`,
+      });
+    });
+  }
+
   useEffect(() => {
     fail("");
     setReading(false);
@@ -67,6 +96,7 @@ export function useReferences(session: DesignerSession, studio: DesignerState, r
     };
   }, [photos, studio.fresh, studio.asking, recipient]);
 
+  const acceptFiles = useEffectEvent(update);
   useEffect(() => {
     if (typeof window === "undefined") return;
     let leave: number | undefined;
@@ -102,7 +132,7 @@ export function useReferences(session: DesignerSession, studio: DesignerState, r
       if (!files.length || !visible()) return;
       event.preventDefault();
       event.stopPropagation();
-      void update(files);
+      void acceptFiles(files);
     }
     function drop(event: DragEvent) {
       reset();
@@ -130,7 +160,7 @@ export function useReferences(session: DesignerSession, studio: DesignerState, r
       clearTimeout(leave);
       events.abort();
     };
-  }, [session, photos, recipient]);
+  }, [session]);
 
   const previews = (
     <>
@@ -152,7 +182,7 @@ export function useReferences(session: DesignerSession, studio: DesignerState, r
         type="file"
         multiple
         accept="image/png,image/jpeg"
-        disabled={busy || !recipient}
+        disabled={busy}
         onChange={(event) => {
           const files = Array.from(event.currentTarget.files ?? []);
           event.currentTarget.value = "";
@@ -182,29 +212,63 @@ export function useReferences(session: DesignerSession, studio: DesignerState, r
             ))}
           </div>
           <div className="td-reference-copy">
-            <strong>{many ? photos.length + " references" : "Match colors"}</strong>
-            {to && (
+            <strong>
+              {many ? photos.length + " references" : to ? "Match colors" : "Wallpaper preview"}
+            </strong>
+            {to ? (
               <span role="status">
                 {studio.sendingTo ? "Sharing " : "Sending shares "}
                 {many ? "previews" : "a preview"} with the model {to} uses.
               </span>
+            ) : (
+              <span>
+                {many
+                  ? "Keep one picture to set a local wallpaper."
+                  : "Your picture stays on this device."}
+              </span>
             )}
           </div>
+          {!many && host.wallpaper && photos[0]?.wallpaper && (
+            <button
+              type="button"
+              disabled={busy}
+              className="td-link td-wallpaper"
+              title="Save a copy of the current theme with this wallpaper. No API call."
+              onClick={install}
+            >
+              Set wallpaper locally
+            </button>
+          )}
         </div>
       )}
+      {!photos.length && !busy && note && (
+        <p className="td-photo-notice" role="status">
+          {note}
+        </p>
+      )}
+      {!photos.length &&
+        !busy &&
+        !note &&
+        to &&
+        session.refining(host) &&
+        host.hasWallpaper?.() && (
+          <p className="td-photo-notice">
+            Your wallpaper stays on this Mac. Attach an image to share a preview.
+          </p>
+        )}
       {reading && (
         <p className="td-photo-notice" role="status">
           Preparing preview…
         </p>
       )}
-      {(failure || unsupported) && (
+      {failure && (
         <p className="td-photo-notice td-error" role="alert">
-          {failure || NO_IMAGES}
+          {failure}
         </p>
       )}
     </>
   );
-  const add = recipient && photos.length < ASK_IMAGE_COUNT && (
+  const add = (recipient || host.wallpaper) && photos.length < ASK_IMAGE_COUNT && (
     <button
       type="button"
       className="td-link td-attach"

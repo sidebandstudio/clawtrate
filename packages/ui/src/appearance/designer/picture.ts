@@ -6,13 +6,14 @@ const DEVICE_ERROR = "Couldn’t read the image on this device.";
 const MAX_FILE_BYTES = 12 * 1024 * 1024;
 const PNG = "data:image/png;base64,";
 
-function checkPixels(width: number, height: number) {
+function checkPixels(width: number, height: number, maxPixels: number) {
+  if (maxPixels < 32_000_000 && width * height > maxPixels) throw new Error(UNREADABLE);
   if (!width || !height || width > 16384 || height > 16384 || width * height > 32_000_000)
     throw new Error("Choose a smaller image, up to 32 megapixels.");
 }
 
 /** Check dimensions before asking the device to allocate a bitmap. */
-export function inspectPicture(bytes: ArrayBuffer, mime: string) {
+export function inspectPicture(bytes: ArrayBuffer, mime: string, maxPixels = 32_000_000) {
   const data = new DataView(bytes);
   const size = data.byteLength;
   if (!size) throw new Error(UNREADABLE);
@@ -25,7 +26,7 @@ export function inspectPicture(bytes: ArrayBuffer, mime: string) {
     data.getUint32(8) === 13 &&
     data.getUint32(12) === 0x49484452
   ) {
-    checkPixels(data.getUint32(16), data.getUint32(20));
+    checkPixels(data.getUint32(16), data.getUint32(20), maxPixels);
     let pixels = false;
     for (let at = 8; at + 12 <= size;) {
       const length = data.getUint32(at);
@@ -49,7 +50,7 @@ export function inspectPicture(bytes: ArrayBuffer, mime: string) {
       const length = data.getUint16(at);
       if (marker === 0xda || length < 2 || at + length > size) break;
       if ([0xc0, 0xc1, 0xc2].includes(marker) && length >= 8) {
-        checkPixels(data.getUint16(at + 5), data.getUint16(at + 3));
+        checkPixels(data.getUint16(at + 5), data.getUint16(at + 3), maxPixels);
         return type;
       }
       at += length;
@@ -59,17 +60,21 @@ export function inspectPicture(bytes: ArrayBuffer, mime: string) {
 }
 
 /** Only the newly drawn pixels can leave this function. No file path, metadata or object URL. */
-export async function readPicture<T>(file: Blob, encode: (picture: ImageBitmap) => T): Promise<T> {
+export async function readPicture<T>(
+  file: Blob,
+  encode: (picture: ImageBitmap) => T,
+  maxPixels = 32_000_000,
+): Promise<T> {
   if (file.size > MAX_FILE_BYTES) throw new Error("Choose an image under 12 MB.");
   const bytes = await file.arrayBuffer().catch(() => {
     throw new Error(UNREADABLE);
   });
-  const type = inspectPicture(bytes, file.type);
+  const type = inspectPicture(bytes, file.type, maxPixels);
   const picture = await createImageBitmap(new Blob([bytes], { type })).catch(() => {
     throw new Error(UNREADABLE);
   });
   try {
-    checkPixels(picture.width, picture.height);
+    checkPixels(picture.width, picture.height, maxPixels);
     return encode(picture);
   } finally {
     picture.close();
@@ -114,7 +119,8 @@ export function encodeWallpaper(picture: ImageBitmap): string {
       url = canvas.toDataURL("image/jpeg", 0.91);
     }
     canvas.width = canvas.height = 1;
-    if (!url.startsWith(PNG) && !url.startsWith("data:image/jpeg;base64,")) throw new Error(UNREADABLE);
+    if (!url.startsWith(PNG) && !url.startsWith("data:image/jpeg;base64,"))
+      throw new Error(UNREADABLE);
     if (url.length <= WALLPAPER_LIMIT) return url;
   }
   throw new Error("Choose a smaller photo.");
@@ -130,9 +136,12 @@ export async function fitReferences(retained: Reference[], files: File[]): Promi
   const limit = Math.floor(ASK_IMAGE_CHARS / count);
   const previews: Omit<Reference, "wire">[] = [...retained];
   for (const file of files)
-    previews.push(await readPicture(file, (picture) => ({
-      preview: preview(picture, 960 * 1024), wallpaper: encodeWallpaper(picture),
-    })));
+    previews.push(
+      await readPicture(file, (picture) => ({
+        preview: preview(picture, 960 * 1024),
+        wallpaper: encodeWallpaper(picture),
+      })),
+    );
   const result: Reference[] = [];
   for (const item of previews) {
     const source = item.preview;

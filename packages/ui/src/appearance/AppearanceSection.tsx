@@ -159,7 +159,7 @@ function ThemeMenu({
     try {
       text = await exportTheme(theme, store.shownMode());
     } catch {
-      return onNotice({ text: RENDER_ERROR, refused:true });
+      return onNotice({ text: RENDER_ERROR, refused: true });
     }
     const done = await downloadBytes(bridge, themeFileName(theme), new TextEncoder().encode(text));
     if (done)

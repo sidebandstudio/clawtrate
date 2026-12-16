@@ -366,10 +366,10 @@ export function createDesignerSession(
         const checked = host.checkRefinement?.(theme);
         if (checked) await checked;
       } catch (error) {
-        if (out !== asked) return { stopped:true };
+        if (out !== asked) return { stopped: true };
         return failed(error instanceof Error ? error.message : NO_THEME);
       }
-      if (out !== asked) return {stopped:true};
+      if (out !== asked) return { stopped: true };
     }
     // Both New and Refine put their result in use. Leave a later choice or edit alone.
     if (revision() !== started) return failed(SELECTION_CHANGED);
@@ -443,8 +443,13 @@ export function createDesignerSession(
     installed(kept: KeptTheme) {
       unsaved = undefined;
       change({
-        references:[], fresh:false, turns:[], failure:"", unavailable:null, note:"",
-        kept:[...state.kept,{...kept,turn:++serial}],
+        references: [],
+        fresh: false,
+        turns: [],
+        failure: "",
+        unavailable: null,
+        note: "",
+        kept: [...state.kept, { ...kept, turn: ++serial }],
       });
     },
     ask,

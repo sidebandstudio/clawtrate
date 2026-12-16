@@ -106,13 +106,13 @@ export function ThemeDialog({
   };
 
   const pending = useRef<AbortController | null>(null);
-  const [busy,setBusy] = useState(false);
+  const [busy, setBusy] = useState(false);
   useEffect(() => () => pending.current?.abort(), []);
   const save = async (job: AbortController) => {
     if (tab === "import") {
       const bundle = await unpackTheme(json);
       if (job.signal.aborted) return;
-      const done = store.importTheme(bundle.text,bundle.wallpaper);
+      const done = store.importTheme(bundle.text, bundle.wallpaper);
       if (!done.ok)
         return done.full ? onClose({ text: done.line, refused: true }) : setError(done.line);
       return onClose(done.kept ? { text: done.line } : SESSION_NOTICE);
@@ -125,9 +125,10 @@ export function ThemeDialog({
     }
     if (editing?.wallpaper) {
       const revision = store.themeRevision();
-      await loadWallpaper(editing.wallpaper, {...editing,...palettes});
+      await loadWallpaper(editing.wallpaper, { ...editing, ...palettes });
       if (job.signal.aborted) return;
-      if (revision !== store.themeRevision()) return setError("The selection changed. I kept your latest theme.");
+      if (revision !== store.themeRevision())
+        return setError("The selection changed. I kept your latest theme.");
     }
     const kept = store.saveTheme({ ...draft(), name: clean }, side);
     if ("refused" in kept) return setError(kept.refused);
@@ -217,7 +218,10 @@ export function ThemeDialog({
         )}
         {tab === "import" ? (
           <div className="ap-import">
-            <p>Studio themes include the wallpaper and style. Photos are included in exported JSON. Other compatible themes import their name and colors.</p>
+            <p>
+              Studio themes include the wallpaper and style. Photos are included in exported JSON.
+              Other compatible themes import their name and colors.
+            </p>
             <label className="ap-file">
               <UploadIcon />
               Choose a JSON file
