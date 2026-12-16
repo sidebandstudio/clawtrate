@@ -981,9 +981,10 @@ const STEP_WAIT = { timeout: 30_000 };
 
 /**
  * A record, a turn runner whose scripted agent holds each turn, and the bot `bot-1`'s folder. Its
- * skill steps are the engine's, or `link`; its tool grants are `tools`, when given.
+ * skill steps are the engine's, or `link`; its tool grants are `tools`, when given; `onHold` runs
+ * as the agent takes each turn's message.
  */
-function runnerWith(skills: string[], link?: LinkStep, tools?: ToolGrants) {
+function runnerWith(skills: string[], link?: LinkStep, tools?: ToolGrants, onHold?: () => void) {
   const parent = tempDir("bot-skills-runner-");
   const root = join(parent, "bots");
   mkdirSync(root);
@@ -997,7 +998,13 @@ function runnerWith(skills: string[], link?: LinkStep, tools?: ToolGrants) {
   const held: (() => void)[] = [];
   const agent = new ScriptedAgent({
     turns: Array.from({ length: 4 }, () => HOLD),
-    clock: { sleep: () => new Promise<void>((resolve) => held.push(resolve)) },
+    clock: {
+      sleep: () =>
+        new Promise<void>((resolve) => {
+          onHold?.();
+          held.push(resolve);
+        }),
+    },
   });
   // Each session the runner asked to open, by the folder it runs in.
   const opened: string[] = [];
@@ -1245,6 +1252,78 @@ describe("the turn runner and a bot's skills", () => {
       expect(held).toHaveLength(0);
       if (action === "stopped") expect(record.snapshot(taskId).turns[0]?.status).toBe("stopped");
       else expect(record.snapshot(taskId).task).toBeUndefined();
+    });
+  }
+
+  /**
+   * A runner whose skill steps each wait until the test ends them, each then the engine's own; its
+   * first message's turn holds, and the agent writes a skill in `.claude/skills` meanwhile.
+   */
+  async function afterATurn() {
+    const steps: { end: () => void }[] = [];
+    const at = { root: "", folder: "" };
+    const link: LinkStep = (botId, signal) =>
+      new Promise((resolve) => {
+        steps.push({ end: () => resolve(linkBotSkills(at.root, botId, {}, signal)) });
+        // The runner's close stops a step still waiting.
+        signal?.addEventListener("abort", () => resolve([]));
+      });
+    // Whether the agent's skill had its link in the other place as each turn reached the agent.
+    const linked: boolean[] = [];
+    const made = () => linkAt(at.folder, ".agents/skills/made") === "../../.claude/skills/made";
+    const runner = runnerWith(["alpha"], link, undefined, () => linked.push(made()));
+    at.folder = runner.folder;
+    at.root = dirname(runner.folder);
+    runner.send();
+    await vi.waitFor(() => expect(steps).toHaveLength(1));
+    steps[0]?.end();
+    await vi.waitFor(() => expect(runner.held).toHaveLength(1), STEP_WAIT);
+    agentSkill(join(runner.folder, ".claude", "skills", "made"));
+    runner.held.shift()?.();
+    await vi.waitFor(() => expect(runner.finished()).toHaveLength(1));
+    // The step after the turn, waiting until it is ended.
+    await vi.waitFor(() => expect(steps).toHaveLength(2));
+    const second = () => runner.record.snapshot(runner.taskId).turns[1];
+    return { ...runner, steps, linked, second };
+  }
+
+  it("gives a kept session the next message only once the step after the last turn has linked", async () => {
+    const { steps, linked, send, second, held, opened, finished } = await afterATurn();
+    send();
+    await vi.waitFor(() => expect(second()?.status).toBe("running"));
+    // Its session is kept, and the step after the last turn has not ended: the agent waits.
+    expect(held).toHaveLength(0);
+    steps[1]?.end();
+    await vi.waitFor(() => expect(held).toHaveLength(1), STEP_WAIT);
+    // When the second turn reached the agent, the agent's skill was linked where its program looks.
+    expect(linked).toEqual([false, true]);
+    expect(opened).toHaveLength(1);
+    expect(steps).toHaveLength(2);
+    held.shift()?.();
+    await vi.waitFor(() => expect(finished()).toHaveLength(2));
+  });
+
+  for (const action of ["stopped", "deleted"] as const) {
+    it(`gives a kept session no message for a turn ${action === "stopped" ? "stopped" : "whose task is deleted"} while the step after the last turn waits`, async () => {
+      const { steps, send, second, held, record, taskId, worker, linked } = await afterATurn();
+      send();
+      await vi.waitFor(() => expect(second()?.status).toBe("running"));
+      if (action === "stopped") {
+        const turnId = second()?.id;
+        record.commit({ id: "stop-2", kind: "turn.stop", payload: { turnId }, at: 3000 });
+        // It ends at once, though the step it waited for has not.
+        await vi.waitFor(() => expect(second()?.status).toBe("stopped"));
+      } else {
+        record.commit({ id: "delete-1", kind: "task.delete", payload: { taskId }, at: 3000 });
+        await vi.waitFor(() => expect(record.snapshot(taskId).task).toBeUndefined());
+      }
+      expect(held).toHaveLength(0);
+      steps[1]?.end();
+      await worker.drain();
+      // The agent never took the second message, and no step of the turn's own started.
+      expect(held).toHaveLength(0);
+      expect(linked).toEqual([false]);
+      expect(steps).toHaveLength(2);
     });
   }
 

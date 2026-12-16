@@ -1105,8 +1105,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn: Running,
     reopened = false,
   ): Promise<Held | undefined> => {
-    // Its Stop, its end or the runner's close ends the wait below at once.
+    // Its Stop, its end or the runner's close ends a wait below at once.
     const off = AbortSignal.any([turn.halted.signal, stopLinks.signal]);
+    // A step on the bot's skills still to end, as the one after its last turn: the turn waits for
+    // it, whatever session it goes on in, so its program finds what that step links. Then it is
+    // stopped or deleted only before a session, its tools or its message.
+    const pending = linking.get(task.botId);
+    if (pending !== undefined) {
+      await until(pending, off);
+      if (closing) throw new EngineClosingError();
+      if (calledOff(turn, task.id)) return undefined;
+    }
     // A new model, effort or speed goes with the turn; only a dropped one opens the session anew.
     const { model: _model, effort: _effort, fast: _fast, ...setup } = bot;
     const key = JSON.stringify(setup);
