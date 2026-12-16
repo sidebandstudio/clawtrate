@@ -14,7 +14,13 @@ const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") a
   load(text: string): unknown;
 };
 
-type Step = { name?: string; uses?: string; run?: string; with?: Record<string, string> };
+type Step = {
+  name?: string;
+  uses?: string;
+  run?: string;
+  with?: Record<string, string>;
+  env?: Record<string, string>;
+};
 type Job = { if?: string; steps: Step[] };
 const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")) as {
   jobs: Record<string, Job>;
@@ -58,6 +64,12 @@ const STEPS: { step: string; uses: string[] }[] = [
     // import from test/ are named here, with the run's global setup. The engine and agents they run
     // are in WINDOWS_PATHS whole; the desktop app's suites are walked.
     uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
+  },
+  {
+    step: "vitest run ./packages/engine/test/task-files.test.ts",
+    // The walk stops at the suites, in packages/engine, so the file they import from test/ is
+    // named here. The engine, agents and import sources they run are in WINDOWS_PATHS whole.
+    uses: ["vitest.config.ts", "test/temp-dir.ts"],
   },
   { step: "actions/cache", uses: [] },
   { step: "require('electron')", uses: ["apps/desktop/package.json"] },
@@ -152,6 +164,14 @@ describe("the windows job's gate", () => {
       missing,
       "shared core/ui source files mentioning win32 left out of WINDOWS_PATHS",
     ).toEqual([]);
+  });
+
+  it("runs the task files' cases of short (8.3) names on the runner rather than skip them", () => {
+    const steps = workflow.jobs.windows!.steps.filter((each) =>
+      stepText(each).includes("vitest run ./packages/engine/test/task-files.test.ts"),
+    );
+    expect(steps).toHaveLength(1);
+    expect(steps[0]?.env?.CLAWTRATE_WINDOWS_SHORT_NAMES).toBe("1");
   });
 
   it("lists no path that matches nothing", () => {

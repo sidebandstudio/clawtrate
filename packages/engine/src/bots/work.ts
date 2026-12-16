@@ -51,6 +51,7 @@ import {
   writeBotFile,
 } from "./index.ts";
 import { asMessage, BotError } from "./files.ts";
+import { folderReadPending } from "./hold-windows.ts";
 import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
 import type { TrashPlace } from "./trash.ts";
 
@@ -352,8 +353,8 @@ function refusalOf(error: unknown): { refused: string } {
 }
 
 /**
- * Why a second `bot.workspace` or `bot.workspace.search` of one connection is refused while its
- * first still reads.
+ * Why another folder read on this connection, or a synchronous file read that would
+ * wait on the Windows folder helper, has to try again.
  */
 export const STILL_READING = "Another folder is still being read.";
 /** Why a search's query is refused. */
@@ -390,6 +391,7 @@ export function folderFile(
       wholeNumber(asked, "length", 1, FOLDER_PIECE_BYTES),
       FOLDER_PIECE_BYTES,
     );
+    if (folderReadPending()) throw new BotError("unavailable", asMessage(STILL_READING));
     const piece = readBotPiece(botsRoot, id, path, offset, length, FOLDER_FILE_MAX_BYTES);
     const name = basename(path);
     const from = Math.min(offset, piece.size);
@@ -413,6 +415,7 @@ const AGENTS_OWN_SKILL = "that skill is the agent's own; its text stays with the
 export function botReaders(options: {
   record: EngineRecord;
   botsRoot: string;
+  folderReads?: Map<AbortSignal, Promise<unknown>>;
 }): Record<string, DirectRequest | DirectCall> {
   const { record, botsRoot } = options;
   /**
@@ -431,8 +434,8 @@ export function botReaders(options: {
     }));
     return { value: { commands: sourced, at } };
   };
-  /** The connections, by their signal, with a folder being read. */
-  const reading = new WeakSet<AbortSignal>();
+  /** One folder read per connection, including a read finishing after its socket closed. */
+  const reading = options.folderReads ?? new Map<AbortSignal, Promise<unknown>>();
   /** What the folder's page asks for, checked before anything is read. */
   const folderPage = aboutReadyBot(record, (botId, payload) => {
     const { path = "", after = null } = payload;
@@ -501,9 +504,10 @@ export function botReaders(options: {
         mark: string | null;
         limit: number;
       };
-      reading.add(signal);
       try {
-        const { entries, next } = await listBotFolder(botsRoot, botId, path, mark, limit);
+        const page = listBotFolder(botsRoot, botId, path, mark, limit);
+        reading.set(signal, page);
+        const { entries, next } = await page;
         const after = next === null ? null : Buffer.from(next).toString("base64url");
         return { value: { entries, next: after } };
       } catch (error) {
@@ -534,9 +538,10 @@ export function botReaders(options: {
         query: string;
         limit: number;
       };
-      reading.add(signal);
       try {
-        return { value: await searchBotFolder(botsRoot, botId, query, limit) };
+        const search = searchBotFolder(botsRoot, botId, query, limit, { signal });
+        reading.set(signal, search);
+        return { value: await search };
       } catch (error) {
         return refusalOf(error);
       } finally {
@@ -620,6 +625,7 @@ export function taskFileReaders(options: {
       if ("refused" in page) return page;
       // Each row inside is walked as a file read walks it: one reached through a link is outside.
       const inside = page.rows.filter((row) => row.outside === 0).map((row) => String(row.path));
+      if (inside.length && folderReadPending()) return { refused: STILL_READING };
       const facts = isReady(record, page.botId)
         ? botPathFacts(botsRoot, page.botId, inside)
         : inside.map(() => ({ size: null, linked: false }));

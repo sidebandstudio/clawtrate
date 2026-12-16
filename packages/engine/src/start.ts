@@ -4,6 +4,7 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import { retryEffectHandlers } from "./turns/retry.ts";
 import { createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
 import { linkBotSkills } from "./bots/index.ts";
+import { prepareFolderReads } from "./bots/hold-windows.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
   botCallers,
@@ -272,6 +273,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let control: ControlSocket | undefined;
   let tunnel: Tunnel | undefined;
   let lan: Lan | undefined;
+  const folderReads = new Map<AbortSignal, Promise<unknown>>();
+  let closeFolderReads: (() => Promise<void>) | undefined;
 
   const shutDown = async (): Promise<void> => {
     try {
@@ -301,6 +304,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         cancel = clock.after(SESSION_OPEN_WAIT_MS, resolve);
       });
       await serverClosed;
+      // On Windows a pending folder read holds the folder in place even after disconnect.
+      if (process.platform === "win32") await Promise.allSettled(folderReads.values());
       await lanClosed;
       await controlClosed;
       await sessionsClosed;
@@ -308,12 +313,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       await Promise.race([stopped, giveUp]);
       cancel();
     } finally {
+      if (closeFolderReads) await closeFolderReads();
       record?.close();
     }
   };
 
   try {
     const { recordPath, botsRoot } = prepareHome(folder);
+    if (process.platform === "win32") closeFolderReads = await prepareFolderReads();
     // A subscription's home is never the engine's own folder or inside it.
     const deciders = {
       ...subscriptionDeciders({ engineHome: folder }),
@@ -413,7 +420,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       ...(options.computer === undefined ? {} : { computer: options.computer }),
       readers: {
-        ...botReaders({ record, botsRoot }),
+        ...botReaders({ record, botsRoot, folderReads }),
         ...taskFileReaders({ record, botsRoot }),
         ...tools.readers(),
         ...(importFrom === undefined
