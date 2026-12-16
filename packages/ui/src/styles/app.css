@@ -584,8 +584,7 @@ textarea {
   text-overflow: ellipsis;
 }
 
-/* The time of the task's latest activity, then one slot for its mark. The time
-   never wraps or shrinks; the title gives way first. */
+/* The title gives way before the time. */
 .task-time {
   flex: none;
   font-size: var(--text-xs);
@@ -626,7 +625,6 @@ textarea {
   }
 }
 
-/* The last rows of a task list: show all, show fewer, new task. */
 .task-more {
   color: var(--text-faint);
 }
@@ -2837,8 +2835,8 @@ button.thread-link:hover {
   bottom: -3px;
   display: grid;
   place-items: center;
-  width: 16px;
-  height: 16px;
+  width: min(16px, 44%);
+  height: min(16px, 44%);
   border-radius: 50%;
   background: var(--bg-inverse);
   color: var(--text-inverse);
@@ -2893,11 +2891,7 @@ button.thread-link:hover {
   color: var(--text-muted);
 }
 
-/* Pinned bots: a grid of large avatars at the top of the list. */
-.pin-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 2px;
+.pinned-bots {
   margin: 0 0 6px;
   padding: 0;
   list-style: none;
@@ -2927,22 +2921,6 @@ button.thread-link:hover {
 
 .pin .presence {
   --size: var(--avatar-pin);
-}
-
-.pin-name {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  max-width: 100%;
-  font-size: var(--text-sm);
-}
-
-.pin-name > span:first-child {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 /* Hidden bots: a small grey word at the foot of the list that folds them away. */
@@ -2990,10 +2968,6 @@ button.thread-link:hover {
 }
 
 /* Your order (F-624): the row in hand lifts and follows the pointer, and the others make room. */
-.pin-grid > li {
-  position: relative;
-}
-
 .bot-list[data-sorting] [data-drag-item] {
   pointer-events: none;
 }
@@ -3008,12 +2982,13 @@ button.thread-link:hover {
 
 /* The row in hand, raised over the others: its shadow comes up as it lifts, its picture tilts. */
 [data-drag-item][data-dragged] {
+  background: var(--bg-rail);
   z-index: 2;
   isolation: isolate;
   border-radius: var(--radius-lg);
 }
 
-[data-drag-item][data-dragged] > :is(.bot, .pin) {
+[data-drag-item][data-dragged] > .bot-head {
   background: color-mix(in srgb, var(--bg-raised) 94%, var(--accent));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
 }
@@ -3766,7 +3741,7 @@ button.settings-card-open:hover {
    the waiting preview, the rail's notice and its dialogs.
    --------------------------------------------------------------------------- */
 
-/* A pinned task's small pin before its title. */
+/* A pinned task's small pin after its title. */
 .task-pin {
   flex: none;
   width: 12px;
@@ -4050,13 +4025,13 @@ button.settings-card-open:hover {
   color: var(--text-muted);
 }
 
-[data-input="touch"] .bot-group > .row-more {
+[data-input="touch"] .bot-head > .row-more {
   /* Centred on the row, as a task row's is. */
   top: calc(50% - var(--tap-min) / 2);
   right: 2px;
 }
 
-[data-input="touch"] .bot-group > .bot {
+[data-input="touch"] .bot-head > .bot {
   padding-right: calc(var(--tap-min) + 4px);
 }
 
@@ -4066,15 +4041,6 @@ button.settings-card-open:hover {
 
 [data-input="touch"] .task-list > li > .task:not(.task-more) {
   padding-right: var(--tap-min);
-}
-
-[data-input="touch"] .pin-grid > li {
-  position: relative;
-}
-
-[data-input="touch"] .pin-grid > li > .row-more {
-  top: 2px;
-  right: 2px;
 }
 
 /* Touch menus show no keyboard shortcuts. */
@@ -4646,48 +4612,19 @@ button.settings-card-open:hover {
   pointer-events: none;
 }
 
-/* The rail's structure: the bots on top, as many as there is room for, "All N bots" under them only
-   when not every bot fits, then the open bot's tasks in a block of their own, and Routines at the
-   foot. */
 .rail {
-  --rail-row: 46px;
-  --rail-task-row: 39px;
-  --rail-tasks-head: 52px;
-  /* Between the bots and the open bot's tasks. */
-  --rail-tasks-gap: 12px;
-  /* The task rows the open bot's tasks keep room for: fewer on a short window. */
-  --rail-tasks-rows: 5;
-  /* The open bot's tasks' block at its least: its heading, its rows and Settled, the list's 1px
-     gaps and ends, the 5px more above Settled, and the block's 12px end (`--task-block-pad`). The
-     same for every bot, whatever it holds. */
-  --rail-tasks-block: calc(
-    var(--rail-tasks-head) + (var(--rail-tasks-rows) + 1) * var(--rail-task-row) +
-      (var(--rail-tasks-rows) + 7) * 1px + 12px
-  );
-  /* What the bot list leaves them (rail-room.ts reads it). */
-  --rail-tasks-reserve: calc(var(--rail-tasks-block) + var(--rail-tasks-gap));
-  /* How much of the next bot row shows at the list's foot while more bots are below, faded: its
-     top, never its letters (rail-room.ts reads it). */
-  --rail-roster-fade: 12px;
+  --rail-row: 40px;
+  --rail-task-row: 32px;
+  --bot-toggle: 22px;
+  --bot-avatar: 32px;
 }
 
-/* Read as lengths by rail-room.ts. A cap of 0 is none. */
-@property --rail-tasks-block {
-  syntax: "<length>";
-  inherits: true;
-  initial-value: 0px;
+[data-sidebar-pictures="small"] .rail {
+  --bot-avatar: 28px;
 }
 
-@property --rail-tasks-reserve {
-  syntax: "<length>";
-  inherits: true;
-  initial-value: 0px;
-}
-
-@property --rail-roster-cap {
-  syntax: "<length>";
-  inherits: true;
-  initial-value: 0px;
+[data-sidebar-pictures="large"] .rail {
+  --bot-avatar: 40px;
 }
 
 .rail-find-row {
@@ -4806,7 +4743,6 @@ button.settings-card-open:hover {
   transform: scaleX(-1);
 }
 
-/* The heads of the two lists: "Bots" with sort and add, "Tasks" with New task. */
 .rail-head {
   display: flex;
   flex: none;
@@ -4840,8 +4776,6 @@ button.settings-card-open:hover {
 
 .rail-all-back,
 .rail-all-bots,
-.rail-locate,
-.rail-new-task,
 .rail-routines > button {
   display: flex;
   align-items: center;
@@ -4851,80 +4785,100 @@ button.settings-card-open:hover {
   cursor: pointer;
 }
 
-.rail-all-back {
-  gap: 5px;
-  min-height: 34px;
-  margin-left: -12px;
-  padding: 0 8px;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-md);
-  font-weight: var(--weight-medium);
-  color: var(--text);
-}
-
-.rail-all-back .icon {
-  width: 17px;
-  height: 17px;
-}
-
-/* The bots' own list: every bot while they fit over the open bot's tasks' reserve; past that it
-   scrolls in the room there is, whole rows and the top of the next, which fades (rail-room.ts sets
-   `--rail-roster-fit`). All of the rail while every bot is shown. */
 .rail-roster-view {
   display: flex;
-  flex: 0 1 auto;
+  flex: 1 1 0;
   flex-direction: column;
   min-height: 0;
 }
 
 .rail-roster {
   position: relative;
+  flex: 1 1 auto;
   min-height: 0;
-  max-height: var(--rail-roster-fit, none);
   margin: 0;
-  /* Room held under the last row while every bot is shown, so the rows on screen stay where they
-     were as the list grows (rail-room.ts). */
-  padding: 0 0 var(--rail-roster-hold, 0px);
+  padding: 0;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   outline: none;
   list-style: none;
   scrollbar-width: none;
-  /* A row a key brings into view stays clear of the fading foot. */
-  scroll-padding-bottom: var(--rail-roster-fade);
 }
 
 .rail-roster::-webkit-scrollbar {
   display: none;
 }
 
-/* More bots below: the list fades over the top of the next row, so it plainly goes on. */
-.rail-roster[data-more-below] {
-  mask-image: linear-gradient(
-    to bottom,
-    #000 calc(100% - var(--rail-roster-fade)),
-    transparent 100%
-  );
+.bot-head {
+  position: relative;
+  display: flex;
+  align-items: center;
 }
 
-.rail:is([data-all], [data-width="pictures"]) .rail-roster-view {
-  flex: 1 1 0;
+.bot-head[data-open]:has(.bot-toggle) {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg-rail);
 }
 
-.rail:is([data-all], [data-width="pictures"]) .rail-roster {
-  flex: 1 1 auto;
+.rail-roster:has(.bot-head[data-open] .bot-toggle) {
+  scroll-padding-top: max(var(--rail-row), var(--bot-avatar) + 4px);
 }
 
-.rail[data-width="pictures"] .rail-roster {
-  max-height: none;
+@media (hover: hover) {
+  .bot-head:not(:hover, :focus-within, [data-open], [data-menu-open]) .rail-new-task {
+    opacity: 0;
+  }
 }
 
-.rail-roster > .bot-group:last-child {
-  margin-bottom: 0;
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduce"]) .bot-head .rail-new-task {
+    transition: opacity 160ms ease-out;
+  }
+
+  :root:not([data-motion="reduce"]) .bot-toggle .icon {
+    transition: transform 160ms ease-out;
+  }
 }
 
-/* A bot's row: its picture, its name, and its role at the right. */
+.bot-head > .bot {
+  min-width: 0;
+  flex: 1;
+}
+
+.rail:not([data-width="pictures"]) .bot {
+  --avatar-row: var(--bot-avatar);
+}
+
+.bot-head:has(.bot-toggle) .bot {
+  padding: 2px 4px;
+  gap: 8px;
+}
+
+.bot-head:has(.bot-toggle) .bot[aria-current="true"]:not(:hover) {
+  background: none;
+}
+
+.bot-head .bot-toggle {
+  width: var(--bot-toggle);
+}
+
+.bot-toggle .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.bot-toggle[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
+.bot-head .rail-new-task {
+  width: 28px;
+  height: 28px;
+}
+
 .rail .bot {
   --avatar-row: 36px;
   gap: 10px;
@@ -4953,6 +4907,7 @@ button.settings-card-open:hover {
   color: var(--text-faint);
 }
 
+.rail-all-back,
 .rail-all-bots {
   gap: 12px;
   width: 100%;
@@ -4965,6 +4920,7 @@ button.settings-card-open:hover {
   color: var(--text-muted);
 }
 
+.rail-all-back > .icon,
 .rail-all-bots > .icon:first-child {
   width: 16px;
   height: 16px;
@@ -4982,201 +4938,98 @@ button.settings-card-open:hover {
   flex: none;
 }
 
-/* The open bot's tasks: a block of their own under the bots, scrolling under a heading that stays.
-   It keeps a fixed reserve whatever the bot, its heading, five rows and Settled, so opening another
-   bot never changes how many bots show; it takes what the bots leave over that. */
-.rail-tasks {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  /* Less only when the bot list's three rows take some of it (rail-room.ts). */
-  min-height: var(--rail-tasks-least, var(--rail-tasks-block));
-  margin-top: var(--rail-tasks-gap);
-  /* Room after the last row, so its furthest scroll is a row boundary (task-block-scroll.ts). */
-  --task-block-pad: 12px;
-  /* How far the tasks fade above the foot: also what a row brought into view keeps clear of
-     (task-block-scroll.ts reads it). */
-  --task-block-fade: 20px;
-  padding-bottom: calc(var(--task-block-pad) + var(--task-block-end, 0px));
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scroll-padding-top: 58px;
-  scrollbar-width: thin;
+.bot-chats {
+  overflow: clip;
 }
 
-.rail-tasks-head {
-  position: sticky;
-  z-index: 3;
-  top: 0;
-  flex: none;
-  min-height: var(--rail-tasks-head);
-  margin: 0;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-  background: var(--bg-rail);
+.bot-chats > .task-list {
+  position: relative;
+  display: flow-root;
+  margin: 0 0 0 calc(var(--bot-toggle) + 4px + var(--bot-avatar) / 2);
+  padding: 0 0 0 8px;
+  border-left: 1px solid var(--border);
 }
 
-.rail-new-task {
-  gap: 7px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-raised);
-  box-shadow: var(--shadow-button);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-  color: var(--text);
-}
-
-.rail-new-task .icon {
-  width: 16px;
-  height: 16px;
-}
-
-.rail-new-task:hover {
-  background-color: var(--bg-selected);
-}
-
-.rail-locate {
-  gap: 7px;
-  min-width: 0;
-  min-height: 32px;
-  margin-left: -6px;
-  padding: 0 6px;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  color: var(--text);
-}
-
-.rail-locate .avatar {
-  width: 23px;
-  height: 23px;
-  flex: none;
-}
-
-.rail-locate span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.rail-tasks .task-list {
-  padding: 0;
-}
-
-/* More rows below than the block shows: the tasks fade over half a row at most, so the list
-   plainly goes on instead of cutting a row through its letters. The fade ends just above Settled
-   while it is held at the foot (`--task-block-foot`, task-block-scroll.ts), so it is the tasks that
-   trail off and never Settled. Gone at the end of the list. */
-.rail-tasks[data-more-below] {
-  mask-image: linear-gradient(
-    to bottom,
-    #000 calc(100% - var(--task-block-foot, 0px) - var(--task-block-fade)),
-    transparent calc(100% - var(--task-block-foot, 0px)),
-    #000 calc(100% - var(--task-block-foot, 0px))
-  );
-}
-
-/* The block's own list fills what its heading leaves, so Settled can sit at the foot. Its rows one
-   pixel apart, as they were with their margins. */
-.rail-tasks > .task-list {
-  display: flex;
-  flex: 1 0 auto;
-  flex-direction: column;
-  gap: 1px;
-  padding: 1px 0;
-}
-
-/* Settled, closed, is always at the block's foot, just above Routines: under a short list it waits
-   there, and while the tasks overflow it stays whole there and they scroll above it. Its own fill
-   covers the rows passing under it. Open, it sits after the tasks and scrolls with the rest. */
-.rail-tasks > .task-list > .archived-group:has(> .archived-toggle[aria-expanded="false"]) {
-  position: sticky;
-  z-index: 2;
-  bottom: 0;
-  margin-top: auto;
-  padding-top: 5px;
-  background: var(--bg-rail);
-}
-
-/* The block's rows reach its edges, so their focus ring is drawn just inside them, where the
-   scroll box and the heading over it never cut it. */
-.rail-tasks :is(.task, .task-settle):focus-visible {
+.task-list :is(.task, .task-settle):focus-visible {
   outline-offset: -2px;
 }
 
-.rail-tasks .task-list > li {
+.task-list .task[aria-current="true"] {
+  position: relative;
+  isolation: isolate;
+  background: none;
+  font-weight: var(--weight-strong);
+}
+
+.task-list .task[aria-current="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--bg-selected);
+}
+
+.task-list .task-time {
+  justify-self: end;
+}
+
+.task-list .task-mark {
+  width: auto;
+  min-width: 18px;
+}
+
+.bot-chats > .task-list > li {
   position: relative;
   margin: 1px 0;
 }
 
-.rail-tasks > .task-list > li {
-  margin: 0;
-}
-
-/* With Settled held at the foot, the block has no end room under it: at rest, scrolled and at the
-   end of the list, Settled is at the very foot. Over it, the last row keeps only the room that
-   makes the block's furthest scroll a row boundary (`--task-block-end`, less than a row), so no row
-   is cut under the heading there. */
-.rail-tasks:has(> .task-list > .archived-group > .archived-toggle[aria-expanded="false"]) {
-  padding-bottom: 0;
-}
-
-.rail-tasks > .task-list > li:has(+ .archived-group > .archived-toggle[aria-expanded="false"]) {
-  margin-bottom: var(--task-block-end, 0px);
-}
-
-/* Settled 6px under the last row: the list's gap and 5px more, which is its own fill while it is
-   held at the foot. */
-.rail-tasks > .task-list > .archived-group {
-  margin-top: 5px;
-}
-
-.rail-tasks .task {
-  gap: 11px;
+.task-list .task {
+  gap: 7px;
   min-height: var(--rail-task-row);
-  padding: 0 12px;
+  padding: 0 10px;
 }
 
-.rail-tasks .task-pin {
+.task-list .task-pin {
   width: 16px;
   height: 16px;
   flex: none;
   color: var(--text-faint);
 }
 
-.rail-tasks .task[aria-current="true"] .task-pin {
+.task-list .task-main .task-pin {
   color: var(--accent);
 }
 
-.rail-tasks .task-more {
+.task-list .task-more {
   font-size: var(--text-sm);
 }
 
-/* A task's circle at its row's left: one press settles the task. The row makes room for it, so
-   every title lines up with Main's. */
-.rail-tasks .task-list > li:has(> .task-settle) > .task {
-  padding-left: 39px;
+.task-list .archived-group {
+  margin-top: 6px;
 }
 
 .task-settle {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 0;
+  left: -42px;
   z-index: 1;
   display: grid;
   place-items: center;
-  width: 40px;
+  width: 30px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
   background: none;
   color: var(--text-muted);
   cursor: pointer;
+}
+
+@media (hover: hover) {
+  .task-list > li:not(:hover, :focus-within) > .task-settle {
+    opacity: 0;
+  }
 }
 
 .task-settle > span {
@@ -5222,13 +5075,13 @@ button.settings-card-open:hover {
 }
 
 /* A settled row leaves: it fades and steps aside while the settle is on its way. */
-.rail-tasks .task {
+.task-list .task {
   transition:
     opacity var(--dur-quick) var(--ease-out),
     transform var(--dur-quick) var(--ease-out);
 }
 
-.rail-tasks .task[data-settling] {
+.task-list .task[data-settling] {
   opacity: 0.45;
   transform: translateX(-6px);
 }
@@ -5250,7 +5103,7 @@ button.settings-card-open:hover {
     transform: scale(0.95);
   }
 
-  .rail-tasks .task-list > li:has(> .task-settle:hover) > .task:not([aria-current="true"]) {
+  .bot-group .task-list > li:has(> .task-settle:hover) > .task:not([aria-current="true"]) {
     background: var(--bg-hover);
     color: var(--text);
   }
@@ -5300,12 +5153,9 @@ button.settings-card-open:hover {
   opacity: 0;
 }
 
-[data-input="touch"] .rail-tasks .task-list > li:has(> .task-settle) > .task {
-  padding-left: 46px;
-}
-
 [data-input="touch"] .task-settle {
-  width: 46px;
+  left: -58px;
+  width: var(--tap-min);
 }
 
 [data-input="touch"] .task-settle > span {
@@ -5327,7 +5177,7 @@ button.settings-card-open:hover {
   color: var(--text-muted);
 }
 
-.rail-tasks .archived-task {
+.task-list .archived-task {
   gap: 9px;
   padding-left: 20px;
   font-size: var(--text-sm);
@@ -5349,13 +5199,13 @@ button.settings-card-open:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rail-tasks .task,
+  .task-list .task,
   .task-settle > span,
   .task-settle .icon {
     transition: none;
   }
 
-  .rail-tasks .task[data-settling] {
+  .task-list .task[data-settling] {
     transform: none;
   }
 
@@ -5369,30 +5219,16 @@ button.settings-card-open:hover {
   }
 }
 
-/* A new open bot's tasks come in: opacity and a small rise, still under reduced motion. Their rows
-   rise, not the list, which fills the block: a rise of the list would reach past its foot. Settled
-   is in its place at the foot at once. */
-.rail-tasks > .task-list > li:not(.archived-group) {
-  animation: rail-tasks-in var(--dur-quick) var(--ease-out) both;
-}
-
-@keyframes rail-tasks-in {
-  from {
-    opacity: 0.55;
-    transform: translateY(2px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .rail-tasks > .task-list > li:not(.archived-group) {
-    animation: none;
-  }
-}
-
 /* While Routines covers the conversation, the open bot's task is no longer on screen. */
-.rail:has(.rail-routines [aria-current="page"]) .rail-tasks .task[aria-current="true"]:not(:hover) {
+.rail:has(.rail-routines [aria-current="page"]) .task-list .task[aria-current="true"]:not(:hover) {
   background: none;
   color: var(--text-muted);
+}
+
+.rail:has(.rail-routines [aria-current="page"])
+  .task-list
+  .task[aria-current="true"]:not(:hover)::before {
+  background: none;
 }
 
 .rail-routines {
@@ -5430,14 +5266,13 @@ button.settings-card-open:hover {
 @media (hover: hover) {
   .rail-all-back:hover,
   .rail-all-bots:hover,
-  .rail-locate:hover,
   .rail-routines > button:hover {
     background-color: var(--bg-hover);
     color: var(--text);
   }
 
   /* A row's menu at its right while it is hovered, in place of its role or time. */
-  .rail:not([data-width="pictures"]) :is(.bot-group, .task-list > li) > .row-more {
+  .rail:not([data-width="pictures"]) :is(.bot-head, .task-list > li) > .row-more {
     position: absolute;
     top: 50%;
     right: 4px;
@@ -5450,10 +5285,14 @@ button.settings-card-open:hover {
     transform: translateY(-50%);
   }
 
+  .rail:not([data-width="pictures"]) .bot-head:has(.rail-new-task) > .row-more {
+    right: 28px;
+  }
+
   /* Shown while the row itself is hovered, focused by key, or has its menu open; never while
      the row is being renamed. */
   .rail:not([data-width="pictures"])
-    .bot-group:not(:has(> .bot-renaming)):is(:hover, :has(> .bot:focus-visible), [data-menu-open])
+    .bot-head:not(:has(> .bot-renaming)):is(:hover, :has(> .bot:focus-visible), [data-menu-open])
     > .row-more,
   .rail:not([data-width="pictures"])
     .task-list
@@ -5462,15 +5301,21 @@ button.settings-card-open:hover {
     display: grid;
   }
 
-  .rail:not([data-width="pictures"]) :is(.bot-group, .task-list > li) > .row-more:hover {
+  .rail:not([data-width="pictures"]) :is(.bot-head, .task-list > li) > .row-more:hover {
     background-color: var(--bg-selected);
     color: var(--text);
+  }
+
+  .rail:not([data-width="pictures"])
+    .bot-head:has(> .row-more):is(:hover, :has(> .bot:focus-visible), [data-menu-open])
+    > .bot:not(.bot-renaming) {
+    padding-right: 32px;
   }
 
   /* While the "…" shows, it takes the place of the row's role, time and mark: never drawn over a
      dot. The row's name still says unread or working. */
   .rail:not([data-width="pictures"])
-    .bot-group:has(> .row-more):not(:has(> .bot-renaming)):is(
+    .bot-head:has(> .row-more):not(:has(> .bot-renaming)):is(
       :hover,
       :has(> .bot:focus-visible),
       [data-menu-open]
@@ -5479,12 +5324,13 @@ button.settings-card-open:hover {
   .rail:not([data-width="pictures"])
     .task-list
     > li:has(> .row-more):is(:hover, :has(> .task:focus-visible), [data-menu-open])
-    :is(.task-time, .task-mark) {
+    :is(.task-time, .task-mark, .task-pin) {
     visibility: hidden;
   }
 }
 
 [data-input="touch"] .rail {
+  --bot-toggle: var(--tap-min);
   --rail-row: 52px;
   --rail-task-row: 46px;
 }
@@ -5501,52 +5347,32 @@ button.settings-card-open:hover {
   min-height: var(--tap-min);
 }
 
-[data-input="touch"] .rail-new-task {
-  padding: 0 14px;
+[data-input="touch"] .bot-head .rail-new-task {
+  width: var(--tap-min);
+}
+
+[data-input="touch"] .bot-head:has(.rail-new-task) > .row-more {
+  right: var(--tap-min);
+}
+
+[data-input="touch"] .bot-head:has(.bot-toggle) > .bot {
+  padding-right: var(--tap-min);
 }
 
 [data-input="touch"] .rail-filter input {
   font-size: 16px;
 }
 
-/* A shorter window: the tasks keep room for three rows, and the bots and the tasks sit closer. */
-@media (max-height: 860px) {
-  .rail {
-    --rail-tasks-gap: 8px;
-    --rail-tasks-rows: 3;
-  }
-}
-
-@media (max-height: 740px) {
-  .rail {
-    --rail-tasks-head: 45px;
-  }
-
-  .rail-tasks-head {
-    padding-top: 5px;
-  }
-}
-
-/* A very short window: the whole rail scrolls instead of each list, and under the tasks the bot
-   list shows three rows before it scrolls (rail-room.ts reads the cap); every bot's view has the
-   rail's room. */
+/* A very short window: the whole rail scrolls instead of each list. */
 @media (max-height: 550px) {
-  .rail:not([data-width="pictures"], [data-all]) {
-    --rail-roster-cap: calc((var(--rail-row) + 2px) * 3 + var(--rail-roster-fade));
-  }
-
   .rail:not([data-width="pictures"]) {
     overflow-y: auto;
     overscroll-behavior: contain;
   }
 
-  .rail:not([data-width="pictures"]) :is(.bot-list, .rail-tasks, .rail-roster-view) {
+  .rail:not([data-width="pictures"]) :is(.bot-list, .rail-roster-view) {
     flex: none;
     overflow: visible;
-  }
-
-  .rail-tasks-head {
-    position: relative;
   }
 }
 
@@ -5591,7 +5417,7 @@ button.settings-card-open:hover {
     font-size: 16px;
   }
 
-  .rail-tasks .task {
+  .task-list .task {
     font-size: 15px;
   }
 }
@@ -5674,7 +5500,6 @@ button.settings-card-open:hover {
 }
 
 .rail[data-width="pictures"] .bot-line,
-.rail[data-width="pictures"] .pin-name,
 .rail[data-width="pictures"] .row-more,
 .rail[data-width="pictures"] .gateway-pill-text {
   display: none;
@@ -5685,10 +5510,6 @@ button.settings-card-open:hover {
   top: 4px;
   left: 4px;
   box-shadow: 0 0 0 2px var(--bg-rail);
-}
-
-.rail[data-width="pictures"] .pin-grid {
-  grid-template-columns: minmax(0, 1fr);
 }
 
 /* A section's name stays for screen readers and becomes a hairline between its pictures. */

@@ -16,7 +16,7 @@ async function openBot(page: Page, url: string, bot: string): Promise<void> {
   await page.goto(url);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
     .click();
 }
 
@@ -38,12 +38,7 @@ async function newBot(page: Page, bot: string, url = URL): Promise<void> {
 /** A new bot's page, on a new task of its own from the rail's New menu. */
 async function newTask(page: Page, bot: string, url = URL): Promise<void> {
   await newBot(page, bot, url);
-  // New task is the open bot's, at the head of its tasks.
-  await expect(page.getByTestId("new-task-row")).toHaveAttribute(
-    "title",
-    new RegExp(`^New task for ${bot} `),
-  );
-  await page.getByTestId("new-task-row").click();
+  await page.getByRole("button", { name: `New task with ${bot}`, exact: true }).click();
   await expect(tasksOf(page, bot).locator('[data-testid="task"][aria-current="true"]')).toHaveCount(
     1,
   );

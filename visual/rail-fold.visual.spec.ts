@@ -313,23 +313,17 @@ test.describe("F-626: the rail folding to its pictures", () => {
   });
 });
 
-/**
- * The bots' pictures the rail's list shows whole now, by bot; `partly`: any part of them, as the
- * top of the row at a crowded list's faded foot shows.
- */
-const shownPictures = (page: Page, partly = false) =>
-  page.locator(".rail-roster").evaluate((roster, partly) => {
+/** The bots' pictures the rail's list shows whole now, by bot. */
+const shownPictures = (page: Page) =>
+  page.locator(".rail-roster").evaluate((roster) => {
     const view = roster.getBoundingClientRect();
     return [...roster.querySelectorAll<HTMLElement>("[data-bot]")]
       .filter((button) => {
         const at = button.querySelector(".presence")?.getBoundingClientRect();
-        if (!at || !at.width) return false;
-        return partly
-          ? at.bottom > view.top + 2 && at.top < view.bottom - 2
-          : at.top >= view.top - 1 && at.bottom <= view.bottom + 1;
+        return at && at.width > 0 && at.bottom > view.top + 2 && at.top < view.bottom - 2;
       })
       .map((button) => button.dataset.bot!);
-  }, partly);
+  });
 
 test.describe("F-626: sixteen bots, folded", () => {
   test.use(contextFor(WIDE, "dark"));
@@ -342,8 +336,16 @@ test.describe("F-626: sixteen bots, folded", () => {
     await foldButton(page).click();
     await atRest(page);
     const folded = await shownPictures(page);
-    expect(folded.length).toBeGreaterThan(open.length);
-    expect(folded.slice(0, open.length)).toEqual(open);
+    const room = await rail(page).evaluate((rail) => {
+      const [first, second] = rail.querySelectorAll(".rail-roster [data-bot] .presence");
+      const top = first!.getBoundingClientRect().top;
+      const step = second!.getBoundingClientRect().top - top;
+      const bottom = rail.querySelector(".rail-routines")!.getBoundingClientRect().top;
+      return Math.ceil((bottom - top - 2) / step);
+    });
+    expect(folded).toHaveLength(room);
+    const shared = Math.min(folded.length, open.length);
+    expect(folded.slice(0, shared)).toEqual(open.slice(0, shared));
     // The rest are in the list, under the ones shown.
     const roster = page.locator(".rail-roster");
     expect(await roster.evaluate((list) => list.scrollHeight > list.clientHeight)).toBe(true);
@@ -377,8 +379,14 @@ test.describe("F-626: sixteen bots, folded", () => {
   }) => {
     await page.clock.install({ time: NOW });
     await openFixture(page, `scene=bots-16&${OTTO_DISK}`);
-    // Each picture in view travels, the top of one at the list's faded foot included.
-    const open = await shownPictures(page, true);
+    await page.locator(".show-all").click();
+    await page
+      .locator(".bot-chats")
+      .first()
+      .evaluate(async (box) => {
+        await Promise.all(box.getAnimations().map((motion) => motion.finished));
+      });
+    const open = await shownPictures(page);
     // Held at its start: every copy's own animations are there to read, however slow the runner.
     await holdAt(page, 0);
     await foldButton(page).click();
@@ -444,15 +452,8 @@ test.describe("F-626: sixteen bots, folded", () => {
 
 /** Bring the list to `total` bots, each made from one of the scene's own. */
 async function crowd(page: Page, total: number): Promise<void> {
-  // The bots listed now: the gateway's own `main` is not in the list.
-  const shown = await page.evaluate(
-    () =>
-      (
-        window as unknown as { clawtrateFixture: { getState(): { bots: { id: string }[] } } }
-      ).clawtrateFixture
-        .getState()
-        .bots.filter((each) => each.id !== "main").length,
-  );
+  const label = await page.locator(".rail-all-bots").getAttribute("aria-label");
+  const shown = Number(/\d+/.exec(label ?? "")?.[0] ?? 0);
   await page.evaluate((count) => {
     const fixture = (
       window as unknown as {

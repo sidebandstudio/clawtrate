@@ -1,25 +1,8 @@
-// The rail's parts around its two lists: the bots on top and the open bot's tasks below them.
-// The bot list takes the room there is and scrolls past it; "All N bots", offered when not every
-// bot fits, gives it the whole rail, with a filter.
-
 import type { Bot } from "@clawtrate/core";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type RefObject,
-  type SVGProps,
-} from "react";
-import { Avatar } from "./Avatar.tsx";
-import { scrollToShow } from "./rail-room.ts";
-import { ChevronIcon, CloseIcon, SearchIcon } from "./icons.tsx";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type SVGProps } from "react";
+import { BackIcon, ChevronIcon, CloseIcon, PlusIcon, SearchIcon } from "./icons.tsx";
 
-/**
- * Where the list can't be measured (nothing laid out), "All N bots" is offered from this many bots
- * on. Laid out, it is offered when not every bot fits (rail-room.ts).
- */
+/** "All N bots" is offered from this many bots on. */
 export const ALL_BOTS_FROM = 5;
 
 function Icon({ children, className, ...props }: SVGProps<SVGSVGElement>) {
@@ -66,8 +49,7 @@ export const ComposeIcon = (props: SVGProps<SVGSVGElement>) => (
 );
 
 /**
- * "All N bots": open, the bot list takes the rail and the search becomes a filter by name or
- * role; the open bot's tasks step aside until it closes. Nothing of it is kept.
+ * Keep the rows in place when search becomes a filter. Only a nonempty filter hides the chats.
  */
 export function useAllBots(off: boolean) {
   const [open, setOpen] = useState(false);
@@ -102,67 +84,6 @@ export function useAllBots(off: boolean) {
 }
 
 export type AllBots = ReturnType<typeof useAllBots>;
-
-/**
- * Keep the open bot's row in the bot list's view when the open bot changes, and say whether it is
- * scrolled out of view (`away`), so the tasks' heading can name the bot and bring it back. `all`:
- * every bot's view is open; closing it on the same open bot leaves the list as it was.
- */
-export function useOpenBotInView(
-  roster: RefObject<HTMLElement | null>,
-  botId: string | null,
-  enabled: boolean,
-  all: boolean,
-): { away: boolean; reveal: () => void } {
-  // Said for the bot it was measured for: another bot open starts in view.
-  const [away, setAway] = useState<{ bot: string; away: boolean } | null>(null);
-  const reveal = (smooth = false) => {
-    const scroller = roster.current;
-    const row = scroller?.querySelector<HTMLElement>('[data-bot][aria-current="true"]');
-    if (!scroller || !row) return;
-    const by = scrollToShow(scroller, row);
-    if (!by) return;
-    const still = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? true;
-    scroller.scrollBy({ top: by, behavior: smooth && !still ? "smooth" : "instant" });
-  };
-  const last = useRef({ bot: botId, all });
-  useLayoutEffect(() => {
-    const back = last.current.all && last.current.bot === botId;
-    last.current = { bot: botId, all };
-    if (enabled && !back) reveal();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new open bot scrolls
-  }, [botId, enabled]);
-  useEffect(() => {
-    const root = roster.current;
-    if (!enabled || !botId || !root || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry) setAway({ bot: botId, away: entry.intersectionRatio < 0.45 });
-      },
-      { root, threshold: [0, 0.45, 1] },
-    );
-    let watching: Element | null = null;
-    const follow = () => {
-      const row = root.querySelector('[data-bot][aria-current="true"]');
-      if (row === watching) return;
-      observer.disconnect();
-      watching = row;
-      if (row) observer.observe(row);
-    };
-    follow();
-    // The row is drawn again when it moves (pinned, hidden, into a section).
-    const rows = new MutationObserver(follow);
-    rows.observe(root, { childList: true, subtree: true });
-    return () => {
-      rows.disconnect();
-      observer.disconnect();
-    };
-  }, [roster, botId, enabled]);
-  return {
-    away: enabled && away !== null && away.bot === botId && away.away,
-    reveal: () => reveal(true),
-  };
-}
 
 /** The filter that stands in for search while every bot is shown. */
 export function BotFilter({
@@ -224,79 +145,48 @@ export function BotFilter({
 }
 
 /** The row under the bot list that shows every bot. */
-export function AllBotsRow({ total, onShow }: { total: number; onShow: () => void }) {
+export function AllBotsRow({ total, allBots }: { total: number; allBots: AllBots }) {
   return (
     <li className="rail-all-row">
       <button
         type="button"
-        className="rail-all-bots"
-        aria-label={`Show all ${total} bots`}
-        onClick={onShow}
+        className={allBots.open ? "rail-all-back" : "rail-all-bots"}
+        aria-label={allBots.open ? "Back to tasks" : `Show all ${total} bots`}
+        onClick={allBots.open ? allBots.close : allBots.show}
       >
-        <GridIcon />
-        <span>All {total} bots</span>
-        <ChevronIcon />
+        {allBots.open ? <BackIcon /> : <GridIcon />}
+        <span>{allBots.open ? "Back to tasks" : `All ${total} bots`}</span>
+        {!allBots.open && <ChevronIcon />}
       </button>
     </li>
   );
 }
 
-/**
- * The open bot's tasks' heading: "Tasks", or, while the bot's row is scrolled out of the list's
- * view, the bot itself, which brings its row back.
- */
-export function TasksHead({
-  bot,
-  away,
-  onLocate,
-  newTask,
-}: {
-  bot: Bot;
-  away: boolean;
-  onLocate: () => void;
-  newTask: { hint: string; onNew: () => void } | null;
-}) {
+export function NewTaskButton({ bot, onNew }: { bot: Bot; onNew: () => void }) {
+  const label = `New task with ${bot.name}`;
   return (
-    <div className="rail-head rail-tasks-head">
-      {away ? (
-        <button
-          type="button"
-          className="rail-locate"
-          aria-label={`Show ${bot.name} in the bot list`}
-          title={`Show ${bot.name} in the bot list`}
-          onClick={onLocate}
-        >
-          <Avatar bot={bot} />
-          <span>{bot.name}</span>
-        </button>
-      ) : (
-        <h2 title={`${bot.name}'s tasks`}>Tasks</h2>
-      )}
-      {newTask && (
-        <button
-          type="button"
-          className="rail-new-task"
-          data-testid="new-task-row"
-          title={`New task for ${bot.name} (${newTask.hint})`}
-          // One gesture, one task: a double-click's second click and a held key's repeats
-          // belong to the same activation, whenever the first create was answered.
-          onClick={(event) => {
-            if (event.detail > 1) return;
-            newTask.onNew();
-          }}
-          onKeyDown={(event) => {
-            if (event.repeat && (event.key === "Enter" || event.key === " "))
-              event.preventDefault();
-          }}
-          // Nor does its second press take focus back from the new task's composer.
-          onMouseDown={(event) => {
-            if (event.detail > 1) event.preventDefault();
-          }}
-        >
-          <ComposeIcon />
-          <span>New task</span>
-        </button>
-      )}
-    </div>
+    <button
+      type="button"
+      className="icon-button rail-new-task"
+      data-variant="quiet"
+      data-testid="new-task-row"
+      aria-label={label}
+      title={label}
+      // One gesture, one task: a double-click's second click and a held key's repeats
+      // belong to the same activation, whenever the first create was answered.
+      onClick={(event) => {
+        if (event.detail > 1) return;
+        onNew();
+      }}
+      onKeyDown={(event) => {
+        if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+      }}
+      // Nor does its second press take focus back from the new task's composer.
+      onMouseDown={(event) => {
+        if (event.detail > 1) event.preventDefault();
+      }}
+    >
+      <PlusIcon />
+    </button>
   );
 }

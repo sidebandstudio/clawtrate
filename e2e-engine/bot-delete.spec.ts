@@ -18,7 +18,7 @@ const STOPS =
   "Clawtrate will cancel this bot's queued work and ask it to stop any work in progress. Other bots can keep working.";
 
 const botRow = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
 
 async function openBot(page: Page, name: string): Promise<void> {
   await page.goto(URL);

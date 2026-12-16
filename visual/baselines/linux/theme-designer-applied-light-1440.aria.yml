@@ -1,4 +1,6 @@
 - region "Theme designer":
+  - status: Current theme
+  - strong: Midnight Gold
   - heading "Theme designer" [level=4]
   - button "Undo"
   - button "New"

@@ -17,7 +17,7 @@ const HELLO = "Hello from the scripted bot.";
 const SET_UP = "Set yourself up for the job you were made for.";
 
 const botRow = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
 const mine = (page: Page) => page.getByTestId("transcript").locator('.msg[data-role="user"]');
 const replies = (page: Page) => page.getByTestId("transcript").getByText(HELLO, { exact: true });
 

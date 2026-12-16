@@ -13,7 +13,7 @@ const rail = (page: Page) => page.getByRole("navigation", { name: "Bots" });
 const railWidth = async (page: Page) => Math.round((await rail(page).boundingBox())!.width);
 const kept = (page: Page) => page.evaluate(() => localStorage.getItem("clawtrate.railWidth"));
 const bot = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 
 /** Press on the edge's middle and move the pointer to `to`, in steps, then let go there. */
 async function drag(page: Page, to: number, { release = true, steps = 12 } = {}) {

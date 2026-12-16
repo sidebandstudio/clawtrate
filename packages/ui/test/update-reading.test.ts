@@ -389,8 +389,10 @@ it("F-748: an owner sees the update for a service on this Mac, but not the bundl
       version: "1.0.0",
       devGateway: null,
     });
+    // The engine answered the check: Update engine is offered only then.
+    const engineUpdate = { phase: "available", current: "0.2.9", newest: "1.0.0" } as const;
     const bridge = {
-      getState: () => ({ ...initialState, connection }),
+      getState: () => ({ ...initialState, connection, engineUpdate }),
       subscribe: () => () => {},
     } as unknown as ClawtrateBridge;
     return renderToStaticMarkup(

@@ -121,6 +121,15 @@ export function oklch(L: number, C: number, h: number): string {
 }
 
 /**
+ * `color` moved in OKLCH: `lightness` added, its chroma scaled by `chroma` (to at most 0.4), and its
+ * hue turned by `hue` degrees; brought into sRGB as `oklch` brings any colour.
+ */
+export function shifted(color: string, lightness = 0, chroma = 1, hue = 0): string {
+  const { L, C, h } = oklchOf(color);
+  return oklch(clamp(L + lightness), clamp(C * chroma, 0, 0.4), h + hue);
+}
+
+/**
  * The lightness that gives `base` at least `min` contrast on every surface in `against`, moving only
  * lighter or only darker, so the hue stays.
  */
