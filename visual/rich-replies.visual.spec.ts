@@ -196,6 +196,20 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
       await expect(svg.locator("text")).toHaveCSS("fill", "rgb(0, 0, 0)");
       await expect(svg).toHaveCSS("background-image", /rgb\(255, 255, 255\)/);
     });
+    test("F-065: a drawing's own background wins over the white behind its box", async ({
+      page,
+    }) => {
+      await reply(
+        page,
+        fence(
+          "svg preview",
+          '<svg viewBox="0 0 300 100" xmlns="http://www.w3.org/2000/svg"><style>svg{background:#142733}</style><text x="20" y="60" fill="#fff">North ridge</text></svg>',
+        ),
+      );
+      const svg = page.getByTestId("page-frame").contentFrame().locator("svg");
+      await expect(svg).toHaveCSS("background-color", "rgb(20, 39, 51)");
+      await expect(svg).toHaveCSS("background-image", "none");
+    });
     test("F-115: a path the engine didn't hand keeps its label and shows its path in code, with no card and nothing to press", async ({
       page,
     }) => {
