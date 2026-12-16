@@ -1078,6 +1078,7 @@ export type SignInEnd = "finished" | "not-finished" | "code-refused" | "expired"
 export const ASK_END_KINDS = [
   "stopped",
   "busy",
+  "engine-busy",
   "closing",
   "timed-out",
   "answer-too-long",

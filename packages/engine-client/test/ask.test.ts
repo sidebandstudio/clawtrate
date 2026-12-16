@@ -116,6 +116,36 @@ describe("a question asked of a subscription's agent, from the app", () => {
     });
   });
 
+  it("receives the engine-wide refusal with its sentence on a fourth connection", async () => {
+    const answer = Promise.withResolvers<AskOnceAnswer>();
+    let started = 0;
+    const { address } = await engine([], {
+      look,
+      agent: {
+        askOnce: () => {
+          started++;
+          return answer.promise;
+        },
+      },
+    });
+    const callers = await Promise.all(Array.from({ length: 4 }, () => peer(address)));
+    await Promise.all(callers.map((caller) => until(caller.client, listed)));
+    const ask = (caller: (typeof callers)[number]) =>
+      caller.apply({ ...question, prompt: "A warm theme?" });
+    const pending = callers.slice(0, 3).map(ask);
+    try {
+      await expect.poll(() => started).toBe(3);
+      expect(await ask(callers[3]!)).toEqual({
+        kind: "engine-busy",
+        refused: "The engine is busy with 3 other requests. Try again when one finishes.",
+      });
+      expect(started).toBe(3);
+    } finally {
+      answer.resolve({ answer: "Amber" });
+      await Promise.all(pending);
+    }
+  });
+
   it("stops a question it asked", async () => {
     let started = false;
     const me = await asking(
