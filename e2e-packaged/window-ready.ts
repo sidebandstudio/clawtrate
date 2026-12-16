@@ -36,6 +36,12 @@ function howEnded({ code, signal }: { code: number | null; signal: string | null
 export function firstScreen(deadline: number, exit: () => AppExit) {
   if (!Number.isFinite(deadline)) throw new Error("the app's first screen has no deadline");
 
+  // A late result can precede the exit. Report both without saying which happened first.
+  async function missedDeadline(message: string): Promise<never> {
+    const ended = await reportedWithin(exit);
+    throw new Error(typeof ended === "object" ? `${message}. The app ${howEnded(ended)}` : message);
+  }
+
   /**
    * Runs `run` for the app's `what`, given the time left as its timeout. Once no time is left it is
    * not run, so Playwright is never given 0, which it reads as no timeout. What it gives after the
@@ -46,7 +52,7 @@ export function firstScreen(deadline: number, exit: () => AppExit) {
   async function step<T>(what: string, run: (timeout: number) => Promise<T>): Promise<T> {
     const left = deadline - machineNow();
     if (left <= 0)
-      throw new Error(`the app's first screen was due before its ${what} was asked for`);
+      return missedDeadline(`the app's first screen was due before its ${what} was asked for`);
     let done: T;
     try {
       done = await run(Math.ceil(left));
@@ -60,7 +66,7 @@ export function firstScreen(deadline: number, exit: () => AppExit) {
     }
     const late = machineNow() - deadline;
     if (late > 0)
-      throw new Error(
+      return missedDeadline(
         `the app's ${what} was ready ${Math.ceil(late)} ms after its first screen was due`,
       );
     return done;

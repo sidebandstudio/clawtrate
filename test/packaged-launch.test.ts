@@ -169,7 +169,7 @@ describe("the launch check's wait for the app's first screen", () => {
     await vi.advanceTimersByTimeAsync(29_000);
     // Playwright passes an expect whose first look matches, however late that look came.
     const shown = watch(screen.step("bot list", () => after(1_800)));
-    await vi.advanceTimersByTimeAsync(1_800);
+    await vi.advanceTimersByTimeAsync(2_800);
     expect(page).toEqual({ name: "window" });
     expect(shown.error?.message).toBe(
       "the app's bot list was ready 800 ms after its first screen was due",
@@ -187,7 +187,7 @@ describe("the launch check's wait for the app's first screen", () => {
         held = await after(30_500, app.browser);
       }),
     );
-    await vi.advanceTimersByTimeAsync(30_500);
+    await vi.advanceTimersByTimeAsync(31_500);
     expect(attached.error?.message).toBe(
       "the app's debugging connection was ready 500 ms after its first screen was due",
     );
@@ -195,20 +195,22 @@ describe("the launch check's wait for the app's first screen", () => {
   });
 
   it("#311: refuses a window found only after the deadline, as when the runner is held up", async () => {
+    stopClocks();
     const deadline = machineNow() + 5;
     let looks = 0;
     const late = {
       contexts: () => {
         // The first look comes too late: this process was busy past the deadline.
         looks += 1;
-        const until = deadline + 20;
-        while (machineNow() <= until);
+        vi.advanceTimersByTime(25);
         return [{ pages: () => [{ name: "window" }] }] as never;
       },
       isConnected: () => true,
     };
-    await expect(firstScreen(deadline, notReported).window(late)).rejects.toThrow(
-      /^the app's window was ready \d+ ms after its first screen was due$/,
+    const shown = watch(firstScreen(deadline, notReported).window(late));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(shown.error?.message).toBe(
+      "the app's window was ready 20 ms after its first screen was due",
     );
     expect(looks).toBe(1);
   });
@@ -224,13 +226,36 @@ describe("the launch check's wait for the app's first screen", () => {
     // Less than a millisecond is still a millisecond: Playwright reads 0 as no timeout.
     expect(run).toHaveBeenLastCalledWith(1);
     vi.advanceTimersByTime(1);
-    await expect(screen.step("bot list", run)).rejects.toThrow(
+    const expired = watch(screen.step("bot list", run));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(expired.error?.message).toBe(
       "the app's first screen was due before its bot list was asked for",
     );
     expect(run).toHaveBeenCalledTimes(2);
     expect(() => firstScreen(Number(undefined), notReported)).toThrow(
       "the app's first screen has no deadline",
     );
+  });
+
+  it("#311: reports an exit if the worker starts too late or the title matches too late", async () => {
+    stopClocks();
+    const connect = vi.fn(async () => {});
+    const expired = firstScreen(machineNow(), () => ({ code: 1, signal: null }));
+    await expect(expired.step("debugging connection", connect)).rejects.toThrow(
+      "the app's first screen was due before its debugging connection was asked for. The app exited with 1",
+    );
+    expect(connect).not.toHaveBeenCalled();
+
+    let exit: AppExit = "not reported";
+    const screen = firstScreen(machineNow() + 50, () => exit);
+    const title = watch(screen.step("title", () => after(51)));
+    await vi.advanceTimersByTimeAsync(51);
+    exit = { code: null, signal: "SIGTERM" };
+    await vi.advanceTimersByTimeAsync(100);
+    expect(title.error?.message).toBe(
+      "the app's title was ready 1 ms after its first screen was due. The app ended by SIGTERM",
+    );
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("#311: fails at its deadline, and not before, when no window ever opens, claiming no more than it knows", async () => {
