@@ -561,8 +561,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * closed again).
    */
   const opening = new Set<Promise<void>>();
-  /** Each session closing, until it has closed: `close()` waits for them. */
-  const ending = new Set<Promise<void>>();
+  /** An idle session leaves `sessions` at once. Its task waits for the close before reopening. */
+  const ending = new Map<string, Promise<void>>();
   let closing = false;
   /**
    * A task deleted, by itself or with its purged bot, is gone from the record: nothing more is
@@ -649,8 +649,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     held.closeIdle?.();
     held.revoke?.();
     const ended = held.session.close().catch(() => {});
-    ending.add(ended);
-    void ended.finally(() => ending.delete(ended));
+    ending.set(taskId, ended);
+    void ended.finally(() => ending.delete(taskId));
     return ended;
   };
 
@@ -1259,6 +1259,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.startedAt = clock.now();
     watchLimits();
     try {
+      const previous = ending.get(task.id);
+      if (previous !== undefined) {
+        await previous;
+        if (closing) throw new EngineClosingError();
+        if (turn.ended || turn.stopRequested) return finish(turn, "stopped");
+      }
       checkHome(turn, bot);
       const held = (turn.session = await sessionFor(
         task,
@@ -1508,7 +1514,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       );
       // A session a delete closed is closing already: it is waited for, not closed again.
       for (const [taskId, held] of [...sessions]) void closeSession(taskId, held);
-      await Promise.all(ending);
+      await Promise.all(ending.values());
       await Promise.race([Promise.all(opening), giveUp]);
       cancel();
     },
