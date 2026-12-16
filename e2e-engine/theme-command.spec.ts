@@ -167,9 +167,6 @@ test("F-776: Stop, the time limit and a refused answer each keep the words in th
 }) => {
   engine = await startThemeEngine();
   await chat(page, "codex");
-  // The clock is the page's own only once the chat is open: opening it under a held clock can
-  // leave the app waiting on a timer that never fires. The question's limit is set after this.
-  await page.clock.install();
   const words = "/theme midnight blue";
 
   const stopped = await type(page, words, 1);
@@ -185,9 +182,14 @@ test("F-776: Stop, the time limit and a refused answer each keep the words in th
   await expect(field(page)).toHaveValue(words);
 
   const late = await type(page, words, 3);
-  await page.clock.fastForward(90_000);
+  late.input.onFirstOutput!();
+  engine.advance(3_600_000);
   await expect.poll(() => late.stopped()).toBe(true);
-  await expect(page.getByRole("alert").filter({ hasText: "That took too long." })).toBeVisible();
+  await expect(
+    page
+      .getByRole("alert")
+      .filter({ hasText: "Studio stopped after one hour. Your prompt and theme are unchanged." }),
+  ).toBeVisible();
   await expect(field(page)).toHaveValue(words);
 
   const refused = await type(page, words, 4);
