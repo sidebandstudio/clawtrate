@@ -103,25 +103,28 @@ if (params.get("host") === "mac") {
   document.documentElement.style.setProperty("--window-zoom", params.get("zoom") ?? "1");
 }
 // The Windows app's title row at the zoom `zoom` names: its caption buttons, 137 × 40 DIP at the
-// right as Chromium reports them, in CSS px as env(titlebar-area-*) gives them; `caption=none` for a full-screen window,
-// which has none, and `caption=system` for a window that has them, whose env() is left to say.
-// Each request for the window's menu is kept in `windowMenus`, and the caption buttons' colour is
-// named in the theme-color meta tag, as the app names it.
+// right as Chromium reports them, in CSS px as env(titlebar-area-*) gives them; `caption=left`
+// for a window laid out right to left, which has them at the left, `caption=none` for a
+// full-screen window, which has none, and `caption=system` for a window whose env() is left to
+// say. Each request for the window's menu is kept in `windowMenus`, and the caption buttons'
+// colour is named in the theme-color meta tag, as the app names it.
 const windowMenus: { x: number; y: number; keyboard: boolean }[] = [];
 const keepWindowMenu = (at: (typeof windowMenus)[number]) => void windowMenus.push(at);
 const onWindows = params.get("host") === "windows";
 if (onWindows) {
   const zoom = Number(params.get("zoom") ?? "1");
   const caption = params.get("caption");
-  document.documentElement.dataset.host = "desktop";
-  document.documentElement.dataset.platform = "win32";
+  const root = document.documentElement;
+  root.dataset.host = "desktop";
+  root.dataset.platform = "win32";
   keepCaptionColor();
   if (caption !== "system") {
-    document.documentElement.style.setProperty("--caption-height", `${40 / zoom}px`);
-    document.documentElement.style.setProperty(
-      "--caption-width",
-      `${caption === "none" ? 0 : 137 / zoom}px`,
+    root.style.setProperty("--titlebar-area-x", `${caption === "left" ? 137 / zoom : 0}px`);
+    root.style.setProperty(
+      "--titlebar-area-width",
+      caption === "none" ? "100vw" : `calc(100vw - ${137 / zoom}px)`,
     );
+    root.style.setProperty("--titlebar-area-height", `${40 / zoom}px`);
   }
 }
 const sceneName = params.get("scene");

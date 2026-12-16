@@ -38,12 +38,17 @@ const asked = (page: Page) =>
     ).windowMenus.map((at) => ({ ...at })),
   );
 
-/** What a press reaches under the caption buttons: each whole CSS px there, as hit testing sees it. */
-const underCaption = (page: Page, zoom: number) =>
+/**
+ * What a press reaches under the caption buttons: each whole CSS px there, as hit testing sees it.
+ * They stand at the right, or at the left in a window laid out right to left.
+ */
+const underCaption = (page: Page, zoom: number, side: "left" | "right" = "right") =>
   page.evaluate(
-    ({ width, height }) => {
+    ({ width, height, side }) => {
       const found = new Set<string>();
-      for (let x = Math.ceil(innerWidth - width); x < innerWidth; x++)
+      const from = side === "right" ? Math.ceil(innerWidth - width) : 0;
+      const to = side === "right" ? innerWidth : Math.ceil(width);
+      for (let x = from; x < to; x++)
         for (let y = 0; y < Math.floor(height); y++) {
           const hit = document
             .elementFromPoint(x, y)
@@ -54,7 +59,7 @@ const underCaption = (page: Page, zoom: number) =>
         }
       return [...found];
     },
-    { width: CAPTION.width / zoom, height: CAPTION.height / zoom },
+    { width: CAPTION.width / zoom, height: CAPTION.height / zoom, side },
   );
 
 /** What is laid over the window and reaches up into the title row, a dialog's backdrop included. */
@@ -325,6 +330,37 @@ test.describe("Windows title row at other zooms", () => {
     });
   });
 });
+
+// A window laid out right to left, as Windows lays one out in Arabic or Hebrew, has the caption
+// buttons at its left: the row starts after them and keeps no room at its right end.
+for (const [size, zoom] of [
+  [DESKTOP, 1],
+  [DESKTOP, 2],
+  [PHONE, 1],
+] as const)
+  test.describe(`Windows ${size.name} at ${zoom * 100}% with the caption buttons at the left`, () => {
+    test.use(zoomed(size, zoom));
+
+    test("F-523: on Windows with the caption buttons at the left, the row starts after them", async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        `${onWindows(`${CHAT}&updates=ready&buildTrack=nightly`, zoom)}&caption=left`,
+      );
+      expect(await underCaption(page, zoom, "left")).toEqual([]);
+      const box = (await menuButton(page).boundingBox())!;
+      expect(box.x).toBeCloseTo(CAPTION.width / zoom + 4, 1);
+      await expect(bar(page)).toHaveCSS("padding-right", "12px");
+      // The menu opens under its button there, from a press and from F10.
+      await menuButton(page).click();
+      await page.keyboard.press("F10");
+      expect(await asked(page)).toEqual([
+        { x: box.x, y: box.y + box.height, keyboard: false },
+        { x: box.x, y: box.y + box.height, keyboard: true },
+      ]);
+    });
+  });
 
 test.describe("Windows caption colours", () => {
   test.use(contextFor(DESKTOP, "dark"));
