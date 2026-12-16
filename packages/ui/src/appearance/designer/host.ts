@@ -47,6 +47,10 @@ export interface ThemeDesignerHost {
    * them does. Words parked for refining it come back only while this is the same.
    */
   mark(): string;
+  /** Stable across changes to the theme's name or colors. */
+  themeId?(): string;
+  /** Check the painted palette on both appearances for this turn's inspection. */
+  checkContrast?(): boolean;
   hasWallpaper?(): boolean;
   /** The picture stays on this device. Commit only while its draft is still current. */
   wallpaper?(

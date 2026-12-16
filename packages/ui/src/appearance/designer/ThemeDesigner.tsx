@@ -13,7 +13,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { useBridge, useClawtrateState } from "../../bridge.tsx";
-import { ArrowUpIcon, CheckIcon, ChevronIcon, UndoIcon } from "../../icons.tsx";
+import { ArrowUpIcon, CheckIcon, ChevronIcon, ClockIcon, UndoIcon } from "../../icons.tsx";
 import { Menu, type MenuEntry } from "../../Menu.tsx";
 import { CloseSettings } from "../../settings-close.ts";
 import {
@@ -31,11 +31,14 @@ import { DesignerHeader } from "./DesignerHeader.tsx";
 import { EffortScale, HIGHER_COSTS } from "./EffortScale.tsx";
 import type { HostPick, ThemeDesignerHost } from "./host.ts";
 import { designerProgress, STOPPED_LINE, type DesignerProgress } from "./progress.ts";
+import { PaletteInspection } from "./PaletteInspection.tsx";
 import { useReferences } from "./References.tsx";
 import {
   canSuggest,
   designerSession,
   picturePrompt,
+  selectedTheme,
+  turnsFor,
   QUESTION_MAX_CHARS,
   undoable,
   type DesignerSession,
@@ -267,6 +270,14 @@ export function DesignerCard({
   const picks = usePicks(host);
   const field = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
+  const selected = () => selectedTheme(host);
+  const target = useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, selected, selected);
+  const turns = turnsFor(studio, target);
+  const [history, setHistory] = useState(false);
+  const expanded = history && turns.length > 1;
+  useEffect(() => {
+    setHistory(false);
+  }, [target, studio.fresh, studio.asking]);
   const [picked, setPicked] = useState<Choice | null>(null);
 
   useLayoutEffect(() => {
@@ -286,7 +297,7 @@ export function DesignerCard({
   }, [studio.question, studio.references, listed]);
   useLayoutEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [studio.turns, studio.failure]);
+  }, [studio.turns, studio.failure, expanded, target, studio.fresh]);
 
   const askable = askableOf(accounts, listed);
   const choice = choiceOf(askable, picked ?? undefined);
@@ -307,7 +318,8 @@ export function DesignerCard({
     : lastKept !== undefined
       ? `Undo ${lastKept.name}`
       : null;
-  const shown = studio.turns.at(-1);
+  const shown = turns.at(-1);
+  const replaced = studio.fresh && studio.replaced;
   /** Kept with its subscription's name, and the level only where its model lists it. */
   const keep = (next: Choice) => {
     const name = askable.find((each) => each.subscription === next.subscription)?.name;
@@ -377,6 +389,18 @@ export function DesignerCard({
         <Spark />
         <h4 id="td-title">Studio</h4>
         <div className="td-tools">
+          {choice && turns.length > 1 && (
+            <button
+              type="button"
+              className="td-link td-history"
+              title="Conversation history"
+              aria-label="Conversation history"
+              aria-pressed={expanded}
+              onClick={() => setHistory(!expanded)}
+            >
+              <ClockIcon />
+            </button>
+          )}
           {undoTitle !== null && (
             <button
               type="button"
@@ -444,26 +468,56 @@ export function DesignerCard({
         </>
       ) : (
         <>
-          {(shown || studio.failure || studio.note || studio.unavailable || stopped) && (
+          {(shown ||
+            studio.failure ||
+            studio.note ||
+            studio.unavailable ||
+            stopped ||
+            replaced) && (
             <div className="td-thread" role="log" aria-label="Theme conversation" ref={log}>
-              {shown && (
-                <div className="td-turn" key={shown.id}>
-                  <p className="td-you">{shown.text}</p>
+              {(expanded ? turns : turns.slice(-1)).map((turn) => (
+                <div className="td-turn" key={turn.id}>
+                  <p className="td-you">{turn.text}</p>
                   <p className="td-reply">
                     <CheckIcon />
-                    <span>{shown.reply}</span>
-                    {close && (
+                    <span>{turn.reply}</span>
+                    {close && turn === shown && (
                       <button type="button" className="td-link td-show" onClick={close}>
                         View in chat
                         <ChevronIcon />
                       </button>
                     )}
                   </p>
+                  <PaletteInspection
+                    turn={turn}
+                    disabled={studio.asking || refs.reading}
+                    reuse={() => {
+                      session.reuse(host, turn);
+                      field.current?.focus({ preventScroll: true });
+                    }}
+                  />
                 </div>
-              )}
+              ))}
               {studio.failure && (
                 <p role="alert" className="td-error">
                   {studio.failure}
+                </p>
+              )}
+              {replaced && (
+                <p role="status" className="td-none td-replaced">
+                  <span>Copied the prompt into New, replacing your draft.</span>
+                  <button
+                    type="button"
+                    className="td-link"
+                    aria-label="Undo replacing your draft"
+                    disabled={studio.asking || refs.reading}
+                    onClick={() => {
+                      session.undoReuse();
+                      field.current?.focus({ preventScroll: true });
+                    }}
+                  >
+                    Undo
+                  </button>
                 </p>
               )}
               {studio.note && (

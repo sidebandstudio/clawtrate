@@ -746,3 +746,84 @@ test("Surprise me from empty Refine leaves New's words and picture intact after 
   await box.fill("");
   await expect(surprise).toBeEnabled();
 });
+
+for (const size of [WIDE, PHONE]) {
+  test.describe("Studio history " + size.name, () => {
+    test.use(contextFor(size, "dark"));
+    test("inspects earlier colors and reuses a prompt in an unsent New draft", async ({ page }) => {
+      await openFixture(page, SCENE, "dark");
+      const card = await designer(page);
+      const box = await ask(card, "midnight blue");
+      const history = card.getByRole("button", { name: "Conversation history" });
+      const log = card.getByRole("log", { name: "Theme conversation" });
+      const inspect = log.getByTitle("Inspect the generated palette");
+      await answer(page, MIDNIGHT);
+      await expect(inspect).toHaveText("Sonnet · High effort");
+      await expect(history).toHaveCount(0);
+      await card.getByRole("slider", { name: "Quality" }).press("Home");
+      await ask(card, "warmer accents");
+      await answer(page, { ...MIDNIGHT, dark: { ...MIDNIGHT.dark, accent: "#ffaa00" } });
+      await expect(history).toHaveAttribute("aria-pressed", "false");
+      await expect(inspect).toHaveText("Sonnet · Low effort");
+      await expect(log.getByText("midnight blue")).toHaveCount(0);
+      await history.click();
+      await expect(history).toHaveAttribute("aria-pressed", "true");
+      await expect(inspect).toHaveText(["Sonnet · High effort", "Sonnet · Low effort"]);
+      // Check the turn's entrance even if its animation has already finished.
+      const earlier = log.locator(".td-turn").first();
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await expect(earlier).toHaveCSS("animation-name", "td-in");
+      await expect(earlier).toHaveCSS("animation-duration", "0.18s");
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await expect(earlier).toHaveCSS("animation-name", "none");
+      await inspect.first().press("Enter");
+      await expect(
+        log.getByText("Contrast checked in light and dark modes.").first(),
+      ).toBeVisible();
+      await expect(log.locator("pre").first()).toContainText("Primary: #d4a84b");
+      await expect(log.locator("pre").last()).toBeHidden();
+      await expect(log.getByRole("button", { name: "View in chat" })).toHaveCount(1);
+      expect(await card.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      await box.fill("keep these words");
+      await log.getByRole("button", { name: "Reuse prompt" }).click();
+      await expect(box).toBeFocused();
+      await expect(box).toHaveValue("midnight blue");
+      await expect(log).toHaveCount(0);
+      await expect(card.getByRole("button", { name: "New", exact: true })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await expect(card.getByRole("button", { name: "Stop creating theme" })).toHaveCount(0);
+      await card.getByRole("button", { name: "Refine", exact: true }).click();
+      await expect(box).toHaveValue("keep these words");
+      await expect(history).toHaveAttribute("aria-pressed", "false");
+      await page.getByRole("button", { name: "Ocean", exact: true }).click();
+      await expect(log).toHaveCount(0);
+      await card.getByRole("button", { name: "Undo" }).click();
+      await expect(history).toHaveAttribute("aria-pressed", "false");
+      await card.getByRole("button", { name: "Undo" }).click();
+      await expect(history).toHaveCount(0);
+      await expect(inspect).toHaveText("Sonnet · High effort");
+      // New still holds the earlier copy. A second copy can be undone separately.
+      const fresh = card.getByRole("button", { name: "New", exact: true });
+      await fresh.click();
+      await box.fill("save this draft");
+      await card.getByRole("button", { name: "Refine", exact: true }).click();
+      await inspect.press("Enter");
+      await log.getByRole("button", { name: "Reuse prompt" }).click();
+      const notice = log
+        .getByRole("status")
+        .filter({ hasText: "Copied the prompt into New, replacing your draft." });
+      await expect(notice).toBeVisible();
+      await expect(card.getByRole("button", { name: "Undo", exact: true })).toHaveCount(1);
+      const undoDraft = notice.getByRole("button");
+      await expect(undoDraft).toHaveAccessibleName("Undo replacing your draft");
+      await expect(undoDraft).toHaveText("Undo");
+      await undoDraft.click();
+      await expect(box).toHaveValue("save this draft");
+      await expect(box).toBeFocused();
+      await expect(notice).toHaveCount(0);
+      await expect(card.getByRole("button", { name: "Undo", exact: true })).toHaveCount(1);
+    });
+  });
+}
