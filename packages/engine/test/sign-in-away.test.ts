@@ -1,12 +1,15 @@
 // An agent's sign-in for a person at another computer. No agent program is started: Claude Code's
-// sign-in is a shell script written here, in a temporary folder, that prints what a sign-in prints
-// and reads its standard input; Codex's app-server is a stand-in transport that answers its
-// requests. The address and the codes are made up.
+// sign-in is a shell script written here, in a temporary folder (on Windows, this Node under
+// Claude Code's name with the same steps), that prints what a sign-in prints and reads its
+// standard input; Codex's app-server is a stand-in transport that answers its requests. The
+// address and the codes are made up.
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -16,6 +19,7 @@ import {
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { PassThrough } from "node:stream";
+import { pathToFileURL } from "node:url";
 import {
   ClaudeAdapter,
   SIGN_IN_BROWSER,
@@ -117,6 +121,8 @@ function claudeLooks() {
  * Claude Code's sign-in, as a shell script named `claude` on the engine's PATH: it writes down
  * its arguments, `BROWSER` and the home it was given, prints the lines of `print`, then (unless `quit`) reads one line,
  * writes it down, and exits with `status`. Only the shell's own builtins: its PATH has nothing else.
+ * Windows runs no shell script, so there it is `claude.exe`, this Node under that name, which takes
+ * the same steps from `claude.mjs` through the engine's `NODE_OPTIONS` (`awayEngine`).
  */
 function claudeScript(
   folder: string,
@@ -125,6 +131,37 @@ function claudeScript(
 ) {
   const at = (name: string) => join(folder, name);
   writeFileSync(at("print"), lines.map((line) => `${line}\n`).join(""));
+  const read = (name: string) =>
+    existsSync(at(name)) ? readFileSync(at(name), "utf8") : undefined;
+  if (process.platform === "win32") {
+    const [args, browser, home, print, got] = ["args", "browser", "home", "print", "got"].map(at);
+    const steps = [
+      'import { readFileSync, writeFileSync } from "node:fs";',
+      'import { relative } from "node:path";',
+      // Node takes the first argument for its script, so it comes back as a path.
+      `writeFileSync(${JSON.stringify(args)}, [relative(process.cwd(), process.argv[1]), ...process.argv.slice(2)].join(" "));`,
+      `writeFileSync(${JSON.stringify(browser)}, process.env.BROWSER ?? "");`,
+      `writeFileSync(${JSON.stringify(home)}, process.env.CLAUDE_CONFIG_DIR ?? "");`,
+      `await new Promise((done) => process.stdout.write(readFileSync(${JSON.stringify(print)}), done));`,
+      options.quit === true ? "process.exit(1);" : "",
+      'let text = "";',
+      'for await (const chunk of process.stdin) if ((text += chunk).includes("\\n")) break;',
+      'if (!text.includes("\\n")) process.exit(4);',
+      `writeFileSync(${JSON.stringify(got)}, text.slice(0, text.indexOf("\\n")));`,
+      `process.exit(${options.status ?? 0});`,
+      "",
+    ].join("\n");
+    writeFileSync(at("claude.mjs"), steps);
+    if (!existsSync(at("claude.exe"))) {
+      // A hard link writes nothing; a copy only where the folder is on another volume.
+      try {
+        linkSync(process.execPath, at("claude.exe"));
+      } catch {
+        copyFileSync(process.execPath, at("claude.exe"));
+      }
+    }
+    return { read };
+  }
   const script = [
     "#!/bin/sh",
     `printf '%s' "$*" > '${at("args")}'`,
@@ -139,8 +176,6 @@ function claudeScript(
   ].join("\n");
   writeFileSync(at("claude"), script);
   chmodSync(at("claude"), 0o755);
-  const read = (name: string) =>
-    existsSync(at(name)) ? readFileSync(at(name), "utf8") : undefined;
   return { read };
 }
 
@@ -271,10 +306,12 @@ async function awayEngine(options: { codex?: boolean } = {}) {
           ] as const,
         ]),
   ]);
+  // On Windows Claude Code's stand-in is this Node, given its steps by `claudeScript`.
+  const steps = `--import=${pathToFileURL(join(folder, "claude.mjs")).href}`;
   const work = createAgentWork({
     record,
     agents,
-    env: { PATH: folder },
+    env: process.platform === "win32" ? { PATH: folder, NODE_OPTIONS: steps } : { PATH: folder },
     cwd,
     clock,
     setUp: {
