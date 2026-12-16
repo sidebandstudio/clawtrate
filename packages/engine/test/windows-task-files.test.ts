@@ -148,7 +148,7 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
     ["a late release", 4],
   ] as const) {
     it(`F-033: stops on ${when} and closes the handle even after answering`, async () => {
-      const root = tempDir("engine-search-");
+      const root = realpathSync.native(tempDir("engine-search-"));
       const held = join(root, "held");
       const resume = join(root, "resume");
       // Hold an exclusive file until the matching end. Delay one reply until the test
@@ -165,13 +165,14 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
           $n++
           if ($n -eq ${request}) {
             [IO.File]::WriteAllText('${join(root, "waiting").replaceAll("'", "''")}', 'waiting')
-            while (![IO.File]::Exists('${resume.replaceAll("'", "''")}')) { Start-Sleep -Milliseconds 10 }
+            while (![IO.File]::Exists('${resume.replaceAll("'", "''")}')) { [Threading.Thread]::Sleep(10) }
           }
           if ($op -eq 'end' -and $key -eq $opened) { $held.Dispose() }
           [Console]::Out.WriteLine("$key 1")
         }
       `);
-      const { prepareFolderReads } = await import("../src/bots/hold-windows.ts");
+      const helper = await import("../src/bots/hold-windows.ts");
+      const { holdFolder, prepareFolderReads } = helper;
       const { createBot } = await import("../src/bots/index.ts");
       const { botReaders, taskFileReaders, STILL_READING } = await import("../src/bots/work.ts");
       const { id: botId } = createBot(root, { id: "bot-1", name: "Bot", agent: "codex" });
@@ -195,6 +196,19 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
       const connection = new AbortController();
       const other = new AbortController().signal;
       const close = await prepareFolderReads();
+      // Follow the real release of the stalled folder. In the nested cases the root
+      // has already closed by the time the helper signals that it is waiting.
+      const released = Promise.withResolvers<boolean>();
+      const depth = request === 1 ? 1 : 2;
+      const hold = vi.spyOn(helper, "holdFolder").mockImplementation(async (folders) => {
+        const end = await holdFolder(folders);
+        if (!end || folders.length !== depth) return end;
+        return async () => {
+          const confirmed = await end();
+          released.resolve(confirmed);
+          return confirmed;
+        };
+      });
       const wait = vi.spyOn(Atomics, "wait");
       try {
         const search = readers["bot.workspace.search"]!(
@@ -216,14 +230,14 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
           timeout: request === 1 ? 500 : 3000,
         });
         expect(wait).not.toHaveBeenCalled();
-        expect(() => readFileSync(held)).toThrow();
+        expect(() => readFileSync(held)).toThrow(expect.objectContaining({ code: "EBUSY" }));
         writeFileSync(resume, "");
-        await vi.waitFor(() => expect(readFileSync(held)).toHaveLength(0));
-        await vi.waitFor(() =>
-          expect(tasks["task.files"]!({ taskId })).toMatchObject({
-            value: { files: [{ size: 3 }] },
-          }),
-        );
+        const timeout = setTimeout(() => released.reject(new Error("No folder release")), 5_000);
+        expect(await released.promise.finally(() => clearTimeout(timeout))).toBe(true);
+        expect(readFileSync(held)).toHaveLength(0);
+        expect(tasks["task.files"]!({ taskId })).toMatchObject({
+          value: { files: [{ size: 3 }] },
+        });
         expect(tasks["task.files.file"]!({ taskId, path })).toMatchObject({
           value: { bytes: "b25l" },
         });
@@ -231,6 +245,7 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
           value: { bytes: "b25l" },
         });
       } finally {
+        hold.mockRestore();
         wait.mockRestore();
         writeFileSync(resume, "");
         await close();
