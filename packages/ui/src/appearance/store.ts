@@ -671,7 +671,15 @@ export function createAppearanceStore(host: AppearanceHost) {
       saved,
     };
     const retained = retainsThemes(was.saved, saved);
-    if (retained && saved.length === was.saved.length) merged.saved = was.saved;
+    if (retained) {
+      // Undo holds the exact version it edited. A separate gallery addition
+      // leaves all those versions intact, even after reading storage again.
+      if (saved.length === was.saved.length) merged.saved = was.saved;
+      else {
+        const existing = new Map(was.saved.map((theme) => [theme.id, theme]));
+        merged.saved = saved.map((theme) => existing.get(theme.id) ?? theme);
+      }
+    }
     if (selectionChanged(was, merged)) themeRevision++;
     // A separate design adds to the gallery without changing the history of choices.
     const changedChoice = choiceChanged(was, merged);

@@ -1744,6 +1744,30 @@ describe("Adjust theme", () => {
     expect(here.window().store.shownTheme()).toEqual(harbour);
     expect(here.storage.get("theme-settings")).toBeUndefined();
   });
+  for (const copy of [false, true]) {
+    it(`keeps Undo for an adjusted ${copy ? "copy" : "edit"} when another window adds to the gallery`, () => {
+      const { page, here, harbour } = withHarbour();
+      const { store } = page;
+      if (copy) store.chooseTheme("iris");
+      const original = store.shownTheme();
+      store.adjustTheme(look, store.themeRevision());
+      const adjusted = store.shownTheme();
+      const pick = store.picks().at(-1)!;
+      const other = here.window();
+      other.store.saveTheme({ ...harbour, id: "", name: "Dusk" }, "gallery", "studio");
+      page.deliver();
+      expect(store.undoPick()).toBe(true);
+      const reopened = here.window().store;
+      expect(reopened.shownTheme()).toEqual(original);
+      expect(reopened.get().saved.map((entry) => entry.name)).toEqual(["Dusk", "Harbour"]);
+      other.deliver();
+      other.store.saveTheme({ ...harbour, id: "", name: "Day" }, "gallery", "studio");
+      page.deliver();
+      expect(store.restorePick(pick)).toBe(true);
+      expect(here.window().store.shownTheme()).toEqual(adjusted);
+      expect(store.get().saved.map((entry) => entry.name)).toContain("Day");
+    });
+  }
   it("does not overwrite a change from a second window, even before its event", () => {
     const { page, here } = withHarbour();
     const other = here.window();
