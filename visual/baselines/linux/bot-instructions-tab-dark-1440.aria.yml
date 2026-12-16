@@ -7,6 +7,7 @@
     - listitem:
       - heading "Bots" [level=2]
       - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
     - listitem:
       - list "Bot list":
         - listitem:
@@ -21,21 +22,30 @@
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
     - listitem:
       - heading "Tasks" [level=2]
+      - button "New task"
       - list "Otto's tasks":
         - listitem:
           - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+          - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
         - listitem:
           - button "Disk almost full on the media box"
+          - button "Settle Disk almost full on the media box"
         - listitem:
           - button "Weekly backup check, unread": Weekly backup check
+          - button "Settle Weekly backup check"
         - listitem:
           - button "Certificate renewal warning"
+          - button "Settle Certificate renewal warning"
         - listitem:
           - button "Router firmware"
+          - button "Settle Router firmware"
         - listitem:
           - button "Printer offline again"
+          - button "Settle Printer offline again"
         - listitem:
           - button "Show all 15"
+        - listitem:
+          - button "Settled"
   - status
   - button "Routines"
   - button "127.0.0.1:18789, connected. Open the gateway menu."
@@ -114,22 +124,36 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - complementary "Work":
   - separator "Work pane width"
-  - button "Back"
-  - heading "Settings" [level=2]
+  - button "Bot settings"
   - button "Close work panel"
-  - heading "Otto" [level=2]
-  - button "About changing Otto's name"
-  - paragraph: home server operations
-  - region "Bot settings":
-    - button "Back to settings"
-    - heading "Instructions" [level=3]
-    - button "About Otto's instructions"
-    - text: "How it works # How you work Keep answers short. Say what you changed and what you left. Ask before you delete anything. Personality Calm, plain and kind."
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
+  - tablist "Work":
+    - tab "Library"
+    - tab "Instructions" [selected]
+    - tab "Details"
+    - tab "Computer"
+  - tabpanel "Instructions":
+    - strong: AGENTS.md
+    - text: Applies to all tasks
+    - button "Preview formatting"
+    - button "Expand editor"
+    - textbox "Edit AGENTS.md":
+      - /placeholder: Tell Otto how to work…
+      - text: "# How you work Keep answers short. Say what you changed and what you left. Ask before you delete anything."
+    - status: Type to edit
+    - button "Cancel" [disabled]
+    - button "Save" [disabled]
+    - button "Clawtrate guidance Read only"
+    - button "Personality SOUL.md"
+    - button "Memory MEMORY.md"
   - status
 - status

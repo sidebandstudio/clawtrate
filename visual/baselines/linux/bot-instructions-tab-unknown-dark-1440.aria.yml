@@ -48,7 +48,7 @@
           - button "Settled"
   - status
   - button "Routines"
-  - button "This Mac, running."
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
@@ -124,28 +124,37 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
     - status
-    - alert:
-      - paragraph: Otto's folder is missing.
-      - paragraph: Put it back at /Volumes/Work/Clawtrate/bots/otto, or remove Otto.
-      - button "Check again"
-      - button "Remove bot…"
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
 - complementary "Work":
   - separator "Work pane width"
-  - button "Back"
-  - heading "Settings" [level=2]
+  - button "Bot settings"
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
-  - region "Bot settings":
-    - button "Back to settings"
-    - heading "Instructions" [level=3]
-    - button "About Otto's instructions"
-    - alert: Otto's folder is missing. Put it back at /Volumes/Work/Clawtrate/bots/otto, or remove Otto.
-  - status
+  - tablist "Work":
+    - tab "Library"
+    - tab "Instructions, unsaved changes" [selected]: Instructions
+    - tab "Details"
+    - tab "Computer"
+  - tabpanel "Instructions, unsaved changes":
+    - button "Back to instructions"
+    - heading "Personality" [level=3]
+    - strong: SOUL.md
+    - text: Tone and style
+    - button "Preview formatting"
+    - button "Expand editor"
+    - textbox "Edit SOUL.md":
+      - /placeholder: Describe Otto's tone and style…
+      - text: Brisk and exact.
+    - text: "Clawtrate couldn't read SOUL.md back: The gateway didn't answer. Your text is kept here. Check again only reads it."
+    - button "Check again"
+    - status: Unsaved changes
+    - button "Cancel"
+    - button "Save"
+  - status: "Personality: couldn't check"
 - status

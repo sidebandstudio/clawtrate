@@ -1,58 +1,7 @@
-- banner: Clawtrate
 - status
-- navigation "Bots":
-  - button "Search"
-  - button "Collapse sidebar"
-  - list:
-    - listitem:
-      - heading "Bots" [level=2]
-      - 'button "Sort bots: Recent activity"'
-      - button "Add a bot"
-    - listitem:
-      - list "Bot list":
-        - listitem:
-          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
-        - listitem:
-          - button "Juniper, 3 tasks, unread, research": Juniper research
-        - listitem:
-          - button "Marlow, editing": Marlow editing
-        - listitem:
-          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
-        - listitem:
-          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
-    - listitem:
-      - heading "Tasks" [level=2]
-      - button "New task"
-      - list "Otto's tasks":
-        - listitem:
-          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
-          - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
-        - listitem:
-          - button "Disk almost full on the media box"
-          - button "Settle Disk almost full on the media box"
-        - listitem:
-          - button "Weekly backup check, unread": Weekly backup check
-          - button "Settle Weekly backup check"
-        - listitem:
-          - button "Certificate renewal warning"
-          - button "Settle Certificate renewal warning"
-        - listitem:
-          - button "Router firmware"
-          - button "Settle Router firmware"
-        - listitem:
-          - button "Printer offline again"
-          - button "Settle Printer offline again"
-        - listitem:
-          - button "Show all 15"
-        - listitem:
-          - button "Settled"
-  - status
-  - button "Routines"
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
-  - button "Settings"
-- separator "Sidebar width"
 - region "Conversation":
-  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
   - button "Hide work panel" [pressed]
   - region "Transcript":
     - heading "Disk almost full on the media box" [level=1]
@@ -128,28 +77,31 @@
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
-- complementary "Work":
-  - separator "Work pane width"
-  - button "Back"
-  - heading "Settings" [level=2]
+- button "Close work panel"
+- dialog "Work":
+  - button "Bot settings"
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
-  - region "Bot settings":
-    - button "Back to settings"
-    - heading "Instructions" [level=3]
-    - button "About Otto's instructions"
-    - text: How it works
-    - textbox "How it works": "# How you work Keep answers short. Say what you changed and what you left. Ask before you delete anything."
-    - text: Personality
-    - textbox "Personality": Brisk and exact.
-    - paragraph: "Personality: changed on the gateway"
-    - text: "Personality changed on the gateway while you were editing. Your text is kept here. The gateway now has: Calm, plain and kind. Answer in the language you were asked in."
-    - button "Save mine over it"
-    - button "Use the gateway's"
-    - button "Discard changes"
-    - button "Save"
-  - status: "Personality: changed on the gateway"
+  - tablist "Work":
+    - tab "Library"
+    - tab "Instructions" [selected]
+    - tab "Details"
+    - tab "Computer"
+  - tabpanel "Instructions":
+    - strong: AGENTS.md
+    - text: Applies to all tasks
+    - button "Preview formatting"
+    - textbox "Edit AGENTS.md":
+      - /placeholder: Tell Otto how to work…
+      - text: "# How you work Keep answers short. Say what you changed and what you left. Ask before you delete anything."
+    - status: Type to edit
+    - button "Cancel" [disabled]
+    - button "Save" [disabled]
+    - button "Clawtrate guidance Read only"
+    - button "Personality SOUL.md"
+    - button "Memory MEMORY.md"
+  - status
 - status

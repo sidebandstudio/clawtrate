@@ -130,21 +130,32 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
-  - button "Back"
-  - heading "Settings" [level=2]
+  - button "Bot settings"
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
-  - region "Bot settings":
-    - button "Back to settings"
-    - heading "Instructions" [level=3]
-    - button "About Otto's instructions"
-    - text: How it works
-    - textbox "How it works": "# How you work Keep answers short. Say what you changed and what you left. Ask before you delete anything."
-    - text: Personality
-    - textbox "Personality": Calm, plain and kind.
-    - button "Save" [disabled]
-  - status
+  - tablist "Work":
+    - tab "Library"
+    - tab "Instructions, unsaved changes" [selected]: Instructions
+    - tab "Details"
+    - tab "Computer"
+  - tabpanel "Instructions, unsaved changes":
+    - button "Back to instructions"
+    - heading "Personality" [level=3]
+    - strong: SOUL.md
+    - text: Tone and style
+    - button "Preview formatting"
+    - button "Expand editor"
+    - textbox "Edit SOUL.md":
+      - /placeholder: Describe Otto's tone and style…
+      - text: Brisk and exact.
+    - text: "SOUL.md changed on the gateway while you were editing. Your text is kept here. The gateway now has: Calm, plain and kind. Answer in the language you were asked in."
+    - button "Save mine over it"
+    - button "Use the gateway's"
+    - status: Unsaved changes
+    - button "Cancel"
+    - button "Save"
+  - status: "Personality: changed on the gateway"
 - status
