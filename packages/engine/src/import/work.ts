@@ -216,6 +216,22 @@ const modelOf = (bot: OpenClawBot): string | undefined => {
 
 const botSource = (product: Product, home: OpenClawHome, bot: OpenClawBot): string =>
   `${product}:${home.id}:${bot.id}`;
+
+/**
+ * Bind the choice returned by the preview to this bot's folders. Keep botSource for the
+ * record so a fresh preview can still find a bot and its chats after a folder moves.
+ */
+function previewSource(product: Product, home: OpenClawHome, bot: OpenClawBot): string {
+  const roots = bot.copyRoots;
+  const folders = [
+    home.roots[home.dir],
+    roots?.workspace?.seen,
+    roots?.agent?.seen,
+    roots?.defaultAgent?.seen,
+    roots?.homeSkills?.seen,
+  ].map((seen) => seen && [seen.real, seen.id]);
+  return `${product}:${hash(JSON.stringify(folders)).slice(0, 16)}:${bot.id}`;
+}
 const chatSource = (bot: string, chat: OpenClawChat): string => `${bot}:${chat.key}`;
 const messageSource = (message: OpenClawMessage): string =>
   `${message.source.session ?? ""}:${message.source.seq ?? ""}`;
@@ -429,7 +445,7 @@ export function importReaders(options: {
         });
         const model = modelOf(bot);
         return {
-          source,
+          source: previewSource(found.product, home, bot),
           name: bot.name,
           ...(model === undefined ? {} : { model }),
           picture,
@@ -1027,10 +1043,10 @@ export function importEffectHandlers(options: {
             source,
             name: cut(bot.name.trim(), TITLE_MAX_CHARS) || bot.id,
             label: labelOf(bot.theme),
-            agent: typeof agent === "string" ? agent : agent[source],
+            agent: typeof agent === "string" ? agent : agent[result.source],
             picture:
               (await pictureOf(bot, result)) ??
-              (Object.hasOwn(listed, source) ? { bytes: listed[source] } : null),
+              (Object.hasOwn(listed, result.source) ? { bytes: listed[result.source] } : null),
           });
           botId = made.receipt.made[0];
           if (botId === undefined) return gone("botsRefused");
@@ -1070,14 +1086,21 @@ export function importEffectHandlers(options: {
         return end("failed", "homeUnreadable");
       }
       homeDir = home.dir;
-      const bots = home.bots.filter((bot) => chosen.has(botSource(found.product, home, bot)));
+      const bots = home.bots.filter((bot) => chosen.has(previewSource(found.product, home, bot)));
+      // Refuse the whole selection before creating anything, even if other bots still match.
+      if (bots.length !== chosen.size) return end("failed", "homeNotFound");
       progress.bots.total = bots.length;
       progress.chats.total = bots.reduce((total, bot) => total + bot.chats.length, 0);
       try {
         for (const bot of bots) {
           checkStop();
           const source = botSource(found.product, home, bot);
-          const result: ImportedBot = { source, botId: null, came: {}, left: {} };
+          const result: ImportedBot = {
+            source: previewSource(found.product, home, bot),
+            botId: null,
+            came: {},
+            left: {},
+          };
           results.push(result);
           const schedules = schedulesOf(found.product, home, bot, now());
           try {

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
   linkSync,
@@ -903,6 +903,71 @@ describe("bringing bots over", () => {
     expectNoDecoy(e);
   });
 
+  it.each(["home", "workspace", "agent", "skills", "profile"])(
+    "F-751: requires another preview when the %s folder is replaced at the same path",
+    async (part) => {
+      const root = realpathSync.native(tempDir("oc-preview-"));
+      const dir = join(root, part === "profile" ? ".hermes" : ".openclaw");
+      const paths = {
+        home: dir,
+        workspace: join(dir, "workspace"),
+        agent: join(dir, "agents/main/agent"),
+        skills: join(dir, "skills"),
+        profile: join(dir, "profiles/writer"),
+      };
+      const path = paths[part as keyof typeof paths];
+      const put = () => {
+        if (part === "profile") {
+          write(join(dir, "config.yaml"), "");
+          write(join(path, "SOUL.md"), "writer");
+        } else {
+          write(join(dir, "openclaw.json"), "{}");
+          write(join(paths.workspace, "SOUL.md"), "main");
+          write(join(paths.agent, "skills/local/SKILL.md"), "local");
+          write(join(paths.skills, "shared/SKILL.md"), "shared");
+        }
+      };
+      put();
+      const e = await engine({ home: root, env: {} });
+      const { homes } = (await ask(e.peer, "read", "import.homes", {})) as {
+        homes: { id: string }[];
+      };
+      const home = homes[0]?.id as string;
+      const preview = async () =>
+        ((await ask(e.peer, "read", "import.preview", { home })) as Preview).bots.map(
+          (bot) => bot.source,
+        );
+      const start = async (bots: string[]) => {
+        const [id] = (await ask(e.peer, "command", "import.start", {
+          home,
+          bots,
+          agent: "codex",
+        })) as string[];
+        await e.worker.drain();
+        return e.record.view((state) => state.importRow(id as string));
+      };
+      const old = await preview();
+      renameSync(path, join(root, "saved"));
+      put();
+      // A later preview must not authorize an earlier selection on another device.
+      const fresh = await preview();
+      expect(await start(old)).toMatchObject({
+        status: "failed",
+        failure: "homeNotFound",
+        bots: [],
+      });
+      expect(e.record.shell().bots).toEqual([]);
+      expect(fresh).not.toEqual(old);
+      expect(await start(fresh)).toMatchObject({ status: "done" });
+      expect(e.record.shell().bots).toHaveLength(fresh.length);
+      const ids = e.record.shell().bots.map((bot) => bot.id);
+      renameSync(path, join(root, "saved-again"));
+      put();
+      expect(await start(await preview())).toMatchObject({ status: "done" });
+      expect(e.record.shell().bots.map((bot) => bot.id)).toEqual(ids);
+    },
+  );
+
   it.each(["stable", "replaced"])(
     "uses each bot's own view of a shared workspace and agent folder when they are %s",
     async (state) => {
@@ -928,16 +993,32 @@ describe("bringing bots over", () => {
       // The first bot's chat lookup follows its file and skill reads, before the second bot.
       mkdirSync(join(dir, "agents/first/agent"), { recursive: true });
       const e = await engine({ home: root, env: { OPENCLAW_STATE_DIR: dir } });
-      const row = await importAfterPreview(e, () => {
+      // The preview and the worker must see the same pair of folders, in the same order.
+      const swapBetweenBots = (preview: boolean) => {
         pulled.afterLook = {
           path: join(dir, "agents/first/agent/openclaw-agent.sqlite"),
           run() {
             if (state === "stable") return;
             renameSync(workspace, join(root, "old-work"));
             renameSync(agentDir, join(root, "old-agent"));
-            put("replacement");
+            if (preview) put("replacement");
+            else {
+              renameSync(join(root, "new-work"), workspace);
+              renameSync(join(root, "new-agent"), agentDir);
+            }
           },
         };
+      };
+      swapBetweenBots(true);
+      const row = await importAfterPreview(e, () => {
+        expect(pulled.afterLook).toBeUndefined();
+        if (state === "replaced") {
+          renameSync(workspace, join(root, "new-work"));
+          renameSync(agentDir, join(root, "new-agent"));
+          renameSync(join(root, "old-work"), workspace);
+          renameSync(join(root, "old-agent"), agentDir);
+        }
+        swapBetweenBots(false);
       });
       expect(pulled.afterLook).toBeUndefined();
       expect(row.status).toBe("done");
@@ -1825,7 +1906,11 @@ describe("bringing bots over again after Undo", () => {
     const { homes } = (await ask(e.peer, "read", "import.homes", {})) as {
       homes: { id: string }[];
     };
-    return { e, home: homes[0]?.id as string };
+    const sourceHome = createHash("sha256")
+      .update(realpathSync.native(made.dir))
+      .digest("hex")
+      .slice(0, 16);
+    return { e: { ...e, sourceHome }, home: homes[0]?.id as string };
   }
 
   /** The app's Undo of a run: each bot the run made is removed. */
@@ -1844,7 +1929,9 @@ describe("bringing bots over again after Undo", () => {
   }
 
   /** The rows that hold a source, read from the record file: bots, tasks and check-ins. */
-  function holders(e: Engine, source: string) {
+  function holders(e: Engine & { sourceHome: string }, selection: string) {
+    // The record keeps the same source as before previews tracked folder identities.
+    const source = `openclaw:${e.sourceHome}:${selection.split(":").at(-1)}`;
     const db = new DatabaseSync(join(e.home, "record.sqlite"), { readOnly: true });
     try {
       const ids = (sql: string) =>

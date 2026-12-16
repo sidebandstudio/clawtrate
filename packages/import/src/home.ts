@@ -428,6 +428,7 @@ function readBot(
     copyRoots: {
       ...(workspace ? { workspace } : {}),
       ...("path" in agentDir ? { agent: agentDir } : {}),
+      ...(moved && "path" in standard ? { defaultAgent: standard } : {}),
       ...("path" in homeSkills ? { homeSkills } : {}),
     },
     files,

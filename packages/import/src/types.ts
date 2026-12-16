@@ -168,7 +168,12 @@ export type OpenClawBot = {
   workspace?: string;
   agentDir?: string;
   /** Each source as this bot saw it. The same path can change between bots or roles. */
-  copyRoots?: { workspace?: CopyRoot; agent?: CopyRoot; homeSkills?: CopyRoot };
+  copyRoots?: {
+    workspace?: CopyRoot;
+    agent?: CopyRoot;
+    homeSkills?: CopyRoot;
+    defaultAgent?: CopyRoot;
+  };
   /** The profile Hermes had active (Hermes). */
   active?: boolean;
   /** Names the bot had before (Hermes's `previous_names`). */
