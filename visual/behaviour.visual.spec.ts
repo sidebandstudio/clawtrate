@@ -425,6 +425,47 @@ test.describe("the Work pane", () => {
     await expect(page.locator(".rail")).not.toHaveAttribute("inert", "");
   });
 
+  test("Back on the bot's Settings page returns to the tab its gear was pressed on, after the pane was closed and opened again", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`, "light");
+    const work = page.getByTestId("work-panel");
+    await work.getByRole("tab", { name: "Instructions" }).click();
+    await work.getByRole("button", { name: "Bot settings" }).click();
+    await expect(work.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+    await work.getByRole("button", { name: "Close work panel" }).click();
+    await expect(work).toBeHidden();
+    await page.getByRole("button", { name: "Show work panel" }).click();
+    await expect(work.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+    await work.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(work.getByRole("tab", { name: "Instructions" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  test("Back on the bot's Settings page opened from outside the pane returns to Library, whatever tab the pane was on", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openFixture(
+      page,
+      `scene=main&${OTTO_DISK}&access=write&budget=reached&panel=open`,
+      "light",
+    );
+    const work = page.getByTestId("work-panel");
+    await work.getByRole("tab", { name: "Instructions" }).click();
+    // "Raise budget" above the composer opens the bot's settings.
+    await page.getByTestId("raise-from-composer").click();
+    await expect(work.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+    await work.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(work.getByRole("tab", { name: "Library" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
   test("Escape closes the drawer and gives focus back to the toggle", async ({ page }) => {
     await page.setViewportSize({ width: 1100, height: 800 });
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`, "light");
