@@ -91,13 +91,13 @@ import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
 import type { Panes } from "../presentation/panes.ts";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { useReduceMotion, useSheetAnimation } from "../components/motion.ts";
-import { FONTS, S, stacked, type BubblePreference, useTheme } from "../theme/index.ts";
+import { FONTS, S, stacked, type Appearance, useTheme } from "../theme/index.ts";
 
 const LICENSES_TITLE = "Licenses";
 const NOTIFICATIONS = "Notifications";
 /** Clawtrate's own notification page in iOS Settings (`openNotificationSettingsURLString`). */
 const NOTIFICATION_SETTINGS_URL = "app-settings:notifications";
-const MESSAGES = "Your messages";
+const MESSAGES = "Message color";
 const NOTIFICATION_KINDS: { kind: PushKind; label: string; line: string | null }[] = [
   { kind: "finished", label: "Task completed", line: null },
   { kind: "question", label: "Bot asks a question", line: null },
@@ -510,7 +510,7 @@ export function Settings({
   fullScreen = false,
   onStack = false,
 }: {
-  appearance: BubblePreference;
+  appearance: Appearance;
   state: Pick<
     ClawtrateState,
     | "connection"
@@ -540,6 +540,7 @@ export function Settings({
   const gatewayHeading = useRef<ComponentRef<typeof Text>>(null);
   const headingWasShown = useRef<Page | null>(null);
   const [bubbleSaveFailed, setBubbleSaveFailed] = useState(false);
+  const [recentSaveFailed, setRecentSaveFailed] = useState(false);
   const [usage, setUsage] = useState<{
     botId: string | null;
     botName?: string;
@@ -637,6 +638,7 @@ export function Settings({
     setPage(null);
     setUsage(null);
     setBubbleSaveFailed(false);
+    setRecentSaveFailed(false);
     seen();
     onClose();
   };
@@ -775,8 +777,27 @@ export function Settings({
             label={MESSAGES}
             value={appearance.bubbles === "accent" ? "Accent" : "Neutral"}
             testID="bubbles-open"
-            onPress={sample ? undefined : () => openPage("messages")}
+            onPress={() => openPage("messages")}
           />
+          <SettingsDivider />
+          <View style={switchRow}>
+            <FastModeRow
+              id="recent-on-home"
+              label="Recent on Home"
+              on={appearance.recent}
+              line={null}
+              failure={recentSaveFailed ? "This iPhone couldn't save this choice." : undefined}
+              disabled={false}
+              onSwitch={(on) => {
+                try {
+                  appearance.chooseRecent(on);
+                  setRecentSaveFailed(false);
+                } catch {
+                  setRecentSaveFailed(true);
+                }
+              }}
+            />
+          </View>
         </SettingsGroup>
         {push && <NotificationsGroup push={push} onOpen={() => openPage("notifications")} />}
         {!sample && !engine && (
