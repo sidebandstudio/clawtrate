@@ -10,6 +10,11 @@ declare module "clawtrate-desktop-view" {
   export default html;
 }
 
+declare module "clawtrate-page-host" {
+  const html: string;
+  export default html;
+}
+
 // Expo's bundler writes each `EXPO_PUBLIC_` setting the build was given into the app, where this
 // exact spelling reads it.
 declare const process: {
