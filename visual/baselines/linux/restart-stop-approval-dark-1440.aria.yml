@@ -74,9 +74,9 @@
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group:
-      - text: Not answered Delete /srv/media/cache/thumbs?
+      - text: Closed Delete /srv/media/cache/thumbs?
       - time
-      - paragraph: This can't be answered any more because the run stopped. Nothing was done.
+      - paragraph: Closed when the engine restarted.
       - group:
         - text: Hide full request
         - term: Asked by
