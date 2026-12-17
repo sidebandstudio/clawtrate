@@ -537,9 +537,16 @@ export const ARTIFACT_WORDS = {
     `This file is at ${host}, outside the gateway. Opening it leaves the app, and it may have changed since it was sent.`,
   noPreview: "There's no preview for this kind of file.",
   pictureNotDrawn: "This picture couldn't be drawn.",
-  /** Over what Clawtrate reads for a viewer: the size the gateway gave, when it gave one. */
-  tooLarge: (name: string, size: number | null) =>
-    `${name} is ${size === null ? `larger than ${LIMIT}` : formatSize(size)}. Clawtrate opens and saves files a bot hands over up to ${LIMIT}, Clawtrate's limit, so it can't be shown or saved here.`,
+  /**
+   * Over what Clawtrate reads for a viewer: the size the gateway gave, when it gave one. `saves`:
+   * the host saves it by its ids, so Save is offered beside the line.
+   */
+  tooLarge: (name: string, size: number | null, saves = false) => {
+    const sized = `${name} is ${size === null ? `larger than ${LIMIT}` : formatSize(size)}`;
+    return saves
+      ? `${sized}, too big to show here. Save it to open it in another app.`
+      : `${sized}. Clawtrate opens and saves files a bot hands over up to ${LIMIT}, Clawtrate's limit, so it can't be shown or saved here.`;
+  },
   /** Behind a page's "i" in the pane: what is not done with it, and where its links are. */
   html: "Clawtrate draws this page without running its scripts, and its links don't open from here. Source shows their addresses.",
   /** A page whose styles spent the cleaning's work (`MAX_PAGE_CLEAN_WORK`): not drawn. */

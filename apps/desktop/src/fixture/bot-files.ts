@@ -15,6 +15,7 @@ import {
   type ChatFileRead,
   type ClawtrateState,
   type EngineContext,
+  type HandedSaveResult,
   type SaveResult,
 } from "@clawtrate/core";
 import { reviewsDraftPdf } from "../../../../tools/dev-gateway/src/scripted-files.ts";
@@ -1281,8 +1282,11 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
   };
 }
 
-/** What this host saved, by name, as base64: a check reads it back. */
-export type SavedFile = { name: string; data: string };
+/**
+ * What this host saved, by name, as base64: a check reads it back. A file saved by its ids has its
+ * id and no bytes.
+ */
+export type SavedFile = { name: string; data: string; fileId?: string };
 
 /** The host's save: it says "saved" only once it has the bytes, and waits while answers are held. */
 export function botFileSave(
@@ -1295,6 +1299,20 @@ export function botFileSave(
         let binary = "";
         for (const byte of new Uint8Array(file.data)) binary += String.fromCharCode(byte);
         saved.push({ name: file.name, data: btoa(binary) });
+        resolve({ status: "saved", name: file.name });
+      }),
+    );
+}
+
+/** The host's save of a handed file by its ids, as the desktop app's on the engine: no bytes read. */
+export function botFileSaveHanded(
+  saved: SavedFile[],
+  later: (run: () => void) => void,
+): (file: { fileId: string; name: string }) => Promise<HandedSaveResult> {
+  return (file) =>
+    new Promise((resolve) =>
+      later(() => {
+        saved.push({ name: file.name, data: "", fileId: file.fileId });
         resolve({ status: "saved", name: file.name });
       }),
     );
