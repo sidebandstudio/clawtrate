@@ -897,17 +897,19 @@ export function Home({
         entries.push({ kind: "heading", id: "needs", name: "Needs you" });
         add("need", work.needs);
       }
-      if (work.all.length) {
-        entries.push({
-          kind: "heading",
-          id: "recent",
-          name: work.recent.length ? "Recent" : "",
-          more: true,
-        });
+      if (work.recent.length) {
+        entries.push({ kind: "heading", id: "recent", name: "Recent", more: true });
         add("recent", work.recent);
       }
+      // With no Recent, All tasks sits beside the Bots heading.
       if (state.bots.length || newBot)
-        entries.push({ kind: "heading", id: "bots", name: "Bots", bots: true });
+        entries.push({
+          kind: "heading",
+          id: "bots",
+          name: "Bots",
+          bots: true,
+          more: !work.recent.length && work.all.length > 0,
+        });
     }
   }
   const addChats = (bot: Bot) => {

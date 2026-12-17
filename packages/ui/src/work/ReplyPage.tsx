@@ -5,7 +5,8 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CloseIcon } from "../icons.tsx";
 import type { ReplyPage } from "../reply-markup.ts";
-import { PageFrame, useLiveFrame, useOnScreen, usePreparedPage } from "./PageFrame.tsx";
+import { useLiveFrame } from "./live-frame.ts";
+import { PageFrame, useOnScreen, usePreparedPage } from "./PageFrame.tsx";
 
 const drawing = (svg: string) =>
   "<!doctype html><style>:root{color-scheme:light dark}html,body{height:100%;margin:0}body{display:grid;place-items:center}" +

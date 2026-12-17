@@ -5,6 +5,7 @@
 // the largest text size, and Settings with the app switcher and a reinstall.
 // Each title starts with the parity rows it proves on iOS.
 
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -159,6 +160,8 @@ import {
   ENGINE_DRAFT_REPLY,
   ENGINE_FILED,
   ENGINE_FILER,
+  PAGE_PATH,
+  PAGE_TITLE,
   ENGINE_LINKED,
   ENGINE_LINKER,
   ENGINE_NOTER,
@@ -2035,6 +2038,64 @@ describe("the iOS app", () => {
       ]);
       await until("the second shared file deleted", async () => !sharedFolders().includes(again!));
       expect(containerHits([inPdf])).toEqual([0]);
+    },
+  );
+
+  it(
+    "on the engine: #3227: on iPhone, a page a bot publishes runs in the chat; its controls answer a tap, and Expand and Close keep its state",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Fennel"]));
+      // Fennel publishes a page with a switch and a count, with render_page (F-065).
+      const [fennel] = await engineBots(engine.url, engine.credential, ["Fennel"], ENGINE_FILER);
+      const key = await engineTask(engine.url, engine.credential, fennel!, "Page check");
+      await engineHandOver(engine.url, engine.credential, key, [PAGE_PATH]);
+      launch({ fresh: true, engine: true });
+      // The page's own buttons, as VoiceOver reads them in the web view.
+      const count = (n: number) => ({ text: `Count ${n}` });
+      await steps("page-inline", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${fennel}` }),
+        ...openBotTasks(fennel!),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor(lit(ENGINE_FILED), 60_000),
+        scrollTo({ id: "interactive-page-expand" }, "DOWN"),
+        waitFor(count(0), 60_000),
+        see({ id: "interactive-page-save", text: lit(`Save ${PAGE_TITLE}.html`) }),
+        tap({ text: "Reminders off" }),
+        waitFor({ text: "Reminders on" }),
+        tap(count(0)),
+        waitFor(count(1)),
+        tap(count(1)),
+        waitFor(count(2)),
+      ]);
+      await shoot("interactive-page-inline");
+      await steps("page-expanded", [
+        tap({ id: "interactive-page-expand", text: lit(`Expand ${PAGE_TITLE}`) }),
+        waitFor({ id: "interactive-page-full" }),
+        waitFor(count(2)),
+        see({ text: "Reminders on" }),
+        tap(count(2)),
+        waitFor(count(3)),
+      ]);
+      await shoot("interactive-page-expanded");
+      await steps("page-returned", [
+        tap({ id: "interactive-page-close", text: lit(`Close ${PAGE_TITLE}`) }),
+        notSee({ id: "interactive-page-full" }),
+        waitFor(count(3)),
+        see({ text: "Reminders on" }),
+        notSee({ id: "interactive-page-failed" }),
+      ]);
+      await shoot("interactive-page-returned");
+      // Restart starts it over.
+      await steps("page-restarted", [
+        tap({ id: "interactive-page-restart", text: lit(`Restart ${PAGE_TITLE}`) }),
+        waitFor(count(0)),
+        see({ text: "Reminders off" }),
+      ]);
     },
   );
 
@@ -5019,7 +5080,7 @@ describe("the iOS app", () => {
         scrollTo({ id: "bubbles-open" }, "DOWN", SETTINGS_SCROLL_MS),
         tap({ id: "bubbles-open" }),
         waitFor({ id: "messages-settings" }),
-        see("Your messages"),
+        see("Message color"),
         see({ id: "bubbles-accent" }),
       ];
       const closeChooser = [tap({ id: "settings-close" }), waitFor({ id: "home" })];
@@ -5070,7 +5131,7 @@ describe("the iOS app", () => {
         try {
           textSize("accessibility-extra-extra-extra-large");
           await steps("engine-messages-largest-title", [
-            see("Your messages"),
+            see("Message color"),
             see({ id: "bubbles-neutral" }),
           ]);
           await shoot("engine-your-messages-largest-iphone");
@@ -5089,6 +5150,48 @@ describe("the iOS app", () => {
         ...closeChooser,
       ]);
       await checkChat("accent", "engine-bubbles-restored");
+    },
+  );
+
+  it(
+    "on the engine: issue 3216: on iPhone, Home shows no Recent until Settings turns it on, with All tasks beside Bots, and keeps the choice after relaunch",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Juno"]));
+      const juno = (await engineBots(engine.url, engine.credential, ["Juno"]))[0]!;
+      const task = await engineTask(engine.url, engine.credential, juno, "Water the ferns");
+      const flip = [
+        tap({ id: "settings-button" }),
+        waitFor({ id: "settings" }),
+        scrollTo({ id: "recent-on-home" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "recent-on-home" }),
+      ];
+      const close = [tap({ id: "settings-close" }), waitFor({ id: "home" })];
+      launch({ fresh: true, engine: true, recent: false });
+      await steps("engine-recent-off", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "home-bots", text: "Bots" }, 60_000),
+        notSee({ id: "home-recent" }),
+        notSee({ id: `recent-${task}` }),
+        scrollTo({ id: "home-all" }, "DOWN"),
+      ]);
+      await shoot("engine-recent-off");
+      await steps("engine-recent-turn-on", flip);
+      await shoot("engine-recent-switch-on");
+      await steps("engine-recent-on", [
+        ...close,
+        waitFor({ id: "home-recent", text: "Recent" }, 20_000),
+        waitFor({ id: `recent-${task}` }),
+      ]);
+      await shoot("engine-recent-on");
+      launch({ engine: true, recent: false });
+      await steps("engine-recent-kept", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "home-recent", text: "Recent" }, 60_000),
+      ]);
+      await steps("engine-recent-turn-off", [...flip, ...close, notSee({ id: "home-recent" })]);
     },
   );
 
@@ -6281,6 +6384,79 @@ describe("the iOS app", () => {
       }
     },
   );
+
+  // Only on CI: the picture goes through the Mac's own pasteboard, which `simctl pbsync` copies to
+  // the device, and a run on a person's Mac would lose what they had copied.
+  if (process.env.CI)
+    it(
+      "on the engine: pastes a picture #3221: a picture copied on the Mac and pasted with the field's Paste sits above the field, the words kept",
+      { tags: ["engine"] },
+      async () => {
+        const engine = env.engine;
+        if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+        onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Ada"]));
+        const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
+        const first = "Paste the screenshot";
+        const key = await engineTask(engine.url, engine.credential, ada!, first);
+        const folder = mkdtempSync(join(tmpdir(), "clawtrate-ios-paste-"));
+        onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+        const png = join(folder, "shot.png");
+        writeFileSync(
+          png,
+          encodePng({
+            width: 8,
+            height: 8,
+            data: Uint8Array.from(
+              Array.from({ length: 64 }, () => [...rgb("#2f9e44"), 255]).flat(),
+            ),
+          }),
+        );
+        execFileSync("osascript", [
+          "-e",
+          `set the clipboard to (read (POSIX file "${png}") as «class PNGf»)`,
+        ]);
+        simctlOnce(["pbsync", "host", env.device]);
+        const field = { id: "composer-field" };
+        const task = { id: `task-${lit(key)}` };
+        const words = "Why is this full";
+        simctlOnce(["ui", env.device, "appearance", "dark"]);
+        try {
+          launch({ fresh: true, engine: true });
+          await steps("engine-paste-open", [
+            waitFor({ id: "home" }, 120_000),
+            homeRow({ id: `bot-${ada}` }),
+            ...openBotTasks(ada!),
+            waitFor(task, 60_000),
+            tap(task),
+            waitFor(field, 60_000),
+            typeInto("composer-field", words),
+          ]);
+          await steps("engine-paste-image", [
+            tap(field),
+            still,
+            {
+              repeat: {
+                times: 4,
+                while: { notVisible: "Paste" },
+                commands: [{ longPressOn: field }, still],
+              },
+            },
+            waitFor("Paste", 15_000),
+            tap("Paste"),
+            // The row's name and size are its child's words.
+            waitFor("Pasted image\\.png, .*", 30_000),
+            waitFor({ ...field, text: lit(words) }, 15_000),
+          ]);
+          await shoot("engine-paste-image", "dark");
+          // Nothing is sent until Send: the task has only the message it was made with.
+          expect(
+            (await engineSent(engine.url, engine.credential, key)).map((sent) => sent.text),
+          ).toEqual([first]);
+        } finally {
+          simctlOnce(["ui", env.device, "appearance", "light"]);
+        }
+      },
+    );
 
   it(
     "on the engine: sends a file: a picture and a Markdown file from Files go with a thread-link chip on one message, its card shows both, and the engine's message names the linked task",
