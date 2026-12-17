@@ -19,7 +19,9 @@ import {
   type ShellBot,
   type ShellTask,
 } from "@clawtrate/engine/wire";
-import { DEFAULT_MODEL } from "./accounts.ts";
+
+/** The model an account offers first: no model named, so the agent runs its own default. */
+export const DEFAULT_MODEL = "default";
 
 const TASK_STATUS: Record<string, TaskStatus> = {
   idle: "idle",
