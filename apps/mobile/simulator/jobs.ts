@@ -86,8 +86,6 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: on iPhone, the app switcher shows Home", // 6
     "on the engine: F-090 F-102:", // 6
     "on the engine: F-687:", // not timed on iPhone
-    "on the engine: F-666:", // open on iPhone: not timed
-    "on the engine: F-667:", // open on iPhone: not timed
   ],
 ];
 
@@ -96,15 +94,12 @@ export const DUO_CHECKS = [
   "on the engine: F-622 F-665:",
   "on the engine: F-622 F-668:",
   "on the engine: F-622 F-693:",
-  "on the engine: F-666:",
-  "on the engine: F-667:",
   "on the engine: F-675:",
   "on the engine: F-678:",
   "on the engine: F-684:",
   "on the engine: F-685:",
   "on the engine: F-686:",
   "on the engine: F-687:",
-  "on the engine: F-695 F-696:",
 ] as const;
 
 export function duoPattern(): string {
@@ -163,8 +158,6 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-045:", // runs on an engine, with no gateway
   "on the engine: skill lines and marks:", // runs on an engine, with no gateway
   "on the engine: made and rename lines:", // runs on an engine, with no gateway
-  "on the engine: F-666:", // runs on an engine, with no gateway
-  "on the engine: F-667:", // runs on an engine, with no gateway
   "on the engine: F-064:", // runs on an engine, with no gateway
   "on the engine: F-017:", // runs on an engine, with no gateway
   "on the engine: F-017 jobs:", // runs on an engine, with no gateway

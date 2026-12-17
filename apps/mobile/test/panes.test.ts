@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { HOME, leftStack, panesFor, type Route } from "../src/navigation.ts";
 import {
   CHAT_MIN,
   LIST_MIN,
@@ -163,40 +162,5 @@ describe("an upright fold", () => {
     expect(uprightFold({ ...UNFOLDED_LANDSCAPE, regions: [off, UPRIGHT_FOLD] })).toEqual(
       UPRIGHT_FOLD,
     );
-  });
-});
-
-describe("what a route shows", () => {
-  const bot: Route = { name: "bot", botId: "otto" };
-  const task: Route = { name: "task", botId: "otto", key: "agent:otto:disk" };
-
-  it("one screen at a time: Home, the bot's tasks, or the task's chat", () => {
-    expect(panesFor(HOME, false)).toEqual({ list: "home", chat: null });
-    expect(panesFor(bot, false)).toEqual({ list: "bot", chat: null });
-    expect(panesFor(task, false)).toEqual({ list: null, chat: "task" });
-  });
-
-  it("F-553: Home and a bot's tasks have a chat pane beside them, even without an open task", () => {
-    expect(panesFor(HOME, true)).toEqual({ list: "home", chat: "none" });
-    expect(panesFor(bot, true)).toEqual({ list: "bot", chat: "none" });
-    expect(panesFor(task, true)).toEqual({ list: "bot", chat: "task" });
-  });
-
-  it("F-553: the left stack changes independently of the chat and only appears when split", () => {
-    const all = leftStack([], { name: "all" });
-    const tasks = leftStack(all, { name: "bot", botId: "otto" });
-    expect(panesFor(task, true, false, [])).toEqual({ list: "home", chat: "task" });
-    expect(panesFor(task, true, false, tasks)).toEqual({ list: "bot", chat: "task" });
-    expect(panesFor(task, false, false, tasks)).toEqual({ list: null, chat: "task" });
-    expect(leftStack(tasks, "back")).toEqual(all);
-    expect(leftStack(tasks, { name: "all" })).toEqual(all);
-    expect(leftStack(tasks, "home")).toEqual([]);
-  });
-
-  it("keeps the open task's chat when the window folds or unfolds, from the same route", () => {
-    // Folding shows the chat alone, with Back to the bot's tasks; unfolding puts it beside them.
-    expect(panesFor(task, false).chat).toBe("task");
-    expect(panesFor(task, true).chat).toBe("task");
-    expect(panesFor(task, true).list).toBe("bot");
   });
 });

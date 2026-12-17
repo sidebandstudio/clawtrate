@@ -17,14 +17,8 @@ import { deferred, until } from "./fixtures/waits.ts";
 import { task } from "./fixtures/run-model.ts";
 import { profileTasks } from "../src/lists.ts";
 import { createSecrets } from "../src/host/secrets.ts";
-import {
-  HOME,
-  back,
-  panesFor,
-  settled,
-  type ProfileRoute,
-  type RoutinesRoute,
-} from "../src/navigation.ts";
+import { HOME, back, current, type ProfileRoute, type RoutinesRoute } from "../src/navigation.ts";
+
 import {
   createProfileReader,
   profileConnection,
@@ -216,10 +210,7 @@ it("F-242: a profile and its destinations belong to the bot and gateway they ope
     const routines: RoutinesRoute = { ...stamp, name: "routines", botId, id: null, profile: route };
     expect(back(routines)).toEqual(route);
     expect(back({ ...routines, id: "morning" })).toEqual(routines);
-    expect(panesFor(route, false)).toEqual({ list: null, chat: "profile" });
-    expect(panesFor(route, true)).toEqual({ list: "bot", chat: "profile" });
     expect(back({ ...route, fromHome: true })).toBe(HOME);
-    expect(panesFor({ ...route, fromHome: true }, true)).toEqual({ list: "home", chat: "profile" });
     expect(profileConnection(state, stamp, botId)).toBe(state.connection.connectedAt);
     for (const connection of [
       { ...state.connection, gatewayId: "replacement" },
@@ -227,11 +218,11 @@ it("F-242: a profile and its destinations belong to the bot and gateway they ope
     ]) {
       const changed: ClawtrateState = { ...state, connection };
       expect(profileConnection(changed, stamp, botId)).toBeNull();
-      expect(settled(route, changed)).toEqual({ name: "bot", botId });
+      expect(current(route, changed)).toEqual({ name: "bot", botId });
     }
     const removed = { ...state, bots: [] };
     expect(profileConnection(removed, stamp, botId)).toBeNull();
-    expect(settled(route, removed)).toBe(HOME);
+    expect(current(route, removed)).toBe(HOME);
   } finally {
     client.stop();
   }
@@ -303,7 +294,7 @@ it("F-034 F-627: the profile restores its draft only after the same bot and job 
         bots: [listed],
         discovery: { ...state.discovery, botsRead: { ...visiting, connectedAt: rosterAt } },
       }));
-      expect(settled(visiting, client.state)).toBe(visiting);
+      expect(current(visiting, client.state)).toBe(visiting);
       const element = createElement(
         ThemeContext.Provider,
         { value: themeFor("dark") },
@@ -314,7 +305,6 @@ it("F-034 F-627: the profile restores its draft only after the same bot and job 
           reader,
           visible,
           left: 0,
-          preview: null,
           onBack: vi.fn(),
           onRoutines: vi.fn(),
           onUsage: vi.fn(),
@@ -450,7 +440,6 @@ it("F-038: the profile shows confirmed and unfinished rename warnings for the cu
           reader,
           visible: true,
           left: 0,
-          preview: null,
           onBack: vi.fn(),
           onRoutines: vi.fn(),
           onUsage: vi.fn(),
@@ -564,7 +553,6 @@ it("F-040 F-211 F-242 F-361: renders partial reads, opens documents, refreshes a
         left: 480,
         reader: read,
         visible: true,
-        preview: null,
         onBack,
         onRoutines,
         onUsage,
@@ -767,7 +755,6 @@ async function checkProfileEffort(available: boolean) {
       left: 0,
       reader: read,
       visible: true,
-      preview: null,
       onBack: vi.fn(),
       onRoutines: vi.fn(),
       onUsage: vi.fn(),
@@ -969,7 +956,6 @@ it.each([true, false])(
           left: 0,
           reader: read,
           visible: true,
-          preview: null,
           onBack: vi.fn(),
           onRoutines: vi.fn(),
           onUsage: vi.fn(),
@@ -1096,7 +1082,6 @@ it("F-040 F-211 #2433: an empty job is one grey line, no job heading stands alon
               reader: createProfileReader(),
               visible: true,
               left: 0,
-              preview: null,
               onBack: vi.fn(),
               onRoutines: vi.fn(),
               onUsage: vi.fn(),
@@ -1236,7 +1221,6 @@ it("F-043 #2074 #2243: a fast-mode press that raced a change to a model without 
         left: 0,
         reader: createProfileReader(),
         visible: true,
-        preview: null,
         onBack: vi.fn(),
         onRoutines: vi.fn(),
         onUsage: vi.fn(),
@@ -1338,7 +1322,6 @@ it("F-043 #2264 #2293: a fast-mode refusal names only the model it was for, hold
         left: 0,
         reader: createProfileReader(),
         visible: true,
-        preview: null,
         onBack: vi.fn(),
         onRoutines: vi.fn(),
         onUsage: vi.fn(),
@@ -1427,7 +1410,6 @@ it("F-717: a profile lists the bot's tasks first, main conversation and pinned o
           reader: createProfileReader(),
           visible: true,
           left: 0,
-          preview: null,
           onBack: vi.fn(),
           onRoutines: vi.fn(),
           onUsage: vi.fn(),

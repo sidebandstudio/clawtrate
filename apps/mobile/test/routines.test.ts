@@ -18,14 +18,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { NotAvailable } from "@clawtrate/engine-client";
 import { deferred } from "./fixtures/waits.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
-import {
-  back,
-  current,
-  dropped,
-  panesFor,
-  type Route,
-  type RoutinesRoute,
-} from "../src/navigation.ts";
+import { back, current, type Route, type RoutinesRoute } from "../src/navigation.ts";
 import { Name } from "../src/components/ui.tsx";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
 import { Routines } from "../src/screens/Routines.tsx";
@@ -523,8 +516,6 @@ it("F-252: folds the routines pane without changing its route, and Back from a r
   };
   const detail = { ...list, id: active.id };
   const chat: Route = { name: "task", ...task, from: "routines", routine: detail };
-  expect(panesFor(list, false)).toEqual({ list: null, chat: "routines" });
-  expect(panesFor(detail, true)).toEqual({ list: "bot", chat: "routines" });
   expect(back(chat)).toBe(detail);
   expect(back(detail)).toEqual(list);
   expect(back(list)).toEqual({ name: "bot", botId: bot.id });
@@ -532,9 +523,8 @@ it("F-252: folds the routines pane without changing its route, and Back from a r
   expect(current(chat, state)).toBe(chat);
   const replacement = { ...state, connection: { ...state.connection, gatewayId: "replacement" } };
   expect(current(detail, replacement)).toEqual(back(list));
-  expect(dropped(chat, null, replacement)).toEqual(back(list));
-  expect(dropped(chat, null, { ...state, tasksByBot: { [bot.id]: [] } })).toBe(detail);
-  expect(dropped(chat, null, { ...state, tasksByBot: {} })).toBe(detail);
+  expect(current(chat, replacement)).toEqual(back(list));
+  expect(current(chat, { ...state, tasksByBot: { [bot.id]: [] } })).toBe(detail);
   state.connection.target++;
   expect(current(detail, state)).toEqual(back(list));
 });

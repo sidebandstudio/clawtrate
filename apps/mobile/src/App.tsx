@@ -358,7 +358,7 @@ function Screens({
     if (tappedTo.name === "task")
       setKeptBot((before) => keptAfterOpening(client.store.get(), before, tappedTo.botId));
     jump(nav, tappedTo);
-  });
+  }, [tappedTo, nav, client]);
   const threadLinks = useMemo(
     () => ({
       ...homeThreadList(state, keptBot),
@@ -642,16 +642,7 @@ function Screens({
           }}
           onProfile={() => openProfile(bot.id, undefined, route)}
           setupAsk={setupAsks.forTask(task, state)}
-          onTasks={
-            task.isMain
-              ? () =>
-                  push({
-                    name: "bot",
-                    botId: bot.id,
-                    ...(route.name === "task" ? { returnTo: route } : {}),
-                  })
-              : undefined
-          }
+          onTasks={task.isMain ? () => push({ name: "bot", botId: bot.id }) : undefined}
           {...withLabel(chatBackLabel(route, task, under))}
         />
       </ThreadLinksContext.Provider>
@@ -1054,13 +1045,13 @@ function StackBack({
   navigation: ScreenNavigation;
   children: ReactNode;
 }) {
-  const [holds] = useState(() => ({ count: 0 }));
+  const holds = useRef(0);
   const hold = useCallback(() => {
-    if (holds.count++ === 0) navigation.setOptions({ gestureEnabled: false });
+    if (holds.current++ === 0) navigation.setOptions({ gestureEnabled: false });
     return () => {
-      if (--holds.count === 0) navigation.setOptions({ gestureEnabled: true });
+      if (--holds.current === 0) navigation.setOptions({ gestureEnabled: true });
     };
-  }, [holds, navigation]);
+  }, [navigation]);
   return <HoldStackBack.Provider value={hold}>{children}</HoldStackBack.Provider>;
 }
 

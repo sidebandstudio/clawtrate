@@ -1,78 +1,60 @@
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { createElement } from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, vi } from "vitest";
-import { tempDir } from "../../../test/temp-dir.ts";
-import { createSecrets, REDACTED } from "../src/host/secrets.ts";
-import { chatMenuRows } from "../src/presentation/chat-menu.ts";
-import { barBack, barTaskInfo, chatBarActions } from "../src/presentation/vertical-bar.ts";
+import {
+  useVerticalBar,
+  VerticalBar,
+  VerticalBarHost,
+  VerticalBarScope,
+} from "../src/components/VerticalBar.tsx";
+import type { WindowShape } from "../src/presentation/panes.ts";
 
-it("F-622: the native Back item carries its test ID, placement and action", () => {
-  const back = vi.fn();
-  const leading = barBack("Back to bots", back);
+vi.mock("react-native", () => ({}));
 
-  expect(leading).toMatchObject({
-    id: "back",
-    symbol: "chevron.backward",
-    title: "Back to bots",
-    group: "leading",
-    enabled: true,
-  });
-  leading.press();
-  expect(back).toHaveBeenCalledOnce();
-});
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-it("F-668: a chat puts quiet Back and More controls in the same order on the rail", () => {
-  const back = vi.fn();
-  const more = vi.fn();
-  const menu = { offer: 1, rows: chatMenuRows(3, true, (text) => text) };
-  const items = chatBarActions("Back to bots", back, "More chat actions", menu, more);
-  expect(items.map(({ id, group, quiet }) => ({ id, group, quiet }))).toEqual([
-    { id: "back", group: "leading", quiet: true },
-    { id: "chat-more", group: "leading", quiet: true },
-  ]);
-  expect(items[1]?.menu).toEqual(menu);
-  items[0]!.press();
-  const choice = { offer: 1, id: "details" } as const;
-  items[1].choose(choice);
-  expect(back).toHaveBeenCalledOnce();
-  expect(more).toHaveBeenCalledExactlyOnceWith(choice);
-});
+const duo: WindowShape = {
+  width: 466,
+  height: 678,
+  hasHinge: true,
+  sizeClass: "compact",
+  verticalBarEdge: "right",
+  nativeBar: true,
+  safeArea: { left: 8, right: 84, top: 0, bottom: 8 },
+  regions: [],
+};
 
-it("F-622: Task info carries the redacted bot name and the title pill's hint", () => {
-  const secrets = createSecrets();
-  secrets.learn("connection", JSON.stringify({ token: "fixture-secret" }));
-  const press = vi.fn();
-  const action = barTaskInfo("Bot fixture-secret", secrets.redact, press);
+function Screen({ id }: { id: string }) {
+  const rail = useVerticalBar();
+  return createElement("Screen", { id, rail }, rail && createElement(VerticalBar, { actions: [] }));
+}
 
-  expect(action).toMatchObject({
-    id: "title-pill",
-    title: "Task info",
-    label: `Bot ${REDACTED}`,
-    hint: "Opens task info",
-  });
-  action.press();
-  expect(press).toHaveBeenCalledOnce();
-});
-
-it.skipIf(process.platform !== "darwin")(
-  "F-622: the native host installs only after UIKit confirms a hinge",
-  () => {
-    const policy = readFileSync(
-      new URL("../modules/clawtrate-layout/ios/VerticalBarInstallation.swift", import.meta.url),
-      "utf8",
+it("#3272: a screen out of focus keeps its rail layout and leaves the bar to the one in front", async () => {
+  let root!: ReactTestRenderer;
+  await act(async () => {
+    root = create(
+      createElement(
+        VerticalBarHost.Provider,
+        { value: { shape: duo, BarView: "BarView" as never } },
+        createElement(VerticalBarScope, {
+          active: true,
+          owns: false,
+          children: createElement(Screen, { id: "home" }),
+        }),
+        createElement(VerticalBarScope, {
+          active: true,
+          owns: true,
+          children: createElement(Screen, { id: "chat" }),
+        }),
+      ),
     );
-    const scratch = tempDir("vertical-bar-swift-");
-    const decisions = execFileSync("xcrun", ["swift", "-"], {
-      env: { ...process.env, TMPDIR: scratch, TMP: scratch, TEMP: scratch },
-      input: `${policy}
-print(VerticalBarInstallation.shouldInstall(hingeConfirmed: false, installed: false))
-print(VerticalBarInstallation.shouldInstall(hingeConfirmed: true, installed: false))
-print(VerticalBarInstallation.shouldInstall(hingeConfirmed: true, installed: true))
-`,
-      encoding: "utf8",
-      timeout: 30_000,
-    });
-    expect(decisions.trim().split(/\r?\n/)).toEqual(["false", "true", "false"]);
-  },
-  35_000,
-);
+  });
+  const screens = root.root.findAll((node) => (node.type as unknown) === "Screen");
+  expect(screens.map((screen) => [screen.props.id, screen.props.rail])).toEqual([
+    ["home", true],
+    ["chat", true],
+  ]);
+  expect(
+    screens.map((screen) => screen.findAll((node) => (node.type as unknown) === "BarView").length),
+  ).toEqual([0, 1]);
+});

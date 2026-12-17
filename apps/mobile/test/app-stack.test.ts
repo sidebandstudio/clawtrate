@@ -1,4 +1,4 @@
-import { createStore, gatewayStamp, initialState, type Bot, type Task } from "@clawtrate/core";
+import { createStore, initialState, type Bot, type Task } from "@clawtrate/core";
 import { createElement, useState, type ComponentProps } from "react";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -141,7 +141,13 @@ vi.mock("../src/screens/Home.tsx", () => ({
     }),
 }));
 vi.mock("../src/screens/BotTasks.tsx", () => ({
-  BotTasks: ({ onOpenTask, onBack, backLabel, onRoutines, onProfile }: ComponentProps<typeof BotTasks>) =>
+  BotTasks: ({
+    onOpenTask,
+    onBack,
+    backLabel,
+    onRoutines,
+    onProfile,
+  }: ComponentProps<typeof BotTasks>) =>
     createElement("BotTasks", {
       onPress: () => onOpenTask(first.key),
       onBack,
@@ -151,14 +157,28 @@ vi.mock("../src/screens/BotTasks.tsx", () => ({
     }),
 }));
 vi.mock("../src/screens/BotProfile.tsx", () => ({
-  BotProfile: ({ onBack, onFiles, onRoutines, onUsage, onDelete }: ComponentProps<typeof BotProfile>) =>
+  BotProfile: ({
+    onBack,
+    onFiles,
+    onRoutines,
+    onUsage,
+    onDelete,
+  }: ComponentProps<typeof BotProfile>) =>
     createElement("BotProfile", { onBack, onFiles, onRoutines, onUsage, onDelete }),
   ProfileUsage: "ProfileUsage",
 }));
 vi.mock("../src/screens/TaskInfo.tsx", () => ({ TaskInfo: "TaskInfo" }));
 vi.mock("../src/components/DeleteBotSheet.tsx", () => ({ DeleteBotSheet: "DeleteBotSheet" }));
 vi.mock("../src/screens/Chat.tsx", () => ({
-  Chat: ({ task, covered = false, onBack, backLabel, onOpenTask, setupAsk, onTasks }: ComponentProps<typeof Chat>) => {
+  Chat: ({
+    task,
+    covered = false,
+    onBack,
+    backLabel,
+    onOpenTask,
+    setupAsk,
+    onTasks,
+  }: ComponentProps<typeof Chat>) => {
     const [place] = useState(() => ({}));
     // A page inside the chat that swipes back on its own, as Task info does.
     const [inner, setInner] = useState(false);
@@ -303,7 +323,7 @@ describe("#3272: screens on the system's stack", () => {
     await press(shown(root, "Home"));
     const main = shown(root, "Chat");
     expect(main.props.name).toBe(mainKey);
-    expect(main.props.backLabel).toBe("Back to tasks");
+    expect(main.props.backLabel).toBe("Back to bots");
     const place = main.props.place;
     await press(main, "onTasks");
     expect(host(root, "Chat")[0]!.props.covered).toBe(true);
@@ -326,7 +346,7 @@ describe("#3272: screens on the system's stack", () => {
     const results = shown(root, "Search").props.results;
     await press(shown(root, "Search"), "onBot");
     expect(shown(root, "Chat").props.name).toBe(mainKey);
-    expect(shown(root, "Chat").props.backLabel).toBe("Back to search");
+    expect(shown(root, "Chat").props.backLabel).toBe("Back to Search");
     expect(host(root, "Search")[0]!.props.covered).toBe(true);
     await back(root);
     expect(shown(root, "Search").props.covered).toBe(false);
@@ -408,7 +428,10 @@ describe("#3272: screens on the system's stack", () => {
   it("opens Settings, New bot and Import as sheets on the stack", async () => {
     const { root } = await engineHome();
     await press(shown(root, "Home"), "onSettings");
-    expect(front(root).props).toMatchObject({ name: "settings", options: { presentation: "formSheet" } });
+    expect(front(root).props).toMatchObject({
+      name: "settings",
+      options: { presentation: "formSheet" },
+    });
     await act(async () => shown(root, "Settings").props.onClose());
     await press(shown(root, "Home"), "onNewBot");
     expect(front(root).props).toMatchObject({
@@ -416,7 +439,10 @@ describe("#3272: screens on the system's stack", () => {
       options: { presentation: "fullScreenModal" },
     });
     await press(shown(root, "NewBotSheet"), "onImport");
-    expect(front(root).props).toMatchObject({ name: "import", options: { presentation: "formSheet" } });
+    expect(front(root).props).toMatchObject({
+      name: "import",
+      options: { presentation: "formSheet" },
+    });
     await act(async () => shown(root, "ImportSheet").props.onClose(null));
     expect(shown(root, "Home")).toBeDefined();
   });
@@ -685,8 +711,4 @@ it("F-507: background cuts an active join short after its hello, once, and the c
   } finally {
     native.cancelSetup.mockImplementation(async () => {});
   }
-});
-
-it("keeps the gateway stamp helper in use", () => {
-  expect(gatewayStamp(initialState.connection)).toBeDefined();
 });

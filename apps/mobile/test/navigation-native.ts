@@ -1,15 +1,20 @@
 // React Navigation for the App's unit tests: its real core (the router, the container, actions),
 // with a stand-in for the system's stack that draws every screen on it, the front one marked.
-import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
 import { createElement, type ReactNode } from "react";
 import type { ReactTestInstance } from "react-test-renderer";
+import type * as Native from "@react-navigation/native";
 
-type Core = typeof import("@react-navigation/native");
+type Core = typeof Native;
 
+// The core is React Navigation's own dependency, found beside its package. Node's module API is
+// loaded by name: the render typecheck leaves Node's types out (#1144).
 async function navigationCore(): Promise<Core> {
-  const native = createRequire(import.meta.url).resolve("@react-navigation/native/package.json");
-  return import(pathToFileURL(createRequire(native).resolve("@react-navigation/core")).href);
+  const { createRequire } = (await import("node:module" as string)) as {
+    createRequire: (from: string) => { resolve: (id: string) => string };
+  };
+  const here = (import.meta as unknown as { url: string }).url;
+  const native = createRequire(here).resolve("@react-navigation/native/package.json");
+  return import(createRequire(native).resolve("@react-navigation/core"));
 }
 
 export async function navigationNative() {
@@ -25,7 +30,10 @@ export async function navigationNative() {
 
 export async function navigationNativeStack() {
   const core = (await navigationCore()) as Core & {
-    useNavigationBuilder: (router: unknown, options: object) => {
+    useNavigationBuilder: (
+      router: unknown,
+      options: object,
+    ) => {
       state: { index: number; routes: { key: string; name: string }[] };
       descriptors: Record<string, { options: object; render: () => ReactNode }>;
       NavigationContent: (props: { children: ReactNode }) => ReactNode;

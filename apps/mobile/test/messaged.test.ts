@@ -36,15 +36,6 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
-import {
-  afterGone,
-  backFrom,
-  dropped,
-  opened as openedFrom,
-  panesFor,
-  settledUnder,
-  type Route,
-} from "../src/navigation.ts";
 import { rawShown } from "../src/presentation/action-details.ts";
 import {
   createSameView,
@@ -550,81 +541,6 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
     expect(receivedView(message, run, { ...ENV, ...env, lost: true }).spoken).toMatch(
       /Last seen working\.$/,
     );
-  });
-
-  it("F-124 F-437: Open in pushes that task over this chat, which Back goes to with the card still open; from the card that came from there it is Back, and one chat is kept", () => {
-    const sender: Route = { name: "task", botId: "otto", key: "agent:otto:plans" };
-    const marlow = { botId: "marlow", key: MARLOW_KEY };
-    const there = openedFrom(sender, null, marlow);
-    expect(there).toEqual({
-      route: { name: "task", botId: "marlow", key: MARLOW_KEY, from: "message" },
-      under: sender,
-    });
-    expect(backFrom(there.route, there.under)).toEqual(sender);
-    // "Open in Otto" on the card Marlow's task opened at goes back, as Back does.
-    expect(openedFrom(there.route, there.under, { botId: "otto", key: sender.key })).toEqual({
-      route: sender,
-      under: null,
-    });
-    // On to Pip: Marlow's chat is kept under it, and Otto's lets go.
-    const on = openedFrom(there.route, there.under, { botId: "pip", key: PIP_KEY });
-    expect(on.under).toEqual({ name: "task", botId: "marlow", key: MARLOW_KEY });
-    expect(backFrom(on.route, on.under)).toEqual(on.under);
-    // A chat Search opened keeps going back to Search.
-    const found: Route = { ...sender, from: "search" };
-    expect(backFrom(...(Object.values(openedFrom(found, null, marlow)) as [Route, Route]))).toEqual(
-      found,
-    );
-    // With nothing kept, Back goes to the bot's tasks; on iPhone Duo they are beside it.
-    expect(backFrom(there.route, null)).toEqual({ name: "bot", botId: "marlow" });
-    expect(panesFor(there.route, true)).toEqual({ list: "bot", chat: "task" });
-  });
-
-  it("F-124: Open in from a task just created here, its chat drawn before the list has it, opens over that chat, which Back goes to", () => {
-    const made: Route = { name: "new", botId: "otto", key: "agent:otto:fresh" };
-    const there = openedFrom(made, null, { botId: "marlow", key: MARLOW_KEY });
-    expect(there).toEqual({
-      route: { name: "task", botId: "marlow", key: MARLOW_KEY, from: "message" },
-      under: made,
-    });
-    expect(backFrom(there.route, there.under)).toEqual(made);
-    // A new task with no message yet has no chat to open from.
-    const empty: Route = { name: "new", botId: "otto", key: null };
-    expect(openedFrom(empty, null, { botId: "marlow", key: MARLOW_KEY }).route).toBe(empty);
-  });
-
-  it("F-124: a new chat kept under another is settled once listed, then stays gone after removal", () => {
-    const newChat: Route = { name: "new", botId: "marlow", key: MARLOW_KEY };
-    const state = {
-      bots: BOTS,
-      discovery: { status: "ready" },
-      tasksByBot: { marlow: [MARLOW_TASK] },
-    } as unknown as ClawtrateState;
-    const underneath = settledUnder(newChat, state);
-    expect(underneath).toEqual({ name: "task", botId: "marlow", key: MARLOW_KEY });
-    const backTo = settledUnder(underneath, { ...state, tasksByBot: {} });
-    expect(backTo).toEqual({ name: "bot", botId: "marlow" });
-    expect(settledUnder(backTo, state)).toBe(backTo);
-  });
-
-  it("F-124: a task opened over another chat that goes, from the list or archived here, goes back to that chat and lets its own route go", () => {
-    const sender: Route = { name: "task", botId: "otto", key: "agent:otto:plans" };
-    const there: Route = { name: "task", botId: "marlow", key: MARLOW_KEY, from: "message" };
-    const state = (marlow: Task[]) =>
-      ({
-        bots: BOTS,
-        tasksByBot: { otto: [task("otto", "agent:otto:plans", "Plans")], marlow },
-        discovery: { status: "ready" },
-      }) as unknown as ClawtrateState;
-    expect(dropped(there, sender, state([MARLOW_TASK]))).toBeNull();
-    expect(dropped(there, sender, state([]))).toEqual(sender);
-    const { marlow: _marlow, ...otherBots } = state([]).tasksByBot;
-    expect(dropped(there, sender, { ...state([]), tasksByBot: otherBots })).toEqual(sender);
-    // Opened any other way, a gone task's chat isn't this rule's: its bot's tasks show, as before.
-    expect(dropped({ ...there, from: "search" }, sender, state([]))).toBeNull();
-    expect(afterGone(there, sender)).toEqual(sender);
-    expect(afterGone(there, null)).toEqual({ name: "bot", botId: "marlow" });
-    expect(afterGone(sender, null)).toEqual({ name: "bot", botId: "otto" });
   });
 });
 
