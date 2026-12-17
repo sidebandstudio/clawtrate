@@ -1,4 +1,4 @@
-import { artStrength, chooseArtContrast, type ArtContrast } from "./art-contrast.ts";
+import { artStrength, chooseArtContrast, sceneCover, type ArtContrast } from "./art-contrast.ts";
 import { contrastOf, mix, luminanceOf, rgbOf, type Rgb, type Mode } from "./colour.ts";
 import {
   drawPicture,
@@ -13,6 +13,7 @@ import { FILE_LIMIT, readThemeFile, themeFileText, THEME_FILE_LINES } from "./th
 import { DEFAULT_LOOK, LOOK, type Look } from "./theme-settings.ts";
 import type { Theme } from "./themes.ts";
 import { getPicture, pictureId, putPicture } from "./wallpaper-storage.ts";
+import { framingOf, type Framing } from "./layout.ts";
 
 export const BUNDLE_LIMIT = 1_200_000;
 const PHOTO_PIXELS = 2400 * 2400;
@@ -20,7 +21,7 @@ const TOO_LARGE = "Choose a theme file smaller than 1.2 MB.";
 export const RENDER_ERROR =
   "Studio couldn't render this wallpaper. Your theme is unchanged. Try another picture.";
 
-type Paint = Pick<Theme, "light" | "dark" | "look">;
+type Paint = Pick<Theme, "light" | "dark" | "look" | "layout">;
 export function photoFile(value: unknown) {
   if (typeof value !== "string" || value.length > WALLPAPER_LIMIT) throw new Error(UNREADABLE);
   const header = /^data:(image\/(?:png|jpeg));base64,/.exec(value);
@@ -56,6 +57,20 @@ function surface(bg: Rgb, bed: Rgb, through: number, opacity: number, dark: bool
   return { dark, rows, row, worst: luminanceOf(bed) };
 }
 
+// An empty chat shows the picture at 0.85 behind its message box; replies only ever see less.
+const EMPTY_CHAT = 0.85;
+// How much of the picture shows under a surface: a cover picture at its usual opacity, or, with a
+// layout, the most of it the frame can show (several crops of it can overlap).
+const shown = (
+  look: Look | undefined,
+  step: ArtContrast,
+  framing: Framing | null,
+  opacity: number,
+) =>
+  framing
+    ? sceneCover(look, step, framing, opacity === EMPTY_CHAT)
+    : opacity * artStrength(look, step);
+
 function appearance(theme: Paint, mode: Mode, preview: boolean) {
   const t = themeTokens(theme[mode], mode, "accent");
   const bg = rgbOf(t["--bg-pane"]!);
@@ -77,24 +92,29 @@ function appearance(theme: Paint, mode: Mode, preview: boolean) {
   const surfaces = (
     [
       ["--bg-bubble", 0.06, 0.74],
-      ["--bg-raised", 0.02, 0.85],
+      ["--bg-raised", 0.02, EMPTY_CHAT],
     ] as const
   ).map(([key, through, opacity]) => {
     const bed = rgbOf(t[key]!);
-    // A live preview can pick any of the three strengths. Measure each distinct
-    // blend in the same pass. Normal loads only need the current and quiet levels.
+    // A live preview can pick any of the three strengths, framed or not. Measure each
+    // distinct blend in the same pass. Normal loads only need the current and quiet levels.
     const levels = new Map<number, ReturnType<typeof surface>>();
-    const strengths = preview
-      ? LOOK.depth.map((depth) => artStrength({ ...DEFAULT_LOOK, depth }, "original"))
-      : [artStrength(theme.look, "original"), artStrength(theme.look, "quiet")];
-    for (const strength of new Set(strengths))
-      levels.set(strength, surface(bg, bed, through, opacity * strength, dark));
+    const covers = preview
+      ? LOOK.depth.flatMap((depth) =>
+          ([null, "sides", "full"] as const).map((framing) =>
+            shown({ ...DEFAULT_LOOK, depth }, "original", framing, opacity),
+          ),
+        )
+      : (["original", "quiet"] as const).map((step) =>
+          shown(theme.look, step, framingOf(theme.layout), opacity),
+        );
+    for (const cover of new Set(covers)) levels.set(cover, surface(bg, bed, through, cover, dark));
     const opaque = luminanceOf(bed);
     const paper =
       key === "--bg-bubble" ? luminanceOf(rgbOf(mix(t[key]!, t["--accent"]!, 0.05))) : opaque;
-    return { levels, opaque, paper };
+    return { levels, opaque, paper, opacity };
   });
-  function readable(step: ArtContrast, look: Look | undefined) {
+  function readable(step: ArtContrast, look: Look | undefined, framing: Framing | null) {
     return (
       solidReadable &&
       surfaces.every((s) => {
@@ -103,7 +123,7 @@ function appearance(theme: Paint, mode: Mode, preview: boolean) {
             ? s.opaque
             : look?.finish === "paper"
               ? s.paper
-              : s.levels.get(artStrength(look, step))!.worst;
+              : s.levels.get(shown(look, step, framing, s.opacity))!.worst;
 
         return (
           (dark ? (faintest + 0.05) / (worst + 0.05) : (worst + 0.05) / (faintest + 0.05)) >= 4.5
@@ -130,12 +150,12 @@ function measurePicture(theme: Paint, pixels: Uint8ClampedArray, preview: boolea
       sample.worst = sample.dark ? Math.max(sample.worst, lum) : Math.min(sample.worst, lum);
     }
   }
-  return (look: Look | undefined) =>
-    chooseArtContrast((step) => modes.find((m) => !m.readable(step, look))?.mode);
+  return (look: Look | undefined, framing: Framing | null) =>
+    chooseArtContrast((step) => modes.find((m) => !m.readable(step, look, framing))?.mode);
 }
 
 export function checkPixelsOverTheme(theme: Paint, pixels: Uint8ClampedArray) {
-  return measurePicture(theme, pixels, false)(theme.look);
+  return measurePicture(theme, pixels, false)(theme.look, framingOf(theme.layout));
 }
 
 async function drawWallpaper(url: string) {
