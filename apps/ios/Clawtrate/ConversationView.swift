@@ -1,11 +1,16 @@
 import ClawtrateKit
 import SwiftUI
+import os
 
-/// What a task keeps while its screen is rebuilt, such as when an iPhone Duo opens or folds. It is
-/// not observed, so typing and scrolling don't redraw the screens around the conversation.
+/// "Open task": from a task's screen appearing to its newest message on screen, which the checks time.
+let signposter = OSSignposter(subsystem: "dev.clawtrate.mobile", category: "conversation")
+
+/// What outlives a task's screen, which is rebuilt when an iPhone Duo opens or folds. It is not
+/// observed, so typing doesn't redraw the screens around the conversation.
 final class Kept {
   var drafts: [String: String] = [:]
-  var positions: [String: ScrollPosition] = [:]
+  /// The task opened last and not yet on screen.
+  var opening: OSSignpostIntervalState?
 }
 
 /// A task's conversation: the transcript anchored at its end, and the composer under it.
@@ -15,7 +20,6 @@ struct ConversationView: View {
   let task: TaskRow?
   let kept: Kept
   @State private var draft: String
-  @State private var position: ScrollPosition
   /// The newest message is in view: a growing reply or the keyboard keeps it there. Otherwise both
   /// leave what is being read where it is.
   @State private var atEnd = true
@@ -28,8 +32,6 @@ struct ConversationView: View {
     self.task = task
     self.kept = kept
     _draft = State(initialValue: kept.drafts[taskKey] ?? "")
-    _position = State(
-      initialValue: kept.positions[taskKey] ?? ScrollPosition(idType: String.self, edge: .bottom))
   }
 
   private var chat: ChatModel? { core.chat?.taskKey == taskKey ? core.chat : nil }
@@ -40,12 +42,7 @@ struct ConversationView: View {
       .safeAreaInset(edge: .bottom, spacing: 0) { composer }
       .navigationTitle(chat?.title ?? task?.title ?? "")
       .navigationBarTitleDisplayMode(.inline)
-      .onAppear {
-        // A screen rebuilt for a new posture finds its task already open, and keeps it as it is.
-        if core.chat?.taskKey != taskKey { core.open(taskKey: taskKey) }
-      }
       .onChange(of: draft) { kept.drafts[taskKey] = draft }
-      .onChange(of: position) { kept.positions[taskKey] = position }
   }
 
   @ViewBuilder private var content: some View {
@@ -74,24 +71,36 @@ struct ConversationView: View {
     }
   }
 
+  // shortcut: a `scrollPosition` binding made the transcript land short of its end and go blank
+  // when the keyboard opened (iOS 26.5), so the place in a long task isn't kept when an iPhone Duo
+  // opens or folds; try it again on a later iOS.
   private func transcript(_ items: [ChatItem]) -> some View {
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: Theme.space4) {
-        ForEach(items) { item in
-          MessageView(item: item)
+    ScrollViewReader { proxy in
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: Theme.space4) {
+          ForEach(items) { item in
+            MessageView(item: item)
+              .onAppear {
+                guard let interval = kept.opening, item.id == items.last?.id else { return }
+                signposter.endInterval("Open task", interval)
+                kept.opening = nil
+              }
+          }
         }
+        .padding(.horizontal, Theme.space4)
+        .padding(.vertical, Theme.space3)
       }
-      .scrollTargetLayout()
-      .padding(.horizontal, Theme.space4)
-      .padding(.vertical, Theme.space3)
+      // What you send is shown, even from far up the task.
+      .onChange(of: items.last?.id) {
+        guard let last = items.last, last.kind == .sent, !atEnd else { return }
+        withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(last.id, anchor: .bottom) }
+      }
     }
-    .scrollPosition($position, anchor: .bottom)
     .defaultScrollAnchor(.bottom)
     .defaultScrollAnchor(atEnd ? .bottom : .top, for: .sizeChanges)
     .scrollDismissesKeyboard(.interactively)
     .onScrollGeometryChange(for: Bool.self) { geometry in
-      geometry.contentOffset.y + geometry.containerSize.height - geometry.contentInsets.bottom
-        >= geometry.contentSize.height - 32
+      geometry.visibleRect.maxY - geometry.contentInsets.bottom >= geometry.contentSize.height - 32
     } action: { _, isAtEnd in
       atEnd = isAtEnd
     }
@@ -128,9 +137,6 @@ struct ConversationView: View {
     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard canSend else { return }
     draft = ""
-    if !atEnd {
-      withAnimation(reduceMotion ? nil : .default) { position.scrollTo(edge: .bottom) }
-    }
     Task {
       do { try await core.send(text, to: taskKey) } catch { draft = text }
     }

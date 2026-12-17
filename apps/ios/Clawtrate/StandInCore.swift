@@ -37,12 +37,14 @@ final class StandInCore: Core {
   }
 
   func open(taskKey: String) {
+    // Back to the task already on screen: its messages are current, so nothing reloads.
+    if chat?.taskKey == taskKey, chat?.loading == false { return }
     guard let row = row(taskKey) else { return chat = nil }
     let bot = Sample.bots.first { $0.id == row.botId }?.name ?? ""
     chat = ChatModel(
       taskKey: taskKey, botName: bot, title: row.title, items: [], running: row.working,
       loading: true)
-    update(taskKey) { $0.unread = false }
+    if row.unread { update(taskKey) { $0.unread = false } }
     // The engine takes a moment to send a task's messages; the screen shows the preview meanwhile.
     opening?.cancel()
     opening = Task {

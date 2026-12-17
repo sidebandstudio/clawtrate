@@ -43,9 +43,10 @@ enum Theme {
 }
 
 extension Color {
-  init(light: UInt32, _ lightAlpha: CGFloat = 1, dark: UInt32, _ darkAlpha: CGFloat = 1) {
+  // SwiftUI resolves colours off the main thread too, so the provider must not be main-actor bound.
+  nonisolated init(light: UInt32, _ lightAlpha: CGFloat = 1, dark: UInt32, _ darkAlpha: CGFloat = 1) {
     self.init(
-      uiColor: UIColor { traits in
+      uiColor: UIColor { @Sendable traits in
         let (hex, alpha) = traits.userInterfaceStyle == .dark ? (dark, darkAlpha) : (light, lightAlpha)
         return UIColor(
           red: CGFloat(hex >> 16 & 0xff) / 255, green: CGFloat(hex >> 8 & 0xff) / 255,

@@ -47,6 +47,12 @@ struct RootView: View {
           }
         }
         .navigationSplitViewStyle(.balanced)
+        // Here, not in the task's screen: a new posture rebuilds that screen, and the task stays open.
+        .onChange(of: selection) {
+          guard let key = selection else { return }
+          kept.opening = signposter.beginInterval("Open task")
+          core.open(taskKey: key)
+        }
       }
     }
     .font(Theme.body)

@@ -68,12 +68,14 @@ final class ClawtrateUITests: XCTestCase {
   func testOpensATaskAndSwipesBack() throws {
     let app = launch()
     try XCTSkipIf(isSplit(app), "Swipe-back is the stack's, on a phone or a folded Duo")
-    _ = open(app, "Flaky check on the Duo")
-    XCTAssert(app.navigationBars["Flaky check on the Duo"].exists)
+    // An unread task: opening it marks it read, which changes the list while the page moves in.
+    _ = open(app, "Battery chemistry survey")
+    Thread.sleep(forTimeInterval: 1.5)
+    XCTAssert(app.navigationBars["Battery chemistry survey"].exists, "the task stays open")
     let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5))
     edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
     XCTAssert(app.navigationBars["Clawtrate"].waitForExistence(timeout: 5), "Home after the swipe")
-    XCTAssert(app.navigationBars["Flaky check on the Duo"].waitForNonExistence(timeout: 5))
+    XCTAssert(app.navigationBars["Battery chemistry survey"].waitForNonExistence(timeout: 5))
   }
 
   func testOpensTheLongTaskAtItsEnd() {
@@ -88,18 +90,21 @@ final class ClawtrateUITests: XCTestCase {
     let options = XCTMeasureOptions()
     options.invocationOptions = [.manuallyStart, .manuallyStop]
     options.iterationCount = 5
-    measure(metrics: [XCTClockMetric()], options: options) {
+    // The clock includes XCUITest's own taps and queries; the signpost is the app's own time, from
+    // the task's screen appearing to its newest message on screen (ConversationView.swift).
+    let opening = XCTOSSignpostMetric(
+      subsystem: "dev.clawtrate.mobile", category: "conversation", name: "Open task")
+    measure(metrics: [XCTClockMetric(), opening], options: options) {
       let row = element(app, "Release notes")
       XCTAssert(row.waitForExistence(timeout: 10))
       startMeasuring()
       row.tap()
       XCTAssert(lastMessage(app).waitForExistence(timeout: 10))
       stopMeasuring()
-      if split {
-        element(app, "Plan the beta").tap()
-      } else {
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-      }
+      // Another task in between, so the next round loads the long one afresh.
+      if !split { app.navigationBars.buttons.element(boundBy: 0).tap() }
+      _ = open(app, "Plan the beta")
+      if !split { app.navigationBars.buttons.element(boundBy: 0).tap() }
       XCTAssert(lastMessage(app).waitForNonExistence(timeout: 5))
     }
   }
@@ -138,7 +143,7 @@ final class ClawtrateUITests: XCTestCase {
       .press(
         forDuration: 0.05,
         thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)),
-        withVelocity: .slow, thenHoldForDuration: 0.1)
+        withVelocity: .fast, thenHoldForDuration: 0)
     XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard closed")
   }
 
