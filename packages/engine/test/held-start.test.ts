@@ -59,7 +59,7 @@ import { openDatabase, RecordTooNewError, SCHEMA_VERSION } from "../src/schema.t
 import { runStatus } from "../src/serve.ts";
 import { PortTakenError, startEngine, type StartEngineOptions } from "../src/start.ts";
 import { sendBack } from "../src/update.ts";
-import { BEFORE_ENGINE_CALLS } from "./helpers.ts";
+import { BEFORE_LAST_MIGRATION } from "./helpers.ts";
 import { manualClock, owner, SECRET } from "./socket.ts";
 
 const CHILD = fileURLToPath(new URL("./held-start-child.ts", import.meta.url));
@@ -115,7 +115,7 @@ function oldHome(): { home: string; record: string; before: Record<string, strin
   writeFileSync(record, "", { mode: 0o600 });
   openDatabase(record).close();
   const db = new DatabaseSync(record);
-  db.exec(`${BEFORE_ENGINE_CALLS} UPDATE meta SET value = '${BEFORE}' WHERE key = 'schema_version';
+  db.exec(`${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${BEFORE}' WHERE key = 'schema_version';
     INSERT OR REPLACE INTO meta (key, value) VALUES ('${OPENED_KEY}', '${BEFORE}');`);
   db.close();
   return { home, record, before: rowsAt(record) };

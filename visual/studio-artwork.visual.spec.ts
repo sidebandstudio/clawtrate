@@ -9,6 +9,7 @@ import {
   settingsPage,
   SIZES,
 } from "./fixture.ts";
+import { fullDesign, interfaceDesign } from "../packages/ui/test/studio-design.ts";
 import { themeInUse } from "./theme-helpers.ts";
 
 test.beforeEach(async ({ page }) => enableExtended(page));
@@ -305,7 +306,7 @@ test("No remains in force for Surprise me and never asks for artwork", async ({ 
   await control.getByRole("button", { name: "No", exact: true }).click();
   await card.getByRole("button", { name: "Surprise me" }).click();
   await expect(card.getByRole("button", { name: "Stop creating theme" })).toBeVisible();
-  await answer(page, MIDNIGHT);
+  await answer(page, { ...MIDNIGHT, ...fullDesign });
   await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
   expect((await request(page)).illustration).toBeUndefined();
   await expect(control.getByRole("button", { name: "No", exact: true })).toHaveAttribute(
@@ -394,7 +395,7 @@ test("a reference keeps the local wallpaper until a new Yes discloses both actio
   await ask(card, "Match the colours");
   const colours = await request(page);
   expect(colours.images).toHaveLength(1);
-  await answer(page, MIDNIGHT);
+  await answer(page, { ...MIDNIGHT, ...interfaceDesign });
   await expect(card.getByText("Updated and saved My wallpaper.")).toBeVisible();
   expect((await request(page)).illustration).toBeUndefined();
   const before = await saved();
