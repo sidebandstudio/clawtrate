@@ -257,7 +257,10 @@ function filesUnder(folder: string): Record<string, Buffer> {
   return files;
 }
 
-/** What the record holds of a task: its messages and work items. */
+/**
+ * What the record holds of a task: its messages and work items, each with the engine's mark where
+ * it has one (an imported item never has).
+ */
 function taskOf(e: Engine, task: ShellTask) {
   const { messages, items, turns } = e.record.snapshot(task.id);
   return {
@@ -266,7 +269,11 @@ function taskOf(e: Engine, task: ShellTask) {
     status: task.status,
     messages: messages.map((message) => `${message.role}: ${message.text}`),
     ordinals: messages.map((message) => message.ordinal),
-    items: items.map((item) => `${item.title} ${item.status}: ${String(item.detail)}`),
+    items: items.map(
+      (item) =>
+        `${item.title} ${item.status}: ${String(item.detail)}` +
+        (item.engineTool === undefined ? "" : ` [engine: ${item.engineTool}]`),
+    ),
     turns: turns.map((turn) => turn.status),
   };
 }
