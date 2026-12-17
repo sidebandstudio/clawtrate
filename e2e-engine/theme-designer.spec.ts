@@ -209,14 +209,18 @@ test("Studio, gallery and chat show the same drawing through art and type edits 
   });
   await expect(html).toHaveAttribute("data-look-density", "compact");
   await page.keyboard.press("Escape");
+  // The theme's layout frames the scene; the frame is cropped from this drawing.
   const drawing = page.locator(".conversation .chat-landscape canvas");
-  await expect(drawing).toBeVisible();
+  const frame = page.locator(".conversation .chat-landscape > .scene-frame");
+  await expect(frame).toBeVisible();
+  await expect(drawing).toBeAttached();
   const pixel = await center(drawing);
   expect(pixel[0]).toBeGreaterThan(225);
   expect(pixel[2]).toBeLessThan(30);
   await page.reload();
   await expect(html).toHaveAttribute("data-look-font", "mono");
-  await expect(drawing).toBeVisible();
+  await expect(frame).toBeVisible();
+  await expect(drawing).toBeAttached();
   expect(await center(drawing)).toEqual(pixel);
 });
 

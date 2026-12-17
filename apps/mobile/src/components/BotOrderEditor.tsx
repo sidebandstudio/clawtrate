@@ -1,4 +1,5 @@
 import type { Bot, SidebarOrderGroup } from "@clawtrate/core";
+import { impactAsync, ImpactFeedbackStyle, selectionAsync } from "expo-haptics";
 import { useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
@@ -16,6 +17,10 @@ import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
 import { HandleIcon } from "./icons.tsx";
 import { Txt } from "./ui.tsx";
+
+// Haptics reject on some devices; a missed tick isn't worth an unhandled rejection.
+const impact = (style: ImpactFeedbackStyle) => void impactAsync(style).catch(() => {});
+const tick = () => void selectionAsync().catch(() => {});
 
 export type OrderGroup = Pick<SidebarOrderGroup, "section"> & { bots: Bot[] };
 
@@ -152,13 +157,19 @@ function OrderRow({
     onBegin: ({ absoluteY }) => {
       start.set(absoluteY);
       drag.set({ id, dy: 0, target: id });
+      scheduleOnRN(impact, ImpactFeedbackStyle.Medium);
     },
     onUpdate: ({ absoluteY }) => {
       const dy = absoluteY - start.value;
-      drag.set({ id, dy, target: ids[targetAt(dy)]! });
+      const target = ids[targetAt(dy)]!;
+      if (target !== drag.value?.target) scheduleOnRN(tick);
+      drag.set({ id, dy, target });
     },
     onFinalize: ({ absoluteY, canceled }) => {
-      if (!canceled) scheduleOnRN(move, targetAt(absoluteY - start.value));
+      if (!canceled) {
+        scheduleOnRN(move, targetAt(absoluteY - start.value));
+        scheduleOnRN(impact, ImpactFeedbackStyle.Light);
+      }
       drag.set(null);
     },
   });

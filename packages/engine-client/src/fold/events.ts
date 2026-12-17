@@ -259,6 +259,7 @@ export const PROJECT: Record<string, Projector> = {
       turnId: typeof payload.turnId === "string" ? payload.turnId : null,
       fromBot: null,
       file: payload.file as Message["file"],
+      ...(typeof payload.fromTask === "string" ? { fromTask: payload.fromTask } : {}),
       files: [],
       links: [],
       checkInId: null,

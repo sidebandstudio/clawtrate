@@ -151,11 +151,12 @@
     - button "Previous file"
     - text: File 10 of 12
     - button "Next file"
-    - button "Playback speed, 1×" [expanded]: 1×
-    - menu "Playback speed":
-      - menuitemradio "0.5×"
-      - menuitemradio "1×" [checked]
-      - menuitemradio "1.5×"
-      - menuitemradio "2×"
+    - region "trail-tone.wav":
+      - button "Playback speed, 1×" [expanded]: 1×
+      - menu "Playback speed":
+        - menuitemradio "0.5×"
+        - menuitemradio "1×" [checked]
+        - menuitemradio "1.5×"
+        - menuitemradio "2×"
   - status
 - status

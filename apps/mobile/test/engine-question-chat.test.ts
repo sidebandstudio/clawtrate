@@ -7,6 +7,7 @@
 // behind the turn until the card is answered. Every name and text is invented.
 
 import { toBase64 } from "@clawtrate/core";
+import { notificationAsync } from "expo-haptics";
 import { cloneElement, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -113,6 +114,7 @@ const ASKING: ScriptStep[] = [
 const AFTER: ScriptStep[] = [{ type: "say", pieces: ["Noted."] }];
 
 beforeEach(() => {
+  vi.mocked(notificationAsync).mockClear();
   native.sheets = [];
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 });
@@ -373,9 +375,12 @@ describe("a bot's question card in a chat on the engine", () => {
     chat.held.hold();
     await press(one(renderer, "send"));
     await settle(() => chat.sent("request.answer").length === 1);
+    expect(notificationAsync).not.toHaveBeenCalled();
     expect(close.props.disabled).toBe(true);
     await press(close);
     await act(() => chat.held.release());
+    await settle(() => vi.mocked(notificationAsync).mock.calls.length > 0);
+    expect(notificationAsync).toHaveBeenCalledExactlyOnceWith("success");
     await settle(() => transcript().questions[0]?.status === "answered");
     expect(one(renderer, "composer-field").props.value).toBe("");
     expect(all(renderer, "send")).toHaveLength(0);
@@ -467,6 +472,10 @@ describe("a bot's question card in a chat on the engine", () => {
       });
       await settle(() => transcript().approvals[0]?.status === status);
       expect(chat.sent("request.answer")).toMatchObject([{ answer: { optionId } }]);
+      await settle(() => vi.mocked(notificationAsync).mock.calls.length > 0);
+      expect(notificationAsync).toHaveBeenCalledExactlyOnceWith(
+        decision === "deny" ? "warning" : "success",
+      );
       expect(all(renderer, "approval-approve")).toHaveLength(0);
       expect(all(renderer, "approval-deny")).toHaveLength(0);
       const folded = one(renderer, "approval-folded");

@@ -657,7 +657,7 @@ test.describe("the Files tab", () => {
     await expect(row(page, "usage.png")).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("heading", { name: "disk-2026-11-16.md" })).toBeFocused();
+    await expect(page.getByTestId("file-reader").locator(".reader-body")).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(row(page, "disk-2026-11-16.md")).toBeFocused();
     await expect(page.getByTestId("work-panel")).toBeVisible();
@@ -742,7 +742,7 @@ test.describe("from a step to its file, and back", () => {
     await expect(page.locator(".reader-source").getByRole("button")).toHaveCount(0);
   });
 
-  test("F-152: Open file on a write step opens Files on the file's Changes, and focus goes to its name", async ({
+  test("F-152: Open file on a write step opens Files on the file's Changes, and focus goes to its preview", async ({
     page,
   }) => {
     await page.setViewportSize({ width: WIDE.width, height: WIDE.height });
@@ -760,7 +760,7 @@ test.describe("from a step to its file, and back", () => {
       "aria-selected",
       "true",
     );
-    await expect(page.getByRole("heading", { name: "disk-2026-11-16.md" })).toBeFocused();
+    await expect(page.getByTestId("file-reader").locator(".reader-body")).toBeFocused();
     await expect(page.getByRole("tab", { name: "Changes" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -820,7 +820,7 @@ test.describe("on a phone", () => {
     const box = (await work.boundingBox())!;
     expect(box.width).toBe(PHONE.width);
     await openRow(page, "disk-2026-11-16.md");
-    await expect(page.getByRole("heading", { name: "disk-2026-11-16.md" })).toBeFocused();
+    await expect(page.getByTestId("file-reader").locator(".reader-body")).toBeFocused();
     await page.getByRole("button", { name: "Back to this task's files" }).click();
     await expect(row(page, "disk-2026-11-16.md")).toBeFocused();
     // The rows take touch sizes.

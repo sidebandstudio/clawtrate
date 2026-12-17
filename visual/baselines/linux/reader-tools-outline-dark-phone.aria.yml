@@ -108,20 +108,21 @@
       - menuitem "What was moved, level 2": What was moved
       - menuitem "What is left, level 2": What is left
       - menuitem "How to undo it, level 2": How to undo it
-    - heading "Cleanup report" [level=1]
-    - paragraph: The media box was at 94% and is now at 61%.
-    - heading "What filled the disk" [level=2]
-    - paragraph: The first look at the disk took most of the evening. Each folder was measured twice, the numbers went into this note, and they were checked again in the morning before anything was moved or removed.
-    - heading "The transcode cache" [level=3]
-    - paragraph: The count of the cache took most of the evening. Each folder was measured twice, the numbers went into this note, and they were checked again in the morning before anything was moved or removed.
-    - heading "Container images" [level=3]
-    - paragraph: The list of images took most of the evening. Each folder was measured twice, the numbers went into this note, and they were checked again in the morning before anything was moved or removed.
-    - heading "What was moved" [level=2]
-    - paragraph: The move of the cache took most of the evening. Each folder was measured twice, the numbers went into this note, and they were checked again in the morning before anything was moved or removed.
-    - paragraph: The check after the move took most of the evening. Each folder was measured twice, the numbers went into this note, and they were checked again in the morning before anything was moved or removed.
-    - heading "What is left" [level=2]
-    - paragraph: The list of what is left took most of the evening. Each folder was measured twice, the numbers went into this note, and they were checked again in the morning before anything was moved or removed.
-    - heading "How to undo it" [level=2]
-    - paragraph: The note on undoing took most of the evening. Each folder was measured twice, the numbers went into this note, and they were checked again in the morning before anything was moved or removed.
+    - region "cleanup-report.md":
+      - heading "Cleanup report" [level=1]
+      - paragraph: The media box was at 94% and is now at 61%.
+      - heading "What filled the disk" [level=2]
+      - paragraph: The first look at the disk took most of the evening. Each folder was measured twice, the numbers went into this note, and they were checked again in the morning before anything was moved or removed.
+      - heading "The transcode cache" [level=3]
+      - paragraph: The count of the cache took most of the evening. Each folder was measured twice, the numbers went into this note, and they were checked again in the morning before anything was moved or removed.
+      - heading "Container images" [level=3]
+      - paragraph: The list of images took most of the evening. Each folder was measured twice, the numbers went into this note, and they were checked again in the morning before anything was moved or removed.
+      - heading "What was moved" [level=2]
+      - paragraph: The move of the cache took most of the evening. Each folder was measured twice, the numbers went into this note, and they were checked again in the morning before anything was moved or removed.
+      - paragraph: The check after the move took most of the evening. Each folder was measured twice, the numbers went into this note, and they were checked again in the morning before anything was moved or removed.
+      - heading "What is left" [level=2]
+      - paragraph: The list of what is left took most of the evening. Each folder was measured twice, the numbers went into this note, and they were checked again in the morning before anything was moved or removed.
+      - heading "How to undo it" [level=2]
+      - paragraph: The note on undoing took most of the evening. Each folder was measured twice, the numbers went into this note, and they were checked again in the morning before anything was moved or removed.
   - status
 - status

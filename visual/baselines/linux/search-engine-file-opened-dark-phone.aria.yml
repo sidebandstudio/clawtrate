@@ -113,17 +113,18 @@
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
-    - heading "Disk on the media box, Nov 16" [level=1]
-    - list:
-      - listitem: Disk was 94% full at 5:31 PM; 61% after the move.
-      - listitem: "Largest: /var/lib/transcode-cache, about 180 GB."
-      - listitem: "Then: container images, about 40 GB; rotated logs, about 6 GB."
-    - heading "Changed" [level=2]
-    - list:
-      - listitem:
-        - text: Moved the transcode cache to
-        - code: transcode-cache.old
-        - text: .
-      - listitem: To undo, move it back.
+    - region "disk-2026-11-16.md":
+      - heading "Disk on the media box, Nov 16" [level=1]
+      - list:
+        - listitem: Disk was 94% full at 5:31 PM; 61% after the move.
+        - listitem: "Largest: /var/lib/transcode-cache, about 180 GB."
+        - listitem: "Then: container images, about 40 GB; rotated logs, about 6 GB."
+      - heading "Changed" [level=2]
+      - list:
+        - listitem:
+          - text: Moved the transcode cache to
+          - code: transcode-cache.old
+          - text: .
+        - listitem: To undo, move it back.
   - status
 - status
