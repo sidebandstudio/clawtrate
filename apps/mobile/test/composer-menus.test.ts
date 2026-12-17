@@ -839,7 +839,8 @@ describe('the "/" menu on iPhone, on the engine (F-071)', () => {
     await focus(drawn);
     await typeAt(drawn, "/");
     await waitFor(() => reads().length === 2);
-    await flush();
+    // Her read's answer comes from the engine: in its own time, not in a fixed one.
+    await waitFor(() => all(drawn, "composer-menu-empty").length === 1);
     expect(textOf(one(drawn, "composer-menu-empty"))).toBe("No matches");
     for (const each of chat.me.hold.frames.splice(0)) each.deliver();
     chat.me.hold.when = null;
