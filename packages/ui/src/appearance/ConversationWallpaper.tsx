@@ -4,6 +4,7 @@ import type { Theme } from "./themes.ts";
 import { artStrength, ART_CONTRAST, type ArtContrast } from "./art-contrast.ts";
 import { loadWallpaper } from "./wallpaper.ts";
 import { Wallpaper } from "./Wallpaper.tsx";
+import { SceneFrame } from "./SceneFrame.tsx";
 import "./wallpaper.css";
 
 export function ConversationWallpaper({ sceneAllowed }: { sceneAllowed: boolean }) {
@@ -46,6 +47,7 @@ function LocalPicture({ theme }: { theme: Theme }) {
       style={{ "--picture-strength": artStrength(theme.look, drawing.step) } as CSSProperties}
     >
       <img alt="" src={drawing.url} />
+      <SceneFrame picture={drawing.url} />
     </div>
   );
 }

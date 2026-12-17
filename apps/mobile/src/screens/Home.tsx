@@ -9,8 +9,6 @@ import { LIST_WORDS, listNote } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { useCallback, useContext, useEffect, useRef, useState, type ReactElement } from "react";
 import {
-  Animated,
-  Easing,
   LayoutAnimation,
   Pressable,
   StyleSheet,
@@ -28,6 +26,12 @@ import { Avatar } from "../components/Avatar.tsx";
 import { ChatMenuHost } from "../components/ChatMenuButton.tsx";
 import { useBotActions, type HeldBot } from "../components/BotActions.tsx";
 import { ChevronIcon, HouseIcon } from "../components/icons.tsx";
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { useReduceMotion } from "../components/motion.ts";
 import { loadFolded, toggleFolded, UNFOLDED_KEY } from "../folded.ts";
 import { READS_STORE } from "../reads-store.ts";
@@ -314,21 +318,18 @@ function ChatsToggle({ bot, open, onToggle }: { bot: Bot; open: boolean; onToggl
   const { c } = useTheme();
   const { redact } = useRuntime();
   const reduce = useReduceMotion(true);
-  const [turn] = useState(() => new Animated.Value(open ? 1 : 0));
+  const turn = useSharedValue(open ? 1 : 0);
   // Turns only when the person folds or unfolds, not when Reduce Motion is first read.
   const turned = useRef(open);
   useEffect(() => {
     if (turned.current === open) return;
     turned.current = open;
-    if (reduce) turn.setValue(open ? 1 : 0);
-    else
-      Animated.timing(turn, {
-        toValue: open ? 1 : 0,
-        duration: CHATS_MS,
-        easing: Easing.out(Easing.quad),
-        useNativeDriver: true,
-      }).start();
+    const next = open ? 1 : 0;
+    turn.set(
+      reduce ? next : withTiming(next, { duration: CHATS_MS, easing: Easing.out(Easing.quad) }),
+    );
   }, [open, reduce, turn]);
+  const turning = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.get() * 90}deg` }] }));
   return (
     <Pressable
       testID={`chats-toggle-${redact(bot.id)}`}
@@ -345,13 +346,7 @@ function ChatsToggle({ bot, open, onToggle }: { bot: Bot; open: boolean; onToggl
         backgroundColor: pressed ? c["bg-hover"] : "transparent",
       })}
     >
-      <Animated.View
-        style={{
-          transform: [
-            { rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "90deg"] }) },
-          ],
-        }}
-      >
+      <Animated.View style={turning}>
         <ChevronIcon size={12} color={c["text-faint"]} />
       </Animated.View>
     </Pressable>

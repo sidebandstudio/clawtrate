@@ -264,7 +264,12 @@ for (const rate of [6, 30]) {
     await cdp.send("Emulation.setCPUThrottlingRate", { rate });
     await answer(page, MIDNIGHT);
     await expect(page.getByTestId("theme-exchange")).toContainText("Midnight Gold");
-    await expect(canvas).toBeVisible();
+    // The drawn theme comes with a layout: its scene shows framed, drawn from this canvas. The
+    // picture is encoded once for the frame, which takes seconds at 30x.
+    await expect(page.locator(".conversation .chat-landscape > .scene-frame")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(canvas).toBeAttached();
     const still = () =>
       canvas.evaluate((node: HTMLCanvasElement) => {
         const layer = node.parentElement!;

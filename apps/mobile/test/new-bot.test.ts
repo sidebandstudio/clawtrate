@@ -70,6 +70,9 @@ vi.mock("react-native", () => ({
   View: "View",
   useWindowDimensions: () => dimensions,
 }));
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Creature.tsx", () => ({ Creature: () => null }));
 vi.mock("../src/components/CreaturePicker.tsx", async (actual) => ({
