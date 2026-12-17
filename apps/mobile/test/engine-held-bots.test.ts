@@ -93,7 +93,16 @@ vi.mock("react-native", async () => {
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
   };
 });
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("expo-clipboard", () => ({
   setStringAsync: async (text: string) => !!native.copied.push(text),

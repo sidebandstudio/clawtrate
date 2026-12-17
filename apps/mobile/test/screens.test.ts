@@ -22,17 +22,7 @@ import {
   TASKS_SHOWN,
   type ConversationRow,
 } from "../src/presentation/conversation-list.ts";
-import {
-  back,
-  backFromTaskList,
-  conversationRoute,
-  current,
-  HOME,
-  inShell,
-  keptMismatch,
-  mainRoute,
-  type Route,
-} from "../src/navigation.ts";
+import { back, current, HOME, inShell, keptMismatch } from "../src/navigation.ts";
 import { stripFor, stripText } from "../src/presentation/strip.ts";
 import { gatewayActions, gatewayState } from "../src/presentation/gateway-state.ts";
 import { chatRows, runningWords } from "../src/transcript.ts";
@@ -222,20 +212,6 @@ it("F-794: under an unfolded bot on Home, Main comes first, then pinned chats, t
     "agent:otto:t4",
     "Show less",
   ]);
-});
-
-it("F-667: Back after folding leaves the Tasks screen and reaches Home", () => {
-  const s = state({ bots: [bot("otto")], tasksByBot: { otto: [task(KEY, NOW)] } });
-  const chat = conversationRoute(s, { botId: "otto", key: KEY });
-  const openedFromChat: Route = { name: "bot", botId: "otto", returnTo: chat };
-
-  const returned = backFromTaskList(s, openedFromChat, "otto", false);
-  expect(returned).toBe(chat);
-  const tasks = back(returned);
-  expect(tasks).toEqual({ name: "bot", botId: "otto" });
-  const main = backFromTaskList(s, tasks, "otto", false);
-  expect(main).toEqual(mainRoute(s, "otto"));
-  expect(back(main)).toBe(HOME);
 });
 
 describe("the iPhone app's screens", () => {

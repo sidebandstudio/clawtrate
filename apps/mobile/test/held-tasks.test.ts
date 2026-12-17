@@ -133,7 +133,16 @@ vi.mock("react-native", async () => {
     },
   };
 });
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("expo-clipboard", () => ({
   setStringAsync: async (text: string) => {
     native.copied.push(text);
@@ -1200,7 +1209,7 @@ it("F-022: the open engine task stays unread through a reply and a re-render", a
   const { chat, disk } = made;
   const drawn = await draw(made, { openKey: disk });
   await choose((await hold(drawn, disk))!, "Mark as unread");
-  await settle(() => chat.sent("task.mark").length > 0);
+  await settle(() => chat.task().unread === true);
   await made.pace.next();
   await settle(() => chat.task().status === "done");
   expect(chat.sent("task.mark")).toEqual([{ taskId: disk, unread: true }]);

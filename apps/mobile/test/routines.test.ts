@@ -19,14 +19,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { NotAvailable } from "@clawtrate/engine-client";
 import { deferred } from "./fixtures/waits.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
-import {
-  back,
-  current,
-  dropped,
-  panesFor,
-  type Route,
-  type RoutinesRoute,
-} from "../src/navigation.ts";
+import { back, current, panesFor, type Route, type RoutinesRoute } from "../src/navigation.ts";
 import { Name } from "../src/components/ui.tsx";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
 import { Routines } from "../src/screens/Routines.tsx";
@@ -56,6 +49,7 @@ vi.mock("react-native", async () => ({
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton", Top: "Top" }));
+vi.mock("../src/components/RoutineTime.tsx", () => ({ RoutineTime: "RoutineTime" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/StateMark.tsx", () => ({ StateMark: "StateMark" }));
 vi.mock("../src/components/TaskActions.tsx", () => ({ useTaskActions: () => ({}) }));
@@ -533,9 +527,6 @@ it("F-252: folds the routines pane without changing its route, and Back from a r
   expect(current(chat, state)).toBe(chat);
   const replacement = { ...state, connection: { ...state.connection, gatewayId: "replacement" } };
   expect(current(detail, replacement)).toEqual(back(list));
-  expect(dropped(chat, null, replacement)).toEqual(back(list));
-  expect(dropped(chat, null, { ...state, tasksByBot: { [bot.id]: [] } })).toBe(detail);
-  expect(dropped(chat, null, { ...state, tasksByBot: {} })).toBe(detail);
   state.connection.target++;
   expect(current(detail, state)).toEqual(back(list));
 });

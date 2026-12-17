@@ -89,6 +89,8 @@ import { Providers, PROVIDERS_TITLE } from "./Providers.tsx";
 import { EngineUpdateSheet } from "../components/EngineUpdateSheet.tsx";
 import {
   UPDATE_ENGINE,
+  updateAsked,
+  updateEnded,
   updateView,
   workingBots,
   type UpdatePress,
@@ -514,6 +516,7 @@ export function Settings({
   onOpenBot,
   layout,
   fullScreen = false,
+  onStack = false,
 }: {
   appearance: Appearance;
   state: Pick<
@@ -529,6 +532,8 @@ export function Settings({
   now: number;
   layout?: Panes;
   fullScreen?: boolean;
+  /** A sheet screen on the app's stack, not a modal of its own. */
+  onStack?: boolean;
   visible: boolean;
   onClose: () => void;
   /** A bot tapped on Providers: Settings closes on it. */
@@ -566,14 +571,8 @@ export function Settings({
   const update = state.engineUpdate;
   const phase = update?.phase;
   const manage = engine === true && !sample && connection.canAdmin;
-  // Whether an update was asked for: only that says why it failed, never a check alone.
-  const asked =
-    update?.phase === "failed" || update?.phase === "current"
-      ? update.asked === true
-      : phase !== undefined && phase !== "checking" && phase !== "available";
-  const result =
-    asked &&
-    (phase === "failed" || phase === "current" || phase === "updated" || phase === "rolled-back");
+  const asked = updateAsked(update);
+  const result = updateEnded(update);
   const machine = engine ? redact(phoneMachine(connection, engineSession)) : undefined;
   const updateWords =
     manage && machine !== undefined && update && (phase !== "failed" || asked)
@@ -1083,7 +1082,7 @@ export function Settings({
     </View>
   );
   // Keep the same Settings tree while the Duo moves its controls into or out of the rail.
-  if (inline) return visible ? content : null;
+  if (inline || onStack) return visible ? content : null;
   return (
     <Modal
       supportedOrientations={SHEET_TURNS}
