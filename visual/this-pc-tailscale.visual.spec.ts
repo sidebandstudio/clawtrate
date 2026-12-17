@@ -434,6 +434,27 @@ for (const size of WIDTHS)
           expect(await sentOf(page, "phoneTailscaleCode")).toBe(1);
         });
 
+    test("a reopened sheet can ask for a secure address while Tailscale answers the closed sheet", async ({
+      page,
+    }) => {
+      const shown = await sheet(page, "off", "dark");
+      await hold(page);
+      await shown.getByRole("button", { name: "Turn on" }).click();
+      await page.keyboard.press("Escape");
+      await expect(shown).toHaveCount(0);
+      await page.getByTestId("this-mac-phone").getByRole("button", { name: "Make a code" }).click();
+      await shown.getByRole("button", { name: "Have a secure address?" }).click();
+      const field = shown.getByRole("textbox");
+      await field.fill("https://desk.example.net");
+      await field.press("Enter");
+      expect(await sentOf(page, "phoneAddressCode")).toBe(1);
+      await release(page);
+      await expect(page.getByTestId("tailscale-sharing")).toBeVisible();
+      await expect(shown.getByTestId("phone-leads")).toContainText("desk.example.net");
+      expect(await sentOf(page, "phoneTailscaleCode")).toBe(1);
+      expect(await sentOf(page, "phoneAddressCode")).toBe(1);
+    });
+
     for (const action of ["Try again", "Cancel", "switch target"])
       test(`on This PC, the shell says off before Turn off fails, then ${action}`, async ({
         page,

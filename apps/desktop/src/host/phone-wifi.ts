@@ -152,26 +152,25 @@ export async function removePhone(
   }
 }
 
-/**
- * Whether `engine` is still the engine `engineId` names, on the connection it had when asked (its
- * target and welcome), with its owner's grant and a tunnel, while `caller` is still the page that
- * asked: checked before each call to it, and before its answer is given.
- */
-export function tailscaleTarget(engine: OwnerEngine, engineId: string, caller: () => boolean) {
+/** The same page and owner connection, and for Tailscale the engine the sheet named. */
+function phoneTarget(engine: OwnerEngine, caller: () => boolean, tunnelFor?: string) {
   const asked = engine.state?.connection;
   return (): boolean => {
     const connection = engine.state?.connection;
+    // A fixed owner without connection state can answer only Wi-Fi and typed addresses.
+    if (!asked) return !connection && tunnelFor === undefined && caller();
     return (
       caller() &&
       connection !== undefined &&
       connection.status === "connected" &&
       connection.engine === true &&
-      connection.gatewayId === engineId &&
-      asked !== undefined &&
+      connection.gatewayId !== null &&
+      connection.gatewayId === asked.gatewayId &&
       connection.target === asked.target &&
       connection.hello === asked.hello &&
       connection.scopes.includes("owner") &&
-      connection.tunnel !== undefined
+      (tunnelFor === undefined ||
+        (connection.gatewayId === tunnelFor && connection.tunnel !== undefined))
     );
   };
 }
@@ -291,15 +290,30 @@ export function phoneWifiHost(engine: OwnerEngine, shown?: ShownView): PhoneWifi
   const unfollow = engine.onDevicePaired(({ codeId, deviceId }) => {
     if (made.has(codeId)) keep(joined, deviceId);
   });
-  // Leaving this machine cancels the request even if the window switches back before the
-  // engine answers. Turning off sharing cancels it too, without taking the route down.
+  // All three ways to make a code share a generation. A new request, leaving this machine
+  // (even briefly) or turning off sharing invalidates the old one without undoing the route.
   let tailscale = false;
   let generation = 0;
   let turningOffSharing = 0;
   const unwatch = shown?.subscribe(() => {
-    if (tailscale && !shown.isLocal()) generation += 1;
+    if (!shown.isLocal()) generation += 1;
   });
   const local = (caller: () => boolean) => () => caller() && (shown?.isLocal() ?? true);
+  const make = async <T extends PhoneWifiCode | PhoneTailscaleCode>(
+    caller: () => boolean,
+    request: (current: () => boolean) => Promise<T>,
+    refused: T,
+    tunnelFor?: string,
+  ): Promise<T> => {
+    const target = phoneTarget(engine, local(caller), tunnelFor);
+    const started = ++generation;
+    const current = () => generation === started && turningOffSharing === 0 && target();
+    const answer = await request(current);
+    // A call already sent can still make a code. Neither return its link nor keep its id.
+    if (!current()) return refused;
+    if (answer.kind === "made" && answer.codeId !== undefined) keep(made, answer.codeId);
+    return answer;
+  };
   const oneAtATime = async <T>(busy: T, work: () => Promise<T>): Promise<T> => {
     if (tailscale) return busy;
     tailscale = true;
@@ -310,17 +324,10 @@ export function phoneWifiHost(engine: OwnerEngine, shown?: ShownView): PhoneWifi
     }
   };
   return {
-    async code(caller) {
-      const answer = await phoneWifiCode(engine, caller);
-      if (answer.kind === "made" && answer.codeId !== undefined) keep(made, answer.codeId);
-      return answer;
-    },
+    code: (caller) => make(caller, (current) => phoneWifiCode(engine, current), { kind: "failed" }),
     on: (caller) => wifiOn(engine, caller),
-    async addressCode(address, caller) {
-      const answer = await phoneAddressCode(engine, address, caller);
-      if (answer.kind === "made" && answer.codeId !== undefined) keep(made, answer.codeId);
-      return answer;
-    },
+    addressCode: (address, caller) =>
+      make(caller, (current) => phoneAddressCode(engine, address, current), { kind: "failed" }),
     async remove(deviceId, caller) {
       if (!joined.has(deviceId)) return { kind: "failed" };
       const answer = await removePhone(engine, deviceId, caller);
@@ -337,19 +344,17 @@ export function phoneWifiHost(engine: OwnerEngine, shown?: ShownView): PhoneWifi
       }
     },
     tailscaleCode: (engineId, caller) =>
-      oneAtATime({ kind: "failed", reason: "busy" }, async () => {
-        const target = tailscaleTarget(engine, engineId, local(caller));
-        const started = generation;
-        const answer = await phoneTailscaleCode(
-          engine,
-          () => generation === started && turningOffSharing === 0 && target(),
-        );
-        if (answer.kind === "made" && answer.codeId !== undefined) keep(made, answer.codeId);
-        return answer;
-      }),
+      oneAtATime({ kind: "failed", reason: "busy" }, () =>
+        make(
+          caller,
+          (current) => phoneTailscaleCode(engine, current),
+          { kind: "failed", reason: "refused" },
+          engineId,
+        ),
+      ),
     tailscaleOff: (engineId, caller) =>
       oneAtATime({ kind: "failed", reason: "busy" }, () =>
-        tailscaleOff(engine, tailscaleTarget(engine, engineId, local(caller))),
+        tailscaleOff(engine, phoneTarget(engine, local(caller), engineId)),
       ),
     stop() {
       unfollow();

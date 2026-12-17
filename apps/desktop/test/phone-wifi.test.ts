@@ -648,6 +648,173 @@ describe("#2112: With Tailscale, on the desktop host", () => {
   });
 });
 
+describe("#2112: a new phone code on this computer", () => {
+  const page = () => true;
+  const address = "https://desk.example.net";
+  const typed = { ...tunnelMade("desk.example.net"), codeId: "typed" };
+  const on = { result: "on", host: TAILNET };
+
+  it.each(["tunnel.on", "lan.on"])(
+    "a typed address on a reopened sheet replaces the request waiting for %s",
+    async (step) => {
+      const route = Promise.withResolvers<unknown>();
+      const { engine, calls, paired } = tailscaleEngineOf({
+        [step]: () => route.promise,
+        "device.code.create": () => typed,
+        "device.revoke": () => null,
+      });
+      const pending = step === "lan.on" ? engine.code(page) : engine.tailscaleCode(ENGINE_ID, page);
+      expect(await engine.addressCode(address, page)).toMatchObject({
+        kind: "made",
+        codeId: "typed",
+      });
+      route.resolve(step === "lan.on" ? listening() : on);
+      expect((await pending).kind).toBe("failed");
+      expect(calls).toEqual([
+        [step, {}],
+        ["device.code.create", { host: typed.host }],
+      ]);
+      paired("typed", "phone");
+      expect(await engine.remove("phone", page)).toEqual({ kind: "removed" });
+    },
+  );
+
+  const addressCode = { type: "phoneAddressCode", address } as const;
+  it.each([
+    { first: tailscaleCode, next: addressCode, old: tunnelMade(), fresh: typed },
+    { first: addressCode, next: tailscaleCode, old: typed, fresh: tunnelMade() },
+  ])(
+    "a late answer to $first.type never replaces the next code or permits removal",
+    async ({ first, next, old, fresh }) => {
+      const late = Promise.withResolvers<unknown>();
+      const { engine, calls, paired } = tailscaleEngineOf({
+        "tunnel.on": () => on,
+        "device.code.create": vi.fn().mockReturnValueOnce(late.promise).mockReturnValue(fresh),
+        "device.revoke": () => null,
+      });
+      const pending = answerPhoneWifiCommand(first, engine, page);
+      await vi.waitFor(() => expect(calls.at(-1)?.[0]).toBe("device.code.create"));
+      expect(await answerPhoneWifiCommand(next, engine, page)).toMatchObject({
+        kind: "made",
+        codeId: fresh.codeId,
+      });
+      late.resolve(old);
+      expect((await pending).kind).toBe("failed");
+      paired(old.codeId, "old");
+      expect(await engine.remove("old", page)).toEqual({ kind: "failed" });
+      expect(
+        calls.filter(([kind]) => kind === "device.code.create").map(([, args]) => args),
+      ).toEqual([{ host: old.host }, { host: fresh.host }]);
+      paired(fresh.codeId, "new");
+      expect(await engine.remove("new", page)).toEqual({ kind: "removed" });
+    },
+  );
+
+  for (const [method, step] of [
+    ["Wi-Fi", "lan.on"],
+    ["Wi-Fi", "device.code.create"],
+    ["typed address", "device.code.create"],
+  ] as const) {
+    it.each([
+      "switch away and back",
+      "change target",
+      "reconnect",
+      "lose ownership",
+      "change engine",
+      "close the page",
+      "turn off sharing",
+    ])(`discards the ${method} request if we %s during ${step}`, async (change) => {
+      const hold = Promise.withResolvers<void>();
+      const code = method === "Wi-Fi" ? made() : typed;
+      const { engine, calls, window, connection, paired } = tailscaleEngineOf({
+        "lan.on": async () => {
+          if (step === "lan.on") await hold.promise;
+          return listening();
+        },
+        "device.code.create": async () => {
+          await hold.promise;
+          return code;
+        },
+        "sharing.off": () => null,
+        "device.revoke": () => null,
+      });
+      let open = true;
+      const caller = () => open;
+      const pending =
+        method === "Wi-Fi" ? engine.code(caller) : engine.addressCode(address, caller);
+      await vi.waitFor(() => expect(calls.at(-1)?.[0]).toBe(step));
+      if (change === "switch away and back") {
+        window.show("other");
+        window.show("this");
+      }
+      if (change === "change target") connection({ target: 4 });
+      if (change === "reconnect") connection({ hello: 8 });
+      if (change === "change engine") connection({ gatewayId: "engine-2" });
+      if (change === "lose ownership") connection({ scopes: ["read"] });
+      if (change === "close the page") open = false;
+      if (change === "turn off sharing") await engine.sharingOff(page);
+      hold.resolve();
+      expect(await pending).toEqual({ kind: "failed" });
+      paired(code.codeId, "phone");
+      expect(await engine.remove("phone", page)).toEqual({ kind: "failed" });
+      expect(calls.filter(([kind]) => kind === "device.code.create")).toHaveLength(
+        step === "lan.on" ? 0 : 1,
+      );
+    });
+  }
+
+  it("asks only on this computer, including when it offers Wi-Fi without a tunnel", async () => {
+    const { engine, calls, connection, window } = tailscaleEngineOf({
+      "lan.on": listening,
+      "device.code.create": vi.fn().mockReturnValueOnce(made()).mockReturnValue(typed),
+    });
+    connection({ tunnel: undefined });
+    window.show("other");
+    expect(await engine.code(page)).toEqual({ kind: "failed" });
+    expect(await engine.addressCode(address, page)).toEqual({ kind: "failed" });
+    expect(calls).toEqual([]);
+    window.show("this");
+    expect(await engine.code(page)).toMatchObject({ kind: "made" });
+    expect(await engine.addressCode(address, page)).toMatchObject({ kind: "made" });
+    expect(calls).toEqual([
+      ["lan.on", {}],
+      ["device.code.create", { lan: true }],
+      ["device.code.create", { host: typed.host }],
+    ]);
+  });
+
+  it.each(["off", "failed"])(
+    "sharing shutdown blocks every method and lets a fresh request through after %s",
+    async (result) => {
+      const code = Promise.withResolvers<unknown>();
+      const off = Promise.withResolvers<void>();
+      const { engine, calls, paired } = tailscaleEngineOf({
+        "device.code.create": () => code.promise,
+        "sharing.off": () => off.promise,
+        "device.revoke": () => null,
+      });
+      const pending = engine.addressCode(address, page);
+      const stopping = engine.sharingOff(page);
+      code.resolve(typed);
+      expect(await pending).toEqual({ kind: "failed" });
+      paired(typed.codeId, "phone");
+      expect(await engine.remove("phone", page)).toEqual({ kind: "failed" });
+      expect(await engine.code(page)).toEqual({ kind: "failed" });
+      expect(await engine.addressCode(address, page)).toEqual({ kind: "failed" });
+      expect(await engine.tailscaleCode(ENGINE_ID, page)).toEqual({
+        kind: "failed",
+        reason: "refused",
+      });
+      expect(calls.map(([kind]) => kind)).toEqual(["device.code.create", "sharing.off"]);
+      if (result === "off") off.resolve();
+      else off.reject(new Error());
+      expect(await stopping).toEqual({ kind: result });
+      expect(await engine.addressCode(address, page)).toMatchObject({ kind: "made" });
+      expect(calls).toHaveLength(3);
+    },
+  );
+});
+
 /** One DER element. */
 function der(tag: number, ...parts: Buffer[]): Buffer {
   const body = Buffer.concat(parts);
