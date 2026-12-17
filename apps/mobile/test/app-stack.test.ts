@@ -1,5 +1,12 @@
 import { createStore, gatewayStamp, initialState, type Bot, type Task } from "@clawtrate/core";
-import { createElement, useContext, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  createElement,
+  useContext,
+  useEffect,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EngineSocket } from "@clawtrate/engine-client";
@@ -36,6 +43,8 @@ const native = vi.hoisted(() => ({
   /** The notification tap that launched the app, and the one listening for taps since. */
   launchTap: null as Tap | null,
   tapped: null as ((tap: Tap) => void) | null,
+  /** How many times a Duplicate sheet was mounted. */
+  duplicateSheets: 0,
 }));
 
 vi.mock("@react-navigation/native", async () =>
@@ -122,6 +131,10 @@ vi.mock("../src/screens/NewBot.tsx", () => ({ NewBotSheet: "NewBotSheet" }));
 vi.mock("../src/components/BotCopy.tsx", async (load) => ({
   ...(await load<object>()),
   ImportSheet: "ImportSheet",
+  DuplicateSheet: ({ bot }: { bot: Bot }) => {
+    useEffect(() => void (native.duplicateSheets += 1), []);
+    return createElement("DuplicateSheet", { bot });
+  },
 }));
 vi.mock("../src/components/ui.tsx", () => ({ Button: "Button" }));
 vi.mock("../src/components/icons.tsx", () => ({ ChevronIcon: "ChevronIcon" }));
@@ -133,6 +146,7 @@ vi.mock("../src/screens/Home.tsx", () => ({
     selectedKey,
     onOpenBeside,
     onOpenBot,
+    onDuplicate,
     onOpenChat,
     onNewBot,
     onSearch,
@@ -144,6 +158,7 @@ vi.mock("../src/screens/Home.tsx", () => ({
     return createElement("Home", {
       rail,
       onPress: () => onOpenBot("spruce"),
+      onDuplicate: () => onDuplicate(bot),
       work,
       firstBot,
       besideChat,
@@ -1287,4 +1302,32 @@ it("#3272: open Duo Home controls move from the rail to the top beside a chat", 
   await back(root);
   expect(host(root, "Home")[0]!.props.rail).toBe(true);
   expect(host(root, "NoChat")).toHaveLength(1);
+});
+
+it("#3321: unfolding and folding back keeps the bot's task list", async () => {
+  const renderer = await engineHome();
+  const { root } = renderer;
+  await press(shown(root, "Home"));
+  await press(shown(root, "Chat"), "onTasks");
+  native.shape = duo;
+  await act(async () => renderer.update(createElement(App, {})));
+  native.shape = { ...duo, sizeClass: "compact", width: 466 };
+  await act(async () => renderer.update(createElement(App, {})));
+  expect(shown(root, "BotTasks")).toBeDefined();
+  await back(root);
+  expect(shown(root, "Chat").props.name).toBe(mainKey);
+  await back(root);
+  expect(shown(root, "Home")).toBeDefined();
+});
+
+it("#3321: unfolding and folding back keeps the Duplicate sheet open", async () => {
+  const renderer = await engineHome();
+  const { root } = renderer;
+  await press(shown(root, "Home"), "onDuplicate");
+  native.shape = duo;
+  await act(async () => renderer.update(createElement(App, {})));
+  native.shape = { ...duo, sizeClass: "compact", width: 466 };
+  await act(async () => renderer.update(createElement(App, {})));
+  expect(host(root, "DuplicateSheet")[0]!.props.bot).toBe(bot);
+  expect(native.duplicateSheets).toBe(1);
 });

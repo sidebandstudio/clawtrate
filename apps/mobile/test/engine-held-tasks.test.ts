@@ -14,7 +14,7 @@ import type { Task } from "@clawtrate/core";
 import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import type * as TaskMenu from "../../../packages/ui/src/task-menu.ts";
 import { isActive } from "../../../packages/ui/src/task-menu.ts";
-import { createElement } from "react";
+import { createElement, Fragment } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, peer, stamp, type Peer } from "../../../packages/engine-client/test/engine.ts";
@@ -845,4 +845,51 @@ describe("Pin and Unpin on the engine (F-715)", () => {
     await settle(() => all(lost.renderer, "task-notice-text").length === 1);
     expect(notice(lost.renderer)).toMatch(/^Couldn't confirm the change\. Showing what .+ has\.$/);
   });
+});
+
+it("#3321: an open rename sheet stays open, with the words typed in it, when the bot's tasks move to another list, as folding the Duo moves them", async () => {
+  const chat = await engineChat([]);
+  let lists = ["folded"];
+  const renderer = await drawOver(
+    chat,
+    (state) =>
+      createElement(
+        Fragment,
+        null,
+        ...lists.map((key) =>
+          createElement(BotTasks, {
+            key,
+            state,
+            bot: state.bots.find((each) => each.id === chat.botId)!,
+            seen: {},
+            now: Date.now(),
+            openKey: null,
+            onBack: () => {},
+            onProfile: () => {},
+            onOpenTask: () => {},
+            onTaskGone: () => {},
+          }),
+        ),
+      ),
+    { runtime: chat.runtime() },
+  );
+  const show = (next: string[]) =>
+    act(async () => {
+      lists = next;
+      chat.me.client.store.set({ ...chat.me.client.store.get() });
+    });
+  await rename(renderer, chat.key);
+  await act(async () => one(renderer, "rename-field").props.onChangeText("Disk"));
+  // Unfolding: the folded list goes and the open pane's list starts.
+  await show(["open"]);
+  expect(one(renderer, "rename-field").props.value).toBe("Disk");
+  await act(async () => one(renderer, "rename-field").props.onChangeText("Disk check"));
+  // Folding back: the folded list starts again while the open pane's stays, out of sight.
+  await show(["open", "folded"]);
+  expect(one(renderer, "rename-field").props.value).toBe("Disk check");
+  await show(["folded"]);
+  expect(one(renderer, "rename-field").props.value).toBe("Disk check");
+  await press(one(renderer, "rename-save"));
+  await settle(() => chat.task().title === "Disk check");
+  expect(all(renderer, "rename-field")).toHaveLength(0);
 });

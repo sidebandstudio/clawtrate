@@ -161,6 +161,7 @@ async function home(chat: EngineChat, store: Store = settings()): Promise<Drawn>
         now: Date.now(),
         kept: null,
         onOpenBot: () => {},
+        onDuplicate: () => {},
         onNewBot: () => {},
         onProfile: () => {},
         onNewTask: () => {},

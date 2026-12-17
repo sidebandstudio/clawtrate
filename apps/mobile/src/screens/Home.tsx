@@ -671,6 +671,7 @@ export function Home({
   kept,
   active = true,
   onOpenBot,
+  onDuplicate,
   onOpenChat,
   onNewBot,
   onProfile,
@@ -692,6 +693,8 @@ export function Home({
   kept: string | null;
   active?: boolean;
   onOpenBot: (botId: string) => void;
+  /** A held bot's Duplicate…: the sheet stays with the app, so folding the Duo keeps it open. */
+  onDuplicate: (bot: Bot) => void;
   /** A chat listed under an unfolded bot, opened as from the bot's task list. */
   onOpenChat: (target: { botId: string; key: string }) => void;
   onNewBot?: () => void;
@@ -707,7 +710,7 @@ export function Home({
   const [hosts] = useState(() => createStore<ReadonlyMap<string, TaskActions>>(new Map()));
   const { c } = useTheme();
   const refresh = useHomeRefresh<Entry>(active);
-  const actions = useBotActions({ state, kept, onNewTask, onProfile, onOpenBot, active });
+  const actions = useBotActions({ state, kept, onNewTask, onProfile, onDuplicate, active });
   const vertical = useVerticalBar();
   const settingsValue = settingsButtonValue(state);
   const model = homeModel(state, seen, now, kept, actions.arrangement);
@@ -1146,7 +1149,6 @@ export function Home({
             />
           ))}
       {actions.sectionSheet}
-      {actions.duplicateSheet}
     </ScreenFrame>
   );
 
