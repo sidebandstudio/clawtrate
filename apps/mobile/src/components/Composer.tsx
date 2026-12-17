@@ -15,8 +15,8 @@
 // message it answers, as the desktop's does, and choosing Reply puts the focus in the field; a
 // waiting Send keeps the reply it was pressed with too, and "Stop now" written as a reply is sent
 // as one, as in the desktop's thread. In a task, "+" adds files (`Attach.tsx`) once the gateway
-// has named itself; they go with the words, and Send stays disabled, saying why, while one
-// can't go. "/" at the start of a task's message and "@" anywhere open the desktop's menus on the
+// has named itself, and so does pasting images into the field; they go with the words, and Send
+// stays disabled, saying why, while one can't go. "/" at the start of a task's message and "@" anywhere open the desktop's menus on the
 // composer (`ComposerMenu`), once the gateway has named itself; a new task, not made yet, has "@"
 // only, since what "/" lists is a task's. A skill or command chosen becomes the draft's chip,
 // drawn above the field, which stays the system's own, so the caret, a keyboard's marked text and
@@ -400,10 +400,15 @@ export function Composer({
     bodyOf(chip, text),
     taskKeys.length > 0 ? client.linkTasks(taskKeys) : [],
   );
+  // Files go only into a named gateway's draft: one named later doesn't take them along. A new
+  // task takes them only on the engine, which makes the task and then sends them into it.
+  const attaches =
+    !sample && !firstMessage && (taskKey !== null || connection.engine === true) && named(draftKey);
   const attach = useAttach(
     draftKey,
     { taskKey, text: previewBody, steer: view.mode === "steer", replyToId: replyTo },
     connection.sendLimits,
+    focused && attaches && !answering,
   );
   // How tall the attachments area is: the "/" and "@" menus leave it room.
   const [attachmentsHeight, setAttachmentsHeight] = useState(0);
@@ -434,10 +439,6 @@ export function Composer({
     if (!taskKey && bot && !hasContent && !sending.current)
       madeFor.delete(`${connection.gatewayId}|${bot.id}`);
   }, [taskKey, bot, hasContent, connection.gatewayId]);
-  // Files go only into a named gateway's draft: one named later doesn't take them along. A new
-  // task takes them only on the engine, which makes the task and then sends them into it.
-  const attaches =
-    !sample && !firstMessage && (taskKey !== null || connection.engine === true) && named(draftKey);
   // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
   // task just created follows its first message.
   const told = useRef<Map<string, string> | null>(null);

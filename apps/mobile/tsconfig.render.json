@@ -4,6 +4,7 @@
   "extends": "./tsconfig.json",
   "include": [
     "test/settings.test.ts",
+    "test/interactive-page.test.ts",
     "test/chat-header.test.ts",
     "test/task-and-chat.test.ts",
     "test/task-computer.test.ts",
