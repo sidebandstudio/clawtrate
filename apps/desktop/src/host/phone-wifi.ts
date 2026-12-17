@@ -1,15 +1,21 @@
 // A phone on the same Wi-Fi as this computer, on its own engine as its owner: the listener on the
 // local network turned on and a code made for it, the phone that joined with it removed, and
-// sharing turned off. Each answer is a kind: the engine's words never leave here, and its pin
-// leaves only inside the code's link. Remove takes only a phone that joined with a code made here.
+// sharing turned off. With Tailscale, the engine's entry there turned on and a code made for the
+// address it serves, or that entry turned off. Each answer is a kind: the engine's words never
+// leave here, and its pin leaves only inside the code's link. Remove takes only a phone that joined
+// with a code made here.
 import type {
+  ClawtrateState,
   PhoneAddressCode,
   PhoneRemoval,
+  PhoneTailscaleCode,
   PhoneWifiCode,
   SharingOff,
+  TailscaleOff,
+  TailscaleProblem,
   WifiOn,
 } from "@clawtrate/core";
-import { EngineRefusal, engineLink, parseEngineLink } from "@clawtrate/engine-client";
+import { EngineRefusal, engineLink, NotAvailable, parseEngineLink } from "@clawtrate/engine-client";
 import { lanPortTaken } from "@clawtrate/engine/wire";
 
 /** What is used of this computer's engine: a call as its owner. */
@@ -17,9 +23,13 @@ export interface OwnerCalls {
   call(kind: string, payload: Record<string, unknown>): Promise<unknown>;
 }
 
-/** And the engine's word that a code was redeemed, by the code's id. */
+/**
+ * And the engine's word that a code was redeemed, by the code's id; and the client's state, which
+ * says which engine it is connected to now, with what grant, and whether that engine has a tunnel.
+ */
 export interface OwnerEngine extends OwnerCalls {
   onDevicePaired(listener: (paired: { codeId: string; deviceId: string }) => void): () => void;
+  readonly state?: Pick<ClawtrateState, "connection">;
 }
 
 /** How many of the latest codes made here, and of the phones that joined with them, are kept. */
@@ -142,6 +152,101 @@ export async function removePhone(
   }
 }
 
+/**
+ * Whether `engine` is still the engine `engineId` names, connected, with its owner's grant and a
+ * tunnel, while `caller` is still the page that asked: checked before each call to it.
+ */
+export function tailscaleTarget(engine: OwnerEngine, engineId: string, caller: () => boolean) {
+  return (): boolean => {
+    const connection = engine.state?.connection;
+    return (
+      caller() &&
+      connection !== undefined &&
+      connection.status === "connected" &&
+      connection.engine === true &&
+      connection.gatewayId === engineId &&
+      connection.scopes.includes("owner") &&
+      connection.tunnel !== undefined
+    );
+  };
+}
+
+const LOOK_REASONS = [
+  "not-found",
+  "not-signed-in",
+  "not-running",
+  "no-https",
+  "version",
+  "not-supported",
+  "failed",
+] as const;
+const ON_REASONS = [...LOOK_REASONS, "no-port", "pending", "slow"] as const;
+const OFF_REASONS = [...LOOK_REASONS, "slow"] as const;
+
+/** A reason of `known`, else `failed`: never another guess. */
+const reasonOf = <R extends string>(known: readonly R[], reason: unknown): R | "failed" =>
+  known.find((each) => each === reason) ?? "failed";
+
+/** A call the engine refused, or doesn't know (one before the tunnel), is `refused`; else failed. */
+const thrown = (error: unknown): "refused" | "failed" =>
+  error instanceof EngineRefusal || error instanceof NotAvailable ? "refused" : "failed";
+
+/** The engine's answer to `tunnel.on`: the host its entry serves the engine at, or why none. */
+function tunnelHost(on: unknown): { host: string } | { reason: TailscaleProblem } {
+  const { result, host, reason } = (on ?? {}) as Record<string, unknown>;
+  if (result === "on" && typeof host === "string" && host !== "") return { host };
+  return { reason: result === "failed" ? reasonOf(ON_REASONS, reason) : "failed" };
+}
+
+/**
+ * With Tailscale: the engine's entry turned on, when it isn't, then a code for the host the engine
+ * saw that entry serve it at, each step only while `target` still holds. A code for any other host
+ * is not given.
+ */
+export async function phoneTailscaleCode(
+  engine: OwnerCalls,
+  target: () => boolean,
+): Promise<PhoneTailscaleCode> {
+  const refused = { kind: "failed", reason: "refused" } as const;
+  if (!target()) return refused;
+  let on: { host: string } | { reason: TailscaleProblem };
+  try {
+    on = tunnelHost(await engine.call("tunnel.on", {}));
+  } catch (error) {
+    // Nothing of the error: its words are the engine's.
+    return { kind: "failed", reason: thrown(error) };
+  }
+  if ("reason" in on) return { kind: "failed", reason: on.reason };
+  if (!target()) return refused;
+  try {
+    const made = madeCode(await engine.call("device.code.create", { host: on.host }), false);
+    if (made.kind === "made" && parseEngineLink(made.link)?.host === on.host) return made;
+  } catch (error) {
+    return { kind: "failed", reason: thrown(error) };
+  }
+  return { kind: "failed", reason: "failed" };
+}
+
+/** Turn off Tailscale: only the engine's own entry comes down; one it didn't add, or one changed, stays. */
+export async function tailscaleOff(
+  engine: OwnerCalls,
+  target: () => boolean,
+): Promise<TailscaleOff> {
+  if (!target()) return { kind: "failed", reason: "refused" };
+  let off: unknown;
+  try {
+    off = await engine.call("tunnel.off", {});
+  } catch (error) {
+    return { kind: "failed", reason: thrown(error) };
+  }
+  const { result, removed, entry, reason } = (off ?? {}) as Record<string, unknown>;
+  if (result === "off" && (removed === true || entry === "none" || entry === "gone"))
+    return { kind: "off" };
+  if (result === "off" && (entry === "changed" || entry === "not-ours"))
+    return { kind: "left", entry };
+  return { kind: "failed", reason: result === "failed" ? reasonOf(OFF_REASONS, reason) : "failed" };
+}
+
 /** The host's side of the three, on this computer's engine. */
 export interface PhoneWifiHost {
   code(caller: () => boolean): Promise<PhoneWifiCode>;
@@ -149,6 +254,9 @@ export interface PhoneWifiHost {
   addressCode(address: string, caller: () => boolean): Promise<PhoneAddressCode>;
   remove(deviceId: string, caller: () => boolean): Promise<PhoneRemoval>;
   sharingOff(caller: () => boolean): Promise<SharingOff>;
+  /** With Tailscale on the engine `engineId` names; one ask of the two at a time, the next `busy`. */
+  tailscaleCode(engineId: string, caller: () => boolean): Promise<PhoneTailscaleCode>;
+  tailscaleOff(engineId: string, caller: () => boolean): Promise<TailscaleOff>;
   /** Stops following the engine's word that a code was redeemed. */
   stop(): void;
 }
@@ -170,6 +278,17 @@ export function phoneWifiHost(engine: OwnerEngine): PhoneWifiHost {
   const unfollow = engine.onDevicePaired(({ codeId, deviceId }) => {
     if (made.has(codeId)) keep(joined, deviceId);
   });
+  /** A Tailscale ask under way: another is `busy`, never sent beside it. */
+  let tailscale = false;
+  const oneAtATime = async <T>(busy: T, work: () => Promise<T>): Promise<T> => {
+    if (tailscale) return busy;
+    tailscale = true;
+    try {
+      return await work();
+    } finally {
+      tailscale = false;
+    }
+  };
   return {
     async code(caller) {
       const answer = await phoneWifiCode(engine, caller);
@@ -189,6 +308,16 @@ export function phoneWifiHost(engine: OwnerEngine): PhoneWifiHost {
       return answer;
     },
     sharingOff: (caller) => sharingOff(engine, caller),
+    tailscaleCode: (engineId, caller) =>
+      oneAtATime({ kind: "failed", reason: "busy" }, async () => {
+        const answer = await phoneTailscaleCode(engine, tailscaleTarget(engine, engineId, caller));
+        if (answer.kind === "made" && answer.codeId !== undefined) keep(made, answer.codeId);
+        return answer;
+      }),
+    tailscaleOff: (engineId, caller) =>
+      oneAtATime({ kind: "failed", reason: "busy" }, () =>
+        tailscaleOff(engine, tailscaleTarget(engine, engineId, caller)),
+      ),
     stop: unfollow,
   };
 }

@@ -88,8 +88,10 @@ import {
   MAX_PHONE_ADDRESS_CHARS,
   type PhoneAddressCode,
   type PhoneRemoval,
+  type PhoneTailscaleCode,
   type PhoneWifiCode,
   type SharingOff,
+  type TailscaleOff,
   type WifiOn,
 } from "./phone-wifi.ts";
 import {
@@ -282,6 +284,13 @@ export type BridgeCommand =
   | { type: "phoneAddressCode"; address: string }
   | { type: "phoneRemove"; deviceId: string }
   | { type: "sharingOff" }
+  /**
+   * With Tailscale, on this computer's own engine, the one whose id the window shows
+   * (`connection.gatewayId`): turn its entry in Tailscale on and make a code for the address it
+   * serves, or turn that entry off. Each is refused for any other engine.
+   */
+  | { type: "phoneTailscaleCode"; engineId: string }
+  | { type: "phoneTailscaleOff"; engineId: string }
   /**
    * Bots on a machine reached over SSH (`ssh-machines.ts`), answered by the desktop host on its
    * engine: list the person's machines, add one by its SSH name (its progress is in
@@ -1318,6 +1327,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   phoneAddressCode: PhoneAddressCode;
   phoneRemove: PhoneRemoval;
   sharingOff: SharingOff;
+  phoneTailscaleCode: PhoneTailscaleCode;
+  phoneTailscaleOff: TailscaleOff;
   machinesFound: FoundMachine[];
   machineAdd: void;
   machineConnectAgain: void;
@@ -3402,6 +3413,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (typeof command.deviceId !== "string" || command.deviceId.length > MAX_ID_CHARS)
         throw new Error("Invalid device.");
       return { type: "phoneRemove", deviceId: command.deviceId };
+    case "phoneTailscaleCode":
+    case "phoneTailscaleOff":
+      if (typeof command.engineId !== "string" || command.engineId.length > MAX_ID_CHARS)
+        throw new Error("Invalid engine.");
+      return { type: command.type, engineId: command.engineId };
     case "machineAdd":
       if (typeof command.name !== "string" || command.name.length > MAX_SSH_NAME_CHARS)
         throw new Error("That isn't a machine's name.");
@@ -4636,6 +4652,8 @@ class ViewerSession implements BridgeSession {
       case "phoneAddressCode":
       case "phoneRemove":
       case "sharingOff":
+      case "phoneTailscaleCode":
+      case "phoneTailscaleOff":
       case "machinesFound":
       case "machineAdd":
       case "machineConnectAgain":
