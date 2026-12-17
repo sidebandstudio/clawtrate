@@ -588,6 +588,8 @@ async function installService(s: Stand, platform: "linux" | "darwin" = "linux") 
     uid: 501,
     euid: 501,
     user: "person",
+    // Set up as a person would have; the watch after starting it is service.test.ts's to check.
+    watchMs: 0,
     starter: s.starter,
     ask: () => Promise.reject(new NoEngineError("no socket")),
     stdout: new Writable({ write: (_chunk, _encoding, done) => done() }),
