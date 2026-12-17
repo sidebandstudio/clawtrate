@@ -37,7 +37,7 @@ export function resized(
 }
 
 // The content width alone can still describe the previous layout of the row.
-export function rewrapped(at: Rewrap, rowWidth: number): boolean {
+export function rewrapped(at: Rewrap, rowWidth = at.view): boolean {
   return sameWidth(at.view, at.content) && sameWidth(at.view, rowWidth);
 }
 

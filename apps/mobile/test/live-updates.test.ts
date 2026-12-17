@@ -1114,7 +1114,12 @@ describe("F-665: the reader's place on iPhone when the note comes or goes", () =
     let screen: Element;
     const scroller = () => byId(screen, "transcript")!;
     /** Draw `shown`; then the rows report where they are, the content its size, and a frame runs. */
-    const show = (shown: ClawtrateState, before?: () => void, width = 390) => {
+    const show = (
+      shown: ClawtrateState,
+      before?: () => void,
+      width = 390,
+      measureSavedRow = true,
+    ) => {
       screen = draw(chat(shown));
       const view = scroller();
       (view.props.ref as (node: unknown) => void)({
@@ -1140,11 +1145,12 @@ describe("F-665: the reader's place on iPhone when the note comes or goes", () =
       }
       before?.();
       (header!.props.onLayout as Handler<Layout>)(layout(0, note ? NOTE + 8 : 8));
-      rows.forEach((row, i) =>
+      rows.forEach((row, i) => {
+        if (!measureSavedRow && i === 5) return;
         (row.props.onLayout as Handler<Layout>)(
           layout(top + i * ROW, width === 390 ? ROW - 8 : (ROW - 8) / 2, width - 32),
-        ),
-      );
+        );
+      });
       (view.props.onContentSizeChange as (width: number, height: number) => void)(width, height);
       for (const frame of frames.splice(0)) frame(0);
     };
@@ -1262,6 +1268,23 @@ describe("F-665: the reader's place on iPhone when the note comes or goes", () =
       y: BODY_TOP + 5 * ROW + 23,
       animated: false,
     });
+  });
+
+  it("#3273: recovers when the saved row leaves the render window during a resize", () => {
+    const chatShown = onScreen();
+    chatShown.show(loaded);
+    chatShown.scroll(BODY_TOP + 5 * ROW + 46);
+    chatShown.resize(600);
+    chatShown.show(loaded, undefined, 600, false);
+    expect(chatShown.scrollTo).not.toHaveBeenCalled();
+    chatShown.frame();
+    expect(chatShown.scrollTo).toHaveBeenCalledExactlyOnceWith({
+      y: BODY_TOP + 5 * ROW + 46,
+      animated: false,
+    });
+    chatShown.scroll(BODY_TOP + 12 * ROW + 24 - VIEW);
+    chatShown.show(loaded, undefined, 600, false);
+    expect(chatShown.transcript().props.keyboardLiftBehavior).toBe("always");
   });
 
   it("keeps the message being read where it was when the note goes after a retry", () => {

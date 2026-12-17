@@ -1332,6 +1332,12 @@ export function Chat({
   const target = useRef<Goal | null>(at ?? arrive);
   // Each jump queued for the next frame has its ticket: a new target or the chat closing takes it.
   const jump = useRef(0);
+  const reached = useRef<string | null>(null);
+  const cancelJump = () => {
+    target.current = null;
+    reached.current = null;
+    jump.current += 1;
+  };
   const [ringed, setRinged] = useState<string | null>(null);
   const unring = () => setRinged(null);
   // Asked only while a message has its ring.
@@ -1387,28 +1393,26 @@ export function Chat({
     scrollY.current = y;
     return true;
   };
-  const settle = () => {
-    const at = rewrap.current;
+  const resize = (part: "view" | "content", width: number) => {
+    const at = resized(rewrap.current, part, width, following.current ? null : place.current);
+    if (at === rewrap.current) return;
+    rewrap.current = at;
     const saved = at.place;
-    if (!saved) return;
-    const box = boxes.current.get(saved.key);
-    if (!box || !rewrapped(at, box.width + 2 * S["space-4"])) return;
-    // The list places cells after measuring them. Wait for that pass, and ignore
-    // work queued at an intermediate width before the sidebar took its share.
-    requestAnimationFrame(() => {
+    if (!saved || !rewrapped(at)) return;
+    const finish = () => {
       if (rewrap.current !== at || !at.place) return;
       at.place = null;
       restore(saved);
-    });
-  };
-  const resize = (part: "view" | "content", width: number) => {
-    rewrap.current = resized(rewrap.current, part, width, following.current ? null : place.current);
-    settle();
+    };
+    // The list places cells after measuring them. Give a late row one more frame,
+    // then use its last measurement: a row outside the render window may never report.
+    const box = boxes.current.get(saved.key);
+    if (box && rewrapped(at, box.width + 2 * S["space-4"])) requestAnimationFrame(finish);
+    else requestAnimationFrame(() => requestAnimationFrame(finish));
   };
   const measure = (key: string, event: LayoutChangeEvent) => {
     const { y, width, height } = event.nativeEvent.layout;
     boxes.current.set(key, { y, width, height });
-    if (rewrap.current.place?.key === key) settle();
     look();
     bringIntoView();
     bringTarget();
@@ -1468,7 +1472,6 @@ export function Chat({
   }, [at, arrive]);
   // A row the list hasn't drawn yet, far from the view, is drawn where the view goes to it: once
   // it says where it is, it is brought into view as it would have been.
-  const reached = useRef<string | null>(null);
   const reach = (key: string) => {
     const list = scroller.current;
     // Recent can open before history arrives. A jump to an absent key times out in the list.
@@ -2266,7 +2269,7 @@ export function Chat({
             bringCard.current = false;
             resumeAt.current = undefined;
             // A message opened from Search that hasn't been brought in yet stays where it is.
-            target.current = null;
+            cancelJump();
             rewrap.current.place = null;
             drags.current += 1;
             // With Reduce Motion the ring stays until the reader scrolls.
@@ -2359,6 +2362,7 @@ export function Chat({
               testID="quote-back"
               label={QUOTE_WORDS.back}
               onPress={() => {
+                cancelJump();
                 const box = boxOf(quoteBack.key);
                 void scroller.current?.scrollToOffset({
                   offset: (box?.y ?? 0) + quoteBack.offset,

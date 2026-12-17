@@ -1203,3 +1203,43 @@ describe("a deleted task's chosen files (#53, #56)", () => {
     expect(removed).toEqual([]);
   });
 });
+
+it.each(["drag", "Back"])(
+  "#3273: a quote can retry a jump cancelled by %s before its row lays out",
+  async (cancel) => {
+    const { client } = await phone();
+    try {
+      client.transcript(KEY, (now) => ({
+        ...now,
+        items: [
+          ...HISTORY,
+          said("user", "u2:2", "Which day?", {
+            messageId: "u2",
+            quotes: [
+              { messageId: "b1", at: 0, text: "Saturday", comment: "", cut: false, from: "Otto" },
+            ],
+          }),
+        ],
+      }));
+      const drawn = await draw(client);
+      const view = () => one(drawn, "transcript");
+      await act(async () => {
+        view().props.onLayout({ nativeEvent: { layout: { width: 390, height: 600 } } });
+        view().props.onContentSizeChange(390, 3000);
+      });
+      scroll.scrollToKey.mockClear();
+      const press = (node: ReactTestInstance) =>
+        act(async () => node.props.onPress({ nativeEvent: {} }));
+      await press(one(drawn, "quoted-passage"));
+      expect(all(drawn, "turn-bot-quoted")).toHaveLength(1);
+      expect(all(drawn, "quote-back")).toHaveLength(1);
+      expect(scroll.scrollToKey).toHaveBeenCalledTimes(1);
+      if (cancel === "drag") await act(async () => view().props.onScrollBeginDrag());
+      else await press(one(drawn, "quote-back"));
+      await press(one(drawn, "quoted-passage"));
+      expect(scroll.scrollToKey).toHaveBeenCalledTimes(2);
+    } finally {
+      client.stop();
+    }
+  },
+);
