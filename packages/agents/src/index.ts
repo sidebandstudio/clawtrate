@@ -17,7 +17,15 @@ export {
 export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
 export { isFileInside, pathFacts, type PathFacts } from "./paths.ts";
 export { OWN_SETTINGS_REFUSAL, OWN_SETTINGS_RULE } from "./settings-files.ts";
-export { engineToolPrompt, OWN_TOOLS, STARTED_TASK_ADDRESS } from "./engine-tools.ts";
+export {
+  ENGINE_RECEIPT,
+  ENGINE_TICKET,
+  ENGINE_TICKET_ARGUMENT,
+  engineToolPrompt,
+  OWN_TOOLS,
+  proofIn,
+  STARTED_TASK_ADDRESS,
+} from "./engine-tools.ts";
 export {
   ProgramNotFoundError,
   SignInNeededError,

@@ -175,7 +175,9 @@ for (const size of SIZES) {
         const panel = edit.getByRole("tabpanel");
         await expect(panel.locator(".step-file-link code")).toHaveText("house/heat-pump.md");
         await expect(panel.getByText("house/heat-pump.md", { exact: true })).toHaveCount(1);
-        await atReadingLine(line(fold));
+        // Near the end the transcript holds the last opened row in view. Align
+        // that edit, since its parent fold can sit above the reading line.
+        await atReadingLine(line(edit));
         await expect(page).toHaveScreenshot(`actions-edit-dark-${size.name}.png`);
       });
     });

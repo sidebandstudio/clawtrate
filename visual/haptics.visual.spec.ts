@@ -4,7 +4,14 @@
 // returns once when let go there, and Escape puts it back with no return; ⌘B's fold is a step.
 // Reduced motion keeps every one of them: feedback moves nothing on screen. No picture is taken.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  enableExtended,
+  openFixture,
+  OTTO_DISK,
+  settingsPage,
+  SIZES,
+} from "./fixture.ts";
 import { onEngine } from "./routines-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -47,7 +54,51 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
   test.describe(`trackpad feedback, motion ${reducedMotion}`, () => {
     test.use({ ...contextFor(WIDE, "dark"), reducedMotion });
 
+    test("Adjust steps on every value press and confirms only a changed save", async ({ page }) => {
+      await enableExtended(page);
+      await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`);
+      await page.keyboard.press("ControlOrMeta+,");
+      await settingsPage(page).getByRole("button", { name: "Appearance", exact: true }).click();
+      const adjust = page.getByRole("button", { name: "Adjust", exact: true });
+      const sheet = page.getByRole("dialog", { name: "Adjust theme" });
+      const press = (name: string) => sheet.getByRole("button", { name, exact: true }).click();
+
+      await adjust.click();
+      await forget(page);
+      for (const value of [
+        "Quiet",
+        "Quiet",
+        "Mono",
+        "Soft",
+        "Compact",
+        "Glass",
+        "Framed",
+        "Tint",
+      ]) {
+        await press(value);
+        expect.soft(await felt(page), value).toEqual(["align"]);
+        await forget(page);
+      }
+      await press("Cancel");
+      await adjust.click();
+      await press("Done");
+      expect(await felt(page)).toEqual([]);
+
+      for (const [value, save] of [
+        ["Airy", "Save copy"],
+        ["Compact", "Save"],
+      ] as const) {
+        await adjust.click();
+        await press(value);
+        await forget(page);
+        await press(save);
+        await expect(sheet).toHaveCount(0);
+        expect.soft(await felt(page), save).toEqual(["confirm"]);
+      }
+    });
+
     test("Extended gives one step in each direction after stopping a design", async ({ page }) => {
+      await enableExtended(page);
       await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`);
       await page.keyboard.press("ControlOrMeta+,");
       await settingsPage(page).getByRole("button", { name: "Appearance", exact: true }).click();
@@ -217,8 +268,9 @@ test.describe("trackpad feedback at each other moment", () => {
     // A card applied, and one of its sides; the System menu's own choice is not.
     await forget(page);
     const ocean = settings.getByRole("listitem").filter({ hasText: /^Ocean$/ });
-    await ocean.getByRole("button", { name: "Ocean", exact: true }).click();
-    await ocean.getByRole("button", { name: "Ocean, light" }).click();
+    await ocean.getByRole("button", { name: "Use Ocean", exact: true }).click();
+    await ocean.getByRole("button", { name: "Options for Ocean" }).click();
+    await page.getByRole("menuitem", { name: "Use in light mode" }).click();
     await modes.getByRole("radio", { name: "System" }).click();
     await ocean.getByRole("button", { name: "Options for Ocean" }).click();
     await page.getByRole("menuitemradio", { name: "Use for dark mode" }).click();

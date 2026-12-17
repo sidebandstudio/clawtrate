@@ -47,8 +47,11 @@ import type {
   CanUseTool,
   EffortLevel,
   HookCallback,
+  HookInput,
+  HookJSONOutput,
   ModelInfo,
   Options,
+  PermissionResult,
   PermissionMode as ClaudeMode,
   Query,
   SDKControlInitializeResponse,
@@ -62,6 +65,7 @@ import type {
   NameTaskInput,
   OpenSessionInput,
   PermissionMode,
+  ToolServer,
 } from "../adapter.ts";
 import { askPrompt } from "../ask.ts";
 import {
@@ -75,7 +79,65 @@ import {
   type WindowsPackage,
 } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
-import { TOOL_SERVER_NAME } from "../engine-tools.ts";
+import { ENGINE_TICKET_ARGUMENT, TOOL_SERVER_NAME } from "../engine-tools.ts";
+
+/**
+ * Whether each call of the engine's own tool carries the engine's ticket from Claude Code, put in
+ * its input by a hook before the tool is used, so the engine marks the call as its own while it
+ * runs. A run of the real Claude Code showed the changed input reaches the tool server, and the
+ * call as recorded keeps no ticket.
+ */
+export const CLAUDE_ENGINE_TICKETS = true;
+
+/**
+ * A call of the engine's own tool the person allowed, with its ticket: the one the hook put in its
+ * input, else one made now for the call's item. However Claude Code orders its hook and its question,
+ * an allowed call reaches the engine with its ticket. Any other answer, or tool, as it was.
+ */
+export function allowedWithTicket(
+  server: ToolServer | undefined,
+  turnId: string | null,
+  toolName: string,
+  toolUseID: string,
+  result: PermissionResult,
+): PermissionResult {
+  if (result.behavior !== "allow" || turnId === null || !server?.ticket) return result;
+  const prefix = `mcp__${TOOL_SERVER_NAME}__`;
+  const tool = toolName.startsWith(prefix) ? toolName.slice(prefix.length) : "";
+  if (tool === "" || tool.includes("__")) return result;
+  const input = result.updatedInput ?? {};
+  if (ENGINE_TICKET_ARGUMENT in input) return result;
+  return {
+    ...result,
+    updatedInput: { ...input, [ENGINE_TICKET_ARGUMENT]: server.ticket(turnId, toolUseID) },
+  };
+}
+
+/**
+ * The hook's answer that gives a call of the engine's own tool its ticket, for the item Claude Code
+ * names it by (its `tool_use_id`); nothing for any other tool, another server's included.
+ */
+export function ticketHookOutput(
+  server: ToolServer | undefined,
+  turnId: string | null,
+  input: HookInput,
+): HookJSONOutput {
+  if (input.hook_event_name !== "PreToolUse" || turnId === null || !server?.ticket) return {};
+  const prefix = `mcp__${TOOL_SERVER_NAME}__`;
+  const tool = input.tool_name.startsWith(prefix) ? input.tool_name.slice(prefix.length) : "";
+  if (tool === "" || tool.includes("__")) return {};
+  const given = input.tool_input;
+  const args = typeof given === "object" && given !== null ? given : {};
+  return {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      updatedInput: {
+        ...(args as Record<string, unknown>),
+        [ENGINE_TICKET_ARGUMENT]: server.ticket(turnId, input.tool_use_id),
+      },
+    },
+  };
+}
 
 /** What the adapter uses of the SDK's `Query`. */
 export interface QueryLike extends AsyncIterable<SDKMessage> {
@@ -220,7 +282,27 @@ export interface QueryCallbacks {
   readonly canUseTool: CanUseTool;
   /** The hook before each tool is used; given only when asking. */
   readonly beforeTool?: HookCallback;
+  /** The hook that gives each call of the engine's tool its ticket; given only with tickets on. */
+  readonly ticketTool?: HookCallback;
   readonly stderr: (data: string) => void;
+}
+
+/**
+ * The session's hooks: the asking hook before each tool and skill command, and the ticket hook on
+ * the engine's own tools alone, in every mode; none when neither is given.
+ */
+function hooksOf(asking: HookCallback | undefined, ticket: HookCallback | undefined) {
+  const before = [
+    ...(asking === undefined ? [] : [{ hooks: [asking] }]),
+    ...(ticket === undefined ? [] : [{ matcher: `^mcp__${TOOL_SERVER_NAME}__`, hooks: [ticket] }]),
+  ];
+  if (before.length === 0) return {};
+  return {
+    hooks: {
+      PreToolUse: before,
+      ...(asking === undefined ? {} : { PreSkillShellCommand: [{ hooks: [asking] }] }),
+    },
+  };
 }
 
 /** The options `query` is started with. `resumeSessionId` absent starts a new conversation. */
@@ -244,14 +326,10 @@ export function queryOptions(
     permissionMode,
     ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
     canUseTool: callbacks.canUseTool,
-    ...(permissionMode === "default" && callbacks.beforeTool !== undefined
-      ? {
-          hooks: {
-            PreToolUse: [{ hooks: [callbacks.beforeTool] }],
-            PreSkillShellCommand: [{ hooks: [callbacks.beforeTool] }],
-          },
-        }
-      : {}),
+    ...hooksOf(
+      permissionMode === "default" ? callbacks.beforeTool : undefined,
+      callbacks.ticketTool,
+    ),
     stderr: callbacks.stderr,
     includePartialMessages: true,
     ...(input.resumeSessionId === undefined ? {} : { resume: input.resumeSessionId }),

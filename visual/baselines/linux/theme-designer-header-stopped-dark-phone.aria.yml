@@ -1,6 +1,7 @@
 - region "Studio":
   - status: Current theme
   - strong: Midnight Gold
+  - button "Play animation"
   - heading "Studio" [level=4]
   - button "Undo"
   - group "Theme action":
@@ -26,3 +27,4 @@
   - button "Apply and save theme"
   - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.
   - switch "Extended theme" [checked]
+  - button "Adjust"

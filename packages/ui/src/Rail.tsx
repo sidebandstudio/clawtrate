@@ -1,4 +1,3 @@
-import { useSceneNotice } from "./appearance/scene-notice.ts";
 import type {
   ArchivedTask,
   Bot,
@@ -1047,7 +1046,6 @@ export const Rail = memo(function Rail({
   // Task actions ---------------------------------------------------------------
 
   const runner = useActionRunner(setAnnouncement);
-  useSceneNotice(navRef, !inert && !settings && !unseen && !runner.notice, runner.tell);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
   if (dialog?.botId && !bots.some((each) => each.id === dialog.botId)) setDialog(null);
   const menuBotId =

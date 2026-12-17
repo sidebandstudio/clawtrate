@@ -103,10 +103,9 @@ test("F-775: a theme asked for in words is put in use at once, refined, and undo
 
   // It is a saved theme of the person's, in the gallery and in use.
   const gallery = page.getByRole("list", { name: "Themes" });
-  await expect(gallery.getByRole("button", { name: "Midnight Gold", exact: true })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  await expect(
+    gallery.getByRole("button", { name: "Use Midnight Gold", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
 
   // Refine: the theme in use goes with the question, and the answer is saved over it.
   const second = await ask(page, "keep the gold, darken the background", 2);
@@ -114,10 +113,12 @@ test("F-775: a theme asked for in words is put in use at once, refined, and undo
   second.answer(JSON.stringify({ ...MIDNIGHT, dark: colours("#2a0f3d", "#d4a84b") }));
   await expect(card.getByText("Updated and saved Midnight Gold.")).toBeVisible();
   await expect.poll(() => ground(page)).not.toBe(designed);
-  await expect(gallery.getByRole("button", { name: "Midnight Gold", exact: true })).toHaveCount(1);
-  await expect(gallery.getByRole("button", { name: "Midnight Gold 2", exact: true })).toHaveCount(
-    0,
+  await expect(gallery.getByRole("button", { name: "Use Midnight Gold", exact: true })).toHaveCount(
+    1,
   );
+  await expect(
+    gallery.getByRole("button", { name: "Use Midnight Gold 2", exact: true }),
+  ).toHaveCount(0);
 
   // Undo: the earlier colours, then what was in use before.
   await card.getByRole("button", { name: "Undo" }).click();
@@ -211,7 +212,7 @@ test("F-787: a stopped refinement cannot repaint, save or add an Undo when its a
   expect(await appearanceState(page)).toEqual(before);
   await card.getByRole("button", { name: "Undo" }).click();
   await expect(card.getByRole("button", { name: "Undo" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Midnight Gold", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Use Midnight Gold", exact: true })).toHaveCount(0);
 });
 
 for (const [reason, line, end] of [

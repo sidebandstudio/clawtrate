@@ -10,6 +10,7 @@ import { illustrateTheme, type ArtworkProgress } from "./illustration.ts";
 import { artworkSchema, readTheme, THEME_SCHEMA, themeQuestion } from "./answer.ts";
 import type { Reference } from "./picture.ts";
 import type { Choice } from "./choices.ts";
+import { SELECTION_CHANGED } from "./host.ts";
 import type { DesignedTheme, KeptTheme, ThemeDesignerHost } from "./host.ts";
 
 /** Without a stated long wait the designer keeps its original limit. */
@@ -44,7 +45,7 @@ const lateFinish = (ms: number) =>
 
 export const TOO_LONG = "That took too long. Try again.";
 /** The selection or saved themes changed while a design was being made. */
-export const SELECTION_CHANGED = "The selection changed. I kept your latest theme.";
+export { SELECTION_CHANGED };
 
 /** What a theme applied says: saved, or in use for this session where storage didn't keep it. */
 export function replyFor(updated: boolean, name: string, session = false): string {

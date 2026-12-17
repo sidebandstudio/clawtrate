@@ -1,5 +1,13 @@
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  enableExtended,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  settingsPage,
+  SIZES,
+} from "./fixture.ts";
 
 const scene = `scene=main&${OTTO_DISK}&panel=closed&engine=on`;
 const wallpaper = (page: Page) => page.locator(".chat-landscape canvas");
@@ -14,8 +22,10 @@ async function appearance(page: Page) {
 test("Extended gives both sides room and uses a quieter scene before making replies opaque", async ({
   page,
 }) => {
+  await enableExtended(page);
   await openFixture(page, scene + "&access=admin");
   await expect(wallpaper(page)).toBeVisible();
+  await expect(page.locator(".turn + .turn").first()).toHaveCSS("margin-top", "16px");
   const reply = page.locator('.msg[data-role="assistant"] .bubble').last();
   await expect(reply).toHaveCSS("padding", "10px 15px");
   await expect(reply).toHaveCSS("border-radius", "24px");
@@ -25,7 +35,7 @@ test("Extended gives both sides room and uses a quieter scene before making repl
   );
   await expect(page.locator(".composer-box")).toHaveCSS("border-radius", "29px");
   await appearance(page);
-  await page.getByRole("button", { name: "Iris", exact: true }).click();
+  await page.getByRole("button", { name: "Use Iris", exact: true }).click();
   await page.keyboard.press("Escape");
   const layer = page.locator(".chat-landscape");
   await expect(layer).toHaveAttribute("data-contrast", "quiet");
@@ -35,6 +45,7 @@ test("Extended gives both sides room and uses a quieter scene before making repl
 });
 
 test("the local switch works without Studio, persists and can be undone", async ({ page }) => {
+  await enableExtended(page);
   await openFixture(page, scene);
   await expect(wallpaper(page)).toBeVisible();
   await appearance(page);
@@ -55,6 +66,7 @@ test("the local switch works without Studio, persists and can be undone", async 
 test("switching while designing stops the question and Undo restores the style", async ({
   page,
 }) => {
+  await enableExtended(page);
   await openFixture(page, scene + "&designer=on");
   await appearance(page);
   const studio = page.getByRole("region", { name: "Studio", exact: true });
@@ -78,6 +90,7 @@ test("switching while designing stops the question and Undo restores the style",
 });
 
 test("the scene sleeps while hidden and stays out of high contrast", async ({ page }) => {
+  await enableExtended(page);
   await openFixture(page, scene, "light");
   const art = wallpaper(page);
   await expect(art).toBeVisible();
@@ -129,6 +142,7 @@ test.describe("the Extended switch on a phone", () => {
     test(`only the thumb travels and Reduce Motion holds its final pose at ${rate}x CPU`, async ({
       page,
     }) => {
+      await enableExtended(page);
       await openFixture(page, scene + "&designer=on");
       await expect(wallpaper(page)).toBeVisible();
       await appearance(page);
@@ -158,10 +172,7 @@ test.describe("the Extended switch on a phone", () => {
   }
 });
 
-const upgrade = "The Clawtrate theme now shows its scene behind your chats.";
 const notice = (page: Page) => page.getByTestId("rail-notice");
-const existing = (page: Page) =>
-  page.addInitScript(() => localStorage.setItem("clawtrate.panel", "closed"));
 
 test("the transcript and composer paint first, and resize and reload reuse the scene check", async ({
   page,
@@ -195,6 +206,7 @@ test("the transcript and composer paint first, and resize and reload reuse the s
       },
     });
   });
+  await enableExtended(page);
   await openFixture(page, scene + "&access=admin");
   const root = page.locator("html");
   await expect(wallpaper(page)).toBeVisible();
@@ -224,99 +236,46 @@ test("the transcript and composer paint first, and resize and reload reuse the s
   await expect(root).toHaveAttribute("data-scans", "1");
 });
 
-test("an upgrade explains the first scene once across windows and Undo turns off Extended", async ({
-  page,
-  context,
-}) => {
-  await existing(page);
-  await openFixture(page, scene);
-  await expect(notice(page)).toContainText(upgrade);
-  const other = await context.newPage();
-  await openFixture(other, scene);
-  await expect(wallpaper(other)).toBeVisible();
-  await expect(notice(other)).toHaveCount(0);
-  await page.bringToFront();
-  await notice(page).getByRole("button", { name: "Undo" }).click();
-  await expect(notice(page)).toHaveText(
-    "Switched to colors only. Extended theme is in Settings › Appearance.",
-  );
-  await expect(wallpaper(page)).toHaveCount(0);
-  await expect(wallpaper(other)).toHaveCount(0);
-  await appearance(page);
-  await expect(toggle(page)).not.toBeChecked();
-  await toggle(page).click();
-  await page.reload();
-  await expect(wallpaper(page)).toBeVisible();
-  await expect(notice(page)).toHaveCount(0);
-  await other.close();
-});
-
-test("a plain custom palette postpones the upgrade notice until a scene is visible", async ({
-  page,
-}) => {
-  await page.addInitScript(() => {
-    const id = "custom-0123456789abcdef";
-    const side = {
-      background: "#101112",
-      sidebar: "#121212",
-      accent: "#bbffee",
-      messages: "#101112",
-      text: "#ffffff",
-      secondary: "#aaaaff",
-      raised: "#333333",
-      muted: "#dddddd",
-      warning: "#ffff88",
-      error: "#ff7777",
-    };
-    localStorage.setItem(
-      "clawtrate.saved-themes",
-      JSON.stringify([{ id, name: "Ocean", light: side, dark: side }]),
+for (const mode of ["dark", "light"] as const) {
+  test(`Clawtrate opens plain in ${mode}, the gallery follows its theme and a switch choice survives reload`, async ({
+    page,
+  }) => {
+    await page.addInitScript(() => localStorage.setItem("clawtrate.panel", "closed"));
+    await openFixture(page, scene + "&access=admin", mode);
+    const root = page.locator("html");
+    const choice = () => page.evaluate(() => localStorage.getItem("clawtrate.extended"));
+    await expect(page.getByTestId("transcript")).toBeVisible();
+    await expect(page.locator(".conversation-wallpaper, .chat-landscape")).toHaveCount(0);
+    await expect(root).not.toHaveAttribute("data-look-font", /.+/);
+    await expect(page.locator('.msg[data-role="assistant"] .bubble').last()).toHaveCSS(
+      "padding",
+      "6px 0px",
     );
-    localStorage.setItem("clawtrate.themes", JSON.stringify({ dark: id, light: id }));
-  });
-  await openFixture(page, scene);
-  await expect(page.locator("html")).toHaveAttribute("data-palette", "custom-0123456789abcdef");
-  await expect(page.locator(".chat-landscape")).toHaveCount(0);
-  await expect(notice(page)).toHaveCount(0);
-  await appearance(page);
-  await page.getByRole("button", { name: "Iris", exact: true }).click();
-  await page.keyboard.press("Escape");
-  await expect(wallpaper(page)).toBeVisible();
-  await expect(notice(page)).toContainText("Iris now shows its scene behind your chats.");
-});
-
-test.describe("the first scene on a phone", () => {
-  test.use(contextFor(SIZES.find((size) => size.name === "phone")!));
-  test("the notice waits for the task list so its Undo is reachable", async ({ page }) => {
-    await existing(page);
-    await openFixture(page, scene);
+    await expect(page.locator('.msg[data-role="user"] .bubble').last()).toHaveCSS(
+      "padding",
+      "9px 14px",
+    );
+    await expect(page.locator(".composer-box")).toHaveCSS("border-radius", "24px");
+    await appearance(page);
+    await expect(toggle(page)).not.toBeChecked();
+    await expect(toggle(page)).toHaveAccessibleDescription("Colors only");
+    await page.getByRole("button", { name: "Use Iris", exact: true }).click();
+    await expect(toggle(page)).toBeChecked();
+    await page.keyboard.press("Escape");
     await expect(wallpaper(page)).toBeVisible();
     await expect(notice(page)).toHaveCount(0);
-    await page.getByRole("button", { name: "Back to bots" }).click();
-    await expect(notice(page)).toContainText(upgrade);
-    await expect(notice(page).getByRole("button", { name: "Undo" })).toBeInViewport();
+    await appearance(page);
+    await page.getByRole("button", { name: "Use Clawtrate", exact: true }).click();
+    await expect(toggle(page)).not.toBeChecked();
+    expect(await choice()).toBeNull();
+    await toggle(page).click();
+    expect(await choice()).toBe("on");
+    await page.reload();
+    await expect(wallpaper(page)).toBeVisible();
+    await expect(notice(page)).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem("clawtrate.scene-notice"))).toBeNull();
   });
-});
-
-test("two windows opening after an update share one scene notice", async ({ page, context }) => {
-  await context.addInitScript(() => localStorage.setItem("clawtrate.panel", "closed"));
-  const other = await context.newPage();
-  await Promise.all(
-    [page, other].map(async (win) => {
-      await openFixture(win, scene);
-      await expect(wallpaper(win)).toBeVisible();
-    }),
-  );
-  await expect
-    .poll(async () => (await notice(page).count()) + (await notice(other).count()))
-    .toBe(1);
-  for (const win of [page, other]) {
-    await win.evaluate(() => navigator.locks.request("clawtrate.scene-notice", () => {}));
-    expect(await win.evaluate(() => localStorage.getItem("clawtrate.scene-notice"))).toBe("done");
-  }
-  expect((await notice(page).count()) + (await notice(other).count())).toBe(1);
-  await other.close();
-});
+}
 
 async function installPicture(page: Page) {
   const choose = page.waitForEvent("filechooser");
@@ -333,7 +292,6 @@ test("setting a local picture enables Extended and one Undo restores both the th
 }) => {
   await openFixture(page, scene + "&designer=on");
   await appearance(page);
-  await toggle(page).click();
   await expect(toggle(page)).not.toBeChecked();
   await installPicture(page);
   await expect(toggle(page)).toBeChecked();
@@ -354,30 +312,24 @@ test("a newer theme in another window retires the wallpaper Undo in Studio", asy
 }) => {
   await openFixture(page, scene + "&designer=on");
   await appearance(page);
-  await toggle(page).click();
   await installPicture(page);
   const undo = page.getByTitle("Undo My wallpaper");
   await expect(undo).toBeVisible();
   const other = await context.newPage();
   await openFixture(other, scene);
   await appearance(other);
-  await other.getByRole("button", { name: "Ocean", exact: true }).click();
+  await other.getByRole("button", { name: "Use Ocean", exact: true }).click();
   await page.bringToFront();
   await expect(page.locator("html")).toHaveAttribute("data-palette", "ocean");
   await expect(toggle(page)).toBeChecked();
   await expect(undo).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "My wallpaper", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use My wallpaper", exact: true })).toBeVisible();
   await other.close();
 });
 
-test("a picture wins over a scene, Colors only hides both, and only the restored scene explains the update", async ({
+test("a picture wins over a scene, Colors only hides both, and removing the picture restores the scene", async ({
   page,
 }) => {
-  await existing(page);
-  await page.addInitScript(() => {
-    if (!localStorage.getItem("clawtrate.scene-notice"))
-      localStorage.setItem("clawtrate.extended", "off");
-  });
   await openFixture(page, scene);
   await appearance(page);
   await installPicture(page);
@@ -397,7 +349,6 @@ test("a picture wins over a scene, Colors only hides both, and only the restored
   await expect(picture).toBeVisible();
   await expect(wallpaper(page)).toHaveCount(0);
   await expect(notice(page)).toHaveCount(0);
-  expect(await page.evaluate(() => localStorage.getItem("clawtrate.scene-notice"))).toBe("waiting");
   await appearance(page);
   await toggle(page).click();
   await page.keyboard.press("Escape");
@@ -417,7 +368,7 @@ test("a picture wins over a scene, Colors only hides both, and only the restored
   await page.reload();
   await expect(wallpaper(page)).toBeVisible();
   await expect(picture).toHaveCount(0);
-  await expect(notice(page)).toContainText("My wallpaper now shows its scene behind your chats.");
+  await expect(notice(page)).toHaveCount(0);
 });
 
 test("a scene comes back when Settings hides and reveals it in one observer delivery", async ({
@@ -436,6 +387,7 @@ test("a scene comes back when Settings hides and reveals it in one observer deli
       }
     };
   });
+  await enableExtended(page);
   await openFixture(page, scene);
   await expect(wallpaper(page)).toBeVisible();
 });
@@ -445,7 +397,7 @@ test("Undo removes the local picture and shows the previous theme's scene again"
 }) => {
   await openFixture(page, scene + "&designer=on");
   await appearance(page);
-  await page.getByRole("button", { name: "Iris", exact: true }).click();
+  await page.getByRole("button", { name: "Use Iris", exact: true }).click();
   await installPicture(page);
   await page.keyboard.press("Escape");
   await expect(page.locator(".conversation-wallpaper img")).toBeVisible();
@@ -459,3 +411,19 @@ test("Undo removes the local picture and shows the previous theme's scene again"
   await expect(wallpaper(page)).toBeVisible();
   await expect(page.locator(".chat-landscape")).toHaveAttribute("data-contrast", "quiet");
 });
+
+for (const mode of ["light", "dark"] as const) {
+  test(`Sundown and Downtown keep a checked scene behind the chat in ${mode} mode`, async ({
+    page,
+  }) => {
+    await openFixture(page, scene, mode);
+    for (const name of ["Sundown", "Downtown"]) {
+      await appearance(page);
+      await page.getByRole("button", { name: `Use ${name}`, exact: true }).click();
+      await page.keyboard.press("Escape");
+      await expect(page.locator("html")).toHaveAttribute("data-palette", name.toLowerCase());
+      await expect(wallpaper(page)).toBeVisible();
+      await expect(page.locator(".chat-landscape")).toHaveAttribute("data-contrast", "original");
+    }
+  });
+}

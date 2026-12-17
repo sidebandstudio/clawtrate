@@ -242,7 +242,7 @@ for (const size of [WIDE, PHONE]) {
 
         // Another theme picked while on New: Refine opens empty, for the theme now in use.
         await go("New");
-        await page.getByRole("button", { name: "Ocean", exact: true }).click();
+        await page.getByRole("button", { name: "Use Ocean", exact: true }).click();
         await link("Refine").click();
         await expect(box).toHaveValue("");
         await expect(box).toHaveAttribute("placeholder", "Refine Ocean colors…");
@@ -265,7 +265,7 @@ test.describe("F-775: theme designer 1440 dark, its other states", () => {
     await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
 
     const box = await ask(card, "a darker sidebar");
-    const ocean = page.getByRole("button", { name: "Ocean", exact: true });
+    const ocean = page.getByRole("button", { name: "Use Ocean", exact: true });
     await ocean.click();
     await expect(ocean).toHaveAttribute("aria-pressed", "true");
     const chosen = await themeInUse(page);
@@ -406,7 +406,7 @@ for (const [size, theme] of [
       // The page clock stands still from here, so the reveal waits for the check.
       await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
       await ask(card, "midnight blue with soft gold accents");
-      await expect(top.getByRole("status")).toHaveText("Designing theme");
+      await expect(top.getByRole("status")).toHaveText("Designing colors");
       await expect(top.getByRole("timer")).toHaveText("0:00");
       await expect(top.locator("strong")).toHaveText("New theme");
       await expect(card.getByText("Designing…")).toHaveCount(0);
@@ -514,7 +514,7 @@ test.describe("theme designer header 1440 dark, under reduced motion at 6x CPU t
     const top = headerOf(card);
     await trackFrames(page);
     await ask(card, "midnight blue with soft gold accents");
-    await expect(top.getByRole("status")).toHaveText("Designing theme");
+    await expect(top.getByRole("status")).toHaveText("Designing colors");
     await expect(top.getByRole("timer")).toHaveText("0:00");
     await expect(top).toHaveAttribute("data-motion", "still");
     await expect(top.locator("canvas.td-moving")).toHaveCount(0);
@@ -563,7 +563,7 @@ test.describe("theme designer header 1440 dark, leaving Appearance", () => {
     await page.clock.setFixedTime(new Date(NOW.getTime() + 80_000));
     await settings.getByRole("button", { name: "Appearance", exact: true }).click();
     card = page.getByRole("region", { name: "Studio", exact: true });
-    await expect(headerOf(card).getByRole("status")).toHaveText("Designing theme");
+    await expect(headerOf(card).getByRole("status")).toHaveText("Designing colors");
     await expect(headerOf(card).getByRole("timer")).toHaveText("1:20");
 
     // Settings closed and opened again.
@@ -795,7 +795,7 @@ for (const size of [WIDE, PHONE]) {
       await card.getByRole("button", { name: "Refine", exact: true }).click();
       await expect(box).toHaveValue("keep these words");
       await expect(history).toHaveAttribute("aria-pressed", "false");
-      await page.getByRole("button", { name: "Ocean", exact: true }).click();
+      await page.getByRole("button", { name: "Use Ocean", exact: true }).click();
       await expect(log).toHaveCount(0);
       await card.getByRole("button", { name: "Undo" }).click();
       await expect(history).toHaveAttribute("aria-pressed", "false");
@@ -859,7 +859,7 @@ for (const [size, theme] of [
       await notice.getByRole("button", { name: "Open" }).click();
       await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
       await expect(
-        page.getByRole("button", { name: "Midnight Gold", exact: true }),
+        page.getByRole("button", { name: "Use Midnight Gold", exact: true }),
       ).toHaveAttribute("aria-pressed", "true");
       await expect(notice).toHaveCount(0);
     });
@@ -902,12 +902,12 @@ for (const [size, theme] of [
       const other = await page.context().newPage();
       await openFixture(other, SCENE, theme);
       await designer(other);
-      await other.getByRole("button", { name: "Ocean", exact: true }).click();
+      await other.getByRole("button", { name: "Use Ocean", exact: true }).click();
       const chosen = await themeInUse(other);
       expect(chosen.palette).toBe("ocean");
       await expect.poll(() => themeInUse(page)).toEqual(chosen);
       await other.close();
-      const ocean = page.getByRole("button", { name: "Ocean", exact: true });
+      const ocean = page.getByRole("button", { name: "Use Ocean", exact: true });
       await answer(page, MIDNIGHT);
       const notice = page.getByTestId("rail-notice");
       await expect(notice).toContainText("Studio finished “Midnight Gold”.");
@@ -927,7 +927,7 @@ for (const [size, theme] of [
         };
       });
       await notice.getByRole("button", { name: "Open" }).click();
-      const result = page.getByRole("button", { name: "Midnight Gold", exact: true });
+      const result = page.getByRole("button", { name: "Use Midnight Gold", exact: true });
       await expect(result).toBeFocused();
       await expect(card).toHaveCount(0);
       await ocean.focus();
@@ -971,7 +971,9 @@ test.describe("Studio after closing the window", () => {
     await ask(card, "midnight blue");
     await escapeSettings(page);
     await page.reload();
-    await designer(page);
+    // Reload can finish before the app has mounted its keyboard shortcuts.
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await settingsPage(page).getByRole("button", { name: "Appearance", exact: true }).click();
     await expect(card.getByText("Stopped designing the theme")).toBeVisible();
     await expect(card.getByRole("textbox", { name: "Describe a theme" })).toHaveValue("");
   });

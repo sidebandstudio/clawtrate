@@ -42,6 +42,25 @@ type Choices = Record<string, readonly string[]>;
 type Selection<T extends Choices> = { [K in keyof T]: T[K][number] };
 export type Scene = (typeof SCENES)[number];
 export type Look = Selection<typeof LOOK>;
+export const DEFAULT_LOOK: Look = {
+  font: "rounded",
+  density: "regular",
+  shape: "round",
+  composer: "floating",
+  rail: "stripe",
+  finish: "glass",
+  depth: "balanced",
+};
+export const LOOK_FIELDS = [
+  "depth",
+  "font",
+  "shape",
+  "density",
+  "finish",
+  "composer",
+  "rail",
+] as const;
+
 export type Layout = Selection<typeof LAYOUT> & Record<(typeof FOCUS)[number], number>;
 export type ThemeSettings = {
   scene?: Scene;
