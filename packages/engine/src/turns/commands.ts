@@ -42,7 +42,15 @@ import {
 } from "../wire/frames.ts";
 import type { BotRow } from "../bots/record.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
-import { mayGoAgain, recoverable, whyNotResumed } from "./recovery.ts";
+import {
+  mayGoAgain,
+  movedReasons,
+  recoverable,
+  restartReasons,
+  restartSummary,
+  showsRestart,
+  whyNotResumed,
+} from "./recovery.ts";
 import type {
   AgentRequest,
   Command,
@@ -67,6 +75,8 @@ import {
   isOffered,
   SLASH_COMMAND_LINES,
   NOT_OFFERED_LINE,
+  RECOVERY_REASONS,
+  type RecoveryReason,
   type StopReason,
 } from "../wire/frames.ts";
 
@@ -1082,7 +1092,11 @@ const RUNNER: Record<string, Decider> = {
     };
     // Checked again as it begins: stopped, archived, past its time limit, or moved since.
     if (!mayGoAgain(state, turn, command.at) || whyNotResumed(state, turn, on) !== undefined) {
-      return { events: endedByRestart(state, turn), effects: [] };
+      const reasons = [
+        ...movedReasons(state, turn, on),
+        ...restartReasons(state, turn, command.at).filter((each) => each === "time-limit"),
+      ];
+      return { events: endedByRestart(state, turn, command.at, reasons), effects: [] };
     }
     const payload = {
       turnId: turn.id,
@@ -1197,7 +1211,13 @@ const RUNNER: Record<string, Decider> = {
       ordinal: known?.ordinal ?? nextOrdinal(state, turn.taskId),
       ...(callsBefore === undefined ? {} : { callsBefore }),
     };
-    return { events: [{ kind: "bot.message", taskId: turn.taskId, payload }], effects: [] };
+    return {
+      events: [
+        ...resumedBy(state, turn, command.at),
+        { kind: "bot.message", taskId: turn.taskId, payload },
+      ],
+      effects: [],
+    };
   },
 
   "turn.item"(state, command) {
@@ -1272,7 +1292,7 @@ const RUNNER: Record<string, Decider> = {
         payload: { turnId: turn.id, itemId, changes: piece },
       });
     }
-    return { events: [item, ...rest], effects: [] };
+    return { events: [...resumedBy(state, turn, command.at), item, ...rest], effects: [] };
   },
 
   "turn.request"(state, command) {
@@ -1288,7 +1308,13 @@ const RUNNER: Record<string, Decider> = {
       status,
       ...(action === undefined ? {} : { action }),
     };
-    return { events: [{ kind: "request.changed", taskId: turn.taskId, payload }], effects: [] };
+    return {
+      events: [
+        ...resumedBy(state, turn, command.at),
+        { kind: "request.changed", taskId: turn.taskId, payload },
+      ],
+      effects: [],
+    };
   },
 
   "turn.session"(state, command) {
@@ -1429,7 +1455,10 @@ const RUNNER: Record<string, Decider> = {
     if (turn?.status !== "running") return NOTHING;
     const attempt = state.attempt(turn.id);
     if (attempt?.phase !== "claimed" || attempt.recoveredAt === null) return NOTHING;
-    return { events: endedByRestart(state, turn), effects: [] };
+    // What the runner found moved while the session opened, only reasons of the known kinds.
+    const given = Array.isArray(command.payload.reasons) ? command.payload.reasons : [];
+    const reasons = RECOVERY_REASONS.filter((each) => given.includes(each));
+    return { events: endedByRestart(state, turn, command.at, reasons), effects: [] };
   },
 
   /**
@@ -1452,7 +1481,7 @@ const RUNNER: Record<string, Decider> = {
         events.push({ kind: "turn.recovering", taskId, payload: { turnId, generation } });
         continue;
       }
-      events.push(...endedByRestart(state, turn));
+      events.push(...endedByRestart(state, turn, command.at));
     }
     return { events, effects: [] };
   },
@@ -1497,8 +1526,16 @@ function finishedDelegation(state: StateView, turn: Turn): NewEvent[] | undefine
 }
 
 /** A turn ended stopped as the engine restarting stopped it, and the handoffs it settles. */
-function endedByRestart(state: StateView, turn: Turn): NewEvent[] {
+function endedByRestart(
+  state: StateView,
+  turn: Turn,
+  at: number,
+  reasons?: readonly RecoveryReason[],
+): NewEvent[] {
   const { id: turnId, taskId } = turn;
+  // A person's Stop, or an archived task's turn: an ordinary stop, with nothing of the restart.
+  const said = showsRestart(state, turn);
+  const recovery = said ? restartSummary(state, turn, at, reasons) : undefined;
   return [
     {
       kind: "turn.ended",
@@ -1506,13 +1543,26 @@ function endedByRestart(state: StateView, turn: Turn): NewEvent[] {
       payload: {
         turnId,
         status: "stopped",
-        failureKind: "engine-restarted",
+        ...(said && { failureKind: "engine-restarted" }),
+        ...(recovery !== undefined && { recovery }),
         ...ranOn(turn),
         handed: turn.handed,
       },
     },
     ...settledHandoff(state, turn, "stopped"),
   ];
+}
+
+/**
+ * The first answer of a turn's attempt a restart put back: told once, as the turn's recovery, that
+ * its agent took it (`resumed`). Nothing for any other attempt, or once its agent answered on it.
+ */
+function resumedBy(state: StateView, turn: Turn, at: number): NewEvent[] {
+  const attempt = state.attempt(turn.id);
+  if (attempt === undefined || attempt.recoveredAt === null) return [];
+  if (attempt.phase === "accepted" || attempt.phase === "ended") return [];
+  const recovery = { generation: attempt.generation, outcome: "resumed", at };
+  return [{ kind: "turn.recovery", taskId: turn.taskId, payload: { turnId: turn.id, recovery } }];
 }
 
 export const TURN_DECIDERS: Record<string, Decider> = { ...PERSON, ...RUNNER };

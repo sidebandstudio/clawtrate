@@ -578,6 +578,26 @@ describe("a turn put back by a restart", () => {
     ]);
   }, 30_000);
 
+  it("writes its reply under ids of its own attempt, never an earlier attempt's, and is said resumed", async () => {
+    const clock = manualClock();
+    clock.jump(1_000_000);
+    const { home, taskId, turnId } = await quitWhileOpening(clock);
+    const again = scripted([say("Back")]);
+    const engine = await start(home, again.agents, { clock });
+    await allEnded(engine, taskId, 1);
+    await engine.close();
+    const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+    const replies = db.prepare("SELECT id FROM messages WHERE role = 'bot'").all() as {
+      id: string;
+    }[];
+    const recovery = db.prepare("SELECT recovery_json FROM turns").get() as {
+      recovery_json: string;
+    };
+    db.close();
+    expect(replies.map((each) => each.id.startsWith(`${turnId}~2/`))).toEqual([true]);
+    expect(JSON.parse(recovery.recovery_json)).toMatchObject({ generation: 2, outcome: "resumed" });
+  }, 30_000);
+
   it("never goes once its time limit ran out while the engine was off", async () => {
     const clock = manualClock();
     clock.jump(1_000_000);

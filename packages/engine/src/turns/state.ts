@@ -17,7 +17,12 @@ import type {
   TurnStatus,
   WorkItem,
 } from "../types.ts";
-import type { RequestAction, TaskChange } from "../wire/frames.ts";
+import {
+  recoveryOf,
+  type RequestAction,
+  type TaskChange,
+  type TurnRecovery,
+} from "../wire/frames.ts";
 
 type Row = Record<string, unknown>;
 
@@ -85,7 +90,21 @@ export const toTurn = (row: Row): Turn => ({
   ...retryOfRow(row),
   ...(row.retry_of == null ? {} : { retryOf: String(row.retry_of) }),
   ...(row.works_on == null ? {} : { worksOn: String(row.works_on) }),
+  ...recoveryOfRow(row),
 });
+
+/** A row's recovery summary, kept as JSON; nothing when it has none, or one that can't be read. */
+function recoveryOfRow(row: Row): { recovery?: TurnRecovery } {
+  if (row.recovery_json == null) return {};
+  let said: unknown;
+  try {
+    said = JSON.parse(String(row.recovery_json));
+  } catch {
+    return {};
+  }
+  const recovery = recoveryOf(said);
+  return recovery === undefined ? {} : { recovery };
+}
 
 /** A row's retry, without the parts it does not have. */
 function retryOfRow(row: Row): { retry?: TurnRetry } {
@@ -206,6 +225,7 @@ type TurnView = Pick<
   | "firstAttempt"
   | "recoveriesSince"
   | "turnStart"
+  | "turnOutput"
 >;
 
 export function turnView(db: DatabaseSync): TurnView {
@@ -330,6 +350,26 @@ export function turnView(db: DatabaseSync): TurnView {
           )
           .get(turnId, since, turnId)?.n,
       ),
+    turnOutput(turnId) {
+      const item = db
+        .prepare("SELECT ordinal FROM items WHERE turn_id = ? ORDER BY ordinal DESC LIMIT 1")
+        .get(turnId);
+      const unfinished = db
+        .prepare(
+          "SELECT ordinal FROM items WHERE turn_id = ? AND status = 'running' AND kind <> 'thinking' ORDER BY ordinal DESC LIMIT 1",
+        )
+        .get(turnId);
+      const message = db
+        .prepare(
+          "SELECT ordinal FROM messages WHERE turn_id = ? AND role = 'bot' ORDER BY ordinal DESC LIMIT 1",
+        )
+        .get(turnId);
+      return {
+        lastItem: item === undefined ? undefined : Number(item.ordinal),
+        unfinishedItem: unfinished === undefined ? undefined : Number(unfinished.ordinal),
+        lastMessage: message === undefined ? undefined : Number(message.ordinal),
+      };
+    },
     turnStart(turnId) {
       const row = db
         .prepare(
@@ -353,6 +393,16 @@ const toAttempt = (row: Row): TurnAttempt => ({
   model: orNull(row.model, String),
   folder: orNull(row.folder, String),
 });
+
+/** Keeps a recovery summary on the turn's row, only one of its known shape. */
+function keepRecovery(db: DatabaseSync, turnId: string, given: unknown): void {
+  const recovery = recoveryOf(given);
+  if (recovery === undefined) return;
+  db.prepare("UPDATE turns SET recovery_json = ? WHERE id = ?").run(
+    JSON.stringify(recovery),
+    turnId,
+  );
+}
 
 /**
  * The turn's attempt begins, `claimed`: the one a restart put back when there is one, else a new
@@ -520,6 +570,10 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     );
     beginAttempt(db, event);
   },
+  /** What a restart did to a turn, told on its own: a put-back turn its agent took again. */
+  "turn.recovery"(db, event) {
+    keepRecovery(db, value(event, "turnId"), event.payload.recovery);
+  },
   /** A turn a restart put back while it ran, begun again: its attempt, not the turn, begins. */
   "turn.resumed"(db, event) {
     beginAttempt(db, event);
@@ -600,6 +654,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       event.payload.stopReason === "limit" ? "limit" : null,
       turnId,
     );
+    keepRecovery(db, turnId, event.payload.recovery);
     attemptTo(db, turnId, "ended", event.occurredAt);
     // Whatever the turn left open ends with it, but a question: it never expires.
     db.prepare(
