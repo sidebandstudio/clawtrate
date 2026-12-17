@@ -93,6 +93,6 @@
       - tab "Preview"
       - tab "Source" [selected]
     - button "Wrap lines"
-    - text: "# Disk report The volume is **82% full**. The largest folders: - `cache/` 41 GB - `logs/` 12 GB Clearing the cache frees most of it."
+    - region "disk-report.md": "# Disk report The volume is **82% full**. The largest folders: - `cache/` 41 GB - `logs/` 12 GB Clearing the cache frees most of it."
   - status
 - status
