@@ -65,7 +65,7 @@ import { collectBytes } from "./content.ts";
 import { backOf, useFocusAfterLoss } from "./open-focus.ts";
 import { useCopyForm } from "./copy-form.ts";
 import { parseOffThread, readMarkdownPhase } from "./markdown-preview.ts";
-import { downloadBytes } from "./download.ts";
+import { downloadBytes, saveHandedFile, type DownloadOutcome } from "./download.ts";
 import { useAskAboutThis } from "./ask-about-this.tsx";
 import { currentReadingAsk, setReadingAsk } from "./reading-ask.ts";
 import { editable, ReadingBar, selectAllKey, selectPageText, stepKey } from "./ReadingBar.tsx";
@@ -553,9 +553,31 @@ export function ArtifactReader({
       announce("Couldn't copy. The text is selected.");
     }
   };
+  // A file too large to read here is saved by the host from its ids, where the host can.
+  const savesByIds =
+    phase.status === "too-large" && file.artifactId !== null && bridge.saveHanded !== undefined;
   const download = async () => {
-    if (!content) return;
-    const result = await downloadBytes(bridge, file.name, content.data);
+    const fileId = file.artifactId;
+    let result: DownloadOutcome | null;
+    if (content) result = await downloadBytes(bridge, file.name, content.data);
+    else if (savesByIds && fileId !== null) {
+      try {
+        const stamp = await screenStamp(bridge, request.shown);
+        result = await saveHandedFile(bridge, {
+          taskId: request.taskKey,
+          fileId,
+          name: file.name,
+          stamp,
+        });
+      } catch (error) {
+        const announcement = `Couldn't save ${file.name}.`;
+        result = {
+          ok: false,
+          announcement,
+          detail: error instanceof Error ? error.message : String(error),
+        };
+      }
+    } else return;
     if (!result) return;
     setActionNote(
       result.ok
@@ -637,6 +659,7 @@ export function ArtifactReader({
           onBack={onBack}
           onWide={onWide}
           onDownload={() => void download()}
+          savesByIds={savesByIds}
           onCopy={() => void copy()}
           copied={copied}
           onRetry={load}
@@ -707,6 +730,7 @@ export function ArtifactView({
   onBack,
   onWide,
   onDownload,
+  savesByIds = false,
   onCopy,
   copied = false,
   onRetry,
@@ -745,6 +769,8 @@ export function ArtifactView({
   onBack: () => void;
   onWide: (wide: boolean) => void;
   onDownload: () => void;
+  /** A file too large to read here that the host saves by its ids: Save shows without content. */
+  savesByIds?: boolean;
   onCopy: () => void;
   /** Copy has just copied: its check shows. */
   copied?: boolean;
@@ -838,7 +864,7 @@ export function ArtifactView({
       ),
       entries: [{ kind: "item", label: COMPARE_WORDS.action, onSelect: onCompare }],
     });
-  if (content)
+  if (content || savesByIds)
     headActions.push({
       id: "download",
       width: 36,
@@ -901,7 +927,7 @@ export function ArtifactView({
     });
   }
   const wideName = wide ? "Show beside the conversation" : "Show in the whole window";
-  const downloadButton = content && (
+  const downloadButton = (content || savesByIds) && (
     <button
       type="button"
       className="icon-button"
@@ -1021,6 +1047,7 @@ export function ArtifactView({
         phase={phase}
         onRetry={onRetry}
         onDownload={onDownload}
+        savesByIds={savesByIds}
       />
       {content && content.body !== "none" && (
         <div
@@ -1058,12 +1085,15 @@ function ArtifactState({
   phase,
   onRetry,
   onDownload,
+  savesByIds,
 }: {
   file: ChatFile;
   sentAt: number | null;
   phase: ArtifactPhase;
   onRetry: () => void;
   onDownload: () => void;
+  /** The host saves a file too large to read here by its ids: its line says to save it. */
+  savesByIds: boolean;
 }) {
   const name = file.name;
   const facts = <ArtifactFacts file={factsOf(file, phase)} sentAt={sentAt} />;
@@ -1096,7 +1126,7 @@ function ArtifactState({
               ? ARTIFACT_WORDS.unsupported
               : phase.status === "not-handed-over"
                 ? ARTIFACT_WORDS.notHandedOver
-                : ARTIFACT_WORDS.tooLarge(name, phase.size)}
+                : ARTIFACT_WORDS.tooLarge(name, phase.size, savesByIds)}
           </p>
         </div>
       );

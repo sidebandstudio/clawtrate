@@ -62,6 +62,22 @@ export function scriptFor(text: string): ScriptStep[] {
       },
       { type: "say", pieces: [HANDED_OVER] },
     ];
+  // 'hand over the document "Trail report": out/report.pdf out/report.docx': each file handed
+  // over as one format of that document, with a line of its own, then a line.
+  const document = /\bhand over the document "([^"]+)":\s+(\S.*)$/i.exec(text);
+  if (document)
+    return [
+      ...document[2]!
+        .trim()
+        .split(/\s+/)
+        .map((path, index): ScriptStep => ({
+          type: "tool",
+          id: `send-file-${index + 1}`,
+          tool: "send_file",
+          input: { path, document: document[1]!, caption: `Here is ${path}.` },
+        })),
+      { type: "say", pieces: [HANDED_OVER] },
+    ];
   // "hand over out/chart.png out/notes.txt": each file of the bot's folder handed to the person
   // with the engine's `send_file`, one call after another, then a line.
   const handed = /\bhand over\s+(\S.*)$/i.exec(text)?.[1]?.trim().split(/\s+/);

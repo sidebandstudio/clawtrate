@@ -6,10 +6,10 @@
 import type { ReactNode } from "react";
 import { fileNote } from "../BotFiles.tsx";
 import { rowTime } from "../format.ts";
-import { ChevronIcon, DocumentIcon, FileIcon, MediaIcon, PictureIcon } from "../icons.tsx";
-import { kindOf, metaLine } from "./artifact.ts";
+import { ChevronIcon } from "../icons.tsx";
+import { metaLine } from "./artifact.ts";
 import { FileName, PinButton, type RowPin } from "./FileRow.tsx";
-import { LIBRARY_KINDS } from "./library.ts";
+import { FormatMark, formatWord, SentIcon } from "./format-mark.tsx";
 import {
   isDocument,
   sentCut,
@@ -20,25 +20,6 @@ import {
   type SentRow,
 } from "./sent-in-chat.ts";
 import "./sent-in-chat.css";
-
-/** The kind's icon, from the one decision of a file's kind (`kindOf`). */
-function SentIcon({ file }: { file: SentRow["file"] }) {
-  switch (kindOf(file.name, file.mimeType)) {
-    case "picture":
-    case "svg":
-      return <PictureIcon />;
-    case "audio":
-    case "video":
-      return <MediaIcon />;
-    case "pdf":
-    case "word":
-    case "markdown":
-    case "text":
-      return <DocumentIcon />;
-    default:
-      return <FileIcon />;
-  }
-}
 
 /** Whether a time is on the same day as `now`, by this computer's clock. */
 export const sameDay = (at: number | null, now: number) =>
@@ -103,29 +84,6 @@ export function SentFileRow({
       {pin && <PinButton name={file.name} pin={pin} />}
     </li>
   );
-}
-
-/**
- * A format's mark on its chip: Word's, as a Word file's card in the conversation draws it; the
- * kind's icon for any other.
- */
-function FormatMark({ file }: { file: SentRow["file"] }) {
-  if (kindOf(file.name, file.mimeType) !== "word") return <SentIcon file={file} />;
-  return (
-    <span className="bot-file-icon file-format-mark" data-kind="word" aria-hidden="true">
-      <FileIcon aria-hidden="true" />
-      <b>W</b>
-    </span>
-  );
-}
-
-/** A format's word on its chip: the filter's own, else its ending. */
-function formatWord(file: SentRow["file"]): string {
-  const kind = kindOf(file.name, file.mimeType);
-  const known = LIBRARY_KINDS.find((each) => each.id === kind);
-  if (known) return known.label;
-  const dot = file.name.lastIndexOf(".");
-  return dot > 0 ? file.name.slice(dot + 1).toUpperCase() : "File";
 }
 
 /**

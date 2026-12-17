@@ -131,6 +131,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   showGatewayBot: params.get("gatewaybot") === "on",
   taskModel: params.get("taskmodel"),
   desktopPictures: params.get("pictures") === "desktop",
+  desktopHanded: params.get("handed") === "desktop",
 });
 if (params.has("hold")) bridge.hold();
 // The theme designer's subscriptions and answers (`designer=on`): no other scene has them.
