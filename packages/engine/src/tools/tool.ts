@@ -79,10 +79,19 @@ export const refuse = (message: string): never => {
   throw new ToolRefusal(message);
 };
 
-/** A tool can return its text with a started task or a private PNG preview. */
+/**
+ * A tool can return its text with a started task or a private PNG preview, and the title of the
+ * record it acted on, as the record had it at this call: a task's name, a published page's or a
+ * sent file's name, a check-in's or a made bot's. Never one of the call's arguments.
+ */
 export type ToolResult =
   | string
-  | { readonly text: string; readonly startedTaskId?: string; readonly png?: string };
+  | {
+      readonly text: string;
+      readonly startedTaskId?: string;
+      readonly png?: string;
+      readonly title?: string;
+    };
 
 export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
   readonly name: string;

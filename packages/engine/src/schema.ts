@@ -927,6 +927,15 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     sql: "ALTER TABLE receipts ADD COLUMN refused_kind TEXT;",
   },
   { version: 51, sql: "ALTER TABLE messages ADD COLUMN quotes_json TEXT;" },
+  {
+    version: 52,
+    // A call of the engine's own tool, as its handler took it: the tool, and the title of the
+    // record it acted on then. Null on every item before, on any other call, and on an import.
+    sql: `
+      ALTER TABLE items ADD COLUMN engine_tool TEXT;
+      ALTER TABLE items ADD COLUMN engine_title TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
