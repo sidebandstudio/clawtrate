@@ -2394,14 +2394,18 @@ export function Chat({
           )}
         </ScrollView>
         {/* Beside the card the run waits on, the pill only says so again, over its choices (#3222). */}
-        {hasMessages && !atEnd && !cardOnScreen && contentHeight > viewHeight && quoteBack === null && (
-          <JumpToLatest
-            phrase={running?.kind === "running" ? running.text : null}
-            onPress={toEnd}
-            compact={tightChat}
-            onHeight={setJumpHeight}
-          />
-        )}
+        {hasMessages &&
+          !atEnd &&
+          !cardOnScreen &&
+          contentHeight > viewHeight &&
+          quoteBack === null && (
+            <JumpToLatest
+              phrase={running?.kind === "running" ? running.text : null}
+              onPress={toEnd}
+              compact={tightChat}
+              onHeight={setJumpHeight}
+            />
+          )}
         {quoteBack !== null && (
           <View
             pointerEvents="box-none"
