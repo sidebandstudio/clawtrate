@@ -1113,6 +1113,10 @@ export const ASK_END_KINDS = [
   "no-subscription",
   "cannot-answer",
   "home-changed",
+  "image-access",
+  "image-setup",
+  "image-limit",
+  "image-empty",
   "question-too-long",
   "bad-request",
 ] as const;
@@ -1138,7 +1142,12 @@ export interface AgentAskSubscriptions {
   /** By agent, shared by all of its subscriptions. Older engines give only the ids. */
   asks?: Record<
     string,
-    { effort: true; images?: true; long?: { firstReplyMs: number; totalMs: number } }
+    {
+      effort: true;
+      images?: true;
+      illustration?: true;
+      long?: { firstReplyMs: number; totalMs: number };
+    }
   >;
 }
 

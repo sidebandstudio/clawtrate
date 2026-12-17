@@ -4,6 +4,7 @@
 // subscription and a model, with the subscription's name as the picker showed it then, and the
 // level last chosen for that model, if one was.
 
+import type { ArtworkChoice } from "./illustration.ts";
 import { readAskCapabilities } from "@clawtrate/core";
 import type {
   LongWait,
@@ -29,12 +30,14 @@ export type Askable = {
   /** How the person knows it: its agent, and a named subscription's own name after it. */
   name: string;
   models: AskableModel[];
+  illustration?: true;
   recipient?: string;
   long?: LongWait;
   /** The engine takes a quality level on a question to this subscription's agent. */
   effort?: true;
 };
 export type Choice = {
+  artwork?: ArtworkChoice;
   subscription: string;
   model: string;
   modelName?: string;
@@ -141,6 +144,20 @@ function pickerName(account: GatewayAccount): string {
   return named ? `${agent} · ${account.label}` : agent;
 }
 
+/** Codex reports a plan only for a ChatGPT sign-in. A named subscription has its own
+ * sign-in state. The program checks the plan again immediately before each illustration. */
+function canIllustrate(account: GatewayAccount): boolean {
+  return (
+    account.provider === "codex" &&
+    account.type !== "api_key" &&
+    !account.homeChanged &&
+    !!account.plan &&
+    account.plan !== "free" &&
+    account.plan !== "unknown" &&
+    (account.ownSignIn ? account.ownSignIn === "ready" : account.status === "ok")
+  );
+}
+
 /** The subscriptions `askable` names that the accounts list, with their own models or their agent's. */
 export function askableOf(
   accounts: AccountsState,
@@ -170,6 +187,9 @@ export function askableOf(
           name: pickerName(account),
           ...(offer?.images ? { recipient: agentName(account.provider) ?? account.provider } : {}),
           models,
+          ...(offer?.illustration && offer.long && canIllustrate(account)
+            ? { illustration: true as const }
+            : {}),
           ...(offer?.long ? { long: offer.long } : {}),
           ...(offer?.effort ? { effort: true as const } : {}),
         },

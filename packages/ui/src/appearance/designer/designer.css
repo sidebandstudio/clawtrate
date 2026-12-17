@@ -1318,3 +1318,46 @@
     transition: transform 0.16s ease-out;
   }
 }
+
+.td-extended:has(.td-image-choice) {
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+.td-image-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 500;
+}
+.td-image-choice .ap-segments button {
+  min-width: 41px;
+  height: 28px;
+  padding: 4px 9px;
+}
+.td-image-choice [aria-pressed="true"] {
+  background: var(--bg-pane);
+  box-shadow: var(--shadow-button);
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+.td-image-billing {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+  padding-top: 10px;
+}
+.td-image-billing a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+@container ap (max-width: 545px) {
+  .td-image-choice {
+    order: 3;
+    flex: 1 1 100%;
+    justify-content: space-between;
+    padding: 1px 0;
+  }
+}

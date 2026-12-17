@@ -39,6 +39,7 @@ const STOPPED: AgentAskEnd = { refused: "The question was stopped." };
 
 export function withThemeDesigner(
   bridge: ClawtrateBridge & { setState(change: (state: ClawtrateState) => ClawtrateState): void },
+  illustration: string | null = null,
 ) {
   bridge.setState((state) => ({
     ...state,
@@ -47,7 +48,10 @@ export function withThemeDesigner(
       accounts: [
         ...state.accounts.accounts,
         subscription("claude", "Your Claude plan"),
-        subscription("codex", "Your ChatGPT plan"),
+        {
+          ...subscription("codex", "Your ChatGPT plan"),
+          ...(illustration === "on" ? { plan: "plus" } : {}),
+        },
       ],
       models: [
         ...state.accounts.models,
@@ -65,7 +69,16 @@ export function withThemeDesigner(
       case "listAskableSubscriptions":
         return answered({
           subscriptions: ["claude", "codex"],
-          asks: { claude: { effort: true, images: true }, codex: { effort: true, images: true } },
+          asks: {
+            claude: { effort: true, images: true },
+            codex: {
+              effort: true,
+              images: true,
+              ...(illustration === "on" || illustration === "no-plan"
+                ? { illustration: true, long: { firstReplyMs: 600000, totalMs: 3600000 } }
+                : {}),
+            },
+          },
         });
       case "askAgent":
         asked = command;
@@ -87,6 +100,9 @@ export function withThemeDesigner(
       waiting = null;
     },
     /** The quality level the last question carried, if it carried one. */
+    request() {
+      return asked;
+    },
     effort() {
       return asked?.type === "askAgent" ? asked.effort : undefined;
     },

@@ -688,6 +688,8 @@ export type BridgeCommand =
    */
   | {
       type: "askAgent";
+      /** A separate artwork request on a subscription offering ChatGPT plan generation. */
+      illustration?: true;
       wait?: "short" | "long";
       /** PNG previews in the order shown, as base64 without a URL or file name. */
       images?: string[];
@@ -2852,7 +2854,16 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "updateEngine":
       return command.now === true ? { type: command.type, now: true } : { type: command.type };
     case "askAgent": {
-      const { schema, wait, effort, images } = command;
+      const { schema, wait, effort, images, illustration } = command;
+      if (
+        illustration !== undefined &&
+        (illustration !== true ||
+          schema !== undefined ||
+          wait !== "long" ||
+          typeof command.prompt !== "string" ||
+          command.prompt.length > 4800)
+      )
+        throw new Error("invalid illustration request");
       if (images !== undefined) {
         if (!Array.isArray(images) || !images.length || images.length > ASK_IMAGE_COUNT)
           throw new Error("invalid image count");
@@ -2879,6 +2890,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         throw new Error("invalid shape");
       return {
         type: "askAgent",
+        ...(illustration ? { illustration: true as const } : {}),
         ...(wait === undefined ? {} : { wait }),
         subscription: id(command.subscription, "subscription"),
         model: id(command.model, "model"),

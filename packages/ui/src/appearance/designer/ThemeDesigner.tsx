@@ -2,7 +2,10 @@
 // of the person's own agents, and put in use across the app at once, with Refine, New and Undo.
 // Without the question call, Appearance still offers the local wallpaper picker.
 
-import type { AskableSubscriptions } from "@clawtrate/core";
+import { ImageChoice } from "./ImageChoice.tsx";
+import { imagePlan, imagePreference, rememberImages } from "./image-plan.ts";
+import { painterFor, artworkChoice } from "./illustration.ts";
+import { readAskCapabilities, type AskableSubscriptions } from "@clawtrate/core";
 import {
   useContext,
   useEffect,
@@ -10,13 +13,14 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactNode,
   type KeyboardEvent,
 } from "react";
 import { useBridge, useClawtrateState } from "../../bridge.tsx";
 import { haptic } from "../../haptics.ts";
 import { ArrowUpIcon, CheckIcon, ChevronIcon, ClockIcon, UndoIcon } from "../../icons.tsx";
 import { Menu, type MenuEntry } from "../../Menu.tsx";
-import { CloseSettings } from "../../settings-close.ts";
+import { CloseSettings, OpenSettings } from "../../settings-close.ts";
 import {
   askableKey,
   askableOf,
@@ -160,6 +164,12 @@ function useAskable() {
   return read?.key === key ? read.listed : undefined;
 }
 
+function pickerLabels(askable: readonly Askable[], choice: Choice) {
+  const subscription = askable.find((each) => each.subscription === choice.subscription);
+  const model = subscription?.models.find((each) => each.id === choice.model);
+  return { agent: subscription?.name ?? "", model: model?.name ?? choice.model };
+}
+
 function Picker({
   askable,
   choice,
@@ -173,8 +183,7 @@ function Picker({
 }) {
   const [open, setOpen] = useState(false);
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
-  const subscription = askable.find((each) => each.subscription === choice.subscription);
-  const model = subscription?.models.find((each) => each.id === choice.model);
+  const { agent, model } = pickerLabels(askable, choice);
   const entries: MenuEntry[] = askable.flatMap((each) => [
     { kind: "label", text: each.name } as const,
     ...each.models.map((listed): MenuEntry => ({
@@ -193,12 +202,12 @@ function Picker({
         disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Choose theme model: ${subscription?.name ?? ""}, ${model?.name ?? ""}`}
-        title={subscription?.name}
+        aria-label={`Choose theme model: ${agent}, ${model}`}
+        title={agent}
         onClick={() => setOpen(!open)}
       >
-        <span className="td-agent">{subscription?.name}</span>
-        <span>{model?.name}</span>
+        <span className="td-agent">{agent}</span>
+        <span>{model}</span>
         <ChevronIcon />
       </button>
       {open && (
@@ -277,10 +286,12 @@ function ExtendedSwitch({
   host,
   session,
   standalone = false,
+  controls,
 }: {
   host: ThemeDesignerHost;
   session: DesignerSession;
   standalone?: boolean;
+  controls?: ReactNode;
 }) {
   const extended = host.extended ?? (() => false);
   const on = useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, extended, extended);
@@ -294,13 +305,15 @@ function ExtendedSwitch({
           type="button"
           role="switch"
           aria-checked={on}
-          aria-describedby="td-extended-help"
+          aria-describedby={controls ? undefined : "td-extended-help"}
           onClick={() => setLine(toggleExtended(session, host, !on))}
         >
           <span className="td-track" aria-hidden="true" />
           Extended theme
         </button>
-        <span id="td-extended-help">{on ? "Wallpaper, chat and sidebars" : "Colors only"}</span>
+        {controls ?? (
+          <span id="td-extended-help">{on ? "Wallpaper, chat and sidebars" : "Colors only"}</span>
+        )}
         {standalone && picks.at(-1)?.kind === "extended" && (
           <button
             type="button"
@@ -386,7 +399,7 @@ export function DesignerCard({
   const choice = choiceOf(askable, picked ?? undefined);
   const scale = choice && scaleOf(askable, choice);
   // A question carries the level the scale stands at as it is sent.
-  const asked = choice && (scale ? { ...choice, effort: scale.level } : choice);
+  const designer = choice && (scale ? { ...choice, effort: scale.level } : choice);
   // A level kept for a model that no longer lists it is forgotten.
   useEffect(() => forgetDroppedLevel(askableOf(accounts, listed)), [accounts, listed]);
   const close = useContext(CloseSettings);
@@ -426,8 +439,35 @@ export function DesignerCard({
   const setLevel = (effort: string) => {
     if (choice) keep({ subscription: choice.subscription, model: choice.model, effort });
   };
-  const refs = useReferences(session, studio, host, choice?.recipient);
   const count = studio.references.length;
+  const [preference, prefer] = useState(imagePreference);
+  const [needsPlan, showPlanHelp] = useState(false);
+  const openSettings = useContext(OpenSettings);
+  const [replace, allowReplace] = useState<{ target: string; wallpaper: string }>();
+  const extended = useSyncExternalStore(
+    host.subscribe ?? NO_SUBSCRIBE,
+    host.extended ?? (() => false),
+    () => false,
+  );
+  const picture = refiningName ? host.picture?.() : undefined;
+  const local = picture && !picture.generated ? picture.id : undefined;
+  useEffect(() => allowReplace(undefined), [local, target, extended]);
+  const painter = designer && painterFor(askable, designer);
+  const labels = designer && pickerLabels(askable, designer);
+  const plan =
+    labels &&
+    imagePlan({
+      extended,
+      available: !!host.prepareArtwork && !!readAskCapabilities(listed.asks)?.codex?.illustration,
+      model: `${labels.agent} ${labels.model}`,
+      preference: painter ? preference : "no",
+      references: count,
+      ...(picture ? { base: picture.generated ? "illustration" : { wallpaper: picture.id } } : {}),
+      ...(replace?.target === target ? { replace: replace.wallpaper } : {}),
+    });
+  const artwork = artworkChoice(painter ?? undefined, plan ?? undefined, picture?.id, target);
+  const refs = useReferences(session, studio, host, choice?.recipient, !!artwork?.edit);
+  const asked = designer && artwork ? { ...designer, artwork } : designer;
   const ready = !refs.reading && !refs.unsupported && (count > 0 || studio.question.trim() !== "");
   const send = () => {
     if (!asked || studio.asking || !ready) return;
@@ -436,7 +476,10 @@ export function DesignerCard({
   const surprise = () => {
     if (!asked || !canSuggest(studio) || refs.reading) return;
     haptic("align");
-    void progress.asking("new", () => confirmNew(session.surprise(host, asked)));
+    const suggestion = asked.artwork
+      ? { ...asked, artwork: { ...painter!, references: false } }
+      : asked;
+    void progress.asking("new", () => confirmNew(session.surprise(host, suggestion)));
   };
   useLayoutEffect(() => {
     if (!studio.asking) return;
@@ -648,8 +691,10 @@ export function DesignerCard({
                       ? "Use this reference or add directions…"
                       : "Use these references or add directions…"
                     : refiningName !== undefined
-                      ? `Refine ${refiningName} colors…`
-                      : PLACEHOLDER
+                      ? `Refine ${refiningName}${artwork ? "" : " colors"}…`
+                      : artwork
+                        ? "Describe a theme…"
+                        : PLACEHOLDER
                 }
                 onChange={(event) => session.type(event.target.value)}
                 onKeyDown={onKey}
@@ -715,7 +760,47 @@ export function DesignerCard({
           <p className="td-cost">{costLine(scale !== null)}</p>
         </>
       )}
-      <ExtendedSwitch host={host} session={session} />
+      <ExtendedSwitch
+        host={host}
+        session={session}
+        controls={
+          plan ? (
+            <ImageChoice
+              plan={plan}
+              busy={studio.asking}
+              choose={(value) => {
+                const missing = value === "yes" && !painter;
+                showPlanHelp(missing);
+                if (missing) return;
+                rememberImages(value);
+                prefer(value);
+                allowReplace(value === "yes" && local ? { target, wallpaper: local } : undefined);
+              }}
+            />
+          ) : undefined
+        }
+      />
+      {plan && (
+        <div className="td-image-billing" aria-live="polite">
+          {needsPlan && !painter ? (
+            <>
+              GPT Image needs a ChatGPT plan. Connect one in{" "}
+              <a
+                href="#accounts"
+                onClick={(event) => {
+                  event.preventDefault();
+                  openSettings?.("accounts");
+                }}
+              >
+                Accounts
+              </a>
+              , or continue without it.
+            </>
+          ) : (
+            plan.line
+          )}
+        </div>
+      )}
     </section>
   );
 }

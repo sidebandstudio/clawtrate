@@ -250,7 +250,7 @@ export function DesignerHeader({
   const [ended, setEnded] = useState(-1);
 
   const mode = host.mode?.() ?? "dark";
-  const theme = host.current();
+  const theme = designer.artwork?.theme ?? host.current();
   const arrived = designer.asking ? null : progress.arrived;
   const phase = designer.asking ? "waiting" : arrived ? "arrived" : "rest";
   const refining = progress.making === "refine";
@@ -270,23 +270,23 @@ export function DesignerHeader({
   }, [arrived, moving, record]);
 
   const scope = designer.asking
-    ? statusOf(progress.making, host.extended?.())
+    ? (designer.artwork?.line ?? statusOf(progress.making, host.extended?.()))
     : fresh
       ? null
       : CURRENT_THEME;
-  const title = fresh ? NEW_THEME : theme.name;
-  const swatches = arrived ? swatchesOf(theme, mode) : null;
+  const title = fresh && !designer.artwork ? NEW_THEME : theme.name;
+  const swatches = arrived || designer.artwork ? swatchesOf(theme, mode) : null;
   const run = progress.run;
 
   return (
     <div className="td-header" data-phase={phase} data-motion={moving ? "moving" : "still"}>
-      <StillLight colours={fresh ? STARTING : inUse} />
+      <StillLight colours={fresh && !designer.artwork ? STARTING : inUse} />
       {moving && (
         <MovingLight
           key={run}
           seed={progress.seed}
           opening={refining ? inUse : STARTING}
-          target={arrived ? inUse : null}
+          target={arrived || designer.artwork ? inUse : null}
           onEnd={() => {
             setEnded(run);
             record.revealed(run);
