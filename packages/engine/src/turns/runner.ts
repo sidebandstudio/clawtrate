@@ -734,6 +734,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.markEnded();
   };
 
+  /** A restart's attempt ended before its input went, as the restart ends a turn (`turn.restart.end`). */
+  const endedByRestart = (turn: Running): void => {
+    if (turn.ended) return;
+    mustCommit(turn.taskId, `${turn.prefix}:restart-end`, "turn.restart.end", { turnId: turn.id });
+    turn.ended = true;
+    if (active.get(turn.taskId) === turn) active.delete(turn.taskId);
+    if (active.size === 0) stopLimitCheck();
+    turn.markStarted();
+    turn.markEnded();
+  };
+
   /** A turn ended by an error: the engine's own line as it is, any other error's words cleaned. */
   const failed = (turn: Running, error: unknown): void =>
     finish(
@@ -1285,6 +1296,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(choice.model === undefined ? {} : { model: choice.model }),
       folder: createHash("sha256").update(bot.folder).digest("hex").slice(0, 32),
     };
+    // What a restart's attempt resumes on, as the record has it now: held to it again before its
+    // input goes, whatever changed while its session opened.
+    const resumedOn = record.view((state) => settingsOf(state, task.id, task.botId));
     const begun = resuming
       ? mustCommit(turn.taskId, `${turn.prefix}:${++turn.count}`, "turn.resume", on)
       : mustCommit(turn.taskId, `${turn.prefix}:${++turn.count}`, "turn.begin", {
@@ -1322,6 +1336,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         setImmediate(() => void closeSession(turn.taskId, held));
         checkLimits();
         return finish(turn, "stopped");
+      }
+      // Its bot moved to another model, subscription or other setting while its session opened:
+      // never given its input on what it was not begun on, it ends as the restart ends a turn.
+      if (
+        resuming &&
+        record.view((state) => settingsOf(state, task.id, task.botId)) !== resumedOn
+      ) {
+        setImmediate(() => void closeSession(turn.taskId, held));
+        return endedByRestart(turn);
       }
       // Checked again once its session is open, before the program is given anything: the folder
       // on disk, and for a retry the folder it may run in. A changed one gives it nothing, and the

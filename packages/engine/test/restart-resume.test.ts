@@ -458,6 +458,11 @@ describe("a turn put back by a restart", () => {
       ({ home, taskId }, now) => committed(home, "task.delete", { taskId }, now),
       undefined,
     ],
+    [
+      "its task archived, its turn stopped with it",
+      ({ home, taskId }, now) => committed(home, "task.archive", { taskId, stop: true }, now),
+      "stopped",
+    ],
   ];
   for (const [what, change, status] of cases) {
     it(`never goes when ${what}`, async () => {
@@ -475,6 +480,29 @@ describe("a turn put back by a restart", () => {
       );
     }, 30_000);
   }
+
+  it("never goes when its bot moves to another model while its session opens: ended as a restart ends it", async () => {
+    const clock = manualClock();
+    clock.jump(1_000_000);
+    const { home, taskId, botId } = await quitWhileOpening(clock);
+    let reached!: () => void;
+    const opening = new Promise<void>((resolve) => (reached = resolve));
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const again = scripted([say("Back")], () => (reached(), held));
+    const engine = await start(home, again.agents, { clock });
+    await opening;
+    // Moved while its session opens, after it resumed on the old model.
+    const peer = await owner(engine.port);
+    await command(peer, "bot.update", { botId, model: "another" });
+    release();
+    await allEnded(engine, taskId, 1);
+    await engine.close();
+    expect(again.counts).toEqual({ opened: 1, started: 0 });
+    expect(kept(home).turns.map((turn) => [turn.status, turn.failure_kind])).toEqual([
+      ["stopped", "engine-restarted"],
+    ]);
+  }, 30_000);
 
   it("never goes once its time limit ran out while the engine was off", async () => {
     const clock = manualClock();

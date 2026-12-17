@@ -1391,6 +1391,19 @@ const RUNNER: Record<string, Decider> = {
   },
 
   /**
+   * A turn a restart put back whose settings changed while its session opened, before anything was
+   * given to the agent: ended as a restart ends a turn, never given its input on what it was not
+   * begun on.
+   */
+  "turn.restart.end"(state, command) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    if (turn?.status !== "running") return NOTHING;
+    const attempt = state.attempt(turn.id);
+    if (attempt?.phase !== "claimed" || attempt.recoveredAt === null) return NOTHING;
+    return { events: endedByRestart(state, turn), effects: [] };
+  },
+
+  /**
    * At start: a turn the last process left with its input never given to its agent goes again,
    * its start back where it was in its lane (`turns/recovery.ts`). Anything else it left running
    * is stopped, as the engine restarting stopped it. The turn's `engine-restarted` is the whole
