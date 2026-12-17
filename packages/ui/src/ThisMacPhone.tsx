@@ -758,6 +758,7 @@ export function WifiOffer({
           here={here}
           text={text}
           state={address}
+          busy={busy}
           onText={setText}
           onMake={() => onAddress(text)}
         />
@@ -827,21 +828,23 @@ function TailscaleRow({
 /** Whether a typed address is one to ask a code for: `https://` and something after it. */
 export const addressReady = (text: string) => /^https:\/\/\S+$/i.test(text.trim());
 
-/** Panel 4's typed address, unfolded, as it was: the field, Make a code and its rule. */
+/** Enter and Make a code both wait for any pending request on the sheet. */
 export function AddressFields({
   here,
   text,
   state,
+  busy = false,
   onText,
   onMake,
 }: {
   here: string;
   text: string;
   state: "busy" | "failed" | null;
+  busy?: boolean;
   onText: (text: string) => void;
   onMake: () => void;
 }) {
-  const ready = addressReady(text) && state !== "busy";
+  const ready = addressReady(text) && state !== "busy" && !busy;
   return (
     <div className="phone-address" data-testid="phone-address">
       <div className="other-field">

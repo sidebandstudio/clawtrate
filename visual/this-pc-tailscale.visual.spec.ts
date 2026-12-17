@@ -56,6 +56,19 @@ async function sheet(page: Page, tailscale: string, theme: Theme, wifi?: string)
 const leads = (name: string) =>
   new RegExp(`^It leads to ${name.replaceAll(".", "\\.")}, a Tailscale name\\. Expires at .+\\.$`);
 
+type Fixture = {
+  sent: { type: string }[];
+};
+
+const sentOf = (page: Page, type: string) =>
+  page.evaluate(
+    (type) =>
+      (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.filter(
+        (each) => each.type === type,
+      ).length,
+    type,
+  );
+
 for (const size of WIDTHS)
   for (const theme of THEMES) {
     const name = (scene: string) => `this-pc-tailscale-${scene}-${theme}-${size.name}.png`;
@@ -364,12 +377,48 @@ test.describe("#2112: With Tailscale by keyboard alone", () => {
     await shown.getByRole("button", { name: "Turning on…" }).click({ force: true });
     await release(page);
     await expect(shown.getByTestId("phone-leads")).toHaveText(leads(PC_NAME));
-    const asked = await page.evaluate(
-      () =>
-        (
-          window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
-        ).clawtrateFixture.sent.filter((each) => each.type === "phoneTailscaleCode").length,
-    );
-    expect(asked).toBe(1);
+    expect(await sentOf(page, "phoneTailscaleCode")).toBe(1);
   });
 });
+
+for (const size of WIDTHS)
+  test.describe(`#2112: overlapping phone requests at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    for (const [host, wifi] of [
+      ["PC", undefined],
+      ["Mac", "off"],
+    ] as const)
+      for (const press of ["Enter", "click"])
+        test(`on This ${host}, ${press} cannot replace a pending Tailscale answer with a typed address`, async ({
+          page,
+        }) => {
+          const shown = await sheet(page, "retry", "dark", wifi);
+          await shown.getByRole("button", { name: "Have a secure address?" }).click();
+          const field = shown.getByRole("textbox", {
+            name: `A secure address for this ${host}, if you have one`,
+          });
+          await field.fill("https://desk.example.net");
+          const make = shown.getByTestId("phone-address").getByRole("button");
+          await expect(make).toBeEnabled();
+          const row = shown.getByTestId("tailscale-row");
+          await hold(page);
+          await row.getByRole("button", { name: "Turn on" }).click();
+          await expect(row.getByRole("button", { name: "Turning on…" })).toBeVisible();
+          if (press === "Enter") await field.press("Enter");
+          else await make.click({ force: true });
+          expect(await sentOf(page, "phoneAddressCode")).toBe(0);
+          await expect(make).toBeDisabled();
+          await release(page);
+          await expect(shown.getByTestId("tailscale-problem")).toHaveText(
+            "Tailscale took too long to answer. Press Try again.",
+          );
+          await expect(row.getByRole("button", { name: "Try again" })).toBeEnabled();
+          await expect(make).toBeEnabled();
+          expect(await sentOf(page, "phoneAddressCode")).toBe(0);
+          await field.press("Enter");
+          await expect(shown.getByTestId("phone-leads")).toContainText("desk.example.net");
+          expect(await sentOf(page, "phoneAddressCode")).toBe(1);
+          expect(await sentOf(page, "phoneTailscaleCode")).toBe(1);
+        });
+  });

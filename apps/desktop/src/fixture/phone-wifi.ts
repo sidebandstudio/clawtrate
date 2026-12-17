@@ -254,8 +254,10 @@ export function tailscaleAnswer(
         if (answer.kind === "off") setTunnel({ ...off, on: false });
       });
     }
-    // This PC's sheet and Sharing card, with no Wi-Fi to answer them: every device out, and
-    // Tailscale left as it is.
+    // This PC's sheet and Sharing card, with no Wi-Fi to answer them: a typed address's code as
+    // the Wi-Fi's sheet makes it, every device out, and Tailscale left as it is.
+    case "phoneAddressCode":
+      return phoneWifiAnswer(command, "off", state, set, later);
     case "phoneRemove":
       return answered({ kind: "removed" });
     case "sharingOff":
