@@ -14,7 +14,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { askControl } from "../../engine/src/control.ts";
 import { CLOSED_MS } from "../../engine/src/record-switch.ts";
 import { SCHEMA_VERSION } from "../../engine/src/schema.ts";
-import { BEFORE_REMOVED_ROUTINES } from "../../engine/test/helpers.ts";
+import { BEFORE_LAST_MIGRATION } from "../../engine/test/helpers.ts";
 import { bot, connected, manualClock, peer, SECRET, until } from "./engine.ts";
 
 async function freePort(): Promise<number> {
@@ -62,7 +62,7 @@ describe("a client through an update whose new version never opened", () => {
     const lower = new DatabaseSync(join(home, "record.sqlite"));
     // Its mark too: that release opened it to apps at its own schema.
     lower.exec(
-      `${BEFORE_REMOVED_ROUTINES} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key IN ('schema_version', 'opened_for_schema');`,
+      `${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key IN ('schema_version', 'opened_for_schema');`,
     );
     lower.close();
 

@@ -173,6 +173,9 @@ import {
   ENGINE_REFUSER,
   ENGINE_REPLY,
   ENGINE_ROUTE,
+  ENGINE_CHOOSER,
+  ENGINE_WEEK,
+  ENGINE_WEEK_PLANS,
   ENGINE_TALKER,
   ENGINE_TRIP_NAME,
   ENGINE_WORKING,
@@ -9869,6 +9872,163 @@ describe("the iOS app", () => {
       } finally {
         textSize("large");
       }
+    },
+  );
+
+  it(
+    "on the engine: #3222: on iPhone, every choice of a five-choice question with long options can be read with the keyboard closed and open, and pressed",
+    // Each choice is reached twice, a Maestro flow or more each, at about a minute a flow.
+    { tags: ["engine"], timeout: 75 * 60_000 },
+    async () => {
+      const { url, credential } = ownEngine();
+      onTestFinished(() => engineRemoveBots(url, credential, ["Wren"]));
+      const [wren] = await engineBots(url, credential, ["Wren"], ENGINE_CHOOSER);
+      const key = await engineTask(url, credential, wren!, "Plan the garden's week", "Week plan");
+      onTestFinished(() => engineSkipQuestions(url, credential, key));
+      const choices = ENGINE_WEEK_PLANS.map((label, index) => ({
+        letter: "ABCDE"[index]!,
+        label,
+      }));
+      const option = ({ letter, label }: (typeof choices)[number]) => ({
+        id: `question-option-${letter}`,
+        text: lit(`${letter}, ${label}`),
+      });
+      /**
+       * Drags the chat a third of what shows of it at a time, toward the choice, until its row
+       * shows whole. A drag starts in what shows of the chat: with the keyboard up on the folded
+       * Duo that is a strip above the composer, and the middle of the screen, where Maestro's
+       * scrolls start, is the composer. The first drag puts the keyboard away, as for a person.
+       * A row out of view is not in Maestro's hierarchy: `missing` says which way it lies then.
+       */
+      const reach = async (choice: (typeof choices)[number], missing: "above" | "below") => {
+        for (let drag = 0; ; drag++) {
+          const at = await layout();
+          const row = at.get(option(choice).id)?.[0];
+          const transcript = at.get("transcript")?.[0];
+          const header = at.get("chat-header-overlay")?.[0];
+          const below = at.get("answer-bar")?.[0] ?? at.get("composer")?.[0];
+          if (!transcript || !below) throw new Error("No chat to drag");
+          const top = header ? header.y2 + CHAT_HEADER_FADE : transcript.y1;
+          const bottom = Math.min(transcript.y2, below.y1);
+          if (row && row.y1 >= top - 1 && row.y2 <= bottom + 1) return;
+          if (drag === 12)
+            throw new Error(`Choice ${choice.letter} out of reach: ${JSON.stringify(row)}`);
+          const x = Math.round((transcript.x1 + transcript.x2) / 2);
+          const middle = (top + bottom) / 2;
+          const lies = row ? (row.y2 > bottom ? "below" : "above") : missing;
+          const half = ((bottom - top) / 6) * (lies === "below" ? 1 : -1);
+          await steps(`choices-drag-${choice.letter}-${drag}`, [
+            {
+              swipe: {
+                start: `${x}, ${Math.round(middle + half)}`,
+                end: `${x}, ${Math.round(middle - half)}`,
+                duration: 600,
+              },
+            },
+            still,
+          ]);
+        }
+      };
+      /**
+       * The option's row wholly between the header's fade and the composer, and Jump to latest
+       * over none of the choices.
+       */
+      const inView = (choice: (typeof choices)[number], keyboard: string) =>
+        waitForLayout(
+          `${keyboard}: choice ${choice.letter} wholly in view`,
+          (at) => {
+            const row = at.get(option(choice).id)?.[0];
+            const transcript = at.get("transcript")?.[0];
+            const header = at.get("chat-header-overlay")?.[0];
+            const composer = at.get("composer")?.[0];
+            const pill = at.get("jump-to-latest")?.[0];
+            const top = header ? header.y2 + CHAT_HEADER_FADE : transcript?.y1;
+            const covered =
+              pill !== undefined &&
+              choices.some(({ letter }) =>
+                (at.get(`question-option-${letter}`) ?? []).some(
+                  (each) => each.y1 < pill.y2 && each.y2 > pill.y1,
+                ),
+              );
+            return top !== undefined &&
+              row &&
+              composer &&
+              !covered &&
+              row.y1 >= top - 1 &&
+              row.y2 <= composer.y1 + 1
+              ? true
+              : null;
+          },
+          {
+            describe: (at) =>
+              [
+                "transcript",
+                "chat-header-overlay",
+                option(choice).id,
+                "jump-to-latest",
+                "answer-bar",
+                "composer",
+              ]
+                .map((id) => `${id} ${JSON.stringify(at.get(id)?.[0] ?? null)}`)
+                .join("; "),
+          },
+        );
+      launch({ fresh: true, engine: true });
+      await steps("choices-open", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${wren}` }),
+        ...openBotTasks(wren!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        waitFor({ id: "composer-field" }),
+        waitFor({ id: "question-card" }, 180_000),
+        dismissKeyboard,
+        still,
+        scrollTo({ id: "question-title", text: lit(ENGINE_WEEK) }, "UP"),
+        still,
+      ]);
+      await shoot("question-choices-closed");
+      for (const choice of choices) {
+        await reach(choice, "below");
+        await inView(choice, "keyboard closed");
+      }
+      await shoot("question-choices-closed-end");
+
+      // Typing an answer of your own keeps every choice a scroll away, and the draft stays.
+      const draft = { id: "composer-field", text: "Only the roses" };
+      await steps("choices-type", [
+        typeInto("composer-field", "Only the roses"),
+        see({ id: "answer-bar", text: lit("Answering Wren") }),
+        still,
+      ]);
+      await shoot("question-choices-keyboard");
+      for (const choice of [...choices].reverse()) {
+        await reach(choice, "above");
+        await steps(`choices-keyboard-${choice.letter}`, [see(draft)]);
+        await inView(choice, "after a drag with the keyboard open");
+        await steps(`choices-keyboard-${choice.letter}-again`, [
+          tap({ id: "composer-field" }),
+          see({ id: "answer-bar", text: lit("Answering Wren") }),
+          still,
+        ]);
+      }
+      await shoot("question-choices-keyboard-again");
+
+      // The fifth choice answers the question like any other.
+      const last = choices[4]!;
+      await steps("choices-press-last", [dismissKeyboard, still]);
+      await reach(last, "below");
+      await steps("choices-press-last-tap", [
+        tap(option(last)),
+        waitFor({ id: "turn-user", text: said(last.label) }, 60_000),
+        notSee({ id: "question-card" }),
+      ]);
+      expect(
+        (await engineRequests(url, credential, key)).map(({ status, answer }) => ({
+          status,
+          answer,
+        })),
+      ).toEqual([{ status: "answered", answer: { optionId: "plan-5" } }]);
     },
   );
 
