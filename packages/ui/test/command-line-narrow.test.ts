@@ -139,7 +139,7 @@ describe("the engine's own tool rows", () => {
     for (const [prefix, status, isError, label] of [
       ["clawtrate: ", "running", false, running],
       ["mcp__clawtrate__", "returned", false, done],
-      ["clawtrate: ", "returned", true, `Failed to ${base}`],
+      ["clawtrate: ", "returned", true, `Couldn't ${base}`],
       [
         "mcp__clawtrate__",
         "stopped",
@@ -183,7 +183,7 @@ describe("the engine's own tool rows", () => {
       const other = row("other: read_task");
       expect(classed(other, "glyph")[0]!.props["data-state"]).toBe(state);
       expect(classed(own, "glyph")).toHaveLength(0);
-      const label = state === "failed" ? "Failed to read a task" : "Stopped reading a task";
+      const label = state === "failed" ? "Couldn't read a task" : "Stopped reading a task";
       const reason = state === "failed" ? ", Task not found." : "";
       expect(own.findAll((node) => node.type === "summary")[0]!.props["aria-label"]).toBe(
         `${label} · Clawtrate${reason}`,
@@ -213,7 +213,7 @@ describe("the engine's own tool rows", () => {
     ]);
     expect(label("render_page", {}, title)).toEqual(["Rendered “Tide tables”"]);
     expect(label("render_page", { isError: true }, title)).toEqual([
-      "Failed to render an HTML page",
+      "Couldn't render an HTML page",
     ]);
     const result = JSON.stringify({ id: "t-1", title: "Harbour notes", status: "idle" });
     expect(label("read_task", { text: result })).toEqual(["Read task “Harbour notes”"]);
@@ -234,7 +234,7 @@ describe("the engine's own tool rows", () => {
       },
       engine,
     );
-    expect(classed(row, "action-object")[0]!.children).toEqual(["Failed to read a task"]);
+    expect(classed(row, "action-object")[0]!.children).toEqual(["Couldn't read a task"]);
   });
 
   it("leaves other servers, ordinary calls, prose and app commands alone", () => {

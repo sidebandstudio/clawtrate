@@ -15,7 +15,7 @@
       - button "View in chat"
     - group: Sonnet · High effort
   - textbox "Describe a theme":
-    - /placeholder: Refine Midnight Gold colors…
+    - /placeholder: Refine Midnight Gold…
   - button "Attach image"
   - 'button "Choose theme model: Claude Code, Sonnet"': Sonnet
   - text: Quality High

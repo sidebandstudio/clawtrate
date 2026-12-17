@@ -12,6 +12,7 @@ import type {
   StateView,
   StoredEvent,
   Turn,
+  TurnAttempt,
   TurnStatus,
   WorkItem,
 } from "../types.ts";
@@ -199,6 +200,10 @@ type TurnView = Pick<
   | "request"
   | "openRequests"
   | "unfinishedTurns"
+  | "attempt"
+  | "firstAttempt"
+  | "recoveriesSince"
+  | "turnStart"
 >;
 
 export function turnView(db: DatabaseSync): TurnView {
@@ -272,7 +277,95 @@ export function turnView(db: DatabaseSync): TurnView {
         )
         .all()
         .map(toTurn),
+    attempt(turnId) {
+      const row = db
+        .prepare("SELECT * FROM turn_attempts WHERE turn_id = ? ORDER BY generation DESC LIMIT 1")
+        .get(turnId);
+      return row === undefined ? undefined : toAttempt(row);
+    },
+    firstAttempt(turnId) {
+      const row = db
+        .prepare(
+          `SELECT * FROM turn_attempts WHERE turn_id = ? AND started_at IS NOT NULL
+           ORDER BY generation LIMIT 1`,
+        )
+        .get(turnId);
+      return row === undefined ? undefined : toAttempt(row);
+    },
+    recoveriesSince: (turnId, since) =>
+      Number(
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM turn_attempts WHERE turn_id = ? AND recovered_at >= ?
+               AND generation > COALESCE((SELECT MAX(generation) FROM turn_attempts
+                 WHERE turn_id = ? AND phase IN ('accepted', 'ended')), 0)`,
+          )
+          .get(turnId, since, turnId)?.n,
+      ),
+    turnStart(turnId) {
+      const row = db
+        .prepare(
+          `SELECT status FROM effects WHERE kind = 'turn.start' AND status IN ('pending', 'running')
+             AND json_extract(payload_json, '$.turnId') = ? ORDER BY rowid LIMIT 1`,
+        )
+        .get(turnId);
+      return row === undefined ? undefined : (String(row.status) as "pending" | "running");
+    },
   };
+}
+
+/** A row of `turn_attempts`. */
+const toAttempt = (row: Row): TurnAttempt => ({
+  turnId: String(row.turn_id),
+  generation: Number(row.generation),
+  phase: String(row.phase) as TurnAttempt["phase"],
+  recoveredAt: orNull(row.recovered_at, Number),
+  startedAt: orNull(row.started_at, Number),
+  subscriptionId: orNull(row.subscription_id, String),
+  model: orNull(row.model, String),
+  folder: orNull(row.folder, String),
+});
+
+/**
+ * The turn's attempt begins, `claimed`: the one a restart put back when there is one, else a new
+ * one. It keeps what it began on, which a later attempt must still be on.
+ */
+function beginAttempt(db: DatabaseSync, event: StoredEvent): void {
+  const turnId = value(event, "turnId");
+  const on = [
+    typeof event.payload.subscriptionId === "string" ? event.payload.subscriptionId : null,
+    typeof event.payload.model === "string" ? event.payload.model : null,
+    typeof event.payload.folder === "string" ? event.payload.folder : null,
+  ];
+  const filled = db
+    .prepare(
+      `UPDATE turn_attempts SET phase = 'claimed', started_at = ?, subscription_id = ?, model = ?,
+         folder = ?, updated_at = ?
+       WHERE turn_id = ? AND phase = 'queued'
+         AND generation = (SELECT MAX(generation) FROM turn_attempts WHERE turn_id = ?)`,
+    )
+    .run(event.occurredAt, ...on, event.occurredAt, turnId, turnId);
+  if (filled.changes > 0) return;
+  db.prepare(
+    `INSERT INTO turn_attempts (turn_id, generation, phase, started_at, subscription_id, model,
+       folder, updated_at)
+     VALUES (?, (SELECT COALESCE(MAX(generation), 0) + 1 FROM turn_attempts WHERE turn_id = ?),
+       'claimed', ?, ?, ?, ?, ?)`,
+  ).run(turnId, turnId, event.occurredAt, ...on, event.occurredAt);
+}
+
+/**
+ * Moves the turn's latest attempt on to `phase`, only forward: `sending` after `claimed`, and so
+ * on; an attempt the agent answered on is never taken back to one it was not.
+ */
+function attemptTo(db: DatabaseSync, turnId: string, phase: TurnAttempt["phase"], at: number) {
+  const order = ["queued", "claimed", "sending", "accepted", "ended"];
+  const before = order.slice(0, order.indexOf(phase));
+  db.prepare(
+    `UPDATE turn_attempts SET phase = ?, updated_at = ?
+     WHERE turn_id = ? AND generation = (SELECT MAX(generation) FROM turn_attempts WHERE turn_id = ?)
+       AND phase IN (${before.map(() => "?").join(", ")})`,
+  ).run(phase, at, turnId, turnId, ...before);
 }
 
 const ENDED: Record<string, string> = { finished: "done", failed: "failed", stopped: "stopped" };
@@ -397,6 +490,31 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       event.payload.fastUnavailable === true ? 1 : 0,
       event.taskId,
     );
+    beginAttempt(db, event);
+  },
+  /** A turn a restart put back while it ran, begun again: its attempt, not the turn, begins. */
+  "turn.resumed"(db, event) {
+    beginAttempt(db, event);
+  },
+  /**
+   * A turn whose input never went to its agent, put back by a restart: a new attempt, and its
+   * start back where it was in its task's lane, ahead of what was queued after it.
+   */
+  "turn.recovering"(db, event) {
+    const turnId = value(event, "turnId");
+    db.prepare(
+      `INSERT INTO turn_attempts (turn_id, generation, phase, recovered_at, updated_at)
+       VALUES (?, (SELECT COALESCE(MAX(generation), 0) + 1 FROM turn_attempts WHERE turn_id = ?),
+         'queued', ?, ?)`,
+    ).run(turnId, turnId, event.occurredAt, event.occurredAt);
+    // Its own start, as it was queued: the same row, so the same place; due now, its attempt not
+    // counted, as one put back at a close is.
+    db.prepare(
+      `UPDATE effects SET status = 'pending', attempt_count = MAX(attempt_count - 1, 0),
+         available_at = ?, updated_at = ?
+       WHERE kind = 'turn.start' AND status = 'running'
+         AND json_extract(payload_json, '$.turnId') = ?`,
+    ).run(event.occurredAt, event.occurredAt, turnId);
   },
   /** The turn's message given to the agent's program. */
   "turn.handed"(db, event) {
@@ -419,6 +537,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     db.prepare(
       "UPDATE messages SET handed_at = ? WHERE id = (SELECT message_id FROM turns WHERE id = ?)",
     ).run(event.occurredAt, value(event, "turnId"));
+    // Written, and flushed with this commit, before the input goes: from here a restart can't
+    // know whether the agent has it.
+    attemptTo(db, value(event, "turnId"), "sending", event.occurredAt);
     // The replies that came back late, given with the turn.
     const replies = Array.isArray(event.payload.replies) ? event.payload.replies : [];
     for (const id of replies) {
@@ -451,6 +572,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       event.payload.stopReason === "limit" ? "limit" : null,
       turnId,
     );
+    attemptTo(db, turnId, "ended", event.occurredAt);
     // Whatever the turn left open ends with it, but a question: it never expires.
     db.prepare(
       `UPDATE items SET status = 'interrupted', ended_at = ?
@@ -564,9 +686,11 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       Number(event.payload.ordinal),
       typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
     );
+    attemptTo(db, value(event, "turnId"), "accepted", event.occurredAt);
   },
   "item.changed"(db, event) {
     const turnId = value(event, "turnId");
+    attemptTo(db, turnId, "accepted", event.occurredAt);
     db.prepare(
       `INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, input_json,
          ordinal, started_task_id, started_at, ended_at, changes_json, engine_tool, engine_title)
@@ -614,6 +738,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   "request.changed"(db, event) {
     const key = [value(event, "turnId"), value(event, "requestId")];
+    attemptTo(db, value(event, "turnId"), "accepted", event.occurredAt);
     db.prepare(
       `INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, created_at,
          action_json)

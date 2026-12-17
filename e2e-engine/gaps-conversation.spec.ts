@@ -1404,7 +1404,16 @@ test("F-649: a task dragged into another bot's chat is given to that bot as a li
   // The agent is given the task's link, and reads it with the engine's read_task.
   await expect.poll(() => own.turns.at(-1)?.links).toEqual([{ taskId: pond, name: "Pond notes" }]);
   await expect(said(page, SAID.readTask)).toBeVisible();
+  // The run called a Clawtrate tool: its one action is folded under its finished row, which opens
+  // to it.
+  const fold = transcript(page).locator("details.run-line[data-fold]").last();
+  await expect(fold.locator(":scope > summary")).toHaveAccessibleName(
+    /^Read a task · Clawtrate( · \d+:\d\d)?$/,
+  );
   const read = transcript(page).locator('details.card.action[data-call="read"]');
+  await expect(read).toBeHidden();
+  await fold.locator(":scope > summary").click();
+  await expect(fold).toHaveAttribute("open", "");
   await expect(read.locator(":scope > summary")).toHaveAccessibleName(
     /^Read a task · Clawtrate, (done|\S+ seconds)/,
   );

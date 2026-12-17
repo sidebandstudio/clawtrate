@@ -1,6 +1,7 @@
 import { chooseArtContrast, type ArtContrast } from "./art-contrast.ts";
 import type { Look } from "./theme-settings.ts";
 import { contrastOf, hexOf, mix, rgbOf, type Mode } from "./colour.ts";
+import { drawArt } from "./draw-art.ts";
 import { drawLandscape, landscape } from "./landscape.ts";
 import { cachedBound, fills, rememberBound, sceneKey } from "./scene-cache.ts";
 import { themeTokens } from "./paint.ts";
@@ -9,7 +10,7 @@ import { DEFAULT_THEME_ID, type Theme } from "./themes.ts";
 // A colour file or hand-edited palette without a scene stays plain. Studio
 // designs can select a subject from the name until they supply one explicitly.
 export const hasScene = (theme: Theme) =>
-  !theme.saved || !!(theme.scene || theme.designed || theme.look || theme.layout);
+  !theme.saved || !!(theme.art || theme.scene || theme.designed || theme.look || theme.layout);
 
 export const DRAW_FAILURE =
   "Studio couldn’t render this wallpaper. Your theme is unchanged. Try a simpler scene or turn Extended theme off.";
@@ -156,7 +157,8 @@ export function renderWallpaper(theme: Theme, mode: Mode): Picture | { line: str
     canvas.height = 1200;
     const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
     if (!ctx) return { line: DRAW_FAILURE };
-    drawLandscape(ctx, landscape(theme, mode));
+    if (theme.art) drawArt(ctx, theme.art);
+    else drawLandscape(ctx, landscape(theme, mode));
     const known = cachedBound(key);
     const bound =
       known ??
