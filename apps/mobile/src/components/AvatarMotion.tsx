@@ -55,7 +55,8 @@ export function AvatarMotion({
 }) {
   const progress = useProgress(name, repeat, sequence, onDone);
   const transforms = useMemo(() => {
-    if (!name) return;
+    // An undefined transform reaches native as null, which React Native's dev check throws on.
+    if (!name) return [];
     let track = tracks.get(name);
     if (!track) {
       track = motionTrack(name, Easing.bezier(...AVATAR_MOTIONS[name].easing));

@@ -5,7 +5,8 @@
       "ClawtrateLayoutModule",
       "ClawtrateBarModule",
       "ClawtrateChatBackdropModule",
-      "ClawtrateMenuButtonModule"
+      "ClawtrateMenuButtonModule",
+      "ClawtratePageSlotModule"
     ],
     "appDelegateSubscribers": ["ClawtrateOrientation"]
   }

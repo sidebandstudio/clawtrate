@@ -63,7 +63,7 @@ import {
 import { UPDATE_KEYS } from "../src/update-keys.ts";
 import { openRecord } from "../src/record.ts";
 import { copyName, KEPT_MS, keptUntil, SWITCH_FILE, WRITTEN_FILE } from "../src/record-copy.ts";
-import { BEFORE_QUOTES, createTask, sendMessage, taskIdOf } from "./helpers.ts";
+import { BEFORE_ENGINE_CALLS, createTask, sendMessage, taskIdOf } from "./helpers.ts";
 
 const FEED = "https://feed.example/engine/feed.json";
 const PACKAGE = "https://files.example/engine/package.tar.gz";
@@ -588,6 +588,8 @@ async function installService(s: Stand, platform: "linux" | "darwin" = "linux") 
     uid: 501,
     euid: 501,
     user: "person",
+    // Set up as a person would have; the watch after starting it is service.test.ts's to check.
+    watchMs: 0,
     starter: s.starter,
     ask: () => Promise.reject(new NoEngineError("no socket")),
     stdout: new Writable({ write: (_chunk, _encoding, done) => done() }),
@@ -1655,7 +1657,9 @@ function seedRecord(home: string): string {
   sendMessage(record, taskId, "send-2", 3000);
   record.close();
   const lower = new DatabaseSync(path);
-  lower.exec(`${BEFORE_QUOTES} UPDATE meta SET value = '${BEFORE}' WHERE key = 'schema_version';`);
+  lower.exec(
+    `${BEFORE_ENGINE_CALLS} UPDATE meta SET value = '${BEFORE}' WHERE key = 'schema_version';`,
+  );
   lower.close();
   return path;
 }

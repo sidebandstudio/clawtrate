@@ -21,11 +21,23 @@ export interface AgentCapabilities {
    * mode is refused. Not given: `permissionModes` says which it takes.
    */
   readonly ownPermissions?: boolean;
+  /**
+   * The engine's answers to this agent's calls of its tools carry a receipt, which the adapter
+   * gives back on the done item (`WorkItemEvent.engineReceipt`). Not given: no receipts.
+   */
+  readonly engineReceipts?: boolean;
 }
 
 export interface ToolServer {
   readonly url: string;
   readonly bearerToken: string;
+  /**
+   * A ticket for one call of the engine's tool, made for the work item `itemId` of the turn
+   * `turnId` as the adapter reports it, to send with that call alone (`ENGINE_TICKET`). The engine
+   * takes it once, at its handler, and marks that item as its own call. None from an engine that
+   * marks no calls.
+   */
+  readonly ticket?: (turnId: string, itemId: string) => string;
 }
 
 export interface OpenSessionInput {
@@ -432,6 +444,12 @@ export interface WorkItemEvent {
   readonly changes?: readonly ChangedFile[];
   /** On a completed call of the engine's tool that started a task: that task's id. */
   readonly startedTaskId?: string;
+  /**
+   * On a call that is done, the receipt the engine's answer carried (`ENGINE_RECEIPT`), from an
+   * adapter whose agent can only tell a call of the engine's tool once it is done
+   * (`AgentCapabilities.engineReceipts`). The engine takes it once, to mark the item as its own.
+   */
+  readonly engineReceipt?: string;
 }
 
 export interface RequestOption {

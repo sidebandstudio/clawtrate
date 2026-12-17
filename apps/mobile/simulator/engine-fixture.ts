@@ -156,10 +156,29 @@ export const ENGINE_FILED = "Here are the files you asked for.";
  */
 export const ENGINE_LINKER = "Links the review draft it wrote.";
 export const ENGINE_LINKED = "the review draft";
-/** What a filer writes, by its path in its folder: a two-page PDF and a short note. */
+/** A page a filer publishes with `render_page` rather than handing it over: a switch and a count. */
+export const PAGE_PATH = "pages/tally.html";
+export const PAGE_TITLE = "Tally";
+const PAGE = `<!doctype html><html><body style="margin:0;padding:16px;font:17px system-ui">
+<button id="remind" aria-pressed="false">Reminders off</button>
+<button id="count">Count 0</button>
+<script>
+let count = 0;
+const remind = document.getElementById("remind");
+remind.addEventListener("click", () => {
+  const on = remind.getAttribute("aria-pressed") !== "true";
+  remind.setAttribute("aria-pressed", String(on));
+  remind.textContent = on ? "Reminders on" : "Reminders off";
+});
+document.getElementById("count").addEventListener("click", (event) => {
+  event.target.textContent = "Count " + ++count;
+});
+</script></body></html>`;
+/** What a filer writes, by its path in its folder: a two-page PDF, a short note and a page. */
 export const FILED: Readonly<Record<string, string>> = {
   [ATTACH_PDF_PATH]: reviewsDraftPdf(),
   [ATTACH_TEXT_PATH]: ATTACH_NOTE,
+  [PAGE_PATH]: PAGE,
 };
 
 /** A task's second message that has its bot hand over `HANDED`, a picture and a file. */
@@ -798,7 +817,7 @@ async function linker(input: OpenSessionInput): Promise<AgentSession> {
 /**
  * A filer's session: each turn says `ENGINE_FILED`, then, while its pause holds it, writes in its
  * folder and hands over with the engine's `send_file` each of `FILED` the message's last line names,
- * and goes on to its end. The owner can write only a bot's own text files, so the bot writes these.
+ * publishing `PAGE_PATH` with `render_page` instead, and goes on to its end. The owner can write only a bot's own text files, so the bot writes these.
  */
 async function filer(input: OpenSessionInput): Promise<AgentSession> {
   const turns: ScriptStep[][] = [];
@@ -825,7 +844,8 @@ async function filer(input: OpenSessionInput): Promise<AgentSession> {
       for (const path of paths.filter((each) => each in FILED)) {
         mkdirSync(dirname(join(input.cwd, path)), { recursive: true });
         writeFileSync(join(input.cwd, path), FILED[path]!);
-        await callTool(server, "send_file", { path });
+        if (path === PAGE_PATH) await callTool(server, "render_page", { path, title: PAGE_TITLE });
+        else await callTool(server, "send_file", { path });
       }
     })()
       .catch((error: unknown) => console.error(`The hand-over failed: ${String(error)}`))
@@ -1749,6 +1769,7 @@ export function engineSent(url: string, credential: string, key: string) {
         text: item.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join(""),
         files: (item.attachments ?? []).map((file) => file.fileName),
         links: (item.links ?? []).map((link) => link.key),
+        ...(item.quotes?.length ? { quotes: item.quotes } : {}),
       }));
   });
 }
