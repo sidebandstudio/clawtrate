@@ -493,7 +493,8 @@ describe("the iPhone streaming reply", () => {
         expect(bubble.findByProps({ testID: "streaming-reply" }).props.accessibilityState).toEqual({
           busy: true,
         });
-        expect(bubble.findByProps({ testID: "streaming-caret" }).props.style).toMatchObject({
+        const caret = bubble.findByProps({ testID: "streaming-caret" }).props.style;
+        expect(Object.assign({}, ...caret)).toMatchObject({
           width: 2,
           backgroundColor: themeFor("light").c["accent-line"],
         });
