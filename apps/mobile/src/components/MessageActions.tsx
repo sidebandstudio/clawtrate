@@ -41,9 +41,6 @@ import {
   Keyboard,
   Pressable,
   View,
-  type AccessibilityActionEvent,
-  type AccessibilityActionInfo,
-  type PressableProps,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
@@ -86,7 +83,17 @@ import {
 } from "../presentation/message-actions.ts";
 import { reactionBadges } from "../presentation/draft-card.ts";
 import { replyThreads, threadRowWords } from "../presentation/reply-thread.ts";
-import { ReplyThread } from "../screens/ReplyThread.tsx";
+import { Markdown } from "./Markdown.tsx";
+import {
+  HeldPress,
+  HeldText,
+  ReplyThread,
+  useHeldText,
+  type Press,
+  type Spoken,
+} from "../screens/ReplyThread.tsx";
+export { useHeldPress, useHeldText } from "../screens/ReplyThread.tsx";
+export { HeldContent } from "./Markdown.tsx";
 import { VerticalBarHost } from "./VerticalBar.tsx";
 import { useRuntime } from "../runtime.ts";
 import { copyAndSay, SelectText } from "../screens/SelectText.tsx";
@@ -552,6 +559,7 @@ export function useMessageActions({
     renderThread: (rows: readonly ChatShownRow[]) =>
       openThread && (
         <ReplyThread
+          renderMarkdown={(text) => <Markdown text={text} />}
           chatRows={rows}
           taskReadKey={draftKey(opened, taskKey)}
           messageId={openThread.id}
@@ -615,45 +623,6 @@ export function useMessageActions({
       />
     ),
   };
-}
-
-/** A message's choices as VoiceOver offers them on the message, and what each does. */
-type Spoken = {
-  accessibilityActions: AccessibilityActionInfo[];
-  onAccessibilityAction: (event: AccessibilityActionEvent) => void;
-};
-
-/**
- * Inside a bot's bubble that can be held: VoiceOver's custom actions for each part it reads, so
- * its links stay parts of their own (`Markdown`).
- */
-const HeldText = createContext<Spoken | null>(null);
-
-export const useHeldText = () => useContext(HeldText);
-
-/** A held bubble's press: how long, and what the finger going down and staying does. */
-type Press = Pick<PressableProps, "delayLongPress" | "onPressIn" | "onLongPress">;
-const HeldPress = createContext<Press | null>(null);
-
-/** Inside a message of files alone that can be held: the hold, for a picture's own press. */
-export const useHeldPress = () => useContext(HeldPress);
-
-/**
- * The content of a sideways scroller in a bot's bubble that can be held (a table, a code block):
- * it takes the hold itself. React Native's iOS scroll view doesn't scroll while a view above it
- * holds the touch (`_shouldDisableScrollInteraction`), so the touch is held below the scroller: a
- * sideways drag scrolls it and cancels the hold, and a hold there opens the menu. Elsewhere it is
- * a plain view.
- */
-export function HeldContent({ style, children }: { style?: ViewStyle; children: ReactNode }) {
-  const press = useContext(HeldPress);
-  return press ? (
-    <Pressable accessible={false} {...press} style={style}>
-      {children}
-    </Pressable>
-  ) : (
-    <View style={style}>{children}</View>
-  );
 }
 
 /**

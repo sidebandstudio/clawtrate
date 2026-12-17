@@ -21,6 +21,8 @@ import {
   ActionSheetIOS,
   Animated,
   Linking,
+  Pressable,
+  type ViewStyle,
   ScrollView,
   Text,
   useWindowDimensions,
@@ -37,12 +39,30 @@ import {
   type Inline,
 } from "../markdown.ts";
 import { FileLinksContext } from "../file-links.ts";
+import { useHeldPress, useHeldText } from "../screens/ReplyThread.tsx";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import { HeldContent, useHeldText } from "./MessageActions.tsx";
 import { useInFront, useReduceMotion } from "./motion.ts";
 import { ThreadLine } from "./ThreadLink.tsx";
 import { Txt } from "./ui.tsx";
+
+/**
+ * The content of a sideways scroller in a bot's bubble that can be held (a table, a code block):
+ * it takes the hold itself. React Native's iOS scroll view doesn't scroll while a view above it
+ * holds the touch (`_shouldDisableScrollInteraction`), so the touch is held below the scroller: a
+ * sideways drag scrolls it and cancels the hold, and a hold there opens the menu. Elsewhere it is
+ * a plain view.
+ */
+export function HeldContent({ style, children }: { style?: ViewStyle; children: ReactNode }) {
+  const press = useHeldPress();
+  return press ? (
+    <Pressable accessible={false} {...press} style={style}>
+      {children}
+    </Pressable>
+  ) : (
+    <View style={style}>{children}</View>
+  );
+}
 
 /**
  * Leave the app for a link, at once: where it goes is beside its text, and opening a page
