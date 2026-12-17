@@ -116,6 +116,17 @@ export function phraseCallOf(run: Run, ctx: ReadingContext = {}): ActionCall | n
 // The two names the agent programs report for calls on the engine's own server.
 // A second "__" belongs to a different server, even if its name starts with ours.
 const OWN_TOOL = /^(?:mcp__clawtrate__|clawtrate: )([a-z][a-z0-9_]{0,72})$/;
+
+/**
+ * Which of the engine's own tools a call is, by the tool its record names and nothing else: never
+ * by words in a message, a command or a result. The one place the call's identity is read, so the
+ * tool row's mark follows it alone.
+ */
+export function engineToolOf(call: ActionCall): string | null {
+  const code = OWN_TOOL.exec(call.name)?.[1];
+  return code && !code.includes("__") ? code : null;
+}
+
 type ToolWords = [action: string, running: string, done: string];
 const TOOL_WORDS = new Map<string, ToolWords>([
   ["rename_bot", ["rename the bot", "Renaming the bot", "Renamed the bot"]],
@@ -124,7 +135,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     ["change the bot's picture", "Changing the bot's picture", "Changed the bot's picture"],
   ],
   ["send_file", ["send a file", "Sending a file", "Sent a file"]],
-  ["preview_page", ["preview an HTML page", "Previewing an HTML page", "Previewed an HTML page"]],
+  ["preview_page", ["preview a page", "Previewing a page", "Previewed a page"]],
   ["render_page", ["render an HTML page", "Rendering an HTML page", "Rendered an HTML page"]],
   ["ask_question", ["ask a question", "Asking a question", "Asked a question"]],
   ["start_task", ["start a task", "Starting a task", "Started a task"]],
@@ -143,15 +154,98 @@ export function ownToolWords(
   engine: boolean,
 ): ToolWords | undefined {
   if (!engine) return undefined;
-  const code = OWN_TOOL.exec(call.name)?.[1];
-  if (!code || code.includes("__") || kindOf(call, ctx).kind !== "tool") return undefined;
+  const code = engineToolOf(call);
+  if (!code || kindOf(call, ctx).kind !== "tool") return undefined;
   return TOOL_WORDS.get(code) ?? OTHER_TOOL;
+}
+
+/**
+ * The engine's tools whose calls have a row of their own: the bot's status line at its desk, the
+ * exchange with another bot, the question and the started task. These keep it.
+ */
+const OWN_ROW = new Set(["computer", "message_bot", "ask_question", "start_task"]);
+
+/** A title as a row shows it: one line, at most 60 characters. */
+function titleText(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.replace(/[\p{Cc}\s]+/gu, " ").trim();
+  if (text === "") return null;
+  return text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text;
+}
+
+/** The title a read task's result names: its JSON's `title`, once the call returned it. */
+function readTitle(call: ActionCall): unknown {
+  if (call.status !== "returned" || call.isError || !call.text) return null;
+  try {
+    const result: unknown = JSON.parse(call.text);
+    return typeof result === "object" && result !== null ? Reflect.get(result, "title") : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The tools a title can name, with the verbs said before it and where the title comes from: only
+ * the call's own recorded arguments or result. Any other tool's row keeps its plain words.
+ */
+const TITLED: Record<
+  string,
+  { verbs: [running: string, done: string]; of: (c: ActionCall) => unknown }
+> = {
+  render_page: {
+    verbs: ["Rendering", "Rendered"],
+    of: (c) => (typeof c.args.title === "string" ? c.args.title.replace(/\.html?$/i, "") : null),
+  },
+  send_file: {
+    verbs: ["Sending", "Sent"],
+    of: (c) => (typeof c.args.path === "string" ? c.args.path.split(/[\\/]/).pop() : null),
+  },
+  schedule_check_in: { verbs: ["Scheduling", "Scheduled"], of: (c) => c.args.name },
+  make_bot: { verbs: ["Creating", "Created"], of: (c) => c.args.name },
+  read_task: { verbs: ["Reading task", "Read task"], of: readTitle },
+};
+
+/** A Clawtrate tool row's words: the verb and the confirmed title, else the verb and object. */
+export type ToolRow = { action: string; running: string; done: string; title: string | null };
+
+/**
+ * The Clawtrate tool row of a recognized engine tool that has no row of its own; null for any
+ * other call, which keeps its own treatment: an unknown tool, a command, the computer, a message
+ * to another bot.
+ */
+export function clawtrateToolRow(
+  call: ActionCall,
+  ctx: ReadingContext,
+  engine: boolean,
+): ToolRow | null {
+  const words = ownToolWords(call, ctx, engine);
+  const code = engineToolOf(call);
+  if (!words || !code || !TOOL_WORDS.has(code) || OWN_ROW.has(code)) return null;
+  const [action, running, done] = words;
+  const titled = TITLED[code];
+  const title = titled ? titleText(titled.of(call)) : null;
+  if (!titled || title === null) return { action, running, done, title: null };
+  const [now, then] = titled.verbs;
+  return { action, running: `${now} “${title}”`, done: `${then} “${title}”`, title };
 }
 
 /** The status line's words for a running call: its card's running words (section 5). */
 export function actionPhrase(call: ActionCall, ctx: ReadingContext = {}): string {
   const line = lineOf(call, ctx);
   return line.outcome === "review" ? actionWords.PHRASES.reviewing : line.running;
+}
+
+/**
+ * The status line's words with "Show commands" on (7.11): a shell run says "Running commands", its
+ * command shown in its card above; any other call says its card's running words. Only a client
+ * that says whether commands are shown (`quiet: false`) reads it so; one that does not keeps each
+ * command's own words.
+ */
+function commandsShownPhrase(call: ActionCall, ctx: ReadingContext): string {
+  const { kind } = kindOf(call, ctx);
+  if ((kind === "command" || kind === "terminal") && lineOf(call, ctx).outcome !== "review")
+    return "Running commands";
+  return actionPhrase(call, ctx);
 }
 
 /**
@@ -186,6 +280,11 @@ export type StatusLineView = {
   phrase: string;
   /** The line names a call of the engine's own tool server. */
   ownTool?: boolean;
+  /**
+   * The call is a recognized Clawtrate tool with no row of its own (`clawtrateToolRow`): the line
+   * is drawn as its tool row, the mark in place of the bot.
+   */
+  tool?: "clawtrate";
   /** Its accessible name, where it says nothing of the bot (a send on its way); else the bot's. */
   name?: string;
   /** The phrase's colour family: shimmering, warning or plain. */
@@ -295,11 +394,20 @@ export function statusLineFor(
     };
   } else if (call) {
     const words = ownToolWords(call, ctx, options.engine === true);
+    const row = clawtrateToolRow(call, ctx, options.engine === true);
     view = {
       state: "working",
       badge: null,
-      phrase: words?.[1] ?? (options.quiet ? kindPhrase(call, ctx) : actionPhrase(call, ctx)),
+      phrase:
+        row?.running ??
+        words?.[1] ??
+        (options.quiet
+          ? kindPhrase(call, ctx)
+          : options.quiet === false
+            ? commandsShownPhrase(call, ctx)
+            : actionPhrase(call, ctx)),
       ...(words ? { ownTool: true } : {}),
+      ...(row ? { tool: "clawtrate" as const } : {}),
       tone: "live",
       startedAt: null,
       // Without commands shown an action has no card in view, but a Messaged or T3 Code card

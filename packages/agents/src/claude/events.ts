@@ -55,7 +55,7 @@ export class Translator {
       const id = `${this.#streaming}:${event.index}`;
       const raw = (this.#streamed.get(id) ?? "") + event.delta.text;
       this.#streamed.set(id, raw);
-      const text = this.#secrets.streamed(raw);
+      const text = this.#secrets.streamedFor(id, raw);
       if (text === "" || text === this.#shown.get(id)) return [];
       this.#shown.set(id, text);
       return [{ type: "message", turnId, id, text, streaming: true }];
@@ -75,6 +75,7 @@ export class Translator {
         if (block.type === "text" && message.parent_tool_use_id === null) {
           this.#streamed.delete(id);
           this.#shown.delete(id);
+          this.#secrets.endStream(id);
           events.push({ type: "message", turnId, id, text: block.text, streaming: false });
         } else if (block.type === "thinking" || block.type === "redacted_thinking") {
           const detail = block.type === "thinking" ? block.thinking.trim() : "";

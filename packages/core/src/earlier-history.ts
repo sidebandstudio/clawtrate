@@ -37,18 +37,6 @@ export const MAX_HELD_HISTORY_CHARS = 4_000_000;
 const meta = (row: RawRecord) => asRecord(row.__openclaw) ?? {};
 const text = (value: unknown) => (typeof value === "string" && value ? value : null);
 
-/**
- * The run the rows begin inside, when their first row is not where a run starts: a row of a run
- * (`__openclaw.runId`, or the gateway's aborted-partial row's `openclawAbort.runId`) that is not a
- * person's message. A person's message, a message from another session and a row of no run are
- * each where what is shown can begin. The same row `runsFromHistory` takes for a cut run.
- */
-export function runCutAtStart(messages: unknown): string | null {
-  const first = asRecord(Array.isArray(messages) ? messages[0] : null);
-  if (!first || first.role === "user" || interSessionStart(first) !== null) return null;
-  return runOf(first);
-}
-
 /** The run a row is of: `__openclaw.runId`, or the aborted-partial row's `openclawAbort.runId`. */
 function runOf(row: unknown): string | null {
   const record = asRecord(row);

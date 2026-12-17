@@ -1,4 +1,5 @@
 import {
+  BRIDGE_PATCHES_PARAM,
   createRemoteBridge,
   type AttachmentInfo,
   type ClawtrateBridge,
@@ -11,7 +12,8 @@ import {
  */
 export function createWebBridge(): Promise<ClawtrateBridge> {
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-  const url = `${scheme}//${location.host}/bridge`;
+  // This viewer applies patches; the host sends them only to a socket that asks.
+  const url = `${scheme}//${location.host}/bridge?${BRIDGE_PATCHES_PARAM}=1`;
   return createRemoteBridge({
     // The browser socket has every member the bridge uses; its handler types are only narrower.
     open: () => new WebSocket(url) as unknown as WebSocketLike,

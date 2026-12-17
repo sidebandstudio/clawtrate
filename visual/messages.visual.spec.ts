@@ -1479,10 +1479,10 @@ for (const size of [WIDE, SIZES.find((each) => each.name === "1100")!, PHONE]) {
       for (const words of ["Done. The disk is now at 61%.", "Nothing alarming that I can see"]) {
         const message = bots.filter({ hasText: words });
         await showBelow(message);
-        await message
-          .locator(".msg > .bubble")
-          .last()
-          .hover({ position: { x: 8, y: 8 } });
+        // Hover near the foot in the view we just made. Aiming at the top of a tall
+        // reply lets the browser scroll the very action line under test off screen.
+        const target = (await message.locator(".msg > .bubble").last().boundingBox())!;
+        await page.mouse.move(target.x + 24, target.y + target.height - 8);
         await expect.poll(() => shown(message.getByTestId("message-actions"))).toBe(true);
         if (words.startsWith("Done") && size.name !== "1100")
           await expect(page).toHaveScreenshot(`messages-reply-actions-dark-${size.name}.png`);

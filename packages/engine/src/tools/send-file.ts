@@ -93,11 +93,21 @@ export function deliver(
       ...(caption === undefined ? {} : { caption }),
     });
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
-    if (type === "application/vnd.clawtrate.page")
-      return "Published " + name + " in the conversation. No extra link or attachment is needed.";
+    const file = result.events.find((event) => event.kind === "file.sent")?.payload.file;
+    // The name the task's file was recorded with; a page by its title, without its extension.
+    const recorded =
+      file && typeof file === "object" && "name" in file && typeof file.name === "string"
+        ? file.name
+        : undefined;
+    const page = type === "application/vnd.clawtrate.page";
+    const title = page ? recorded?.replace(/\.html?$/i, "") : recorded;
+    const titled = (text: string) => (title === undefined ? text : { text, title });
+    if (page)
+      return titled(
+        "Published " + name + " in the conversation. No extra link or attachment is needed.",
+      );
     // A picture already opens in its own viewer. A document link names only the handoff
     // this task recorded. It carries no path, download ticket or authority to read a file.
-    const file = result.events.find((event) => event.kind === "file.sent")?.payload.file;
     if (
       type.startsWith("image/") ||
       !file ||
@@ -105,11 +115,11 @@ export function deliver(
       !("id" in file) ||
       typeof file.id !== "string"
     )
-      return sent;
+      return titled(sent);
     const link = [context.record.engineId, context.taskId, file.id]
       .map(encodeURIComponent)
       .join("/");
-    return `${sent}\nLink in this task: clawtrate://file/${link}`;
+    return titled(`${sent}\nLink in this task: clawtrate://file/${link}`);
   } finally {
     context.files.release(hash);
     // A refused file is not kept.

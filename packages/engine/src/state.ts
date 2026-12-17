@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { BOT_COMMANDS_PROJECTORS } from "./bots/agent-commands.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
@@ -43,6 +43,27 @@ type KeptLink = Omit<TaskLink, "state"> & { toldAt?: number };
 const keptLinks = (row: Row): KeptLink[] =>
   row.links_json == null ? [] : (JSON.parse(String(row.links_json)) as KeptLink[]);
 
+type PreparedCache = Map<string, StatementSync>;
+const preparedByDb = new WeakMap<DatabaseSync, PreparedCache>();
+
+function stmt(db: DatabaseSync, sql: string): StatementSync {
+  let cache = preparedByDb.get(db);
+  if (cache === undefined) {
+    cache = new Map();
+    preparedByDb.set(db, cache);
+  }
+  let prepared = cache.get(sql);
+  if (prepared === undefined) {
+    prepared = db.prepare(sql);
+    cache.set(sql, prepared);
+  }
+  return prepared;
+}
+
+const LINK_STATES_SQL = `SELECT tasks.id, tasks.archived_at FROM tasks
+         JOIN bots ON bots.id = tasks.bot_id AND bots.status <> 'removed'
+       WHERE tasks.id IN (SELECT value FROM json_each(?))`;
+
 /**
  * What has become of each task in `ids`, in one read: gone once it is deleted or its bot is
  * removed or deleted for good, archived while it is archived, else open. The one rule that both
@@ -51,13 +72,7 @@ const keptLinks = (row: Row): KeptLink[] =>
 export function linkStates(db: DatabaseSync, ids: readonly string[]): Map<string, LinkState> {
   const states = new Map<string, LinkState>(ids.map((id) => [id, "gone"]));
   if (states.size === 0) return states;
-  const rows = db
-    .prepare(
-      `SELECT tasks.id, tasks.archived_at FROM tasks
-         JOIN bots ON bots.id = tasks.bot_id AND bots.status <> 'removed'
-       WHERE tasks.id IN (SELECT value FROM json_each(?))`,
-    )
-    .all(JSON.stringify([...states.keys()]));
+  const rows = stmt(db, LINK_STATES_SQL).all(JSON.stringify([...states.keys()]));
   for (const row of rows) states.set(String(row.id), row.archived_at == null ? "open" : "archived");
   return states;
 }
@@ -77,13 +92,26 @@ const linkStateOf = (link: KeptLink, states: ReadonlyMap<string, LinkState>): Li
 const PERSON_WROTE = `messages.role = 'person' AND messages.from_bot IS NULL
   AND messages.check_in_id IS NULL AND messages.source IS NULL`;
 
+const EMPTY_LINKS: KeptLink[] = [];
+const EMPTY_STATES: ReadonlyMap<string, LinkState> = new Map();
+
 /** The rows as messages, each link with what has become of its task, read once for them all. */
 export function toMessages(db: DatabaseSync, rows: readonly Row[]): Message[] {
-  const states = linkStates(
-    db,
-    rows.flatMap((row) => keptLinks(row).map((link) => link.taskId)),
-  );
-  return rows.map((row) => toMessage(row, states));
+  if (rows.length === 0) return [];
+  let parsedLinks: KeptLink[][] | null = null;
+  let linkIds: string[] | null = null;
+  for (let i = 0; i < rows.length; i += 1) {
+    const raw = rows[i]!.links_json;
+    if (raw == null) continue;
+    const links = JSON.parse(String(raw)) as KeptLink[];
+    if (links.length === 0) continue;
+    if (parsedLinks === null) parsedLinks = new Array<KeptLink[]>(rows.length);
+    parsedLinks[i] = links;
+    if (linkIds === null) linkIds = [];
+    for (let j = 0; j < links.length; j += 1) linkIds.push(links[j]!.taskId);
+  }
+  const states = linkIds !== null ? linkStates(db, linkIds) : EMPTY_STATES;
+  return rows.map((row, i) => toMessage(row, states, parsedLinks?.[i] ?? EMPTY_LINKS));
 }
 
 /** The path history is only for the engine's next hand-off. */
@@ -93,7 +121,11 @@ function handedFile(json: unknown): TaskFile | null {
   return file;
 }
 
-const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message => ({
+const toMessage = (
+  row: Row,
+  states: ReadonlyMap<string, LinkState>,
+  links: readonly KeptLink[],
+): Message => ({
   id: String(row.id),
   taskId: String(row.task_id),
   role: String(row.role),
@@ -104,12 +136,15 @@ const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message =>
   ...(row.from_task == null ? {} : { fromTask: String(row.from_task) }),
   file: handedFile(row.file_json),
   files: row.files_json == null ? [] : (JSON.parse(String(row.files_json)) as TaskFile[]),
-  links: keptLinks(row).map((link) => ({
-    taskId: link.taskId,
-    name: link.name,
-    state: linkStateOf(link, states),
-    ...(link.unlinkedAt === undefined ? {} : { unlinkedAt: link.unlinkedAt }),
-  })),
+  links:
+    links.length === 0
+      ? []
+      : links.map((link) => ({
+          taskId: link.taskId,
+          name: link.name,
+          state: linkStateOf(link, states),
+          ...(link.unlinkedAt === undefined ? {} : { unlinkedAt: link.unlinkedAt }),
+        })),
   checkInId: row.check_in_id == null ? null : String(row.check_in_id),
   line: row.line_json == null ? lineOf(row) : (JSON.parse(String(row.line_json)) as TaskLine),
   reactions: row.reactions_json == null ? [] : (JSON.parse(String(row.reactions_json)) as string[]),
@@ -128,31 +163,57 @@ const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message =>
   ...(row.calls_before == null ? {} : { callsBefore: Number(row.calls_before) }),
 });
 
+const SQL_TASK_BY_ID = "SELECT * FROM tasks WHERE id = ?";
+const SQL_MAIN_TASK = "SELECT * FROM tasks WHERE bot_id = ? AND main = 1";
+const SQL_MESSAGES_BY_TASK = "SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal";
+const SQL_MESSAGE_BY_ID = "SELECT * FROM messages WHERE id = ?";
+const SQL_RECEIPT = "SELECT kind, status, made_json FROM receipts WHERE command_id = ?";
+const SQL_START_OF = `SELECT made_json FROM receipts WHERE kind = 'task.start' AND status = 'accepted'
+             AND json_extract(made_json, '$[1]') = ?`;
+const SQL_PERSON_WROTE = `SELECT 1 FROM messages WHERE id = ? AND ${PERSON_WROTE}`;
+const SQL_GIVEN = "SELECT handed_at FROM messages WHERE id = ?";
+const SQL_LATE_REPLIES = `SELECT * FROM messages WHERE task_id = ? AND from_task IS NOT NULL
+               AND handed_at IS NULL AND ordinal < ?
+               AND NOT EXISTS (SELECT 1 FROM turns WHERE turns.message_id = messages.id)
+             ORDER BY ordinal`;
+const SQL_HELD_FILE = `SELECT files.* FROM files
+             JOIN messages ON messages.id = files.message_id AND messages.task_id = files.task_id
+           WHERE files.id = ? AND files.task_id = ? AND messages.by_client = 1 AND ${PERSON_WROTE}`;
+const SQL_SENT_BY_CLIENT = "SELECT by_client FROM messages WHERE id = ?";
+const SQL_LINK_REACH = `SELECT link.value AS link FROM tasks
+             JOIN messages ON messages.task_id = tasks.id AND ${PERSON_WROTE}
+             JOIN json_each(messages.links_json) AS link
+           WHERE tasks.id = ? AND tasks.bot_id = ? AND tasks.archived_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM bots WHERE bots.id = tasks.bot_id
+               AND bots.status = 'removed')
+             AND json_extract(link.value, '$.taskId') = ?`;
+const SQL_UNTOLD_UNLINKS = `SELECT messages.id, link.value AS link FROM messages
+             JOIN json_each(messages.links_json) AS link
+           WHERE messages.task_id = ? AND json_extract(link.value, '$.unlinkedAt') IS NOT NULL
+             AND json_extract(link.value, '$.toldAt') IS NULL
+           ORDER BY messages.ordinal, link.key`;
+
 /** Reads the state rows; it has no way to write them. */
 export function stateView(db: DatabaseSync, botsRoot?: string): StateView {
   return {
     task(id) {
-      const row = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+      const row = stmt(db, SQL_TASK_BY_ID).get(id);
       return row === undefined ? undefined : toTask(row);
     },
     mainTask(botId) {
-      const row = db.prepare("SELECT * FROM tasks WHERE bot_id = ? AND main = 1").get(botId);
+      const row = stmt(db, SQL_MAIN_TASK).get(botId);
       return row === undefined ? undefined : toTask(row);
     },
     messages(taskId) {
-      const rows = db
-        .prepare("SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal")
-        .all(taskId);
+      const rows = stmt(db, SQL_MESSAGES_BY_TASK).all(taskId);
       return toMessages(db, rows);
     },
     message(id) {
-      const row = db.prepare("SELECT * FROM messages WHERE id = ?").get(id);
+      const row = stmt(db, SQL_MESSAGE_BY_ID).get(id);
       return row === undefined ? undefined : toMessages(db, [row])[0];
     },
     receipt(commandId) {
-      const row = db
-        .prepare("SELECT kind, status, made_json FROM receipts WHERE command_id = ?")
-        .get(commandId);
+      const row = stmt(db, SQL_RECEIPT).get(commandId);
       return row === undefined
         ? undefined
         : {
@@ -163,59 +224,27 @@ export function stateView(db: DatabaseSync, botsRoot?: string): StateView {
     },
     startOf(messageId) {
       // Read through the partial index migration 40 made, never a scan of the receipts.
-      const row = db
-        .prepare(
-          `SELECT made_json FROM receipts WHERE kind = 'task.start' AND status = 'accepted'
-             AND json_extract(made_json, '$[1]') = ?`,
-        )
-        .get(messageId);
+      const row = stmt(db, SQL_START_OF).get(messageId);
       return row === undefined ? undefined : (JSON.parse(String(row.made_json)) as string[]);
     },
     personWrote(id) {
-      return (
-        db.prepare(`SELECT 1 FROM messages WHERE id = ? AND ${PERSON_WROTE}`).get(id) !== undefined
-      );
+      return stmt(db, SQL_PERSON_WROTE).get(id) !== undefined;
     },
     given(id) {
-      const row = db.prepare("SELECT handed_at FROM messages WHERE id = ?").get(id);
+      const row = stmt(db, SQL_GIVEN).get(id);
       return row?.handed_at != null;
     },
     lateReplies: (taskId, ordinal) =>
-      toMessages(
-        db,
-        db
-          .prepare(
-            `SELECT * FROM messages WHERE task_id = ? AND from_task IS NOT NULL
-               AND handed_at IS NULL AND ordinal < ?
-               AND NOT EXISTS (SELECT 1 FROM turns WHERE turns.message_id = messages.id)
-             ORDER BY ordinal`,
-          )
-          .all(taskId, ordinal),
-      ),
+      toMessages(db, stmt(db, SQL_LATE_REPLIES).all(taskId, ordinal)),
     heldFile(taskId, id) {
-      const row = db
-        .prepare(
-          `SELECT files.* FROM files
-             JOIN messages ON messages.id = files.message_id AND messages.task_id = files.task_id
-           WHERE files.id = ? AND files.task_id = ? AND messages.by_client = 1 AND ${PERSON_WROTE}`,
-        )
-        .get(id, taskId);
+      const row = stmt(db, SQL_HELD_FILE).get(id, taskId);
       return row === undefined ? undefined : toStored(row);
     },
     sentByClient(id) {
-      return db.prepare("SELECT by_client FROM messages WHERE id = ?").get(id)?.by_client === 1;
+      return stmt(db, SQL_SENT_BY_CLIENT).get(id)?.by_client === 1;
     },
     linkReach(botId, taskId, linkedId) {
-      const links = db
-        .prepare(
-          `SELECT link.value AS link FROM tasks
-             JOIN messages ON messages.task_id = tasks.id AND ${PERSON_WROTE}
-             JOIN json_each(messages.links_json) AS link
-           WHERE tasks.id = ? AND tasks.bot_id = ? AND tasks.archived_at IS NULL
-             AND NOT EXISTS (SELECT 1 FROM bots WHERE bots.id = tasks.bot_id
-               AND bots.status = 'removed')
-             AND json_extract(link.value, '$.taskId') = ?`,
-        )
+      const links = stmt(db, SQL_LINK_REACH)
         .all(taskId, botId, linkedId)
         .map((row) => JSON.parse(String(row.link)) as KeptLink);
       if (links.length === 0) return undefined;
@@ -226,14 +255,7 @@ export function stateView(db: DatabaseSync, botsRoot?: string): StateView {
     },
     linkState: (taskId) => linkStates(db, [taskId]).get(taskId) ?? "gone",
     untoldUnlinks(taskId) {
-      return db
-        .prepare(
-          `SELECT messages.id, link.value AS link FROM messages
-             JOIN json_each(messages.links_json) AS link
-           WHERE messages.task_id = ? AND json_extract(link.value, '$.unlinkedAt') IS NOT NULL
-             AND json_extract(link.value, '$.toldAt') IS NULL
-           ORDER BY messages.ordinal, link.key`,
-        )
+      return stmt(db, SQL_UNTOLD_UNLINKS)
         .all(taskId)
         .map((row) => {
           const { taskId: linked, name } = JSON.parse(String(row.link)) as KeptLink;

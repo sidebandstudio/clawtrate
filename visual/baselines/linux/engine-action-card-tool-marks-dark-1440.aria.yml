@@ -91,7 +91,7 @@
     - group:
       - img "Clawtrate"
       - text: Reading a task 0:07
-    - 'button "Otto, working: Reading a task. Show the action."': Reading a task · 1 action
+    - 'button "Otto, working: Reading a task. Show the action."': Reading a task
     - status
   - button "Attach files"
   - textbox "Message Otto"

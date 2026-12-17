@@ -153,8 +153,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(send(page)).toHaveAccessibleDescription(AWAY);
       await expect(field(page)).toHaveAccessibleDescription(AWAY);
       await expect(field(page)).not.toHaveAttribute("placeholder", /reconnect/i);
-      // Editing goes on while it reconnects.
-      await field(page).press("End");
+      // Editing goes on while it reconnects. End stops at the first line if the
+      // chosen typeface wraps the draft, so place the caret after the last word.
+      await field(page).evaluate((input: HTMLTextAreaElement) =>
+        input.setSelectionRange(input.value.length, input.value.length),
+      );
       await page.keyboard.type(", please");
       await expect(field(page)).toHaveValue(`${DRAFT}, please`);
       await picture(page, `reconnect-composer-dark-${size.name}.png`);

@@ -282,3 +282,21 @@ describe("files arriving at the same time", () => {
     );
   });
 });
+
+it("allows only the preview bytes above the ordinary web command limit", () => {
+  const command = {
+    type: "askAgent",
+    subscription: "work",
+    model: "amber",
+    prompt: "Colors",
+    images: ["a".repeat(300_000)],
+  } as const;
+  const frame = (prompt: string) =>
+    encodeBridgeFrame({
+      type: "command",
+      id: "1",
+      command: { ...command, prompt, images: [...command.images] },
+    });
+  expect(frame("Colors").length).toBeGreaterThan(300_000);
+  expect(() => frame("x".repeat(MAX_BRIDGE_FRAME_BYTES))).toThrow(BridgeFrameTooLargeError);
+});
