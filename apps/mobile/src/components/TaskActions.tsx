@@ -137,6 +137,35 @@ type Handed = { botId: string; at: GatewayStamp; notice: Notice; until: number }
 // line goes to the bot's task list shown next on the same gateway, until the line's time is up.
 const handedByClient = new WeakMap<PhoneClient, readonly Handed[]>();
 
+type OpenRename = { task: Task; held: HeldTask; at: GatewayStamp };
+/** A bot's open rename sheet, shown by the list that has it, or by none since `left`. */
+type SharedRename = { open: OpenRename; owner: object | null; left: number };
+// A rename sheet stays with its bot, not with the list that opened it: folding the Duo moves the
+// bot's tasks to a list in the other pane, which takes the sheet if it starts or is there already.
+const renamesByClient = new WeakMap<PhoneClient, Store<ReadonlyMap<string, SharedRename>>>();
+const listsByClient = new WeakMap<PhoneClient, Map<string, object[]>>();
+/** How long a sheet whose list went waits for the bot's next list. */
+const RENAME_HANDOFF_MS = 2000;
+
+function renameSheets(client: PhoneClient): Store<ReadonlyMap<string, SharedRename>> {
+  const existing = renamesByClient.get(client);
+  if (existing) return existing;
+  const created = createStore<ReadonlyMap<string, SharedRename>>(new Map());
+  renamesByClient.set(client, created);
+  return created;
+}
+
+function putRename(
+  store: Store<ReadonlyMap<string, SharedRename>>,
+  botId: string,
+  rename: SharedRename | null,
+) {
+  const next = new Map(store.get());
+  if (rename) next.set(botId, rename);
+  else next.delete(botId);
+  store.set(next);
+}
+
 function taskNameRequests(client: PhoneClient): Store<NameRequests> {
   const existing = namingByClient.get(client);
   if (existing) return existing;
@@ -245,11 +274,25 @@ export function useTaskActions({
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [renames, setRenames] = useState<Renaming[]>([]);
-  const [renaming, setRenaming] = useState<{
-    task: Task;
-    held: HeldTask;
-    at: GatewayStamp;
-  } | null>(null);
+  const sheets = useMemo(() => renameSheets(client), [client]);
+  const shared = useSyncExternalStore(sheets.subscribe, () => sheets.get().get(bot.id));
+  const setRenaming = (open: OpenRename | null) =>
+    putRename(sheets, bot.id, open && { open, owner: owner.current, left: 0 });
+  useEffect(() => {
+    const lists = listsByClient.get(client) ?? new Map<string, object[]>();
+    listsByClient.set(client, lists);
+    lists.set(bot.id, [...(lists.get(bot.id) ?? []), owner.current]);
+    const waiting = sheets.get().get(bot.id);
+    if (waiting && !waiting.owner && Date.now() - waiting.left < RENAME_HANDOFF_MS)
+      putRename(sheets, bot.id, { ...waiting, owner: owner.current });
+    return () => {
+      const rest = (lists.get(bot.id) ?? []).filter((each) => each !== owner.current);
+      lists.set(bot.id, rest);
+      const held = sheets.get().get(bot.id);
+      if (held?.owner === owner.current)
+        putRename(sheets, bot.id, { ...held, owner: rest.at(-1) ?? null, left: Date.now() });
+    };
+  }, [client, bot.id, sheets]);
   const pendingNames = useMemo(() => taskNameRequests(client), [client]);
   const nameRequests = useSyncExternalStore(pendingNames.subscribe, pendingNames.get);
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
@@ -259,11 +302,14 @@ export function useTaskActions({
   const tasks = state.tasksByBot[bot.id] ?? [];
   const listedNow = () => client.store.get().tasksByBot[bot.id] ?? [];
   // A rename sheet belongs to its task on its gateway: either gone, it closes and sends nothing.
-  if (
-    renaming &&
-    (!stillOn(renaming.at, state.connection) || !tasks.some((t) => t.key === renaming.task.key))
-  )
-    setRenaming(null);
+  const renameGone =
+    shared?.owner === owner.current &&
+    (!stillOn(shared.open.at, state.connection) ||
+      !tasks.some((t) => t.key === shared.open.task.key));
+  const renaming = shared?.owner === owner.current && !renameGone ? shared.open : null;
+  useEffect(() => {
+    if (renameGone) putRename(sheets, bot.id, null);
+  });
   const settled = pendingRenames(renames, tasks);
   if (settled !== renames) setRenames(settled);
   // The Restore line: offered once the list no longer has the task, gone once it has it again.

@@ -3,8 +3,8 @@
 // a chosen bot file's review before Add Bot. Every name and text is invented.
 
 import "./row-gestures.ts";
-import { readBotFile, writeBotFile, type BotFile } from "@clawtrate/core";
-import { createElement } from "react";
+import { readBotFile, writeBotFile, type Bot, type BotFile } from "@clawtrate/core";
+import { createElement, Fragment, useState, type ComponentProps } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bot } from "../../../packages/engine-client/test/engine.ts";
@@ -134,6 +134,25 @@ const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ 
 const type = (node: ReactTestInstance, text: string) =>
   act(async () => node.props.onChangeText(text));
 
+/** Home with the Duplicate sheet the app holds for it. */
+function Duplicating(props: ComponentProps<typeof Home>) {
+  const [copying, setCopying] = useState<Bot | null>(null);
+  return createElement(
+    Fragment,
+    null,
+    createElement(Home, { ...props, onDuplicate: setCopying }),
+    copying &&
+      createElement(DuplicateSheet, {
+        state: props.state,
+        bot: copying,
+        onClose: (copy) => {
+          setCopying(null);
+          if (copy !== null) props.onOpenBot(copy);
+        },
+      }),
+  );
+}
+
 /**
  * Otto and Pip on an engine, Home drawn over it; `extra` goes into the runtime, and `shown.active`
  * is read at each draw.
@@ -151,7 +170,7 @@ async function home(extra: object = {}, shown = { active: true }) {
   const renderer = await drawOver(
     chat,
     (state) =>
-      createElement(Home, {
+      createElement(Duplicating, {
         state,
         seen: {},
         selectedKey: null,
@@ -166,6 +185,7 @@ async function home(extra: object = {}, shown = { active: true }) {
         kept: null,
         active: shown.active,
         onOpenBot: (botId: string) => void opened.push(botId),
+        onDuplicate: () => {},
         onNewBot: () => {},
         onProfile: () => {},
         onNewTask: () => {},

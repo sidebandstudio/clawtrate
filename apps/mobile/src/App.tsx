@@ -68,7 +68,7 @@ import {
 } from "./screens/Connect.tsx";
 import { Home } from "./screens/Home.tsx";
 import { NewBotSheet } from "./screens/NewBot.tsx";
-import { ImportSheet } from "./components/BotCopy.tsx";
+import { DuplicateSheet, ImportSheet } from "./components/BotCopy.tsx";
 import { DeleteBotSheet } from "./components/DeleteBotSheet.tsx";
 import { useFirstBot } from "./presentation/first-bot.ts";
 import { useNewBotDraft } from "./presentation/new-bot.ts";
@@ -318,6 +318,8 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
   const [readProfile] = useState(createProfileReader);
   const [codeSource, setCodeSource] = useState<SetupCodeSource | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Held here, not in Home: folding the Duo swaps Home's screen, and the sheet stays open.
+  const [duplicating, setDuplicating] = useState<Bot | null>(null);
   const [, updateSetup] = useReducer((version: number) => version + 1, 0);
   const [setupAsks] = useState(() => createSetupAsks(() => client.store.get(), send, updateSetup));
   useEffect(() => {
@@ -383,6 +385,8 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
   // Folding or unfolding moves the same screens to the other posture before it is drawn.
   const [posture, setPosture] = useState(split);
   const moving = useRef(false);
+  // The folded screens an unfold replaced, and what the open Duo showed in their place.
+  const unfolded = useRef<{ folded: StackRoute[]; open: string } | null>(null);
   if (posture !== split) {
     setPosture(split);
     moving.current = true;
@@ -394,7 +398,14 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
       | StackRoute[]
       | undefined;
     if (!before) return;
-    const routes = forPosture(before, split);
+    const leftTop = () => leftKept.current?.routes?.at(-1)?.params ?? null;
+    const showing = (routes: readonly StackRoute[], left: unknown) =>
+      JSON.stringify([routes.map((each) => [each.name, each.params]), left]);
+    // Folding back with nothing changed while open returns to exactly the folded screens.
+    const was = unfolded.current;
+    unfolded.current = null;
+    let routes = was && !split && was.open === showing(before, leftTop()) ? was.folded : null;
+    routes ??= forPosture(before, split);
     if (duo) {
       // The list page on top stays in the list pane; with no chat open, the last one opens beside it.
       const top = [...before].reverse().find((each) => !SHEETS.includes(each.name));
@@ -423,6 +434,9 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
           name: "task",
           params: conversationRoute(client.store.get(), last, "home"),
         });
+      const left =
+        top?.name === "all" ? { name: "all" } : top?.name === "bot" ? top.params : leftTop();
+      unfolded.current = { folded: before, open: showing(routes, left) };
     }
     const next = { index: routes.length - 1, routes };
     if (nav.isReady()) nav.resetRoot(next);
@@ -451,6 +465,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
   if (listGateway !== paneGateway) {
     setListGateway(paneGateway);
     setVisits([]);
+    setDuplicating(null);
     // The left stack is keyed by the gateway, so it starts again at Home.
     leftKept.current = undefined;
     setLeft([]);
@@ -765,6 +780,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
           : undefined
       }
       onOpenBot={openBot}
+      onDuplicate={setDuplicating}
       onOpenChat={(target) => selectTask(target, "home")}
       onNewBot={() => nav.dispatch(StackActions.push("newBot"))}
       onProfile={(botId) => openProfile(botId, true)}
@@ -1529,6 +1545,16 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
           fullScreen={shape?.hasHinge === true}
           onClose={() => setSettingsOpen(false)}
           onOpenBot={(botId) => goTo(mainRoute(state, botId))}
+        />
+      )}
+      {duplicating && (
+        <DuplicateSheet
+          state={state}
+          bot={duplicating}
+          onClose={(copy) => {
+            setDuplicating(null);
+            if (copy !== null) openBot(copy);
+          }}
         />
       )}
     </View>

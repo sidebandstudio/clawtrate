@@ -275,6 +275,7 @@ async function draw(
             kept: null,
             selectedKey: options.selectedKey ?? null,
             onOpenBot: () => {},
+            onDuplicate: () => {},
             onOpenChat: (target: { botId: string; key: string }) => void chats.push(target),
             onNewBot: () => {},
             onProfile: (botId: string) => void profiles.push(botId),

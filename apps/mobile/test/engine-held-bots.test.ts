@@ -199,6 +199,7 @@ async function home(
         now: Date.now(),
         kept: null,
         onOpenBot: () => {},
+        onDuplicate: () => {},
         onNewBot: () => {},
         onProfile: () => {},
         onNewTask: () => {},
