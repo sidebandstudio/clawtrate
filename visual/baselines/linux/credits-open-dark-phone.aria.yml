@@ -108,8 +108,8 @@
     - group: Kiro logo, from Lobe Icons (Kiro) MIT
     - group: GitHub Copilot logo, from Lobe Icons (GitHub Copilot) MIT
     - group: OpenClaw logo (OpenClaw) MIT
-    - group: Figtree (@fontsource-variable/figtree 5.3.0) OFL-1.1
-    - group: JetBrains Mono (@fontsource-variable/jetbrains-mono 5.3.0) OFL-1.1
+    - group: Figtree (@fontsource-variable/figtree 5.3.1) OFL-1.1
+    - group: JetBrains Mono (@fontsource-variable/jetbrains-mono 5.3.1) OFL-1.1
     - group: Electron and Chromium MIT and Chromium open-source licenses
     - group: libatomic, the GCC runtime library GPL-3.0-or-later WITH GCC-exception-3.1
     - group: pdf.js (pdfjs-dist 6.5.438) Apache-2.0
@@ -117,8 +117,8 @@
     - group: highlight.js 11.11.2 BSD-3-Clause
     - group: noVNC 1.7.0 MPL-2.0
     - group: "@ungap/structured-clone 1.4.0 ISC"
-    - group: "@anthropic-ai/claude-agent-sdk 0.3.337 SEE LICENSE IN README.md"
-    - group: "@homebridge/ciao 1.3.12 MIT"
+    - group: "@anthropic-ai/claude-agent-sdk 0.3.341 SEE LICENSE IN README.md"
+    - group: "@homebridge/ciao 1.4.2 MIT"
     - group: "@hono/node-server 2.1.11 MIT"
     - group: "@jridgewell/gen-mapping and 2 other MIT packages MIT"
     - group: "@jridgewell/resolve-uri 3.1.3 MIT"
@@ -191,7 +191,7 @@
     - group: is-promise 4.0.0 MIT
     - group: isexe and 3 other ISC packages ISC
     - group: jose 6.3.0 MIT
-    - group: js-yaml 5.5.0 MIT
+    - group: js-yaml 5.6.0 MIT
     - group: json-schema-typed 8.0.2 BSD-2-Clause
     - group: json5 2.2.3 MIT
     - group: lines-and-columns 1.2.4 MIT
@@ -242,7 +242,7 @@
     - group: uhyphen 0.2.0 ISC
     - group: unified and 1 other MIT package MIT
     - group: unist-util-is 6.0.1 MIT
-    - group: ws 8.23.0 MIT
+    - group: ws and 1 other MIT package MIT
     - group: zod 4.6.7 MIT
     - group: zod-to-json-schema 3.25.2 ISC
 - status
