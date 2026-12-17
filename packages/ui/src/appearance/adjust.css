@@ -317,11 +317,12 @@
   display: block;
   height: 92cqh;
 }
+/* The preview shows the picture no stronger than the chat will, so its check is the chat's. */
 .ap-sample[data-stage] .scene-horizon {
-  opacity: 0.15;
+  opacity: min(0.15, var(--scene-haze));
 }
 :root[data-scene-frame="full"] .ap-sample[data-stage] .scene-horizon {
-  opacity: var(--scene-strength);
+  opacity: calc(var(--scene-strength) * 0.74);
 }
 :root[data-scene-frame="full"] .ap-sample[data-stage] :is(.scene-portrait, .scene-ground) {
   display: none;

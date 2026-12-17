@@ -1,4 +1,4 @@
-import { artStrength, chooseArtContrast, framedCover, type ArtContrast } from "./art-contrast.ts";
+import { artStrength, chooseArtContrast, sceneCover, type ArtContrast } from "./art-contrast.ts";
 import { contrastOf, mix, luminanceOf, rgbOf, type Rgb, type Mode } from "./colour.ts";
 import {
   drawPicture,
@@ -13,7 +13,7 @@ import { FILE_LIMIT, readThemeFile, themeFileText, THEME_FILE_LINES } from "./th
 import { DEFAULT_LOOK, LOOK, type Look } from "./theme-settings.ts";
 import type { Theme } from "./themes.ts";
 import { getPicture, pictureId, putPicture } from "./wallpaper-storage.ts";
-import { sideCrops } from "./layout.ts";
+import { framingOf, type Framing } from "./layout.ts";
 
 export const BUNDLE_LIMIT = 1_200_000;
 const PHOTO_PIXELS = 2400 * 2400;
@@ -57,10 +57,19 @@ function surface(bg: Rgb, bed: Rgb, through: number, opacity: number, dark: bool
   return { dark, rows, row, worst: luminanceOf(bed) };
 }
 
-// How much of the picture shows under a surface: a cover crop at its usual opacity, or a framed
-// side crop with the faint picture behind it.
-const shown = (look: Look | undefined, step: ArtContrast, framed: boolean, opacity: number) =>
-  framed ? framedCover(look, step) : opacity * artStrength(look, step);
+// An empty chat shows the picture at 0.85 behind its message box; replies only ever see less.
+const EMPTY_CHAT = 0.85;
+// How much of the picture shows under a surface: a cover picture at its usual opacity, or, with a
+// layout, the most of it the frame can show (several crops of it can overlap).
+const shown = (
+  look: Look | undefined,
+  step: ArtContrast,
+  framing: Framing | null,
+  opacity: number,
+) =>
+  framing
+    ? sceneCover(look, step, framing, opacity === EMPTY_CHAT)
+    : opacity * artStrength(look, step);
 
 function appearance(theme: Paint, mode: Mode, preview: boolean) {
   const t = themeTokens(theme[mode], mode, "accent");
@@ -83,7 +92,7 @@ function appearance(theme: Paint, mode: Mode, preview: boolean) {
   const surfaces = (
     [
       ["--bg-bubble", 0.06, 0.74],
-      ["--bg-raised", 0.02, 0.85],
+      ["--bg-raised", 0.02, EMPTY_CHAT],
     ] as const
   ).map(([key, through, opacity]) => {
     const bed = rgbOf(t[key]!);
@@ -92,12 +101,12 @@ function appearance(theme: Paint, mode: Mode, preview: boolean) {
     const levels = new Map<number, ReturnType<typeof surface>>();
     const covers = preview
       ? LOOK.depth.flatMap((depth) =>
-          [false, true].map((framed) =>
-            shown({ ...DEFAULT_LOOK, depth }, "original", framed, opacity),
+          ([null, "sides", "full"] as const).map((framing) =>
+            shown({ ...DEFAULT_LOOK, depth }, "original", framing, opacity),
           ),
         )
       : (["original", "quiet"] as const).map((step) =>
-          shown(theme.look, step, sideCrops(theme.layout), opacity),
+          shown(theme.look, step, framingOf(theme.layout), opacity),
         );
     for (const cover of new Set(covers)) levels.set(cover, surface(bg, bed, through, cover, dark));
     const opaque = luminanceOf(bed);
@@ -105,7 +114,7 @@ function appearance(theme: Paint, mode: Mode, preview: boolean) {
       key === "--bg-bubble" ? luminanceOf(rgbOf(mix(t[key]!, t["--accent"]!, 0.05))) : opaque;
     return { levels, opaque, paper, opacity };
   });
-  function readable(step: ArtContrast, look: Look | undefined, framed: boolean) {
+  function readable(step: ArtContrast, look: Look | undefined, framing: Framing | null) {
     return (
       solidReadable &&
       surfaces.every((s) => {
@@ -114,7 +123,7 @@ function appearance(theme: Paint, mode: Mode, preview: boolean) {
             ? s.opaque
             : look?.finish === "paper"
               ? s.paper
-              : s.levels.get(shown(look, step, framed, s.opacity))!.worst;
+              : s.levels.get(shown(look, step, framing, s.opacity))!.worst;
 
         return (
           (dark ? (faintest + 0.05) / (worst + 0.05) : (worst + 0.05) / (faintest + 0.05)) >= 4.5
@@ -141,12 +150,12 @@ function measurePicture(theme: Paint, pixels: Uint8ClampedArray, preview: boolea
       sample.worst = sample.dark ? Math.max(sample.worst, lum) : Math.min(sample.worst, lum);
     }
   }
-  return (look: Look | undefined, framed: boolean) =>
-    chooseArtContrast((step) => modes.find((m) => !m.readable(step, look, framed))?.mode);
+  return (look: Look | undefined, framing: Framing | null) =>
+    chooseArtContrast((step) => modes.find((m) => !m.readable(step, look, framing))?.mode);
 }
 
 export function checkPixelsOverTheme(theme: Paint, pixels: Uint8ClampedArray) {
-  return measurePicture(theme, pixels, false)(theme.look, sideCrops(theme.layout));
+  return measurePicture(theme, pixels, false)(theme.look, framingOf(theme.layout));
 }
 
 async function drawWallpaper(url: string) {

@@ -237,6 +237,76 @@ test("a saved layout frames the chat with the scene choices, survives reload, an
   expect(JSON.parse((await saved(page))!)[0].layout.frame).toBe("right");
 });
 
+test("a message box approved as solid shows no artwork or glow, in the preview and the chat", async ({
+  page,
+}) => {
+  await start(page);
+  await press(page, "Scene");
+  await choose(page, "Framing", "Left");
+  await press(page, "Interface");
+  await choose(page, "Message box", "Artwork");
+  const before = (locator: Locator, pseudo = "::before") =>
+    locator.evaluate((el, which) => getComputedStyle(el, which).content, pseudo);
+  const sampleBox = sheet(page).locator(".ap-sample-box");
+  await expect(sheet(page).locator(".ap-sample")).not.toHaveAttribute("data-solid");
+  expect(await before(sampleBox)).toBe('""');
+  // The Solid surface is checked as a solid message box, so it stays one.
+  await choose(page, "Surface", "Solid");
+  await expect(sheet(page).locator(".ap-sample")).toHaveAttribute("data-solid");
+  expect(await before(sampleBox)).toBe("none");
+  await press(page, "Save copy");
+  await escapeSettings(page);
+  const box = chat(page).locator(".composer-box");
+  await expect(chat(page).locator(".chat-landscape > .scene-frame")).toBeVisible();
+  expect(await before(box)).toBe("none");
+  expect(await before(box, "::after")).toBe("none");
+  // Back on Glass the artwork shows, until a picture too bright for it makes the box opaque.
+  await appearance(page);
+  await adjust(page).click();
+  await press(page, "Interface");
+  await choose(page, "Surface", "Glass");
+  await press(page, "Save");
+  await escapeSettings(page);
+  await expect(chat(page).locator(".chat-landscape")).not.toHaveAttribute("data-solid");
+  expect(await before(box)).toBe('""');
+  await chat(page)
+    .locator(".chat-landscape")
+    .evaluate((layer) => layer.setAttribute("data-contrast", "opaque"));
+  expect(await before(box)).toBe("none");
+  expect(await before(box, "::after")).toBe("none");
+});
+
+test.describe("the column beside a framed scene", () => {
+  // A 900 px conversation beside the 280 px sidebar.
+  test.use(contextFor({ name: "1180", width: 1180, height: 800 }));
+  test("narrows for side crops and keeps the full 760 px under Full", async ({ page }) => {
+    await start(page);
+    await press(page, "Scene");
+    await choose(page, "Framing", "Left");
+    await press(page, "Save copy");
+    await escapeSettings(page);
+    const inner = chat(page).locator(".transcript-inner");
+    await expect(chat(page).locator(".chat-landscape > .scene-frame")).toBeVisible();
+    const measure = () =>
+      chat(page).evaluate((conversation) => ({
+        width: conversation.clientWidth,
+        max: parseFloat(
+          getComputedStyle(conversation.querySelector(".transcript-inner")!).maxWidth,
+        ),
+      }));
+    const left = await measure();
+    expect(left.width).toBe(900);
+    expect(left.max).toBeCloseTo(0.74 * left.width, 0);
+    await appearance(page);
+    await adjust(page).click();
+    await choose(page, "Framing", "Full");
+    await press(page, "Save");
+    await escapeSettings(page);
+    await expect(page.locator("html")).toHaveAttribute("data-scene-frame", "full");
+    await expect(inner).toHaveCSS("max-width", "760px");
+  });
+});
+
 test("the focused message box keeps its ring under Etched and Luminous edges", async ({ page }) => {
   await start(page);
   await press(page, "Scene");

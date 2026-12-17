@@ -52,13 +52,11 @@
   .conversation:has(> :is(.chat-landscape, .conversation-wallpaper) > .scene-frame) {
   container: scene-chat / inline-size;
 }
-:root[data-scene-frame]
+/* Side crops narrow the column to keep them in view. Full keeps the app's own width. */
+:root[data-scene-frame]:not([data-scene-frame="full"])
   .conversation:has(> :is(.chat-landscape, .conversation-wallpaper) > .scene-frame)
   :is(.transcript-inner, .composer-inner) {
   --transcript-max: min(760px, max(500px, 74cqw));
-}
-:root[data-scene-frame="full"] .conversation :is(.transcript-inner, .composer-inner) {
-  --transcript-max: 760px;
 }
 
 .scene-horizon,
@@ -392,6 +390,15 @@
     .composer-box::after {
     transition: opacity 0.4s ease;
   }
+}
+/* A message box the contrast check approved as solid (the Solid surface, or a picture too bright
+   for anything else) stays solid: no picture and no glow in it. */
+:root[data-look-finish="solid"] :is(.composer-box, .ap-sample-box)::before,
+:root[data-look-finish="solid"] .composer-box::after,
+.conversation:has(> :is([data-solid], [data-contrast="opaque"])) .composer-box::before,
+.conversation:has(> :is([data-solid], [data-contrast="opaque"])) .composer-box::after,
+.ap-sample[data-solid] .ap-sample-box::before {
+  content: none !important;
 }
 /* Edges never replace the focus ring: a focused message box keeps the chat's own. */
 :root[data-scene-trim="etched"]

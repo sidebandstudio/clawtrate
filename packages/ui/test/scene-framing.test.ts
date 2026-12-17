@@ -1,19 +1,21 @@
 // Framing a scene: the page marks for each layout choice, the names a person reads, and the
 // contrast check for side crops that show the picture at the wallpaper's strength.
-import { expect, it, vi } from "vitest";
-import { framedCover } from "../src/appearance/art-contrast.ts";
+import { describe, expect, it, vi } from "vitest";
+import { artStrength, sceneCover } from "../src/appearance/art-contrast.ts";
+import { contrastOf, mix } from "../src/appearance/colour.ts";
+import { fills } from "../src/appearance/scene-cache.ts";
 import {
   changedLayout,
   DEFAULT_LAYOUT,
+  framingOf,
   INTERFACE_CHOICES,
   layoutNames,
   layoutValue,
   pictureUrl,
   SCENE_CHOICES,
-  sideCrops,
   styleLayout,
 } from "../src/appearance/layout.ts";
-import { wallpaperContrast } from "../src/appearance/scene.ts";
+import { wallpaperColours, wallpaperContrast } from "../src/appearance/scene.ts";
 import { savedThemesText } from "../src/appearance/theme-file.ts";
 import { DEFAULT_LOOK, LAYOUT, themeSettings } from "../src/appearance/theme-settings.ts";
 import { THEMES } from "../src/appearance/themes.ts";
@@ -131,13 +133,24 @@ it("puts only a base64 PNG or JPEG into a CSS image", () => {
     expect(pictureUrl(bad)).toBeUndefined();
 });
 
-it("counts the side crop over the faint picture behind it at each strength", () => {
+it("counts every crop the frame can overlap at each strength, behind the message box", () => {
   const cover = (depth: "quiet" | "balanced" | "vivid", step = "original" as const) =>
-    framedCover({ ...DEFAULT_LOOK, depth }, step);
-  expect(cover("balanced")).toBeCloseTo(0.8999, 4);
+    sceneCover({ ...DEFAULT_LOOK, depth }, step, "sides", true);
+  // A wide side crop over its faint middle.
+  expect(cover("balanced")).toBeCloseTo(0.905061, 6);
   expect(cover("vivid")).toBe(1);
-  expect(cover("quiet")).toBeCloseTo(0.50225, 5);
-  expect(framedCover(DEFAULT_LOOK, "quiet")).toBe(cover("quiet"));
+  // An empty chat at a wide shape: the picture at 0.85 × 0.45 over its blurred copy at 0.64 × 0.45,
+  // under either framing.
+  expect(cover("quiet")).toBeCloseTo(1 - (1 - 0.288) * (1 - 0.3825), 9);
+  expect(cover("quiet")).toBeCloseTo(0.56034, 5);
+  expect(sceneCover(DEFAULT_LOOK, "quiet", "full", true)).toBeCloseTo(0.56034, 5);
+  // Replies never sit over an empty chat: behind them a quiet picture is at most a wide side crop.
+  expect(sceneCover(DEFAULT_LOOK, "quiet", "sides", false)).toBeCloseTo(
+    1 - (1 - 0.31 * 0.45) * 0.55,
+    9,
+  );
+  // Full shows the picture once, at 0.74 of its strength: 0.6438 for Balanced.
+  expect(sceneCover(DEFAULT_LOOK, "original", "full", false)).toBeCloseTo(0.6438, 9);
 });
 
 it("a framed scene needs a quieter picture sooner than one under the wash", () => {
@@ -146,13 +159,13 @@ it("a framed scene needs a quieter picture sooner than one under the wash", () =
   expect(wallpaperContrast(pixels, "dark", colours, DEFAULT_LOOK)).toMatchObject({
     step: "original",
   });
-  expect(wallpaperContrast(pixels, "dark", colours, DEFAULT_LOOK, true)).toMatchObject({
+  expect(wallpaperContrast(pixels, "dark", colours, DEFAULT_LOOK, "sides")).toMatchObject({
     step: "quiet",
     solid: false,
   });
 });
 
-it("a local picture is checked at the side crops' strength, and Full at the single picture's", () => {
+it("a local picture is checked at its framing's cover: side crops quieter, Full as drawn", () => {
   const theme = { ...THEMES[0]!, id: "custom-1234567890abcdef" };
   const grey = Uint8ClampedArray.of(200, 200, 200, 255);
   expect(checkPixelsOverTheme(theme, grey)).toBe("original");
@@ -160,10 +173,9 @@ it("a local picture is checked at the side crops' strength, and Full at the sing
     expect(checkPixelsOverTheme({ ...theme, layout: { ...DEFAULT_LAYOUT, frame } }, grey)).toBe(
       "quiet",
     );
+  // Full draws the picture once at 0.74 behind replies, as a cover picture does.
   const full = { ...theme, layout: { ...DEFAULT_LAYOUT, frame: "full" as const } };
   expect(checkPixelsOverTheme(full, grey)).toBe("original");
-  expect(sideCrops(full.layout)).toBe(false);
-  expect(sideCrops(undefined)).toBe(false);
 });
 
 it("undoing the first layout removes it from storage but keeps one only a newer build reads", () => {
@@ -173,4 +185,105 @@ it("undoing the first layout removes it from storage but keeps one only a newer 
   const newer = { ...DEFAULT_LAYOUT, tilt: 3 };
   const kept = JSON.stringify([{ ...theme, layout: newer }]);
   expect(JSON.parse(savedThemesText([theme], kept)!)[0].layout).toEqual(newer);
+});
+
+describe("a drawn scene under any layout, Full included", () => {
+  const grove = THEMES.find((theme) => theme.id === "grove")!;
+  const colours = wallpaperColours(grove, "dark");
+  const look = { ...DEFAULT_LOOK, finish: "glass", depth: "balanced" } as const;
+  const white = new Uint8ClampedArray([255, 255, 255, 255]);
+  const full = { ...DEFAULT_LAYOUT, frame: "full" as const };
+  // The lowest ratio of every ink on the pane, a reply and the message box over the white pixel,
+  // with the picture drawn at `cover` and nothing washing over it.
+  function drawn(cover: number) {
+    const [pane, bubble, composer, ...inks] = colours;
+    const art = mix("#ffffff", pane, 1 - cover);
+    const surfaces = [pane, mix(art, bubble, fills.bubble), mix(art, composer, fills.composer)];
+    return Math.min(...surfaces.flatMap((surface) => inks.map((ink) => contrastOf(ink, surface))));
+  }
+  const strength = (step: "original" | "quiet") => artStrength(look, step);
+
+  it("refuses Grove's original strength framed in full, which draws below 4.5:1, and steps down", () => {
+    // What Full draws in a conversation, and in an empty chat over its blurred copy.
+    expect(drawn(0.74 * strength("original"))).toBeLessThan(4.5);
+    expect(
+      drawn(1 - (1 - 0.64 * strength("original")) * (1 - 0.85 * strength("original"))),
+    ).toBeLessThan(4.5);
+    const check = wallpaperContrast(white, "dark", colours, look, framingOf(full));
+    expect(check).toMatchObject({ step: "quiet", solid: false });
+    expect((check as { ratio: number }).ratio).toBeGreaterThanOrEqual(4.5);
+    // And the quiet strength reads in every way Full can draw it.
+    const s = strength("quiet");
+    for (const cover of [0.74 * s, 0.85 * s, 1 - (1 - 0.64 * s) * (1 - 0.85 * s)])
+      expect(drawn(cover)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("bounds every way the frame draws the picture, the empty chat included", () => {
+    for (const depth of ["quiet", "balanced", "vivid"] as const)
+      for (const step of ["original", "quiet"] as const) {
+        const s = artStrength({ ...DEFAULT_LOOK, depth }, step);
+        // The faint middle behind the side crops, from the frame's stylesheet.
+        const haze =
+          step === "quiet" || depth === "quiet" ? 0.095 : depth === "vivid" ? 0.36 : 0.23;
+        // Everything a reply can sit over under each framing, the preview included.
+        const conversation = {
+          sides: [
+            1 - (1 - haze) * (1 - s), // a side crop over the faint middle
+            1 - (1 - 0.31 * s) * (1 - s), // a wide side crop
+            1 - (1 - Math.min(0.15, haze)) * (1 - s), // the preview's side crop
+            0.47 * s, // a narrow chat
+          ],
+          full: [
+            0.74 * s, // Full in a conversation, and in the preview
+            0.47 * s, // a narrow chat
+          ],
+        };
+        const empty = 1 - (1 - 0.64 * s) * (1 - 0.85 * s); // an empty chat over its blurred copy
+        for (const framing of ["sides", "full"] as const) {
+          const reply = sceneCover({ ...DEFAULT_LOOK, depth }, step, framing, false);
+          const box = sceneCover({ ...DEFAULT_LOOK, depth }, step, framing, true);
+          expect(reply).toBeCloseTo(Math.max(...conversation[framing]), 9);
+          expect(box).toBeCloseTo(Math.max(...conversation[framing], empty), 9);
+        }
+      }
+  });
+
+  it("an empty chat's picture is checked: Grove's original fails there and the bound refuses it", () => {
+    const s = strength("original");
+    expect(drawn(0.85 * s)).toBeLessThan(4.5);
+    expect(1 - sceneCover(look, "original", "full", true)).toBeLessThanOrEqual(1 - 0.85 * s);
+    expect(wallpaperContrast(white, "dark", colours, look, "full")).toMatchObject({
+      step: "quiet",
+    });
+  });
+
+  it("refuses white art on a black pane framed in full, which passes the wash at 4.575", () => {
+    const plain = ["#000000", "#121212", "#121212", "#828282"] as const;
+    const art = (cover: number) => mix("#ffffff", "#000000", 1 - cover);
+    const reply = mix(art(0.74 * strength("original")), "#121212", fills.bubble);
+    expect(contrastOf("#828282", reply)).toBeLessThan(4.5);
+    const washed = wallpaperContrast(white, "dark", plain, look, framingOf(undefined));
+    expect(washed).toMatchObject({ step: "original" });
+    expect((washed as { ratio: number }).ratio).toBeCloseTo(4.575, 3);
+    const framed = wallpaperContrast(white, "dark", plain, look, framingOf(full));
+    expect(framed).toMatchObject({ step: "quiet" });
+    expect((framed as { ratio: number }).ratio).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("charges replies only what a conversation shows: a Clawtrate copy over its moon stays quiet", () => {
+    const copy = { ...THEMES[0]!, id: "custom-0123456789abcdef", saved: true as const };
+    const moon = new Uint8ClampedArray([0xff, 0xf6, 0xd5, 255]);
+    const step = wallpaperContrast(moon, "dark", wallpaperColours(copy, "dark"), look, "sides");
+    expect(step).toMatchObject({ step: "quiet", solid: false });
+  });
+
+  it("with no layout the scene keeps the wash over it, as before", () => {
+    expect(framingOf(undefined)).toBeNull();
+    expect(framingOf(full)).toBe("full");
+    expect(framingOf(DEFAULT_LAYOUT)).toBe("sides");
+    expect(wallpaperContrast(white, "dark", colours, look, framingOf(undefined))).toMatchObject({
+      step: "original",
+      tint: fills.pane.balanced,
+    });
+  });
 });

@@ -71,8 +71,10 @@ export function layoutValue(field: Choice, value: string) {
   return words[value] ?? value.slice(0, 1).toUpperCase() + value.slice(1);
 }
 
-/** Side crops show the picture at the wallpaper's full strength; Full shows it once, softer. */
-export const sideCrops = (layout: Layout | undefined) => !!layout && layout.frame !== "full";
+/** How a layout frames its picture, with nothing washed over it; none without a layout. */
+export type Framing = "sides" | "full";
+export const framingOf = (layout: Layout | undefined): Framing | null =>
+  layout ? (layout.frame === "full" ? "full" : "sides") : null;
 
 export const changedLayout = (before: Layout, after: Layout) =>
   (Object.keys(DEFAULT_LAYOUT) as (keyof Layout)[]).some((key) => before[key] !== after[key]);
