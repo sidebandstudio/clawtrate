@@ -2,12 +2,32 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { CodexAdapter, type AgentEvent, type RequestEvent } from "../../src/index.ts";
+import {
+  CodexAdapter,
+  ENGINE_RECEIPT,
+  playRecording,
+  type AgentEvent,
+  type RecordingEntry,
+  type RequestEvent,
+} from "../../src/index.ts";
 import { CODEX_HOME_VARIABLE, TOOL_SERVER_TOKEN_VARIABLE } from "../../src/codex/launch.ts";
 import { OWN_SETTING_WARNING } from "../../src/codex/notifications.ts";
+import { TOOL_SERVER_NAME } from "../../src/engine-tools.ts";
 import { FILES_ARE_YOURS } from "../../src/files.ts";
 import { HEADERS, pictureCases } from "../pictures.ts";
-import { closed, ended, normalize, openAtTurnEnd, playCodex, recordedText } from "./replay.ts";
+import { loadRecording } from "../recordings.ts";
+import { windowsHost } from "../windows-host.ts";
+import {
+  closed,
+  ended,
+  Events,
+  forOurClient,
+  heldClock,
+  normalize,
+  openAtTurnEnd,
+  playCodex,
+  recordedText,
+} from "./replay.ts";
 
 const turn = (text: string) => ({ turnId: "turn-1", text, files: [] });
 type Frame = Record<string, unknown>;
@@ -455,6 +475,62 @@ describe("the Codex adapter", () => {
     await expect(
       adapter.openSession({ cwd: "/", instructions: "", env: {}, permissionMode: "auto-edit" }),
     ).rejects.toThrow('Codex does not offer the permission mode "auto-edit"');
+  });
+
+  it("gives back the engine's receipt from a session it opens unless told not to, and looks for no program for a recording", async () => {
+    // The simple recording with one done call of the engine's own tool, its result carrying a receipt.
+    const simple = loadRecording("simple/codex_transcript.ndjson");
+    const at = simple.entries.findIndex(
+      (entry) => entry.type === "emit_inbound" && entry.label === "item/completed",
+    );
+    const { threadId, turnId } = (simple.entries[at] as { frame: { params: Frame } }).frame.params;
+    const item = {
+      type: "mcpToolCall",
+      id: "call-1",
+      server: TOOL_SERVER_NAME,
+      tool: "read_task",
+      status: "completed",
+      arguments: {},
+      result: { content: [], structuredContent: null, _meta: { [ENGINE_RECEIPT]: "receipt-1" } },
+      error: null,
+    };
+    const call = {
+      type: "emit_inbound",
+      label: "item/completed",
+      frame: { method: "item/completed", params: { item, threadId, turnId } },
+    } as RecordingEntry;
+    const entries = [...simple.entries.slice(0, at + 1), call, ...simple.entries.slice(at + 1)];
+    const recording = forOurClient({ ...simple, entries });
+    const receiptOf = async (engineReceipts?: boolean) => {
+      const player = playRecording(recording, { normalize });
+      // A made-up Windows computer with no Codex on it: the recording's transport is all there is.
+      const adapter = new CodexAdapter({
+        version: "1.2.3",
+        clock: heldClock().clock,
+        host: windowsHost({}),
+        start: () => ({ transport: player.transport, stop: () => {} }),
+        ...(engineReceipts === undefined ? {} : { engineReceipts }),
+      });
+      const events = new Events();
+      const session = events.record(
+        await adapter.openSession({
+          cwd: "<workspace>",
+          instructions: "",
+          env: {},
+          model: String(recording.metadata?.model),
+          toolServer: { url: "http://127.0.0.1:4100/mcp", bearerToken: "made-up" },
+        }),
+      );
+      await session.startTurn(turn(recordedText(recording, "turn/start")));
+      await events.until(ended);
+      await events.until(closed);
+      player.finish();
+      const done = events.of("work_item").filter((event) => event.id === "call-1");
+      expect(done.at(-1)?.status).toBe("completed");
+      return done.at(-1)?.engineReceipt;
+    };
+    expect(await receiptOf()).toBe("receipt-1");
+    expect(await receiptOf(false)).toBeUndefined();
   });
 
   describe("a person's files", () => {
