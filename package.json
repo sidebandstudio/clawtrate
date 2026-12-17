@@ -46,7 +46,7 @@
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
-    "typescript": "6.0.3",
+    "typescript": "7.0.2",
     "vitest": "5.1.2"
   }
 }
