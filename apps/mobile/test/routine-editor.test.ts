@@ -64,6 +64,9 @@ vi.mock("react-native-reanimated", async (load) => ({
 }));
 vi.mock("../src/components/RoutineHarbour.tsx", () => ({ RoutineHarbour: "RoutineHarbour" }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton", Top: "Top" }));
 vi.mock("../src/runtime.ts", () => ({

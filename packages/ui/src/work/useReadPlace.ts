@@ -19,8 +19,10 @@ import {
 } from "./read-places.ts";
 
 /** What a place is measured by: a line of code or text, a block of a rendered document, a diff line. */
-// An open comment is temporary. It must not renumber the blocks below it.
-const MARKS = ".code-line, .reader-preview > .md > :not(.docx-comment), .diff-line";
+// A Word document's blocks are on its sheets. An open comment is temporary. It must not renumber
+// the blocks below it.
+const MARKS =
+  ".code-line, .reader-preview > .md:not(.docx) > *, .reader-preview .docx-sheet > :not(.docx-comment), .diff-line";
 
 /** The pane's scroller, which holds the reader. */
 const scrollerOf = (body: HTMLElement) => body.closest<HTMLElement>(".work-sections");
