@@ -1,5 +1,5 @@
 import { createStore, gatewayStamp, initialState, type Bot, type Task } from "@clawtrate/core";
-import { createElement, useContext, useState, type ComponentProps } from "react";
+import { createElement, useContext, useState, type ComponentProps, type ReactNode } from "react";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EngineSocket } from "@clawtrate/engine-client";
@@ -8,6 +8,7 @@ import { engineCodes } from "../src/engine-join.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
 import { App } from "../src/App.tsx";
 import { SwipeBack } from "../src/components/SwipeBack.tsx";
+import { VerticalBarHost, useVerticalBar } from "../src/components/VerticalBar.tsx";
 import { ThreadLinksContext } from "../src/thread-links.ts";
 import type { Tap } from "../src/host/push.ts";
 import type { WindowShape } from "../src/presentation/panes.ts";
@@ -105,7 +106,12 @@ vi.mock("../src/runtime.ts", async () => ({
   useClawtrateState: () => client.store.get(),
 }));
 vi.mock("../src/window-shape.tsx", () => ({
-  WindowShapeProvider: "WindowShapeProvider",
+  WindowShapeProvider: ({ children }: { children: ReactNode }) =>
+    createElement(
+      VerticalBarHost.Provider,
+      { value: { shape: native.shape, BarView: () => null } },
+      children,
+    ),
   useWindowShape: () => native.shape,
 }));
 vi.mock("../src/screens/Connect.tsx", () => ({
@@ -135,8 +141,10 @@ vi.mock("../src/screens/Home.tsx", () => ({
     onNewTask,
     onProfile,
     onSettings,
-  }: ComponentProps<typeof Home>) =>
-    createElement("Home", {
+  }: ComponentProps<typeof Home>) => {
+    const rail = useVerticalBar();
+    return createElement("Home", {
+      rail,
       onPress: () => onOpenBot("spruce"),
       work,
       firstBot,
@@ -149,7 +157,8 @@ vi.mock("../src/screens/Home.tsx", () => ({
       onSettings,
       onNew: () => onNewTask("spruce"),
       onProfile: () => onProfile("spruce"),
-    }),
+    });
+  },
 }));
 vi.mock("../src/screens/BotTasks.tsx", () => ({
   BotTasks: ({
@@ -199,6 +208,7 @@ vi.mock("../src/screens/Chat.tsx", () => ({
     onInfo,
     sidebar,
   }: ComponentProps<typeof Chat>) => {
+    const rail = useVerticalBar();
     const [place] = useState(() => ({}));
     const links = useContext(ThreadLinksContext);
     // A page inside the chat that swipes back on its own, as Task info does.
@@ -207,6 +217,7 @@ vi.mock("../src/screens/Chat.tsx", () => ({
       "Chat",
       {
         name: task.key,
+        rail,
         task,
         at,
         setupAsk,
@@ -1149,4 +1160,69 @@ it("F-667: a pending task list shows the bot's tasks until the task arrives", as
   await act(async () => renderer.update(createElement(App, {})));
   expect(shown(root, "Chat").props.name).toBe(first.key);
   expect(front(root)).toBe(screen);
+});
+
+it("#3272: unfolding the bot task list restores its main conversation beside it", async () => {
+  const renderer = await engineHome();
+  const { root } = renderer;
+  await press(shown(root, "Home"));
+  await press(shown(root, "Chat"), "onTasks");
+  native.shape = duo;
+  await act(async () => renderer.update(createElement(App, {})));
+  expect(shown(root, "Chat").props.name).toBe(mainKey);
+});
+
+it("#3272: unfolding All tasks restores the last chat beside it", async () => {
+  const renderer = await engineHome();
+  const { root } = renderer;
+  const work = shown(root, "Home").props.work;
+  await act(async () => work.open(work.all.find((row: Task) => row.key === first.key)));
+  await back(root);
+  await act(async () => shown(root, "Home").props.work.toggle());
+  native.shape = duo;
+  await act(async () => renderer.update(createElement(App, {})));
+  expect(shown(root, "Chat").props.name).toBe(first.key);
+});
+
+it("#3272: chained Messaged links keep the same Back destinations as main", async () => {
+  const { root } = await engineHome();
+  await press(shown(root, "Home"));
+  await press(shown(root, "Chat"), "onOpenFirst");
+  await press(shown(root, "Chat"));
+  await back(root);
+  expect(shown(root, "Chat").props.name).toBe(first.key);
+  await back(root);
+  expect(shown(root, "BotTasks")).toBeDefined();
+});
+
+it("#3272: Duo Settings dismisses without moving the open chat", async () => {
+  native.shape = { ...duo, nativeBar: true, verticalBarEdge: "right" };
+  const { root } = await engineHome();
+  await press(host(root, "Home")[0]!);
+  const screen = front(root);
+  const place = shown(root, "Chat").props.place;
+  await press(host(root, "Home")[0]!, "onSettings");
+  const settings = host(root, "Settings")[0]!;
+  expect(settings.props).toMatchObject({ visible: true, fullScreen: true });
+  expect(settings.props.onStack).toBeUndefined();
+  expect(shown(root, "Chat").props.rail).toBe(false);
+  await press(settings, "onClose");
+  expect(host(root, "Settings")[0]!.props.visible).toBe(false);
+  expect(front(root)).toBe(screen);
+  expect(shown(root, "Chat").props.place).toBe(place);
+  expect(shown(root, "Chat").props.rail).toBe(true);
+});
+
+it("#3272: open Duo Home controls move from the rail to the top beside a chat", async () => {
+  native.shape = { ...duo, nativeBar: true, verticalBarEdge: "right" };
+  const { root } = await engineHome();
+  expect(host(root, "Home")[0]!.props.rail).toBe(true);
+  expect(host(root, "NoChat")).toHaveLength(1);
+  await press(host(root, "Home")[0]!);
+  expect(host(root, "Home")[0]!.props.rail).toBe(false);
+  expect(shown(root, "Chat").props.rail).toBe(true);
+  expect(shown(root, "Chat").props.onToggleSidebar).toBeTypeOf("function");
+  await back(root);
+  expect(host(root, "Home")[0]!.props.rail).toBe(true);
+  expect(host(root, "NoChat")).toHaveLength(1);
 });

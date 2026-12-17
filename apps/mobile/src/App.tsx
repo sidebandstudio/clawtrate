@@ -389,7 +389,20 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
         Object.values(client.store.get().tasksByBot)
           .flat()
           .find((row) => row.key === visits[0]);
-      if (routes.length === 1 && last && top?.name !== "search")
+      if (top?.name === "bot" || top?.name === "all") {
+        const index = routes.indexOf(top);
+        routes.splice(index, 1);
+        if (top.name === "bot" && routes[index - 1]?.name !== "task")
+          routes.splice(index, 0, {
+            name: "task",
+            params: mainRoute(client.store.get(), (top.params as StackParams["bot"]).botId),
+          });
+        else if (top.name === "all" && last)
+          routes.splice(index, 0, {
+            name: "task",
+            params: conversationRoute(client.store.get(), last, "home"),
+          });
+      } else if (routes.length === 1 && last && top?.name !== "search")
         routes.push({
           name: "task",
           params: conversationRoute(client.store.get(), last, "home"),
@@ -839,10 +852,17 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
             if (target.key === task.key) return;
             if (under?.name === "task" && (under.params as TaskRoute).key === target.key)
               return goBack();
-            push({
+            const next = {
               ...conversationRoute(state, target, "message"),
               arrive: target.runId !== null ? { key: target.key, runId: target.runId } : null,
-            });
+            };
+            if (route.name === "task" && route.from === "message") {
+              const base = conversationRoute(state, task);
+              const routes = stackOf(base, split, state);
+              routes[routes.length - 1] = { ...nav.getCurrentRoute(), name: "task", params: base };
+              routes.push({ name: "task", params: next });
+              nav.resetRoot({ index: routes.length - 1, routes });
+            } else push(next);
           }}
           onProfile={() => openProfile(bot.id, undefined, route)}
           setupAsk={setupAsks.forTask(task, state)}
