@@ -15,7 +15,13 @@ import { askWindowsControl } from "./control-windows.ts";
 import { checkWindowsHome } from "./home-windows.ts";
 import { hostName } from "./devices/devices.ts";
 import { Refusal } from "./refusal.ts";
-import { openServiceLog, rootRefused, rotateServiceLog, SERVICE_ENV } from "./service.ts";
+import {
+  openServiceLog,
+  rootRefused,
+  rotateServiceLog,
+  SERVICE_ENV,
+  type ServiceState,
+} from "./service.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
@@ -167,8 +173,10 @@ export interface RunServeOptions {
   /** The person's Trash, where a bot deleted for good goes; without it, its folder is deleted. */
   trash?: TrashPlace;
   stdout: Writable;
-  /** The engine closes once it aborts. */
+  /** The engine closes once it aborts; a start still closed after a migration puts its record back. */
   stop: AbortSignal;
+  /** A packaged engine's version folders (`StartEngineOptions.programRoot`). */
+  programRoot?: string;
   /** Makes the run's owner's secret; tests pass one they can look for. */
   makeSecret?: () => string;
   /** The effective user id, where the system has one: root, 0, is refused before anything. */
@@ -225,6 +233,8 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     ...(options.pushUnusable && { pushUnusable: true }),
     ...(options.trash && { trash: options.trash }),
     ...(options.update && { update: options.update }),
+    stop: options.stop,
+    ...(options.programRoot === undefined ? {} : { programRoot: options.programRoot }),
     // A line its output can't take, as once that output's reader has closed, ends nothing.
     log: logTo(stdout),
   }).catch((error: unknown) => {
@@ -241,20 +251,24 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     if (options.stop.aborted) return close();
     options.stop.addEventListener("abort", close, { once: true });
   });
+  const flag = homeFlag({ home, given: values.home, platform: options.platform });
   // On Windows the engine has no tunnel of its own: with no host kept, a code needs the address
   // one serves it at.
-  const pair = `clawtrate-engine pair${homeFlag({ home, given: values.home, platform: options.platform })}`;
+  const pair = `clawtrate-engine pair${flag}`;
   const letIn =
     options.platform === "win32" && kept.host === undefined
       ? `To let a device in, give the address a tunnel serves port ${engine.port} at, with: ${pair} --host <name>`
       : `To let a device in, run: ${pair}`;
   stdout.write(
-    [
-      `The engine is running in ${home}.`,
-      `It listens on 127.0.0.1:${engine.port}.`,
-      letIn,
-      "",
-    ].join("\n"),
+    engine.held !== undefined
+      ? // Held closed: it listens nowhere, and no device can be let in.
+        `The engine in ${home} is not open to apps. To see why, run \`clawtrate-engine status${flag}\`.\n`
+      : [
+          `The engine is running in ${home}.`,
+          `It listens on 127.0.0.1:${engine.port}.`,
+          letIn,
+          "",
+        ].join("\n"),
   );
   return { engine, closed };
 }
@@ -363,22 +377,34 @@ async function checkReach(where: Where): Promise<Where> {
   return { ...where, home, ...(found === "missing" && { missing: true }) };
 }
 
+/** The engine's answer as it gives it, a refusal too; with no engine there, `NoEngineError`. */
+const answerOf = ({ home, platform }: Where, request: ControlRequest): Promise<ControlAnswer> =>
+  platform === "win32" ? askWindowsControl(home, request) : askControl(home, request, platform);
+
 async function ask(
   where: Where,
   request: ControlRequest,
   refused: (reason: string) => Error | undefined = () => undefined,
 ): Promise<ControlAnswer & { ok: true }> {
+  return okOf(await answerFrom(where, request), refused);
+}
+
+/** As `answerOf`, but with no engine there the `no-engine` refusal. */
+async function answerFrom(where: Where, request: ControlRequest): Promise<ControlAnswer> {
   if (where.missing === true) throw noEngine(where);
-  const { home, platform } = where;
-  let answer: ControlAnswer;
   try {
-    answer = await (platform === "win32"
-      ? askWindowsControl(home, request)
-      : askControl(home, request, platform));
+    return await answerOf(where, request);
   } catch (error) {
     if (error instanceof NoEngineError) throw noEngine(where, error);
     throw error;
   }
+}
+
+/** The answer when it is `ok`; else the engine's refusal, as `refused` says it or plainly. */
+function okOf(
+  answer: ControlAnswer,
+  refused: (reason: string) => Error | undefined = () => undefined,
+): ControlAnswer & { ok: true } {
   if (!answer.ok && answer.reason === "busy") {
     throw new Refusal("The engine is busy; try again in a moment.", "busy");
   }
@@ -535,7 +561,12 @@ async function pairHere(
  * none running, `{ running: false, home }` and the exit code 1, as the sentence has. Gives the
  * exit code.
  */
-export async function runStatus(options: ControlCommandOptions): Promise<number> {
+export async function runStatus(
+  options: ControlCommandOptions & {
+    /** How the service that runs a home is, when no engine answers there (`serviceStateOf`). */
+    serviceState?: (home: string) => Promise<ServiceState | undefined>;
+  },
+): Promise<number> {
   const values = parseControlArgs(options.argv, false, true);
   const home = homeOf(values.home, options.personHome);
   const json = values.json === true;
@@ -543,10 +574,32 @@ export async function runStatus(options: ControlCommandOptions): Promise<number>
   let status: ControlAnswer & { ok: true };
   try {
     where = await checkReach(where);
-    status = await ask(where, { request: "status" });
+    // One request: an engine not open to apps answers its status with why (`ClosedControl`),
+    // never `ok`, so a program that never answers is waited on once.
+    const said = await answerFrom(where, { request: "status" });
+    if (!said.ok && (said.reason === "settling" || said.reason === "held")) {
+      options.stdout.write(
+        json ? `${JSON.stringify(closedStatus(where.home, said))}\n` : closedLine(said),
+      );
+      return 1;
+    }
+    status = okOf(said);
   } catch (error) {
-    if (!json || !(error instanceof Refusal) || error.reason !== "no-engine") throw error;
-    options.stdout.write(`${JSON.stringify({ running: false, home: where.home })}\n`);
+    if (!(error instanceof Refusal) || error.reason !== "no-engine") throw error;
+    // No engine answers: its service may be installed and not loaded, as one an update from
+    // before stopped and never started again. That is said, with what starts it.
+    const service = await options.serviceState?.(where.home).catch(() => undefined);
+    const down = service === "unloaded" || service === "stopped" ? service : undefined;
+    if (json) {
+      options.stdout.write(
+        `${JSON.stringify({ running: false, home: where.home, ...(down && { service: down }) })}\n`,
+      );
+      return 1;
+    }
+    if (down === undefined) throw error;
+    options.stdout.write(
+      `No engine is running in ${where.home}: its service is installed but ${down === "unloaded" ? "not loaded" : "stopped"}. To start it, run \`clawtrate-engine service install${homeFlag(where)}\`.\n`,
+    );
     return 1;
   }
   if (json) {
@@ -574,6 +627,39 @@ export async function runStatus(options: ControlCommandOptions): Promise<number>
     `The engine ${String(status.engineId)} listens on 127.0.0.1:${String(status.port)}.\n${sharing}\n`,
   );
   return 0;
+}
+
+/** `status --json` for an engine not open to apps. */
+function closedStatus(home: string, said: ControlAnswer & { ok: false }): object {
+  const { version, schema } = said;
+  if (said.reason === "settling") return { running: false, home, starting: true, version, schema };
+  const { why, failures, reads, detail, service } = said;
+  return {
+    running: false,
+    home,
+    held: { why, version, failures, schema, reads, detail, service: service === true },
+  };
+}
+
+/** What `status` says of an engine not open to apps. */
+function closedLine(said: ControlAnswer & { ok: false }): string {
+  const { version, failures, detail, service } = said as Record<string, unknown>;
+  if (said.reason === "settling") {
+    return `The engine ${String(version)} is starting. It has changed its record for the new version and opens to apps in a few seconds.\n`;
+  }
+  const told = typeof detail === "string" && detail !== "" ? detail : "it ended before it said why";
+  const why = /[.!?]$/.test(told) ? told : `${told}.`;
+  // A start after a hold tries again: for an engine its service runs, `service install` restarts
+  // it. One started any other way has no command that does, so none is said.
+  const again =
+    service === true
+      ? " To try again once the cause is fixed, run `clawtrate-engine service install`."
+      : "";
+  const back = " To go back to the version before, run `clawtrate-engine update --back`.";
+  if (said.why === "no-copy") {
+    return `The engine ${String(version)} is not open to apps. It could not keep a copy of its record before changing it (${told}), so it is staying closed and has changed nothing.${again}${back}\n`;
+  }
+  return `The engine ${String(version)} is not open to apps. It failed to start ${String(failures)} times in a row, so it is staying closed and has left its record as it was before the update. The last failure: ${why}${again}${back}\n`;
 }
 
 /**

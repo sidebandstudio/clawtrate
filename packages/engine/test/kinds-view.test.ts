@@ -2,6 +2,7 @@
 // as every one released before it, reads Codex and Claude Code; one that names fewer than the engine
 // offers is sent nothing of the rest: no subscription, row or offer of them, no bot on one, nor
 // that bot's tasks, search hits or check-ins. Naming them again sends the shell again at once.
+import { tempDir } from "../../../test/temp-dir.ts";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ScriptedAgent } from "@clawtrate/agents";
@@ -141,7 +142,7 @@ describe("the agent kinds a connection is sent", () => {
     const answering = () =>
       new ScriptedAgent({ turns: [], askOnce: async () => ({ answer: "Amber." }) });
     const agents = new Map(["codex", "opencode", "kiro"].map((kind) => [kind, answering()]));
-    const asker = createAsker({ record: held, agents });
+    const asker = createAsker({ home: tempDir("question-home-"), record: held, agents });
     const { port } = await serve(held, { callers: asker.callers });
     const ask = async (peer: Peer, id: string) => {
       peer.send({ t: "call", id, kind: "agent.ask.subscriptions", payload: {} });

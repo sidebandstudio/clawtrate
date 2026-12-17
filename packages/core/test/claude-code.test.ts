@@ -9,14 +9,11 @@ import { AccountsEngine, mayExistAlready } from "../src/accounts-engine.ts";
 import { initialAccountsState, type AccountsState } from "../src/accounts.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
 import {
-  checkedClaudeCode,
   CLAUDE_CODE_SOURCE_REFUSED,
   claudeCodeRoute,
   CLAUDE_CODE_SELECTOR,
   MAX_CLAUDE_CODE_UNDO_CHARS,
   pickClaudeModel,
-  readClaudeAuthStatus,
-  readClaudeVersion,
   restoredAsBefore,
   routedAsWritten,
   routedThroughProgram,
@@ -171,67 +168,6 @@ const OTTO_ON_KEY = {
     },
   },
 };
-
-describe("what is read of Claude Code's answers", () => {
-  it("F-644: signed in through claude.ai is the plan, with its short name and nothing else", () => {
-    const answer = JSON.stringify({
-      loggedIn: true,
-      authMethod: "claude.ai",
-      subscriptionType: "max",
-      email: "someone@example.com",
-      orgName: "Example",
-    });
-    expect(readClaudeAuthStatus(answer)).toEqual({ status: "plan", plan: "max" });
-    // An address, an organisation or anything else is never kept.
-    expect(JSON.stringify(readClaudeAuthStatus(answer))).not.toMatch(/example/);
-    expect(
-      readClaudeAuthStatus(JSON.stringify({ loggedIn: true, authMethod: "claude.ai" })),
-    ).toEqual({
-      status: "plan",
-      plan: null,
-    });
-    // Only a plan name the program is known to report crosses; any other is a plan with no name.
-    for (const known of ["pro", "max", "team", "enterprise"])
-      expect(
-        readClaudeAuthStatus(
-          JSON.stringify({ loggedIn: true, authMethod: "claude.ai", subscriptionType: known }),
-        ),
-      ).toEqual({ status: "plan", plan: known });
-    for (const unknown of ["ultra", "Max", "max plan", "x".repeat(40), 5])
-      expect(
-        readClaudeAuthStatus(
-          JSON.stringify({ loggedIn: true, authMethod: "claude.ai", subscriptionType: unknown }),
-        ),
-      ).toEqual({ status: "plan", plan: null });
-  });
-
-  it("F-644: signed in with an API key, or any other way, isn't the plan; signed out and anything unreadable say so", () => {
-    for (const method of ["api_key", "console", "bedrock", undefined])
-      expect(
-        readClaudeAuthStatus(JSON.stringify({ loggedIn: true, authMethod: method })).status,
-      ).toBe("other");
-    expect(readClaudeAuthStatus(JSON.stringify({ loggedIn: false }))).toEqual({
-      status: "signed-out",
-      plan: null,
-    });
-    for (const answer of ["", "not json", "[]", JSON.stringify({ loggedIn: "yes" })])
-      expect(readClaudeAuthStatus(answer).status).toBe("unknown");
-  });
-
-  it("F-644: the version is its first x.y.z; a check from the host keeps only its kind, version and plan", () => {
-    expect(readClaudeVersion("2.1.120 (Claude Code)\n")).toBe("2.1.120");
-    expect(readClaudeVersion("no version here")).toBeNull();
-    expect(
-      checkedClaudeCode({ status: "plan", version: "2.1.120", plan: "pro", token: "x" }),
-    ).toEqual({ status: "plan", version: "2.1.120", plan: "pro" });
-    expect(checkedClaudeCode({ status: "signed-out", plan: "pro" })).toEqual({
-      status: "signed-out",
-      version: null,
-      plan: null,
-    });
-    expect(checkedClaudeCode({ status: "anything" }).status).toBe("unknown");
-  });
-});
 
 describe("the model and the one write", () => {
   it("F-644: the bot's own Anthropic model when listed, else a listed Sonnet, else the first listed; none without one", () => {

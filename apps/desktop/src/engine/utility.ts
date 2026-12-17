@@ -55,6 +55,25 @@ export interface EnginePortTaken {
 }
 
 /**
+ * Sent back when the engine holds its record closed and does not start: it changed the record for
+ * this version and failed to start after it three times in a row (`failing`), or could not keep a
+ * copy of it first (`no-copy`). Its code alone, never the engine's words. The process then waits
+ * for the main process's stop, as for a taken port; the next start tries again.
+ */
+export interface EngineHeld {
+  type: "failed";
+  code: "HELD";
+  why: "failing" | "no-copy";
+  /** Its starts that failed in a row (`failing`). */
+  failures?: number;
+  /** The last failure's reason (`failing`), or why the copy could not be made (`no-copy`). */
+  reason?: string;
+  /** For a copy the disk had no room for: the bytes it needed, and the bytes free. */
+  needed?: number;
+  free?: number;
+}
+
+/**
  * Sent each sweep that leaves a stored file it can't remove, before the engine listens too: its type
  * alone, never the file's name, its path or the system's words. The main process says it in its log.
  */
@@ -67,7 +86,7 @@ export interface MainPort {
   on(event: "message", listener: (event: { data: unknown }) => void): unknown;
   on(event: "close", listener: () => void): unknown;
   postMessage(
-    message: EngineReady | EnginePortTaken | EngineFileNotRemoved | ComputerRequest,
+    message: EngineReady | EnginePortTaken | EngineHeld | EngineFileNotRemoved | ComputerRequest,
   ): void;
   start(): void;
 }
@@ -108,10 +127,10 @@ function readStart(data: unknown): EngineStart | null {
   };
 }
 
-/** What the engine gets of this computer besides its agents and their environment. */
+/** What the engine gets of this computer besides its agents and their environment; a test, its clock. */
 export type FromThisComputer = Pick<
   StartEngineOptions,
-  "computerHost" | "computer" | "importFrom" | "setUp" | "tunnel" | "lan" | "trash"
+  "computerHost" | "computer" | "importFrom" | "setUp" | "tunnel" | "lan" | "trash" | "clock"
 >;
 
 /**
@@ -146,6 +165,30 @@ export function fromThisComputer(
     setUp: { home: importFrom.home, start: real.setUpStarter() },
     tunnel: real.tailscaleStarter(programs),
     ...(platform !== "win32" && { lan: real.realLan(programs.PATH ?? "", platform) }),
+  };
+}
+
+/**
+ * What the engine's held outcome says by its fields (`EngineHeldError`), as the main process is
+ * sent it: never its message. Undefined for any other failure.
+ */
+function heldOf(error: unknown): EngineHeld | undefined {
+  const { code, why, failures, detail, room } = (error ?? {}) as {
+    code?: unknown;
+    why?: unknown;
+    failures?: unknown;
+    detail?: unknown;
+    room?: { needed?: unknown; free?: unknown };
+  };
+  if (code !== "ENGINE_HELD" || (why !== "failing" && why !== "no-copy")) return undefined;
+  const whole = (value: unknown): value is number => Number.isSafeInteger(value);
+  return {
+    type: "failed",
+    code: "HELD",
+    why,
+    ...(whole(failures) && { failures }),
+    ...(typeof detail === "string" && detail !== "" && { reason: detail.slice(0, 500) }),
+    ...(whole(room?.needed) && whole(room?.free) && { needed: room.needed, free: room.free }),
   };
 }
 
@@ -241,13 +284,14 @@ export function serveEngine(
         },
         (error: unknown) => {
           const port = takenPort(error);
-          if (stopped || port === undefined) {
+          const held = heldOf(error);
+          if (stopped || (port === undefined && held === undefined)) {
             stopped = true;
             return reject(error);
           }
           stopped = true;
           failed = { error };
-          main.postMessage({ type: "failed", code: "PORT_TAKEN", port });
+          main.postMessage(held ?? { type: "failed", code: "PORT_TAKEN", port: port! });
         },
       );
     });

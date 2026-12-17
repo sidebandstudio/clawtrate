@@ -2,15 +2,22 @@
   - status: Current theme
   - strong: Clawtrate
   - heading "Studio" [level=4]
-  - button "New"
+  - group "Theme action":
+    - button "Refine"
+    - button "New" [pressed]
   - log "Theme conversation":
     - alert: The model didn't start a reply within 10 minutes. Your prompt and theme are unchanged.
   - textbox "Describe a theme":
-    - /placeholder: Describe a theme, like “midnight blue with soft gold accents”
+    - /placeholder: Describe a color palette…
     - text: midnight blue with soft gold accents
+  - button "Attach image": Add reference
   - 'button "Choose theme model: Claude Code, Sonnet"': Claude Code Sonnet
   - text: Quality High
+  - button "Faster, set quality to Low": Faster
   - slider "Quality": "2"
-  - button "Surprise me"
+  - button "More detail, set quality to Max": More detail
+  - button "Surprise me" [disabled]
   - button "Apply and save theme"
   - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.
+  - switch "Extended theme" [checked]
+  - text: Wallpaper, chat and sidebars

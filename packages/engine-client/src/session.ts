@@ -47,6 +47,8 @@ type Of<K extends Kind> = Extract<BridgeCommand, { type: K }>;
 /** What a command's handler may use of its viewer. */
 export interface Viewer {
   client: EngineClient;
+  /** Only subscriptions that offered image input on this connection. */
+  imageOffers: Map<string, { agent: string; connectedAt: number | null }>;
   policy: BridgePolicy;
   /** The key of a task this viewer has open; any other throws. */
   mine(key: string): string;
@@ -128,6 +130,7 @@ export function createEngineSession(
   };
   const viewer: Viewer = {
     client,
+    imageOffers: new Map(),
     policy,
     clock,
     mine(key) {

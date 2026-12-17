@@ -29,9 +29,6 @@ export const THEME_CHOICES = [
 ] as const;
 export type ThemeChoice = (typeof THEME_CHOICES)[number][0];
 
-/** The theme for a viewer who has chosen none. */
-export const DEFAULT_THEME: ThemeChoice = "dark";
-
 /**
  * The mode: dark until the viewer picks one, `?theme=` overriding it. It lives in the appearance
  * store with the themes, so every place that shows or changes it agrees.
@@ -46,12 +43,6 @@ export const BUBBLE_CHOICES = [
   ["neutral", "Neutral"],
 ] as const;
 export type BubbleChoice = (typeof BUBBLE_CHOICES)[number][0];
-
-/** Your messages' fill: the accent, or neutral (`--bg-inverse`). `?bubbles=` overrides it. */
-export function useBubbles(): [BubbleChoice, (choice: BubbleChoice) => void] {
-  const { bubbles } = useAppearance();
-  return [bubbles, appearanceStore().chooseBubbles];
-}
 
 /**
  * A switch kept on this device (conversation.md, 7.11), off by default, stored as

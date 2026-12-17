@@ -39,6 +39,7 @@ const shown = vi.hoisted(() => ({ state: null as unknown }));
 vi.mock("../src/bridge.tsx", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   useClawtrateState: () => shown.state,
+  useClawtrateSelector: (select: (state: unknown) => unknown) => select(shown.state),
 }));
 
 const HERE = "agent:pip:main";

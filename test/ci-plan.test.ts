@@ -360,7 +360,7 @@ describe("ci.yml", () => {
   it("runs the engine's suite and evenly sharded unit tests with no OpenClaw or browser install", () => {
     expect(workflow.jobs.e2e).toBeUndefined();
     const runs = (job: string) => workflow.jobs[job]!.steps.map((step) => step.run);
-    expect(runs("e2e-engine")).toContain("pnpm e2e:engine --shard=${{ matrix.shard }}/6");
+    expect(runs("e2e-engine")).toContain("node tools/e2e-engine-shard.ts ${{ matrix.shard }} 6");
     expect(runs("test")).toContain("pnpm test --shard=${{ matrix.shard }}/8");
     expect(runs("test").join("\n")).not.toContain("openclaw@");
     expect(runs("test").join("\n")).not.toContain("install-browser.sh");

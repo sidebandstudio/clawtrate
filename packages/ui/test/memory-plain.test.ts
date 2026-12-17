@@ -21,6 +21,7 @@ import {
 } from "../src/memory/BotMemory.tsx";
 import { knowsHeading, remembersHeading } from "../src/bots/file-words.ts";
 import { USER_TEMPLATES } from "../../core/src/memory-items.ts";
+import { PART_ART } from "../src/work/art/PartArt.tsx";
 
 const NAME = "Otto";
 const hash = (n: number) => String(n).repeat(64).slice(0, 64);
@@ -226,5 +227,23 @@ describe("a bot's memory page", () => {
     expect(words(one)).not.toContain(long);
     expect(words(one)).toContain(`${long.slice(0, MEMORY_ITEM_CHARS).trimEnd()}…`);
     expect(buttons(one)).toContain("Show all");
+  });
+});
+
+describe("the memory page's picture", () => {
+  it("a book at its head, after Back and before the title, with nothing spoken", () => {
+    const html = render(USER, MEMORY);
+    const head = /<div class="b-subhead">(.*?)<\/div>/s.exec(html)![1]!;
+    const pictures = [...html.matchAll(/<img[^>]*>/g)].map((match) =>
+      match[0].replaceAll("&#x27;", "'"),
+    );
+    expect(pictures).toHaveLength(1);
+    expect(pictures[0]).toContain(`src="${PART_ART.memory}"`);
+    expect(pictures[0]).toContain('alt=""');
+    expect(pictures[0]).toContain('width="33" height="33"');
+    expect(head.indexOf("<img")).toBeGreaterThan(head.indexOf("</button>"));
+    expect(head.indexOf("<img")).toBeLessThan(head.indexOf("<h3"));
+    expect(buttons(html)[0]).toBe("Back to settings");
+    expect(words(html)).toMatch(/^Otto's memory /);
   });
 });

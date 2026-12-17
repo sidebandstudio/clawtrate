@@ -3,7 +3,7 @@
 // after the check releases it. Its `openclaw agent --timeout` is both the run's limit on the
 // gateway and, 30 s more, how long the CLI waits for its end, so it is derived here from the
 // Maestro limits of those flows. The flows are built here too, so the checks run the same steps
-// their unit test (test/held-runs.test.ts) adds up.
+// their unit test (test/load-or-try-again.test.ts) adds up.
 
 import { CONVERSATION_WORDS } from "../src/presentation/conversation-words.ts";
 import {

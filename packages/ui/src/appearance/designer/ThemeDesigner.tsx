@@ -1,6 +1,6 @@
 // The theme designer, at the top of Settings › Appearance: a theme described in words, asked of one
 // of the person's own agents, and put in use across the app at once, with Refine, New and Undo.
-// An engine without the question call (an older one) shows no card at all.
+// Without the question call, Appearance still offers the local wallpaper picker.
 
 import type { AskableSubscriptions } from "@clawtrate/core";
 import {
@@ -13,7 +13,8 @@ import {
   type KeyboardEvent,
 } from "react";
 import { useBridge, useClawtrateState } from "../../bridge.tsx";
-import { ArrowUpIcon, CheckIcon, ChevronIcon, EditIcon, PlusIcon, UndoIcon } from "../../icons.tsx";
+import { haptic } from "../../haptics.ts";
+import { ArrowUpIcon, CheckIcon, ChevronIcon, ClockIcon, UndoIcon } from "../../icons.tsx";
 import { Menu, type MenuEntry } from "../../Menu.tsx";
 import { CloseSettings } from "../../settings-close.ts";
 import {
@@ -31,7 +32,19 @@ import { DesignerHeader } from "./DesignerHeader.tsx";
 import { EffortScale, HIGHER_COSTS } from "./EffortScale.tsx";
 import type { HostPick, ThemeDesignerHost } from "./host.ts";
 import { designerProgress, STOPPED_LINE, type DesignerProgress } from "./progress.ts";
-import { designerSession, QUESTION_MAX_CHARS, undoable, type DesignerSession } from "./session.ts";
+import { PaletteInspection } from "./PaletteInspection.tsx";
+import { useReferences } from "./References.tsx";
+import {
+  canSuggest,
+  designerSession,
+  picturePrompt,
+  selectedTheme,
+  turnsFor,
+  QUESTION_MAX_CHARS,
+  undoable,
+  type AskOutcome,
+  type DesignerSession,
+} from "./session.ts";
 import "./designer.css";
 
 /** Under the box: what a question costs; with what a higher level costs while a scale shows. */
@@ -48,8 +61,7 @@ export const unavailableLine = (name?: string) =>
   name === undefined
     ? "Choose where to design this."
     : `${name} isn't available now, so choose where to design this.`;
-const PLACEHOLDER = "Describe a theme, like “midnight blue with soft gold accents”";
-const NEW_PLACEHOLDER = "Describe a new theme…";
+const PLACEHOLDER = "Describe a color palette…";
 
 function Spark() {
   return (
@@ -84,18 +96,36 @@ function StopMark() {
   );
 }
 
+/** A theme new to the saved ones, asked for on the card: confirmed. One changed in place is not. */
+async function confirmNew(asked: Promise<AskOutcome>): Promise<AskOutcome> {
+  const outcome = await asked;
+  if ("kept" in outcome && (!("copied" in outcome.kept) || outcome.kept.copied === true))
+    haptic("confirm");
+  return outcome;
+}
+
 /** Send on the card: the header is told whether the question makes a new theme or refines one. */
 export const askFromCard = (
   session: DesignerSession,
   progress: DesignerProgress,
   host: ThemeDesignerHost,
   choice: Choice,
-) => progress.asking(session.refining(host) ? "refine" : "new", () => session.ask(host, choice));
+) =>
+  progress.asking(session.refining(host) ? "refine" : "new", () =>
+    confirmNew(session.ask(host, choice)),
+  );
 
-/** Stop and Escape on the card: the question ends as it always has, then the card says so. */
+/** Only Stop ends a Studio question. Escape is free to leave Settings. */
 export function stopFromCard(session: DesignerSession, progress: DesignerProgress) {
   session.stop();
   progress.stopped();
+}
+
+export function toggleExtended(session: DesignerSession, host: ThemeDesignerHost, next: boolean) {
+  if (session.get().asking) stopFromCard(session, designerProgress(session));
+  const result = host.chooseExtended?.(next);
+  if (host.extended?.() === next) haptic("align");
+  return result?.line ?? "";
 }
 
 function useSession(session: DesignerSession) {
@@ -127,7 +157,7 @@ function useAskable() {
       alive = false;
     };
   }, [bridge, key]);
-  return read?.key === key ? read.listed : null;
+  return read?.key === key ? read.listed : undefined;
 }
 
 function Picker({
@@ -204,7 +234,92 @@ export function ThemeDesigner({ host }: { host: ThemeDesignerHost }) {
       });
     };
   }, [session]);
-  return listed ? <DesignerCard host={host} listed={listed} /> : null;
+  if (listed === undefined) return null;
+  return listed ? (
+    <DesignerCard host={host} listed={listed} />
+  ) : host.wallpaper ? (
+    <LocalWallpaper host={host} />
+  ) : (
+    <ExtendedSwitch host={host} session={session} standalone />
+  );
+}
+
+function LocalWallpaper({ host }: { host: ThemeDesignerHost }) {
+  const session = designerSession(useBridge());
+  const studio = useSession(session);
+  const refs = useReferences(session, studio, host);
+  const last = usePicks(host).length ? undefined : undoable(studio).at(-1);
+  return (
+    <div className="td-card">
+      <form className="td-composer" ref={refs.anchor} onSubmit={(event) => event.preventDefault()}>
+        {refs.previews}
+        <div className="td-ask-line">
+          <span className="td-photo-notice">Drop a picture for a local wallpaper.</span>
+          {refs.add}
+          {last && (
+            <button
+              className="td-link"
+              type="button"
+              title={"Undo " + last.name}
+              onClick={() => session.undo()}
+            >
+              Undo
+            </button>
+          )}
+        </div>
+      </form>
+      <ExtendedSwitch host={host} session={session} standalone />
+    </div>
+  );
+}
+
+function ExtendedSwitch({
+  host,
+  session,
+  standalone = false,
+}: {
+  host: ThemeDesignerHost;
+  session: DesignerSession;
+  standalone?: boolean;
+}) {
+  const extended = host.extended ?? (() => false);
+  const on = useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, extended, extended);
+  const picks = usePicks(host);
+  const [line, setLine] = useState("");
+  if (!host.chooseExtended) return null;
+  return (
+    <>
+      <div className="td-extended">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-describedby="td-extended-help"
+          onClick={() => setLine(toggleExtended(session, host, !on))}
+        >
+          <span className="td-track" aria-hidden="true" />
+          Extended theme
+        </button>
+        <span id="td-extended-help">{on ? "Wallpaper, chat and sidebars" : "Colors only"}</span>
+        {standalone && picks.at(-1)?.kind === "extended" && (
+          <button
+            type="button"
+            className="td-link"
+            title={`Undo ${host.backTo?.()}`}
+            onClick={() => setLine(host.undoPick?.()?.line ?? "")}
+          >
+            <UndoIcon />
+            Undo
+          </button>
+        )}
+      </div>
+      {line && (
+        <p role="alert" className="td-none">
+          {line}
+        </p>
+      )}
+    </>
+  );
 }
 
 export function DesignerCard({
@@ -227,17 +342,45 @@ export function DesignerCard({
   const picks = usePicks(host);
   const field = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
+  useLayoutEffect(
+    () =>
+      session.showStudio(
+        () =>
+          typeof document === "undefined" ||
+          (document.hasFocus() &&
+            document.visibilityState === "visible" &&
+            !!field.current?.getClientRects().length),
+      ),
+    [session],
+  );
+  const selected = () => selectedTheme(host);
+  const target = useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, selected, selected);
+  const turns = turnsFor(studio, target);
+  const [history, setHistory] = useState(false);
+  const expanded = history && turns.length > 1;
+  useEffect(() => {
+    setHistory(false);
+  }, [target, studio.fresh, studio.asking]);
   const [picked, setPicked] = useState<Choice | null>(null);
 
   useLayoutEffect(() => {
     const box = field.current;
     if (!box) return;
-    box.style.height = "auto";
-    box.style.height = `${Math.min(128, box.scrollHeight)}px`;
-  }, [studio.question]);
+    let width = 0;
+    const fit = () => {
+      if (width === box.clientWidth) return;
+      width = box.clientWidth;
+      box.style.height = "auto";
+      box.style.height = `${Math.min(128, box.scrollHeight)}px`;
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [studio.question, studio.references, listed]);
   useLayoutEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [studio.turns]);
+  }, [studio.turns, studio.failure, expanded, target, studio.fresh]);
 
   const askable = askableOf(accounts, listed);
   const choice = choiceOf(askable, picked ?? undefined);
@@ -249,18 +392,19 @@ export function DesignerCard({
   const close = useContext(CloseSettings);
   // Refining: the theme in use, by its name, which the next question changes.
   const refiningName = session.refining(host) ? host.current().name : undefined;
-  // A theme this designer made is in use: made now, or kept from before the window opened again.
-  const made = studio.kept.length > 0 || host.designed?.() === true;
   // Undo steps back through the last thing done here: a pick made after a theme was made comes
   // off first, since making a theme clears the picks before it. Its tooltip says what comes back.
   const lastPick = picks.at(-1);
   const lastKept = undoable(studio).at(-1);
   const undoTitle = lastPick
-    ? `Back to ${host.backTo?.() ?? ""}`.trim()
+    ? lastPick.kind === "extended"
+      ? `Undo ${host.backTo?.()}`
+      : `Back to ${host.backTo?.() ?? ""}`.trim()
     : lastKept !== undefined
       ? `Undo ${lastKept.name}`
       : null;
-  const shown = studio.turns.at(-1);
+  const shown = turns.at(-1);
+  const replaced = studio.fresh && studio.replaced;
   /** Kept with its subscription's name, and the level only where its model lists it. */
   const keep = (next: Choice) => {
     const name = askable.find((each) => each.subscription === next.subscription)?.name;
@@ -282,21 +426,33 @@ export function DesignerCard({
   const setLevel = (effort: string) => {
     if (choice) keep({ subscription: choice.subscription, model: choice.model, effort });
   };
+  const refs = useReferences(session, studio, host, choice?.recipient);
+  const count = studio.references.length;
+  const ready = !refs.reading && !refs.unsupported && (count > 0 || studio.question.trim() !== "");
   const send = () => {
-    if (asked && !studio.asking && studio.question.trim() !== "")
-      void askFromCard(session, progress, host, asked);
+    if (!asked || studio.asking || !ready) return;
+    void askFromCard(session, progress, host, asked);
   };
   const surprise = () => {
-    if (asked && !studio.asking) void progress.asking("new", () => session.surprise(host, asked));
+    if (!asked || !canSuggest(studio) || refs.reading) return;
+    haptic("align");
+    void progress.asking("new", () => confirmNew(session.surprise(host, asked)));
   };
+  useLayoutEffect(() => {
+    if (!studio.asking) return;
+    const card = field.current?.closest(".td-card");
+    const body = card?.closest(".b-section-body");
+    if (card && body && card.getBoundingClientRect().top < body.getBoundingClientRect().top)
+      card.scrollIntoView({
+        block: card.clientHeight > body.clientHeight ? "end" : "start",
+        behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      });
+  }, [studio.asking]);
   const stop = () => stopFromCard(session, progress);
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       send();
-    } else if (event.key === "Escape" && studio.asking) {
-      event.preventDefault();
-      stop();
     }
   };
 
@@ -306,11 +462,28 @@ export function DesignerCard({
       aria-labelledby="td-title"
       data-asking={studio.asking || undefined}
     >
-      <DesignerHeader host={host} designer={studio} record={progress} />
+      <DesignerHeader
+        host={host}
+        designer={studio}
+        record={progress}
+        images={!!choice?.recipient}
+      />
       <div className="td-top">
         <Spark />
         <h4 id="td-title">Studio</h4>
         <div className="td-tools">
+          {choice && turns.length > 1 && (
+            <button
+              type="button"
+              className="td-link td-history"
+              title="Conversation history"
+              aria-label="Conversation history"
+              aria-pressed={expanded}
+              onClick={() => setHistory(!expanded)}
+            >
+              <ClockIcon />
+            </button>
+          )}
           {undoTitle !== null && (
             <button
               type="button"
@@ -320,6 +493,7 @@ export function DesignerCard({
               onClick={() => {
                 if (!lastPick) return session.undo();
                 const done = host.undoPick?.();
+                haptic("return");
                 if (done) session.tell(done.line);
               }}
             >
@@ -327,63 +501,110 @@ export function DesignerCard({
               Undo
             </button>
           )}
-          {studio.fresh && made ? (
-            <button
-              type="button"
-              className="td-link"
-              title="Refine the current theme"
-              disabled={studio.asking}
-              onClick={() => {
-                session.refine(host);
-                field.current?.focus();
-              }}
-            >
-              <EditIcon />
-              Refine
-            </button>
-          ) : (
-            (made || studio.turns.length > 0 || studio.failure !== "") && (
+          {choice && (
+            <div className="td-intent" role="group" aria-label="Theme action">
               <button
                 type="button"
                 className="td-link"
-                title="Start a new theme"
-                disabled={studio.asking}
+                title={"Update " + host.current().name}
+                aria-pressed={!!refiningName}
+                disabled={studio.asking || refs.reading}
                 onClick={() => {
-                  session.startNew(host);
+                  if (!refiningName) session.refine(host);
+                  haptic("align");
                   field.current?.focus();
                 }}
               >
-                <PlusIcon />
+                Refine
+              </button>
+              <button
+                type="button"
+                className="td-link"
+                title="Create a separate theme"
+                aria-pressed={!refiningName}
+                disabled={studio.asking || refs.reading}
+                onClick={() => {
+                  if (refiningName) session.startNew(host);
+                  haptic("align");
+                  field.current?.focus();
+                }}
+              >
                 New
               </button>
-            )
+            </div>
           )}
         </div>
       </div>
       {askable.length === 0 || choice === null ? (
-        <p className="td-none">{NO_AGENT_LINE}</p>
+        <>
+          <p className="td-none">{NO_AGENT_LINE}</p>
+          {host.wallpaper && (
+            <form
+              className="td-composer"
+              ref={refs.anchor}
+              onSubmit={(event) => event.preventDefault()}
+            >
+              {refs.previews}
+              <div className="td-ask-line">
+                <span className="td-photo-notice">Drop a picture for a local wallpaper.</span>
+                {refs.add}
+              </div>
+            </form>
+          )}
+        </>
       ) : (
         <>
-          {(shown || studio.failure || studio.note || studio.unavailable || stopped) && (
+          {(shown ||
+            studio.failure ||
+            studio.note ||
+            studio.unavailable ||
+            stopped ||
+            replaced) && (
             <div className="td-thread" role="log" aria-label="Theme conversation" ref={log}>
-              {shown && (
-                <div className="td-turn" key={shown.id}>
-                  <p className="td-you">{shown.text}</p>
+              {(expanded ? turns : turns.slice(-1)).map((turn) => (
+                <div className="td-turn" key={turn.id}>
+                  <p className="td-you">{turn.text}</p>
                   <p className="td-reply">
                     <CheckIcon />
-                    <span>{shown.reply}</span>
-                    {close && (
+                    <span>{turn.reply}</span>
+                    {close && turn === shown && (
                       <button type="button" className="td-link td-show" onClick={close}>
                         View in chat
                         <ChevronIcon />
                       </button>
                     )}
                   </p>
+                  <PaletteInspection
+                    turn={turn}
+                    disabled={studio.asking || refs.reading}
+                    reuse={() => {
+                      session.reuse(host, turn);
+                      haptic("align");
+                      field.current?.focus({ preventScroll: true });
+                    }}
+                  />
                 </div>
-              )}
+              ))}
               {studio.failure && (
                 <p role="alert" className="td-error">
                   {studio.failure}
+                </p>
+              )}
+              {replaced && (
+                <p role="status" className="td-none td-replaced">
+                  <span>Copied the prompt into New, replacing your draft.</span>
+                  <button
+                    type="button"
+                    className="td-link"
+                    aria-label="Undo replacing your draft"
+                    disabled={studio.asking || refs.reading}
+                    onClick={() => {
+                      session.undoReuse();
+                      field.current?.focus({ preventScroll: true });
+                    }}
+                  >
+                    Undo
+                  </button>
                 </p>
               )}
               {studio.note && (
@@ -405,28 +626,36 @@ export function DesignerCard({
           )}
           <form
             className="td-composer"
+            ref={refs.anchor}
             onSubmit={(event) => {
               event.preventDefault();
               send();
             }}
           >
-            <textarea
-              aria-label="Describe a theme"
-              ref={field}
-              rows={1}
-              value={studio.question}
-              maxLength={QUESTION_MAX_CHARS}
-              readOnly={studio.asking}
-              placeholder={
-                refiningName !== undefined
-                  ? `Refine ${refiningName}…`
-                  : studio.fresh
-                    ? NEW_PLACEHOLDER
-                    : PLACEHOLDER
-              }
-              onChange={(event) => session.type(event.target.value)}
-              onKeyDown={onKey}
-            />
+            {refs.previews}
+            <div className="td-ask-line">
+              <textarea
+                aria-label="Describe a theme"
+                aria-description={refiningName ? "Updates " + refiningName : "Creates a new theme"}
+                ref={field}
+                rows={1}
+                value={studio.question}
+                maxLength={QUESTION_MAX_CHARS}
+                readOnly={studio.asking}
+                placeholder={
+                  count
+                    ? count === 1
+                      ? "Use this reference or add directions…"
+                      : "Use these references or add directions…"
+                    : refiningName !== undefined
+                      ? `Refine ${refiningName} colors…`
+                      : PLACEHOLDER
+                }
+                onChange={(event) => session.type(event.target.value)}
+                onKeyDown={onKey}
+              />
+              {refs.add}
+            </div>
             <div className="td-bar">
               <Picker
                 askable={askable}
@@ -447,7 +676,7 @@ export function DesignerCard({
                 className="td-link td-surprise"
                 aria-label="Surprise me"
                 title="Generate a surprise theme"
-                disabled={studio.asking}
+                disabled={!canSuggest(studio) || refs.reading}
                 onClick={surprise}
               >
                 <DieMark />
@@ -469,7 +698,14 @@ export function DesignerCard({
                   type="submit"
                   className="td-send"
                   aria-label="Apply and save theme"
-                  disabled={studio.question.trim() === ""}
+                  title={
+                    count && !studio.question.trim()
+                      ? picturePrompt(!!refiningName, count)
+                      : refiningName
+                        ? "Update " + refiningName
+                        : "Create and save a new theme"
+                  }
+                  disabled={!ready}
                 >
                   <ArrowUpIcon />
                 </button>
@@ -479,6 +715,7 @@ export function DesignerCard({
           <p className="td-cost">{costLine(scale !== null)}</p>
         </>
       )}
+      <ExtendedSwitch host={host} session={session} />
     </section>
   );
 }

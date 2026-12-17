@@ -1018,9 +1018,19 @@ export class AcpSession implements AgentSession {
   /** Nothing follows the session's closed event, and no event shows a secret, even in part. */
   #emit(event: AgentEvent) {
     if (this.#state.status === "closed") return;
-    let shown = this.#secrets.value(event);
-    if (shown.type === "message" && shown.streaming) {
-      shown = { ...shown, text: this.#secrets.streamed(shown.text) };
+    let shown: AgentEvent;
+    if (event.type === "message" && event.streaming) {
+      const key = `${event.turnId}\0${event.id}`;
+      const text = this.#secrets.streamedFor(key, event.text);
+      const turnId = this.#secrets.text(event.turnId);
+      const id = this.#secrets.text(event.id);
+      shown =
+        text === event.text && turnId === event.turnId && id === event.id
+          ? event
+          : { ...event, turnId, id, text };
+    } else {
+      if (event.type === "message") this.#secrets.endStream(`${event.turnId}\0${event.id}`);
+      shown = this.#secrets.value(event);
     }
     this.#open.track(shown);
     if (shown.type === "session") this.#state = shown;
