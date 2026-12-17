@@ -158,6 +158,7 @@ describe("the Claude Code adapter, against recordings", () => {
         type: "message",
         turnId: "t1",
         id: "msg_01CM449j71BXKjsRZZpW2z64:0",
+        responseId: "msg_01CM449j71BXKjsRZZpW2z64",
         text: "fixture simple ok",
         streaming: false,
       },

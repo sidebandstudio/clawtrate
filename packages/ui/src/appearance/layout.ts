@@ -20,7 +20,13 @@ export const FOCUS = ["leftFocus", "rightFocus", "heightFocus"] as const;
 type Choice = keyof typeof LAYOUT;
 
 /** The Scene tab's rows, in order. */
-export const SCENE_CHOICES = ["frame", "shot"] as const satisfies readonly Choice[];
+export const SCENE_CHOICES = [
+  "frame",
+  "shot",
+  "effect",
+  "motion",
+  "aura",
+] as const satisfies readonly Choice[];
 /** The rows the Interface tab adds once the theme has a scene layout. */
 export const INTERFACE_CHOICES = [
   "heading",
@@ -75,6 +81,20 @@ export function layoutValue(field: Choice, value: string) {
 export type Framing = "sides" | "full";
 export const framingOf = (layout: Layout | undefined): Framing | null =>
   layout ? (layout.frame === "full" ? "full" : "sides") : null;
+/** Weather or light drawn over the picture. */
+export const adorned = (layout: Layout | undefined) =>
+  !!layout && (layout.effect !== "none" || layout.aura !== "none");
+/** The fixed colours weather is drawn in. Light and the rest of the weather take the accent. */
+export const WEATHER_COLOURS = [
+  "#fff5d8",
+  "#ebfdff",
+  "#ffad59",
+  "#ff702b",
+  "#b4d9ef",
+  "#fff3e3",
+  "#fff8d9",
+  "#e9fdff",
+] as const;
 
 export const changedLayout = (before: Layout, after: Layout) =>
   (Object.keys(DEFAULT_LAYOUT) as (keyof Layout)[]).some((key) => before[key] !== after[key]);

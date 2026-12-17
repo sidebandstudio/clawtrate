@@ -4,10 +4,16 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
-/** Turns' attempts weren't kept before migration 53. Each earlier record builds on this one. */
-export const BEFORE_TURN_ATTEMPTS = "DROP TABLE turn_attempts;";
+/**
+ * Deleted routines weren't kept for Undo, nor routines' changes marked, before migration 54. Each
+ * earlier record builds on this one.
+ */
+export const BEFORE_REMOVED_ROUTINES =
+  "ALTER TABLE check_ins DROP COLUMN removed_at; ALTER TABLE check_ins DROP COLUMN change_id;";
 /** A record from the release before the last migration: undoes that migration alone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_TURN_ATTEMPTS;
+export const BEFORE_LAST_MIGRATION = BEFORE_REMOVED_ROUTINES;
+/** Turns' attempts weren't kept before migration 53. */
+export const BEFORE_TURN_ATTEMPTS = `${BEFORE_REMOVED_ROUTINES} DROP TABLE turn_attempts;`;
 /** Engine calls weren't marked on items before migration 52. */
 export const BEFORE_ENGINE_CALLS = `${BEFORE_TURN_ATTEMPTS} ALTER TABLE items DROP COLUMN engine_tool; ALTER TABLE items DROP COLUMN engine_title;`;
 /** Quotes weren't kept on messages before migration 51. */

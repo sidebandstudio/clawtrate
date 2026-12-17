@@ -3,7 +3,7 @@ import type { Look } from "./theme-settings.ts";
 import { contrastOf, hexOf, mix, rgbOf, type Mode } from "./colour.ts";
 import { drawArt } from "./draw-art.ts";
 import { drawLandscape, landscape } from "./landscape.ts";
-import { framingOf, type Framing } from "./layout.ts";
+import { adorned, framingOf, WEATHER_COLOURS, type Framing } from "./layout.ts";
 import { cachedBound, fills, rememberBound, sceneKey } from "./scene-cache.ts";
 import { themeTokens } from "./paint.ts";
 import { DEFAULT_THEME_ID, type Theme } from "./themes.ts";
@@ -87,8 +87,20 @@ export function wallpaperContrast(
   colours: Colours,
   look?: Look,
   framing: Framing | null = null,
+  adorn = false,
 ) {
-  return checkBound(worstPixel(pixels, mode, colours[0]), mode, colours, look, framing);
+  return checkBound(worstPixel(pixels, mode, colours[0]), mode, colours, look, framing, adorn);
+}
+
+// The brightest (dark) or darkest (light) colour light and weather are drawn in.
+function adornment(mode: Mode, accent: string) {
+  const pick = mode === "dark" ? Math.max : Math.min;
+  const colours = [...WEATHER_COLOURS, accent].map(rgbOf);
+  return hexOf({
+    r: pick(...colours.map((c) => c.r)),
+    g: pick(...colours.map((c) => c.g)),
+    b: pick(...colours.map((c) => c.b)),
+  });
 }
 
 // A framed scene has no wash over it: check it at the most of it its framing can show.
@@ -98,25 +110,36 @@ function checkBound(
   [pane, bubble, composer, ...inks]: Colours,
   look: Look | undefined,
   framing: Framing | null,
+  adorn = false,
 ) {
   let ratio = 0;
   let tint = 0;
+  const lights = framing && adorn ? adornment(mode, inks[3] ?? pane) : null;
   try {
     const step = chooseArtContrast((trial) => {
       tint = framing
         ? 1 - sceneCover(look, trial, framing, true)
         : fills.pane[trial === "original" ? (look?.depth ?? "balanced") : "quiet"];
       const art = mix(bound, pane, tint);
-      // Replies sit only in a conversation, never over an empty chat's picture.
-      const behindReply = framing
-        ? mix(bound, pane, 1 - sceneCover(look, trial, framing, false))
-        : art;
+      // Replies sit only in a conversation, never over an empty chat's picture. Light and
+      // weather are drawn over the picture, each at the cover its own layer reaches.
+      const behind = (emptyChat: boolean) => {
+        const at = (colour: string, adorned: boolean) =>
+          mix(colour, pane, 1 - sceneCover(look, trial, framing!, emptyChat, adorned));
+        return lights ? [at(bound, false), at(lights, true)] : [at(bound, false)];
+      };
       const surfaces =
         trial === "opaque" || look?.finish === "solid"
           ? [pane, bubble, composer]
           : look?.finish === "paper"
             ? [pane, mix(bubble, inks[3] ?? bubble, fills.paper), composer]
-            : [pane, mix(behindReply, bubble, fills.bubble), mix(art, composer, fills.composer)];
+            : framing
+              ? [
+                  pane,
+                  ...behind(false).map((backdrop) => mix(backdrop, bubble, fills.bubble)),
+                  ...behind(true).map((backdrop) => mix(backdrop, composer, fills.composer)),
+                ]
+              : [pane, mix(art, bubble, fills.bubble), mix(art, composer, fills.composer)];
       ratio = Math.min(
         ...surfaces.flatMap((surface) => inks.map((ink) => contrastOf(ink, surface))),
       );
@@ -143,8 +166,9 @@ export function previewScene(
   mode: Mode,
   look: Look,
   framing: Framing | null,
+  adorn: boolean,
 ) {
-  return checkBound(picture.bound, mode, wallpaperColours(theme, mode), look, framing);
+  return checkBound(picture.bound, mode, wallpaperColours(theme, mode), look, framing, adorn);
 }
 
 const last: Partial<Record<Mode, { key: string; picture: Picture }>> = {};
@@ -157,7 +181,15 @@ export function checkScene(theme: Theme, mode: Mode) {
   const key = sceneKey(theme, mode, colours);
   if (last[mode]?.key === key) return;
   const bound = cachedBound(key);
-  if (bound) return checkBound(bound, mode, colours, theme.look, framingOf(theme.layout)).line;
+  if (bound)
+    return checkBound(
+      bound,
+      mode,
+      colours,
+      theme.look,
+      framingOf(theme.layout),
+      adorned(theme.layout),
+    ).line;
   const result = renderWallpaper(theme, mode);
   return "line" in result ? result.line : undefined;
 }
@@ -180,7 +212,14 @@ export function renderWallpaper(theme: Theme, mode: Mode): Picture | { line: str
       known ??
       worstPixel(ctx.getImageData(0, 0, canvas.width, canvas.height).data, mode, colours[0]);
     if (ctx.isContextLost?.()) return { line: DRAW_FAILURE };
-    const check = checkBound(bound, mode, colours, theme.look, framingOf(theme.layout));
+    const check = checkBound(
+      bound,
+      mode,
+      colours,
+      theme.look,
+      framingOf(theme.layout),
+      adorned(theme.layout),
+    );
     if (check.line !== undefined) return { line: check.line };
     if (!known) rememberBound(key, bound);
     const picture = { canvas, bound, ...check };

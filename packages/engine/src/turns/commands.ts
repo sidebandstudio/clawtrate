@@ -1,6 +1,7 @@
 import { cleanText, COPILOT, ownCommandIn } from "@clawtrate/agents";
 import { runsCommand } from "../bots/agent-commands.ts";
 import { messageQuotes } from "./quotes.ts";
+import { taskResult } from "./task-result.ts";
 import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
 import { isId as isModelId } from "../agents/models.ts";
 import {
@@ -597,11 +598,20 @@ export function lateReply(
  * for a turn with no words, a task that started it that is gone or archived, or one whose bot
  * can't run.
  */
-function repliedBack(state: StateView, turn: Turn, status: string, newId: () => string): Decided {
+function repliedBack(
+  state: StateView,
+  turn: Turn,
+  status: string,
+  newId: () => string,
+  answerIds: unknown,
+): Decided {
   const none = { events: [], effects: [] };
   if (status !== "finished") return none;
   const handoff = state.handoffTo(turn.id);
-  if (handoff?.tool !== "message_bot" || handoff.taskId !== turn.taskId) return none;
+  if (!handoff || handoff.taskId !== turn.taskId) return none;
+  if (handoff.tool === "start_task") {
+    return { events: taskResult(state, handoff, turn, newId, answerIds), effects: [] };
+  }
   if (handoff.replyLate) return { events: lateReply(state, handoff, turn, newId), effects: [] };
   if (!handoff.replyBack) return none;
   const source = state.task(handoff.sourceTaskId);
@@ -1130,6 +1140,10 @@ const RUNNER: Record<string, Decider> = {
     if (status !== "finished" && status !== "stopped" && status !== "failed") {
       return { refused: "A turn ends finished, stopped or failed." };
     }
+    if (command.payload.delegated && status === "finished") {
+      const events = finishedDelegation(state, turn);
+      if (events) return { events, effects: [] };
+    }
     const detail =
       failureKind === "model-refused" && typeof failureDetail === "string" ? { failureDetail } : {};
     // The choice an authentication was asked for, or the model refused, on those failures alone.
@@ -1144,7 +1158,7 @@ const RUNNER: Record<string, Decider> = {
     // A stop the engine asked for says why on the turn's end.
     const why =
       status === "stopped" && turn.stopReason !== null ? { stopReason: turn.stopReason } : {};
-    const back = repliedBack(state, turn, status, newId);
+    const back = repliedBack(state, turn, status, newId, command.payload.answerIds);
     return {
       events: [
         {
@@ -1420,14 +1434,19 @@ const RUNNER: Record<string, Decider> = {
 
   /**
    * At start: a turn the last process left with its input never given to its agent goes again,
-   * its start back where it was in its lane (`turns/recovery.ts`). Anything else it left running
-   * is stopped, as the engine restarting stopped it. The turn's `engine-restarted` is the whole
+   * its start back where it was in its lane (`turns/recovery.ts`). A committed handoff already
+   * did its work. Anything else it left running is stopped. The turn's `engine-restarted` is the whole
    * record of it: no line is written in its task.
    */
   "turns.recover"(state, command) {
     const events: NewEvent[] = [];
     for (const turn of state.unfinishedTurns()) {
       const { id: turnId, taskId } = turn;
+      const finished = finishedDelegation(state, turn);
+      if (finished) {
+        events.push(...finished);
+        continue;
+      }
       if (recoverable(state, turn, command.at)) {
         const generation = (state.attempt(turnId)?.generation ?? 0) + 1;
         events.push({ kind: "turn.recovering", taskId, payload: { turnId, generation } });
@@ -1438,6 +1457,44 @@ const RUNNER: Record<string, Decider> = {
     return { events, effects: [] };
   },
 };
+
+/** The binding proves the start even if the program or the engine died before the receipt. */
+function finishedDelegation(state: StateView, turn: Turn): NewEvent[] | undefined {
+  if (turn.status !== "running" || turn.stopRequested) return undefined;
+  const started = state.delegation(turn.id);
+  if (!started) return undefined;
+  const { taskId, id: turnId } = turn;
+  const events: NewEvent[] = [];
+  if (started.missingItemId !== null) {
+    events.push({
+      kind: "item.changed",
+      taskId,
+      payload: {
+        turnId,
+        itemId: started.missingItemId,
+        kind: "tool_call",
+        title: "start_task",
+        detail: null,
+        engineTool: "start_task",
+        status: "completed",
+        startedTaskId: started.taskId,
+        startedTurnId: started.firstTurnId,
+      },
+    });
+  }
+  events.push({
+    kind: "turn.ended",
+    taskId,
+    payload: {
+      turnId,
+      status: "finished",
+      delegatedTaskId: started.taskId,
+      ...ranOn(turn),
+      handed: true,
+    },
+  });
+  return events;
+}
 
 /** A turn ended stopped as the engine restarting stopped it, and the handoffs it settles. */
 function endedByRestart(state: StateView, turn: Turn): NewEvent[] {

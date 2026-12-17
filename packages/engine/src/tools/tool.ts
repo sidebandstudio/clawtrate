@@ -36,7 +36,7 @@ export interface ToolContext {
    */
   holdWait(): (() => void) | undefined;
   /** The tasks this token's turn has started so far, with `start_task` and `message_bot`. */
-  startedThisTurn(turnId: string): { count: number };
+  startedThisTurn(turnId: string): { count: number; handedOff?: boolean };
 }
 
 /** One turn starts at most this many tasks, with `start_task` and `message_bot` together. */
@@ -67,6 +67,7 @@ export function startCounted(
   const result = context.commit("task.start", { ...payload, startedBy });
   if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
   started.count += 1;
+  if (tool === "start_task" && payload.handoff !== undefined) started.handedOff = true;
   return result.events;
 }
 
