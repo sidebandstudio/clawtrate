@@ -98,6 +98,18 @@ export interface Receipt {
 }
 
 /** What a decider may read. */
+/** An attempt to start a turn's work: see the `turn_attempts` table. */
+export interface TurnAttempt {
+  turnId: string;
+  generation: number;
+  phase: "queued" | "claimed" | "sending" | "accepted" | "ended";
+  recoveredAt: number | null;
+  startedAt: number | null;
+  subscriptionId: string | null;
+  model: string | null;
+  folder: string | null;
+}
+
 export interface StateView
   extends BotView, MakeView, CheckInView, ImportView, SubscriptionView, SettingsView {
   task(id: string): Task | undefined;
@@ -178,6 +190,17 @@ export interface StateView
   openRequests(taskId: string): AgentRequest[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
+  /** The turn's latest attempt to start its work; undefined before its first began. */
+  attempt(turnId: string): TurnAttempt | undefined;
+  /** The turn's first attempt that began: its time limit counts from then, on what it began on. */
+  firstAttempt(turnId: string): TurnAttempt | undefined;
+  /**
+   * The attempts a restart put back for the turn at `since` or later, counted after its last one
+   * the agent answered on: restarts with nothing to show between them.
+   */
+  recoveriesSince(turnId: string, since: number): number;
+  /** Whether the turn's `turn.start` is waiting, or was taken by a process that ended. */
+  turnStart(turnId: string): "pending" | "running" | undefined;
   canUseMac(botId: string, taskId: string): boolean;
   /** The bytes of the files handed over or put in the task so far. */
   taskFileBytes(taskId: string): number;

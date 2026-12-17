@@ -351,6 +351,19 @@ function takeLock(root: string): () => void {
   }
 }
 
+/**
+ * Takes the update lock of `root` for this process, as an update run does, taking over one left by
+ * a process that ended; undefined while a live run holds it. Gives the way to let it go.
+ */
+export function tryUpdateLock(root: string): (() => void) | undefined {
+  try {
+    return takeLock(root);
+  } catch (error) {
+    if (error instanceof Refusal) return undefined;
+    throw error;
+  }
+}
+
 /** A folder's identity, following links; undefined when there is nothing there. */
 function identity(path: string): { dev: number; ino: number } | undefined {
   try {
