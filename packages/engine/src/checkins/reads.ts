@@ -148,12 +148,19 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     const pages = paging(payload);
     if (checkInId === undefined || pages === undefined) return { refused: "Bad read." };
     const { after } = pages;
+    // A deleted routine's runs are kept for Undo, and read as none until it is put back.
+    const removed =
+      db.prepare("SELECT 1 FROM check_ins WHERE id = ? AND removed_at IS NOT NULL").get(checkInId) !==
+      undefined;
     if (after !== null) {
-      const known = db
-        .prepare("SELECT 1 FROM check_in_runs WHERE id = ? AND check_in_id = ? AND fired_at = ?")
-        .get(after.id, checkInId, after.at);
+      const known = removed
+        ? undefined
+        : db
+            .prepare("SELECT 1 FROM check_in_runs WHERE id = ? AND check_in_id = ? AND fired_at = ?")
+            .get(after.id, checkInId, after.at);
       if (known === undefined) return { refused: "That run is not in the routine." };
     }
+    if (removed) return { value: { runs: [], next: null } };
     const rows = db
       .prepare(
         `SELECT * FROM check_in_runs WHERE check_in_id = ?

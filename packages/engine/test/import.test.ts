@@ -1362,7 +1362,8 @@ describe("schedules brought over", () => {
       const byName = new Map((await listed()).map((each) => [each.name, each.id]));
       const inbox = byName.get("Inbox") as string;
       const brief = byName.get("Brief") as string;
-      expect(await ask(e.peer, "command", "checkin.enable", { checkInId: inbox })).toEqual([]);
+      // Its answer names the change it made, for an Undo of it.
+      expect(await ask(e.peer, "command", "checkin.enable", { checkInId: inbox })).toHaveLength(1);
       await ask(e.peer, "command", "checkin.update", { checkInId: brief, name: "Weekdays" });
       await ask(e.peer, "command", "checkin.remove", { checkInId: byName.get("Presents") });
       byName.delete("Presents");

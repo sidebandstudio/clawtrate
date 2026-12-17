@@ -7,6 +7,8 @@ export type CheckInTarget = "new-task" | "one-task";
 
 /** How long a routine the person deleted is kept, with its runs, so Undo can put it back. */
 export const REMOVED_KEEP_MS = 60 * 60 * 1000;
+/** A bot holds at most this many check-ins it scheduled itself. */
+export const MAX_BOT_CHECKINS = 10;
 export type PauseReason = "person" | "imported" | "bot-removed";
 /** `skipped-no-subscription`: its bot came here from a machine with no subscription chosen here. */
 export type RunStatus =
@@ -132,6 +134,13 @@ export interface CheckInView {
   checkIn(id: string): CheckIn | undefined;
   /** A check-in the person deleted that is still kept to be put back (`checkin.restore`). */
   removedCheckIn(id: string): CheckIn | undefined;
+  /** When a check-in the person deleted was deleted; undefined for one not deleted. */
+  removedAt(id: string): number | undefined;
+  /**
+   * The id of a check-in's last pause, resume, delete or put-back, deleted or not; null before the
+   * first, undefined for none.
+   */
+  changeOf(id: string): string | null | undefined;
   checkInOfSource(sourceId: string): CheckIn | undefined;
   /** The check-in's latest run that sent its text. */
   lastSentRun(checkInId: string): CheckInRun | undefined;
@@ -161,6 +170,18 @@ export function checkInView(db: DatabaseSync): CheckInView {
       one(toCheckIn, "SELECT * FROM check_ins WHERE id = ? AND removed_at IS NULL", id),
     removedCheckIn: (id) =>
       one(toCheckIn, "SELECT * FROM check_ins WHERE id = ? AND removed_at IS NOT NULL", id),
+    removedAt: (id) =>
+      one(
+        (row) => Number(row.removed_at),
+        "SELECT removed_at FROM check_ins WHERE id = ? AND removed_at IS NOT NULL",
+        id,
+      ),
+    changeOf: (id) =>
+      one(
+        (row) => (row.change_id === null ? null : String(row.change_id)),
+        "SELECT change_id FROM check_ins WHERE id = ?",
+        id,
+      ),
     checkInOfSource: (sourceId) =>
       one(
         toCheckIn,
@@ -264,6 +285,7 @@ const COLUMNS: Record<string, { column: string; json?: boolean; flag?: boolean }
   lastRunAt: { column: "last_run_at" },
   lastStatus: { column: "last_status" },
   lastError: { column: "last_error" },
+  changeId: { column: "change_id" },
 };
 
 function setFields(db: DatabaseSync, checkInId: string, fields: Payload): void {
@@ -328,7 +350,12 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
         sourceId,
       );
     }
-    db.prepare("UPDATE check_ins SET removed_at = ? WHERE id = ?").run(event.occurredAt, id);
+    const { changeId } = event.payload;
+    db.prepare("UPDATE check_ins SET removed_at = ?, change_id = ? WHERE id = ?").run(
+      event.occurredAt,
+      typeof changeId === "string" ? changeId : null,
+      id,
+    );
   },
   /** Put back as it was, with its runs; an imported one's source is no longer one it removed. */
   "checkin.restored"(db, event) {
