@@ -1,6 +1,7 @@
 - region "Studio":
   - status: Current theme
   - strong: Midnight Gold
+  - button "Play animation"
   - heading "Studio" [level=4]
   - button "Undo"
   - group "Theme action":
