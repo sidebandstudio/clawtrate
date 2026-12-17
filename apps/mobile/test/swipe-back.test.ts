@@ -101,7 +101,8 @@ describe("F-618: the left-edge back gesture", () => {
       const previous = host(tree.root, "Previous")[0]!;
       expect(previous.parent!.props.accessibilityElementsHidden).toBe(true);
       expect(previous.parent!.props.pointerEvents).toBe("none");
-      expect(previous.parent!.props.style.at(-1).transform === undefined).toBe(reduce);
+      // Without the parallax the layer still sets its shift, back to 0 (#3217).
+      expect(previous.parent!.props.style.at(-1).transform[0].translateX === 0).toBe(reduce);
       expect(front.props.style.transform[0].translateX.value).toBe(45);
       await act(async () => front.props.onPanResponderTerminate());
       expect(back).not.toHaveBeenCalled();

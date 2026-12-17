@@ -51,7 +51,9 @@ export function BackLayer({
                     },
                   ],
                 }
-              : {}),
+              : // A natively driven transform keeps its last frame once its key goes, and a back
+                // swipe ends at the offset that frame shifts left: put it back in place (#3217).
+                { transform: [{ translateX: 0 }] }),
           },
         ]}
       >
