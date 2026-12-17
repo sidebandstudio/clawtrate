@@ -37,6 +37,7 @@ import {
   folderExplains,
   folderWords,
   replyCutOff,
+  restartNoteOf,
   steersMayRun,
   handoffLines,
   stoppedWithLines,
@@ -287,6 +288,39 @@ const nameOfBot =
     bots.find((each) => each.id === id)?.name;
 
 /**
+ * Takes the person to where a run's work stood when the engine restarted: the action, opening the
+ * run's line it is folded in, or else the reply; nothing when neither is drawn.
+ */
+function reviewWork(review: { step?: string; message?: string }): void {
+  const found =
+    review.step !== undefined
+      ? document.querySelector<HTMLElement>(`.transcript [data-call="${CSS.escape(review.step)}"]`)
+      : review.message !== undefined
+        ? document.querySelector<HTMLElement>(
+            `.transcript [data-item="${CSS.escape(review.message)}"]`,
+          )
+        : null;
+  if (found === null) return;
+  const fold = found.closest<HTMLDetailsElement>("details.run-line");
+  if (fold) fold.open = true;
+  found.scrollIntoView({ block: "center" });
+  found.dataset.flash = "true";
+  found.addEventListener("animationend", () => delete found.dataset.flash, { once: true });
+}
+
+/** A run a restart put back, once its agent took it again: one quiet line, from the record. */
+export function ResumedNote({ run, bot }: { run: Run; bot: Pick<Bot, "name"> }) {
+  const note = restartNoteOf(run, bot.name);
+  if (note?.kind !== "resumed") return null;
+  return (
+    <div className="turn-note" data-testid="restart-note" data-run={run.id}>
+      <span aria-hidden="true" />
+      <p>{note.title}</p>
+    </div>
+  );
+}
+
+/**
  * How a run ended, and, on the engine, for one that completed or failed with the runs its messages
  * started recorded, those runs once beside it: its reply or its card stay as they are.
  */
@@ -300,9 +334,16 @@ export const RunEnding = memo(function RunEnding(props: {
   const { run } = props;
   const ended =
     (run.state === "completed" || run.state === "failed") && (run.handoffs?.length ?? 0) > 0;
-  if (!ended) return <RunEndingCard {...props} />;
+  if (!ended)
+    return (
+      <>
+        <ResumedNote run={run} bot={props.bot} />
+        <RunEndingCard {...props} />
+      </>
+    );
   return (
     <>
+      <ResumedNote run={run} bot={props.bot} />
       <RunEndingCard {...props} />
       <div className="turn-note" data-testid="handoff-note" data-run={run.id}>
         <span aria-hidden="true" />
@@ -401,9 +442,13 @@ function RunEndingCard({
   const behind =
     connection?.engine === true &&
     (connection.status !== "connected" || !transcriptInSync(connection, transcript));
-  if (ending.kind === "stopped" && run.restarted) {
+  // What a restart did to the run, from the record; an earlier engine's restart stop says only
+  // `restarted`, and is drawn as it was.
+  const restart = restartNoteOf(run, bot.name);
+  if (ending.kind === "stopped" && (run.restarted || restart) && restart?.kind !== "resumed") {
     // A run with no message of its own here (one a history window began inside) has nothing to send.
-    const messageId = run.anchorItemId;
+    // Only a run whose message never reached its agent offers to send it again.
+    const messageId = restart === undefined || restart.sendAgain ? run.anchorItemId : null;
     const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : [];
     const sendAgain = () => {
       if (behind || !messageId) return;
@@ -421,7 +466,7 @@ function RunEndingCard({
         <span className="glyph" data-state="stopped" aria-hidden="true" />
         <div>
           <p>
-            <b>{bot.name} stopped when Clawtrate restarted.</b>
+            <b>{restart?.title ?? `${bot.name} stopped when Clawtrate restarted.`}</b>
             {messageId && (
               <>
                 {" "}
@@ -437,6 +482,23 @@ function RunEndingCard({
               </>
             )}
           </p>
+          {restart?.lines.map((line) => (
+            <p key={line} data-testid="restart-line">
+              {line}
+            </p>
+          ))}
+          {restart?.review && run.recovery?.review && (
+            <p>
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                onClick={() => reviewWork(run.recovery!.review!)}
+              >
+                Review work
+              </button>
+            </p>
+          )}
           {handoffs.length > 0 && <HandoffList lines={handoffs} />}
           {retryError && <p data-testid="retry-error">Couldn't send it again: {retryError}</p>}
         </div>

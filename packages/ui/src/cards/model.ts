@@ -409,12 +409,13 @@ export function resolvedView(
       };
     case "closed":
     case "pending": {
-      // On the engine, a request its run was waiting on when the engine restarted.
+      // On the engine, an approval its run was waiting on when the engine restarted: closed, and
+      // it authorizes nothing; the bot asks again if it still needs to.
       if (run?.restarted)
         return {
-          tag: "Not answered",
+          tag: "Closed",
           tone: null,
-          sentence: `This can't be answered any more because the run stopped. ${notRun}`,
+          sentence: `Closed when the engine restarted. ${name} will ask again if it still needs to.`,
           saved: null,
           winner: null,
         };
@@ -512,10 +513,7 @@ export function answeredRows(item: QuestionItem, answers: string[] | undefined):
 }
 
 /** What a settled question says under each title. */
-export function questionNote(
-  card: QuestionCard,
-  run: Pick<Run, "state" | "restarted"> | undefined,
-): string {
+export function questionNote(card: QuestionCard, run: Pick<Run, "state"> | undefined): string {
   switch (card.status) {
     case "dismissed":
       return "Dismissed";
@@ -524,7 +522,6 @@ export function questionNote(
     case "cancelled":
       return "Cancelled: you stopped the run";
     case "closed":
-      if (run?.restarted) return "Can't be answered any more: the run stopped";
       return run?.state === "failed" ? "Closed: the run failed" : "Closed: the run ended";
     default:
       return "";
