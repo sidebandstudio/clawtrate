@@ -421,6 +421,19 @@ test("F-033: a message opens in its conversation, scrolled into view and ringed,
   );
 });
 
+test("#3090: a message far back in a task with hundreds of messages opens in place", async ({
+  page,
+}) => {
+  await search(page, "(note-3)", `scene=main&bot=pip&task=agent:pip:week&search=on&long=1000`);
+  await options(page, "messages").filter({ hasText: "(note-3)" }).click();
+  await expect(palette(page)).toHaveCount(0);
+  const unit = page.locator(".transcript .msg-unit").filter({ hasText: "(note-3)" });
+  await expect(unit).toBeInViewport();
+  const turn = page.locator(".turn[data-search-focus]");
+  await expect(turn).toBeFocused();
+  await expect(turn).toContainText("(note-3)");
+});
+
 test("F-033: from Settings, a message in the task under it and a routine while Routines is under it close Settings", async ({
   page,
 }) => {

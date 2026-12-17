@@ -84,10 +84,13 @@ const MAX_STEP_STATES = 64;
 export function CardScope({
   taskKey,
   transcript,
+  onTarget,
   children,
 }: {
   taskKey: string;
   transcript: Transcript;
+  /** A card is to be found as the task opens, from "Open in <bot>" or coming back from it. */
+  onTarget?: () => void;
   children: ReactNode;
 }) {
   const state = useClawtrateState();
@@ -217,7 +220,8 @@ export function CardScope({
   useLayoutEffect(() => {
     const runId = takeArrival(taskKey);
     arriving.current = runId === null ? null : { taskKey, runId };
-  }, [taskKey]);
+    if (runId !== null) onTarget?.();
+  }, [taskKey, onTarget]);
   useLayoutEffect(() => {
     const pending = arriving.current;
     if (!pending || pending.taskKey !== taskKey) return;
@@ -245,6 +249,7 @@ export function CardScope({
   useLayoutEffect(() => {
     const back = takeReturnPoint(taskKey);
     if (!back) return;
+    onTarget?.();
     let frame = 0;
     const restore = (tries: number) => {
       const element = document.getElementById(back.domId);
@@ -265,7 +270,7 @@ export function CardScope({
     };
     frame = requestAnimationFrame(() => (frame = requestAnimationFrame(() => restore(10))));
     return () => cancelAnimationFrame(frame);
-  }, [taskKey]);
+  }, [taskKey, onTarget]);
 
   // ⌘[ goes back to where "Open in <bot>" was chosen.
   useEffect(() => {

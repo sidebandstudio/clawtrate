@@ -55,6 +55,7 @@ import { liveRead } from "./TaskModel.tsx";
 import {
   Fragment,
   memo,
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -487,6 +488,17 @@ function useReading(): ReadingContext {
 /** How close to the end counts as "reading the latest", in pixels. */
 const NEAR_BOTTOM_PX = 96;
 
+/**
+ * A long task opens with its newest messages, several screens of them, and draws the older ones
+ * this many at a time once the frame is drawn, so opening it never waits on all of them (#3090).
+ */
+const DRAWN_AT_A_TIME = 40;
+
+/** The message `DRAWN_AT_A_TIME` before `from`, or null when that reaches the first. */
+function drawnBefore(items: TranscriptItem[], from: number): string | null {
+  return from > DRAWN_AT_A_TIME ? items[from - DRAWN_AT_A_TIME]!.id : null;
+}
+
 type Caret = { node: Node; offset: number };
 
 /** The text position under a point, from whichever caret API the engine has. */
@@ -610,6 +622,7 @@ function TranscriptView({
   liveOptions,
   onAnnounce,
   wrap,
+  whole,
 }: {
   exchanges: ThemeExchange[];
   task: Task;
@@ -620,6 +633,8 @@ function TranscriptView({
   onAnnounce: (text: string) => void;
   /** The task's transcript's wrap, kept through its states (`TaskTranscript`). */
   wrap: HTMLDivElement | null;
+  /** Something looks for a message in the transcript, such as Find: every message is drawn. */
+  whole: boolean;
 }) {
   const reading = useReading();
   const { bots, tasksByBot, connection, openclawUpdating, discovery } = useClawtrateSelector(
@@ -749,6 +764,29 @@ function TranscriptView({
     connection.saved?.tasks.includes(task.key) ? (connection.saved.place ?? null) : null,
   );
   const [atEnd, setAtEnd] = useState(opensAt === null);
+  // The first message drawn, or null once all are: the newest first, down to the kept place.
+  const [firstDrawn, setFirstDrawn] = useState(() => {
+    const kept = opensAt && items.findIndex((item) => item.id === opensAt.item);
+    // Two above the kept message, so there is something to scroll above it.
+    return drawnBefore(items, Math.min(items.length, kept === null ? Infinity : kept - 2));
+  });
+  if (whole && firstDrawn !== null) setFirstDrawn(null);
+  const drawWhole = useCallback(() => setFirstDrawn(null), []);
+  useEffect(() => {
+    if (firstDrawn === null) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // After the frame is drawn; as a transition, so typing and scrolling go first.
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => {
+        const from = items.findIndex((item) => item.id === firstDrawn);
+        startTransition(() => setFirstDrawn(from < 0 ? null : drawnBefore(items, from)));
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [items, firstDrawn]);
   const [seenActivity, setSeenActivity] = useState(activity);
   const [now] = useState(() => Date.now());
   const newActivity = !atEnd && activity !== seenActivity;
@@ -869,9 +907,11 @@ function TranscriptView({
   const askEarlier = useCallback(
     (source: "scroll" | "auto" | "quote") => {
       const element = scroller.current;
+      // The page before is asked for only once every message here is drawn.
       if (
         !element ||
         asking.current ||
+        firstDrawn !== null ||
         !wantsEarlier(transcript, source === "quote" ? 0 : element.scrollTop)
       )
         return false;
@@ -887,7 +927,7 @@ function TranscriptView({
         });
       return true;
     },
-    [send, task.key, transcript, firstShown],
+    [send, task.key, transcript, firstShown, firstDrawn],
   );
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -1084,8 +1124,11 @@ function TranscriptView({
         rows.push(<ThemeExchangeRow key={`studio-${turn.id}`} turn={turn} />);
   };
   let earlier: TranscriptItem[] = [];
+  // Where the drawn rows start: the first drawn message's, or its group's.
+  let cut = 0;
   for (const [index, item] of items.entries()) {
     const start = rows.length;
+    if (item.id === firstDrawn) cut = start;
     if (exchanges.length) addExchanges(index);
     // A skill note folded into its run's line is drawn there (F-560).
     if (live.folded.has(item.id)) {
@@ -1136,6 +1179,7 @@ function TranscriptView({
               {messages}
             </ReplyUpdates>,
           );
+          cut = Math.min(cut, rows.length - 1);
         }
         earlier = [];
       }
@@ -1172,7 +1216,7 @@ function TranscriptView({
 
   return (
     <>
-      <CardScope taskKey={task.key} transcript={transcript}>
+      <CardScope taskKey={task.key} transcript={transcript} onTarget={drawWhole}>
         <ActionScope
           taskKey={task.key}
           transcript={transcript}
@@ -1193,8 +1237,9 @@ function TranscriptView({
                 transcript={transcript}
                 loadingEarlier={loadingEarlier}
                 askEarlier={askEarlier}
+                onOpen={drawWhole}
               >
-                {rows}
+                {cut ? rows.slice(cut) : rows}
                 <BudgetLine bot={bot} />
                 <TrailingCards except={live.drawsCards} />
                 {live.foot}
@@ -1842,6 +1887,7 @@ export function Conversation({
   setupAsk = null,
   confirmations = NO_CONFIRMATIONS,
   machine = null,
+  revealing = false,
 }: {
   /** When the rail is hidden, its notice fits above the composer without moving the field. */
   aboveComposer?: ReactNode;
@@ -1849,6 +1895,8 @@ export function Conversation({
   confirmations?: Confirmations;
   /** The engine or gateway last verified, by its id (the shell's): another is another machine. */
   machine?: string | null;
+  /** A search result is being brought into view in this task. */
+  revealing?: boolean;
   task: Task | null;
   bot: Bot | undefined;
   taskCount: number;
@@ -2478,6 +2526,7 @@ export function Conversation({
         bot={bot}
         transcript={transcript}
         wrap={transcriptWrap}
+        whole={finding || revealing}
         liveOptions={{
           // Only the connection says "Offline": a load still being tried, or one that failed,
           // never does (#592).

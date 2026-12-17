@@ -297,11 +297,14 @@ export function QuoteNavigation({
   transcript,
   loadingEarlier,
   askEarlier,
+  onOpen,
 }: {
   children: ReactNode;
   transcript: Transcript;
   loadingEarlier: boolean;
   askEarlier: (source: "quote") => boolean;
+  /** A quote's original is to be found: every message is drawn. */
+  onOpen: () => void;
 }) {
   const [pending, setPending] = useState<QuoteJump | null>(null);
   const [status, setStatus] = useState<{ anchor: string; words: string } | null>(null);
@@ -380,6 +383,7 @@ export function QuoteNavigation({
       value={{
         status,
         open: (next) => {
+          onOpen();
           setStatus(null);
           setPending(next);
         },
