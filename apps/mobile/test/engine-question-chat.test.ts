@@ -60,7 +60,16 @@ vi.mock("react-native", async () => {
   };
 });
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
@@ -585,7 +594,7 @@ describe("a bot's question card in a chat on the engine", () => {
         transcript.props.onContentSizeChange(390, content);
         await sleep(5);
       });
-    // At the end, following it: the chat keeps to the end as it grows.
+    // At the end, following it: the list keeps to the end as it grows.
     await act(async () => {
       transcript.props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
       transcript.props.onContentSizeChange(390, 1000);
@@ -597,12 +606,11 @@ describe("a bot's question card in a chat on the engine", () => {
         },
       });
     });
-    scrollToEnd.mockClear();
-    await grows(1100);
-    expect(scrollToEnd).toHaveBeenCalled();
+    expect(transcript.props.maintainScrollAtEnd).toBe(true);
     scrollToEnd.mockClear();
     await press(one(renderer, "question-quote"));
     await grows(1200);
+    expect(transcript.props.maintainScrollAtEnd).toBe(false);
     expect(scrollToEnd).not.toHaveBeenCalled();
   });
 

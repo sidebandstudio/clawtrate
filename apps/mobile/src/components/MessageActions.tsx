@@ -60,6 +60,7 @@ import {
   wholeMessageText,
 } from "../../../../packages/ui/src/message-words.ts";
 import { elsewhere, refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
+import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { addQuote, quotesAt } from "../../../../packages/ui/src/quotes.ts";
 import { quickSendOffered, QUOTE_WORDS, type Passage } from "../reply-quotes.ts";
 import { GATEWAY_APPEARANCE } from "../presentation/gateway-state.ts";
@@ -976,14 +977,18 @@ export function OutboxQuote({
  * place. Pressed, it shows the whole question; pressed again, one line.
  */
 export function QuestionQuote({
+  taskKey,
+  rowKey,
   question,
   onToggle,
 }: {
+  taskKey: string;
+  rowKey: string;
   question: string;
   /** Told as it opens or closes, so the chat holds the reader's place (`toggled`). */
   onToggle?: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useView<boolean>(taskKey, `question-quote:${rowKey}`, false);
   const toggle = () => {
     setOpen(!open);
     onToggle?.(!open);
