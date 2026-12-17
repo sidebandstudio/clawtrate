@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { drawArt } from "../src/appearance/draw-art.ts";
 import { drawLandscape, landscape } from "../src/appearance/landscape.ts";
 import { SCENES } from "../src/appearance/theme-settings.ts";
 import { THEMES } from "../src/appearance/themes.ts";
@@ -210,6 +211,44 @@ it("frames every scene for the card and wide header without stretching the sun o
         expect(scale.mock.calls[0]![1]).toBeCloseTo(height / 200);
       }
     }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("a horizontal or vertical line after closing a path starts at that subpath's first point", () => {
+  const noop = () => {};
+  const lineTo = vi.fn();
+  const ctx = {
+    canvas: { width: 1200, height: 800 },
+    createLinearGradient: () => ({ addColorStop: noop }),
+    createPattern: () => ({}),
+    createImageData: () => ({ data: new Uint8ClampedArray(4) }),
+    putImageData: noop,
+    setTransform: noop,
+    resetTransform: noop,
+    save: noop,
+    restore: noop,
+    fillRect: noop,
+    beginPath: noop,
+    closePath: noop,
+    moveTo: noop,
+    lineTo,
+    stroke: noop,
+  } as unknown as CanvasRenderingContext2D;
+  vi.stubGlobal("document", { createElement: () => ({ getContext: () => ctx }) });
+  try {
+    drawArt(ctx, {
+      top: "#112233",
+      bottom: "#445566",
+      layers: ["line #ffffff 100 1 M10 10 L20 20 Z H30 M40 50 L60 70 Z V80"],
+    });
+    expect(lineTo.mock.calls).toEqual([
+      [20, 20],
+      [30, 10],
+      [60, 70],
+      [40, 80],
+    ]);
   } finally {
     vi.unstubAllGlobals();
   }

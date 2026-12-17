@@ -32,18 +32,24 @@ export function keepDetails(previous: Drawing, next: Drawing): Drawing {
 function strokeOrFill(ctx: Context, layer: Extract<DrawingLayer, { path: unknown }>) {
   let x = 0,
     y = 0,
+    startX = 0,
+    startY = 0,
     top = Infinity,
     bottom = -Infinity;
   ctx.beginPath();
   for (const { command, values: v } of layer.path) {
     if (command === "Z") {
       ctx.closePath();
+      x = startX;
+      y = startY;
       continue;
     }
     if (command !== "V") x = command === "H" ? v[0]! : v.at(-2)!;
     if (command !== "H") y = v.at(-1)!;
     switch (command) {
       case "M":
+        startX = x;
+        startY = y;
         ctx.moveTo(x, y);
         break;
       case "V":
