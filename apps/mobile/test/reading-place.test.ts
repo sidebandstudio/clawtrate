@@ -12,7 +12,8 @@ import {
   offsetFor,
   readingPlace,
   revealOffset,
-  rewrappedPlace,
+  resized,
+  rewrapped,
   type RowBox,
 } from "../src/presentation/reading-place.ts";
 
@@ -156,30 +157,46 @@ describe("a chat's reading place", () => {
 describe("F-555: a message rewraps under the reader", () => {
   const place = readingPlace(NARROW, 310)!;
 
-  it("waits for the row being read, whichever of the content and viewport lays out first", () => {
-    expect(rewrappedPlace(place, "user:1", 350, 475, false)).toBeNull();
-    expect(rewrappedPlace(place, "bot:2", 350, 475, false)).toBe(place);
-  });
+  const phone = { view: 390, content: 390, place: null };
+
+  it.each(["view", "content"] as const)(
+    "#3273: waits for both layouts and the row when %s changes first",
+    (first) => {
+      const waiting = resized(phone, first, 600, place);
+      expect(rewrapped(waiting, 600)).toBe(false);
+      const both = resized(waiting, first === "view" ? "content" : "view", 600, null);
+      expect(rewrapped(both, 390)).toBe(false);
+      expect(rewrapped(both, 600)).toBe(true);
+      expect(both.place).toBe(place);
+    },
+  );
 
   it("does not start at first layout, at the end or without a place", () => {
-    expect(rewrappedPlace(place, "bot:2", undefined, 475, false)).toBeNull();
-    expect(rewrappedPlace(place, "bot:2", 350, 475, true)).toBeNull();
-    expect(rewrappedPlace(null, "bot:2", 350, 475, false)).toBeNull();
+    expect(resized({ view: 0, content: 0, place: null }, "view", 600, place).place).toBeNull();
+    expect(resized(phone, "view", 600, null).place).toBeNull();
   });
 
-  it("returns to the original share after a temporary full-width layout clamped the scroll", () => {
-    const saved = rewrappedPlace(place, "bot:2", 350, 835, false)!;
-    expect(offsetFor(saved, [{ key: "bot:2", y: 150, height: 100 }], 120)).toBe(120);
-    expect(offsetFor(saved, WIDE, 500)).toBe(240);
-    expect(
-      offsetFor(rewrappedPlace(readingPlace(WIDE, 240), "bot:2", 475, 350, false)!, NARROW, 500),
-    ).toBe(310);
+  it("#3273: ignores late content at the first width and keeps the original share through both changes", () => {
+    const first = resized(phone, "view", 835, place);
+    const clamped = readingPlace(NARROW, 140);
+    const next = resized(first, "view", 475, clamped);
+    const late = resized(next, "content", 835, clamped);
+    expect(rewrapped(late, 835)).toBe(false);
+    const ready = resized(late, "content", 475, clamped);
+    expect(rewrapped(ready, 475)).toBe(true);
+    expect(offsetFor(ready.place!, WIDE, 500)).toBe(240);
+    expect(offsetFor(readingPlace(WIDE, 240)!, NARROW, 500)).toBe(310);
+  });
+
+  it("#3273: a drag between layouts cancels the return", () => {
+    const first = resized(phone, "view", 600, place);
+    expect(resized({ ...first, place: null }, "content", 600, place).place).toBeNull();
   });
 
   it("leaves later growth alone, then uses the new share on the next fold", () => {
-    expect(rewrappedPlace(place, "bot:2", 350, 350, false)).toBeNull();
+    expect(resized(phone, "content", 390, place).place).toBeNull();
     const grown = readingPlace([{ key: "bot:2", y: 210, height: 600 }], 510);
-    expect(offsetFor(rewrappedPlace(grown, "bot:2", 350, 475, false)!, WIDE, 500)).toBe(290);
+    expect(offsetFor(resized(phone, "view", 475, grown).place!, WIDE, 500)).toBe(290);
   });
 
   it("F-668: keeps the first readable line below the floating header", () => {

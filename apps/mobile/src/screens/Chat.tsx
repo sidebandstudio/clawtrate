@@ -66,7 +66,9 @@ import {
   offsetFor,
   readingPlace,
   revealOffset,
-  rewrappedPlace,
+  resized,
+  rewrapped,
+  type Rewrap,
   type ReadingPlace,
   type RowBox,
 } from "../presentation/reading-place.ts";
@@ -298,7 +300,28 @@ const EARLIER_AT = 400;
 
 /** The transcript's start: the first of the rows whose places are kept, and where the checks scroll up to. */
 const TRANSCRIPT_START = "transcript-start";
-const rowKey = (row: ConversationRow) => `${row.kind}:${row.id}`;
+const rowId = (row: ConversationRow) => `${row.kind}:${row.id}`;
+
+// A gateway history index changes on prepend. Keep the block within a reply or the place
+// of its files so we can find the same row after the move.
+function historyKey(row: ConversationRow) {
+  const key = rowId(row);
+  switch (row.kind) {
+    case "user":
+    case "received":
+    case "event":
+    case "stamp":
+    case "note":
+      return key.replace(/:\d+$/, "");
+    case "bot":
+    case "thought":
+      return key.replace(/:\d+(?=:[tr]\d+$)/, "");
+    case "files":
+      return key.replace(/:\d+(?=:\d+$)/, "");
+    default:
+      return key;
+  }
+}
 
 /** Your messages, in history or still in the outbox. */
 const mine = (row: ConversationRow) => row.kind === "user" || row.kind === "outgoing";
@@ -450,7 +473,7 @@ function RowView({
   cards,
   column = { above: false, below: false },
   line,
-  onEventDisclosureChange,
+  onToggle: toggled = () => {},
   shelf,
   ring,
   ending,
@@ -475,12 +498,7 @@ function RowView({
   column?: Column;
   /** The status line's bot and whether it is on screen. */
   line?: { bot: Bot; onScreen: boolean };
-  onEventDisclosureChange?: (
-    key: string,
-    open: boolean,
-    toggleY: number | null,
-    positioned?: boolean,
-  ) => void;
+  onToggle?: (open: boolean) => void;
   /** The message opened from Search: its bubble's ring, and how long it stays (`Ring`). */
   ring?: { reduce: boolean; done: () => void } | undefined;
   /** What a run's ending acts in, and the effort its task asks for (`RunEnd.tsx`). */
@@ -494,8 +512,6 @@ function RowView({
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
-  // Opened or closed in place, it holds the reader's place, as a card does.
-  const toggled = (open: boolean) => onEventDisclosureChange?.(rowKey(row), open, null, true);
   const ringed = ring && <Ring {...ring} />;
   switch (row.kind) {
     case "thought":
@@ -919,6 +935,7 @@ export function Chat({
   const { send, redact, redactExcerpt = redact, readOn } = runtime;
   const { c } = useTheme();
   const transcript = state.transcripts[task.key];
+  const rowKey = state.connection.engine ? rowId : historyKey;
   // On the engine, its machine's name, said where the gateway was.
   const machine = engineMachine(state.connection);
   // Each row scrubbed once for the credentials known now, and each row as last drawn: a draw
@@ -984,7 +1001,7 @@ export function Chat({
   const extent = useRef({ view: 0, content: 0 });
   const visibleHeight = () => Math.max(0, extent.current.view - keyboardInset);
   const place = useRef<ReadingPlace | null>(null);
-  const rewrap = useRef<ReadingPlace | null>(null);
+  const rewrap = useRef<Rewrap>({ view: 0, content: 0, place: null });
   const scrollY = useRef(0);
 
   // The page before what is shown, read as the reader nears the top, one read at a time. By itself,
@@ -1353,24 +1370,28 @@ export function Chat({
     scrollY.current = y;
     return true;
   };
+  const settle = () => {
+    const at = rewrap.current;
+    const saved = at.place;
+    if (!saved) return;
+    const box = boxes.current.get(saved.key);
+    if (!box || !rewrapped(at, box.width + 2 * S["space-4"])) return;
+    // The list places cells after measuring them. Wait for that pass, and ignore
+    // work queued at an intermediate width before the sidebar took its share.
+    requestAnimationFrame(() => {
+      if (rewrap.current !== at || !at.place) return;
+      at.place = null;
+      restore(saved);
+    });
+  };
+  const resize = (part: "view" | "content", width: number) => {
+    rewrap.current = resized(rewrap.current, part, width, following.current ? null : place.current);
+    settle();
+  };
   const measure = (key: string, event: LayoutChangeEvent) => {
     const { y, width, height } = event.nativeEvent.layout;
-    const previous = boxes.current.get(key);
     boxes.current.set(key, { y, width, height });
-    // Unfolding can briefly give the chat the whole screen before the list beside
-    // it takes its share. Keep the original place through both widths and the
-    // list's second layout pass, even if the shorter content clamps the scroll.
-    const at = rewrappedPlace(place.current, key, previous?.width, width, following.current);
-    if (at && !rewrap.current) {
-      rewrap.current = at;
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          if (rewrap.current !== at) return;
-          rewrap.current = null;
-          restore(at);
-        }),
-      );
-    }
+    if (rewrap.current.place?.key === key) settle();
     look();
     bringIntoView();
     bringTarget();
@@ -1870,7 +1891,7 @@ export function Chat({
                   cards={cards}
                   column={{ above, below }}
                   line={line}
-                  onEventDisclosureChange={eventDisclosureChanged}
+                  onToggle={(open) => eventDisclosureChanged(rowKey(row), open, null, true)}
                   shelf={shelf}
                   ring={ringed === rowKey(row) ? { reduce, done: unring } : undefined}
                   ending={ending}
@@ -1906,7 +1927,7 @@ export function Chat({
   }
 
   const toEnd = () => {
-    rewrap.current = null;
+    rewrap.current.place = null;
     resumeAt.current = undefined;
     places?.delete(task.key);
     setUnseenAt(null);
@@ -2084,7 +2105,8 @@ export function Chat({
           // the reader. Row order matters here: layout callbacks can arrive out of order.
           maintainVisibleContentPosition
           keyboardOffset={footGap}
-          keyboardLiftBehavior="whenAtEnd"
+          // The native near-end preset uses 20 points. Lift exactly when the chat follows.
+          keyboardLiftBehavior={atEnd && !holding && !showingInfo ? "always" : "never"}
           // A drag down takes the keyboard with it; a tap on a message's button acts at once.
           keyboardDismissMode="interactive"
           keyboardShouldPersistTaps="handled"
@@ -2149,7 +2171,7 @@ export function Chat({
             ) : null
           }
           onScroll={({ nativeEvent }) => {
-            if (showingInfo || rewrap.current) return;
+            if (showingInfo || rewrap.current.place) return;
             actions.scrolled();
             const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
             // Before the view has its height, nothing says where the reader is.
@@ -2187,7 +2209,7 @@ export function Chat({
             resumeAt.current = undefined;
             // A message opened from Search that hasn't been brought in yet stays where it is.
             target.current = null;
-            rewrap.current = null;
+            rewrap.current.place = null;
             drags.current += 1;
             // With Reduce Motion the ring stays until the reader scrolls.
             if (reduce) setRinged(null);
@@ -2196,15 +2218,17 @@ export function Chat({
             const { height } = nativeEvent.layout;
             setViewHeight(height);
             extent.current.view = height;
+            resize("view", nativeEvent.layout.width);
             look();
             bringIntoView();
             bringTarget();
             revealField();
           }}
-          onContentSizeChange={(_width, height) => {
+          onContentSizeChange={(width, height) => {
             setContentHeight(height);
             const grew = height > extent.current.content;
-            extent.current = { ...extent.current, content: height };
+            extent.current.content = height;
+            resize("content", width);
             // A held event isn't followed, so content that comes in below it shows
             // Jump to latest, however near the end the hold left the reader.
             const held = openedEvent.current;
@@ -2233,6 +2257,7 @@ export function Chat({
             const opened = openedEvent.current;
             requestAnimationFrame(() => {
               if (opened !== null) showOpenedEvent(opened);
+              if (rewrap.current.place) return;
               place.current = readingPlace(
                 laidOut(),
                 scrollY.current > 0 ? scrollY.current + readingTop : scrollY.current,

@@ -27,6 +27,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, plainBot, plainClient } from "./fixtures/plain-state.ts";
 import { run, said, task, transcript } from "./fixtures/run-model.ts";
 import { deferred, memoryStorage, until } from "./fixtures/waits.ts";
+import { mapHistory } from "../../../packages/core/src/mapping.ts";
 import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
@@ -56,6 +57,7 @@ const native = vi.hoisted(() => ({
   alerts: [] as Asked[],
   /** Times a sheet was put away. */
   dismissed: 0,
+  keyboard: 0,
   copied: [] as string[],
   announced: [] as string[],
 }));
@@ -78,7 +80,7 @@ vi.mock("react-native", async () => {
     Keyboard: {
       dismiss: () => {},
       addListener: () => ({ remove: () => {} }),
-      metrics: () => undefined,
+      metrics: () => (native.keyboard ? { height: native.keyboard } : undefined),
     },
     Linking: { openURL: async () => {} },
     useWindowDimensions: () => ({ width: 720, height: 844, fontScale: 1, scale: 3 }),
@@ -580,7 +582,7 @@ it.each([true, false])(
 it("Recent waits for its saved row to arrive before asking the list to reach it", async () => {
   const { client } = await phone({ empty: true });
   try {
-    const saved = { key: "user:u1:0", into: 12, height: 48 };
+    const saved = { key: "user:u1", into: 12, height: 48 };
     const drawn = await draw(client, null, new Map([[KEY, saved]]));
     const transcript = () => one(drawn, "transcript");
     scroll.scrollToKey.mockClear();
@@ -594,6 +596,89 @@ it("Recent waits for its saved row to arrive before asking the list to reach it"
     expect(scroll.scrollToKey).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ key: saved.key }),
     );
+  } finally {
+    client.stop();
+  }
+});
+
+it("#3273: Jump to latest shows when the keyboard covers 240 points of a short transcript", async () => {
+  const { client } = await phone();
+  try {
+    native.keyboard = 300;
+    const drawn = await draw(client);
+    const view = one(drawn, "transcript");
+    await act(async () => {
+      view.props.onLayout({ nativeEvent: { layout: { width: 390, height: 600 } } });
+      view.props.onContentSizeChange(390, 540);
+      view.props.onScroll({
+        nativeEvent: {
+          contentOffset: { y: 0 },
+          contentInset: { bottom: 300 },
+          contentSize: { height: 540 },
+          layoutMeasurement: { height: 600 },
+        },
+      });
+    });
+    expect(all(drawn, "jump-to-latest")).toHaveLength(1);
+  } finally {
+    native.keyboard = 0;
+    client.stop();
+  }
+});
+
+it("#3273: the keyboard lifts a reader 50 points from the end and leaves older history alone", async () => {
+  const { client } = await phone();
+  try {
+    const drawn = await draw(client);
+    const view = () => one(drawn, "transcript");
+    const scroll = (left: number) =>
+      act(async () =>
+        view().props.onScroll({
+          nativeEvent: {
+            contentOffset: { y: 300 - left },
+            contentSize: { height: 900 },
+            layoutMeasurement: { height: 600 },
+          },
+        }),
+      );
+    await scroll(50);
+    expect(view().props.keyboardLiftBehavior).toBe("always");
+    await scroll(96);
+    expect(view().props.keyboardLiftBehavior).toBe("always");
+    await scroll(97);
+    expect(view().props.keyboardLiftBehavior).toBe("never");
+  } finally {
+    client.stop();
+  }
+});
+
+it("#3273: prepending gateway history keeps the same message keys", async () => {
+  const { client } = await phone();
+  try {
+    const messages = [
+      { role: "user", content: "Plan Saturday", __openclaw: { id: "u1" } },
+      { role: "assistant", content: BOT_TEXT, __openclaw: { id: "b1" } },
+    ];
+    client.transcript(KEY, (now) => ({ ...now, items: mapHistory(messages) }));
+    const drawn = await draw(client);
+    const keys = () => {
+      const { data, keyExtractor } = one(drawn, "transcript").props;
+      return (data as unknown[])
+        .map(keyExtractor as (row: unknown) => string)
+        .filter((key) => !key.startsWith("stamp:"));
+    };
+    const read = keys();
+    expect(read).toHaveLength(2);
+    await act(async () =>
+      client.transcript(KEY, (now) => ({
+        ...now,
+        items: mapHistory([
+          { role: "user", content: "Pack", __openclaw: { id: "u0" } },
+          ...messages,
+        ]),
+      })),
+    );
+    expect(keys().slice(-2)).toEqual(read);
   } finally {
     client.stop();
   }
@@ -618,7 +703,7 @@ it("F-071: Jump to latest and following share the last 96 points above the keybo
       transcript().props.onContentSizeChange(390, 900);
       at(403);
     });
-    expect(transcript().props.keyboardLiftBehavior).toBe("whenAtEnd");
+    expect(transcript().props.keyboardLiftBehavior).toBe("never");
     expect(transcript().props.maintainScrollAtEndThreshold).toBe(96 / 700);
     expect(all(drawn, "jump-to-latest")).toHaveLength(1);
     await act(async () => at(404));

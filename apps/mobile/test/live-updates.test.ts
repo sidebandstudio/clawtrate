@@ -1142,7 +1142,7 @@ describe("F-665: the reader's place on iPhone when the note comes or goes", () =
       (header!.props.onLayout as Handler<Layout>)(layout(0, note ? NOTE + 8 : 8));
       rows.forEach((row, i) =>
         (row.props.onLayout as Handler<Layout>)(
-          layout(top + i * ROW, width === 390 ? ROW - 8 : (ROW - 8) / 2, width),
+          layout(top + i * ROW, width === 390 ? ROW - 8 : (ROW - 8) / 2, width - 32),
         ),
       );
       (view.props.onContentSizeChange as (width: number, height: number) => void)(width, height);
@@ -1164,6 +1164,7 @@ describe("F-665: the reader's place on iPhone when the note comes or goes", () =
       transcript: scroller,
       scrollTo,
       scrollToEnd,
+      resize: (width: number) => (view().props.onLayout as Handler<Layout>)(layout(0, VIEW, width)),
       frame: () => frames.splice(0).forEach((frame) => frame(0)),
       offset: () => offset,
       strip: (height: number) => {
@@ -1185,6 +1186,7 @@ describe("F-665: the reader's place on iPhone when the note comes or goes", () =
       chatShown.scroll(BODY_TOP + 5 * ROW + 46);
       chatShown.show(loaded, undefined, 600);
       expect(chatShown.scrollTo).not.toHaveBeenCalled();
+      chatShown.resize(600);
       if (drag) chatShown.drag();
       chatShown.frame();
       if (drag) expect(chatShown.scrollTo).not.toHaveBeenCalled();
@@ -1210,6 +1212,56 @@ describe("F-665: the reader's place on iPhone when the note comes or goes", () =
     chatShown.strip(0);
     expect(chatShown.offset()).toBe(0);
     expect(chatShown.scrollToEnd).not.toHaveBeenCalled();
+  });
+
+  it("#3273: keeps the original reading place when a resize scroll arrives before row layout", () => {
+    const chatShown = onScreen();
+    chatShown.show(loaded);
+    chatShown.scroll(BODY_TOP + 5 * ROW + 46);
+    (chatShown.transcript().props.onLayout as Handler<Layout>)(layout(0, VIEW, 600));
+    chatShown.scroll(BODY_TOP + 2 * ROW);
+    chatShown.show(loaded, undefined, 600);
+    chatShown.frame();
+    expect(chatShown.scrollTo).toHaveBeenLastCalledWith({
+      y: BODY_TOP + 5 * ROW + 23,
+      animated: false,
+    });
+  });
+
+  it("#3273: a late content layout at the previous width cannot finish the next resize", () => {
+    const chatShown = onScreen();
+    chatShown.show(loaded);
+    chatShown.scroll(BODY_TOP + 5 * ROW + 46);
+    chatShown.resize(600);
+    chatShown.resize(720);
+    chatShown.show(loaded, undefined, 600);
+    chatShown.frame();
+    chatShown.frame();
+    expect(chatShown.scrollTo).not.toHaveBeenCalled();
+    chatShown.scroll(BODY_TOP + 2 * ROW);
+    chatShown.show(loaded, undefined, 720);
+    chatShown.frame();
+    expect(chatShown.scrollTo).toHaveBeenCalledExactlyOnceWith({
+      y: BODY_TOP + 5 * ROW + 23,
+      animated: false,
+    });
+  });
+
+  it("#3273: keeps the original place when content lays out several frames before the viewport", () => {
+    const chatShown = onScreen();
+    chatShown.show(loaded);
+    chatShown.scroll(BODY_TOP + 5 * ROW + 46);
+    chatShown.show(loaded, undefined, 600);
+    chatShown.frame();
+    chatShown.scroll(BODY_TOP + 2 * ROW);
+    chatShown.frame();
+    expect(chatShown.scrollTo).not.toHaveBeenCalled();
+    chatShown.resize(600);
+    chatShown.frame();
+    expect(chatShown.scrollTo).toHaveBeenCalledExactlyOnceWith({
+      y: BODY_TOP + 5 * ROW + 23,
+      animated: false,
+    });
   });
 
   it("keeps the message being read where it was when the note goes after a retry", () => {

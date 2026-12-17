@@ -19,18 +19,26 @@ export function readingPlace(rows: readonly RowBox[], scrollY: number): ReadingP
   return row ? { key: row.key, into: scrollY - row.y, height: row.height } : null;
 }
 
-// Only the row's own layout tells us when it has rewrapped. The content and
-// viewport can report their new widths in either order. Later growth at that
-// width must leave the reader alone.
-export function rewrappedPlace(
+export type Rewrap = { view: number; content: number; place: ReadingPlace | null };
+
+const sameWidth = (a: number, b: number) => Math.abs(a - b) < 0.5;
+
+// Either layout can arrive first, before a resize scroll clamps the old offset.
+// A second resize inherits the first place. A drag between layouts cancels it.
+export function resized(
+  was: Rewrap,
+  part: "view" | "content",
+  width: number,
   place: ReadingPlace | null,
-  key: string,
-  from: number | undefined,
-  to: number,
-  following: boolean,
-): ReadingPlace | null {
-  if (following || place?.key !== key || !from || !to || Math.abs(from - to) < 0.5) return null;
-  return place;
+): Rewrap {
+  if (!width || sameWidth(was[part], width)) return was;
+  const start = was.view > 0 && sameWidth(was.view, was.content);
+  return { ...was, [part]: width, place: was.place ?? (start ? place : null) };
+}
+
+// The content width alone can still describe the previous layout of the row.
+export function rewrapped(at: Rewrap, rowWidth: number): boolean {
+  return sameWidth(at.view, at.content) && sameWidth(at.view, rowWidth);
 }
 
 /**
