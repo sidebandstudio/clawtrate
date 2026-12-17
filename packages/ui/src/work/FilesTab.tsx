@@ -68,7 +68,7 @@ import { useSentInChat } from "./useSentInChat.ts";
 import { useTaskFiles, useWorkspaceFolder, type ListState } from "./useFiles.ts";
 import { narrowing, NO_FILTER, shownFiles, type LibraryFilter } from "./library.ts";
 import { LibrarySearch } from "./LibrarySearch.tsx";
-import { mayMoveFocus, openedFocus } from "./open-focus.ts";
+import { mayMoveFocus, openedByKey, openedFocus } from "./open-focus.ts";
 import { sentFilePin, taskFilePin, useLibraryPins, type LibraryPins } from "./library-pins.ts";
 import { isPdfName, TaskFileThumb, TaskPdfCover, wantsThumb } from "./Thumb.tsx";
 
@@ -237,29 +237,13 @@ export function FilesTab({
    * had focus as it opened), or a row Back returns to.
    */
   const focusNext = useRef<
-    "heading" | { preview: Element | null; byKey: boolean | null } | { row: string } | null
+    "heading" | { preview: Element | null; byKey: boolean } | { row: string } | null
   >(null);
   /**
-   * Whether the last press the Files tab saw was a key; null until it has seen one, as when the
-   * press that opened a file came before the Work pane was drawn.
-   */
-  const lastByKey = useRef<boolean | null>(null);
-  useEffect(() => {
-    const key = () => (lastByKey.current = true);
-    const pointer = () => (lastByKey.current = false);
-    window.addEventListener("keydown", key, true);
-    window.addEventListener("pointerdown", pointer, true);
-    return () => {
-      window.removeEventListener("keydown", key, true);
-      window.removeEventListener("pointerdown", pointer, true);
-    };
-  }, []);
-  /**
    * An opened file's preview gets focus, never its name; with the ring when a key started the open
-   * and none after a pointer, whatever the browser kept from an earlier key. Not seen: the browser's
-   * own indicator.
+   * and none after a pointer, whatever the browser kept from an earlier key.
    */
-  const previewTarget = () => ({ preview: document.activeElement, byKey: lastByKey.current });
+  const previewTarget = () => ({ preview: document.activeElement, byKey: openedByKey() });
   /** What a level opens over: a folder's heading, or a file's preview. */
   const openedTarget = (next: Level) =>
     next.kind === "folder" ? ("heading" as const) : previewTarget();
@@ -460,14 +444,9 @@ export function FilesTab({
       const to = openedFocus(root);
       if (to === undefined) return false;
       focusNext.current = null;
-      // The ring as the open was started: a pointer's open shows none, a key's shows it; one the
-      // Files tab didn't see start keeps the browser's own indicator.
+      // The ring as the open was started: a pointer's open shows none, a key's shows it.
       if (to && mayMoveFocus(document.activeElement, opened))
-        to.focus(
-          target.byKey === null
-            ? { preventScroll: true }
-            : { preventScroll: true, focusVisible: target.byKey },
-        );
+        to.focus({ preventScroll: true, focusVisible: target.byKey });
       release();
       return true;
     };

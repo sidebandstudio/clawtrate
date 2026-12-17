@@ -7,8 +7,23 @@ import { useLayoutEffect, useRef, type RefObject } from "react";
 
 /** The last element that took focus in the window: a removed one takes none after it. */
 let lastFocused: Element | null = null;
-if (typeof document !== "undefined")
+/**
+ * Whether the last press in the window was a key: one listener for each kind of press, attached as
+ * this module loads, before any Files tab is drawn, so the press that opens a file is seen on every
+ * route, the Work pane closed included.
+ */
+let lastByKey = false;
+if (typeof document !== "undefined") {
   document.addEventListener("focusin", (event) => (lastFocused = event.target as Element), true);
+  document.addEventListener("keydown", () => (lastByKey = true), true);
+  document.addEventListener("pointerdown", () => (lastByKey = false), true);
+}
+
+/**
+ * Whether the press that starts an open now was a key: its preview shows the ring then, and none
+ * after a pointer, whatever the browser kept from an earlier key.
+ */
+export const openedByKey = (): boolean => lastByKey;
 
 /** The part of the DOM the choice reads: a level's root. */
 export interface OpenedRoot {

@@ -390,4 +390,47 @@ test.describe("opening a file in the Library", () => {
     await expect(body).toBeFocused();
     expect(await body.evaluate((node) => node.matches(":focus-visible"))).toBe(true);
   });
+
+  /** Shift+Tab then Tab back to `opener`, with the Work pane still closed and Files not drawn. */
+  async function keyboardBackTo(page: Page, opener: Locator) {
+    await opener.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(opener).toBeFocused();
+    expect(await opener.evaluate((node) => node.matches(":focus-visible"))).toBe(true);
+    await expect(page.getByTestId("files")).toHaveCount(0);
+  }
+
+  test("a file in the chat clicked after Shift+Tab and Tab back to it, the Work pane closed, opens with no ring", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed`);
+    const opener = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("disk-report.md", { exact: true }) })
+      .locator(".bot-file-open");
+    await keyboardBackTo(page, opener);
+    await opener.click();
+    const body = page.getByTestId("artifact-reader").locator(".reader-body");
+    await expect(body).toBeFocused();
+    expect(await body.evaluate((node) => node.matches(":focus-visible"))).toBe(false);
+  });
+
+  test("a step's Open in the Work pane clicked after Shift+Tab and Tab back to it, the Work pane closed, opens with no ring", async ({
+    page,
+  }) => {
+    await openFixture(
+      page,
+      `scene=main&${OTTO_DISK}&panel=closed&tab=details&files=loaded&commands=show`,
+    );
+    await page.locator('.transcript details[data-fold][data-first="c8"] > summary').click();
+    const step = page.locator('.transcript [data-call="c6"]');
+    await step.locator(":scope > summary").click();
+    const opener = step.getByRole("button", { name: "Open disk-2026-11-16.md in the Work pane" });
+    await keyboardBackTo(page, opener);
+    await opener.click();
+    const body = page.getByTestId("file-reader").locator(".reader-body");
+    await expect(body).toBeFocused();
+    expect(await body.evaluate((node) => node.matches(":focus-visible"))).toBe(false);
+  });
 });
