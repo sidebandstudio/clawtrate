@@ -2,6 +2,7 @@
 // (fixtures/engine-chat.ts) whose bots are Otto and Pip: a held bot's Duplicate… and Share…, and
 // a chosen bot file's review before Add Bot. Every name and text is invented.
 
+import "./row-gestures.ts";
 import { readBotFile, writeBotFile, type BotFile } from "@clawtrate/core";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
