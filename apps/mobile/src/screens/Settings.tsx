@@ -517,6 +517,7 @@ export function Settings({
     | "bots"
     | "tasksByBot"
     | "accounts"
+    | "engineAgents"
     | "engineUpdate"
     | DeviceSwitch["stateKey"]
   >;

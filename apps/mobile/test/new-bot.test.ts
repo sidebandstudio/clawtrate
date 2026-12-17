@@ -649,7 +649,7 @@ describe("New bot on iPhone", () => {
     expect((await opened([account, home])).text()).not.toContain("Choose an account");
     expect(
       (await opened([{ ...account, status: "missing" } as GatewayAccount, notHere])).text(),
-    ).toContain("Set up Claude Code or Codex on Garden Mac from Clawtrate on your computer.");
+    ).toContain("Set up an agent on Garden Mac from Clawtrate on your computer.");
   });
 
   it("on the engine: only an account that can answer is chosen for you; with none that can, nothing is, Create stays off and the line says where to set one up", async () => {
@@ -675,7 +675,7 @@ describe("New bot on iPhone", () => {
       expect(none.radio("OpenAI · Work").props.accessibilityState.checked).toBe(false);
       expect(none.host("new-bot-create").props.disabled).toBe(true);
       expect(none.text()).toContain(
-        "Set up Claude Code or Codex on Garden Mac from Clawtrate on your computer.",
+        "Set up an agent on Garden Mac from Clawtrate on your computer.",
       );
     }
   });
