@@ -168,17 +168,23 @@ describe("a run a restart found at work", () => {
     renderer.unmount();
   });
 
-  it("its agent took again: one quiet line, once it did, and none while it only waited", () => {
+  it("its agent took again: one quiet line, once it did, and none while it only waited; never a stop note", async () => {
+    const drawn = async (run: Run) => {
+      let renderer!: Renderer;
+      await act(() => {
+        renderer = create(createElement(ResumedNote, { run, bot: OTTO }));
+      });
+      const json = JSON.stringify(renderer.toJSON());
+      renderer.unmount();
+      return json;
+    };
+    const took = await drawn(recovered({ outcome: "resumed" }, "completed"));
+    expect(took).toContain("Otto picked up where it left off after the engine restarted.");
+    expect(took).toContain('"data-testid":"restart-note"');
+    expect(await drawn({ ...stopped(false), state: "running" })).toBe("null");
     const { renderer } = mount(recovered({ outcome: "resumed" }, "completed"));
-    expect(renderer.root.findAllByProps({ "data-testid": "restart-note" }).map(words)).toEqual([
-      "Otto picked up where it left off after the engine restarted.",
-    ]);
     expect(renderer.root.findAllByProps({ "data-testid": "stop-note" })).toHaveLength(0);
     renderer.unmount();
-    const waiting = create(
-      createElement(ResumedNote, { run: { ...stopped(false), state: "running" }, bot: OTTO }),
-    );
-    expect(waiting.toJSON()).toBeNull();
   });
 });
 

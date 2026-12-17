@@ -1093,6 +1093,8 @@ function TranscriptView({
   for (const [index, item] of items.entries()) {
     const start = rows.length;
     if (exchanges.length) addExchanges(index);
+    const resumed = live.resumedBefore.get(item.id);
+    if (resumed) rows.push(resumed);
     // A skill note folded into its run's line is drawn there (F-560).
     if (live.folded.has(item.id)) {
       earlier = [];
@@ -1411,6 +1413,11 @@ type LiveParts = {
   foot: ReactNode;
   /** Run endings, placed before the next message of yours, or at the end (`null`). */
   endingsBefore: Map<string | null, ReactNode[]>;
+  /**
+   * A run a restart put back that its agent took again says so before its reply's row, where its
+   * new attempt's work begins, by that row's id.
+   */
+  resumedBefore: Map<string, ReactNode>;
   /** History items that end a reply cut off by a stop or a failure. */
   incomplete: Set<string>;
   /** History items that only repeat a failed run's error, which its card already says. */
@@ -1466,6 +1473,7 @@ export function buildLive(
   const foot: ReactNode[] = [];
   const placed = new Set<string>();
   const endingsBefore = new Map<string | null, ReactNode[]>();
+  const resumedBefore = new Map<string, ReactNode>();
   const incomplete = new Set<string>();
   // Wherever the run's card is drawn, so search, which leaves out the same rows, agrees (#723).
   const echoes = new Set(saidErrorRows(transcript));
@@ -1515,6 +1523,14 @@ export function buildLive(
       continue;
     }
     const list = endingsBefore.get(at) ?? [];
+    // Before its reply's row, where its new attempt's work begins; with none drawn, among its ending.
+    if (run.recovery?.outcome === "resumed") {
+      const note = <ResumedNote key={`resumed-${run.id}`} run={run} bot={bot} />;
+      const reply = run.textItemId;
+      if (reply !== null && transcript.items.some((item) => item.id === reply))
+        resumedBefore.set(reply, note);
+      else list.push(note);
+    }
     if (callsWithoutRow(run, transcript.items)) {
       // No row of history draws its calls, so they come from the engine's record, in its place.
       engineRuns.push(run);
@@ -1594,7 +1610,7 @@ export function buildLive(
     if (run.messageId) bubble(run.messageId);
     const held = run === active || heldByEngine(run, transcript);
     // The live run a restart put back says so, once its agent took it, before its reply.
-    if (run === active && run.recovery?.outcome === "resumed")
+    if (run.recovery?.outcome === "resumed")
       foot.push(<ResumedNote key={`resumed-${run.id}`} run={run} bot={bot} />);
     if (held) {
       // The run's record, from the engine: its action cards, the cards at their calls,
@@ -1721,6 +1737,7 @@ export function buildLive(
     bot,
     foot,
     endingsBefore,
+    resumedBefore,
     incomplete,
     echoes,
     folded,

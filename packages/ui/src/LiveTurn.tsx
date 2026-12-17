@@ -334,16 +334,9 @@ export const RunEnding = memo(function RunEnding(props: {
   const { run } = props;
   const ended =
     (run.state === "completed" || run.state === "failed") && (run.handoffs?.length ?? 0) > 0;
-  if (!ended)
-    return (
-      <>
-        <ResumedNote run={run} bot={props.bot} />
-        <RunEndingCard {...props} />
-      </>
-    );
+  if (!ended) return <RunEndingCard {...props} />;
   return (
     <>
-      <ResumedNote run={run} bot={props.bot} />
       <RunEndingCard {...props} />
       <div className="turn-note" data-testid="handoff-note" data-run={run.id}>
         <span aria-hidden="true" />
