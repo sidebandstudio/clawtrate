@@ -36,10 +36,12 @@ export function endsOpen(dx: number, vx: number, open: boolean, width: number): 
 
 /** The back gesture uses the left edge of the pane that owns Back. */
 export function isBackSwipe(x: number, dx: number, dy: number): boolean {
+  "worklet";
   return x >= 0 && x <= 24 && dx > 0 && isSwipe(dx, dy);
 }
 
 export function backOffset(dx: number, width: number): number {
+  "worklet";
   return Math.min(width, Math.max(0, dx));
 }
 
