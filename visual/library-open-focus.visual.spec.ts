@@ -21,6 +21,11 @@ const ring = (element: Locator) =>
     };
   });
 
+/** The Library with the PDFs a task changed, on the engine (as library-pdf-open has it). */
+const COVERS = `scene=main&${OTTO_DISK}&panel=open&tab=files&files=covers&wifi=off`;
+const coverRow = (page: Page, name: string) =>
+  page.getByRole("button", { name: new RegExp(`^${name.replace(".", "\\.")},`) });
+
 /** The preview of the file open in the Files tab. */
 const preview = (page: Page) => filesPanel(page).locator(".reader-body");
 
@@ -262,5 +267,95 @@ test.describe("opening a file in the Library", () => {
       [edge.x + edge.width - 1, edge.y + edge.height / 2],
     );
     expect(hit).toBe(true);
+  });
+
+  test("under forced colours, a name the keyboard reaches has a visible outline", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ forcedColors: "active" });
+    await openFixture(page, `${FILES}&files=kinds`);
+    await listed(page);
+    await filesPanel(page)
+      .getByRole("button", { name: "Otto's workspace, all files, by folder" })
+      .focus();
+    await page.keyboard.press("Enter");
+    await filesPanel(page).locator('[data-row="folder:data"]').focus();
+    await page.keyboard.press("Enter");
+    const name = filesPanel(page).getByRole("heading", { name: "data" });
+    await expect(name).toBeFocused();
+    const drawn = await ring(name);
+    expect(drawn.visible).toBe(true);
+    expect(drawn.outline).not.toBe("none");
+  });
+
+  test("a file that fails after its preview took focus gives focus to Back, and Ctrl+[ closes it", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed`);
+    const opener = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("voice-note.wav", { exact: true }) })
+      .locator(".bot-file-open");
+    await opener.click();
+    const handed = page.getByTestId("artifact-reader");
+    await expect(handed.getByTestId("artifact-cannot")).toBeVisible();
+    const back = handed.locator(".files-head > .icon-button").first();
+    await expect(back).toBeFocused();
+    await page.keyboard.press("Control+BracketLeft");
+    await expect(handed).toHaveCount(0);
+  });
+
+  test("a file that fails after the person moved focus leaves focus where they put it", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed`);
+    const opener = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("voice-note.wav", { exact: true }) })
+      .locator(".bot-file-open");
+    await opener.click();
+    const tab = page.getByRole("tab", { name: "Library" });
+    await tab.focus();
+    const handed = page.getByTestId("artifact-reader");
+    await expect(handed.getByTestId("artifact-cannot")).toBeVisible();
+    await expect(tab).toBeFocused();
+  });
+
+  test("a workspace PDF that fails after its preview took focus gives focus to Back, and Ctrl+[ closes it", async ({
+    page,
+  }) => {
+    await openFixture(page, `${COVERS}`);
+    await coverRow(page, "draft.pdf").click();
+    const reader = page.getByTestId("file-reader");
+    await expect(reader.getByTestId("reader-cannot")).toBeVisible();
+    const back = reader.locator(".files-head > .icon-button").first();
+    await expect(back).toBeFocused();
+    await page.keyboard.press("Control+BracketLeft");
+    await expect(reader).toHaveCount(0);
+  });
+
+  test("a workspace PDF that fails after the person moved focus leaves it where they put it", async ({
+    page,
+  }) => {
+    await openFixture(page, `${COVERS}`);
+    await coverRow(page, "draft.pdf").click();
+    const tab = page.getByRole("tab", { name: "Library" });
+    await tab.focus();
+    await expect(page.getByTestId("file-reader").getByTestId("reader-cannot")).toBeVisible();
+    await expect(tab).toBeFocused();
+  });
+
+  test("a workspace PDF that draws keeps its preview's focus, and one with nothing to show gives it to Back", async ({
+    page,
+  }) => {
+    await openFixture(page, `${COVERS}`);
+    await coverRow(page, "quarterly.pdf").click();
+    const reader = page.getByTestId("file-reader");
+    await expect(reader.locator(".pdf-page[data-drawn]")).toHaveCount(1, { timeout: 20_000 });
+    await expect(reader.locator(".reader-body")).toBeFocused();
+    await reader.getByRole("button", { name: /^Back/ }).click();
+    await coverRow(page, "scan.pdf").click();
+    await expect(reader.getByTestId("reader-cannot")).toBeVisible();
+    await expect(reader.locator(".files-head > .icon-button").first()).toBeFocused();
   });
 });

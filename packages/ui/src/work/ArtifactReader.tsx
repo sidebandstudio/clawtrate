@@ -62,6 +62,7 @@ import {
 } from "./artifact.ts";
 import type { ArtifactBody, Kind, Preview } from "./artifact.ts";
 import { collectBytes } from "./content.ts";
+import { backOf, useFocusAfterLoss } from "./open-focus.ts";
 import { useCopyForm } from "./copy-form.ts";
 import { parseOffThread, readMarkdownPhase } from "./markdown-preview.ts";
 import { downloadBytes } from "./download.ts";
@@ -349,6 +350,9 @@ export function ArtifactReader({
   const [actionNote, setActionNote] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  // A preview that goes while it has focus (a file that fails after it was drawn): focus to Back,
+  // or to the reader itself in the reading view, which has no head.
+  useFocusAfterLoss(bodyRef, () => backOf(headingRef.current) ?? (wide ? rootRef.current : null));
   const content = phase.status === "content" ? phase : null;
   // A Markdown file's clean form for Copy, built off the page's thread once it is open.
   const copyForm = useCopyForm(content?.body === "markdown" ? content.text : null);

@@ -1,6 +1,7 @@
 // The reader (work-pane.md, sections 6 to 9): a file's name, its facts, its
 // views, and every state the gateway's limits produce, each with its reason.
 
+import { backOf, useFocusAfterLoss } from "./open-focus.ts";
 import { useReading } from "./reading.ts";
 import {
   toBase64,
@@ -144,6 +145,8 @@ export function Reader({
   }, [shown]);
   const generation = useRef(0);
   const bodyRef = useRef<HTMLDivElement>(null);
+  // A preview that goes while it has focus (a PDF that fails after it was drawn): focus to Back.
+  useFocusAfterLoss(bodyRef, () => backOf(headingRef.current));
 
   /** Read the file again; `then` hears whether its bytes changed. */
   // The reader is keyed by its file: the source it was opened with is the one it reads.

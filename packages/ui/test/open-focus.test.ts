@@ -2,7 +2,14 @@
 // nothing to show, nothing yet while it loads; and never away from where a person moved it.
 
 import { describe, expect, it } from "vitest";
-import { BACK, LOADING, mayMoveFocus, openedFocus, PREVIEW } from "../src/work/open-focus.ts";
+import {
+  BACK,
+  LOADING,
+  lostWith,
+  mayMoveFocus,
+  openedFocus,
+  PREVIEW,
+} from "../src/work/open-focus.ts";
 
 /** A level's root holding the parts named, each a stand-in element. */
 function root(parts: string[]) {
@@ -67,5 +74,20 @@ describe("moving focus for an open", () => {
   it("leaves it anywhere outside the Work pane, pressed or not", () => {
     expect(mayMoveFocus(element("INPUT"), opened(false))).toBe(false);
     expect(mayMoveFocus(element("INPUT"), { ...opened(false), pane: null })).toBe(false);
+  });
+});
+
+describe("a preview that goes while it has focus", () => {
+  const preview = element("DIV");
+
+  it("lost focus with it when it was the last to take focus and nothing has focus now", () => {
+    expect(lostWith(preview, preview, null)).toBe(true);
+    expect(lostWith(preview, preview, element("BODY"))).toBe(true);
+  });
+
+  it("took none with it when focus was put elsewhere since, or something has focus now", () => {
+    const tab = element("BUTTON");
+    expect(lostWith(preview, tab, element("BODY"))).toBe(false);
+    expect(lostWith(preview, preview, tab)).toBe(false);
   });
 });

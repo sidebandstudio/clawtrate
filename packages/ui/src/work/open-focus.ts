@@ -1,6 +1,14 @@
 // Where focus goes when a file opens in the Library: its preview, never its name. The preview is
 // drawn once the file has loaded, so until then there is nowhere to go yet; a file that ends with
-// nothing to show (it failed, or can't be shown) gives focus to Back instead.
+// nothing to show (it failed, or can't be shown) gives focus to Back instead. A preview that goes
+// while it has focus (the file fails late) gives focus to Back too, so the Library's keys work.
+
+import { useLayoutEffect, useRef, type RefObject } from "react";
+
+/** The last element that took focus in the window: a removed one takes none after it. */
+let lastFocused: Element | null = null;
+if (typeof document !== "undefined")
+  document.addEventListener("focusin", (event) => (lastFocused = event.target as Element), true);
 
 /** The part of the DOM the choice reads: a level's root. */
 export interface OpenedRoot {
@@ -48,3 +56,33 @@ export function mayMoveFocus(active: Element | null, opened: OpenedFocus): boole
   if (active === opened.atOpen || active === opened.holder) return true;
   return !opened.pressed && opened.pane !== null && opened.pane.contains(active);
 }
+
+/**
+ * Whether focus went with `lost`, an element no longer in the page: it was the last to take focus,
+ * and nothing has focus now. Focus the person put anywhere else since is theirs.
+ */
+export function lostWith(lost: Element, last: Element | null, active: Element | null): boolean {
+  return last === lost && (active === null || active.tagName === "BODY");
+}
+
+/**
+ * A reader's preview that goes while it has focus (its file failed after it was drawn) gives focus
+ * to `fallback`: the head's Back, or the reader itself where it has no head.
+ */
+export function useFocusAfterLoss(
+  bodyRef: RefObject<HTMLElement | null>,
+  fallback: () => HTMLElement | null | undefined,
+): void {
+  const shown = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const was = shown.current;
+    shown.current = bodyRef.current;
+    if (!was || was === bodyRef.current || was.isConnected) return;
+    if (lostWith(was, lastFocused, document.activeElement))
+      fallback()?.focus({ preventScroll: true });
+  });
+}
+
+/** The Back of the head a file's name is in. */
+export const backOf = (name: Element | null) =>
+  name?.closest(".files-head")?.querySelector<HTMLElement>(":scope > .icon-button") ?? null;
