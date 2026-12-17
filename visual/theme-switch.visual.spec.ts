@@ -55,20 +55,52 @@ const animationOf = (page: Page, selector: string) =>
     .evaluate((element) => getComputedStyle(element).animationName);
 
 /**
- * The header's picture layers: the print that draws it, and the sky a wide photo spreads behind
- * the print (a stand-in, as no gallery theme has a wide photo).
+ * Whether the header's picture layers and title fade in: the print that draws the picture, the sky
+ * a wide photo spreads behind it (a stand-in, as no gallery theme has a wide photo), and the title.
+ * The fade alternates between two names of the same fade, so a second switch starts it again.
  */
-const pictureFade = (page: Page) =>
+const headerFade = (page: Page) =>
   page.locator(".td-header").evaluate((header) => {
     const sky = document.createElement("img");
     sky.className = "td-wide-sky";
-    header.prepend(sky);
-    const fades = [header.querySelector(":scope > .ap-print")!, sky].map(
-      (layer) => getComputedStyle(layer).animationName,
+    header.append(sky);
+    const layers = [
+      header.querySelector(":scope > .ap-print")!,
+      sky,
+      header.querySelector(".td-header-words strong")!,
+    ];
+    const fades = layers.map((layer) =>
+      getComputedStyle(layer).animationName.startsWith("td-print") ? "fade" : "none",
     );
     sky.remove();
     return fades;
   });
+const NO_FADE = ["none", "none", "none"];
+const FADE = ["fade", "fade", "fade"];
+
+/** The header's fades running now, on its print and on its title. */
+const headerRunning = (page: Page) =>
+  page
+    .locator(".td-header")
+    .evaluate((header) =>
+      [
+        header.querySelector(":scope > .ap-print")!,
+        header.querySelector(".td-header-words strong")!,
+      ].map(
+        (layer) =>
+          layer
+            .getAnimations()
+            .filter(
+              (each) =>
+                each.playState === "running" &&
+                (each as CSSAnimation).animationName.startsWith("td-print"),
+            ).length,
+      ),
+    );
+
+/** The header's mark for a theme or mode switch, which starts its fade. */
+const headerMark = (page: Page) =>
+  page.evaluate(() => document.documentElement.dataset.themeSwitch ?? null);
 
 async function appearance(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
@@ -81,20 +113,24 @@ async function appearance(page: Page) {
 const use = (page: Page, name: string) =>
   page.getByRole("button", { name: `Use ${name}`, exact: true });
 
-/** The page's clock stepped, a frame at a time, until the switch class is gone. */
+const stillSwitching = async (page: Page) =>
+  (await switching(page)) || (await headerMark(page)) !== null;
+
+/** The page's clock stepped, a frame at a time, until the switch class and header mark are gone. */
 async function settle(page: Page) {
   let steps = 0;
-  while ((await switching(page)) && steps < 200) {
+  while ((await stillSwitching(page)) && steps < 200) {
     await page.clock.runFor(STEP);
     steps++;
   }
-  expect(await switching(page)).toBe(false);
+  expect(await stillSwitching(page)).toBe(false);
   return steps;
 }
 
 async function throttle(page: Page, rate: number) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+  return cdp;
 }
 
 test.describe("the theme switch", () => {
@@ -111,7 +147,7 @@ test.describe("the theme switch", () => {
       // First paint at launch, and opening Appearance, switch nothing.
       expect(await counts(page)).toEqual({ seen: 0, cleared: 0 });
       expect(await colourFade(page, ".rail")).toBe("0s");
-      expect(await pictureFade(page)).toEqual(["none", "none"]);
+      expect(await headerFade(page)).toEqual(NO_FADE);
 
       await use(page, "Downtown").click();
       await expect(use(page, "Downtown")).toHaveAttribute("aria-pressed", "true");
@@ -124,14 +160,13 @@ test.describe("the theme switch", () => {
         "data-scene",
         "city",
       );
-      expect(await pictureFade(page)).toEqual(["td-print-in", "td-print-in"]);
-      expect(await animationOf(page, ".td-header-words strong")).toBe("td-print-in");
+      expect(await headerFade(page)).toEqual(FADE);
       expect(await animationOf(page, ".ap-tick")).toBe("ap-mark-in");
 
       await settle(page);
       expect(await counts(page)).toEqual({ seen: 1, cleared: 1 });
       expect(await colourFade(page, ".rail")).toBe("0s");
-      expect(await pictureFade(page)).toEqual(["none", "none"]);
+      expect(await headerFade(page)).toEqual(NO_FADE);
 
       // A mode is a switch too.
       await page
@@ -143,8 +178,84 @@ test.describe("the theme switch", () => {
         "light",
       );
       expect(await switching(page)).toBe(true);
+      expect(await headerFade(page)).toEqual(FADE);
       await settle(page);
       expect(await counts(page)).toEqual({ seen: 2, cleared: 2 });
+
+      // Your messages' colour fades the colours, but the header shows the same theme: it stays.
+      const neutral = page
+        .getByRole("radiogroup", { name: "Your messages" })
+        .getByRole("radio", { name: "Neutral" });
+      await neutral.click();
+      await expect(neutral).toBeChecked();
+      expect(await switching(page)).toBe(true);
+      expect(await colourFade(page, ".rail")).toBe("0.16s");
+      expect(await headerFade(page)).toEqual(NO_FADE);
+      await settle(page);
+      expect(await counts(page)).toEqual({ seen: 3, cleared: 3 });
+    });
+
+    test(`a quick mode change on the same theme starts the header's fade again at ${rate}x CPU`, async ({
+      page,
+    }) => {
+      test.slow(rate === 30, "at 30x CPU throttle");
+      await watchRoot(page);
+      await openFixture(page, SCENE);
+      await appearance(page);
+      const cdp = await throttle(page, rate);
+      // Every animation holds its first frame, so what runs can be read without a race.
+      await cdp.send("Animation.enable");
+      await cdp.send("Animation.setPlaybackRate", { playbackRate: 0 });
+      await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+      const finish = () =>
+        page.locator(".td-header").evaluate((header) => {
+          for (const each of header.getAnimations({ subtree: true }))
+            if ((each as CSSAnimation).animationName?.startsWith("td-print")) each.finish();
+        });
+      await use(page, "Iris").click();
+      await expect(page.locator(".td-header strong")).toHaveText("Iris");
+      expect(await headerRunning(page)).toEqual([1, 1]);
+      const modes = page.getByRole("radiogroup", { name: "Appearance" });
+      for (const mode of ["light", "dark"] as const) {
+        await finish();
+        expect(await headerRunning(page)).toEqual([0, 0]);
+        await modes.getByRole("radio", { name: mode === "light" ? "Light" : "Dark" }).click();
+        await expect(page.locator(".td-header canvas.ap-print")).toHaveAttribute("data-mode", mode);
+        // Still the one window, and a new fade on the picture and on the title.
+        expect(await counts(page)).toEqual({ seen: 1, cleared: 0 });
+        expect(await headerRunning(page)).toEqual([1, 1]);
+      }
+      await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+      await settle(page);
+      expect(await counts(page)).toEqual({ seen: 1, cleared: 1 });
+    });
+
+    test(`a copy of the theme in use fades no colour, and its title comes in at ${rate}x CPU`, async ({
+      page,
+    }) => {
+      test.slow(rate === 30, "at 30x CPU throttle");
+      await watchRoot(page);
+      await openFixture(page, SCENE);
+      await appearance(page);
+      await throttle(page, rate);
+      await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+      await use(page, "Ocean").click();
+      await expect(use(page, "Ocean")).toHaveAttribute("aria-pressed", "true");
+      await settle(page);
+      expect(await counts(page)).toEqual({ seen: 1, cleared: 1 });
+
+      await page.getByRole("button", { name: "Options for Ocean" }).click();
+      await page.getByRole("menuitem", { name: "Duplicate" }).click();
+      await expect(use(page, "Ocean copy")).toHaveAttribute("aria-pressed", "true");
+      await expect(page.locator(".td-header strong")).toHaveText("Ocean copy");
+      // The same colours: nothing fades but the header, which shows a new theme.
+      expect(await switching(page)).toBe(false);
+      for (const surface of [".rail", ".settings-pane", ".ap-choose"])
+        expect(await colourFade(page, surface), surface).toBe("0s");
+      expect(await headerFade(page)).toEqual(FADE);
+      await settle(page);
+      expect(await headerFade(page)).toEqual(NO_FADE);
+      expect(await counts(page)).toEqual({ seen: 1, cleared: 1 });
     });
 
     test(`a hover, the same theme again or a picture size switches nothing at ${rate}x CPU`, async ({
@@ -225,8 +336,7 @@ test.describe("the theme switch", () => {
       await expect(page.locator(".td-header strong")).toHaveText("Downtown");
       expect(await switching(page)).toBe(false);
       expect(await colourFade(page, ".rail")).toBe("0s");
-      expect(await pictureFade(page)).toEqual(["none", "none"]);
-      expect(await animationOf(page, ".td-header-words strong")).toBe("none");
+      expect(await headerFade(page)).toEqual(NO_FADE);
       expect(await animationOf(page, ".ap-tick")).toBe("none");
       await page.clock.runFor(STEP * 20);
       expect(await counts(page)).toEqual({ seen: 0, cleared: 0 });

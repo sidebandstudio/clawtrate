@@ -326,17 +326,33 @@ describe("the appearance store", () => {
       store.previewTheme(null);
       expect(switching()).toBe(false);
 
+      // A theme, then a mode inside its window: the window starts again, and so does the header's
+      // fade, under the other mark.
+      const header = () => page.dataset.themeSwitch;
       store.chooseTheme("downtown");
       expect(switching()).toBe(true);
+      expect(header()).toBe("a");
       vi.advanceTimersByTime(SWITCHING_MS - 1);
       store.chooseMode("light");
+      expect(header()).toBe("b");
       vi.advanceTimersByTime(SWITCHING_MS - 1);
       expect(switching()).toBe(true);
       vi.advanceTimersByTime(1);
       expect(switching()).toBe(false);
+      expect(header()).toBeUndefined();
+
+      // Your messages' colour fades the colours only; a copy of the theme in use, its header only.
+      store.chooseBubbles("neutral");
+      expect([switching(), header()]).toEqual([true, undefined]);
+      vi.advanceTimersByTime(SWITCHING_MS);
+      expect(store.duplicateTheme("downtown")).toMatchObject({ name: "Downtown copy" });
+      expect(store.shownTheme().name).toBe("Downtown copy");
+      expect([switching(), header()]).toEqual([false, "a"]);
+      vi.advanceTimersByTime(SWITCHING_MS);
+      expect([switching(), header()]).toEqual([false, undefined]);
 
       still = true;
-      store.chooseTheme("ocean");
+      store.chooseTheme("iris");
       expect(switching()).toBe(false);
     } finally {
       vi.useRealTimers();

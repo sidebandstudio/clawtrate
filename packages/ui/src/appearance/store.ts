@@ -155,7 +155,7 @@ export type AppearanceHost = {
   search(): string;
   systemLight(): boolean;
   onSystemChange(listener: () => void): () => void;
-  /** Whether the person asked for less motion; with no answer, a switch doesn't fade. */
+  /** Whether the person asked for less motion; with no answer, nothing fades. */
   stillMotion?(): boolean;
   root(): {
     dataset: Record<string, string | undefined>;
@@ -165,7 +165,7 @@ export type AppearanceHost = {
   } | null;
 };
 
-/** The root's class while a theme or mode switch fades its colours, and for how long. */
+/** The root's class while a switch fades the colours it paints, and for how long. */
 export const SWITCHING_CLASS = "ts-switching";
 export const SWITCHING_MS = 245;
 
@@ -335,8 +335,10 @@ export function createAppearanceStore(host: AppearanceHost) {
   const listeners = new Set<() => void>();
   const backgroundListeners = new Set<(color: string) => void>();
   let painted: string[] = [];
-  /** What the last paint showed: the theme, the appearance, your messages and the colours. */
-  let shownLook: string | null = null;
+  /** The colours the last paint showed: the appearance, your messages and the painted values. */
+  let shownColours: string | null = null;
+  /** The theme the last paint showed, in its appearance and with its own colours. */
+  let shownTheme: string | null = null;
   let switchTimer: ReturnType<typeof setTimeout> | undefined;
   /** The background last given to the background listeners. */
   let given: string | null = null;
@@ -507,16 +509,29 @@ export function createAppearanceStore(host: AppearanceHost) {
     const tokens = Object.fromEntries(
       Object.entries(tokensFor(at, side, theme)).filter(([, value]) => paintable(value)),
     );
-    const look = JSON.stringify([theme.id, side, at.bubbles, tokens]);
-    if (switched && shownLook !== null && look !== shownLook && !host.stillMotion?.()) {
-      const classes = root.classList;
-      if (classes) {
-        clearTimeout(switchTimer);
-        classes.add(SWITCHING_CLASS);
-        switchTimer = setTimeout(() => classes.remove(SWITCHING_CLASS), SWITCHING_MS);
-      }
+    const colours = JSON.stringify([side, at.bubbles, tokens]);
+    const themeShown = JSON.stringify([theme.id, side, theme[side]]);
+    const recoloured = colours !== shownColours;
+    const rethemed = themeShown !== shownTheme;
+    if (
+      switched &&
+      shownColours !== null &&
+      (recoloured || rethemed) &&
+      !(host.stillMotion?.() ?? true)
+    ) {
+      clearTimeout(switchTimer);
+      // The colours fade only when what is painted changes.
+      if (recoloured) root.classList?.add(SWITCHING_CLASS);
+      // The header's picture and title come in for a theme or mode switch. The mark alternates, so
+      // each switch starts their fade again, even for a layer that stays.
+      if (rethemed) root.dataset.themeSwitch = root.dataset.themeSwitch === "a" ? "b" : "a";
+      switchTimer = setTimeout(() => {
+        root.classList?.remove(SWITCHING_CLASS);
+        delete root.dataset.themeSwitch;
+      }, SWITCHING_MS);
     }
-    shownLook = look;
+    shownColours = colours;
+    shownTheme = themeShown;
     for (const name of painted) if (!(name in tokens)) root.style.removeProperty(name);
     for (const [name, value] of Object.entries(tokens)) root.style.setProperty(name, value);
     painted = Object.keys(tokens);
