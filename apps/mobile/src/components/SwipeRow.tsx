@@ -1,3 +1,11 @@
+// A row that a sideways swipe slides aside to show its actions (F-244, F-399), on the native
+// gesture handler, with the row moving on the UI thread. The row takes the touch only once it goes
+// mostly sideways (`isSwipe`), so a tap, a hold and Home's scrolling stay the row's and the list's;
+// once taken, it keeps it. One row is open at a time, which Home decides (`open`). With Reduce
+// Motion on, the row doesn't follow the finger and nothing slides: the actions are there at once
+// when the swipe ends far enough. The actions are drawn only while they can be seen; VoiceOver has
+// the same choices as the row's actions (components/BotActions.tsx).
+
 import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import {
@@ -6,14 +14,15 @@ import {
   State,
   usePanGesture,
 } from "react-native-gesture-handler";
-import Animated, {
-  clamp,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-} from "react-native-reanimated";
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
-import { endsOpen, SWIPE_ACTION_WIDTH, SWIPE_SLOP } from "../presentation/swipe.ts";
+import {
+  endsOpen,
+  isSwipe,
+  SWIPE_ACTION_WIDTH,
+  SWIPE_SLOP,
+  swipeOffset,
+} from "../presentation/swipe.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { useReduceMotion } from "./motion.ts";
 import { Txt } from "./ui.tsx";
@@ -64,14 +73,14 @@ export function SwipeRow({
     onTouchesMove: ({ allTouches, handlerTag, state }) => {
       if (state === State.ACTIVE) return;
       const finger = allTouches[0]!;
-      const dx = Math.abs(finger.absoluteX - start.value.x);
-      const dy = Math.abs(finger.absoluteY - start.value.y);
-      if (dx > SWIPE_SLOP && dx > 2 * dy) GestureStateManager.activate(handlerTag);
-      else if (dy > SWIPE_SLOP) GestureStateManager.fail(handlerTag);
+      const dx = finger.absoluteX - start.value.x;
+      const dy = finger.absoluteY - start.value.y;
+      if (isSwipe(dx, dy)) GestureStateManager.activate(handlerTag);
+      else if (Math.abs(dy) > SWIPE_SLOP) GestureStateManager.fail(handlerTag);
     },
     onActivate: () => scheduleOnRN(setDragging, true),
     onUpdate: ({ absoluteX }) => {
-      if (!reduce) x.set(clamp(rest + absoluteX - start.value.x, -width, 0));
+      if (!reduce) x.set(swipeOffset(absoluteX - start.value.x, open, width));
     },
     onDeactivate: ({ absoluteX, velocityX, canceled }) => {
       scheduleOnRN(release, absoluteX - start.value.x, velocityX, canceled);
