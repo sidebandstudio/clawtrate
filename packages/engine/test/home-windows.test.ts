@@ -706,12 +706,13 @@ describe.runIf(process.platform === "win32")("the Windows home check on this com
     const folder = tempDir("home-windows-");
     const home = join(folder, "missing");
     const run = control.runWindowsPowerShell;
+    let device = "";
     const shell = vi
       .spyOn(control, "runWindowsPowerShell")
       .mockImplementation((script, values) =>
         run(
           script
-            .replace("$device.ToString()", "'\\??\\X:\\shared'")
+            .replace("$device.ToString()", `'${device}'`)
             .replace(
               "$attributes = [int][IO.File]::GetAttributes($p)",
               "throw 'unexpected path lookup'",
@@ -720,15 +721,18 @@ describe.runIf(process.platform === "win32")("the Windows home check on this com
         ),
       );
     onTestFinished(() => shell.mockRestore());
-    const { read, runs } = printedBy();
-    for (const use of ["serve", "reach"] as const) {
-      await expect(checkWindowsHome(home, use, read)).rejects.toThrow(
-        "drive that stands for a folder",
-      );
-    }
-    expect(runs.map(({ make }) => make)).toEqual([false, false]);
-    for (const { paths, lines } of runs) {
-      expect(lines).toEqual(paths.map((_, i) => String(i) + "|unread"));
+    // As `subst` maps a letter, and a letter defined straight onto a folder of a volume.
+    for (device of ["\\??\\X:\\shared", "\\Device\\HarddiskVolume9\\shared"]) {
+      const { read, runs } = printedBy();
+      for (const use of ["serve", "reach"] as const) {
+        await expect(checkWindowsHome(home, use, read)).rejects.toThrow(
+          "drive that stands for a folder",
+        );
+      }
+      expect(runs.map(({ make }) => make)).toEqual([false, false]);
+      for (const { paths, lines } of runs) {
+        expect(lines).toEqual(paths.map((_, i) => String(i) + "|unread"));
+      }
     }
     expect(existsSync(home)).toBe(false);
   });
