@@ -77,12 +77,14 @@ export function Providers({
   const shownRename = accounts.accounts.find((each) => each.id === renaming);
   const nameOf = (id: string) => redact(bots.find((bot) => bot.id === id)?.name ?? id);
   const signedOutNow = accounts.accounts.filter(needsSignIn);
-  // The engine gives a command only for an agent it starts no sign-in for.
-  const byHand = (engineAgents ?? []).flatMap(({ agent, signInCommand: command }) =>
-    command !== undefined && signedOutNow.some((account) => account.provider === agent)
+  // The engine gives a command only for an agent it starts no sign-in for. The command signs in the
+  // agent's own folder, so beside a named subscription it might not reach the one signed out.
+  const byHand = (engineAgents ?? []).flatMap(({ agent, signInCommand: command }) => {
+    const own = accounts.accounts.filter((account) => account.provider === agent);
+    return command !== undefined && own.length === 1 && needsSignIn(own[0]!)
       ? [{ agent, command }]
-      : [],
-  );
+      : [];
+  });
   return (
     <>
       <ScrollView

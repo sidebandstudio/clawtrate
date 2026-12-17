@@ -32,7 +32,7 @@ import {
   type DeviceSwitch,
 } from "../src/presentation/gateway-state.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
-import { UNCONFIRMED } from "../src/screens/Providers.tsx";
+import { SIGN_IN_ON_COMPUTER, UNCONFIRMED } from "../src/screens/Providers.tsx";
 import { Settings } from "../src/screens/Settings.tsx";
 import { Access } from "../src/components/Access.tsx";
 import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
@@ -1845,6 +1845,40 @@ describe("Providers in iPhone Settings on the engine", () => {
     expect(renderer.root.findAll((node) => node.props.testID === "providers-sign-in-kiro")).toEqual(
       [],
     );
+  });
+
+  it("#3064: a signed-out named subscription keeps the computer referral, since the command signs in another folder", () => {
+    const named = {
+      ...extra,
+      accounts: {
+        ...accounts,
+        accounts: [
+          account("claude:claude", {}),
+          account("claude:work", { label: "Work", ownSignIn: "not-signed-in" }),
+        ],
+        bindings: [],
+      },
+      engineAgents: [
+        { agent: "claude", state: "ready", signInCommand: "claude auth login" },
+      ] as EngineAgent[],
+    };
+    const { renderer } = settings(
+      vi.fn(async () => undefined),
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      named,
+    );
+    press(renderer, "providers-open");
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in" }))).toBe(
+      SIGN_IN_ON_COMPUTER,
+    );
+    expect(
+      renderer.root.findAll((node) => node.props.testID === "providers-sign-in-claude"),
+    ).toEqual([]);
   });
 
   it("F-476: renames an added subscription over the name it showed, and keeps a refusal's words", async () => {
