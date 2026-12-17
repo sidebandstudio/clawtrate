@@ -59,13 +59,87 @@ describe("the appearance store", () => {
       mode: "dark",
       light: "clawtrate",
       dark: "clawtrate",
-      extended: true,
+      extended: false,
+      extendedChoice: null,
       bubbles: "accent",
       sidebarPictures: "medium",
       saved: [],
     });
     expect(page.dataset).toMatchObject({ theme: "dark", palette: "clawtrate" });
     expect(page.style.size).toBe(0);
+  });
+
+  it("follows the gallery theme while Extended is unset, including a restart and Undo", () => {
+    const here = device({ panel: "closed" });
+    const page = here.host();
+    const store = createAppearanceStore(page.host);
+    store.start();
+    for (const theme of THEMES) {
+      store.chooseTheme(theme.id);
+      const enabled = theme.id !== "clawtrate";
+      expect(store.get().extended).toBe(enabled);
+      expect(createAppearanceStore(here.host().host).get().extended).toBe(enabled);
+      expect(here.storage.has("extended")).toBe(false);
+    }
+    store.chooseTheme("clawtrate");
+    expect(page.dataset.lookFont).toBeUndefined();
+    store.undoPick();
+    expect(store.get().extended).toBe(true);
+    store.chooseMode("light");
+    store.chooseBubbles("neutral");
+    expect(here.storage.has("extended")).toBe(false);
+  });
+
+  it("resolves an unset switch on the current side when the system changes", () => {
+    const here = device({ theme: "system", themes: JSON.stringify({ light: "ocean" }) });
+    const page = here.host();
+    const store = createAppearanceStore(page.host);
+    store.start();
+    expect(store.get().extended).toBe(false);
+    page.setSystem(true);
+    expect(store.get().extended).toBe(true);
+    expect(page.dataset.lookFont).toBeDefined();
+    page.setSystem(false);
+    expect(store.get().extended).toBe(false);
+    expect(page.dataset.lookFont).toBeUndefined();
+    expect(here.storage.has("extended")).toBe(false);
+  });
+
+  it("keeps explicit on and off across gallery picks, restarts and both directions of Undo", () => {
+    const here = device();
+    const store = createAppearanceStore(here.host().host);
+    store.chooseExtended(true);
+    store.chooseTheme("iris");
+    store.chooseTheme("clawtrate");
+    expect(here.storage.get("extended")).toBe("on");
+    expect(createAppearanceStore(here.host().host).get().extended).toBe(true);
+    store.chooseExtended(false);
+    store.chooseTheme("iris");
+    expect(here.storage.get("extended")).toBe("off");
+    expect(createAppearanceStore(here.host().host).get().extended).toBe(false);
+    store.undoPick();
+    store.undoPick();
+    expect(here.storage.get("extended")).toBe("on");
+    store.undoPick();
+    store.undoPick();
+    const toggle = store.picks()[0]!;
+    store.undoPick();
+    expect(here.storage.has("extended")).toBe(false);
+    expect(store.get().extended).toBe(false);
+    store.restorePick(toggle);
+    expect(here.storage.get("extended")).toBe("on");
+    expect(store.get().extended).toBe(true);
+  });
+
+  it("checks a new Studio theme before selecting it from plain Clawtrate", () => {
+    const here = device();
+    const { host } = here.host();
+    const store = createAppearanceStore(host);
+    host.checkScene = vi.fn(() => "Unreadable");
+    const kept = store.saveTheme({ ...THEMES[0]!, id: "", name: "Hill" }, "dark", "studio");
+    expect(kept).toEqual({ refused: "Unreadable" });
+    expect(store.get().saved).toEqual([]);
+    expect(here.storage.has("extended")).toBe(false);
   });
 
   it("keeps the sidebar picture size on this device", () => {
@@ -588,7 +662,7 @@ describe("checking wallpaper before a change", () => {
 });
 
 it("keeps Colors only and the Undo step when a wallpaper cannot be brought back", () => {
-  const { host } = device().host();
+  const { host } = device({ extended: "on" }).host();
   const store = createAppearanceStore(host);
   const studio = storeHost(store);
   studio.chooseExtended?.(false);
