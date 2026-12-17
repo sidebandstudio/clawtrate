@@ -289,6 +289,19 @@ describe("a restart after the engine was killed", () => {
         expect(source.turns).toMatchObject([
           { status: handoff === "background" ? "stopped" : "finished" },
         ]);
+        // What the restart did to the calling turn: a turn its handoff finished says nothing of a
+        // restart; one that went on after a background start is work whose outcome is unknown,
+        // its start no action left open.
+        if (handoff === "background") {
+          expect(source.turns[0]).toMatchObject({
+            failureKind: "engine-restarted",
+            recovery: { outcome: "unknown" },
+          });
+          expect(source.turns[0]!.recovery).not.toHaveProperty("action");
+        } else {
+          expect(source.turns[0]).not.toHaveProperty("recovery");
+          expect(source.turns[0]!.failureKind).toBeNull();
+        }
         expect(source.items).toMatchObject([{ status: "completed", startedTaskId: child }]);
         if (receipt !== "missing") expect(source.items[0]!.id).toBe("call");
         expect(
