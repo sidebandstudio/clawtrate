@@ -17,9 +17,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BotFiles, hostReadsSave } from "../src/BotFiles.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { WorkLinksContext, type WorkLinks } from "../src/work/links.tsx";
 import { noteRow, placeIn, placeOf, rowOf } from "../src/work/reader-steps.ts";
 import { NO_FILTER, type LibraryFilter } from "../src/work/library.ts";
 import {
+  deliveryParts,
   entryName,
   isDocument,
   sentCut,
@@ -400,5 +402,72 @@ describe("a document the bot sent in several formats, as the record says", () =>
     // The Word chip carries Word's mark, as the conversation's card does.
     expect(markup).toContain('data-kind="word"');
     expect(markup).toContain("1 earlier file");
+  });
+
+  describe("in the conversation, one message's formats are one card", () => {
+    const parts = (files: ChatFile[]) =>
+      deliveryParts(files).map((part) =>
+        "document" in part
+          ? { document: part.document.name, formats: part.files.map((each) => each.name) }
+          : part.file.name,
+      );
+    const rota = file("crew-rota.docx", "m");
+    const inOne = [pdf, rota, word].map((each) => ({ ...each, messageId: "m" }));
+
+    it("groups by the record's document only, at the first format's place, in the order sent", () => {
+      expect(parts(inOne)).toEqual([
+        { document: "Trail report", formats: ["trail-report.pdf", "trail-report.docx"] },
+        "crew-rota.docx",
+      ]);
+    });
+
+    it("leaves a document named on one file alone, and like names with no document, as files", () => {
+      expect(parts([pdf, alike])).toEqual(["trail-report.pdf", "trail-report.md"]);
+      expect(parts([file("report.pdf", "m"), file("report.docx", "m")])).toEqual([
+        "report.pdf",
+        "report.docx",
+      ]);
+    });
+
+    const draw = (files: ChatFile[], links: WorkLinks | null) =>
+      renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: {
+            getState: () => ({ connection: { gatewayId: "engine-a", target: 1, engine: true } }),
+          } as unknown as ClawtrateBridge,
+          children: createElement(WorkLinksContext.Provider, {
+            value: links,
+            children: createElement(BotFiles, { taskKey: KEY, files }),
+          }),
+        }),
+      );
+
+    it("draws the cover kept from the keyboard, the name, a chip per format with its size, and the chevron; no Save", () => {
+      const markup = draw(inOne, { openArtifact: () => {} } as unknown as WorkLinks);
+      const card = markup.slice(
+        markup.indexOf('data-testid="bot-document"'),
+        markup.indexOf('data-testid="bot-file"'),
+      );
+      const order = [
+        'tabindex="-1" aria-label="Preview Trail report"',
+        ">Trail report</button>",
+        'aria-label="Preview trail-report.pdf from chat" title="2 KB"',
+        'aria-label="Preview trail-report.docx from chat" title="2 KB"',
+        'aria-label="Open Trail report in the panel"',
+      ].map((part) => card.indexOf(part));
+      expect(order.every((at) => at >= 0)).toBe(true);
+      expect([...order].sort((a, b) => a - b)).toEqual(order);
+      expect(card).toContain('data-kind="word"');
+      expect(card).not.toContain("Save");
+      // The file of no document keeps its own card, Save included.
+      expect(markup.match(/data-testid="bot-file"/g)).toHaveLength(1);
+      expect(markup).toContain('aria-label="Save crew-rota.docx"');
+    });
+
+    it("with no Work pane to open them in, each format keeps its own card and Save", () => {
+      const markup = draw(inOne, null);
+      expect(markup).not.toContain("bot-document");
+      expect(markup.match(/data-testid="bot-file"/g)).toHaveLength(3);
+    });
   });
 });

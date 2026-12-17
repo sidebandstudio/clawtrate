@@ -173,3 +173,37 @@ export function shownSent(entries: readonly SentEntry[], filter: LibraryFilter):
     ? kept.sort((a, b) => entryName(a).localeCompare(entryName(b), undefined, { numeric: true }))
     : kept;
 }
+
+/** One part of a message's files as its card shows them: a file, or a document of several. */
+export type DeliveryPart =
+  | { file: ChatFile }
+  | { document: { id: string; name: string }; files: ChatFile[] };
+
+/**
+ * One message's files as the conversation draws them: the files the record says are one document
+ * (`ChatFile.document`) together, at the place of the first, in the order sent; every other file
+ * as itself. A document named on one file alone is that file. Nothing is grouped by a name, and
+ * nothing across messages.
+ */
+export function deliveryParts(files: readonly ChatFile[]): DeliveryPart[] {
+  const byId = new Map<string, ChatFile[]>();
+  for (const file of files) {
+    const id = file.document?.id;
+    if (id === undefined) continue;
+    const formats = byId.get(id);
+    if (formats) formats.push(file);
+    else byId.set(id, [file]);
+  }
+  const placed = new Set<string>();
+  const parts: DeliveryPart[] = [];
+  for (const file of files) {
+    const document = file.document;
+    const formats = document && byId.get(document.id);
+    if (!document || !formats || formats.length < 2) parts.push({ file });
+    else if (!placed.has(document.id)) {
+      placed.add(document.id);
+      parts.push({ document, files: formats });
+    }
+  }
+  return parts;
+}
