@@ -28,6 +28,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { pushKindOf } from "../src/devices/push.ts";
 import {
   BOT_MIN_EVERY_MS,
   botEffectHandlers,
@@ -39,6 +40,7 @@ import {
   Live,
   MAX_BOT_CHECKINS,
   MAX_TASK_CHAIN,
+  MAX_TASK_FILE_BYTES,
   MAX_TASKS_PER_TURN,
   MAX_TOOL_RESULT_CHARS,
   MAX_WAITING_CALLS,
@@ -103,6 +105,7 @@ async function engine(
     picture?: () => Promise<void>;
     /** The agent takes the engine's receipts on its calls (`engineReceipts`). */
     receipts?: boolean;
+    canSteer?: boolean;
   } = {},
 ) {
   const path = recordPath();
@@ -114,6 +117,7 @@ async function engine(
   const held: (() => void)[] = [];
   const agent = new ScriptedAgent({
     turns: Array.from({ length: 10 }, () => HOLD),
+    capabilities: { canSteer: options.canSteer ?? false },
     clock: {
       sleep: () =>
         released ? Promise.resolve() : new Promise<void>((resolve) => held.push(resolve)),
@@ -851,13 +855,146 @@ describe("tools for agents", () => {
     expect(turns.map((turn) => turn.status)).toEqual(["finished", "finished"]);
   });
 
+  it("F-587: requires a delivery choice and closes the starting turn even when the program loses the receipt", async () => {
+    const e = await engine();
+    const { taskId, token, input } = await e.working();
+    const { call } = await e.client(token);
+    expect(input.instructions).toContain("Give it the whole job");
+    expect((await call("start_task", { message: "Ambiguous" })).error).toBe(true);
+    expect((await call("start_task", { message: " ", handoff: "here" })).error).toBe(true);
+    const result = await call("start_task", { message: "Work here only", handoff: "here" });
+    expect(result.error).toBe(false);
+    const child = /^Started task (\S+)\./.exec(result.text)![1]!;
+    // The session still awaits its receipt. No parallel call may start a second task.
+    expect(await call("start_task", { message: "Duplicate", handoff: "here" })).toEqual({
+      text: "This turn handed off its work.",
+      error: true,
+    });
+    expect((await call("read_task", { task_id: child })).error).toBe(true);
+    const next = await e.client(await e.sessionOf(child));
+    // The bot's brief cannot hand itself straight back to another task.
+    expect((await next.call("start_task", { message: "Pass it on", handoff: "here" })).error).toBe(
+      true,
+    );
+    const ended = until(
+      e.record,
+      (event) => event.kind === "turn.ended" && event.taskId === taskId,
+    );
+    e.clock.advance(5000);
+    const ack = await ended;
+    expect(e.record.view((state) => pushKindOf(ack, state))).toBeUndefined();
+    const after = e.record.snapshot(taskId);
+    expect(after.turns).toMatchObject([{ status: "finished" }]);
+    expect(after.items).toMatchObject([
+      { engineTool: "start_task", status: "completed", startedTaskId: child },
+    ]);
+    expect(e.record.shell().tasks.filter((task) => task.startedBy?.taskId === taskId)).toHaveLength(
+      1,
+    );
+    const delivered = until(
+      e.record,
+      (event) => event.kind === "turn.ended" && event.taskId === child,
+    );
+    e.release();
+    await e.worker.drain();
+    const done = await delivered;
+    expect(e.record.view((state) => pushKindOf(done, state))).toBe("finished");
+    expect(e.record.snapshot(taskId).messages).toMatchObject([
+      { text: "Hello" },
+      { text: "Done", fromTask: child },
+    ]);
+    expect(e.record.snapshot(taskId).task?.unread).toBe(true);
+  });
+
+  it("F-587: a message arriving while the handoff receipt is in flight gets its own turn once", async () => {
+    const e = await engine({ canSteer: true });
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const result = await call("start_task", { message: "Write the report", handoff: "here" });
+    const child = /^Started task (\S+)\./.exec(result.text)![1]!;
+    await e.sessionOf(child);
+    const text = "What is on my calendar?";
+    const follow = e.commit("message.send", { taskId, text }).events[0]!;
+    expect(follow.payload.status).toBe("steered");
+    await vi.waitFor(() => expect(e.record.snapshot(taskId).turns[1]?.status).toBe("queued"));
+    expect(e.agent.steered).toEqual([]);
+    e.clock.advance(5000);
+    await vi.waitFor(() => expect(e.given).toContain(text));
+    e.release();
+    await e.worker.drain();
+    expect(e.given.filter((words) => words === text)).toHaveLength(1);
+    const after = e.record.snapshot(taskId);
+    expect(after.turns).toMatchObject([
+      { status: "finished" },
+      { status: "finished", messageId: follow.payload.messageId },
+    ]);
+    expect(after.messages.filter((message) => message.fromTask === child)).toHaveLength(1);
+  });
+
+  it("F-587: leaves files that cannot fit in the task and still returns the answer once", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    e.commit("file.send", {
+      taskId,
+      name: "full.txt",
+      type: "text/plain",
+      size: MAX_TASK_FILE_BYTES,
+      hash: "a".repeat(64),
+    });
+    const { call } = await e.client(token);
+    const result = await call("start_task", { message: "Write report", handoff: "here" });
+    const child = /^Started task (\S+)\./.exec(result.text)![1]!;
+    const run = await e.client(await e.sessionOf(child));
+    e.clock.advance(5000);
+    writeFileSync(join(e.root, "ada", "notes.txt"), "The notes.");
+    expect((await run.call("send_file", { path: "notes.txt" })).error).toBe(false);
+    e.release();
+    await e.worker.drain();
+    const turnId = e.record.snapshot(child).turns[0]!.id;
+    expect(e.commit("turn.end", { turnId, status: "finished" }).events).toEqual([]);
+    expect(e.record.snapshot(child).messages).toMatchObject([
+      { text: "Write report" },
+      { file: { name: "notes.txt" } },
+      { text: "Done" },
+    ]);
+    expect(e.record.snapshot(taskId).messages).toMatchObject([
+      { text: "Hello" },
+      { file: { name: "full.txt" } },
+      { text: "Done", fromTask: child },
+      { role: "system", text: expect.stringContaining("no room") },
+    ]);
+  });
+
+  for (const kind of ["task.archive", "task.delete"]) {
+    it(`does not deliver a task result to a conversation after ${kind}`, async () => {
+      const e = await engine();
+      const { taskId, token } = await e.working();
+      const { call } = await e.client(token);
+      const result = await call("start_task", { message: "Write report", handoff: "here" });
+      const child = /^Started task (\S+)\./.exec(result.text)![1]!;
+      await e.sessionOf(child);
+      e.clock.advance(5000);
+      expect(e.commit(kind, { taskId }).receipt.error).toBeNull();
+      e.release();
+      await e.worker.drain();
+      expect(e.record.snapshot(child).turns[0]?.status).toBe("finished");
+      expect(
+        e.record.view((state) => state.messages(taskId).filter((message) => message.fromTask)),
+      ).toEqual([]);
+    });
+  }
+
   it("starts tasks of its own bot, up to a limit a turn, and reads only its own", async () => {
     const e = await engine();
     const mine = await e.working("ada");
     const other = await e.working("bo");
     const { call } = await e.client(mine.token);
 
-    const started = await call("start_task", { message: "Write the notes", botId: "bo" });
+    const started = await call("start_task", {
+      handoff: "background",
+      message: "Write the notes",
+      botId: "bo",
+    });
     const newId = /^Started task (.+)\.$/.exec(started.text)?.[1] ?? "";
     const { task, messages } = e.record.snapshot(newId);
     expect(task).toMatchObject({
@@ -868,9 +1005,13 @@ describe("tools for agents", () => {
     expect(messages).toMatchObject([{ role: "person", text: "Write the notes" }]);
 
     for (let i = 1; i < MAX_TASKS_PER_TURN; i++) {
-      expect((await call("start_task", { message: `Task ${i}` })).error).toBe(false);
+      expect(
+        (await call("start_task", { handoff: "background", message: `Task ${i}` })).error,
+      ).toBe(false);
     }
-    expect(await call("start_task", { message: "One too many" })).toMatchObject({ error: true });
+    expect(
+      await call("start_task", { handoff: "background", message: "One too many" }),
+    ).toMatchObject({ error: true });
 
     const read = await call("read_task", { task_id: newId });
     expect(JSON.parse(read.text)).toMatchObject({
@@ -1084,7 +1225,9 @@ describe("tools for agents", () => {
     // At the chain's depth, no check-in is scheduled either.
     let token = mine.token;
     for (let depth = 1; depth <= 3; depth++) {
-      const next = await (await e.client(token)).call("start_task", { message: `Depth ${depth}` });
+      const next = await (
+        await e.client(token)
+      ).call("start_task", { handoff: "background", message: `Depth ${depth}` });
       token = await e.sessionOf(/^Started task (\S+)\.$/.exec(next.text)?.[1] ?? "");
     }
     const deepest = await (
@@ -1366,7 +1509,9 @@ describe("tools for agents", () => {
 
     // The person's task of Bo's runs, and Bo starts a task of its own from it.
     const bo = await e.working("bo");
-    const own = await (await e.client(bo.token)).call("start_task", { message: "Mine" });
+    const own = await (
+      await e.client(bo.token)
+    ).call("start_task", { handoff: "background", message: "Mine" });
     expect(own).toMatchObject({ error: false, text: expect.stringMatching(/^Started task /) });
     // So does a routine's run.
     const made = e.commit("checkin.create", {
@@ -1607,7 +1752,9 @@ describe("tools for agents", () => {
     const e = await engine();
     const { call } = await e.client((await e.working("ada")).token);
     for (let i = 1; i < MAX_TASKS_PER_TURN; i++) {
-      expect((await call("start_task", { message: `Task ${i}` })).error).toBe(false);
+      expect(
+        (await call("start_task", { handoff: "background", message: `Task ${i}` })).error,
+      ).toBe(false);
     }
     expect((await call("message_bot", { bot: "Bo", message: "Hi" })).error).toBe(false);
     const limit = `This turn has already started ${MAX_TASKS_PER_TURN} tasks, the most one turn may.`;
@@ -1615,7 +1762,10 @@ describe("tools for agents", () => {
       text: limit,
       error: true,
     });
-    expect(await call("start_task", { message: "One more" })).toEqual({ text: limit, error: true });
+    expect(await call("start_task", { handoff: "background", message: "One more" })).toEqual({
+      text: limit,
+      error: true,
+    });
   });
 
   it("brings a reply that came after the wait ended back to the task, with no turn, and gives it on the next turn", async () => {
@@ -1736,11 +1886,11 @@ describe("tools for agents", () => {
       call("message_bot", { bot: "Ada", message: "Hi" }),
       call("message_bot", { bot: "Zed", message: "Hi" }),
       call("message_bot", { bot: "Cy", message: "Hi" }),
-      call("start_task", { message: "   " }),
+      call("start_task", { handoff: "background", message: "   " }),
     ]);
     const calls = [
       await call("message_bot", { bot: "Bo", message: "Hi" }),
-      await call("start_task", { message: "Notes" }),
+      await call("start_task", { handoff: "background", message: "Notes" }),
     ];
     // Two sends that wait, the second made while the first waits; Bo's turns end, this one runs.
     const waiting = [
@@ -1751,8 +1901,11 @@ describe("tools for agents", () => {
     await vi.waitFor(() => expect(bo()).toHaveLength(4));
     await vi.waitFor(() => expect(e.held.length).toBeGreaterThan(2));
     for (const resolve of e.held.splice(1)) resolve();
-    calls.push(...(await Promise.all(waiting)), await call("start_task", { message: "Last" }));
-    const overLimit = await call("start_task", { message: "One too many" });
+    calls.push(
+      ...(await Promise.all(waiting)),
+      await call("start_task", { handoff: "background", message: "Last" }),
+    );
+    const overLimit = await call("start_task", { handoff: "background", message: "One too many" });
     expect([...refused, overLimit]).toEqual(
       Array.from({ length: 5 }, () => ({ error: true, links: [] })),
     );
@@ -1818,7 +1971,9 @@ describe("tools for agents", () => {
     const e = await engine();
     let token = (await e.working("ada")).token;
     for (let depth = 1; ; depth++) {
-      const next = await (await e.client(token)).call("start_task", { message: `Depth ${depth}` });
+      const next = await (
+        await e.client(token)
+      ).call("start_task", { handoff: "background", message: `Depth ${depth}` });
       if (depth > MAX_TASK_CHAIN) {
         expect(next.error).toBe(true);
         expect(next.text).toMatch(/chain of 3 tasks.*cannot start another/);
@@ -1918,6 +2073,57 @@ describe("tools for agents", () => {
     expect((await read((await read()).earlier)).messages.at(-1)?.text).toBe(expected);
   });
 
+  it("F-587: reads a whole long result and continues larger messages without losing text or access checks", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const read = async (args: Frame = {}) => {
+      const result = await call("read_task", args);
+      expect(result.error).toBe(false);
+      expect(result.text.length).toBeLessThanOrEqual(MAX_TOOL_RESULT_CHARS);
+      return (
+        JSON.parse(result.text) as {
+          messages: { text: string; message_id?: string; next_offset?: number }[];
+        }
+      ).messages;
+    };
+    const draft = "A page of text.\n".repeat(1200);
+    e.commit("turn.line", { taskId, text: draft });
+    expect((await read()).at(-1)?.text).toBe(draft);
+    const full = "x".repeat(READ_TASK_MESSAGE_CHARS - 1) + "🪴" + " \\ \n\t\u0001".repeat(21000);
+    e.commit("turn.line", { taskId, text: full });
+    e.commit("turn.line", { taskId, text: "After it" });
+    const part = (await read()).at(-2)!;
+    expect(part.next_offset).toBe(READ_TASK_MESSAGE_CHARS - 1);
+    const message_id = part.message_id!;
+    let next = part;
+    let joined = "";
+    for (;;) {
+      expect(next.text.isWellFormed()).toBe(true);
+      joined += next.text;
+      if (next.next_offset === undefined) break;
+      expect(next.next_offset).toBe(joined.length);
+      expect(next.message_id).toBe(message_id);
+      expect(next.text.length).toBeGreaterThan(0);
+      next = (await read({ message_id, offset: next.next_offset }))[0]!;
+    }
+    expect(joined).toBe(full);
+    const other = await e.working();
+    const foreign = await e.working("bo");
+    const queued = e.commit("message.send", { taskId, text: "Not given" });
+    expect(e.record.snapshot(taskId).turns.at(-1)?.status).toBe("queued");
+    for (const args of [
+      { message_id, offset: READ_TASK_MESSAGE_CHARS },
+      { message_id, offset: full.length + 1 },
+      { message_id, task_id: other.taskId },
+      { message_id, task_id: foreign.taskId },
+      { message_id: queued.events[0]!.payload.messageId, offset: 0 },
+      { message_id, before: message_id },
+      { offset: 1 },
+    ])
+      expect((await call("read_task", args)).error).toBe(true);
+  });
+
   it("fits read_task's JSON under the result limit and says how many messages it left out", async () => {
     const e = await engine();
     const mine = await e.working();
@@ -1974,6 +2180,22 @@ describe("tools for agents", () => {
     error: true,
   };
 
+  it("F-587: checks a link again before continuing a partial read", async () => {
+    const { e, linked, mine, call } = await linking();
+    e.commit("message.send", { taskId: mine.taskId, text: "Read it", links: [linked] });
+    e.commit("turn.line", { taskId: linked, text: "x".repeat(MAX_TOOL_RESULT_CHARS) });
+    const read = await call("read_task", { task_id: linked });
+    const { message_id, next_offset: offset } = JSON.parse(read.text).messages.at(-1);
+    expect(offset).toBeGreaterThan(0);
+    const piece = { task_id: linked, message_id, offset };
+    expect((await call("read_task", piece)).error).toBe(false);
+    e.commit("task.archive", { taskId: linked });
+    expect(await call("read_task", piece)).toEqual({
+      error: true,
+      text: "That thread is archived.",
+    });
+  });
+
   it("reads a task a person linked in a message of this task, from this task alone", async () => {
     const { e, linked, unlinked, mine, call } = await linking();
     // Named in the words only: no link.
@@ -2004,7 +2226,10 @@ describe("tools for agents", () => {
     expect(await asBo("read_task", { task_id: linked })).toEqual(NOT_YOURS);
 
     // A task the bot started from the linking task.
-    const started = await call("start_task", { message: `Go on with ${linked}` });
+    const started = await call("start_task", {
+      handoff: "background",
+      message: `Go on with ${linked}`,
+    });
     const child = /^Started task (.+)\.$/.exec(started.text)?.[1] ?? "";
     const asChild = (await e.client(await e.sessionOf(child))).call;
     expect(await asChild("read_task", { task_id: linked })).toEqual(NOT_YOURS);
@@ -2413,7 +2638,7 @@ describe("a person's Stop of a turn and the runs its message_bot calls started (
     const later = e.record.snapshot(toBo).turns[1]!;
     // Bo's own work elsewhere, and a task Ada's turn started for itself.
     const elsewhere = await e.working("bo");
-    const own = await ada.call("start_task", { message: "Notes" });
+    const own = await ada.call("start_task", { handoff: "background", message: "Notes" });
     const ownTask = /^Started task (\S+)\.$/.exec(own.text)?.[1] ?? "";
     await e.sessionOf(ownTask);
 

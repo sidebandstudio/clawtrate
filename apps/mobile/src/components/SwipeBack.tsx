@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Animated, PanResponder, StyleSheet, View, type ViewStyle } from "react-native";
 import { backOffset, endsBack, isBackSwipe, SWIPE_SLOP } from "../presentation/swipe.ts";
 import { useTheme } from "../theme/index.ts";
@@ -44,7 +51,9 @@ export function BackLayer({
                     },
                   ],
                 }
-              : {}),
+              : // A natively driven transform keeps its last frame once its key goes, and a back
+                // swipe ends at the offset that frame shifts left: put it back in place (#3217).
+                { transform: [{ translateX: 0 }] }),
           },
         ]}
       >
@@ -71,6 +80,12 @@ export function BackLayer({
   return <VerticalBarScope active={shown}>{layer}</VerticalBarScope>;
 }
 
+/**
+ * Holds off the stack screen's own Back swipe while a page inside it takes the swipe, and returns
+ * the release. Null outside the stack.
+ */
+export const HoldStackBack = createContext<(() => () => void) | null>(null);
+
 export type SwipeBackProps = {
   /** Changes when Back would act on a different page in this view. */
   page: string;
@@ -93,6 +108,8 @@ export function SwipeBack({
   const [offset] = useState(() => new Animated.Value(0));
   const [width, setWidth] = useState(0);
   const enabled = onBack !== undefined;
+  const hold = useContext(HoldStackBack);
+  useLayoutEffect(() => (enabled && hold ? hold() : undefined), [enabled, hold]);
   const identity = JSON.stringify([page, left, width, enabled]);
   const [reveal, setReveal] = useState<{ identity: string; layer: BackReveal } | null>(null);
   if (reveal && reveal.identity !== identity) setReveal(null);

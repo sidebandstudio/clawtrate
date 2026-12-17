@@ -26,6 +26,7 @@ import {
   type GatewayStamp,
   type Transcript,
 } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import {
   createContext,
   useContext,
@@ -780,7 +781,9 @@ function HeldBubble(props: Held) {
     },
     onLongPress: () => {
       // The conversation moved under the finger: no menu, and it stays where it went.
-      if (heldAt.current === env.scrolls()) openMenu();
+      if (heldAt.current !== env.scrolls()) return;
+      openMenu();
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     },
   };
   const spoken: Spoken = {

@@ -81,46 +81,47 @@
     - button "Previous file"
     - text: File 5 of 7
     - button "Next file"
-    - tablist "Sheets":
-      - tab "Costs" [selected]
-      - tab "Hours"
-    - paragraph: Formulas are shown as their saved results. This preview leaves out its charts and hidden sheets.
-    - tabpanel "Costs":
-      - textbox "Filter rows"
-      - tablist "See as":
-        - tab "Table"
-        - tab "Chart" [selected]
-      - status: 4 rows
-      - button "Copy table"
-      - radiogroup "Kind of chart":
-        - radio "Bars"
-        - radio "Line" [checked]
-      - text: Along
-      - combobox "Along the horizontal axis":
-        - option "Ordered" [selected]
-        - option "Count"
-        - option "Cost"
-      - group "Values drawn":
-        - button "Count values": Count
-        - button "Cost values" [pressed]: Cost
-      - group "Chart of Cost by Ordered. Arrow keys go through the values."
-      - status
-      - 'table "trail-budget.xlsx, Costs: Cost by Ordered"':
-        - caption: "trail-budget.xlsx, Costs: Cost by Ordered"
-        - rowgroup:
-          - row "Ordered Cost":
-            - columnheader "Ordered"
-            - columnheader "Cost"
-        - rowgroup:
-          - row "2026-05-15 64":
-            - rowheader "2026-05-15"
-            - cell "64"
-          - row "2026-05-16 9.6":
-            - rowheader "2026-05-16"
-            - cell "9.6"
-          - row "2026-05-22 38":
-            - rowheader "2026-05-22"
-            - cell "38"
-      - status
+    - region "trail-budget.xlsx":
+      - tablist "Sheets":
+        - tab "Costs" [selected]
+        - tab "Hours"
+      - paragraph: Formulas are shown as their saved results. This preview leaves out its charts and hidden sheets.
+      - tabpanel "Costs":
+        - textbox "Filter rows"
+        - tablist "See as":
+          - tab "Table"
+          - tab "Chart" [selected]
+        - status: 4 rows
+        - button "Copy table"
+        - radiogroup "Kind of chart":
+          - radio "Bars"
+          - radio "Line" [checked]
+        - text: Along
+        - combobox "Along the horizontal axis":
+          - option "Ordered" [selected]
+          - option "Count"
+          - option "Cost"
+        - group "Values drawn":
+          - button "Count values": Count
+          - button "Cost values" [pressed]: Cost
+        - group "Chart of Cost by Ordered. Arrow keys go through the values."
+        - status
+        - 'table "trail-budget.xlsx, Costs: Cost by Ordered"':
+          - caption: "trail-budget.xlsx, Costs: Cost by Ordered"
+          - rowgroup:
+            - row "Ordered Cost":
+              - columnheader "Ordered"
+              - columnheader "Cost"
+          - rowgroup:
+            - row "2026-05-15 64":
+              - rowheader "2026-05-15"
+              - cell "64"
+            - row "2026-05-16 9.6":
+              - rowheader "2026-05-16"
+              - cell "9.6"
+            - row "2026-05-22 38":
+              - rowheader "2026-05-22"
+              - cell "38"
+        - status
   - status
 - status

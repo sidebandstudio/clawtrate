@@ -7,6 +7,7 @@
 
 import { scrollOffset, splash } from "./row-gestures.ts";
 import type { ClawtrateState } from "@clawtrate/core";
+import { impactAsync } from "expo-haptics";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -127,6 +128,7 @@ beforeEach(() => {
   native.dismissed = 0;
   native.reduceMotion = false;
   splash.mockClear();
+  vi.mocked(impactAsync).mockClear();
   native.moves = [];
   native.scrolls = [];
 });
@@ -238,7 +240,7 @@ async function settle(check: () => boolean) {
   }
 }
 describe("Home on the engine", () => {
-  it("F-707: one pull retries once, releases even on failure and lets you pull again", async () => {
+  it("F-707: one pull retries once with one impact, releases even on failure and lets you pull again", async () => {
     const drawn = await home();
     const control = () => one(drawn, "home").props.refreshControl.props;
     const retry = Promise.withResolvers<never>();
@@ -250,12 +252,14 @@ describe("Home on the engine", () => {
     expect(drawn.chat.commands).toEqual([{ type: "retry" }]);
     expect(control().refreshing).toBe(true);
     expect(splash).toHaveBeenCalledTimes(1);
+    expect(impactAsync).toHaveBeenCalledExactlyOnceWith("medium");
     await act(async () => retry.reject(new Error("Offline")));
     expect(control().refreshing).toBe(false);
     await act(async () => control().onRefresh());
     expect(drawn.chat.commands).toEqual([{ type: "retry" }, { type: "retry" }]);
     expect(control().refreshing).toBe(false);
     expect(splash).toHaveBeenCalledTimes(2);
+    expect(impactAsync).toHaveBeenCalledTimes(2);
   });
 
   it("F-553 F-707: Reduce Motion stops the wave without losing the open chat", async () => {
@@ -266,6 +270,7 @@ describe("Home on the engine", () => {
     await act(async () => one(drawn, "home").props.refreshControl.props.onRefresh());
     expect(drawn.chat.commands).toEqual([{ type: "retry" }]);
     expect(splash).not.toHaveBeenCalled();
+    expect(impactAsync).toHaveBeenCalledExactlyOnceWith("medium");
     expect(one(drawn, `recent-${drawn.chat.key}`).props.accessibilityState.selected).toBe(true);
     await act(async () => native.motion.forEach((change) => change(false)));
     expect(scrollOffset).toHaveBeenLastCalledWith(expect.any(Function));

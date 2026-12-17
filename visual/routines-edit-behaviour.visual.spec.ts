@@ -843,7 +843,7 @@ test.describe("1440", () => {
     await expect(view(page).getByRole("region", { name: "Paused" })).toContainText(
       "Morning digest",
     );
-    await expect(page.getByTestId("b-announcer")).toHaveText("Paused Morning digest");
+    await expect(page.getByTestId("b-announcer")).toHaveText("Paused “Morning digest”");
     await row(page, "Morning digest").locator(".r-row-main").click();
     await page
       .getByTestId("routine-editor")

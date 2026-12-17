@@ -8,6 +8,7 @@
 
 import { toBase64 } from "@clawtrate/core";
 import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
+import { impactAsync, notificationAsync } from "expo-haptics";
 import type { ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -99,6 +100,8 @@ vi.mock("../src/host/index.ts", () => ({
 
 beforeEach(() => {
   native.sheets = [];
+  vi.mocked(impactAsync).mockClear();
+  vi.mocked(notificationAsync).mockClear();
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -224,6 +227,7 @@ describe("your message on its way to the engine", () => {
       chat.held.hold(answersAndEvents);
       await send(NEXT);
       await settle(() => chat.held.waiting().some(isResult));
+      expect(impactAsync).toHaveBeenCalledExactlyOnceWith("light");
       expect(one(renderer, "outgoing-waiting").props.accessibilityLabel).toBe(`${NEXT}, Sending`);
       expect(shown(renderer, NEXT)).toBe(0);
       if (how === "its event first") {
@@ -250,6 +254,8 @@ describe("your message on its way to the engine", () => {
       expect(all(renderer, "outgoing")).toHaveLength(0);
       const persons = chat.me.client.record(chat.key)!.messages.filter((m) => m.role === "person");
       expect(persons.map((message) => message.text)).toEqual([NEXT]);
+      expect(impactAsync).toHaveBeenCalledTimes(1);
+      expect(notificationAsync).not.toHaveBeenCalled();
       // Sent again after the reconnect only under its own id.
       expect(new Set(sendIds(chat).map((frame) => frame.id)).size).toBe(1);
     },
@@ -277,12 +283,15 @@ describe("your message on its way to the engine", () => {
     await settle(() => chat.held.waiting().some(isResult));
     expect(all(renderer, "attached-file")).toHaveLength(0);
     expect(runtime.drafts.taskKeys(draft())).toEqual([]);
+    expect(notificationAsync).not.toHaveBeenCalled();
     await act(async () => one(renderer, "composer-field").props.onChangeText("And the drains"));
     await act(() => chat.held.release());
     await settle(() => all(renderer, "composer-notice").length === 1);
     expect(one(renderer, "composer-field").props.value).toBe(`${NEXT}\nAnd the drains`);
     expect(all(renderer, "attached-file")).toHaveLength(1);
     expect(runtime.drafts.taskKeys(draft())).toEqual([other]);
+    expect(impactAsync).toHaveBeenCalledExactlyOnceWith("light");
+    expect(notificationAsync).toHaveBeenCalledExactlyOnceWith("error");
     expect(all(renderer, "outgoing")).toHaveLength(0);
   });
 

@@ -36,6 +36,7 @@ import {
 } from "../src/appearance/store.ts";
 
 import { DEFAULT_LOOK } from "../src/appearance/theme-settings.ts";
+import { DEFAULT_LAYOUT } from "../src/appearance/layout.ts";
 const STAMP = "appearance-stamp";
 
 /** What a write does when the test says it fails: throws, or keeps something else. */
@@ -1856,5 +1857,80 @@ describe("Adjust theme", () => {
     expect(page.store.shownTheme()).toEqual(harbour);
     expect(here.storage).toEqual(before);
     expect(page.store.picks()).toEqual([]);
+  });
+});
+
+describe("Scene framing", () => {
+  const layout = {
+    ...DEFAULT_LAYOUT,
+    frame: "left",
+    shot: "wide",
+    emblem: "leaf",
+    trim: "etched",
+    leftFocus: 30,
+  } as const;
+  it("previews a layout on this window alone and clears it without a write", () => {
+    const { page, here } = withHarbour();
+    const other = here.window();
+    const before = new Map(here.storage);
+    const revision = page.store.themeRevision();
+    page.store.previewLook(DEFAULT_LOOK, revision, layout);
+    expect(page.dataset).toMatchObject({
+      sceneFrame: "left",
+      sceneShot: "wide",
+      sceneEmblem: "leaf",
+      sceneTrim: "etched",
+    });
+    expect(page.style.get("--scene-left")).toBe("30%");
+    expect(page.style.get("--scene-emblem")).toMatch(/^url\("data:image\/svg\+xml,/);
+    expect(other.dataset.sceneFrame).toBeUndefined();
+    page.store.previewLook(null);
+    expect(page.dataset.sceneFrame).toBeUndefined();
+    expect(page.style.has("--scene-left")).toBe(false);
+    expect(page.style.has("--scene-emblem")).toBe(false);
+    expect(here.storage).toEqual(before);
+    expect(page.store.picks()).toEqual([]);
+  });
+  it("a draft without a layout keeps the theme plain", () => {
+    const { page } = withHarbour();
+    page.store.previewLook(DEFAULT_LOOK, page.store.themeRevision(), undefined);
+    expect(page.dataset.lookFont).toBe(DEFAULT_LOOK.font);
+    expect(page.dataset.sceneFrame).toBeUndefined();
+  });
+  it("saves the layout with the theme, follows it in another window and Undo takes it away", () => {
+    const { page, here, harbour } = withHarbour();
+    const { store } = page;
+    expect(store.adjustTheme(DEFAULT_LOOK, store.themeRevision(), undefined, layout)).toMatchObject(
+      { kept: true },
+    );
+    expect(store.shownTheme()).toEqual({ ...harbour, look: DEFAULT_LOOK, layout });
+    const other = here.window();
+    expect(other.dataset.sceneFrame).toBe("left");
+    expect(other.dataset.sceneTrim).toBe("etched");
+    expect(store.backTo()).toBe("theme edit");
+    store.undoPick();
+    expect(page.dataset.sceneFrame).toBeUndefined();
+    expect(here.window().store.shownTheme()).toEqual(harbour);
+  });
+  it("a gallery copy keeps its scene and layout; Colors only and Extended again take the marks off and back", () => {
+    const here = device();
+    const { store, dataset, style } = here.window();
+    // The built-in theme starts in Colors only; Adjust works once Extended is on.
+    store.chooseExtended(true);
+    store.adjustTheme(DEFAULT_LOOK, store.themeRevision(), undefined, layout);
+    expect(store.shownTheme()).toMatchObject({ name: "Clawtrate copy", scene: "harbor", layout });
+    store.chooseExtended(false);
+    expect(dataset.sceneFrame).toBeUndefined();
+    expect(style.has("--scene-left-wide")).toBe(false);
+    store.chooseExtended(true);
+    expect(dataset.sceneFrame).toBe("left");
+    expect(style.get("--scene-left-wide")).toBe("9%");
+  });
+  it("a saved colour theme shows no layout marks until a layout is saved with it", () => {
+    const { page } = withHarbour();
+    expect(page.dataset.lookFont).toBeUndefined();
+    expect(page.dataset.sceneFrame).toBeUndefined();
+    page.store.adjustTheme(DEFAULT_LOOK, page.store.themeRevision(), undefined, layout);
+    expect(page.dataset.sceneFrame).toBe("left");
   });
 });
