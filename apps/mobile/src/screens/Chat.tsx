@@ -363,6 +363,8 @@ function useDisclosureChange(at: {
   openedEvent: { current: OpenedEvent | null };
   following: { current: boolean };
   closedEvent: { current: boolean };
+  /** While an opened event is held, the list follows no end. */
+  hold: (held: boolean) => void;
 }): DisclosureChange {
   const [change] = useState(() => disclosureChange(at));
   return change;
@@ -380,8 +382,12 @@ function disclosureChange(at: Parameters<typeof useDisclosureChange>[0]): Disclo
         newBelow: false,
       };
       at.following.current = false;
+      at.hold(true);
     } else {
-      if (at.openedEvent.current?.key === key) at.openedEvent.current = null;
+      if (at.openedEvent.current?.key === key) {
+        at.openedEvent.current = null;
+        at.hold(false);
+      }
       at.closedEvent.current = true;
     }
   };
@@ -950,7 +956,9 @@ export function Chat({
   // A tap on the status line is bringing its card into view, to this place: until the scroll
   // settles there or the reader takes over, nothing it passes near the end follows the end.
   const openedEvent = useRef<OpenedEvent | null>(null);
+  const [holding, setHolding] = useState(false);
   // An event was closed: once the content shrinks, a reader left at the end follows it.
+
   const closedEvent = useRef(false);
   const [atEnd, setAtEnd] = useState(startAtEnd);
   const [contentHeight, setContentHeight] = useState(0);
@@ -1500,7 +1508,12 @@ export function Chat({
     if (!obscured) look();
   }, [obscured]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const eventDisclosureChanged = useDisclosureChange({ openedEvent, following, closedEvent });
+  const eventDisclosureChanged = useDisclosureChange({
+    openedEvent,
+    following,
+    closedEvent,
+    hold: setHolding,
+  });
 
   const showOpenedEvent = (opened: OpenedEvent) => {
     if (openedEvent.current !== opened || opened.positioned) return;
@@ -1519,7 +1532,10 @@ export function Chat({
         ? Math.max(0, content - view)
         : Math.max(0, Math.min(maxY, Math.max(scrollY.current, bottom - view)));
     const end = content - (y + view) < NEAR_END;
-    if (fits && end) openedEvent.current = null;
+    if (fits && end) {
+      openedEvent.current = null;
+      setHolding(false);
+    }
 
     void scroller.current?.scrollToOffset({ offset: y, animated: false });
     scrollY.current = y;
@@ -1859,6 +1875,7 @@ export function Chat({
     resumeAt.current = undefined;
     places?.delete(task.key);
     openedEvent.current = null;
+    setHolding(false);
     void scroller.current?.scrollToEnd({ animated: true });
   };
 
@@ -2014,10 +2031,12 @@ export function Chat({
           renderItem={({ item }) => drawnRows.get(rowKey(item))}
           // Each draw of the chat draws the rows again; a row kept from the last draw stays as it is.
           extraData={drawnRows}
+          // A row keeps what it holds, such as an open card's state: it is never handed another row.
+          recycleItems={false}
           initialScrollAtEnd={startAtEnd}
           // A reader at the end stays there as what comes in grows the chat; one who moved up stays
           // where they are, as does one whose rows move above them, as a page loaded earlier does.
-          maintainScrollAtEnd={!showingInfo}
+          maintainScrollAtEnd={!showingInfo && !holding}
           maintainVisibleContentPosition
           keyboardOffset={footGap}
           // A drag down takes the keyboard with it; a tap on a message's button acts at once.
@@ -2078,7 +2097,10 @@ export function Chat({
             // point of the end. Otherwise leaving the margin ends the hold, though a
             // scroll event from before expansion can still report the old end.
             const end = left < (held?.newBelow ? 1 : NEAR_END);
-            if (held?.newBelow ? end : !end && held?.positioned) openedEvent.current = null;
+            if (held?.newBelow ? end : !end && held?.positioned) {
+              openedEvent.current = null;
+              setHolding(false);
+            }
             following.current = end && openedEvent.current === null;
             setAtEnd(end);
             scrollY.current = contentOffset.y;
@@ -2091,6 +2113,7 @@ export function Chat({
           }}
           onScrollBeginDrag={() => {
             openedEvent.current = null;
+            setHolding(false);
             bringCard.current = false;
             resumeAt.current = undefined;
             // A message opened from Search that hasn't been brought in yet stays where it is.
@@ -2159,8 +2182,21 @@ export function Chat({
           />
         )}
       </View>
-      <KeyboardStickyView offset={{ opened: footGap }}>
+      <KeyboardStickyView offset={{ opened: footGap }} style={{ backgroundColor: c.bg }}>
+        {/* Risen with the keyboard, the composer covers the transcript's foot down to the keyboard. */}
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: "100%",
+            left: 0,
+            right: 0,
+            height: keyboardHeight,
+            backgroundColor: c.bg,
+          }}
+        />
         {actions.copying && (
+
           <Txt
             testID="copy-reading"
             size={S["text-sm"]}

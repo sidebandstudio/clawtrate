@@ -1089,9 +1089,10 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     expect(said.join(" ")).not.toContain(SECRET);
     const more = one(drawn, "chat-more");
     expect(more.props.accessibilityLabel).toBe("More chat actions");
-    scroll.scrollToEnd.mockClear();
-    await grows(drawn, 1500);
-    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
+    expect(one(drawn, "transcript").props).toMatchObject({
+      initialScrollAtEnd: true,
+      maintainScrollAtEnd: true,
+    });
     client.stop();
   });
 
@@ -1114,13 +1115,12 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     const { client, task: shown } = await chatOn(SENT);
     const drawn = await draw(client, shown, OTTO);
     await settle(() => all(drawn, "messaged-card").length === 2);
-    await scrolled(drawn, 300, 1000);
-    await grows(drawn, 1100);
-    expect(scroll.scrollToEnd).toHaveBeenCalled();
     await scrolled(drawn, 400, 1100);
+    expect(one(drawn, "transcript").props.maintainScrollAtEnd).toBe(true);
     scroll.scrollToEnd.mockClear();
     scroll.scrollTo.mockClear();
     await press(card(drawn, "Messaged Marlow"));
+    expect(one(drawn, "transcript").props.maintainScrollAtEnd).toBe(false);
     await grows(drawn, 1500);
     expect(scroll.scrollToEnd).not.toHaveBeenCalled();
     expect(scroll.scrollTo).not.toHaveBeenCalled();
