@@ -343,6 +343,9 @@ function refresh(client: EngineClient): Promise<void> {
 export const keepRoutines = (client: EngineClient): (() => void) =>
   client.onShell(() => void refresh(client));
 
+/** The engine's refusal of a restore once the routine is no longer kept. */
+const NOT_KEPT = "That routine can't be put back.";
+
 type NotSent = { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" };
 
 /** Why a write is not sent: not connected, another engine or list than the screen's, or access. */
@@ -624,7 +627,10 @@ export const ROUTINE_COMMANDS = {
     if (held !== null) return held;
     try {
       const kind = command.enabled ? "checkin.enable" : "checkin.disable";
-      await client.command(kind, { checkInId: command.id });
+      // Undo of a resume puts back one that came over with its bot as it was.
+      const reason =
+        !command.enabled && command.pausedReason === "imported" ? { pausedReason: "imported" } : {};
+      await client.command(kind, { checkInId: command.id, ...reason });
     } catch (error) {
       return failed(error);
     }
@@ -655,9 +661,29 @@ export const ROUTINE_COMMANDS = {
           removed: { id: command.id, ranOnce: false, runAt: null },
         },
       }));
-      return { status: "removed" };
+      // Kept for Undo only by an engine that says so: one from before refuses the read.
+      const kept = await client.read("checkin.removed", { checkInId: command.id }).then(
+        () => true,
+        () => false,
+      );
+      return kept ? { status: "removed", restorable: true } : { status: "removed" };
     } catch (error) {
       return failed(error);
     }
+  },
+  // Undo of a delete: the routine as it was, with its runs, while the engine still keeps it.
+  async restoreRoutine(command, { client }) {
+    const held = notSent(client, command.stamp, "canAdmin", command.listedOn);
+    if (held !== null) return held;
+    try {
+      await client.command("checkin.restore", { checkInId: command.id });
+    } catch (error) {
+      if (error instanceof EngineRefusal && error.reason === "unknown command")
+        return { status: "unsupported" };
+      if (error instanceof EngineRefusal && error.reason === NOT_KEPT) return { status: "gone" };
+      return failed(error);
+    }
+    await refresh(client).catch(() => undefined);
+    return { status: "restored" };
   },
 } satisfies Handlers;

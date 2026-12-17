@@ -4,9 +4,12 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
-/** Engine calls weren't marked on items before migration 52. Each earlier record builds on this one. */
+/** Deleted routines weren't kept for Undo before migration 54. Each earlier record builds on this one. */
+export const BEFORE_REMOVED_ROUTINES = "ALTER TABLE check_ins DROP COLUMN removed_at;";
+/** Engine calls weren't marked on items before migration 52. */
 export const BEFORE_ENGINE_CALLS =
-  "ALTER TABLE items DROP COLUMN engine_tool; ALTER TABLE items DROP COLUMN engine_title;";
+  BEFORE_REMOVED_ROUTINES +
+  " ALTER TABLE items DROP COLUMN engine_tool; ALTER TABLE items DROP COLUMN engine_title;";
 /** Quotes weren't kept on messages before migration 51. */
 export const BEFORE_QUOTES = BEFORE_ENGINE_CALLS + " ALTER TABLE messages DROP COLUMN quotes_json;";
 /** Refusals' kinds weren't kept before migration 50. Each earlier record builds on this one. */

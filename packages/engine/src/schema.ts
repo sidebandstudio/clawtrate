@@ -936,6 +936,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE items ADD COLUMN engine_title TEXT;
     `,
   },
+  {
+    version: 54,
+    // A routine the person deleted, kept with its runs for an hour so Undo can put it back; then
+    // purged. Null on every routine that is not deleted.
+    sql: "ALTER TABLE check_ins ADD COLUMN removed_at INTEGER;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

@@ -657,7 +657,22 @@ export type RoutineRunNow =
   | { status: "unknown"; error: string };
 
 export type RoutineRemove =
-  | { status: "removed" }
+  /**
+   * `restorable`: the engine keeps it for an hour, so Undo can put it back (`restoreRoutine`).
+   * Absent where it is gone at once: a gateway, or an engine from before it kept them.
+   */
+  | { status: "removed"; restorable?: true }
+  | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
+  | { status: "refused"; error: string }
+  | { status: "unknown"; error: string };
+
+/** Undo of a delete (`restoreRoutine`): put back, gone for good, or not something this end can do. */
+export type RoutineRestore =
+  | { status: "restored" }
+  /** No longer kept: purged an hour after it was deleted. */
+  | { status: "gone" }
+  /** A gateway, or an engine that doesn't know the command: nothing can be put back here. */
+  | { status: "unsupported" }
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
   | { status: "refused"; error: string }
   | { status: "unknown"; error: string };

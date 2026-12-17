@@ -26,6 +26,8 @@ import { viewerZone, zoneCity } from "./schedule.ts";
 import { deleteLastRunLine } from "./words.ts";
 import { atStart, machineName } from "../format.ts";
 import { haptic } from "../haptics.ts";
+import type { RailNotice } from "../RailActions.tsx";
+import { ROUTINE_SAID, UNDO } from "./words.ts";
 
 export function canAdmin(connection: ConnectionState, info: HostInfo): boolean {
   return connection.status === "connected" && connection.canAdmin && !info.readOnly;
@@ -53,6 +55,8 @@ export function useRoutineActions(
   routines: Routine[],
   listedOn: number,
   shown: ShownStamp,
+  /** Says a pause or resume in the view's notice, with Undo, which also announces it. */
+  tell: (notice: RailNotice) => void = (notice) => announce(notice.text),
 ) {
   const { gatewayId, target, connectedAt } = shown;
   const bridge = useBridge();
@@ -85,9 +89,13 @@ export function useRoutineActions(
   const putRun = (id: string, value: RunNote | null) => setRuns((all) => assign(all, id, value));
 
   const setEnabled = useCallback(
-    async (routine: Routine, enabled: boolean) => {
+    async function setRoutineEnabled(
+      routine: Routine,
+      enabled: boolean,
+      undoing = false,
+    ): Promise<void> {
       putPending(routine.id, enabled);
-      haptic("align");
+      if (!undoing) haptic("align");
       putNote(routine.id, null);
       const word = enabled ? "resume" : "pause";
       try {
@@ -95,19 +103,34 @@ export function useRoutineActions(
           type: "setRoutineEnabled",
           id: routine.id,
           enabled,
+          // Undo of a resume puts back one that came over with its bot as it was.
+          ...(undoing && !enabled && routine.pausedReason === "imported"
+            ? { pausedReason: "imported" as const }
+            : {}),
           listedOn,
           stamp: await screenStamp(bridge, { gatewayId, target, connectedAt }),
         });
-        if (result.status === "saved")
-          announce(`${enabled ? "Resumed" : "Paused"} ${routine.name}`);
-        else putNote(routine.id, switchNote(word, result));
+        if (result.status !== "saved") putNote(routine.id, switchNote(word, result));
+        else if (undoing) {
+          // Put back: the trackpad says so only once the engine has.
+          haptic("return");
+          announce(ROUTINE_SAID.putBack(routine.name));
+        } else
+          tell({
+            tone: "info",
+            text: enabled ? ROUTINE_SAID.resumed(routine.name) : ROUTINE_SAID.paused(routine.name),
+            action: {
+              label: UNDO,
+              onSelect: () => void setRoutineEnabled({ ...routine, enabled }, !enabled, true),
+            },
+          });
       } catch (error) {
         putNote(routine.id, `Couldn't ${word}: ${errorText(error)}`);
       } finally {
         putPending(routine.id, null);
       }
     },
-    [bridge, announce, listedOn, gatewayId, target, connectedAt],
+    [bridge, announce, tell, listedOn, gatewayId, target, connectedAt],
   );
 
   const runNow = useCallback(
@@ -268,7 +291,8 @@ export function DeleteRoutine({
   /** Where that list was drawn: the confirmation keeps the one it opened with. */
   shown: ShownStamp;
   onCancel: () => void;
-  onDeleted: () => void;
+  /** `restorable`: the engine keeps it for an hour, so Undo can put it back. */
+  onDeleted: (restorable: boolean) => void;
 }) {
   const bridge = useBridge();
   // The machine the routine is on.
@@ -295,7 +319,7 @@ export function DeleteRoutine({
         listedOn,
         stamp: await screenStamp(bridge, opened),
       });
-      if (result.status === "removed") return onDeleted();
+      if (result.status === "removed") return onDeleted(result.restorable === true);
       if (result.status === "unknown") return setStatus("unknown");
       setError(result.status === "not-sent" ? notSentDelete(result.reason) : result.error);
       setStatus("idle");
@@ -308,7 +332,7 @@ export function DeleteRoutine({
     setError(null);
     try {
       const fresh = await bridge.invoke({ type: "readRoutine", id: routine.id });
-      if (fresh === null) return onDeleted();
+      if (fresh === null) return onDeleted(false);
       setStatus("present");
     } catch (failure) {
       setError(errorText(failure));

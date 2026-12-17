@@ -3,6 +3,7 @@ import { cutAtWord } from "../tasks/commands.ts";
 import { afterValues, paging, PREVIEW_MAX_CHARS } from "../tasks/state.ts";
 import type { Payload, Reader } from "../types.ts";
 import {
+  REMOVED_KEEP_MS,
   toCheckIn,
   toRun,
   type CheckIn,
@@ -112,7 +113,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     if (botId === undefined || pages === undefined) return { refused: "Bad read." };
     const rows = db
       .prepare(
-        `SELECT * FROM check_ins WHERE (? IS NULL OR bot_id = ?)
+        `SELECT * FROM check_ins WHERE removed_at IS NULL AND (? IS NULL OR bot_id = ?)
            AND (? IS NULL OR created_at > ? OR (created_at = ? AND id > ?))
          ORDER BY created_at, id LIMIT ?`,
       )
@@ -132,7 +133,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     const row =
       checkInId === undefined
         ? undefined
-        : db.prepare("SELECT * FROM check_ins WHERE id = ?").get(checkInId);
+        : db.prepare("SELECT * FROM check_ins WHERE id = ? AND removed_at IS NULL").get(checkInId);
     if (row === undefined) return { refused: "That routine does not exist." };
     return { value: listed(toCheckIn(row)) };
   },
@@ -180,7 +181,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
       .prepare(
         `SELECT check_in_runs.*, check_ins.bot_id, check_ins.name FROM check_in_runs
            JOIN check_ins ON check_ins.id = check_in_runs.check_in_id
-         WHERE check_ins.paused_reason IS NOT 'bot-removed'
+         WHERE check_ins.paused_reason IS NOT 'bot-removed' AND check_ins.removed_at IS NULL
            AND (? IS NULL OR check_ins.bot_id = ?)
            AND (? IS NULL OR check_in_runs.fired_at < ?
              OR (check_in_runs.fired_at = ? AND check_in_runs.id < ?))
@@ -198,6 +199,33 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     return { value: { runs, next: more ? { at: last.firedAt, id: last.id } : null } };
   },
 
+  /**
+   * Whether a routine the person deleted is still kept to be put back: its time of deletion and the
+   * time it is purged at. Refused once it is gone, and by an engine that deletes at once.
+   */
+  "checkin.removed"(db, payload) {
+    const checkInId = text(payload, "checkInId");
+    const row =
+      checkInId === undefined
+        ? undefined
+        : db
+            .prepare("SELECT removed_at FROM check_ins WHERE id = ? AND removed_at IS NOT NULL")
+            .get(checkInId);
+    if (row === undefined) return { refused: "That routine can't be put back." };
+    const removedAt = Number(row.removed_at);
+    return { value: { removedAt, purgedAt: removedAt + REMOVED_KEEP_MS } };
+  },
+
+  /** The scheduler's, never in the scope table: the deleted check-ins to purge at `now`. */
+  "checkins.purgeable"(db, payload) {
+    const { now } = payload;
+    if (!Number.isSafeInteger(now)) return { refused: "Bad read." };
+    const rows = db
+      .prepare("SELECT id FROM check_ins WHERE removed_at IS NOT NULL AND removed_at <= ?")
+      .all((now as number) - REMOVED_KEEP_MS);
+    return { value: rows.map((row) => String(row.id)) };
+  },
+
   /** The scheduler's, never in the scope table: the check-ins on whose next run is at or before `now`. */
   "checkins.due"(db, payload) {
     const { now } = payload;
@@ -205,7 +233,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     const rows = db
       .prepare(
         `SELECT id, next_run_at FROM check_ins
-         WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?
+         WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? AND removed_at IS NULL
          ORDER BY next_run_at, id`,
       )
       .all(now as number);

@@ -54,6 +54,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.enable": "manage",
   "checkin.disable": "manage",
   "checkin.remove": "manage",
+  "checkin.restore": "manage",
   "checkin.run": "operate",
   "settings.set": "manage",
   // Settles an import.start whose answer never came, by its own id: see `import.started`.
@@ -81,6 +82,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "task.file": "read",
   "checkins.list": "read",
   "checkin.get": "read",
+  "checkin.removed": "read",
   "checkin.runs": "read",
   "checkins.runs": "read",
   "devices.list": "manage",

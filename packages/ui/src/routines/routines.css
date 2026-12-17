@@ -60,6 +60,21 @@
   max-width: none;
 }
 
+/* A pause, a resume or a delete said with Undo (RoutinesView.tsx), first in the body's column. It
+   stays in view at the top while the list scrolls, its tint laid over the pane so nothing shows
+   through it. */
+.r-body > .rail-notice {
+  position: sticky;
+  top: 8px;
+  z-index: 2;
+  margin: 0 0 8px;
+  background: linear-gradient(var(--danger-soft), var(--danger-soft)) var(--bg-pane);
+}
+
+.r-body > .rail-notice[data-tone="info"] {
+  background: linear-gradient(var(--bg-hover), var(--bg-hover)) var(--bg-pane);
+}
+
 /* View switch */
 .r-seg {
   display: inline-flex;

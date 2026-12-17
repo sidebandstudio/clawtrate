@@ -993,14 +993,121 @@ describe("check-ins a bot made, and cron's fields", () => {
     const again = engine(path);
     expect(checkIn(again.record, id)).toMatchObject({ name: "Morning", nextRunAt: T0 + HOUR });
     expect(runs(again.record, id).map((run) => run.status)).toEqual(["sent"]);
-    // Its runs still name it: removing it takes them too.
+    // Its runs still name it: removing it takes them too, once it is purged an hour later.
     again.record.commit({
       id: "remove-again",
       kind: "checkin.remove",
       payload: { checkInId: id },
       at: T0,
     });
+    again.clock.set(T0 + HOUR);
+    again.scheduler.tick();
     expect(runs(again.record, id)).toEqual([]);
+  });
+});
+
+describe("a deleted routine, kept for an hour so Undo can put it back", () => {
+  it("is gone from every list and never runs, and comes back as it was, with its runs", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 - HOUR });
+    e.command("checkin.run", { checkInId: id });
+    expect(e.command("checkin.remove", { checkInId: id }).receipt.error).toBeNull();
+    expect(list(e.record).map((each) => each.id)).toEqual([]);
+    expect(checkIn(e.record, id)).toBeUndefined();
+    expect(page(e.record, "checkins.runs", {})).toMatchObject({ runs: [] });
+    // Kept, and said to be, until an hour after it was deleted.
+    expect(read(e.record, "checkin.removed", { checkInId: id })).toEqual({
+      value: { removedAt: T0, purgedAt: T0 + HOUR },
+    });
+    // Nothing runs, and nothing else can be done to it.
+    e.clock.set(T0 + 2 * MINUTE + HOUR / 2);
+    expect(e.scheduler.tick()).toBe(0);
+    for (const kind of ["checkin.update", "checkin.enable", "checkin.run", "checkin.remove"])
+      expect(e.command(kind, { checkInId: id }).receipt.error, kind).toBe(
+        "That routine does not exist.",
+      );
+    // Put back: listed again, its run kept, its next run from now.
+    expect(e.command("checkin.restore", { checkInId: id }).receipt.error).toBeNull();
+    expect(checkIn(e.record, id)).toMatchObject({
+      name: "Morning",
+      enabled: true,
+      nextRunAt: T0 + HOUR,
+    });
+    expect(runs(e.record, id).map((run) => run.status)).toEqual(["sent"]);
+    expect(list(e.record).map((each) => each.id)).toEqual([id]);
+    expect(read(e.record, "checkin.removed", { checkInId: id })).toEqual({
+      refused: "That routine can't be put back.",
+    });
+  });
+
+  it("put back while paused stays paused, for the reason it had", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    e.command("checkin.disable", { checkInId: id });
+    e.command("checkin.remove", { checkInId: id });
+    e.command("checkin.restore", { checkInId: id });
+    expect(checkIn(e.record, id)).toMatchObject({
+      enabled: false,
+      pausedReason: "person",
+      nextRunAt: null,
+    });
+  });
+
+  it("is purged with its runs an hour after it was deleted, and can't be put back then", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 - HOUR });
+    e.command("checkin.run", { checkInId: id });
+    e.command("checkin.remove", { checkInId: id });
+    e.clock.set(T0 + HOUR - 1);
+    e.scheduler.tick();
+    expect(read(e.record, "checkin.removed", { checkInId: id })).toMatchObject({ value: {} });
+    e.clock.set(T0 + HOUR);
+    e.scheduler.tick();
+    expect(read(e.record, "checkin.removed", { checkInId: id })).toEqual({
+      refused: "That routine can't be put back.",
+    });
+    expect(e.command("checkin.restore", { checkInId: id }).receipt.error).toBe(
+      "That routine can't be put back.",
+    );
+    expect(runs(e.record, id)).toEqual([]);
+    // A routine never deleted is never purged.
+    const kept = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    e.clock.set(T0 + 3 * HOUR);
+    e.scheduler.tick();
+    expect(checkIn(e.record, kept)).toMatchObject({ name: "Morning" });
+  });
+
+  it("an imported one put back is no longer one the person removed, so its source stays its own", () => {
+    const e = engine();
+    const made = e.record.commit({
+      id: "effect:import-1",
+      kind: "checkin.create",
+      payload: {
+        botId: "bot-1",
+        name: "Morning",
+        text: "Plan the day.",
+        schedule: { kind: "every", ms: HOUR, anchor: T0 },
+        source: "openclaw:morning",
+      },
+      at: T0,
+    });
+    const id = (made.events[0]?.payload.checkIn as CheckIn).id;
+    e.command("checkin.remove", { checkInId: id });
+    const view = () => e.record.view((state) => state.checkInSourceRemoved("openclaw:morning"));
+    expect(view()).toBe(true);
+    e.command("checkin.restore", { checkInId: id });
+    expect(view()).toBe(false);
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: false, pausedReason: "imported" });
+  });
+
+  it("a pause Undo puts back keeps an imported one's reason; any other pause is the person's", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    e.command("checkin.disable", { checkInId: id, pausedReason: "imported" });
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: false, pausedReason: "imported" });
+    e.command("checkin.enable", { checkInId: id });
+    e.command("checkin.disable", { checkInId: id, pausedReason: "bot-removed" });
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: false, pausedReason: "person" });
   });
 });
 

@@ -354,11 +354,16 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     return { events: [changed(checkIn, fields)], effects: [] };
   },
 
+  /**
+   * `pausedReason`, optional: `imported` puts back a routine that came over with its bot, turned on
+   * and then put back by Undo, as it was; any other value, or none, is the person's pause.
+   */
   "checkin.disable"(state, command) {
     const checkIn = checkInOf(state, command);
     if (checkIn === undefined) return GONE;
     if (!checkIn.enabled) return NOTHING;
-    const fields = { enabled: false, pausedReason: "person", nextRunAt: null };
+    const reason = command.payload.pausedReason === "imported" ? "imported" : "person";
+    const fields = { enabled: false, pausedReason: reason, nextRunAt: null };
     return { events: [changed(checkIn, fields)], effects: [] };
   },
 
@@ -371,6 +376,34 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
       events: [{ kind: "checkin.removed", payload: { checkInId: checkIn.id, ...source } }],
       effects: [],
     };
+  },
+
+  /**
+   * Puts back a routine the person deleted within the hour, with its runs, as it was. One that was
+   * on runs next from now: what fell due while it was deleted is not run.
+   */
+  "checkin.restore"(state, command) {
+    const id = text(command.payload, "checkInId");
+    const checkIn = id === undefined ? undefined : state.removedCheckIn(id);
+    if (checkIn === undefined) return { refused: "That routine can't be put back." };
+    const next = checkIn.enabled ? nextRun(checkIn.schedule, command.at) : null;
+    const fields = checkIn.enabled
+      ? next === null
+        ? { enabled: false, nextRunAt: null }
+        : { nextRunAt: next }
+      : {};
+    const source = checkIn.sourceId === null ? {} : { sourceId: checkIn.sourceId };
+    return {
+      events: [{ kind: "checkin.restored", payload: { checkInId: checkIn.id, fields, ...source } }],
+      effects: [],
+    };
+  },
+
+  /** The scheduler's: a routine deleted more than an hour before goes for good, with its runs. */
+  "checkin.purge"(state, command) {
+    const id = text(command.payload, "checkInId");
+    if (id === undefined || state.removedCheckIn(id) === undefined) return NOTHING;
+    return { events: [{ kind: "checkin.purged", payload: { checkInId: id } }], effects: [] };
   },
 
   /** Runs it now, once, and leaves its schedule where it was. */

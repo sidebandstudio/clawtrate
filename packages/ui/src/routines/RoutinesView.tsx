@@ -66,7 +66,7 @@ import { ScheduleList, Templates } from "./Schedule.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
 import { runTask, useRunRefresh } from "./runHistory.ts";
 import { useKeyedRead, type Read } from "./read.ts";
-import { shownStamp } from "../stamp.ts";
+import { screenStamp, shownStamp } from "../stamp.ts";
 import {
   ownerOf,
   routineZone,
@@ -81,12 +81,16 @@ import {
   nextRunWords,
   nextRunZoneWords,
   omittedWords,
+  ROUTINE_SAID,
   ROUTINES_EMPTY,
   scheduleLine,
+  UNDO,
   zoneOf,
 } from "./words.ts";
 import { atStart, machineName } from "../format.ts";
 import { haptic } from "../haptics.ts";
+import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
+import { restoreNote } from "./refusals.ts";
 import "./routines.css";
 
 const isRun = (run: RoutinesNav["run"]): run is RoutineRun => run !== null && "jobId" in run;
@@ -839,12 +843,34 @@ export function RoutinesView({
   // Every way into a write passes here: below admin nothing opens.
   const admin = canAdmin(state.connection, info);
   const granted = useGranted(state.connection);
+  // A pause, a resume or a delete is said in the view's notice, with Undo, as Settle is.
+  const notices = useActionRunner(announce);
   const actions = useRoutineActions(
     announce,
     store.routines,
     store.listedOn,
     shownStamp(state.connection),
+    notices.tell,
   );
+  /** Undo of a delete: the engine puts it back as it was, with its runs, within the hour. */
+  const restore = async (routine: Routine) => {
+    let note: string | null;
+    try {
+      const result = await bridge.invoke({
+        type: "restoreRoutine",
+        id: routine.id,
+        listedOn: store.listedOn,
+        stamp: await screenStamp(bridge, shownStamp(state.connection)),
+      });
+      note = restoreNote(routine.name, result);
+    } catch (failure) {
+      note = `Couldn't put back “${routine.name}”: ${failure instanceof Error ? failure.message : String(failure)}`;
+    }
+    if (note !== null) return notices.tell({ tone: "danger", text: note });
+    // Put back: the trackpad says so only once the engine has.
+    haptic("return");
+    announce(ROUTINE_SAID.putBack(routine.name));
+  };
   const [editor, setEditor] = useState<EditorTarget | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
@@ -1079,6 +1105,7 @@ export function RoutinesView({
         )}
       </header>
       <div className="r-body">
+        {notices.notice && <RailNoticeLine notice={notices.notice} dismiss={notices.dismiss} />}
         {deleted && (
           <Note tone="warn" testId="routine-deleted">
             <p role="status">
@@ -1364,12 +1391,20 @@ export function RoutinesView({
           listedOn={store.listedOn}
           shown={shownStamp(state.connection)}
           onCancel={() => setDeleting(null)}
-          onDeleted={() => {
+          onDeleted={(restorable) => {
             // A reply that comes back once this view is gone (closed, covered, another machine)
             // is said, focused and followed nowhere.
             if (!mounted.current) return;
             haptic("confirm");
-            announce(`Deleted ${deleting.name}`);
+            // Undo only where the engine keeps it to put back.
+            const gone = deleting;
+            if (restorable)
+              notices.tell({
+                tone: "info",
+                text: ROUTINE_SAID.deleted(gone.name),
+                action: { label: UNDO, onSelect: () => void restore(gone) },
+              });
+            else announce(`Deleted ${gone.name}`);
             setDeleting(null);
             onNav({ ...nav, routine: null, run: null });
           }}

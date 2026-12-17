@@ -36,7 +36,7 @@ import { askControl } from "../src/control.ts";
 import { CLOSED_MS } from "../src/record-switch.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import { startEngine } from "../src/start.ts";
-import { BEFORE_ENGINE_CALLS, recordPath, testRecord } from "./helpers.ts";
+import { BEFORE_REMOVED_ROUTINES, recordPath, testRecord } from "./helpers.ts";
 import { manualClock, SECRET, serve } from "./socket.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -820,7 +820,7 @@ describe.each(DESIGNERS)(
       openDatabase(record).close();
       const lower = new DatabaseSync(record);
       lower.exec(
-        `${BEFORE_ENGINE_CALLS} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
+        `${BEFORE_REMOVED_ROUTINES} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
       );
       lower.close();
       const port = await new Promise<number>((resolve) => {

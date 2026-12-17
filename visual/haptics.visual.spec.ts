@@ -399,9 +399,9 @@ test.describe("trackpad feedback at each other moment", () => {
     await forget(page);
     const toggle = row("Morning digest").getByRole("switch");
     await toggle.click();
-    await expect(page.getByTestId("b-announcer")).toHaveText("Paused Morning digest");
+    await expect(page.getByTestId("b-announcer")).toHaveText("Paused “Morning digest”");
     await toggle.click();
-    await expect(page.getByTestId("b-announcer")).toHaveText("Resumed Morning digest");
+    await expect(page.getByTestId("b-announcer")).toHaveText("Resumed “Morning digest”");
     expect(await felt(page)).toEqual(["align", "align"]);
 
     // The calendar: Next and Previous step; Today and a span do not; a date in the strip steps.
@@ -444,6 +444,52 @@ test.describe("trackpad feedback at each other moment", () => {
       .getByRole("button", { name: "Delete", exact: true })
       .click();
     await expect(page.getByTestId("b-announcer")).toHaveText("Deleted Plan the week");
+    expect(await felt(page)).toEqual(["confirm"]);
+  });
+
+  test("Routines: Undo of a pause, a resume and a delete is a return once it is put back; one that couldn't is nothing", async ({
+    page,
+  }) => {
+    const open = async (query: string) => {
+      await openFixture(page, `scene=main&routines=on&access=admin&delete=keep${query}`);
+      await onEngine(page);
+      await page.getByRole("button", { name: "Routines", exact: true }).click();
+    };
+    await open("");
+    const view = page.getByTestId("routines-view");
+    const notice = view.getByTestId("rail-notice");
+    const row = (name: string) => view.getByTestId("routine-row").filter({ hasText: name });
+    const announcer = page.getByTestId("b-announcer");
+    await forget(page);
+    await row("Morning digest").getByRole("switch").click();
+    await notice.getByRole("button", { name: "Undo" }).click();
+    await expect(announcer).toHaveText("Put back “Morning digest”");
+    expect(await felt(page)).toEqual(["align", "return"]);
+
+    // Deleted, then put back by Undo: one return, after the delete's confirm.
+    await forget(page);
+    await row("Plan the week").locator(".r-row-main").click({ button: "right" });
+    await page.getByRole("menu").getByRole("menuitem", { name: "Delete routine" }).click();
+    await page
+      .getByTestId("routine-delete")
+      .getByRole("button", { name: "Delete", exact: true })
+      .click();
+    await expect(notice).toContainText("Deleted “Plan the week”");
+    await notice.getByRole("button", { name: "Undo" }).click();
+    await expect(announcer).toHaveText("Put back “Plan the week”");
+    expect(await felt(page)).toEqual(["confirm", "return"]);
+
+    // An Undo that couldn't put it back is nothing on the trackpad.
+    await open("&restore=gone");
+    await forget(page);
+    await row("Plan the week").locator(".r-row-main").click({ button: "right" });
+    await page.getByRole("menu").getByRole("menuitem", { name: "Delete routine" }).click();
+    await page
+      .getByTestId("routine-delete")
+      .getByRole("button", { name: "Delete", exact: true })
+      .click();
+    await notice.getByRole("button", { name: "Undo" }).click();
+    await expect(notice).toHaveText(/Couldn't put back “Plan the week”: it's gone for good\./);
     expect(await felt(page)).toEqual(["confirm"]);
   });
 

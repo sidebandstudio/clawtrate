@@ -142,9 +142,19 @@ describe("routines on the engine", () => {
       listedOn: listedOn(me),
       stamp: stamp(me.client),
     });
-    expect(removed).toEqual({ status: "removed" });
+    // Kept for an hour, so Undo can put it back.
+    expect(removed).toEqual({ status: "removed", restorable: true });
     expect(listed(me)).toEqual([]);
     expect(await me.apply({ type: "readRoutine", id })).toBeNull();
+
+    // Undo: put back as it was, with its run.
+    const restore = { type: "restoreRoutine", id, stamp: stamp(me.client) } as const;
+    expect(await me.apply({ ...restore, listedOn: listedOn(me) })).toEqual({ status: "restored" });
+    await until(me.client, (state) => state.routines.routines.some((each) => each.id === id));
+    expect(await me.apply({ type: "readRoutine", id })).toMatchObject({ id, enabled: true });
+    expect((await me.apply({ type: "readRoutineRuns", id, offset: 0 })).runs).toHaveLength(1);
+    // Nothing more to put back: it is no longer deleted.
+    expect(await me.apply({ ...restore, listedOn: listedOn(me) })).toEqual({ status: "gone" });
   });
 
   it("shows a routine brought over as paused, and turns it on", async () => {
@@ -185,6 +195,20 @@ describe("routines on the engine", () => {
     });
     expect(on).toMatchObject({ status: "saved", routine: { enabled: true } });
     expect(listed(me)[0]?.nextRunAt).toEqual(expect.any(Number));
+
+    // Undo of the resume puts it back as it came over: paused because it was brought over.
+    const back = await me.apply({
+      type: "setRoutineEnabled",
+      id: paused.id,
+      enabled: false,
+      pausedReason: "imported",
+      listedOn: listedOn(me),
+      stamp: stamp(me.client),
+    });
+    expect(back).toMatchObject({
+      status: "saved",
+      routine: { enabled: false, pausedReason: "imported" },
+    });
   });
 
   it("sends no write held to an earlier connection", async () => {
