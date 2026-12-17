@@ -1,0 +1,149 @@
+name: iOS native
+
+# The SwiftUI iPhone app in apps/ios (#3251), built on the ios-native branch.
+# - "ClawtrateKit" runs the package's tests. With Node and the install, BridgeCoreTests runs the
+#   shared core in JavaScriptCore against Clawtrate's own engine with a scripted agent.
+# - "App" builds the app once per device and runs each interface check on the stand-in core,
+#   filming each with simctl. ffmpeg tiles the frames that changed, so a jump or a flash shows as a
+#   frame of its own. The films and tiles are uploaded for 7 days; the timing of opening the
+#   500-message task goes in the job's summary.
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ios-native.yml"
+      - "apps/ios/**"
+  push:
+    branches: [ios-native]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-native-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kit:
+    name: ClawtrateKit
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: swift test
+        working-directory: apps/ios/ClawtrateKit
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee "$RUNNER_TEMP/kit.log"
+      - if: ${{ !cancelled() }}
+        run: |
+          {
+            echo '## ClawtrateKit'
+            echo '```'
+            grep -E 'theBridge|skipped|bridge numbers|^  |Keychain' "$RUNNER_TEMP/kit.log" | grep -v '^\[' | head -40
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  app:
+    name: App on ${{ matrix.device }}
+    runs-on: xcode-27
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        # The open Duo can't be set on a hosted runner, so an iPad stands in for the split.
+        device: [iPhone 17, iPhone Duo folded, iPad]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Make the Simulator
+        env:
+          DEVICE: ${{ matrix.device }}
+        run: |
+          runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-0
+          case "$DEVICE" in
+            "iPhone 17") type=com.apple.CoreSimulator.SimDeviceType.iPhone-17 ;;
+            "iPhone Duo folded")
+              runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-1
+              type=com.apple.CoreSimulator.SimDeviceType.iPhone-Duo ;;
+            iPad)
+              type=$(xcrun simctl list runtimes -j | jq -r --arg runtime "$runtime" '
+                .runtimes[] | select(.identifier == $runtime) | .supportedDeviceTypes[]
+                | select(.productFamily == "iPad") | .identifier' | grep -m1 -i 'pro' || true) ;;
+          esac
+          [ -n "$type" ] || { echo "::error::No device type for $DEVICE"; exit 1; }
+          udid=$(xcrun simctl create "clawtrate-native" "$type" "$runtime")
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          echo "SLUG=$(echo "$DEVICE" | tr ' A-Z' '-a-z')" >> "$GITHUB_ENV"
+      - name: Build for testing
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project apps/ios/Clawtrate.xcodeproj -scheme Clawtrate \
+            -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/derived" -quiet 2>&1 | tail -60
+      # Booted after the build: ios.yml found a boot during the build made the build slower.
+      - name: Boot the Simulator
+        run: |
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b > /dev/null
+          xcrun simctl ui "$UDID" appearance dark
+          command -v ffmpeg > /dev/null || brew install --quiet ffmpeg
+      - name: Run and film each check
+        run: |
+          out="$RUNNER_TEMP/proof"
+          mkdir -p "$out/films" "$out/tiles" "$out/logs" "$out/results"
+          failed=0
+          for check in testPairsWithACode testOpensATaskAndSwipesBack testOpensTheLongTaskAtItsEnd \
+            testSendsStreamsAndStops testSwipingDownClosesTheKeyboard \
+            testSplitKeepsTheListBesideTheConversation testTimesOpeningTheLongTask; do
+            film="$out/films/$SLUG-$check.mp4"
+            xcrun simctl io "$UDID" recordVideo --codec=h264 --force "$film" 2> "$out/logs/$check-film.log" &
+            recorder=$!
+            for _ in $(seq 60); do grep -q "Recording started" "$out/logs/$check-film.log" && break; sleep 0.5; done
+            set +e
+            xcodebuild test-without-building -project apps/ios/Clawtrate.xcodeproj -scheme Clawtrate \
+              -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/derived" \
+              -parallel-testing-enabled NO -resultBundlePath "$out/results/$check.xcresult" \
+              -only-testing:"ClawtrateUITests/ClawtrateUITests/$check" > "$out/logs/$check.log" 2>&1
+            status=$?
+            set -e
+            sleep 1
+            kill -INT "$recorder"
+            wait "$recorder" || true
+            grep -E "Test Case|error:|measured \[|Skipped|skipped" "$out/logs/$check.log" || true
+            if [ "$status" -ne 0 ]; then failed=1; tail -40 "$out/logs/$check.log"; fi
+            # Each frame that changed from the one before, a few thousandths of the screen or more.
+            ffmpeg -loglevel error -i "$film" \
+              -vf "select='eq(n\,0)+gt(scene\,0.003)',scale=240:-2,tile=8x3:padding=6:color=gray" \
+              -fps_mode passthrough "$out/tiles/$SLUG-$check-%02d.png" || true
+          done
+          exit $failed
+      - if: ${{ !cancelled() }}
+        env:
+          DEVICE: ${{ matrix.device }}
+        run: |
+          {
+            echo "## $DEVICE"
+            echo '```'
+            grep -h -E "Test Case .* (passed|failed|skipped)|measured \[" "$RUNNER_TEMP"/proof/logs/test*.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-native-films-${{ env.SLUG }}
+          path: |
+            ${{ runner.temp }}/proof/films/*.mp4
+            ${{ runner.temp }}/proof/tiles/*.png
+          retention-days: 7
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-native-results-${{ env.SLUG }}
+          path: ${{ runner.temp }}/proof/results
+          retention-days: 3

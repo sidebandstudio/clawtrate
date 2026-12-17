@@ -1,0 +1,163 @@
+import XCTest
+
+/// The app on its stand-in core: each check is one of the moves CI films (ios-native.yml).
+@MainActor
+final class ClawtrateUITests: XCTestCase {
+  private let lastWords = "That's everything up to today."
+  private let placeholder = "Open a task to see its conversation here."
+
+  override func setUp() {
+    continueAfterFailure = false
+  }
+
+  private func launch(paired: Bool = true) -> XCUIApplication {
+    let app = XCUIApplication()
+    if paired { app.launchArguments = ["-paired"] }
+    app.launch()
+    return app
+  }
+
+  /// A row or element whose spoken label starts with `words`.
+  private func element(_ app: XCUIApplication, _ words: String) -> XCUIElement {
+    app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", words))
+      .firstMatch
+  }
+
+  /// The list beside the conversation: an open Duo or an iPad.
+  private func isSplit(_ app: XCUIApplication) -> Bool {
+    app.staticTexts[placeholder].waitForExistence(timeout: 2)
+  }
+
+  private func open(_ app: XCUIApplication, _ task: String) -> XCUIElement {
+    let row = element(app, task)
+    XCTAssert(row.waitForExistence(timeout: 10), "\(task) on Home")
+    row.tap()
+    let field = composer(app)
+    XCTAssert(field.waitForExistence(timeout: 5), "the composer")
+    return field
+  }
+
+  private func composer(_ app: XCUIApplication) -> XCUIElement {
+    app.descendants(matching: .any).matching(identifier: "composer").firstMatch
+  }
+
+  private func lastMessage(_ app: XCUIApplication) -> XCUIElement {
+    app.scrollViews["transcript"].staticTexts[lastWords]
+  }
+
+  /// On screen and above the composer, not under it.
+  private func assertInView(_ app: XCUIApplication, _ element: XCUIElement, _ what: String) {
+    XCTAssert(element.waitForExistence(timeout: 5), "\(what) exists")
+    XCTAssert(element.isHittable, "\(what) is on screen")
+    XCTAssertLessThanOrEqual(element.frame.maxY, composer(app).frame.minY + 1, "\(what) is above the composer")
+  }
+
+  func testPairsWithACode() {
+    let app = launch(paired: false)
+    let field = app.textFields["setup-code"]
+    XCTAssert(field.waitForExistence(timeout: 10))
+    field.tap()
+    field.typeText("123")
+    app.buttons["Connect"].tap()
+    XCTAssert(element(app, "That isn't a setup code").waitForExistence(timeout: 5))
+    field.typeText("456789")
+    app.buttons["Connect"].tap()
+    XCTAssert(element(app, "Juniper").waitForExistence(timeout: 5), "Home after pairing")
+  }
+
+  func testOpensATaskAndSwipesBack() throws {
+    let app = launch()
+    try XCTSkipIf(isSplit(app), "Swipe-back is the stack's, on a phone or a folded Duo")
+    _ = open(app, "Flaky check on the Duo")
+    XCTAssert(app.navigationBars["Flaky check on the Duo"].exists)
+    let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5))
+    edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
+    XCTAssert(app.navigationBars["Clawtrate"].waitForExistence(timeout: 5), "Home after the swipe")
+    XCTAssert(app.navigationBars["Flaky check on the Duo"].waitForNonExistence(timeout: 5))
+  }
+
+  func testOpensTheLongTaskAtItsEnd() {
+    let app = launch()
+    _ = open(app, "Release notes")
+    assertInView(app, lastMessage(app), "the last of 500 messages")
+  }
+
+  func testTimesOpeningTheLongTask() {
+    let app = launch()
+    let split = isSplit(app)
+    let options = XCTMeasureOptions()
+    options.invocationOptions = [.manuallyStart, .manuallyStop]
+    options.iterationCount = 5
+    measure(metrics: [XCTClockMetric()], options: options) {
+      let row = element(app, "Release notes")
+      XCTAssert(row.waitForExistence(timeout: 10))
+      startMeasuring()
+      row.tap()
+      XCTAssert(lastMessage(app).waitForExistence(timeout: 10))
+      stopMeasuring()
+      if split {
+        element(app, "Plan the beta").tap()
+      } else {
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+      }
+      XCTAssert(lastMessage(app).waitForNonExistence(timeout: 5))
+    }
+  }
+
+  func testSendsStreamsAndStops() {
+    let app = launch()
+    let field = open(app, "Plan the beta")
+    field.tap()
+    field.typeText("Plan my week")
+    app.buttons["Send"].tap()
+    XCTAssert(app.buttons["Stop"].waitForExistence(timeout: 5), "Stop while the reply streams")
+    let reply = app.scrollViews["transcript"].staticTexts
+      .matching(NSPredicate(format: "label BEGINSWITH 'Here is a plan'")).firstMatch
+    XCTAssert(reply.waitForExistence(timeout: 5), "the reply's first words")
+    let early = reply.label.count
+    Thread.sleep(forTimeInterval: 0.8)
+    XCTAssertGreaterThan(reply.label.count, early, "the reply grows")
+    app.buttons["Stop"].tap()
+    XCTAssert(app.staticTexts["You stopped this run."].waitForExistence(timeout: 5))
+    XCTAssert(app.buttons["Send"].exists)
+    XCTAssertFalse(app.buttons["Stop"].exists)
+    let stopped = reply.label
+    Thread.sleep(forTimeInterval: 0.5)
+    XCTAssertEqual(reply.label, stopped, "nothing arrives after Stop")
+  }
+
+  func testSwipingDownClosesTheKeyboard() {
+    let app = launch()
+    let field = open(app, "Release notes")
+    assertInView(app, lastMessage(app), "the last message")
+    field.tap()
+    XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the keyboard")
+    assertInView(app, lastMessage(app), "the last message over the keyboard")
+    let transcript = app.scrollViews["transcript"]
+    transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+      .press(
+        forDuration: 0.05,
+        thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)),
+        withVelocity: .slow, thenHoldForDuration: 0.1)
+    XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard closed")
+  }
+
+  func testSplitKeepsTheListBesideTheConversation() throws {
+    let app = launch()
+    try XCTSkipUnless(isSplit(app), "The split is for an open Duo or an iPad")
+    _ = open(app, "Release notes")
+    let task = element(app, "Plan the beta")
+    let transcript = app.scrollViews["transcript"]
+    XCTAssert(transcript.waitForExistence(timeout: 5))
+    XCTAssert(task.isHittable, "the list stays")
+    XCTAssertLessThanOrEqual(task.frame.maxX, transcript.frame.minX + 1, "the list is beside the conversation")
+    let window = app.windows.firstMatch.frame
+    let newTask = app.buttons["New task"]
+    let search = app.searchFields.firstMatch.exists ? app.searchFields.firstMatch : app.buttons["Search"]
+    for (control, name) in [(newTask, "New task"), (search, "Search")] {
+      XCTAssert(control.waitForExistence(timeout: 5), name)
+      XCTAssertGreaterThan(control.frame.midY, window.minY + window.height * 0.8, "\(name) at the bottom")
+      XCTAssertLessThanOrEqual(control.frame.maxX, transcript.frame.minX + 1, "\(name) in the list's column")
+    }
+  }
+}
