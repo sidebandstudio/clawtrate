@@ -540,7 +540,8 @@ class Builder {
       out.push(block);
       list = null;
       this.pageTop = block.kind === "page";
-      this.topSection = null;
+      // A section's page added again by the content control around its paragraph is still it.
+      this.topSection = this.sectionPages.has(block) ? block : null;
     };
     for (const node of elements(container)) {
       if (this.cut) break;

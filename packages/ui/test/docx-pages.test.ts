@@ -626,25 +626,23 @@ describe("review: page marks in lists, after sections and in links, and a blank 
     expect(outline(doc).filter((line) => line.startsWith("page"))).toEqual(["page 0"]);
   });
 
-  it("keeps a page-start paragraph's own break after a section that runs on, by its setting or Word's mark", async () => {
-    for (const two of [
-      para(run("two"), undefined, "<w:pageBreakBefore/>"),
-      `<w:p>${marked("two")}</w:p>`,
-    ]) {
-      const doc = await read(para(run("one"), undefined, sectPr(12240, 15840, 1440)) + two, {
-        section: sectPr(12240, 15840, 1440, "continuous"),
-      });
-      expect(outline(doc), two).toEqual(["one", "page 1", "two"]);
-      expect(sheetsOf(doc), two).toHaveLength(2);
-    }
-    // After a section that starts a page, still only that one page.
-    for (const two of [
-      para(run("two"), undefined, "<w:pageBreakBefore/>"),
-      `<w:p>${marked("two")}</w:p>`,
-    ]) {
-      const doc = await read(para(run("one"), undefined, sectPr(12240, 15840, 1440)) + two);
-      expect(outline(doc), two).toEqual(["one", "page 1", "two"]);
-    }
+  it("keeps a page-start paragraph's own break after a section that runs on, by its setting or Word's mark, and one page after a section that starts one, its first paragraph in a content control or not", async () => {
+    const one = para(run("one"), undefined, sectPr(12240, 15840, 1440));
+    for (const [wrap, first] of [
+      ["bare", one],
+      ["in a content control", `<w:sdt><w:sdtPr/><w:sdtContent>${one}</w:sdtContent></w:sdt>`],
+    ] as const)
+      for (const [kind, two] of [
+        ["set to start a page", para(run("two"), undefined, "<w:pageBreakBefore/>")],
+        ["Word's mark", `<w:p>${marked("two")}</w:p>`],
+      ] as const)
+        for (const type of ["continuous", "nextPage"]) {
+          const doc = await read(first + two, { section: sectPr(12240, 15840, 1440, type) });
+          const name = `${wrap}, ${kind}, ${type}`;
+          // Either way one new page: its own where the section runs on, the section's where not.
+          expect(outline(doc), name).toEqual(["one", "page 1", "two"]);
+          expect(sheetsOf(doc), name).toHaveLength(2);
+        }
   });
 
   it("splits a link a page splits, with the link on each part", async () => {
