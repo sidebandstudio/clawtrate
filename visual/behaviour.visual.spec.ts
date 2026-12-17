@@ -301,7 +301,11 @@ test.describe("the rail", () => {
     await expect(page.getByTestId("rail-tooltip")).toHaveText(
       "Rotate the logs on every machine in the rack before the disks fill up again",
     );
-    await page.locator(".show-all").click();
+    // By key, not by pointer: a pointer left on Show all rests on the row that takes its place,
+    // whose title is cut, so that row's hover tip opens whenever the browser updates hover.
+    await page.locator(".show-all").press("Enter");
+    // By key, Show all moves focus to the first row it shows, a frame later.
+    await expect(page.getByTestId("task").filter({ hasText: "Certificate renewal" })).toBeFocused();
     await page.getByTestId("task").filter({ hasText: "Router firmware" }).focus();
     await expect(page.getByTestId("rail-tooltip")).toHaveCount(0);
   });
