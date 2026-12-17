@@ -1012,10 +1012,16 @@ describe("the service's state on Windows, as status asks for it when no engine a
     };
     const stateOf = (home = s.home) => serviceStateOf(asked, home);
     expect(await stateOf()).toBeUndefined();
-    // The task install writes for the home.
+    // The task install writes for the home, which it names as Windows resolves it, with its
+    // launcher in it. On a POSIX host `s.home` holds "/", which install never writes in a task.
+    const home = win32.resolve(s.home);
     const xmlFor = (launcher: string) =>
-      taskXml(MARKER, { program: launcher, args: launcherArgs(wantedSpec(s)), folder: s.person });
-    s.task = { xml: xmlFor(s.launcher()), enabled: true, running: false, result: 0 };
+      taskXml(MARKER, {
+        program: launcher,
+        args: launcherArgs(wantedSpec(s, home)),
+        folder: s.person,
+      });
+    s.task = { xml: xmlFor(s.launcher(home)), enabled: true, running: false, result: 0 };
     expect(await stateOf()).toBe("stopped");
     s.task.running = true;
     expect(await stateOf()).toBe("running");
@@ -1025,9 +1031,9 @@ describe("the service's state on Windows, as status asks for it when no engine a
     expect(await stateOf(`${s.home.toUpperCase()}\\`)).toBe("unloaded");
     // Another home, or a task of ours whose launcher is not in the home it serves: no service of it.
     expect(await stateOf(join(s.base, "another home"))).toBeUndefined();
-    s.task.xml = xmlFor(s.launcher(s.base));
+    s.task.xml = xmlFor(s.launcher(win32.dirname(home)));
     expect(await stateOf()).toBeUndefined();
-    s.task.xml = xmlFor(s.launcher());
+    s.task.xml = xmlFor(s.launcher(home));
     // A task Task Scheduler gives with more than one action, or a state it did not say.
     const given = (change: Partial<Extract<TaskFound, { kind: "ours" }>>) =>
       serviceStateOf(
