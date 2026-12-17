@@ -127,13 +127,7 @@ import {
   type Runtime,
 } from "./runtime.ts";
 import type { SetupCodeSource } from "./engine-join.ts";
-import {
-  ThemeContext,
-  themeFor,
-  useBubbleChoice,
-  useTheme,
-  type BubblePreference,
-} from "./theme/index.ts";
+import { ThemeContext, themeFor, useAppearance, useTheme, type Appearance } from "./theme/index.ts";
 import { useWindowShape, WindowShapeProvider } from "./window-shape.tsx";
 
 /** A clock for the rows' relative times: once a minute is enough. */
@@ -146,13 +140,7 @@ function useMinuteClock(): number {
   return now;
 }
 
-function Screens({
-  appearance,
-  openSample,
-}: {
-  appearance: BubblePreference;
-  openSample: () => void;
-}) {
+function Screens({ appearance, openSample }: { appearance: Appearance; openSample: () => void }) {
   const state = useClawtrateState();
   const taskSync = useTaskSync(state);
   const {
@@ -677,6 +665,7 @@ function Screens({
         work
           ? {
               ...work,
+              recent: appearance.recent ? work.recent : [],
               allTasks: all,
               open: (row) => openWork(row, all ? "all" : "home"),
               start: (botId) =>
@@ -1297,7 +1286,7 @@ export function App() {
   };
   const [announcement] = useState(createStatusAnnouncement);
   const scheme = useColorScheme();
-  const appearance = useBubbleChoice(READS_STORE);
+  const appearance = useAppearance(READS_STORE);
   const theme = themeFor(scheme, appearance.bubbles);
   return (
     <RuntimeContext.Provider value={sample ?? runtime}>

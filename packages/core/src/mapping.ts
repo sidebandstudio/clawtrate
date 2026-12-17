@@ -4,6 +4,8 @@
 
 import { cutText, jsonTextLength } from "./bounds.ts";
 import { channelChatTitle, externalChannelOf, isMainSession } from "./channels.ts";
+import { sessionRowKey, str } from "./session-row.ts";
+export { sessionRowKey } from "./session-row.ts";
 import { isOtherToolSession } from "./origins.ts";
 import { titleWithoutMarker } from "./send-marker.ts";
 import { isSessionNoticeText, SESSION_NOTICE_SOURCE } from "./session-notices.ts";
@@ -45,10 +47,6 @@ export function asRecord(value: unknown): RawRecord | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as RawRecord)
     : null;
-}
-
-function str(value: unknown): string | null {
-  return typeof value === "string" && value.trim() !== "" ? value : null;
 }
 
 function num(value: unknown): number | null {
@@ -109,10 +107,6 @@ export const REPORT_RUN_PREFIX = "announce:v1:";
 export function botIdFromSessionKey(key: string): string | null {
   const match = /^agent:([^:]+):/.exec(key);
   return match ? match[1]! : null;
-}
-
-export function sessionRowKey(row: RawRecord): string | null {
-  return str(row.key) ?? str(row.sessionKey);
 }
 
 /** Merge a delta into a cached row: present fields replace, `null` clears, omitted fields stay. */
