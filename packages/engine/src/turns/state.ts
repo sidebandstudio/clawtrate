@@ -151,6 +151,10 @@ export const toItem = (row: Row): WorkItem => ({
   ...(row.changes_json == null
     ? {}
     : { changes: JSON.parse(String(row.changes_json)) as TaskChange[] }),
+  ...(row.engine_tool == null ? {} : { engineTool: String(row.engine_tool) }),
+  ...(row.engine_tool == null || row.engine_title == null
+    ? {}
+    : { engineTitle: String(row.engine_title) }),
 });
 
 export const toRequest = (row: Row): AgentRequest => ({
@@ -565,15 +569,17 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     const turnId = value(event, "turnId");
     db.prepare(
       `INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, input_json,
-         ordinal, started_task_id, started_at, ended_at, changes_json)
+         ordinal, started_task_id, started_at, ended_at, changes_json, engine_tool, engine_title)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?,
-         (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM items WHERE turn_id = ?), ?, ?, ?, ?)
+         (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM items WHERE turn_id = ?), ?, ?, ?, ?, ?, ?)
        ON CONFLICT (turn_id, id) DO UPDATE SET kind = excluded.kind, status = excluded.status,
          title = excluded.title, detail_json = excluded.detail_json,
          input_json = COALESCE(excluded.input_json, items.input_json),
          started_task_id = COALESCE(excluded.started_task_id, started_task_id),
          ended_at = COALESCE(items.ended_at, excluded.ended_at),
-         changes_json = COALESCE(excluded.changes_json, items.changes_json)`,
+         changes_json = COALESCE(excluded.changes_json, items.changes_json),
+         engine_tool = COALESCE(items.engine_tool, excluded.engine_tool),
+         engine_title = COALESCE(items.engine_title, excluded.engine_title)`,
     ).run(
       turnId,
       value(event, "itemId"),
@@ -593,6 +599,10 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       event.payload.status === "running" ? event.occurredAt : null,
       event.payload.status === "running" ? null : event.occurredAt,
       event.payload.changes === undefined ? null : JSON.stringify(event.payload.changes),
+      typeof event.payload.engineTool === "string" ? event.payload.engineTool : null,
+      typeof event.payload.engineTool === "string" && typeof event.payload.engineTitle === "string"
+        ? event.payload.engineTitle
+        : null,
     );
     if (event.payload.status === "completed") {
       recordChanges(db, event, Number(event.payload.changesTotal) > ITEM_CHANGES_MAX);

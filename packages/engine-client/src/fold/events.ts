@@ -2,6 +2,8 @@
 // own projector writes its rows.
 import {
   MAX_MESSAGE_COMMAND_ID_CHARS,
+  ENGINE_TOOL_NAME,
+  MAX_ENGINE_TITLE_CHARS,
   MAX_STARTED_TASK_ID_CHARS,
   type AgentRequest,
   type HandoffStop,
@@ -59,6 +61,19 @@ const startedTask = (
         ...(startedId(payload.startedTurnId) ? { startedTurnId: payload.startedTurnId } : {}),
       }
     : {};
+
+/**
+ * An item's call of the engine's own tool and its title as an event names them; nothing for any
+ * other, and a title only with its tool.
+ */
+const engineCallOf = (payload: Payload): Pick<WorkItem, "engineTool" | "engineTitle"> => {
+  const tool = payload.engineTool;
+  if (typeof tool !== "string" || !ENGINE_TOOL_NAME.test(tool)) return {};
+  const title = payload.engineTitle;
+  const titled =
+    typeof title === "string" && title !== "" && title.length <= MAX_ENGINE_TITLE_CHARS;
+  return { engineTool: tool, ...(titled ? { engineTitle: title } : {}) };
+};
 
 /** A message's command id as the engine gave it; null for a value that is not one. */
 export const commandIdOf = (value: unknown): string | null =>
@@ -536,6 +551,8 @@ export const PROJECT: Record<string, Projector> = {
       // As the projector keeps them: an event that carries none leaves the earlier ones.
       ...(Array.isArray(payload.changes) ? { changes: payload.changes as TaskChange[] } : {}),
     };
+    // The first the engine said holds, as its projector keeps it; an event without one leaves it.
+    const engine = engineCallOf(payload);
     // The times the engine's projector keeps: a start only when first seen running, and the
     // first time it was seen not running.
     const running = fields.status === "running";
@@ -545,7 +562,18 @@ export const PROJECT: Record<string, Projector> = {
       const items = change(
         record.items,
         (item) => item === known,
-        (item) => ({ ...item, ...fields, ...(item.endedAt === undefined ? ended : {}) }),
+        (item) => ({
+          ...item,
+          ...fields,
+          ...(item.engineTool === undefined ? engine : {}),
+          ...(item.engineTool !== undefined &&
+          item.engineTitle === undefined &&
+          engine.engineTool === item.engineTool &&
+          engine.engineTitle !== undefined
+            ? { engineTitle: engine.engineTitle }
+            : {}),
+          ...(item.endedAt === undefined ? ended : {}),
+        }),
       );
       return { ...record, items };
     }
@@ -558,6 +586,7 @@ export const PROJECT: Record<string, Projector> = {
       turnId,
       taskId: event.taskId ?? "",
       ...fields,
+      ...engine,
       ordinal: last + 1,
       ...(running ? { startedAt: event.occurredAt } : ended),
     };
