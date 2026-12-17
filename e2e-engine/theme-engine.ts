@@ -69,6 +69,9 @@ export type ThemeEngine = {
   advance(ms: number): void;
   /** Drop the host's connection with the question out, then reconnect. */
   reconnect(): Promise<void>;
+  /** Drop the task record and request a new snapshot without reloading the window. */
+  reloadTask(key: string): void;
+  hasTask(key: string): boolean;
   /** Stops the host and its engine, and removes the engine's folder. */
   close(): Promise<void>;
 };
@@ -78,6 +81,7 @@ const ASK_KINDS = ["agent.ask", "agent.ask.stop", "agent.ask.subscriptions"];
 export async function startThemeEngine(
   options: {
     copilot?: boolean;
+    beforeBotReply?: Promise<void>;
     limits?: { firstReplyMs: number; longTotalMs: number };
     /** The quality levels Claude Code's model lists, and its own default among them. */
     claudeLevels?: { efforts: string[]; defaultEffort: string };
@@ -97,6 +101,7 @@ export async function startThemeEngine(
         { name: "review", kind: "command", description: "Review the changes." },
       ],
     },
+    ...(options.beforeBotReply ? [{ type: "pause" as const, ms: 0 }] : []),
     { type: "say", pieces: [BOT_SAYS] },
   ];
   const adapterFor = (kind: string): AgentAdapter => {
@@ -111,7 +116,10 @@ export async function startThemeEngine(
       capabilities: () => scripted.capabilities(),
       async openSession(input) {
         const played: ScriptStep[][] = [];
-        const session = await new ScriptedAgent({ turns: played }).openSession(input);
+        const session = await new ScriptedAgent({
+          turns: played,
+          clock: { sleep: () => options.beforeBotReply ?? Promise.resolve() },
+        }).openSession(input);
         return {
           subscribe: (listener) => session.subscribe(listener),
           startTurn(turn) {
@@ -128,6 +136,7 @@ export async function startThemeEngine(
       look: async () => ({ found: true, signedIn: true, models: shown ? [shown] : [] }),
       ...(listed && {
         reportsFirstOutput: true,
+        acceptsAskImages: true,
         askOnce: (input: AskOnceInput) =>
           new Promise<AskOnceAnswer>((resolve) => {
             // Keep the resolver after Stop so a late reply can really reach the engine.
@@ -216,6 +225,8 @@ export async function startThemeEngine(
           if (timer.at <= now && timers.delete(timer)) timer.run();
         }
       },
+      reloadTask: (key) => client.reload(key),
+      hasTask: (key) => client.record(key) !== undefined,
       async reconnect() {
         runtime.detach();
         await runtime.reattach(address);

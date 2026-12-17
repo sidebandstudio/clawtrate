@@ -38,7 +38,8 @@ import { shownStamp } from "../stamp.ts";
 import { FileRow, onRowKeys, type RowPin } from "./FileRow.tsx";
 import { folderOf, shownFolder } from "./files-format.ts";
 import type { FileRequest } from "./links.tsx";
-import { ArtifactReader, artifactBelongs, type ArtifactRequest } from "./ArtifactReader.tsx";
+import { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
+import { ArtifactReader } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
 import {
   handedFiles,

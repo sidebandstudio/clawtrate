@@ -4,6 +4,7 @@
 
 import { useId, type CSSProperties } from "react";
 import { levelWord } from "../../bots/words.ts";
+import { haptic } from "../../haptics.ts";
 
 /** The scale's name, in its head, before the level it stands at. */
 export const QUALITY_LABEL = "Quality";
@@ -18,7 +19,7 @@ export const HIGHER_COSTS = "Higher effort can take longer and cost more.";
 const LEVELS: Record<string, { name: string; line: string }> = {
   low: { name: "Low", line: "Make a quick first pass." },
   medium: { name: "Medium", line: "Balance speed and detail." },
-  high: { name: "High", line: "Check the colors and contrast." },
+  high: { name: "High", line: "Check the reference, colors and contrast." },
   xhigh: { name: "Extra high", line: "Compare designs and refine the details." },
   max: { name: "Max", line: "Take extra time to review the whole design." },
 };
@@ -30,6 +31,22 @@ export const levelName = (level: string): string => named(level)?.name ?? levelW
 
 /** The tip's words: what the level does, where the design says; none for a level it doesn't name. */
 export const levelLine = (level: string): string | undefined => named(level)?.line;
+
+/**
+ * The scale moved to the stop at `index`: a level other than the one it stands at is chosen, with a
+ * step on the trackpad. A slider says each stop it reaches once, so a step is one stop, never a pixel.
+ */
+export function moveScale(
+  levels: readonly string[],
+  level: string,
+  index: number,
+  onChange: (level: string) => void,
+): void {
+  const next = levels[index];
+  if (next === undefined || next === level) return;
+  onChange(next);
+  haptic("align");
+}
 
 export function EffortScale({
   levels,
@@ -46,10 +63,7 @@ export function EffortScale({
   const at = Math.max(0, levels.indexOf(level));
   const last = levels.length - 1;
   const tip = levelLine(level);
-  const to = (index: number) => {
-    const next = levels[index];
-    if (next !== undefined && next !== level) onChange(next);
-  };
+  const to = (index: number) => moveScale(levels, level, index, onChange);
   return (
     <div className="td-quality">
       <div className="td-quality-head">
@@ -57,11 +71,9 @@ export function EffortScale({
         <span className="td-quality-level">{levelName(level)}</span>
       </div>
       <div className="td-quality-scale">
-        {/* The ends are for a pointer; the slider alone carries the scale for keys and readers. */}
         <button
           type="button"
-          tabIndex={-1}
-          aria-hidden="true"
+          aria-label={"Faster, set quality to " + levelName(levels[0]!)}
           disabled={disabled}
           onClick={() => to(0)}
         >
@@ -85,15 +97,14 @@ export function EffortScale({
             value={at}
             disabled={disabled}
             aria-labelledby={`${id}-name`}
-            aria-valuetext={levelName(level)}
+            aria-valuetext={levelName(level) + " effort"}
             {...(tip === undefined ? {} : { "aria-describedby": `${id}-tip` })}
             onChange={(event) => to(Number(event.target.value))}
           />
         </span>
         <button
           type="button"
-          tabIndex={-1}
-          aria-hidden="true"
+          aria-label={"More detail, set quality to " + levelName(levels[last]!)}
           disabled={disabled}
           onClick={() => to(last)}
         >

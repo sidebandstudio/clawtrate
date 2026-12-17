@@ -1,0 +1,45 @@
+import { createContext } from "react";
+import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
+import { MACHINES_WORDS } from "./setup/machine-words.ts";
+
+/**
+ * Where the shell puts Settings: its list in the rail, in place of the bots, and its section in the
+ * main pane, over the chat. `onPane` tells the shell which of the two a one-pane window shows.
+ */
+export type SettingsSlots = {
+  nav: HTMLElement | null;
+  pane: HTMLElement | null;
+  onPane: (pane: "nav" | "section") => void;
+};
+export const SettingsSlotsContext = createContext<SettingsSlots | null>(null);
+
+export type SettingsSection =
+  | "accounts"
+  | "general"
+  | "appearance"
+  | "usage"
+  | "gateway"
+  | "updates";
+
+/** The sections Settings registers, in its order, each with the line search shows for it. */
+export const SETTINGS_SECTIONS: Array<[SettingsSection, string, string]> = [
+  ["accounts", "Accounts", "Provider accounts the bots run on, and the default model"],
+  ["usage", "Usage", "Tokens, cost and warning budgets"],
+  ["gateway", "Gateway", "Device access requests"],
+  ["general", "General", "Thinking, commands, the turn time limit, notifications and quiet hours"],
+  ["appearance", "Appearance", "Themes, light and dark, and your messages' colour"],
+  ["updates", "Updates", "Clawtrate's own updates, and OpenClaw's on the gateway"],
+];
+
+/**
+ * A section's name as Settings shows it: on the engine, the section that stands in the Gateway's
+ * place is the machines the bots live on, named Machines, and Accounts is Providers.
+ */
+export const sectionNameOn = (engine: boolean, id: SettingsSection, name: string) =>
+  !engine
+    ? name
+    : id === "gateway"
+      ? MACHINES_WORDS.name
+      : id === "accounts"
+        ? RUNS_ON_WORDS.section
+        : name;

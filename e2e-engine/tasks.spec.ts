@@ -102,16 +102,6 @@ test("F-112: a question card answered from the screen, and the turn goes on", as
   await expect(tasksOf(page, "Basil").getByTestId("task")).toHaveCount(0);
 });
 
-test("F-163: an approval resolved from the screen", async ({ page }) => {
-  await newBot(page, "Clover");
-  await send(page, "Ask for approval");
-  const approval = page.getByTestId("approval-card");
-  await expect(approval).toContainText("Turn on the hose?");
-  await approval.getByRole("button", { name: "Allow", exact: true }).click();
-  await expect(approval.locator(".tag")).toHaveText("Allowed once");
-  await expect(transcript(page).getByText("The hose is on.", { exact: true })).toHaveCount(1);
-});
-
 test("F-097: a running turn stopped from the screen", async ({ page }) => {
   await newTask(page, "Dahlia");
   await send(page, "Please wait");

@@ -957,13 +957,6 @@ export interface BotCommand {
   source: "bot" | "agent";
 }
 
-/** What `bot.skill` answers: a skill of the bot's own folder, its instruction file's text. */
-export interface BotSkill {
-  name: string;
-  description: string;
-  text: string;
-}
-
 /** What `bot.commands` answers: the last list its agent reported, and when; null before any. */
 export interface BotCommands {
   commands: BotCommand[];
@@ -1120,6 +1113,10 @@ export const ASK_END_KINDS = [
   "no-subscription",
   "cannot-answer",
   "home-changed",
+  "image-access",
+  "image-setup",
+  "image-limit",
+  "image-empty",
   "question-too-long",
   "bad-request",
 ] as const;
@@ -1143,7 +1140,15 @@ export interface AgentAskStop {
 export interface AgentAskSubscriptions {
   subscriptions: string[];
   /** By agent, shared by all of its subscriptions. Older engines give only the ids. */
-  asks?: Record<string, { effort: true; long?: { firstReplyMs: number; totalMs: number } }>;
+  asks?: Record<
+    string,
+    {
+      effort: true;
+      images?: true;
+      illustration?: true;
+      long?: { firstReplyMs: number; totalMs: number };
+    }
+  >;
 }
 
 /**

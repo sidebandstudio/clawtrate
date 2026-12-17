@@ -2190,25 +2190,19 @@ export const STATE: Bound = flagged<ClawtrateState>()({
 });
 /** The listed-tasks pool, applied over the whole state. */
 const STATE_POOLS = { tasks: MAX_LISTED_TASKS };
+const STATE_ROOT: Bound = { kind: "list", max: 1, item: STATE, pools: STATE_POOLS };
 
 // Enforcing and the totals ------------------------------------------------------------
 
 /** Bring state written by the client within its bounds. Unchanged parts are not walked again. */
 export function enforceState(state: ClawtrateState): ClawtrateState {
-  return enforce({ kind: "list", max: 1, item: STATE, pools: STATE_POOLS }, [
-    state,
-  ])[0] as ClawtrateState;
+  return enforce(STATE_ROOT, [state])[0] as ClawtrateState;
 }
 
 /** The most JSON characters one task's transcript can take. */
 export const WORST_TASK_CHARS = worstCase(TRANSCRIPT);
 /** The most JSON characters the whole state can take: every followed task, the lists and the rest. */
-export const WORST_STATE_CHARS = worstCase({
-  kind: "list",
-  max: 1,
-  item: STATE,
-  pools: STATE_POOLS,
-});
+export const WORST_STATE_CHARS = worstCase(STATE_ROOT);
 /** The most one viewer's snapshot can take: the state with only that viewer's open tasks. */
 export function worstViewerChars(openTasks: number): number {
   return (

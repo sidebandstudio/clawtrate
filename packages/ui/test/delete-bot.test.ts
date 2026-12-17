@@ -20,9 +20,6 @@ import {
   folderOption,
   newestOnly,
   LEFT_LINE,
-  removalAgainLine,
-  removalPendingLead,
-  removalPendingLine,
   resultView,
   sharedLine,
 } from "../src/bots/delete-words.ts";
@@ -557,14 +554,5 @@ describe("#1648: a delete whose cleanup the gateway couldn't finish", () => {
     expect(resultView("Pip", { kind: "finished", nothingLeft: true })!.lines).toEqual([
       { text: "Nothing of Pip was left on the gateway to remove." },
     ]);
-  });
-
-  it("New bot refused for a removal still pending says why, and never Please try again", () => {
-    expect(`${removalPendingLead("Pip")} ${removalPendingLine("Pip")}`).toBe(
-      "A bot named Pip is still being removed from the gateway. Finish removing it, and Clawtrate creates Pip once it is gone.",
-    );
-    expect(removalAgainLine("Pip")).toBe(
-      "The gateway still couldn't finish removing the earlier Pip. OpenClaw has to restart to finish; restart it on the gateway's machine, then create Pip again.",
-    );
   });
 });

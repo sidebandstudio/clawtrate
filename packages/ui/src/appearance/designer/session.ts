@@ -4,7 +4,11 @@
 // they can be started from outside the card too.
 
 import type { AgentAskEnd, ClawtrateBridge, LongWait } from "@clawtrate/core";
-import { readTheme, THEME_SCHEMA, themeQuestion } from "./answer.ts";
+import { haptic } from "../../haptics.ts";
+import type { ArtContrast } from "../art-contrast.ts";
+import { illustrateTheme, type ArtworkProgress } from "./illustration.ts";
+import { artworkSchema, readTheme, THEME_SCHEMA, themeQuestion } from "./answer.ts";
+import type { Reference } from "./picture.ts";
 import type { Choice } from "./choices.ts";
 import type { DesignedTheme, KeptTheme, ThemeDesignerHost } from "./host.ts";
 
@@ -20,6 +24,7 @@ const INCOMPLETE = "Studio didn't receive a complete reply. Your theme is unchan
 const ANSWER_TOO_LONG =
   "The reply was too large to open. Your theme is unchanged. Try a simpler scene.";
 const PROGRAM_LIMIT = "The model stopped before completing the request. Your theme is unchanged.";
+const MALFORMED = "The theme data was missing or malformed. Your theme is unchanged.";
 const CONNECTION_LOST = "The connection timed out. Your theme is unchanged.";
 
 function duration(ms: number) {
@@ -38,7 +43,7 @@ const lateFinish = (ms: number) =>
   `Studio stopped after ${duration(ms)}. Your prompt and theme are unchanged.`;
 
 export const TOO_LONG = "That took too long. Try again.";
-/** A refinement whose theme was removed, in another window, while it was asked. */
+/** The selection or saved themes changed while a design was being made. */
 export const SELECTION_CHANGED = "The selection changed. I kept your latest theme.";
 
 /** What a theme applied says: saved, or in use for this session where storage didn't keep it. */
@@ -49,20 +54,70 @@ export function replyFor(updated: boolean, name: string, session = false): strin
 /** No theme: the answer was refused, by the engine or by the checks here, or none came. */
 export const NO_THEME = "No theme came back. Try again.";
 
-/** What Surprise me shows as the person's words, and what it asks the agent. */
-export const SURPRISE = "Surprise me";
-export const SURPRISE_QUESTION =
-  "Surprise me with a theme of your own choosing, and give it a name.";
+/** A different suggestion on each press, even when two presses follow each other. */
+export const INSPIRATION = [
+  "A moonlit ocean with a navy background and pale gold accents, called High Tide",
+  "Light cream paper with a sage green accent, called Matcha",
+  "A pitch black background with hot pink accents and an electric blue glow, called After Hours",
+  "An autumn forest with copper accents, called Copperwood",
+  "A soft lavender dusk in Kyoto with peach highlights, called Plum Sky",
+  "A dark arctic sky with a mint glow and an icy cyan accent, called Ice Shelf",
+];
 
 /** One question and what came back. */
-export type Turn = { id: number; text: string; reply: string };
+export type Turn = {
+  id: number;
+  target: string;
+  text: string;
+  reply: string;
+  model: string;
+  effort?: string;
+  name: string;
+  primary: string;
+  secondary: string;
+  night: string;
+  day: string;
+  contrastChecked: boolean;
+  wallpaperKept: boolean;
+  illustration?: "generated" | "edited";
+};
 
-export type DesignerState = {
+/** New hides the conversation. Refining or selecting a theme restores only its own turns. */
+export const turnsFor = (state: DesignerState, target: string) =>
+  state.fresh ? [] : state.turns.filter((turn) => turn.target === target);
+
+export const selectedTheme = (host: ThemeDesignerHost) => host.themeId?.() ?? host.current().name;
+
+export const NO_IMAGES =
+  "This subscription can’t receive image references. Choose another model or remove the images.";
+
+export const picturePrompt = (refine: boolean, count: number) =>
+  count
+    ? (refine ? "Refine the current theme using " : "Create a cohesive theme from ") +
+      (count === 1 ? "this reference." : "these references.") +
+      " Match the color palette."
+    : "";
+
+type Draft = { question: string; references: Reference[] };
+const blank: Draft = { question: "", references: [] };
+
+export type StudioNotice = {
+  text: string;
+  /** The saved result, absent on failure. */
+  target?: string;
+  undo?: () => void;
+};
+
+export type DesignerState = Draft & {
+  /** Only a question sent from chat holds the chat composer. */
+  fromChat?: true;
+  /** The New draft replaced by Reuse prompt, until New is edited or sent. */
+  replaced: Draft | null;
+  sendingTo?: string;
+  artwork?: ArtworkProgress;
   turns: Turn[];
   /** A question is out: the box is held and Stop is offered. */
   asking: boolean;
-  /** What the person is typing; kept when a question fails or is stopped. */
-  question: string;
   /** Why the last question gave no theme, in plain words; "" when it did. */
   failure: string;
   /**
@@ -78,8 +133,11 @@ export type DesignerState = {
   /** New was pressed: the next question makes a new theme rather than refining one. */
   fresh: boolean;
   /** The themes this designer saved or changed, newest last, each with what puts back the one before. */
-  kept: (KeptTheme & { turn: number })[];
+  kept: (KeptTheme & { turn: number; updated?: true })[];
 };
+
+export const canSuggest = (state: DesignerState) =>
+  !state.asking && !state.question && !state.references.length;
 
 export type DesignerClock = {
   after(ms: number, run: () => void): () => void;
@@ -94,8 +152,9 @@ const SYSTEM_CLOCK: DesignerClock = {
 
 const EMPTY: DesignerState = {
   turns: [],
+  replaced: null,
   asking: false,
-  question: "",
+  ...blank,
   failure: "",
   note: "",
   unavailable: null,
@@ -114,11 +173,27 @@ const NO_ANSWER = [
 
 /**
  * Only an older engine needs the fallback that recognises its sentences. `effort`: a level was
- * sent, so the engine's line for one its model doesn't offer is shown as it comes.
+ * sent, so an unsupported level can be distinguished from a general failure.
  */
 function failureOf(end: AgentAskEnd | undefined, long?: LongWait, effort?: string): string {
   if (end === undefined || !("refused" in end)) return NO_THEME;
   const line = /^\p{Lu}.{0,300}\.$/u.test(end.refused) ? end.refused : NO_THEME;
+  if (long) {
+    switch (end.kind) {
+      case "busy":
+        return "The model is busy. Wait a moment and try again.";
+      case "model-not-offered":
+        return "That model isn’t available. Choose another model.";
+      case "question-too-long":
+        return "Describe the theme in up to 1,000 characters.";
+      case "bad-request":
+        return "The provider couldn’t process this theme. Try a shorter description.";
+      case "wrong-shape":
+        return MALFORMED;
+      case "failed":
+        return "The model couldn’t create the theme. Try again or pick a different model.";
+    }
+  }
   switch (end.kind) {
     case "timed-out-first-reply":
       return long ? lateStart(long.firstReplyMs) : NO_THEME;
@@ -135,7 +210,9 @@ function failureOf(end: AgentAskEnd | undefined, long?: LongWait, effort?: strin
     case "program-limit":
       return long ? PROGRAM_LIMIT : NO_THEME;
     case "effort-not-offered":
-      return long || effort !== undefined ? line : NO_THEME;
+      return long || effort !== undefined
+        ? "Studio couldn’t confirm the requested effort. Your theme is unchanged."
+        : NO_THEME;
     case "unsupported":
       return long ? line : NO_THEME;
     case "busy":
@@ -166,14 +243,16 @@ export type AskOptions = {
   shown?: string;
   /** A new theme, whatever came before. */
   fresh?: boolean;
+  fromChat?: true;
 };
 
 /**
- * How a question ended: a theme saved and in use, by its turn; the words for why none was; stopped;
+ * How a question ended: kept in use, saved to the gallery alone, refused, stopped,
  * or not asked, because nothing was given or one was already out.
  */
 export type AskOutcome =
   | { kept: KeptTheme; turn: number }
+  | { saved: string; turn: number }
   | { failure: string }
   | { stopped: true }
   | { busy: true }
@@ -184,21 +263,47 @@ export function createDesignerSession(
   clock: DesignerClock = SYSTEM_CLOCK,
 ) {
   let state = EMPTY;
+  const views = new Set<() => boolean>();
+  let notice: StudioNotice | null = null;
+  let pendingFocus: string | undefined;
+  let watch: (() => void) | undefined;
+
+  function dismiss() {
+    watch?.();
+    watch = undefined;
+    if (!notice) return;
+    notice = null;
+    for (const listener of listeners) listener();
+  }
+
   let serial = 0;
+  // A checked design the store refused stays in this window. Sending the same draft again
+  // retries the save without asking the agent for a different design.
+  let unsaved:
+    | { key: string; theme: DesignedTheme; galleryOnly: boolean; mark: string }
+    | undefined;
+  let previousSuggestion = "";
+  let explicitRefine = false;
   /** The question out now; null when none is. */
   let out: { stop(): void } | null = null;
   /**
    * The words each of New and Refine had when the person went to the other, held for this window
    * and never stored. Refine's go with the mark of the theme in use then, and come back only to it.
    */
-  let parked: { fresh: string; refine: { text: string; mark: string } | null } = {
-    fresh: "",
+  const draft = (): Draft => ({ question: state.question, references: state.references });
+  let parked: { fresh: Draft; refine: (Draft & { mark: string }) | null } = {
+    fresh: blank,
     refine: null,
   };
   const listeners = new Set<() => void>();
 
   const change = (patch: Partial<DesignerState>) => {
     state = { ...state, ...patch };
+    if (!state.asking) {
+      delete state.sendingTo;
+      delete state.fromChat;
+      delete state.artwork;
+    }
     for (const listener of listeners) listener();
   };
 
@@ -207,7 +312,7 @@ export function createDesignerSession(
    * a theme it made before (the window was opened again since), unless New was pressed.
    */
   const refining = (host?: ThemeDesignerHost) =>
-    !state.fresh && (state.kept.length > 0 || host?.designed?.() === true);
+    !state.fresh && (explicitRefine || state.kept.length > 0 || host?.designed?.() === true);
 
   const stopAsking = () => void bridge.invoke({ type: "stopAskingAgent" }).catch(() => {});
 
@@ -221,50 +326,137 @@ export function createDesignerSession(
     options: AskOptions = {},
   ): Promise<AskOutcome> {
     const typed = options.words === undefined;
-    const text = (options.words ?? state.question).trim().slice(0, QUESTION_MAX_CHARS);
+    const refine = options.fresh !== true && refining(host);
+    const images = typed ? state.references.map((item) => item.wire) : [];
+    const fallback = picturePrompt(refine, images.length);
+    const text = (options.words ?? state.question).trim().slice(0, QUESTION_MAX_CHARS) || fallback;
     if (text === "") return { empty: true };
     if (out !== null) return { busy: true };
+    if (images.length && !choice.recipient) {
+      change({ failure: NO_IMAGES });
+      return { failure: NO_IMAGES };
+    }
+    dismiss();
+    const away = () => !options.fromChat && ![...views].some((visible) => visible());
     const id = ++serial;
     const { long } = choice;
+    const artwork = choice.artwork;
+    // Reading the revision follows writes whose storage event is still in flight.
+    // Do this before validating the target or preparing either question.
+    const intended = refine ? host.mark() : undefined;
+    const revision = () => host.revision?.() ?? host.mark();
+    const started = revision();
+    const picture = refine ? host.picture?.() : undefined;
+    const replace = artwork?.replace;
+    if (
+      (refine && intended !== host.mark()) ||
+      (artwork && picture && !picture.generated && !replace) ||
+      (replace &&
+        (replace.target !== selectedTheme(host) ||
+          replace.wallpaper !== picture?.id ||
+          picture.generated))
+    ) {
+      change({ failure: SELECTION_CHANGED });
+      return { failure: SELECTION_CHANGED };
+    }
+    if (
+      artwork &&
+      (!host.extended?.() ||
+        !host.prepareArtwork ||
+        (artwork.edit && (picture?.id !== artwork.edit || !picture.generated)))
+    ) {
+      const failure =
+        "Studio couldn’t verify the ChatGPT connection for images. Your theme is unchanged.";
+      change({ failure });
+      return { failure };
+    }
     let finish!: (why: "late" | "stopped") => void;
     const interrupted = new Promise<"late" | "stopped">((resolve) => {
       finish = resolve;
     });
     const asked = { stop: () => finish("stopped") };
     out = asked;
-    const refine = options.fresh !== true && refining(host);
     // Refining: the theme in use goes with the question, so only what is asked for changes.
     const current: DesignedTheme | undefined = refine ? host.current() : undefined;
-    const about = refine ? host.inUse?.() : undefined;
-    change({ asking: true, failure: "", note: "", unavailable: null });
-    // A silent bridge may never settle, even after Stop. Let the box go immediately.
-    const cancel = clock.after(long ? long.totalMs + BACKSTOP_MS : ASK_TIME_LIMIT_MS, () => {
-      if (out !== asked) return;
-      finish("late");
-      stopAsking();
+    const source = refine ? host.source?.() : undefined;
+    const key = JSON.stringify([
+      text,
+      typed,
+      images,
+      choice.subscription,
+      choice.model,
+      choice.effort,
+      artwork,
+      refine ? host.mark() : null,
+    ]);
+    const retry = unsaved?.key === key ? unsaved : undefined;
+    unsaved = undefined;
+    change({
+      asking: true,
+      ...(options.fromChat ? { fromChat: true } : {}),
+      ...(typed && state.fresh ? { replaced: null } : {}),
+      ...(images.length && !retry ? { sendingTo: choice.recipient! } : {}),
+      failure: "",
+      note: "",
+      unavailable: null,
     });
+    // A silent bridge may never settle, even after Stop. Let the box go immediately.
+    const cancel = clock.after(
+      artwork ? 3600000 + BACKSTOP_MS : long ? long.totalMs + BACKSTOP_MS : ASK_TIME_LIMIT_MS,
+      () => {
+        if (out !== asked) return;
+        finish("late");
+        stopAsking();
+      },
+    );
+    let prepared: DesignedTheme | undefined;
+    let artFailure: string | undefined;
     let end: AgentAskEnd | "late" | "stopped" | undefined;
     try {
-      end = await Promise.race([
-        interrupted,
-        bridge.invoke({
-          type: "askAgent",
-          subscription: choice.subscription,
-          model: choice.model,
-          ...(choice.effort === undefined ? {} : { effort: choice.effort }),
-          prompt: themeQuestion(text, current),
-          schema: THEME_SCHEMA,
-          ...(long ? { wait: "long" as const } : {}),
-        }),
-      ]);
+      end = retry
+        ? { answer: retry.theme }
+        : await Promise.race([
+            interrupted,
+            bridge
+              .invoke({
+                type: "askAgent",
+                subscription: choice.subscription,
+                model: choice.model,
+                ...(choice.effort === undefined ? {} : { effort: choice.effort }),
+                prompt: themeQuestion(text, current),
+                ...(images.length ? { images } : {}),
+                schema: artwork ? artworkSchema(artwork.edit ? "revise" : "paint") : THEME_SCHEMA,
+                ...(long ? { wait: "long" as const } : {}),
+              })
+              .then(async (first) => {
+                if (!artwork || "refused" in first || out !== asked) return first;
+                const result = await illustrateTheme(
+                  bridge,
+                  host,
+                  artwork,
+                  first.answer,
+                  current,
+                  source,
+                  images,
+                  () => out === asked,
+                  (at) => {
+                    if (out === asked) change({ artwork: at });
+                  },
+                );
+                if ("refused" in result) artFailure = result.refused;
+                else prepared = result.theme;
+                return first;
+              }),
+          ]);
     } catch {
       end = undefined;
     } finally {
       cancel();
     }
     if (out !== asked || end === "stopped") return { stopped: true };
-    const failed = (failure: string): AskOutcome => {
+    const failed = (failure: string, name = current?.name ?? "New theme"): AskOutcome => {
       out = null;
+      if (away()) notice = { text: `Studio couldn't finish “${name}”. Your theme is unchanged.` };
       change({ asking: false, failure });
       return { failure };
     };
@@ -278,29 +470,126 @@ export function createDesignerSession(
         change({ asking: false });
         return { stopped: true };
       }
+      if (images.length && end?.kind === "unsupported") return failed(NO_IMAGES);
+      if (images.length && end?.kind === "bad-request")
+        return failed("Attach a PNG or JPEG under 12 MB and try again.");
+      if (images.length && end?.kind === "failed")
+        return failed("The model couldn’t create the theme. Try again or pick a different model.");
       return failed(failureOf(end, long, choice.effort));
     }
-    const theme = readTheme(end.answer);
-    if (theme === undefined) return failed(NO_THEME);
-    // The theme it refines was removed meanwhile (in another window, say): nothing of the answer
-    // is used, it never lands on another theme, and the theme in use now stays.
-    if (about !== undefined && host.has?.(about) === false) return failed(SELECTION_CHANGED);
+    if (artFailure) return failed(artFailure);
+    const theme = retry?.theme ?? prepared ?? readTheme(end.answer);
+    if (theme === undefined) return failed(long ? MALFORMED : NO_THEME);
+    let checkedPicture: ArtContrast | undefined;
+    if (refine && !theme.artwork?.wallpaper && (source || revision() === started)) {
+      try {
+        const checked = host.checkRefinement?.(theme, source);
+        if (checked) checkedPicture = await checked;
+      } catch (error) {
+        if (out !== asked) return { stopped: true };
+        return failed(error instanceof Error ? error.message : NO_THEME);
+      }
+      if (out !== asked) return { stopped: true };
+    }
+    // Follow newer writes even if their storage event has yet to reach this window.
+    // Making room in a full gallery retries only the save. A newer choice still wins,
+    // whether made during the question or while the answer waited for space.
+    const changed =
+      revision() !== started ||
+      (retry !== undefined && (retry.galleryOnly || retry.mark !== host.mark()));
+    if (changed && (!host.saveAside || options.fromChat)) return failed(SELECTION_CHANGED);
     // The host applies and saves in one synchronous operation.
     if (out !== asked) return { stopped: true };
     out = null;
-    const kept = refine ? host.refine(theme) : host.keep(theme);
-    if ("refused" in kept) return failed(kept.refused);
+    const kept = changed
+      ? host.saveAside!(theme, source, checkedPicture)
+      : refine
+        ? host.refine(theme, checkedPicture)
+        : host.keep(theme);
+    if ("refused" in kept) {
+      unsaved = { key, theme, galleryOnly: changed, mark: host.mark() };
+      return failed(kept.refused, theme.name);
+    }
     const updated = refine && "copied" in kept && !kept.copied;
     const reply = replyFor(updated, kept.name, kept.session === true);
+    // Keep only the checked fields and the choice used for this request. An answer cannot
+    // describe its own checks, token usage or model. Never keep its raw text or attachments.
+    const turn: Turn = {
+      id,
+      target: "target" in kept ? kept.target : selectedTheme(host),
+      text: options.shown ?? text,
+      reply,
+      model: choice.modelName || choice.model,
+      ...(choice.effort ? { effort: choice.effort } : {}),
+      name: kept.name,
+      primary: theme.dark.accent,
+      secondary: theme.dark.secondary,
+      night: theme.dark.background,
+      day: theme.light.background,
+      ...(artwork && theme.artwork?.wallpaper
+        ? { illustration: artwork.edit || artwork.references ? "edited" : "generated" }
+        : {}),
+      contrastChecked: host.checkContrast?.("target" in kept ? kept.target : undefined) === true,
+      wallpaperKept: checkedPicture !== undefined && !!(source?.wallpaper ?? host.hasWallpaper?.()),
+    };
+    const turns = [...state.turns.slice(-15), turn];
+    if (away()) {
+      const finished = `Studio finished “${kept.name}”`;
+      const text = !kept.session
+        ? `${finished}.`
+        : "undo" in kept
+          ? `${finished} for this session. Export it to keep a copy.`
+          : `${finished} for this session. Open it to use or export it.`;
+      const result = { text, target: turn.target };
+      notice = result;
+      if ("undo" in kept) {
+        const savedAt = revision();
+        const valid = () => revision() === savedAt && kept.live?.() !== false;
+        const withUndo = {
+          ...result,
+          undo() {
+            if (notice !== withUndo) return;
+            dismiss();
+            if (valid()) undoFromStudio(id);
+          },
+        };
+        notice = withUndo;
+        watch = host.subscribe?.(() => {
+          if (notice !== withUndo || valid()) return;
+          watch?.();
+          watch = undefined;
+          notice = result;
+          for (const listener of listeners) listener();
+        });
+      }
+    }
+    if ("target" in kept) {
+      // Keep this turn with its own card. Its colours have never been in use, so neither
+      // the header reveal nor the Undo for the newer choice belongs to this answer.
+      change({
+        asking: false,
+        turns,
+        note: SELECTION_CHANGED,
+        fresh: false,
+        ...(typed ? blank : {}),
+      });
+      return { saved: kept.name, turn: id };
+    }
     change({
       asking: false,
-      turns: [...state.turns.slice(-15), { id, text: options.shown ?? text, reply }],
+      turns,
       // What was sent from the box is done: it is clear for the next change.
-      question: typed ? "" : state.question,
+      ...(typed ? blank : {}),
       fresh: false,
       kept: [
         ...state.kept,
-        { name: kept.name, undo: kept.undo, ...(kept.live ? { live: kept.live } : {}), turn: id },
+        {
+          name: kept.name,
+          undo: kept.undo,
+          ...(kept.live ? { live: kept.live } : {}),
+          ...(updated ? { updated: true as const } : {}),
+          turn: id,
+        },
       ],
     });
     return { kept, turn: id };
@@ -310,11 +599,8 @@ export function createDesignerSession(
   function undoTurn(turn: number): string | undefined {
     const kept = state.kept.find((each) => each.turn === turn);
     if (kept === undefined || out !== null) return undefined;
-    // Changed in another window since: its Undo is gone, and nothing is put back over that.
-    if (kept.live?.() === false) {
-      change({ kept: state.kept.filter((each) => each !== kept) });
-      return undefined;
-    }
+    // A stale button must not take away an edit. A later refinement may itself be undone.
+    if (kept.live?.(true) === false) return undefined;
     const done = kept.undo();
     change({
       kept: state.kept.filter((each) => each !== kept),
@@ -326,6 +612,14 @@ export function createDesignerSession(
     return done?.line;
   }
 
+  /** The Studio header and notice give the same feedback, only when Undo took effect. */
+  function undoFromStudio(id: number) {
+    const entry = state.kept.find((each) => each.turn === id);
+    if (!entry) return;
+    undoTurn(id);
+    if (!state.kept.includes(entry)) haptic("return");
+  }
+
   /** Ends the question out now; what was typed stays. */
   function stop() {
     if (out === null) return;
@@ -335,20 +629,83 @@ export function createDesignerSession(
     stopAsking();
   }
 
+  /** An explicit copy starts a text-only New draft. Keep the active refinement intact. */
+  function copyToNew(
+    host: ThemeDesignerHost,
+    words: string,
+    unavailable: DesignerState["unavailable"],
+  ) {
+    if (out !== null) return;
+    const before = parked.fresh;
+    const replaced = !unavailable && (before.question || before.references.length) ? before : null;
+    if (refining(host)) parked = { fresh: blank, refine: { ...draft(), mark: host.mark() } };
+    unsaved = undefined;
+    change({
+      references: [],
+      question: words.slice(0, QUESTION_MAX_CHARS),
+      replaced,
+      failure: "",
+      note: "",
+      unavailable,
+      fresh: true,
+    });
+  }
+
   return {
     get: () => state,
+    showStudio(visible: () => boolean = () => true) {
+      if (notice && visible()) dismiss();
+      views.add(visible);
+      return () => void views.delete(visible);
+    },
+    notice: () => notice,
+    dismiss,
+    openNotice() {
+      pendingFocus = notice?.target;
+      dismiss();
+    },
+    takeFocus() {
+      const target = pendingFocus;
+      pendingFocus = undefined;
+      return target;
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
     type(question: string) {
       if (out !== null) return;
-      change({ question: question.slice(0, QUESTION_MAX_CHARS), failure: "", note: "" });
+      unsaved = undefined;
+      change({
+        question: question.slice(0, QUESTION_MAX_CHARS),
+        failure: "",
+        note: "",
+        ...(state.fresh ? { replaced: null } : {}),
+      });
+    },
+    attach(references: Reference[]) {
+      if (!out)
+        change({ references, failure: "", note: "", ...(state.fresh ? { replaced: null } : {}) });
+    },
+    installed(kept: KeptTheme) {
+      unsaved = undefined;
+      change({
+        references: [],
+        fresh: false,
+        failure: "",
+        unavailable: null,
+        note: "",
+        kept: [...state.kept, { ...kept, turn: ++serial }],
+      });
     },
     ask,
-    /** A theme of the agent's own choosing, with a name: always a new one. */
+    /** A named suggestion starts a new theme. */
     surprise(host: ThemeDesignerHost, choice: Choice) {
-      return ask(host, choice, { words: SURPRISE_QUESTION, shown: SURPRISE, fresh: true });
+      if (out || !canSuggest(state)) return Promise.resolve({ busy: true } as const);
+      const choices = INSPIRATION.filter((item) => item !== previousSuggestion);
+      previousSuggestion = choices[Math.floor(Math.random() * choices.length)]!;
+      // Send the suggestion directly. Neither draft belongs to this question.
+      return ask(host, choice, { words: previousSuggestion, fresh: true });
     },
     stop,
     /**
@@ -356,11 +713,10 @@ export function createDesignerSession(
      * use stays. Words being written to refine it are parked, and New's own come back.
      */
     startNew(host?: ThemeDesignerHost) {
-      stop();
-      const question = state.fresh ? "" : parked.fresh;
-      if (!state.fresh)
-        parked = { fresh: "", refine: { text: state.question, mark: host?.mark() ?? "" } };
-      change({ turns: [], question, failure: "", note: "", unavailable: null, fresh: true });
+      if (out) return;
+      const next = state.fresh ? blank : parked.fresh;
+      if (!state.fresh) parked = { fresh: blank, refine: { ...draft(), mark: host?.mark() ?? "" } };
+      change({ ...next, failure: "", note: "", unavailable: null, fresh: true });
     },
     /**
      * A `/theme`'s words from a chat, whose remembered subscription (by `name`, where one is known)
@@ -369,17 +725,14 @@ export function createDesignerSession(
      * use are parked as New parks them.
      */
     bring(host: ThemeDesignerHost, words: string, name?: string) {
-      if (out !== null) return;
-      if (refining(host))
-        parked = { fresh: "", refine: { text: state.question, mark: host.mark() } };
-      change({
-        turns: [],
-        question: words.slice(0, QUESTION_MAX_CHARS),
-        failure: "",
-        note: "",
-        unavailable: name === undefined ? {} : { name },
-        fresh: true,
-      });
+      copyToNew(host, words, name === undefined ? {} : { name });
+    },
+    reuse(host: ThemeDesignerHost, turn: Turn) {
+      if (turnsFor(state, selectedTheme(host)).includes(turn)) copyToNew(host, turn.text, null);
+    },
+    undoReuse() {
+      if (out || !state.fresh || !state.replaced) return;
+      change({ ...state.replaced, replaced: null, failure: "", note: "" });
     },
     /** The card no longer says the remembered subscription can't be asked. */
     settle() {
@@ -390,17 +743,19 @@ export function createDesignerSession(
      * while the theme in use is the one they were written for, and are dropped otherwise.
      */
     refine(host?: ThemeDesignerHost) {
-      if (!state.fresh) return;
-      stop();
+      if (!state.fresh && (!host || refining(host))) return;
+      if (out) return;
+      explicitRefine = true;
       const back = parked.refine;
       const same = back !== null && back.mark === (host?.mark() ?? "");
-      parked = { fresh: state.question, refine: null };
+      parked = { fresh: draft(), refine: null };
       change({
         fresh: false,
         failure: "",
         note: "",
         unavailable: null,
-        question: same ? back.text : "",
+        question: same ? back.question : "",
+        references: same ? back.references : [],
       });
     },
     /** Whether the next question refines the theme in use. */
@@ -408,7 +763,7 @@ export function createDesignerSession(
     /** Puts back what was there before the last theme this designer saved or changed. */
     undo() {
       const last = undoable(state).at(-1);
-      if (last !== undefined) undoTurn(last.turn);
+      if (last) undoFromStudio(last.turn);
     },
     /** Says, quietly where the card's lines show, what the store said of something the card did. */
     tell(note: string) {
@@ -416,6 +771,13 @@ export function createDesignerSession(
     },
     /** Puts back what was there before the theme of `turn`, while it is still one kept here. */
     undoTurn,
+    /** A chat reply reversed an Undo. Restore its history without disturbing either draft. */
+    restoreTurn(kept: DesignerState["kept"][number], turn: Turn | undefined) {
+      change({
+        kept: [...state.kept, kept].sort((a, b) => a.turn - b.turn),
+        ...(turn ? { turns: [...state.turns, turn].sort((a, b) => a.id - b.id).slice(-16) } : {}),
+      });
+    },
   };
 }
 

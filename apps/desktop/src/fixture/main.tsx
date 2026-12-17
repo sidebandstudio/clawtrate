@@ -24,7 +24,15 @@
 //   &copyresult=attention, &copykept=1 …            Duplicate <Bot> (bot-copy.ts)
 //   &engineupdate=ready, &engineupdate=restarting …  the engine's own update (engine-update.ts)
 
-import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
+import type { HapticKind } from "@clawtrate/core";
+import {
+  App,
+  beginSceneNotices,
+  BridgeProvider,
+  requestUsagePage,
+  rosterKey,
+  rosterScope,
+} from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AvatarSheet } from "./avatars.tsx";
@@ -94,6 +102,7 @@ function seedPreferences() {
   }
 }
 
+beginSceneNotices();
 seedPreferences();
 document.documentElement.dataset.host = "web";
 // The Mac app's hidden title bar, at the zoom `zoom` names: the viewport stands for the window's
@@ -131,7 +140,8 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
 });
 if (params.has("hold")) bridge.hold();
 // The theme designer's subscriptions and answers (`designer=on`): no other scene has them.
-const designer = params.get("designer") === "on" ? withThemeDesigner(bridge) : null;
+const designer =
+  params.get("designer") === "on" ? withThemeDesigner(bridge, params.get("illustration")) : null;
 // A Beta build numbered with three numbers runs that number, as its host says.
 if (params.get("buildTrack") === "nightly" && params.get("short") === "1")
   bridge.info = { ...bridge.info, version: FIXTURE_SHORT_BETA, runningTrack: "nightly" };
@@ -149,6 +159,9 @@ const notifications = fixtureNotifications(params.get("notify"), () => {
     : null;
 });
 if (notifications) bridge.notifications = notifications;
+// Trackpad feedback, asked for as a Mac's host is: each moment is kept, in order, for checks.
+const haptics: HapticKind[] = [];
+bridge.haptic = (kind) => void haptics.push(kind);
 // "Show sessions from other tools" on, for checks of what it lists (F-563, F-193).
 if (params.get("others") === "show")
   bridge.setState((state) => ({ ...state, showOtherToolSessions: true }));
@@ -184,6 +197,7 @@ Object.assign(window, {
   clawtrateDesigner: designer,
   releaseRoutineReads,
   clawtrateNotifications: notifications,
+  clawtrateHaptics: haptics,
 });
 
 // The sheet has no app around it to apply the theme from the address.
