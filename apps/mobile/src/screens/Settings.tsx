@@ -36,8 +36,6 @@ import {
 } from "react";
 import {
   AccessibilityInfo,
-  Animated,
-  Easing,
   Image,
   Linking,
   Modal,
@@ -49,6 +47,14 @@ import {
   View,
   type Text,
 } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { FastModeRow } from "../components/FastModeRow.tsx";
@@ -545,7 +551,7 @@ export function Settings({
     overview?: UsageSnapshot;
   } | null>(null);
   const [settingsReveal, setSettingsReveal] = useState<BackReveal | null>(null);
-  const [progress] = useState(() => new Animated.Value(1));
+  const progress = useSharedValue(1);
   const [direction, setDirection] = useState(1);
   const reduceMotion = useReduceMotion(visible);
   const sheet = useSheetAnimation();
@@ -595,18 +601,16 @@ export function Settings({
   };
   useEffect(() => {
     if (!visible || reduceMotion) {
-      progress.setValue(1);
+      progress.set(1);
       return;
     }
-    const animation = Animated.timing(progress, {
-      toValue: 1,
-      duration: 170,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    });
-    animation.start();
-    return () => animation.stop();
+    progress.set(withTiming(1, { duration: 170, easing: Easing.out(Easing.cubic) }));
+    return () => cancelAnimation(progress);
   }, [page, progress, reduceMotion, visible]);
+  const slide = useAnimatedStyle(() => ({
+    opacity: interpolate(progress.get(), [0, 1], [0.84, 1]),
+    transform: [{ translateX: interpolate(progress.get(), [0, 1], [8 * direction, 0]) }],
+  }));
   const split = layout?.kind === "split" && usage !== null ? layout : null;
   const leftCovered = usage !== null && !split;
   const settingsShown = page === null && !leftCovered;
@@ -632,12 +636,12 @@ export function Settings({
     onClose();
   };
   const openPage = (next: Page) => {
-    progress.setValue(reduceMotion ? 1 : 0);
+    progress.set(reduceMotion ? 1 : 0);
     setDirection(1);
     setPage(next);
   };
   const goBack = (animate = true) => {
-    progress.setValue(animate && !reduceMotion ? 0 : 1);
+    progress.set(animate && !reduceMotion ? 0 : 1);
     setDirection(-1);
     setPage(under);
   };
@@ -920,21 +924,7 @@ export function Settings({
         accessibilityElementsHidden={leftCovered}
         importantForAccessibility={leftCovered ? "no-hide-descendants" : "auto"}
         pointerEvents={leftCovered ? "none" : "auto"}
-        style={[
-          StyleSheet.absoluteFill,
-          leftPane,
-          !reduceMotion && {
-            opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0.84, 1] }),
-            transform: [
-              {
-                translateX: progress.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [8 * direction, 0],
-                }),
-              },
-            ],
-          },
-        ]}
+        style={[StyleSheet.absoluteFill, leftPane, !reduceMotion && slide]}
       >
         <BackLayer shown={settingsShown} reveal={settingsReveal}>
           {settingsPage}
