@@ -2,7 +2,12 @@
 // follows the computer, an unknown saved theme falls back to the default, and importing the module
 // touches nothing.
 import { describe, expect, it, vi } from "vitest";
-import { createAppearanceStore, type AppearanceHost } from "../src/appearance/store.ts";
+import {
+  createAppearanceStore,
+  SWITCHING_CLASS,
+  SWITCHING_MS,
+  type AppearanceHost,
+} from "../src/appearance/store.ts";
 import { savedRecord, themeFileText } from "../src/appearance/theme-file.ts";
 import { THEMES } from "../src/appearance/themes.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
@@ -292,6 +297,50 @@ describe("the appearance store", () => {
     expect(heard[0]).toBe("#101112");
     expect(heard).toHaveLength(2);
     expect(heard[1]).toBe(page.style.get("--bg"));
+  });
+
+  it("fades a visible switch for a moment, restarted by another, and never at launch", () => {
+    vi.useFakeTimers();
+    try {
+      const page = device().host();
+      const classes = new Set<string>();
+      let still = false;
+      const root = page.host.root()!;
+      const store = createAppearanceStore({
+        ...page.host,
+        stillMotion: () => still,
+        root: () => ({
+          ...root,
+          classList: {
+            add: (name) => void classes.add(name),
+            remove: (name) => classes.delete(name),
+          },
+        }),
+      });
+      const switching = () => classes.has(SWITCHING_CLASS);
+      store.start();
+      expect(switching()).toBe(false);
+      store.chooseTheme("clawtrate");
+      store.chooseSidebarPictures("small");
+      store.previewTheme(THEMES.find((theme) => theme.id === "ocean")!);
+      store.previewTheme(null);
+      expect(switching()).toBe(false);
+
+      store.chooseTheme("downtown");
+      expect(switching()).toBe(true);
+      vi.advanceTimersByTime(SWITCHING_MS - 1);
+      store.chooseMode("light");
+      vi.advanceTimersByTime(SWITCHING_MS - 1);
+      expect(switching()).toBe(true);
+      vi.advanceTimersByTime(1);
+      expect(switching()).toBe(false);
+
+      still = true;
+      store.chooseTheme("ocean");
+      expect(switching()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does nothing when its module is imported", async () => {

@@ -215,8 +215,9 @@
   .td-art-controls button:active {
     transform: scale(0.962);
   }
-  .td-header > .ap-print,
-  .td-header-words strong {
+  /* The header's print and title come in with a theme or mode switch, not when it opens. */
+  :root.ts-switching .td-header > .ap-print,
+  :root.ts-switching .td-header-words strong {
     animation: td-print-in 0.175s ease-out;
   }
   @keyframes td-print-in {
