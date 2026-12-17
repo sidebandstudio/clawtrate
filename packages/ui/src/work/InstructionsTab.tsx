@@ -313,7 +313,10 @@ function Sheet({
   const outcome = outcomes[read.name];
   const unsaved = editor.changed.includes(read);
   const editable = canEdit && !read.tooLong;
-  const tooLongError = editable ? editor.tooLongErrorOf(draft.base, draft.text) : null;
+  // On a conflict, "Save mine over it" saves over the file as it is now, so the draft is measured
+  // against that version: its line endings or Clawtrate's section may have grown.
+  const sizedOn = outcome?.kind === "changed" ? outcome.now : draft.base;
+  const tooLongError = editable ? editor.tooLongErrorOf(sizedOn, draft.text) : null;
   const id = `ins-${read.name.replace(".", "-")}`;
   const status = sheetStatus({
     canEdit,

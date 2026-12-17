@@ -412,6 +412,18 @@ const turnLinks = (links: readonly TaskLink[]): TurnLink[] =>
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/**
+ * Which of a turn's reasons not to go again two of `settingsOf`'s answers show: its `account` (agent
+ * or subscription) or its `model` (the bot's or the task's) changed. Any other setting that changed
+ * gives no reason of its own.
+ */
+function settingsMoved(before: string, after: string): string[] {
+  const read = (said: string): unknown[] => (said === "" ? [] : (JSON.parse(said) as unknown[]));
+  const [was, now] = [read(before), read(after)];
+  const moved = (...at: number[]) => at.some((index) => was[index] !== now[index]);
+  return [...(moved(2, 7) ? ["model"] : []), ...(moved(0, 1) ? ["account"] : [])];
+}
+
 /** Whether a restart's attempt of `turn` may still go at `now`: still running, and within its limits. */
 function stillGoes(state: StateView, turn: Running, now: number): boolean {
   const kept = state.turn(turn.id);
@@ -828,9 +840,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   /** A restart's attempt ended before its input went, as the restart ends a turn (`turn.restart.end`). */
-  const endedByRestart = (turn: Running): void => {
+  const endedByRestart = (turn: Running, reasons: readonly string[] = []): void => {
     if (turn.ended) return;
-    mustCommit(turn.taskId, `${turn.prefix}:restart-end`, "turn.restart.end", { turnId: turn.id });
+    mustCommit(turn.taskId, `${turn.prefix}:restart-end`, "turn.restart.end", {
+      turnId: turn.id,
+      reasons: [...reasons],
+    });
     turn.ended = true;
     if (active.get(turn.taskId) === turn) active.delete(turn.taskId);
     if (active.size === 0) stopLimitCheck();
@@ -942,7 +957,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   const onMessage = (turn: Running, event: MessageEvent): void => {
-    const messageId = `${turn.id}/${event.id}`;
+    // Each attempt's replies are its own: one a restart put back never takes an earlier one's.
+    const messageId = `${turn.prefix}/${event.id}`;
     if (turn.whole.has(messageId)) return;
     if (event.streaming) {
       live.publish({ taskId: turn.taskId, turnId: turn.id, messageId, text: event.text });
@@ -1479,7 +1495,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         record.view((state) => settingsOf(state, task.id, task.botId)) !== resumedOn
       ) {
         setImmediate(() => void closeSession(turn.taskId, held));
-        return endedByRestart(turn);
+        const now = record.view((state) => settingsOf(state, task.id, task.botId));
+        return endedByRestart(turn, settingsMoved(resumedOn, now));
       }
       // Checked again once its session is open, before the program is given anything: the folder
       // on disk, and for a retry the folder it may run in. A changed one gives it nothing, and the

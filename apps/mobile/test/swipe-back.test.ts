@@ -1,12 +1,25 @@
-import { Animated } from "react-native";
-import { createElement } from "react";
+import { createElement, Fragment, useState } from "react";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SwipeBack } from "../src/components/SwipeBack.tsx";
+import { BackLayer, SwipeBack, type BackReveal } from "../src/components/SwipeBack.tsx";
 import { backOffset, endsBack, isBackSwipe } from "../src/presentation/swipe.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 
 const native = vi.hoisted(() => ({ reduce: true }));
+// An animation ends on its value at once, and tells the page it finished, as the UI thread would.
+const motion = vi.hoisted(() => {
+  const run = (to: number, _config?: object, done?: (finished: boolean) => void) => {
+    void Promise.resolve().then(() => done?.(true));
+    return to;
+  };
+  return { spring: vi.fn(run), timing: vi.fn(run) };
+});
+
+vi.mock("react-native-reanimated", async (load) => ({
+  ...(await load<object>()),
+  withSpring: motion.spring,
+  withTiming: motion.timing,
+}));
 
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
@@ -42,13 +55,17 @@ async function press(instance: ReactTestInstance, name = "onPress") {
 async function goBack(front: ReactTestInstance, x = 8) {
   const swipe = await startSwipe(front, { x });
   expect(swipe.captured).toBe(true);
-  await swipe.move(225, 300);
+  await swipe.move(225);
   await swipe.release(225);
 }
+
+const shift = (node: ReactTestInstance) => node.props.style.at(-1).transform[0].translateX;
 
 afterEach(async () => {
   await act(async () => trees.splice(0).forEach((tree) => tree.unmount()));
   native.reduce = true;
+  motion.spring.mockClear();
+  motion.timing.mockClear();
 });
 
 describe("F-618: the left-edge back gesture", () => {
@@ -78,8 +95,6 @@ describe("F-618: the left-edge back gesture", () => {
     async (reduce) => {
       native.reduce = reduce;
       const back = vi.fn();
-      const spring = vi.spyOn(Animated, "spring");
-      const timing = vi.spyOn(Animated, "timing");
       const tap = vi.fn();
       const tree = await draw(
         createElement(SwipeBack, {
@@ -97,32 +112,31 @@ describe("F-618: the left-edge back gesture", () => {
       expect((await startSwipe(front, { x: 26 })).captured).toBe(false);
       expect((await startSwipe(front, { touches: 2 })).captured).toBe(false);
       expect((await startSwipe(front, { dx: 4, dy: 22 })).captured).toBe(false);
-      expect((await startSwipe(front, { dx: 45 })).captured).toBe(true);
+      const held = await startSwipe(front, { dx: 45 });
+      expect(held.captured).toBe(true);
       const previous = host(tree.root, "Previous")[0]!;
       expect(previous.parent!.props.accessibilityElementsHidden).toBe(true);
       expect(previous.parent!.props.pointerEvents).toBe("none");
       // Without the parallax the layer still sets its shift, back to 0 (#3217).
       expect(previous.parent!.props.style.at(-1).transform[0].translateX === 0).toBe(reduce);
-      expect(front.props.style.transform[0].translateX.value).toBe(45);
-      await act(async () => front.props.onPanResponderTerminate());
+      expect(shift(front)).toBe(45);
+      await held.cancel();
       expect(back).not.toHaveBeenCalled();
       expect(host(tree.root, "Previous")).toHaveLength(0);
       const short = await startSwipe(front, { dx: 25 });
       await short.release(25);
       expect(back).not.toHaveBeenCalled();
-      expect(front.props.style.transform[0].translateX.value).toBe(0);
+      expect(shift(front)).toBe(0);
       await goBack(front);
       expect(back).toHaveBeenCalledOnce();
       await press(front, "onAccessibilityEscape");
       expect(back).toHaveBeenCalledTimes(2);
-      expect(spring).toHaveBeenCalledTimes(reduce ? 0 : 2);
-      expect(timing).toHaveBeenCalledTimes(reduce ? 0 : 1);
-      spring.mockRestore();
-      timing.mockRestore();
+      expect(motion.spring).toHaveBeenCalledTimes(reduce ? 0 : 2);
+      expect(motion.timing).toHaveBeenCalledTimes(reduce ? 0 : 1);
     },
   );
 
-  it.each(["the transfer is rejected", "a second finger lands"])(
+  it.each(["the system cancels it", "a second finger lands"])(
     "resets the drag when %s",
     async (interruption) => {
       const onBack = vi.fn();
@@ -139,17 +153,47 @@ describe("F-618: the left-edge back gesture", () => {
       const front = swipeHandlers(root)[0]!;
       const swipe = await startSwipe(front, { dx: 45 });
       expect(swipe.captured).toBe(true);
-      expect(front.props.style.transform[0].translateX.value).toBe(45);
+      expect(shift(front)).toBe(45);
       expect(host(root, "Previous")).toHaveLength(1);
-      await act(async () => {
-        if (interruption === "the transfer is rejected") front.props.onPanResponderReject?.();
-        else front.props.onPanResponderStart?.({}, { numberActiveTouches: 2 });
-      });
-      expect(front.props.style.transform[0].translateX.value).toBe(0);
+      if (interruption === "the system cancels it") await swipe.cancel();
+      else await swipe.secondFinger();
+      expect(shift(front)).toBe(0);
       expect(host(root, "Previous")).toHaveLength(0);
       expect(onPreview).toHaveBeenLastCalledWith(null);
-      if (interruption === "a second finger lands") await swipe.release(250);
       expect(onBack).not.toHaveBeenCalled();
     },
   );
 });
+
+it.each([false, true])(
+  "#3275: a back layer's slide returns to zero after a swipe, with Reduce Motion %s",
+  async (reduce) => {
+    native.reduce = reduce;
+    const onBack = vi.fn();
+    function Pages() {
+      const [reveal, setReveal] = useState<BackReveal | null>(null);
+      return createElement(
+        Fragment,
+        null,
+        createElement(BackLayer, { reveal, children: createElement("Overview") }),
+        createElement(SwipeBack, {
+          page: "detail",
+          onBack,
+          onPreview: setReveal,
+          children: createElement("Detail"),
+        }),
+      );
+    }
+    const { root } = await draw(createElement(Pages));
+    const front = swipeHandlers(root)[0]!;
+    const layer = () => host(root, "Overview")[0]!.parent!;
+    const short = await startSwipe(front, { dx: 45 });
+    expect(shift(layer()) === 0).toBe(reduce);
+    await short.release(45);
+    expect(shift(layer())).toBe(0);
+    await goBack(front);
+    expect(onBack).toHaveBeenCalledOnce();
+    expect(shift(layer())).toBe(0);
+    expect(shift(front)).toBe(0);
+  },
+);

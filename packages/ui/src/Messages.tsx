@@ -30,6 +30,7 @@ import {
 } from "react";
 import { useBridge } from "./bridge.tsx";
 import { copyText } from "./clipboard.ts";
+import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
 import { readDraft, ShelfRow, writeDraft } from "./Composer.tsx";
@@ -633,13 +634,13 @@ export function MessageActions({
         );
     },
   }));
-  const copy = async (text: string, what: string) => {
-    env.announce((await copyText(text)) === "copied" ? `Copied ${what}` : "Couldn't copy.");
+  const copy = async (text: string, what: string, html?: string | null) => {
+    env.announce((await copyText(text, html)) === "copied" ? `Copied ${what}` : "Couldn't copy.");
   };
   // A message drawn in part is read whole first; one that can't be is said, and nothing is copied.
   const copyWhole = () =>
     wholeMessageText(message, reads).then(
-      (text) => copy(text, "text"),
+      (text) => copy(text, "text", htmlOfMarkdown(text)),
       (error: unknown) =>
         env.announce(`${CUT_WORDS.copyFailed} ${error instanceof Error ? error.message : error}`),
     );

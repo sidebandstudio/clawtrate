@@ -1953,6 +1953,7 @@ export function Shell({
                       aboveComposer={aboveComposer && studioNotice}
                       confirmations={confirmations}
                       machine={lastVerified}
+                      revealing={reveal !== null && reveal.key === taskKey}
                       task={task}
                       bot={bot}
                       taskCount={selection.tasks.length}

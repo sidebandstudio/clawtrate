@@ -4,7 +4,8 @@
 //   askable      the subscriptions the app can ask
 //   ask <json>   the app's answer or refusal, leaving stdin open for another question or Stop
 //   askstop      stop the question on this connection
-//   look         what the conversation draws: history, the outbox, and each run
+//   look         what the conversation draws: history, the outbox, and each run, with whether it is
+//                drawn as stopped by a restart (`restarted`, which offers to send its message again)
 //   stop <run>   the app's Stop of a run
 //   again <id>   the app's Try again of a message; refused by the app itself before anything is
 //                sent, it says so by the release's own refusal (`NOT_TO_RETRY`), not by its words
@@ -91,6 +92,7 @@ const look = () => {
       id: run.id,
       state: run.state,
       anchor: run.anchorItemId,
+      restarted: run.restarted === true,
     })),
   };
 };
