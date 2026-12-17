@@ -52,7 +52,7 @@ export const NO_ACCOUNTS_POINTER =
   "Connect an account in Clawtrate's Settings › Accounts on a computer connected to this gateway.";
 /** On the engine, `on` its machine. */
 export const noAccountsOn = (on: string) =>
-  `Set up Claude Code or Codex on ${on} from Clawtrate on your computer.`;
+  `Set up an agent on ${on} from Clawtrate on your computer.`;
 export const READ_ACCOUNTS_AGAIN = "Read again";
 export const READING_ACCOUNTS = "Reading…";
 
