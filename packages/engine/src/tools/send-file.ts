@@ -6,6 +6,9 @@ import { defineTool, refuse, type ToolContext } from "./tool.ts";
 
 const MB = 1024 * 1024;
 
+/** The longest name a bot may give the document a file is one format of. */
+export const MAX_DOCUMENT_NAME_CHARS = 120;
+
 /**
  * Every type the engine gives a file. A picture's or a PDF's comes only from its bytes; a text kind
  * is plain text and anything else plain bytes, so nothing is ever run as a page or shown as a
@@ -55,7 +58,9 @@ export const sendFile = defineTool({
     `message with the file, which the person can open or save. At most ${MAX_SENT_FILE_BYTES / MB} ` +
     `MB a file and ${MAX_TASK_FILE_BYTES / MB} MB in one task. Returns the file's name, type and ` +
     `size once it is in the task, or why it was refused. For documents, use only the returned ` +
-    "link if you need to refer to the file again. Never write a file's path in a reply.",
+    "link if you need to refer to the file again. Never write a file's path in a reply. When you " +
+    "send one document in several formats, such as a PDF and a Word file, give each the same " +
+    "document name in this turn, and the person sees them as one document.",
   input: {
     path: z
       .string()
@@ -63,11 +68,20 @@ export const sendFile = defineTool({
       .max(1024)
       .describe("The file's path inside your folder, such as out/report.pdf."),
     caption: z.string().max(4000).optional().describe("A line to go with the file."),
+    document: z
+      .string()
+      .min(1)
+      .max(MAX_DOCUMENT_NAME_CHARS)
+      .optional()
+      .describe(
+        "Only when this file is one format of a document you also send in another format: the " +
+          "document's name, such as Trail report. Give every format of it the same name.",
+      ),
   },
-  run({ path, caption }, context) {
+  run({ path, caption, document }, context) {
     const bytes = readBotBytes(context.botsRoot, context.botId, path, MAX_SENT_FILE_BYTES);
     const name = basename(path);
-    return deliver(context, name, bytes, typeOf(bytes, name), caption, path);
+    return deliver(context, name, bytes, typeOf(bytes, name), caption, path, document);
   },
 });
 
@@ -79,6 +93,7 @@ export function deliver(
   type: string,
   caption?: string,
   path?: string,
+  document?: string,
 ) {
   const hash = context.files.hold(bytes);
   const sent = `Sent ${name} (${type}, ${bytes.byteLength} bytes).`;
@@ -91,6 +106,7 @@ export function deliver(
       hash,
       ...(path === undefined ? {} : { path }),
       ...(caption === undefined ? {} : { caption }),
+      ...(document === undefined ? {} : { document }),
     });
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
     const file = result.events.find((event) => event.kind === "file.sent")?.payload.file;

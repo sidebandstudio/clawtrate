@@ -20,9 +20,10 @@ const ANGLE = new RegExp(
 );
 // A table's delimiter row right after its header's prefix, with a `|` somewhere: without one the
 // parser reads a heading underline. Outer pipes are optional, as in the header and the rows, but
-// a `-` and a space start a list item instead.
+// a `-` and a space start a list item instead. A last `|` comes before its own spaces, so a run of
+// spaces matches one way and a line that fails fails in linear time.
 const DELIMITER_ROW =
-  /(?=[^\r\n]*\|)(?!-[ \t])(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*(?=[\r\n]|$)/y;
+  /(?=[^\r\n]*\|)(?!-[ \t])(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?(?=[\r\n]|$)/y;
 // A `|` not escaped, which ends a table's cell.
 const PIPE = /(?:^|[^\\])(?:\\\\)*\|/;
 // CommonMark's first five kinds of HTML block, as a line that opens one and doesn't close it, and

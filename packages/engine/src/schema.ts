@@ -971,6 +971,17 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE check_ins ADD COLUMN change_id TEXT;
     `,
   },
+  {
+    version: 55,
+    // What a restart did to a turn it found at work (`TurnRecovery` in `wire/frames.ts`), as JSON:
+    // kept on the turn's own row, so it outlives the events that told it. Null on every turn
+    // before, and on one no restart found at work. An approval the restart closed is marked 1 on
+    // its own row (`closedByRestart`); null on every other.
+    sql: `
+      ALTER TABLE turns ADD COLUMN recovery_json TEXT;
+      ALTER TABLE requests ADD COLUMN closed_by_restart INTEGER;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

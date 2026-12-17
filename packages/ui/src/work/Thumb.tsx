@@ -16,10 +16,11 @@
 // version: a row drawn again (pinned into the Library's Pinned section, or back out of it) shows
 // the one already made rather than reading the file again.
 
-import type { ClawtrateBridge } from "@clawtrate/core";
+import type { ChatFile, ClawtrateBridge } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { screenStamp, shownStamp } from "../stamp.ts";
 import { looksLikePdf } from "./artifact.ts";
-import { collect } from "./content.ts";
+import { collect, collectBytes } from "./content.ts";
 import { openPdf, type PdfFile } from "./pdf.ts";
 
 /** A picture past this size keeps its icon: its row would cost a whole read of it. */
@@ -176,16 +177,21 @@ export function coverPlace(
   return { side: edge, scale, x: -(width * scale - edge) / 2 };
 }
 
+/** The width a document's cover is drawn at: three times its 60-pixel jacket. */
+export const JACKET_EDGE = 180;
+
 /**
  * A PDF's first page drawn as a row's square, as a `data:` address; null if it can't be. The file
  * is closed, and its worker ended, whatever happens; `signal` stops it at any point, and a page
- * still drawing after `budget` milliseconds is given up.
+ * still drawing after `budget` milliseconds is given up. `whole` draws the whole page, `edge`
+ * pixels wide, for a document's cover.
  */
 export async function pdfCover(
   bytes: Uint8Array,
   signal: AbortSignal,
   open: (bytes: Uint8Array, signal: AbortSignal) => Promise<PdfFile> = openPdf,
   budget = COVER_DRAW_MS,
+  whole = false,
 ): Promise<string | null> {
   const file = await open(bytes, signal);
   try {
@@ -193,11 +199,13 @@ export async function pdfCover(
     const page = await file.page(1);
     if (signal.aborted) return null;
     const base = page.getViewport({ scale: 1 });
-    const place = coverPlace(base.width, base.height);
+    const place = whole
+      ? coverPlace(base.width, base.width, JACKET_EDGE)
+      : coverPlace(base.width, base.height);
     if (!place) return null;
     const canvas = document.createElement("canvas");
     canvas.width = place.side;
-    canvas.height = place.side;
+    canvas.height = whole ? Math.max(1, Math.round(base.height * place.scale)) : place.side;
     const viewport = page.getViewport({ scale: place.scale, offsetX: place.x, offsetY: 0 });
     const task = page.render({ canvas, viewport, annotationMode: 0 });
     const stop = () => task.cancel();
@@ -238,6 +246,7 @@ export function TaskPdfCover({
   fallback,
   cover = pdfCover,
   inView,
+  read,
 }: {
   bridge: ClawtrateBridge;
   taskKey: string;
@@ -249,8 +258,12 @@ export function TaskPdfCover({
   cover?: Cover;
   /** Whether the row is in view; watched on the row itself when not given. */
   inView?: boolean;
+  /** The file's bytes, when they aren't the task's file at `path` (a file sent in chat). */
+  read?: () => Promise<Uint8Array | undefined>;
 }) {
   const key = madeKey(taskKey, path, version);
+  const reader = useRef(read);
+  reader.current = read;
   const [url, setUrl] = useState<string | null>(null);
   const slot = useRef<HTMLSpanElement>(null);
   const [seen, setSeen] = useState(false);
@@ -275,11 +288,15 @@ export function TaskPdfCover({
     oneCoverAtATime(async () => {
       // A row that scrolled away or closed while it waited makes nothing.
       if (signal.aborted) return undefined;
-      const read = await collect(
-        bridge,
-        await bridge.invoke({ type: "readTaskFile", key: taskKey, path }),
-      );
-      const data = "data" in read ? read.data : undefined;
+      let data: Uint8Array | undefined;
+      if (reader.current) data = await reader.current();
+      else {
+        const read = await collect(
+          bridge,
+          await bridge.invoke({ type: "readTaskFile", key: taskKey, path }),
+        );
+        data = "data" in read ? read.data : undefined;
+      }
       if (signal.aborted) return undefined;
       if (!data || data.length > THUMB_MAX_BYTES || !looksLikePdf(data)) return null;
       return cover(data, signal);
@@ -313,5 +330,48 @@ export function TaskPdfCover({
         fallback
       )}
     </span>
+  );
+}
+
+/** A PDF the bot sent in chat, read as the reader reads it, on the connection drawn now. */
+async function sentBytes(
+  bridge: ClawtrateBridge,
+  taskKey: string,
+  artifactId: string,
+): Promise<Uint8Array | undefined> {
+  const stamp = await screenStamp(bridge, shownStamp(bridge.getState().connection));
+  const read = await bridge.invoke({ type: "readChatFile", key: taskKey, artifactId, stamp });
+  if (read.status !== "content") return undefined;
+  const data = await collectBytes(bridge, read.transfer, read.bytes);
+  return data instanceof Uint8Array ? data : undefined;
+}
+
+const jacketCover: Cover = (bytes, signal) => pdfCover(bytes, signal, openPdf, COVER_DRAW_MS, true);
+
+/** A document's cover: the first page of its PDF, drawn whole; its kind's icon until then. */
+export function SentPdfCover({
+  bridge,
+  taskKey,
+  file,
+  fallback,
+}: {
+  bridge: ClawtrateBridge;
+  taskKey: string;
+  file: ChatFile;
+  fallback: ReactNode;
+}) {
+  const id = file.artifactId;
+  if (id === null || !isPdfName(file.name) || !wantsThumb(file.name, file.sizeBytes))
+    return <span className="file-cover">{fallback}</span>;
+  return (
+    <TaskPdfCover
+      bridge={bridge}
+      taskKey={taskKey}
+      path={`sent:${id}`}
+      version={null}
+      fallback={fallback}
+      cover={jacketCover}
+      read={() => sentBytes(bridge, taskKey, id)}
+    />
   );
 }

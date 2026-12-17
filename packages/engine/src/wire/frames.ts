@@ -244,6 +244,8 @@ export interface HandedFile {
   /** When it was handed over, in milliseconds since the epoch. */
   at: number;
   ordinal: number;
+  /** The document it is one format of, as its message records it (`TaskFile.document`). */
+  document?: TaskDocument;
 }
 
 /** A file in a task: what a message shows of it. Its bytes are read with `task.file`. */
@@ -254,6 +256,17 @@ export interface TaskFile {
   name: string;
   type: string;
   size: number;
+  /**
+   * The document this file is one format of, as the bot named it when it sent it: the files of one
+   * delivery with the same name share its id. Absent on every other file.
+   */
+  document?: TaskDocument;
+}
+
+/** One document a bot sent in several formats: its id in the task and the name the bot gave it. */
+export interface TaskDocument {
+  id: string;
+  name: string;
 }
 
 /** A task a person linked in a message: its bot may read it with `read_task` from that task. */
@@ -507,6 +520,82 @@ export type FailureKind =
   | "choice-needed"
   | "other";
 
+/**
+ * Why a turn a restart found was not carried on, each a reason of its own: its bot's `model`, its
+ * `account` (another subscription, or its subscription's sign-in folder changed) or its working
+ * `folder` changed while the engine was off; its `time-limit` passed; or the engine `restarts`
+ * restarted three times in five minutes with nothing answered between.
+ */
+export type RecoveryReason = "model" | "account" | "folder" | "time-limit" | "restarts";
+export const RECOVERY_REASONS: readonly RecoveryReason[] = [
+  "model",
+  "account",
+  "folder",
+  "time-limit",
+  "restarts",
+];
+
+/**
+ * What a restart did to a turn that was at work when the engine stopped, kept on the turn:
+ * - `resumed`: its input had never gone to its agent; it went again, and the agent took it;
+ * - `not-resumed`: its input had never gone, but a limit (`reasons`) kept it from going again;
+ * - `unknown`: its input went, or may have gone: what the agent did with it is not known;
+ * - `waiting`: it was asking a question, which stays open for an answer.
+ */
+export type RecoveryOutcome = "resumed" | "not-resumed" | "unknown" | "waiting";
+export const RECOVERY_OUTCOMES: readonly RecoveryOutcome[] = [
+  "resumed",
+  "not-resumed",
+  "unknown",
+  "waiting",
+];
+
+export interface TurnRecovery {
+  /** The attempt it is about: 1 for the turn's first, one more for each a restart put back. */
+  generation: number;
+  outcome: RecoveryOutcome;
+  /** When the engine decided it. */
+  at: number;
+  /** Why it was not carried on, in this order; none when nothing else kept it back. */
+  reasons?: RecoveryReason[];
+  /** An action of it had started and had no result when the engine stopped. */
+  action?: true;
+  /**
+   * Where its work stood: the last action it started, by its `ordinal` among the turn's items, or
+   * else the last of its replies, by the message's `ordinal` in the task. Not there for none.
+   */
+  boundary?: { item: number } | { message: number };
+}
+
+/**
+ * A recovery summary read from anywhere (the record, an event, a frame): only its known shape, each
+ * reason once and in the known order; undefined for anything else.
+ */
+export function recoveryOf(value: unknown): TurnRecovery | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const { generation, outcome, at, reasons, action, boundary } = value as Record<string, unknown>;
+  if (!Number.isSafeInteger(generation) || (generation as number) < 1) return undefined;
+  if (!RECOVERY_OUTCOMES.includes(outcome as RecoveryOutcome)) return undefined;
+  if (typeof at !== "number" || !Number.isFinite(at)) return undefined;
+  const given = Array.isArray(reasons) ? reasons : [];
+  const kept = RECOVERY_REASONS.filter((reason) => given.includes(reason));
+  const where = (() => {
+    if (typeof boundary !== "object" || boundary === null) return undefined;
+    const { item, message } = boundary as Record<string, unknown>;
+    if (Number.isSafeInteger(item)) return { item: item as number };
+    if (Number.isSafeInteger(message)) return { message: message as number };
+    return undefined;
+  })();
+  return {
+    generation: generation as number,
+    outcome: outcome as RecoveryOutcome,
+    at,
+    ...(kept.length > 0 && { reasons: kept }),
+    ...(action === true && { action: true as const }),
+    ...(where !== undefined && { boundary: where }),
+  };
+}
+
 /** Why the engine stopped a turn: `limit`, it ran for the engine's `turnLimitMinutes`. */
 export type StopReason = "limit";
 
@@ -548,6 +637,11 @@ export interface Turn {
    * end when it ended stopped. Null for a person's stop and every other end.
    */
   stopReason: StopReason | null;
+  /**
+   * What a restart did to it, when one found it at work (`TurnRecovery`); not there otherwise, nor
+   * on a turn an engine from before this field stopped at a restart.
+   */
+  recovery?: TurnRecovery;
   /**
    * Whether the message that started it was given to the agent's program: false until then, and
    * for a turn that ended without it. A person's message whose turn ended with it false can be
@@ -717,6 +811,8 @@ export interface AgentRequest {
   action?: RequestAction;
   /** When the person answered it. None before that, and on one answered before the engine kept it. */
   answeredAt?: number;
+  /** An approval open when the engine restarted, which the restart closed. */
+  closedByRestart?: true;
 }
 
 /**

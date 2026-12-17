@@ -90,6 +90,7 @@ import {
   fixtureTranscripts,
   withTaskStates,
 } from "./data.ts";
+import { withLongTask } from "./long-task.ts";
 import { FILE_COMMANDS, fileAnswers, withFileRuns, type FileParams } from "./files.ts";
 import {
   accountCommand,
@@ -943,6 +944,8 @@ export function createFixtureBridge(
     computer?: ComputerParams;
     checkIns?: CheckInParams;
     search?: SearchParams;
+    /** `long=<n>`: Otto's disk task holds n messages (`long-task.ts`). */
+    long?: number;
     /** `full=1`: the scene's connection is a full pairing, on a host that pairs with full control. */
     fullPairing?: boolean;
     /**
@@ -1254,6 +1257,8 @@ export function createFixtureBridge(
   // The host keeps the choice across every state it sets, as it keeps the target below.
   let showGatewayBot = options.showGatewayBot ?? false;
   state = { ...state, showGatewayBot };
+  if (options.long)
+    state = { ...state, transcripts: withLongTask(state.transcripts, now, options.long) };
   const search = options.search ?? NO_SEARCH_PARAMS;
   if (search.ids) state = { ...state, transcripts: withMessageIds(state.transcripts) };
   // The histories a dropped or failed transcript is read again from; pairing loads its own.

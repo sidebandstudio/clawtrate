@@ -204,6 +204,15 @@ export interface StateView
    * the agent answered on: restarts with nothing to show between them.
    */
   recoveriesSince(turnId: string, since: number): number;
+  /**
+   * What the turn put out so far: its last item's ordinal among its items, its last action still
+   * running (not its thinking), and its last reply's ordinal in the task; each undefined for none.
+   */
+  turnOutput(turnId: string): {
+    lastItem: number | undefined;
+    unfinishedItem: number | undefined;
+    lastMessage: number | undefined;
+  };
   /** Whether the turn's `turn.start` is waiting, or was taken by a process that ended. */
   turnStart(turnId: string): "pending" | "running" | undefined;
   canUseMac(botId: string, taskId: string): boolean;

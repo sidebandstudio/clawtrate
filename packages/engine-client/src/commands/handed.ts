@@ -3,6 +3,7 @@
 // task's own messages, read with `task.file` only while the engine the screen drew it from is still
 // the connected one. Nothing a file holds is logged.
 import {
+  chatDocument,
   cleanFileName,
   fromBase64,
   type GatewayStamp,
@@ -156,13 +157,17 @@ export const HANDED_COMMANDS = {
     const messages = viewer.client.record(key)?.messages;
     const known = messages === undefined ? undefined : lists.get(messages);
     if (known !== undefined) return known;
-    const files = (await allHanded(viewer.client, key)).map((file) => ({
-      artifactId: file.id,
-      name: cleanFileName(file.name),
-      mimeType: file.type,
-      sizeBytes: file.size,
-      seq: file.ordinal,
-    }));
+    const files = (await allHanded(viewer.client, key)).map((file) => {
+      const document = chatDocument(file.document);
+      return {
+        artifactId: file.id,
+        name: cleanFileName(file.name),
+        mimeType: file.type,
+        sizeBytes: file.size,
+        seq: file.ordinal,
+        ...(document && { document }),
+      };
+    });
     const list = { files: files.slice(0, MAX_HANDED_FILES), total: files.length };
     if (messages !== undefined) lists.set(messages, list);
     return list;
