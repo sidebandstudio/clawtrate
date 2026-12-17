@@ -59,15 +59,7 @@ vi.mock("react-native", async () => {
     findNodeHandle: (node: unknown) => (node ? 7 : null),
     AppState: motion.AppState,
     Easing: motion.Easing,
-    Animated: {
-      ...motion.Animated,
-      View: "Animated.View",
-      timing: (_value: unknown, config: { delay: number }) => ({
-        start: (done: (result: { finished: boolean }) => void) =>
-          native.fades.push({ delay: config.delay, end: () => done({ finished: true }) }),
-        stop: () => {},
-      }),
-    },
+    Animated: { ...motion.Animated, View: "Animated.View" },
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
@@ -78,7 +70,31 @@ vi.mock("react-native", async () => {
     },
   };
 });
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-reanimated", async (load) => {
+  let ended: ((finished: boolean) => void) | undefined;
+  return {
+    ...(await load()),
+    withTiming: (to: number, _config?: object, done?: (finished: boolean) => void) => {
+      ended = done;
+      return to;
+    },
+    withDelay: (delay: number, animation: number) => {
+      const done = ended;
+      native.fades.push({ delay, end: () => done?.(true) });
+      return animation;
+    },
+  };
+});
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));

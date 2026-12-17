@@ -121,7 +121,16 @@ vi.mock("expo-clipboard", () => ({
     return true;
   },
 }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
@@ -493,7 +502,8 @@ describe("the iPhone streaming reply", () => {
         expect(bubble.findByProps({ testID: "streaming-reply" }).props.accessibilityState).toEqual({
           busy: true,
         });
-        expect(bubble.findByProps({ testID: "streaming-caret" }).props.style).toMatchObject({
+        const caret = bubble.findByProps({ testID: "streaming-caret" }).props.style;
+        expect(Object.assign({}, ...caret)).toMatchObject({
           width: 2,
           backgroundColor: themeFor("light").c["accent-line"],
         });
@@ -904,13 +914,19 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
   });
 
   it("F-102: Dismiss folds the card to its line, which opens it again, VoiceOver going to each", async () => {
-    const drawn = await drawEngine(await failedOnEngine());
-    await press(one(drawn, "turn-error-dismiss"));
+    const made = await failedOnEngine();
+    const first = await drawEngine(made);
+    await press(one(first, "turn-error-raw-toggle"));
+    await press(one(first, "turn-error-dismiss"));
+    await act(async () => first.renderer.unmount());
+    const drawn = await drawEngine(made);
+    await act(() => until(() => made.t()?.status === "ready"));
     expect(all(drawn, "turn-error")).toHaveLength(0);
     expect(textOf(one(drawn, "turn-error-line"))).toBe("Otto couldn't finish this turn");
     await press(one(drawn, "turn-error-line"));
     expect(all(drawn, "turn-error")).toHaveLength(1);
     expect(all(drawn, "turn-error-line")).toHaveLength(0);
+    expect(all(drawn, "turn-error-raw")).toHaveLength(1);
     expect(native.focused).toEqual([1, 2]);
   });
 

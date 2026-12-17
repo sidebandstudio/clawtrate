@@ -123,6 +123,7 @@
         - option "Once" [selected]
       - text: Time New York
       - textbox "Time": 08:00
+      - slider "Time of day": "480"
       - text: Date
       - textbox "Date": 2026-11-17
       - paragraph: Next run · Tue Nov 17 at 8:00 AM

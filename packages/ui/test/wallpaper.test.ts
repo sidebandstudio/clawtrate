@@ -1,3 +1,4 @@
+import { interfaceDesign } from "./studio-design.ts";
 import type { ClawtrateBridge } from "@clawtrate/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -20,6 +21,7 @@ import {
   themeFileText,
 } from "../src/appearance/theme-file.ts";
 import { DEFAULT_LOOK, LOOK } from "../src/appearance/theme-settings.ts";
+import { DEFAULT_LAYOUT } from "../src/appearance/layout.ts";
 import { THEMES } from "../src/appearance/themes.ts";
 import {
   BUNDLE_LIMIT,
@@ -153,7 +155,7 @@ describe("wallpaper drawings", () => {
       "original",
     );
   });
-  it("checks all nine wallpaper previews against the same pixels as the saved look in one scan", async () => {
+  it("checks every wallpaper preview, framed or not, against the same pixels as the saved look in one scan", async () => {
     const pixels = pixel(255);
     const { context } = drawing(pixels);
     const reads = vi.spyOn(context, "getImageData");
@@ -161,7 +163,16 @@ describe("wallpaper drawings", () => {
     for (const depth of LOOK.depth) {
       for (const finish of LOOK.finish) {
         const look = { ...DEFAULT_LOOK, depth, finish };
-        expect(preview.contrast(look)).toBe(checkPixelsOverTheme({ ...theme, look }, pixels));
+        expect(preview.contrast(look, null)).toBe(checkPixelsOverTheme({ ...theme, look }, pixels));
+        expect(preview.contrast(look, "sides")).toBe(
+          checkPixelsOverTheme({ ...theme, look, layout: DEFAULT_LAYOUT }, pixels),
+        );
+        expect(preview.contrast(look, "full")).toBe(
+          checkPixelsOverTheme(
+            { ...theme, look, layout: { ...DEFAULT_LAYOUT, frame: "full" } },
+            pixels,
+          ),
+        );
       }
     }
     expect(reads).toHaveBeenCalledTimes(1);
@@ -435,7 +446,7 @@ describe("local application", () => {
     const earlier = store.shownTheme();
     const check = vi.spyOn(host, "checkRefinement").mockResolvedValue("opaque");
     const session = createDesignerSession({
-      invoke: vi.fn().mockResolvedValue({ answer: host.current() }),
+      invoke: vi.fn().mockResolvedValue({ answer: { ...host.current(), ...interfaceDesign } }),
     });
     session.type("cooler accents");
     const result = await session.ask(host, {
@@ -459,10 +470,12 @@ describe("local application", () => {
     expect(store.shownTheme().id).toBe("ocean");
     expect(store.get().saved).toEqual([]);
   });
-  it("refines with colors alone and leaves the theme intact if checking the wallpaper fails or stops", async () => {
+  it("refines without sending the local picture and leaves the theme intact if checking the wallpaper fails or stops", async () => {
     drawing();
     const { store, host } = device();
-    const invoke = vi.fn().mockImplementation(async () => ({ answer: host.current() }));
+    const invoke = vi
+      .fn()
+      .mockImplementation(async () => ({ answer: { ...host.current(), ...interfaceDesign } }));
     const session = createDesignerSession({ invoke: invoke as ClawtrateBridge["invoke"] });
     const choice = { subscription: "claude", model: "sonnet", recipient: "Claude Code" };
     session.type("cooler accents");
@@ -476,7 +489,7 @@ describe("local application", () => {
     await expect(session.ask(host, choice)).resolves.toEqual({ failure: RENDER_ERROR });
     const [command] = invoke.mock.calls[0]!;
     expect(command).not.toHaveProperty("images");
-    expect(command.prompt).toContain(JSON.stringify(host.current()));
+    expect(JSON.parse(command.prompt.split("\n").at(-1))).toMatchObject(host.current());
     expect(command.prompt).not.toContain(wallpaper);
     expect(command.prompt).not.toContain(photo);
     expect(store.shownTheme()).toBe(before);

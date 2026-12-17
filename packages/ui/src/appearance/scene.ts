@@ -1,7 +1,9 @@
-import { chooseArtContrast, type ArtContrast } from "./art-contrast.ts";
+import { chooseArtContrast, sceneCover, type ArtContrast } from "./art-contrast.ts";
 import type { Look } from "./theme-settings.ts";
 import { contrastOf, hexOf, mix, rgbOf, type Mode } from "./colour.ts";
+import { drawArt } from "./draw-art.ts";
 import { drawLandscape, landscape } from "./landscape.ts";
+import { framingOf, type Framing } from "./layout.ts";
 import { cachedBound, fills, rememberBound, sceneKey } from "./scene-cache.ts";
 import { themeTokens } from "./paint.ts";
 import { DEFAULT_THEME_ID, type Theme } from "./themes.ts";
@@ -9,7 +11,7 @@ import { DEFAULT_THEME_ID, type Theme } from "./themes.ts";
 // A colour file or hand-edited palette without a scene stays plain. Studio
 // designs can select a subject from the name until they supply one explicitly.
 export const hasScene = (theme: Theme) =>
-  !theme.saved || !!(theme.scene || theme.designed || theme.look || theme.layout);
+  !theme.saved || !!(theme.art || theme.scene || theme.designed || theme.look || theme.layout);
 
 export const DRAW_FAILURE =
   "Studio couldn’t render this wallpaper. Your theme is unchanged. Try a simpler scene or turn Extended theme off.";
@@ -84,28 +86,37 @@ export function wallpaperContrast(
   mode: Mode,
   colours: Colours,
   look?: Look,
+  framing: Framing | null = null,
 ) {
-  return checkBound(worstPixel(pixels, mode, colours[0]), mode, colours, look);
+  return checkBound(worstPixel(pixels, mode, colours[0]), mode, colours, look, framing);
 }
 
+// A framed scene has no wash over it: check it at the most of it its framing can show.
 function checkBound(
   bound: string,
   mode: Mode,
   [pane, bubble, composer, ...inks]: Colours,
-  look?: Look,
+  look: Look | undefined,
+  framing: Framing | null,
 ) {
   let ratio = 0;
   let tint = 0;
   try {
     const step = chooseArtContrast((trial) => {
-      tint = fills.pane[trial === "original" ? (look?.depth ?? "balanced") : "quiet"];
+      tint = framing
+        ? 1 - sceneCover(look, trial, framing, true)
+        : fills.pane[trial === "original" ? (look?.depth ?? "balanced") : "quiet"];
       const art = mix(bound, pane, tint);
+      // Replies sit only in a conversation, never over an empty chat's picture.
+      const behindReply = framing
+        ? mix(bound, pane, 1 - sceneCover(look, trial, framing, false))
+        : art;
       const surfaces =
         trial === "opaque" || look?.finish === "solid"
           ? [pane, bubble, composer]
           : look?.finish === "paper"
             ? [pane, mix(bubble, inks[3] ?? bubble, fills.paper), composer]
-            : [pane, mix(art, bubble, fills.bubble), mix(art, composer, fills.composer)];
+            : [pane, mix(behindReply, bubble, fills.bubble), mix(art, composer, fills.composer)];
       ratio = Math.min(
         ...surfaces.flatMap((surface) => inks.map((ink) => contrastOf(ink, surface))),
       );
@@ -126,8 +137,14 @@ type Picture = {
   ratio: number;
 };
 /** Adjust checks trial fills against the same drawing without reading pixels again. */
-export function previewScene(picture: Picture, theme: Theme, mode: Mode, look: Look) {
-  return checkBound(picture.bound, mode, wallpaperColours(theme, mode), look);
+export function previewScene(
+  picture: Picture,
+  theme: Theme,
+  mode: Mode,
+  look: Look,
+  framing: Framing | null,
+) {
+  return checkBound(picture.bound, mode, wallpaperColours(theme, mode), look, framing);
 }
 
 const last: Partial<Record<Mode, { key: string; picture: Picture }>> = {};
@@ -140,7 +157,7 @@ export function checkScene(theme: Theme, mode: Mode) {
   const key = sceneKey(theme, mode, colours);
   if (last[mode]?.key === key) return;
   const bound = cachedBound(key);
-  if (bound) return checkBound(bound, mode, colours, theme.look).line;
+  if (bound) return checkBound(bound, mode, colours, theme.look, framingOf(theme.layout)).line;
   const result = renderWallpaper(theme, mode);
   return "line" in result ? result.line : undefined;
 }
@@ -156,13 +173,14 @@ export function renderWallpaper(theme: Theme, mode: Mode): Picture | { line: str
     canvas.height = 1200;
     const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
     if (!ctx) return { line: DRAW_FAILURE };
-    drawLandscape(ctx, landscape(theme, mode));
+    if (theme.art) drawArt(ctx, theme.art);
+    else drawLandscape(ctx, landscape(theme, mode));
     const known = cachedBound(key);
     const bound =
       known ??
       worstPixel(ctx.getImageData(0, 0, canvas.width, canvas.height).data, mode, colours[0]);
     if (ctx.isContextLost?.()) return { line: DRAW_FAILURE };
-    const check = checkBound(bound, mode, colours, theme.look);
+    const check = checkBound(bound, mode, colours, theme.look, framingOf(theme.layout));
     if (check.line !== undefined) return { line: check.line };
     if (!known) rememberBound(key, bound);
     const picture = { canvas, bound, ...check };

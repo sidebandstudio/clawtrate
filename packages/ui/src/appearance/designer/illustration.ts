@@ -2,7 +2,7 @@ import type { AgentAskEnd, ClawtrateBridge } from "@clawtrate/core";
 import type { Theme } from "../themes.ts";
 import type { Askable, Choice } from "./choices.ts";
 import type { DesignedTheme, ThemeDesignerHost } from "./host.ts";
-import { readArtwork } from "./answer.ts";
+import { INVALID_LAYOUT, readArtwork } from "./answer.ts";
 import { normalizeArtwork } from "./picture.ts";
 import type { ImagePlan } from "./image-plan.ts";
 
@@ -86,10 +86,10 @@ export async function illustrateTheme(
   progress: (at: ArtworkProgress) => void,
 ): Promise<{ theme: DesignedTheme } | { refused: string }> {
   const design = readArtwork(answer, request.edit ? "revise" : "paint");
-  if (!design || !host.prepareArtwork)
-    return { refused: "The layout didn’t pass validation. Your current theme is unchanged." };
+  if (!design || !host.prepareArtwork) return { refused: INVALID_LAYOUT };
   const { change, scene, look, layout, imageBrief } = design;
   const theme: DesignedTheme = {
+    change,
     name: current?.name ?? design.name,
     light: change === "art" && current ? current.light : design.light,
     dark: change === "art" && current ? current.dark : design.dark,
