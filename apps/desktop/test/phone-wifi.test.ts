@@ -33,6 +33,7 @@ import {
   phoneWifiHost,
   type OwnerCalls,
   type OwnerEngine,
+  type ShownView,
 } from "../src/host/phone-wifi.ts";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { answerPhoneWifiCommand } from "../src/main/phone-wifi-commands.ts";
@@ -294,6 +295,24 @@ const tunnelMade = (host = TAILNET) => ({
   codeId: "code-tailscale",
 });
 
+/** The active machine can change without disconnecting this computer's client. */
+function shownOf() {
+  let local = true;
+  const listeners = new Set<() => void>();
+  const view: ShownView = {
+    isLocal: () => local,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  const show = (machine: "this" | "other") => {
+    local = machine === "this";
+    for (const listener of listeners) listener();
+  };
+  return { view, show, listeners };
+}
+
 /**
  * An engine with a tunnel, connected as its owner, answering each call as `answers` says; its
  * connection can be changed from the test, as a reconnect or another engine would change it.
@@ -305,6 +324,8 @@ function tailscaleEngineOf(answers: Record<string, () => unknown>) {
       status: "connected",
       engine: true,
       gatewayId: ENGINE_ID,
+      target: 3,
+      hello: 7,
       scopes: ["read", "operate", "manage", "owner"],
       tunnel: { looking: false, working: false, available: true, on: false },
     } as unknown as ClawtrateState["connection"],
@@ -322,12 +343,13 @@ function tailscaleEngineOf(answers: Record<string, () => unknown>) {
       return () => listeners.delete(listener);
     },
   };
-  const engine = phoneWifiHost(owner);
+  const window = shownOf();
+  const engine = phoneWifiHost(owner, window.view);
   onTestFinished(() => engine.stop());
   const connection = (change: Record<string, unknown>) => {
     state.connection = { ...state.connection, ...change } as ClawtrateState["connection"];
   };
-  return { engine, calls, paired, connection };
+  return { engine, calls, paired, connection, window };
 }
 
 const tailscaleCode = { type: "phoneTailscaleCode", engineId: ENGINE_ID } as const;
@@ -506,6 +528,90 @@ describe("#2112: With Tailscale, on the desktop host", () => {
     // Once it ended, the next is asked.
     expect(await answerPhoneWifiCommand(tailscaleOffCommand, engine, page)).toEqual({
       kind: "off",
+    });
+  });
+
+  for (const step of ["tunnel.on", "device.code.create"] as const) {
+    it.each([
+      "switch away",
+      "switch away and back",
+      "reconnect",
+      "change target",
+      "turn off sharing",
+    ])(
+      `when we %s while waiting for ${step}, no code is returned or requested again`,
+      async (change) => {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        const callsBefore =
+          step === "tunnel.on" ? ["tunnel.on"] : ["tunnel.on", "device.code.create"];
+        const { engine, calls, paired, connection, window } = tailscaleEngineOf({
+          "tunnel.on": async () => {
+            if (step === "tunnel.on") await promise;
+            return { result: "on", host: TAILNET };
+          },
+          "device.code.create": async () => {
+            if (step === "device.code.create") await promise;
+            return tunnelMade();
+          },
+          "sharing.off": () => null,
+          "device.revoke": () => null,
+        });
+        const page = () => true;
+        const asked = answerPhoneWifiCommand(tailscaleCode, engine, page);
+        await vi.waitFor(() => expect(calls.at(-1)?.[0]).toBe(step));
+        if (change.startsWith("switch")) window.show("other");
+        if (change === "switch away and back") window.show("this");
+        if (change === "reconnect") connection({ hello: 8 });
+        if (change === "change target") connection({ target: 4 });
+        if (change === "turn off sharing") {
+          expect(await engine.sharingOff(page)).toEqual({ kind: "off" });
+          callsBefore.push("sharing.off");
+        }
+        resolve();
+        expect(await asked).toEqual({ kind: "failed", reason: "refused" });
+        // No new code or route change. A late code's id never permits a removal.
+        paired("code-tailscale", "device-tailscale");
+        expect(await engine.remove("device-tailscale", page)).toEqual({ kind: "failed" });
+        expect(calls.map(([kind]) => kind)).toEqual(callsBefore);
+        if (change === "switch away") window.show("this");
+        expect(await engine.tailscaleCode(ENGINE_ID, page)).toMatchObject({ kind: "made" });
+      },
+    );
+  }
+
+  it("refuses a code and Turn off on another machine, and stops following the view on close", async () => {
+    const { engine, window, calls } = tailscaleEngineOf({});
+    window.show("other");
+    for (const command of [tailscaleCode, tailscaleOffCommand])
+      expect(await answerPhoneWifiCommand(command, engine, () => true)).toEqual({
+        kind: "failed",
+        reason: "refused",
+      });
+    expect(calls).toEqual([]);
+    expect(window.listeners.size).toBe(1);
+    engine.stop();
+    expect(window.listeners.size).toBe(0);
+  });
+
+  it("asks nothing for a code while sharing is going off, and asks again once it has", async () => {
+    const off = Promise.withResolvers<null>();
+    const { engine, calls } = tailscaleEngineOf({
+      "tunnel.on": () => ({ result: "on", host: TAILNET }),
+      "device.code.create": () => tunnelMade(),
+      "sharing.off": () => off.promise,
+    });
+    const page = () => true;
+    const going = answerPhoneWifiCommand({ type: "sharingOff" }, engine, page);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(await answerPhoneWifiCommand(tailscaleCode, engine, page)).toEqual({
+      kind: "failed",
+      reason: "refused",
+    });
+    expect(calls.map(([kind]) => kind)).toEqual(["sharing.off"]);
+    off.resolve(null);
+    expect(await going).toEqual({ kind: "off" });
+    expect(await answerPhoneWifiCommand(tailscaleCode, engine, page)).toMatchObject({
+      kind: "made",
     });
   });
 

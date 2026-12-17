@@ -153,10 +153,12 @@ export async function removePhone(
 }
 
 /**
- * Whether `engine` is still the engine `engineId` names, connected, with its owner's grant and a
- * tunnel, while `caller` is still the page that asked: checked before each call to it.
+ * Whether `engine` is still the engine `engineId` names, on the connection it had when asked (its
+ * target and welcome), with its owner's grant and a tunnel, while `caller` is still the page that
+ * asked: checked before each call to it, and before its answer is given.
  */
 export function tailscaleTarget(engine: OwnerEngine, engineId: string, caller: () => boolean) {
+  const asked = engine.state?.connection;
   return (): boolean => {
     const connection = engine.state?.connection;
     return (
@@ -165,10 +167,19 @@ export function tailscaleTarget(engine: OwnerEngine, engineId: string, caller: (
       connection.status === "connected" &&
       connection.engine === true &&
       connection.gatewayId === engineId &&
+      asked !== undefined &&
+      connection.target === asked.target &&
+      connection.hello === asked.hello &&
       connection.scopes.includes("owner") &&
       connection.tunnel !== undefined
     );
   };
+}
+
+/** The active machine in the desktop window. Switching leaves the local client connected. */
+export interface ShownView {
+  isLocal(): boolean;
+  subscribe(listener: () => void): () => void;
 }
 
 const LOOK_REASONS = [
@@ -200,8 +211,8 @@ function tunnelHost(on: unknown): { host: string } | { reason: TailscaleProblem 
 
 /**
  * With Tailscale: the engine's entry turned on, when it isn't, then a code for the host the engine
- * saw that entry serve it at, each step only while `target` still holds. A code for any other host
- * is not given.
+ * saw that entry serve it at, each step only while `target` still holds, and the code given only if
+ * it still holds once made. A code for any other host is not given.
  */
 export async function phoneTailscaleCode(
   engine: OwnerCalls,
@@ -218,13 +229,15 @@ export async function phoneTailscaleCode(
   }
   if ("reason" in on) return { kind: "failed", reason: on.reason };
   if (!target()) return refused;
+  let made: PhoneWifiCode;
   try {
-    const made = madeCode(await engine.call("device.code.create", { host: on.host }), false);
-    if (made.kind === "made" && parseEngineLink(made.link)?.host === on.host) return made;
+    made = madeCode(await engine.call("device.code.create", { host: on.host }), false);
   } catch (error) {
     return { kind: "failed", reason: thrown(error) };
   }
-  return { kind: "failed", reason: "failed" };
+  if (made.kind !== "made" || parseEngineLink(made.link)?.host !== on.host)
+    return { kind: "failed", reason: "failed" };
+  return target() ? made : refused;
 }
 
 /** Turn off Tailscale: only the engine's own entry comes down; one it didn't add, or one changed, stays. */
@@ -254,7 +267,10 @@ export interface PhoneWifiHost {
   addressCode(address: string, caller: () => boolean): Promise<PhoneAddressCode>;
   remove(deviceId: string, caller: () => boolean): Promise<PhoneRemoval>;
   sharingOff(caller: () => boolean): Promise<SharingOff>;
-  /** With Tailscale on the engine `engineId` names; one ask of the two at a time, the next `busy`. */
+  /**
+   * With Tailscale on the engine `engineId` names; one ask of the two at a time, the next `busy`.
+   * Turn off sharing takes away a code being made, and none is asked for while it is under way.
+   */
   tailscaleCode(engineId: string, caller: () => boolean): Promise<PhoneTailscaleCode>;
   tailscaleOff(engineId: string, caller: () => boolean): Promise<TailscaleOff>;
   /** Stops following the engine's word that a code was redeemed. */
@@ -268,18 +284,22 @@ export function keep(set: Set<string>, value: string): void {
   for (const old of set) if (set.size > KEPT_CODES) set.delete(old);
 }
 
-/**
- * The three on `engine`, which keeps the ids of the codes it made and of the phones that joined
- * with them, so Remove never reaches a device that didn't join with a code made here.
- */
-export function phoneWifiHost(engine: OwnerEngine): PhoneWifiHost {
+/** Keep only the ids of codes made here and the phones that joined with them for Remove. */
+export function phoneWifiHost(engine: OwnerEngine, shown?: ShownView): PhoneWifiHost {
   const made = new Set<string>();
   const joined = new Set<string>();
   const unfollow = engine.onDevicePaired(({ codeId, deviceId }) => {
     if (made.has(codeId)) keep(joined, deviceId);
   });
-  /** A Tailscale ask under way: another is `busy`, never sent beside it. */
+  // Leaving this machine cancels the request even if the window switches back before the
+  // engine answers. Turning off sharing cancels it too, without taking the route down.
   let tailscale = false;
+  let generation = 0;
+  let turningOffSharing = 0;
+  const unwatch = shown?.subscribe(() => {
+    if (tailscale && !shown.isLocal()) generation += 1;
+  });
+  const local = (caller: () => boolean) => () => caller() && (shown?.isLocal() ?? true);
   const oneAtATime = async <T>(busy: T, work: () => Promise<T>): Promise<T> => {
     if (tailscale) return busy;
     tailscale = true;
@@ -307,17 +327,34 @@ export function phoneWifiHost(engine: OwnerEngine): PhoneWifiHost {
       if (answer.kind === "removed") joined.delete(deviceId);
       return answer;
     },
-    sharingOff: (caller) => sharingOff(engine, caller),
+    async sharingOff(caller) {
+      generation += 1;
+      turningOffSharing += 1;
+      try {
+        return await sharingOff(engine, caller);
+      } finally {
+        turningOffSharing -= 1;
+      }
+    },
     tailscaleCode: (engineId, caller) =>
       oneAtATime({ kind: "failed", reason: "busy" }, async () => {
-        const answer = await phoneTailscaleCode(engine, tailscaleTarget(engine, engineId, caller));
+        const target = tailscaleTarget(engine, engineId, local(caller));
+        const started = generation;
+        const answer = await phoneTailscaleCode(
+          engine,
+          () => generation === started && turningOffSharing === 0 && target(),
+        );
         if (answer.kind === "made" && answer.codeId !== undefined) keep(made, answer.codeId);
         return answer;
       }),
     tailscaleOff: (engineId, caller) =>
       oneAtATime({ kind: "failed", reason: "busy" }, () =>
-        tailscaleOff(engine, tailscaleTarget(engine, engineId, caller)),
+        tailscaleOff(engine, tailscaleTarget(engine, engineId, local(caller))),
       ),
-    stop: unfollow,
+    stop() {
+      unfollow();
+      generation += 1;
+      unwatch?.();
+    },
   };
 }

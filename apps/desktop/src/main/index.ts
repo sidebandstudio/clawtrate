@@ -584,7 +584,6 @@ async function startOnEngine(): Promise<boolean> {
     : null;
   if (box !== null && KEYCHAIN_CHECK) console.log(KEYCHAIN_CHECK_SIGNALS.box);
   thisMac = started.client;
-  thisMacPhone = phoneWifiHost(started.client as unknown as OwnerEngine);
   engine = await withMachines({
     computers: await withOtherComputer({
       local: started,
@@ -603,6 +602,10 @@ async function startOnEngine(): Promise<boolean> {
     // The engine package this build's release ships; a build given none answers `no-package`.
     pkg: ENGINE_PACKAGE,
     deviceName: deviceNameOf(hostname()),
+  });
+  thisMacPhone = phoneWifiHost(started.client as unknown as OwnerEngine, {
+    isLocal: () => engine?.devicesOn()?.client === started.client,
+    subscribe: engine.client.store.subscribe,
   });
   return true;
 }
@@ -1041,6 +1044,7 @@ app.on("before-quit", (event) => {
   // the transport's own grace before it kills one).
   if (!engineStopped && engineProcess) {
     event.preventDefault();
+    thisMacPhone?.stop();
     const stopping = engineProcess;
     void Promise.race([
       Promise.resolve(engine?.close()).catch(() => {}),
