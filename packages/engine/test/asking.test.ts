@@ -33,6 +33,7 @@ import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { ASK_END_KINDS, isOffered, offerUnreleased } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { owner, SECRET, serve } from "./socket.ts";
+import { PROGRAM } from "../../agents/test/windows-host.ts";
 
 vi.mock("node:fs/promises", async (original) => {
   const fs = await original<typeof files>();
@@ -40,6 +41,20 @@ vi.mock("node:fs/promises", async (original) => {
 });
 
 const ENV = { PATH: "/usr/bin" };
+
+/**
+ * `env`, with Codex's program as its call names it. On Windows, where the very program a question
+ * starts is looked for first, the PATH is one folder holding `codex.exe` (starting as a program
+ * does, `PROGRAM`), which nothing runs: the test's `startProgram` stands in for it.
+ */
+function codexOnPath(env: Readonly<Record<string, string>> = {}) {
+  if (process.platform !== "win32") return { env: { ...env }, codex: "codex" };
+  const folder = tempDir("question-codex-");
+  const codex = join(folder, "codex.exe");
+  writeFileSync(codex, PROGRAM);
+  return { env: { ...env, PATH: folder }, codex };
+}
+
 const MODEL = "gpt-6.2-sol";
 const MODELS = [
   { id: MODEL, name: "Sol", isDefault: true, efforts: ["low"] },
@@ -236,6 +251,7 @@ describe("a question asked of a subscription's agent", () => {
         home: tempDir("question-home-"),
         record,
         agents: new Map([["codex", agent]]),
+        env: codexOnPath().env,
         now: () => 10_000,
         firstReplyMs: 5,
         longTotalMs: 20,
@@ -259,10 +275,12 @@ describe("a question asked of a subscription's agent", () => {
   it("F-787: passes the listed effort to each program and reports its own refusal", async () => {
     const record = testRecord(recordPath(), { newId: randomUUID });
     const calls: string[][] = [];
+    const codexCommands = new Set<string>();
     let refuse = false;
-    const startProgram: StartProgram = ({ args, onStdout }) => {
+    const startProgram: StartProgram = ({ command, args, onStdout }) => {
       calls.push([...args]);
       const claude = args.includes("-p");
+      if (!claude) codexCommands.add(command);
       const result = args.includes("list")
         ? { code: 0, stdout: "[]" }
         : refuse
@@ -302,7 +320,8 @@ describe("a question asked of a subscription's agent", () => {
       ],
       ["codex", new CodexAdapter({ startProgram, version: "1.0.0" })],
     ]);
-    const asker = createAsker({ home: tempDir("question-home-"), record, agents, env: ENV });
+    const { env, codex } = codexOnPath(ENV);
+    const asker = createAsker({ home: tempDir("question-home-"), record, agents, env });
     onTestFinished(() => asker.close());
     const gone = new AbortController().signal;
     for (const subscription of agents.keys()) {
@@ -327,6 +346,8 @@ describe("a question asked of a subscription's agent", () => {
           : { kind: "failed", refused: "Codex gave no answer." },
       );
     }
+    // Its list and each question start the one program found.
+    expect([...codexCommands]).toEqual([codex]);
   });
 
   it("F-787: checks the exact effort on the named model before asking, including its length", async () => {
