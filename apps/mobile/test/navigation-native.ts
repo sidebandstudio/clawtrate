@@ -41,10 +41,19 @@ export async function navigationNativeStack() {
     StackRouter: unknown;
     createNavigatorFactory: (navigator: unknown) => unknown;
   };
-  function Stack({ children, screenOptions }: { children: ReactNode; screenOptions?: object }) {
+  function Stack({
+    children,
+    screenOptions,
+    initialRouteName,
+  }: {
+    children: ReactNode;
+    screenOptions?: object;
+    initialRouteName?: string;
+  }) {
     const { state, descriptors, NavigationContent } = core.useNavigationBuilder(core.StackRouter, {
       children,
       screenOptions,
+      initialRouteName,
     });
     return createElement(
       NavigationContent,

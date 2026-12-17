@@ -147,7 +147,12 @@ export function chatUnderTaskList(route: Route): Extract<Route, { name: "task" }
 
 /** A main conversation can be opened before the gateway lists its session. */
 export function routeTask(state: ConversationLists, route: Route): Task | undefined {
-  if (route.name === "new") return route.key ? startedTask(route.botId, route.key) : undefined;
+  // Keep a just-created task open until the engine lists its session.
+  if (route.name === "new")
+    return route.key
+      ? (state.tasksByBot[route.botId]?.find((task) => task.key === route.key) ??
+          startedTask(route.botId, route.key))
+      : undefined;
   if (route.name !== "task") return undefined;
   const tasks = state.tasksByBot[route.botId];
   const listed = tasks?.find((task) => task.key === route.key);

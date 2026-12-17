@@ -49,7 +49,7 @@
     "test/swipe-back.test.ts",
     "test/app-stack.test.ts",
     "test/navigation-native.ts",
-    "test/vertical-bar.test.ts",
+    "test/vertical-bar-scope.test.ts",
     "test/keyboard-now.test.ts",
     "test/names.test.ts",
     "test/creature.test.ts",
