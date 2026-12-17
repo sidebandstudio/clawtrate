@@ -18,9 +18,11 @@ export function PaletteInspection({
     `Secondary: ${secondary}`,
     `Night background: ${night}`,
     `Day background: ${day}`,
+    ...(turn.illustration ? [`Artwork: GPT Image · ChatGPT plan · ${turn.illustration}`] : []),
   ];
   const checks = [
     turn.contrastChecked && "Contrast checked in light and dark modes.",
+    turn.illustration && "Illustration verified.",
     turn.wallpaperKept && "Your wallpaper was kept.",
   ]
     .filter(Boolean)

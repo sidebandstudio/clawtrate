@@ -6,7 +6,8 @@
 import type { AgentAskEnd, ClawtrateBridge, LongWait } from "@clawtrate/core";
 import { haptic } from "../../haptics.ts";
 import type { ArtContrast } from "../art-contrast.ts";
-import { readTheme, THEME_SCHEMA, themeQuestion } from "./answer.ts";
+import { illustrateTheme, type ArtworkProgress } from "./illustration.ts";
+import { artworkSchema, readTheme, THEME_SCHEMA, themeQuestion } from "./answer.ts";
 import type { Reference } from "./picture.ts";
 import type { Choice } from "./choices.ts";
 import type { DesignedTheme, KeptTheme, ThemeDesignerHost } from "./host.ts";
@@ -78,6 +79,7 @@ export type Turn = {
   day: string;
   contrastChecked: boolean;
   wallpaperKept: boolean;
+  illustration?: "generated" | "edited";
 };
 
 /** New hides the conversation. Refining or selecting a theme restores only its own turns. */
@@ -112,6 +114,7 @@ export type DesignerState = Draft & {
   /** The New draft replaced by Reuse prompt, until New is edited or sent. */
   replaced: Draft | null;
   sendingTo?: string;
+  artwork?: ArtworkProgress;
   turns: Turn[];
   /** A question is out: the box is held and Stop is offered. */
   asking: boolean;
@@ -299,6 +302,7 @@ export function createDesignerSession(
     if (!state.asking) {
       delete state.sendingTo;
       delete state.fromChat;
+      delete state.artwork;
     }
     for (const listener of listeners) listener();
   };
@@ -336,14 +340,42 @@ export function createDesignerSession(
     const away = () => !options.fromChat && ![...views].some((visible) => visible());
     const id = ++serial;
     const { long } = choice;
+    const artwork = choice.artwork;
+    // Reading the revision follows writes whose storage event is still in flight.
+    // Do this before validating the target or preparing either question.
+    const intended = refine ? host.mark() : undefined;
+    const revision = () => host.revision?.() ?? host.mark();
+    const started = revision();
+    const picture = refine ? host.picture?.() : undefined;
+    const replace = artwork?.replace;
+    if (
+      (refine && intended !== host.mark()) ||
+      (artwork && picture && !picture.generated && !replace) ||
+      (replace &&
+        (replace.target !== selectedTheme(host) ||
+          replace.wallpaper !== picture?.id ||
+          picture.generated))
+    ) {
+      change({ failure: SELECTION_CHANGED });
+      return { failure: SELECTION_CHANGED };
+    }
+    if (
+      artwork &&
+      (!host.extended?.() ||
+        !host.prepareArtwork ||
+        (artwork.edit && (picture?.id !== artwork.edit || !picture.generated)))
+    ) {
+      const failure =
+        "Studio couldn’t verify the ChatGPT connection for images. Your theme is unchanged.";
+      change({ failure });
+      return { failure };
+    }
     let finish!: (why: "late" | "stopped") => void;
     const interrupted = new Promise<"late" | "stopped">((resolve) => {
       finish = resolve;
     });
     const asked = { stop: () => finish("stopped") };
     out = asked;
-    const revision = () => host.revision?.() ?? host.mark();
-    const started = revision();
     // Refining: the theme in use goes with the question, so only what is asked for changes.
     const current: DesignedTheme | undefined = refine ? host.current() : undefined;
     const source = refine ? host.source?.() : undefined;
@@ -354,6 +386,7 @@ export function createDesignerSession(
       choice.subscription,
       choice.model,
       choice.effort,
+      artwork,
       refine ? host.mark() : null,
     ]);
     const retry = unsaved?.key === key ? unsaved : undefined;
@@ -368,27 +401,52 @@ export function createDesignerSession(
       unavailable: null,
     });
     // A silent bridge may never settle, even after Stop. Let the box go immediately.
-    const cancel = clock.after(long ? long.totalMs + BACKSTOP_MS : ASK_TIME_LIMIT_MS, () => {
-      if (out !== asked) return;
-      finish("late");
-      stopAsking();
-    });
+    const cancel = clock.after(
+      artwork ? 3600000 + BACKSTOP_MS : long ? long.totalMs + BACKSTOP_MS : ASK_TIME_LIMIT_MS,
+      () => {
+        if (out !== asked) return;
+        finish("late");
+        stopAsking();
+      },
+    );
+    let prepared: DesignedTheme | undefined;
+    let artFailure: string | undefined;
     let end: AgentAskEnd | "late" | "stopped" | undefined;
     try {
       end = retry
         ? { answer: retry.theme }
         : await Promise.race([
             interrupted,
-            bridge.invoke({
-              type: "askAgent",
-              subscription: choice.subscription,
-              model: choice.model,
-              ...(choice.effort === undefined ? {} : { effort: choice.effort }),
-              prompt: themeQuestion(text, current),
-              ...(images.length ? { images } : {}),
-              schema: THEME_SCHEMA,
-              ...(long ? { wait: "long" as const } : {}),
-            }),
+            bridge
+              .invoke({
+                type: "askAgent",
+                subscription: choice.subscription,
+                model: choice.model,
+                ...(choice.effort === undefined ? {} : { effort: choice.effort }),
+                prompt: themeQuestion(text, current),
+                ...(images.length ? { images } : {}),
+                schema: artwork ? artworkSchema(artwork.edit ? "revise" : "paint") : THEME_SCHEMA,
+                ...(long ? { wait: "long" as const } : {}),
+              })
+              .then(async (first) => {
+                if (!artwork || "refused" in first || out !== asked) return first;
+                const result = await illustrateTheme(
+                  bridge,
+                  host,
+                  artwork,
+                  first.answer,
+                  current,
+                  source,
+                  images,
+                  () => out === asked,
+                  (at) => {
+                    if (out === asked) change({ artwork: at });
+                  },
+                );
+                if ("refused" in result) artFailure = result.refused;
+                else prepared = result.theme;
+                return first;
+              }),
           ]);
     } catch {
       end = undefined;
@@ -419,10 +477,11 @@ export function createDesignerSession(
         return failed("The model couldn’t create the theme. Try again or pick a different model.");
       return failed(failureOf(end, long, choice.effort));
     }
-    const theme = readTheme(end.answer);
+    if (artFailure) return failed(artFailure);
+    const theme = retry?.theme ?? prepared ?? readTheme(end.answer);
     if (theme === undefined) return failed(long ? MALFORMED : NO_THEME);
     let checkedPicture: ArtContrast | undefined;
-    if (refine && (source || revision() === started)) {
+    if (refine && !theme.artwork?.wallpaper && (source || revision() === started)) {
       try {
         const checked = host.checkRefinement?.(theme, source);
         if (checked) checkedPicture = await checked;
@@ -467,6 +526,9 @@ export function createDesignerSession(
       secondary: theme.dark.secondary,
       night: theme.dark.background,
       day: theme.light.background,
+      ...(artwork && theme.artwork?.wallpaper
+        ? { illustration: artwork.edit || artwork.references ? "edited" : "generated" }
+        : {}),
       contrastChecked: host.checkContrast?.("target" in kept ? kept.target : undefined) === true,
       wallpaperKept: checkedPicture !== undefined && !!(source?.wallpaper ?? host.hasWallpaper?.()),
     };

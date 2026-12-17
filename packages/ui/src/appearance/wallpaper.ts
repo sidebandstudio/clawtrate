@@ -20,7 +20,7 @@ export const RENDER_ERROR =
   "Studio couldn't render this wallpaper. Your theme is unchanged. Try another picture.";
 
 type Paint = Pick<Theme, "light" | "dark" | "look">;
-function photoFile(value: unknown) {
+export function photoFile(value: unknown) {
   if (typeof value !== "string" || value.length > WALLPAPER_LIMIT) throw new Error(UNREADABLE);
   const header = /^data:(image\/(?:png|jpeg));base64,/.exec(value);
   if (!header) throw new Error(UNREADABLE);
@@ -138,8 +138,9 @@ async function checkDrawing(url: string, theme: Paint) {
   return checkPixelsOverTheme(theme, pixels);
 }
 
-export async function saveWallpaper(url: string, theme: Paint) {
+export async function saveWallpaper(url: string, theme: Paint, beforeWrite?: () => void) {
   const wallpaperContrast = await checkDrawing(url, theme);
+  beforeWrite?.();
   return { wallpaper: await putPicture(url), wallpaperContrast };
 }
 
