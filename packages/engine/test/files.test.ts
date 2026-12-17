@@ -1610,6 +1610,36 @@ describe("the files of an engine serve runs on Windows, where links are refused"
   }, 60_000);
 });
 
+// Kept apart from the cases above, whose count the windows job checks.
+describe("an upload a store that refuses links takes in", () => {
+  it("is refused when the file it put in place gains a second name, and that name's file is left whole", () => {
+    const home = join(tempDir("engine-files-"), "home");
+    const store = createFileStore(home, { linksRefused: true });
+    const hash = sha256(TEXT);
+    mkdirSync(join(home, "uploads"));
+    const staged = join(home, "uploads", "staged");
+    writeFileSync(staged, TEXT);
+    const stored = store.path(hash);
+    const other = join(tempDir("engine-outside-"), "other.txt");
+    // Given a second name once it is in place, as the store looks at it again.
+    const { lstatSync: lstat } = fs;
+    fs.lstatSync = ((name: PathLike, ...rest: unknown[]) => {
+      if (name === stored && existsSync(stored) && !existsSync(other)) linkSync(stored, other);
+      return (lstat as (...given: unknown[]) => unknown)(name, ...rest);
+    }) as typeof lstat;
+    syncBuiltinESMExports();
+    try {
+      expect(() => store.holdFile(staged, hash)).toThrow("Not a stored file.");
+    } finally {
+      fs.lstatSync = lstat;
+      syncBuiltinESMExports();
+    }
+    expect(existsSync(staged)).toBe(false);
+    expect(() => store.read(hash, 0, TEXT.length)).toThrow("Not a stored file.");
+    expect(readFileSync(other)).toEqual(TEXT);
+  });
+});
+
 const TOO_MUCH_WAITING = "Too many files are waiting to be sent. Send or remove some first.";
 /** A turn its program was given and failed. */
 const FAIL: ScriptStep[] = [{ type: "end", outcome: "failed", failure: { kind: "other" } }];
