@@ -266,9 +266,9 @@ vi.mock("../src/screens/ConversationList.tsx", () => ({
     }),
 }));
 vi.mock("../src/screens/NewTask.tsx", () => ({
-  NewTask: ({ onBack, onCreated }: ComponentProps<typeof NewTask>) => {
+  NewTask: ({ bot, onBack, onCreated, onSwitch }: ComponentProps<typeof NewTask>) => {
     const links = useContext(ThreadLinksContext);
-    return createElement("NewTask", { onBack, onCreated, links });
+    return createElement("NewTask", { botId: bot.id, onBack, onCreated, onSwitch, links });
   },
 }));
 vi.mock("../src/screens/Search.tsx", () => ({
@@ -475,6 +475,25 @@ describe("#3272: screens on the system's stack", () => {
     await press(shown(root, "Home"), "onNew");
     await act(async () => shown(root, "NewTask").props.onCreated(second.key));
     expect(shown(root, "Chat").props.name).toBe(second.key);
+  });
+
+  it("ignores a creation that ends after the new task switched bots, even back again", async () => {
+    const { root } = await shell();
+    client.store.set({
+      ...client.store.get(),
+      bots: [bot, { ...bot, id: "fir", name: "Fir" }],
+      tasksByBot: { ...client.store.get().tasksByBot, fir: [] },
+    });
+    await press(shown(root, "Home"), "onNew");
+    // The send holds the handler from the screen it started on.
+    const ended = shown(root, "NewTask").props.onCreated;
+    await act(async () => shown(root, "NewTask").props.onSwitch("fir"));
+    await act(async () => ended(second.key));
+    expect(shown(root, "NewTask").props.botId).toBe("fir");
+    await act(async () => shown(root, "NewTask").props.onSwitch(bot.id));
+    await act(async () => ended(second.key));
+    expect(shown(root, "NewTask").props.botId).toBe(bot.id);
+    expect(host(root, "Chat").map((chat) => chat.props.name)).toEqual([mainKey]);
   });
 
   it("drops a chat whose task the engine no longer lists, wherever it is on the stack", async () => {

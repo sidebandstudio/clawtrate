@@ -1227,8 +1227,14 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                           state={state}
                           bot={bot}
                           onBack={goBack}
-                          // A creation that ends after the person left this screen opens nothing.
-                          onCreated={(key) => navigation.setParams({ key })}
+                          // A creation that ends after the person left this screen or switched its
+                          // bot, even back again, opens nothing.
+                          onCreated={(key) => {
+                            const now = navigation
+                              .getState()
+                              .routes.find((each) => each.key === route.key);
+                            if (now?.params === params) navigation.setParams({ key });
+                          }}
                         />
                       </ThreadLinksContext.Provider>
                     )),
