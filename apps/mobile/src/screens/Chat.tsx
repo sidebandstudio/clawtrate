@@ -42,6 +42,7 @@ import {
   type ClawtrateState,
   type GatewayStamp,
   type ReadingContext,
+  type ReplyQuote as SentQuote,
   type Step,
   type Task,
 } from "@clawtrate/core";
@@ -58,6 +59,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useMemo,
   useSyncExternalStore,
   type ComponentRef,
   type ReactNode,
@@ -211,6 +213,8 @@ import { withOutgoing, type OutgoingRow, type ShownRow } from "../presentation/o
 import { oldestPending } from "../../../../packages/ui/src/cards/placement.ts";
 import { answerTarget, questionKey } from "../question-drafts.ts";
 import { answersHere, withQuestions } from "../presentation/questions.ts";
+import { QuoteJumpContext, SentReplyQuotes, useQuoteMark } from "../components/ReplyQuotes.tsx";
+import { QUOTE_WORDS, quoteJump } from "../reply-quotes.ts";
 
 /** A row's words with any credential this host holds scrubbed out. */
 function redactRow(
@@ -517,6 +521,7 @@ function RowView({
   // Opened or closed in place, it holds the reader's place, as a card does.
   const toggled = (open: boolean) => onEventDisclosureChange?.(rowKey(row), open, null, true);
   const ringed = ring && <Ring {...ring} />;
+  const mark = useQuoteMark(row.kind === "bot" ? row.messageId : undefined);
   switch (row.kind) {
     case "thought":
       return cards ? <ThoughtLine row={row} cards={cards} onToggle={toggled} /> : null;
@@ -560,12 +565,16 @@ function RowView({
             {ringed}
           </HeldMessage>
         );
-      const quote =
-        row.question !== undefined ? (
-          <QuestionQuote question={row.question} onToggle={toggled} />
-        ) : (
-          row.replyTo && <ReplyQuote reference={row.replyTo} env={actions} />
-        );
+      const quote = (
+        <>
+          {row.question !== undefined ? (
+            <QuestionQuote question={row.question} onToggle={toggled} />
+          ) : (
+            row.replyTo && <ReplyQuote reference={row.replyTo} env={actions} />
+          )}
+          {row.quotes && <SentReplyQuotes messageKey={row.id} quotes={row.quotes} />}
+        </>
+      );
       if (row.files.length === 0)
         return (
           <>
@@ -664,10 +673,15 @@ function RowView({
           text={row.text}
           side="bot"
           bubbleKey={row.id}
-          testID="turn-bot"
+          testID={mark ? "turn-bot-quoted" : "turn-bot"}
           style={bubble}
         >
-          <Markdown text={shown} streaming={row.streaming === true} onScreen={onScreen} />
+          <Markdown
+            text={shown}
+            streaming={row.streaming === true}
+            onScreen={onScreen}
+            mark={mark}
+          />
           {row.cut && <Txt testID="reply-ellipsis">…</Txt>}
           {row.cut && messageId && actions?.canReadWhole && (
             <Button
@@ -1520,6 +1534,46 @@ export function Chat({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each message opened
   }, [at, arrive]);
+  // A sent quote opens its passage the way Search opens a message, with the exact words lit for
+  // a moment, and Back to where the reader was. It never jumps to a guess (`quoteJump`).
+  const [quoteStatus, setQuoteStatus] = useState<{ anchor: string; words: string } | null>(null);
+  const [marked, setMarked] = useState<{
+    messageId: string;
+    range: { start: number; end: number };
+  } | null>(null);
+  // Back's place: a row and how far into it, so history loaded meanwhile above doesn't move it.
+  const [quoteBack, setQuoteBack] = useState<{ key: string; offset: number } | null>(null);
+  useEffect(() => {
+    if (!marked) return;
+    const timer = setTimeout(() => setMarked(null), 2200);
+    return () => clearTimeout(timer);
+  }, [marked]);
+  const openQuote = useRef((_quote: SentQuote, _anchor: string) => {});
+  openQuote.current = (quote, anchor) => {
+    const found = transcript ? quoteJump(transcript, quote) : { status: QUOTE_WORDS.notShown };
+    if ("status" in found) {
+      setQuoteStatus({ anchor, words: found.status });
+      return;
+    }
+    setQuoteStatus(null);
+    const top = scrollY.current + readingTop;
+    const row = laidOut().find((box) => box.y + box.height > top) ?? {
+      key: TRANSCRIPT_START,
+      y: 0,
+    };
+    setQuoteBack({ key: row.key, offset: scrollY.current - row.y });
+    setMarked(found);
+    target.current = { messageId: found.messageId, said: "Quoted passage" };
+    bringTarget();
+  };
+  const quoteJumps = useMemo(
+    () => ({
+      status: quoteStatus,
+      marked,
+      open: (quote: SentQuote, anchor: string) => openQuote.current(quote, anchor),
+    }),
+    [quoteStatus, marked],
+  );
   /** Once laid out, the card goes under the header band, as far as the content allows; then never again. */
   const bringIntoView = () => {
     const saved = resumeAt.current;
@@ -2340,13 +2394,38 @@ export function Chat({
           )}
         </ScrollView>
         {/* Beside the card the run waits on, the pill only says so again, over its choices (#3222). */}
-        {hasMessages && !atEnd && !cardOnScreen && contentHeight > viewHeight && (
+        {hasMessages && !atEnd && !cardOnScreen && contentHeight > viewHeight && quoteBack === null && (
           <JumpToLatest
             phrase={running?.kind === "running" ? running.text : null}
             onPress={toEnd}
             compact={tightChat}
             onHeight={setJumpHeight}
           />
+        )}
+        {quoteBack !== null && (
+          <View
+            pointerEvents="box-none"
+            // Where Jump to latest sits, clear of the header's own Back.
+            style={{
+              position: "absolute",
+              bottom: JUMP_BOTTOM,
+              left: 0,
+              right: 0,
+              flexDirection: "row",
+              justifyContent: "center",
+              zIndex: 2,
+            }}
+          >
+            <Button
+              testID="quote-back"
+              label={QUOTE_WORDS.back}
+              onPress={() => {
+                const box = boxes.current.get(quoteBack.key);
+                scroller.current?.scrollTo({ y: (box?.y ?? 0) + quoteBack.offset, animated: true });
+                setQuoteBack(null);
+              }}
+            />
+          </View>
         )}
       </View>
       <KeyboardPadding>
@@ -2441,7 +2520,9 @@ export function Chat({
     </ScreenFrame>
   );
   const conversation = (
-    <FileLinksContext.Provider value={fileLinks}>{frame}</FileLinksContext.Provider>
+    <FileLinksContext.Provider value={fileLinks}>
+      <QuoteJumpContext.Provider value={quoteJumps}>{frame}</QuoteJumpContext.Provider>
+    </FileLinksContext.Provider>
   );
 
   return (
