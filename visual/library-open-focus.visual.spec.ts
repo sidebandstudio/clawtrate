@@ -358,4 +358,36 @@ test.describe("opening a file in the Library", () => {
     await expect(reader.getByTestId("reader-cannot")).toBeVisible();
     await expect(reader.locator(".files-head > .icon-button").first()).toBeFocused();
   });
+
+  test("a file in the chat opened with Enter, the Work pane closed, shows the preview's ring", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed`);
+    const opener = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("disk-report.md", { exact: true }) })
+      .locator(".bot-file-open");
+    await opener.focus();
+    await page.keyboard.press("Enter");
+    const body = page.getByTestId("artifact-reader").locator(".reader-body");
+    await expect(body).toBeFocused();
+    expect(await body.evaluate((node) => node.matches(":focus-visible"))).toBe(true);
+  });
+
+  test("a step's Open in the Work pane pressed with Enter, the Work pane closed, shows the preview's ring", async ({
+    page,
+  }) => {
+    await openFixture(
+      page,
+      `scene=main&${OTTO_DISK}&panel=closed&tab=details&files=loaded&commands=show`,
+    );
+    await page.locator('.transcript details[data-fold][data-first="c8"] > summary').click();
+    const step = page.locator('.transcript [data-call="c6"]');
+    await step.locator(":scope > summary").click();
+    await step.getByRole("button", { name: "Open disk-2026-11-16.md in the Work pane" }).focus();
+    await page.keyboard.press("Enter");
+    const body = page.getByTestId("file-reader").locator(".reader-body");
+    await expect(body).toBeFocused();
+    expect(await body.evaluate((node) => node.matches(":focus-visible"))).toBe(true);
+  });
 });

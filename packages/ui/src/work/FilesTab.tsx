@@ -237,13 +237,13 @@ export function FilesTab({
    * had focus as it opened), or a row Back returns to.
    */
   const focusNext = useRef<
-    "heading" | { preview: Element | null; byKey: boolean } | { row: string } | null
+    "heading" | { preview: Element | null; byKey: boolean | null } | { row: string } | null
   >(null);
   /**
-   * Whether the last press anywhere in the window was a key: an open it starts shows the preview's
-   * ring, one a pointer starts shows none, whatever the browser kept from an earlier key.
+   * Whether the last press the Files tab saw was a key; null until it has seen one, as when the
+   * press that opened a file came before the Work pane was drawn.
    */
-  const lastByKey = useRef(false);
+  const lastByKey = useRef<boolean | null>(null);
   useEffect(() => {
     const key = () => (lastByKey.current = true);
     const pointer = () => (lastByKey.current = false);
@@ -254,7 +254,11 @@ export function FilesTab({
       window.removeEventListener("pointerdown", pointer, true);
     };
   }, []);
-  /** An opened file's preview gets focus, never its name; with the ring only after a key. */
+  /**
+   * An opened file's preview gets focus, never its name; with the ring when a key started the open
+   * and none after a pointer, whatever the browser kept from an earlier key. Not seen: the browser's
+   * own indicator.
+   */
   const previewTarget = () => ({ preview: document.activeElement, byKey: lastByKey.current });
   /** What a level opens over: a folder's heading, or a file's preview. */
   const openedTarget = (next: Level) =>
@@ -456,9 +460,14 @@ export function FilesTab({
       const to = openedFocus(root);
       if (to === undefined) return false;
       focusNext.current = null;
-      // The ring as the open was started: a pointer's open shows none, a key's shows it.
+      // The ring as the open was started: a pointer's open shows none, a key's shows it; one the
+      // Files tab didn't see start keeps the browser's own indicator.
       if (to && mayMoveFocus(document.activeElement, opened))
-        to.focus({ preventScroll: true, focusVisible: target.byKey });
+        to.focus(
+          target.byKey === null
+            ? { preventScroll: true }
+            : { preventScroll: true, focusVisible: target.byKey },
+        );
       release();
       return true;
     };

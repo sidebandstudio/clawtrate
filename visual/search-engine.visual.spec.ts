@@ -282,6 +282,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const files = page.locator("#work-tabpanel-files");
       await expect(files.locator(".reader-body")).toBeFocused();
       await expect(files.getByRole("heading", { name: "disk-2026-11-16.md" })).not.toBeFocused();
+      // Opened by Enter: the preview shows the keyboard's ring.
+      expect(
+        await files.locator(".reader-body").evaluate((node) => node.matches(":focus-visible")),
+      ).toBe(true);
       await settle(page);
       await expect(page).toHaveScreenshot(`search-engine-file-opened-dark-${size.name}.png`);
     });
