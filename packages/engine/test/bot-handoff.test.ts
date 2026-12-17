@@ -508,6 +508,17 @@ describe("files from a steer, in a request handed to a task of the same bot", ()
     expect(names(kept.find((message) => message.id === later))).toEqual(["later.txt"]);
   });
 
+  it("adds no line about files left behind when every file fits", () => {
+    const s = steering();
+    const all = Array.from({ length: MAX_MESSAGE_FILES }, (_, i) => `notes-${i + 1}.txt`);
+    s.steer("Here are the notes.", all.slice(0, 4));
+    s.steer("And these.", all.slice(4));
+    const { messages } = s.start("here");
+    expect(names(messages[0])).toEqual(all);
+    expect(messages).toMatchObject([{ text: BRIEF }]);
+    expect(messages).toHaveLength(1);
+  });
+
   it("carries as many files as a message holds and names the rest in the new task", () => {
     const s = steering();
     const first = Array.from({ length: MAX_MESSAGE_FILES - 2 }, (_, i) => `first-${i + 1}.txt`);
@@ -515,6 +526,10 @@ describe("files from a steer, in a request handed to a task of the same bot", ()
     s.steer("And these.", ["second-1.txt", "second-2.txt", "second-3.txt", "second-4.txt"]);
     const { messages } = s.start("task");
     expect(names(messages[0])).toEqual([...first, "second-1.txt", "second-2.txt"]);
+    expect(messages[0]?.text).toBe(
+      `${BRIEF}\n\nThese files were attached but stayed in the chat this task came from: ` +
+        "second-3.txt, second-4.txt. If you need them, say so.",
+    );
     expect(messages.slice(1)).toMatchObject([
       {
         role: "system",
