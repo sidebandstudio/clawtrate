@@ -477,7 +477,7 @@ export function DesignerCard({
   const extended = useSyncExternalStore(
     host.subscribe ?? NO_SUBSCRIBE,
     host.extended ?? (() => false),
-    () => false,
+    host.extended ?? (() => false),
   );
   const picture = refiningName ? host.picture?.() : undefined;
   const local = picture && !picture.generated ? picture.id : undefined;
@@ -721,8 +721,8 @@ export function DesignerCard({
                       ? "Use this reference or add directions…"
                       : "Use these references or add directions…"
                     : refiningName !== undefined
-                      ? `Refine ${refiningName}${artwork ? "" : " colors"}…`
-                      : artwork
+                      ? `Refine ${refiningName}${extended ? "" : " colors"}…`
+                      : extended
                         ? "Describe a theme…"
                         : PLACEHOLDER
                 }

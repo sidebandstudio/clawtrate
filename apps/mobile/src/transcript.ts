@@ -43,6 +43,7 @@ import {
   type ReadingContext,
   type ChatFile,
   type ChatPicture,
+  type ReplyQuote,
   type ReplyReference,
   type Run,
   type SentAttachment,
@@ -95,6 +96,8 @@ export type ChatRow =
       replyTo?: ReplyReference;
       /** On the engine, the bot's question this message answers (`TranscriptItem.answers`). */
       question?: string;
+      /** The passages of the bot's replies it quotes, as the engine recorded them. */
+      quotes?: ReplyQuote[];
     }
   | {
       kind: "bot";
@@ -518,7 +521,7 @@ function rowsOf(
       .join("\n\n")
       .trim();
     const files = item.attachments ?? [];
-    if (text || files.length > 0)
+    if (text || files.length > 0 || item.quotes?.length)
       rows.push({
         kind: "user",
         id: item.id,
@@ -529,6 +532,7 @@ function rowsOf(
         ...(item.messageId ? { messageId: item.messageId } : {}),
         ...(item.replyTo ? { replyTo: item.replyTo } : {}),
         ...(item.answers ? { question: item.answers.question } : {}),
+        ...(item.quotes?.length ? { quotes: item.quotes } : {}),
       });
     rows.push(...noteRow(item));
     return rows;

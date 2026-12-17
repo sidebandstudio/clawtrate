@@ -32,6 +32,7 @@ import {
   textPlaced,
   type FeedEntry,
   type FeedGroup,
+  type FeedMember,
   type Preamble,
   type ReadingContext,
   type Run,
@@ -80,12 +81,14 @@ import {
   ActionEnvContext,
   ActionGroup,
   ActionsLine,
+  CurrentAction,
   RunLineView,
   ThoughtLine,
   actionDomId,
   type ActionEnv,
 } from "./ActionCards.tsx";
 import { useEngineMachine } from "../bridge.tsx";
+import { callsClawtrateTool } from "../live.ts";
 
 /** What a non-action entry of a record is. */
 export type FeedRef =
@@ -125,6 +128,11 @@ type Feeds = {
   accounts: Map<string, { account: RetentionAccount; calls: ActionCall[] }>;
   /** Each run's action cards, in order, kept for its run line while commands are not shown (7.11). */
   hidden: Map<string, { groups: Groups; revision: number }>;
+  /**
+   * The runs that called a recognized Clawtrate tool (`callsClawtrateTool`): their cards are kept
+   * for their live row and their run line with commands shown too, and the line is their fold.
+   */
+  toolRuns: ReadonlySet<string>;
 };
 
 const FeedsContext = createContext<Feeds | null>(null);
@@ -570,6 +578,8 @@ export function quietFeed(
   groups: Groups,
   live: boolean,
   ctx: ReadingContext = {},
+  /** A call that stays in view as well: the failed call a folded run ended on. */
+  keeps: (call: ActionCall) => boolean = () => false,
 ): { shown: Groups; hidden: Groups } {
   const shown: Groups = [];
   const hidden: Groups = [];
@@ -581,7 +591,7 @@ export function quietFeed(
     pending = [];
   };
   // An action that waits for the person stays in view as its card (7.11).
-  const inView = (call: ActionCall) => staysInView(lineOf(call, ctx).outcome);
+  const inView = (call: ActionCall) => staysInView(lineOf(call, ctx).outcome) || keeps(call);
   for (const group of groups) {
     if (
       (group.type === "action" && inView(group.call)) ||
@@ -618,6 +628,7 @@ export function viewGroups(
   groups: Groups,
   view: { commands: boolean; thinking: boolean; live: boolean },
   ctx: ReadingContext = {},
+  keeps?: (call: ActionCall) => boolean,
 ): { shown: Groups; hidden: Groups } {
   const thought = view.thinking ? groups : withoutThinking(groups);
   if (view.commands)
@@ -627,7 +638,7 @@ export function viewGroups(
         : thought,
       hidden: [],
     };
-  return quietFeed(thought, view.live, ctx);
+  return quietFeed(thought, view.live, ctx, keeps);
 }
 
 /**
@@ -876,14 +887,27 @@ export function ActionScope({
     const items = new Map<string, { groups: Groups; revision: number; placed: Placed }>();
     const runs = new Map<string, { groups: Groups; revision: number }>();
     const hidden = new Map<string, { groups: Groups; revision: number }>();
+    // A run that called a Clawtrate tool folds its cards with commands shown too. A failed call it
+    // ended on stays in view, with its error.
+    const toolRuns = new Set(
+      transcript.runs.filter((run) => callsClawtrateTool(run, ctx, onEngine)).map((r) => r.id),
+    );
+    const endedOn = new Map<string, string>();
+    for (const run of transcript.runs) {
+      if (!toolRuns.has(run.id) || !isTerminal(run.state)) continue;
+      const last = run.steps.findLast((step) => step.kind === "tool" && step.toolCallId);
+      if (last?.status === "failed") endedOn.set(run.id, last.toolCallId!);
+    }
     // Without commands shown, each run's cards go to its run line, in order (7.11).
     const keep = (runId: string | undefined, groups: Groups, revision: number): Groups => {
       const live =
         runId !== undefined && engineRuns.some((r) => r.id === runId && !isTerminal(r.state));
+      const folded = runId !== undefined && toolRuns.has(runId);
       const { shown, hidden: cards } = viewGroups(
         groups,
-        { commands: !quiet, thinking: thinkingShown, live },
+        { commands: !quiet && !folded, thinking: thinkingShown, live },
         ctx,
+        (call) => runId !== undefined && endedOn.get(runId) === call.id,
       );
       if (!cards.length) return shown;
       if (!runId) {
@@ -911,7 +935,7 @@ export function ActionScope({
         groups: keep(each.id, groupFeed(each.entries, ctx), each.revision),
         revision: each.revision,
       });
-    return { items, runs, accounts, hidden } satisfies Feeds;
+    return { items, runs, accounts, hidden, toolRuns } satisfies Feeds;
   }, [
     transcript,
     engineRuns,
@@ -1317,8 +1341,10 @@ export function RunLine({
   // Read as the cards read it, with what the gateway said of the task's tools.
   const ctx = useContext(ActionEnvContext)?.ctx;
   const line = isTerminal(run.state) ? runLineOf(run, calls, ctx, drawn?.account) : null;
-  // Without commands shown, the run's cards are its line's list (7.11).
+  // Without commands shown, the run's cards are its line's list (7.11); a run that called a
+  // Clawtrate tool folds them so with commands shown too, and its line is the fold.
   const hidden = useContext(FeedsContext)?.hidden.get(run.id);
+  const fold = useContext(FeedsContext)?.toolRuns.has(run.id) ?? false;
   const list = hidden?.groups.length ? (
     <Groups groups={hidden.groups} revision={hidden.revision} reply={() => null} />
   ) : null;
@@ -1340,6 +1366,8 @@ export function RunLine({
       runId={run.id}
       line={line}
       model={run.model}
+      fold={fold}
+      single={calls.length === 1 ? calls[0] : undefined}
       notes={
         notes.length > 0
           ? {
@@ -1355,6 +1383,66 @@ export function RunLine({
 }
 
 /**
+ * What a folded run's live row opens to while the run goes on (`Feeds.toolRuns`): the action it is
+ * on, in two lines that open to its card's body, then the run's earlier actions, each opening on
+ * its own. Nothing while the run has no action kept.
+ */
+export function LiveActions({ runId, callId }: { runId: string; callId: string | null }) {
+  const held = useContext(FeedsContext)?.hidden.get(runId);
+  if (!held) return null;
+  let current: FeedMember | null = null;
+  const earlier: Groups = [];
+  for (const group of held.groups) {
+    const members =
+      group.type === "action"
+        ? [{ call: group.call, thought: group.thought }]
+        : group.type === "fold"
+          ? group.members
+          : null;
+    const now = members?.find((member) => member.call.id === callId);
+    if (!members || !now) {
+      earlier.push(group);
+      continue;
+    }
+    current = now;
+    const rest = members.filter((member) => member !== now);
+    if (rest.length === 1)
+      earlier.push({
+        type: "action",
+        key: rest[0]!.call.id,
+        call: rest[0]!.call,
+        thought: rest[0]!.thought,
+      });
+    else if (rest.length > 1 && group.type === "fold") earlier.push({ ...group, members: rest });
+  }
+  return (
+    <>
+      {current && <CurrentAction member={current} revision={held.revision} />}
+      {earlier.length > 0 && (
+        <div className="live-earlier">
+          <Groups groups={earlier} revision={held.revision} reply={() => null} />
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * Open what a call is folded under, so it can be reached: a run's line, and a live row's panel by
+ * its own control, which keeps the open state.
+ */
+function openHolders(element: Element): void {
+  const panel = element.closest<HTMLElement>(".status-panel[hidden]");
+  if (panel) {
+    document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(panel.id)}"]`)?.click();
+    // Shown at once, so the call can be scrolled to before the control's state is drawn.
+    panel.hidden = false;
+  }
+  const line = element.closest<HTMLDetailsElement>("details.run-line");
+  if (line && !line.open) line.open = true;
+}
+
+/**
  * Bring a call's card into view and move focus to its line without opening
  * it (7.8). A call in a closed fold brings the fold's line. Returns whether
  * a card was found.
@@ -1366,6 +1454,7 @@ export function showAction(callId: string, root: ParentNode = document): boolean
     root.querySelector<HTMLElement>(`#${CSS.escape(actionDomId(callId))}`) ??
     root.querySelector<HTMLElement>(`:is(.card.messaged, .peer-line)[data-call="${call}"]`);
   if (!element) return false;
+  openHolders(element);
   const fold = element.closest<HTMLDetailsElement>(".action[data-fold]");
   const line = fold && !fold.open ? fold : element;
   line.scrollIntoView({ block: "nearest" });

@@ -125,6 +125,15 @@ import { AttachButton, AttachedFiles, useAttach } from "./Attach.tsx";
 import { useComposerSkill } from "./useComposerSkill.ts";
 import { ComposerMenu, SkillLine, TokenChip, useMenuRead, type Outside } from "./ComposerMenu.tsx";
 import { DraftTaskChip } from "./ThreadLink.tsx";
+import { ComposerQuotes } from "./ReplyQuotes.tsx";
+import { QUOTE_WORDS } from "../reply-quotes.ts";
+import {
+  editQuote,
+  removeQuote,
+  takeQuotes,
+  useQuotes,
+  type HeldQuote,
+} from "../../../../packages/ui/src/quotes.ts";
 import { ArrowUpIcon, CloseIcon } from "./icons.tsx";
 import { Button, secondaryLine, Txt } from "./ui.tsx";
 
@@ -252,7 +261,15 @@ export function Composer({
   /** The connection: whose gateway its draft belongs to (`Drafts.place`), and what it may send. */
   connection: Pick<
     ConnectionState,
-    "gatewayId" | "target" | "sendLimits" | "hello" | "status" | "canWrite" | "engine" | "computer"
+    | "gatewayId"
+    | "target"
+    | "sendLimits"
+    | "hello"
+    | "status"
+    | "canWrite"
+    | "engine"
+    | "computer"
+    | "replyQuotes"
   >;
   /** The gateway the screen was opened on (`useOpenedOn`): the one its messages go to. */
   opened: GatewayStamp;
@@ -340,6 +357,7 @@ export function Composer({
     files: readonly Chip[];
     chip: MenuRow | null;
     taskKeys: readonly string[];
+    quotes: readonly HeldQuote[];
     stopNow: boolean;
     as: SendAs;
   };
@@ -398,10 +416,25 @@ export function Composer({
   // The answer bar keeps the question above the keyboard (F-704). With the keyboard down the card
   // shows it, so the bar would say it twice.
   const reply = answer && !focused ? null : replyPreview;
+  // Passages quoted from this task's replies (#3224), kept per engine and task as on the desktop;
+  // none on an engine that doesn't take them, in a new task, or while answering a question.
+  const quotePlace = {
+    gatewayId: connection.replyQuotes && taskKey && !answer ? connection.gatewayId : null,
+    taskKey: taskKey ?? "",
+  };
+  const quotes = useQuotes(quotePlace);
   const attachmentsShown =
-    !!reply || attach.view.rows.length > 0 || attach.line !== null || taskKeys.length > 0;
+    !!reply ||
+    attach.view.rows.length > 0 ||
+    attach.line !== null ||
+    taskKeys.length > 0 ||
+    quotes.length > 0;
   const hasContent =
-    text.trim() !== "" || attach.count > 0 || visibleChip !== null || taskKeys.length > 0;
+    text.trim() !== "" ||
+    attach.count > 0 ||
+    visibleChip !== null ||
+    taskKeys.length > 0 ||
+    quotes.length > 0;
   // A new task's draft emptied by the person lets go of the task its refused first message made.
   useEffect(() => {
     if (!taskKey && bot && !hasContent && !sending.current)
@@ -659,6 +692,7 @@ export function Composer({
         files: attach.chips,
         chip,
         taskKeys,
+        quotes,
         stopNow,
         as,
       });
@@ -769,8 +803,16 @@ export function Composer({
     const taken = attached.get(where);
     const O = OUTBOX_WORDS;
     const first = !connected ? O.reconnect : O.sending;
+    let settleQuotes = (_went: boolean) => {};
     try {
       if (taskKey) {
+        // One send of the task's quotes at a time; a send that doesn't go brings them back.
+        const quoted = takeQuotes(quotePlace);
+        if (!quoted) throw new Error(QUOTE_WORDS.stillSending);
+        settleQuotes = quoted.settle;
+        const replies = quoted.quotes.flatMap(({ reply, text, cut }) =>
+          reply ? [{ ...reply, text, ...(cut && { cut }) }] : [],
+        );
         // The files leave the draft with the words, and come back with them if refused.
         const { messageId } = await attached.send(where, (attachmentIds) => {
           // Files take a moment to read: they go only if core says Send still goes now, to the
@@ -789,9 +831,11 @@ export function Composer({
             mode: how.mode,
             attachmentIds,
             ...(replyTo ? { replyToId: replyTo } : {}),
+            ...(replies.length > 0 && { quotes: replies }),
             ...linksOf(keys),
           });
         });
+        settleQuotes(true);
         if (sample) held.release();
         else {
           held.sent(taskKey, messageId);
@@ -859,6 +903,8 @@ export function Composer({
       // Sent, and no answer came: it stays in the chat, on its way, and isn't given back to be
       // sent twice. A new task's files went only once its task was made, so that task opens, and
       // the files `attached.send` gave back to New task's draft don't go a second time.
+      // Sent with no answer, the quotes went with it; refused, they come back with the words.
+      settleQuotes(unansweredSend(error));
       if (unansweredSend(error) && (made !== undefined || !makeThenSend)) {
         held.release();
         if (made !== undefined) {
@@ -904,6 +950,7 @@ export function Composer({
       released.files === attach.chips &&
       released.chip === chip &&
       released.taskKeys === taskKeys &&
+      released.quotes === quotes &&
       !skill.pendingChip &&
       attach.view.sendReason === null &&
       !sending.current &&
@@ -1233,7 +1280,20 @@ export function Composer({
         line={attach.line}
         onRemove={attach.remove}
         onHeight={setAttachmentsHeight}
-        reply={reply}
+        reply={
+          quotes.length > 0 ? (
+            <>
+              {reply}
+              <ComposerQuotes
+                quotes={quotes}
+                onRemove={(id) => removeQuote(quotePlace, id)}
+                onEdit={(id, comment) => editQuote(quotePlace, id, comment)}
+              />
+            </>
+          ) : (
+            reply
+          )
+        }
         tasks={taskKeys.map((key) => (
           <DraftTaskChip
             key={key}

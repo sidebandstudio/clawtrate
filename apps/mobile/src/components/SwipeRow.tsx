@@ -1,14 +1,28 @@
-// A row that a sideways swipe slides aside to show its actions (F-244, F-399), with React Native's
-// own responder and animation: no gesture library. The row takes the touch only once it goes
+// A row that a sideways swipe slides aside to show its actions (F-244, F-399), on the native
+// gesture handler, with the row moving on the UI thread. The row takes the touch only once it goes
 // mostly sideways (`isSwipe`), so a tap, a hold and Home's scrolling stay the row's and the list's;
 // once taken, it keeps it. One row is open at a time, which Home decides (`open`). With Reduce
 // Motion on, the row doesn't follow the finger and nothing slides: the actions are there at once
 // when the swipe ends far enough. The actions are drawn only while they can be seen; VoiceOver has
 // the same choices as the row's actions (components/BotActions.tsx).
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Animated, Pressable, View, type GestureResponderEvent } from "react-native";
-import { endsOpen, isSwipe, SWIPE_ACTION_WIDTH, swipeOffset } from "../presentation/swipe.ts";
+import { useEffect, useState, type ReactNode } from "react";
+import { Pressable, View } from "react-native";
+import {
+  GestureDetector,
+  GestureStateManager,
+  State,
+  usePanGesture,
+} from "react-native-gesture-handler";
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
+import {
+  endsOpen,
+  isSwipe,
+  SWIPE_ACTION_WIDTH,
+  SWIPE_SLOP,
+  swipeOffset,
+} from "../presentation/swipe.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { useReduceMotion } from "./motion.ts";
 import { Txt } from "./ui.tsx";
@@ -35,21 +49,44 @@ export function SwipeRow({
   const { c } = useTheme();
   const reduce = useReduceMotion(true);
   const width = actions.length * SWIPE_ACTION_WIDTH;
-  const [x] = useState(() => new Animated.Value(0));
+  const rest = open ? -width : 0;
+  const x = useSharedValue(rest);
+  const start = useSharedValue({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
-  // Where the touch started, and the finger's last place and speed (points per millisecond).
-  const from = useRef({ x: 0, y: 0 });
-  const last = useRef({ dx: 0, at: 0, vx: 0 });
-  const moved = ({ nativeEvent }: GestureResponderEvent) => ({
-    dx: nativeEvent.pageX - from.current.x,
-    dy: nativeEvent.pageY - from.current.y,
-  });
-  const rest = (opened: boolean) => {
-    const to = opened ? -width : 0;
-    if (reduce) x.setValue(to);
-    else Animated.spring(x, { toValue: to, useNativeDriver: true, bounciness: 0 }).start();
+  useEffect(() => {
+    x.set(reduce ? rest : withSpring(rest, { overshootClamping: true }));
+  }, [reduce, rest, x]);
+  const release = (dx: number, velocity: number, canceled: boolean) => {
+    setDragging(false);
+    // Native velocity is in points per second. The swipe rule uses points per millisecond.
+    const opened = canceled ? open : endsOpen(dx, velocity / 1000, open, width);
+    if (opened !== open) onOpenChange(opened);
+    else if (!reduce) x.set(withSpring(rest, { overshootClamping: true }));
   };
-  useEffect(() => rest(open), [open, reduce, width]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pan = usePanGesture({
+    manualActivation: true,
+    maxPointers: 1,
+    onTouchesDown: ({ allTouches }) => {
+      const finger = allTouches[0]!;
+      start.set({ x: finger.absoluteX, y: finger.absoluteY });
+    },
+    onTouchesMove: ({ allTouches, handlerTag, state }) => {
+      if (state === State.ACTIVE) return;
+      const finger = allTouches[0]!;
+      const dx = finger.absoluteX - start.value.x;
+      const dy = finger.absoluteY - start.value.y;
+      if (isSwipe(dx, dy)) GestureStateManager.activate(handlerTag);
+      else if (Math.abs(dy) > SWIPE_SLOP) GestureStateManager.fail(handlerTag);
+    },
+    onActivate: () => scheduleOnRN(setDragging, true),
+    onUpdate: ({ absoluteX }) => {
+      if (!reduce) x.set(swipeOffset(absoluteX - start.value.x, open, width));
+    },
+    onDeactivate: ({ absoluteX, velocityX, canceled }) => {
+      scheduleOnRN(release, absoluteX - start.value.x, velocityX, canceled);
+    },
+  });
+  const slide = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
   return (
     <View style={{ overflow: "hidden", borderRadius: S["radius-lg"] }}>
       {(open || dragging) && (
@@ -80,44 +117,9 @@ export function SwipeRow({
           ))}
         </View>
       )}
-      <Animated.View
-        // Heard first, taken by nothing: where the touch starts.
-        onStartShouldSetResponderCapture={({ nativeEvent }) => {
-          from.current = { x: nativeEvent.pageX, y: nativeEvent.pageY };
-          return false;
-        }}
-        onMoveShouldSetResponder={(event) => {
-          const { dx, dy } = moved(event);
-          return isSwipe(dx, dy);
-        }}
-        onResponderGrant={(event) => {
-          last.current = { dx: moved(event).dx, at: event.nativeEvent.timestamp, vx: 0 };
-          setDragging(true);
-        }}
-        // Once sideways, the list doesn't take the touch back.
-        onResponderTerminationRequest={() => false}
-        onResponderMove={(event) => {
-          const { dx } = moved(event);
-          const at = event.nativeEvent.timestamp;
-          const was = last.current;
-          last.current = { dx, at, vx: at > was.at ? (dx - was.dx) / (at - was.at) : was.vx };
-          if (!reduce) x.setValue(swipeOffset(dx, open, width));
-        }}
-        onResponderRelease={(event) => {
-          const opened = endsOpen(moved(event).dx, last.current.vx, open, width);
-          setDragging(false);
-          // A change of `open` moves the row once Home has it; else it goes back where it was.
-          if (opened !== open) onOpenChange(opened);
-          else rest(opened);
-        }}
-        onResponderTerminate={() => {
-          setDragging(false);
-          rest(open);
-        }}
-        style={{ transform: [{ translateX: x }], backgroundColor: c.bg }}
-      >
-        {children}
-      </Animated.View>
+      <GestureDetector gesture={pan}>
+        <Animated.View style={[{ backgroundColor: c.bg }, slide]}>{children}</Animated.View>
+      </GestureDetector>
     </View>
   );
 }

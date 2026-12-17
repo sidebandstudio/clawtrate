@@ -6,6 +6,7 @@
 // The two panes share the system's one sheet (`system-sheet.ts`): a newer sheet takes the older's
 // place, and putting one away never closes the other's.
 
+import "./row-gestures.ts";
 import {
   AttachmentStore,
   gatewayStamp,
