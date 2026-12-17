@@ -136,6 +136,7 @@ import {
   worstCase,
   type Bound,
 } from "./bounds.ts";
+import { DOCUMENT_ID_CHARS, MAX_DOCUMENT_NAME_CHARS } from "./chat-document.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
 import { MAX_START_TASKS_REASON_CHARS, type StartTasks } from "./start-tasks.ts";
 import {
@@ -267,6 +268,7 @@ import type {
   Transcript,
   TranscriptBlock,
   TranscriptItem,
+  ChatDocument,
   ChatFile,
   ChatPicture,
   NameLine,
@@ -847,6 +849,12 @@ const block = union<TranscriptBlock, "kind">("kind")({
     result: toolResult,
   }),
 });
+// A document's id is the engine's UUID and its name at most `MAX_DOCUMENT_NAME_CHARS`
+// (`chatDocument`), each with its two quotes.
+const DOCUMENT = object<ChatDocument>()({
+  id: id(DOCUMENT_ID_CHARS + 2),
+  name: text(MAX_DOCUMENT_NAME_CHARS + 2),
+});
 const picture = object<ChatPicture>()({
   artifactId: ID,
   alt: NAME,
@@ -858,6 +866,7 @@ const picture = object<ChatPicture>()({
   sentAt: NUMBER,
   messageId: ID,
   lookedAt: FLAG,
+  document: DOCUMENT,
 });
 const chatFile = object<ChatFile>()({
   artifactId: ID,
@@ -867,6 +876,7 @@ const chatFile = object<ChatFile>()({
   sizeBytes: NUMBER,
   sentAt: NUMBER,
   messageId: ID,
+  document: DOCUMENT,
 });
 const sentAttachment = object<SentAttachment>()({
   fileName: text(MAX_FILE_NAME_CHARS),

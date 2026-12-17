@@ -244,6 +244,8 @@ export interface HandedFile {
   /** When it was handed over, in milliseconds since the epoch. */
   at: number;
   ordinal: number;
+  /** The document it is one format of, as its message records it (`TaskFile.document`). */
+  document?: TaskDocument;
 }
 
 /** A file in a task: what a message shows of it. Its bytes are read with `task.file`. */
@@ -254,6 +256,17 @@ export interface TaskFile {
   name: string;
   type: string;
   size: number;
+  /**
+   * The document this file is one format of, as the bot named it when it sent it: the files of one
+   * delivery with the same name share its id. Absent on every other file.
+   */
+  document?: TaskDocument;
+}
+
+/** One document a bot sent in several formats: its id in the task and the name the bot gave it. */
+export interface TaskDocument {
+  id: string;
+  name: string;
 }
 
 /** A task a person linked in a message: its bot may read it with `read_task` from that task. */

@@ -386,6 +386,7 @@ interface Details {
   links: { key: string; title: string; state: string }[];
   senders: { label: string | null; agent: string | null; from: string | null }[];
   listedUnder: string | null;
+  files: string[];
   thrown: string[];
 }
 
@@ -1067,6 +1068,60 @@ describe.each(ROWS)(
       expect(live.calls).toHaveLength(4);
       expect(live.calls[3]).toEqual(live.calls[2]);
       expect(live.calls[2]).toEqual(kept.calls[0]);
+      e.ok("turn.end", { turnId: second, status: "finished" });
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A document a bot sends in several formats is recorded on each format's file (`document`). An app
+// from before reads none of it: each format is a file of its own, in a snapshot and live.
+describe.each(ROWS)(
+  "$tag, showing a document sent in several formats",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("draws each format as a file of its own, and throws nothing", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const hand = (name: string, document?: string) =>
+        e.ok("file.send", {
+          taskId: own,
+          name,
+          type: "application/octet-stream",
+          size: 3,
+          hash: "a".repeat(64),
+          ...(document === undefined ? {} : { document }),
+        });
+      e.ok("message.send", { taskId: own, text: "Write the report" });
+      const first = e.turns(own)[0]!.id;
+      e.ok("turn.begin", { turnId: first, subscriptionId: "codex" });
+      hand("report.pdf", "Trail report");
+      hand("report.docx", "Trail report");
+      hand("rota.docx");
+      e.ok("turn.end", { turnId: first, status: "finished" });
+      const kept = e
+        .record()
+        .snapshot(own)
+        .messages.flatMap((message) => (message.file ? [message.file.document?.name ?? null] : []));
+      expect(kept).toEqual(["Trail report", "Trail report", null]);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      await holding(older);
+      const shown = await details(older, (got) => got.files.length >= 3);
+      expect(shown.thrown).toEqual([]);
+      expect(shown.files).toEqual(["report.pdf", "report.docx", "rota.docx"]);
+
+      // Live, as a turn hands them.
+      e.ok("message.send", { taskId: own, text: "Again" });
+      const second = e.turns(own).at(-1)!.id;
+      e.ok("turn.begin", { turnId: second, subscriptionId: "codex" });
+      hand("report.pdf", "Trail report");
+      hand("report.docx", "Trail report");
+      const live = await details(older, (got) => got.files.length >= 5);
+      expect(live.thrown).toEqual([]);
+      expect(live.files.slice(3)).toEqual(["report.pdf", "report.docx"]);
       e.ok("turn.end", { turnId: second, status: "finished" });
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });

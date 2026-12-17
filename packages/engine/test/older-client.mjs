@@ -16,7 +16,7 @@
 //   details      what its conversation holds that names another task or bot: each call's tool and
 //                whether it is drawn as a Messaged card, each message's linked threads, each
 //                message from another bot with the sender it names, and whether the app lists the
-//                task it follows, and under which bot
+//                task it follows, and under which bot; and the name of each file its messages hand
 //   connection   the client's connection status, when it next tries, and any error its code threw
 //   tick <ms>    moves the client's own clock on, with `manual` as the fourth argument: then it
 //                dials without waiting to be let in, and every wait it has is on that clock
@@ -171,6 +171,9 @@ for await (const line of createInterface({ input: process.stdin })) {
             from: each.sourceSessionKey,
           })),
           listedUnder: listedUnder ?? null,
+          files: (transcript?.items ?? []).flatMap((item) =>
+            (item.files ?? []).map((file) => file.name),
+          ),
           thrown,
         },
       });

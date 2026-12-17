@@ -342,6 +342,44 @@ describe("a request handed to a task of the same bot", () => {
     });
   });
 
+  it("returns a document's formats as one document of the asking task, under an id of its own", async () => {
+    const send = (id: string, path: string, document: string): ScriptStep => ({
+      type: "tool",
+      tool: "send_file",
+      id,
+      input: { path, document },
+    });
+    const ada = agent([
+      [[delegate("here"), say("Done.")]],
+      [
+        [
+          send("pdf", "report.pdf", "Trail report"),
+          send("docx", "report.docx", "Trail report"),
+          say("Both formats."),
+        ],
+      ],
+    ]);
+    const e = await engine(ada.adapter, agent([]).adapter);
+    const taskId = await e.task(e.adaId);
+    writeFileSync(join(e.home, "bots", e.adaId, "report.pdf"), "%PDF-1.4 report");
+    writeFileSync(join(e.home, "bots", e.adaId, "report.docx"), "PK report");
+    await command(e.peer, "message.send", { taskId, text: "Write the report in a task." });
+    const source = await e.settled(taskId, 1);
+    const child = String((source.items as Frame[])[0]!.startedTaskId);
+    const there = ((await e.settled(child, 1)).messages as Frame[])
+      .filter((each) => each.file)
+      .map((each) => (each.file as Frame).document as Frame);
+    await saidIn(e, taskId, "Both formats.");
+    const here = ((await e.shown(taskId)).messages as Frame[])
+      .filter((each) => each.file)
+      .map((each) => (each.file as Frame).document as Frame);
+    expect(here).toEqual([
+      { id: expect.any(String), name: "Trail report" },
+      { id: here[0]!.id, name: "Trail report" },
+    ]);
+    expect(here[0]!.id).not.toBe(there[0]!.id);
+  });
+
   it("F-587: leaves a task-only answer in that task and also ends the starting turn", async () => {
     const ada = agent([[[delegate("task"), say("A duplicate answer.")]], [[say("Only here.")]]]);
     const e = await engine(ada.adapter, agent([]).adapter);

@@ -11,6 +11,7 @@ import {
   type HandedFileList,
   type Transcript,
 } from "@clawtrate/core";
+import { isKind, type LibraryFilter } from "./library.ts";
 import { opens, pictureFile, type Handed } from "./reader-steps.ts";
 
 /** One row of the group: the file as its row opens it, and whether it can be opened. */
@@ -57,6 +58,7 @@ export function sentList(
               name: entry.name,
               mimeType: entry.mimeType,
               sizeBytes: entry.sizeBytes,
+              ...(entry.document && { document: entry.document }),
             },
             null,
           ),
@@ -76,3 +78,98 @@ export const sentCut = (list: SentList): string | null =>
   list.total > list.rows.length
     ? `The newest ${list.rows.length.toLocaleString("en-US")} of ${list.total.toLocaleString("en-US")} files sent in chat are listed here.`
     : null;
+
+/**
+ * A document the bot sent in several formats, as the record says (`ChatFile.document`): every
+ * format in the order sent, and those the Library's search and filter keep. It sits where its
+ * newest format would, with that format's time.
+ */
+export type SentDocument = {
+  id: string;
+  name: string;
+  formats: SentRow[];
+  shown: SentRow[];
+  sentAt: number | null;
+};
+
+/** One row of the group: a file, or a document of several. */
+export type SentEntry = SentRow | SentDocument;
+
+export const isDocument = (entry: SentEntry): entry is SentDocument => "formats" in entry;
+
+/**
+ * Rows of the list (newest message first, each message's files in their order) in the order they
+ * were sent: the first is the one the bot sent first.
+ */
+function sentOrder(rows: readonly SentRow[]): SentRow[] {
+  const messages: SentRow[][] = [];
+  for (const row of rows) {
+    const last = messages.at(-1);
+    const id = row.file.messageId;
+    if (last && id !== undefined && last[0]!.file.messageId === id) last.push(row);
+    else messages.push([row]);
+  }
+  return messages.reverse().flat();
+}
+
+/**
+ * The rows (newest first) as the group shows them: the files the record says are one document
+ * together, at the place of the newest; every other file as itself. A document named on one file
+ * alone is that file. Nothing is grouped by a name.
+ */
+export function sentEntries(rows: readonly SentRow[]): SentEntry[] {
+  const byId = new Map<string, SentRow[]>();
+  for (const row of rows) {
+    const id = row.file.document?.id;
+    if (id === undefined) continue;
+    const formats = byId.get(id);
+    if (formats) formats.push(row);
+    else byId.set(id, [row]);
+  }
+  const placed = new Set<string>();
+  const entries: SentEntry[] = [];
+  for (const row of rows) {
+    const document = row.file.document;
+    const formats = document && byId.get(document.id);
+    if (!document || !formats || formats.length < 2) {
+      entries.push(row);
+      continue;
+    }
+    if (placed.has(document.id)) continue;
+    placed.add(document.id);
+    const sent = sentOrder(formats);
+    entries.push({
+      id: document.id,
+      name: document.name,
+      formats: sent,
+      shown: sent,
+      sentAt: row.sentAt,
+    });
+  }
+  return entries;
+}
+
+/** What an entry is called in the Library: a document by its name, a file by its own. */
+export const entryName = (entry: SentEntry) => (isDocument(entry) ? entry.name : entry.file.name);
+
+/**
+ * The entries the Library's search and filter keep, in the order chosen, as `shownFiles` keeps
+ * files: a document when any of its formats is of the kind and holds the query, in its own name or
+ * the document's, with only those formats shown.
+ */
+export function shownSent(entries: readonly SentEntry[], filter: LibraryFilter): SentEntry[] {
+  const query = filter.query.trim().toLowerCase();
+  const holds = (text: string) => !query || text.toLowerCase().includes(query);
+  const kept = entries.flatMap((entry): SentEntry[] => {
+    if (!isDocument(entry))
+      return holds(entry.file.name) && isKind(entry.file.name, filter.kind) ? [entry] : [];
+    const named = holds(entry.name);
+    const shown = entry.formats.filter(
+      (row) => isKind(row.file.name, filter.kind) && (named || holds(row.file.name)),
+    );
+    return shown.length > 0 ? [{ ...entry, shown }] : [];
+  });
+  return filter.sort === "name"
+    ? kept.sort((a, b) => entryName(a).localeCompare(entryName(b), undefined, { numeric: true }))
+    : kept;
+}
