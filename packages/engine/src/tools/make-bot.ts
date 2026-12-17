@@ -33,8 +33,12 @@ export const makeBot = defineTool({
         event.payload.botId === id &&
         typeof event.payload.status === "string",
     );
-    if (settled === undefined) return `The bot ${id} is being made.`;
+    // The bot's name as the record made it.
+    const recorded = context.record.shell().bots.find((bot) => bot.id === id)?.name;
+    const titled = (text: string) => (recorded === undefined ? text : { text, title: recorded });
+    if (settled === undefined) return titled(`The bot ${id} is being made.`);
     if (settled.payload.status !== "ready") return refuse(`The bot ${id} could not be made.`);
-    return `Made ${(settled.payload.bot as { name: string }).name}, id ${id}.`;
+    const madeName = (settled.payload.bot as { name: string }).name;
+    return { text: `Made ${madeName}, id ${id}.`, title: madeName };
   },
 });

@@ -96,6 +96,6 @@ export const readTask = defineTool({
       });
     let from = 0;
     while (from < shown.length && result(from).length > MAX_TOOL_RESULT_CHARS) from += 1;
-    return result(from);
+    return { text: result(from), title: task.title };
   },
 });
