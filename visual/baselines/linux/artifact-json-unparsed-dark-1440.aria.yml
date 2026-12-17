@@ -155,6 +155,6 @@
     - text: File 7 of 12
     - button "Next file"
     - button "Wrap lines"
-    - text: "{ \"route\": \"Ridge loop\", \"km\": 12.4, \"legs\": [ { \"from\": \"Lake car park\""
+    - region "draft-plan.json": "{ \"route\": \"Ridge loop\", \"km\": 12.4, \"legs\": [ { \"from\": \"Lake car park\""
   - status
 - status

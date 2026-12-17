@@ -30,6 +30,7 @@ import {
   layoutValue,
   SCENE_CHOICES,
   framingOf,
+  adorned,
 } from "./layout.ts";
 import { SceneFrame, useScenePicture } from "./SceneFrame.tsx";
 import { artStrength } from "./art-contrast.ts";
@@ -193,9 +194,10 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
   const framed = useScenePicture(presentation ? image?.canvas : undefined);
   function trial() {
     if (!image) return;
-    if ("bound" in image) return previewScene(image, theme, mode, look, framingOf(presentation));
+    if ("bound" in image)
+      return previewScene(image, theme, mode, look, framingOf(presentation), adorned(presentation));
     try {
-      const step = image.contrast(look, framingOf(presentation));
+      const step = image.contrast(look, framingOf(presentation), adorned(presentation));
       return {
         step,
         line: undefined,

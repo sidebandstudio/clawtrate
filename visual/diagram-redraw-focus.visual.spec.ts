@@ -359,15 +359,15 @@ test.describe("diagram redraw focus", () => {
     await expect(view(page)).toHaveCount(0);
     expect(await onBody(page)).toBe(true);
     // The deploy report opens in the flowcharts' place, by a click that moves no focus; the
-    // reader puts focus on its heading, and that is taken away before any answer.
+    // reader puts focus on its preview, and that is taken away before any answer.
     await opener(page, "deploy-report.md").evaluate((button: HTMLElement) => button.click());
-    const heading = reader(page).getByRole("heading", { name: "deploy-report.md", exact: true });
-    await expect(heading).toBeFocused();
+    const opened = reader(page).locator(".reader-body");
+    await expect(opened).toBeFocused();
     await expect(
       reader(page).getByRole("heading", { name: "Deploy report", exact: true }),
     ).toBeVisible();
     await expect(picture(md, second)).toHaveCount(0);
-    await heading.blur();
+    await opened.blur();
     expect(await onBody(page)).toBe(true);
     await countDiagramFocus(page);
     await letThrough(page);

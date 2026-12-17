@@ -307,7 +307,12 @@ export function createSituation(options: {
       })),
     };
   };
-  const startedBy = (messages: readonly Message[]): StartedBy => {
+  const startedBy = (task: Task, messages: readonly Message[]): StartedBy => {
+    const starter = task.startedBy?.botId;
+    if (starter) {
+      const name = record.view((state) => state.bot(starter)?.name);
+      return { by: "bot", name: name ?? "since removed" };
+    }
     const checkInId = messages.find((message) => message.role === "person")?.checkInId ?? null;
     if (checkInId === null) return { by: "person" };
     const read = record.readers()["checkin.get"]?.({ checkInId });
@@ -323,7 +328,7 @@ export function createSituation(options: {
         folder: bot.folder,
         ...(computer === undefined ? {} : { computer }),
         timeZone: zone,
-        startedBy: startedBy(messages),
+        startedBy: startedBy(task, messages),
         rules: bot.rules ?? "",
         ...(bot.permissions === undefined ? {} : { permissions: bot.permissions }),
         ...(messages.some((message) => message.line?.kind === "fresh-start")
