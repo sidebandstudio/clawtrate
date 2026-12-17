@@ -900,9 +900,10 @@ function TaskLevel({
       : null;
 
   // One row held at the Library's foot, the lists scrolling above it: the folder, "Workspace" and
-  // the chevron. Its name says whose workspace it is and what it holds.
+  // the chevron. Its name says whose workspace it is and what it holds. Its key keeps it the same
+  // row when the list arrives or fails, where it sits at another place: focus on it stays.
   const workspaceRow = (
-    <div className="files-foot">
+    <div className="files-foot" key="workspace">
       <ul className="file-list files-workspace" onKeyDown={onRowKeys}>
         <li>
           <button
