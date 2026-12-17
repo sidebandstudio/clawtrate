@@ -149,7 +149,7 @@ function BotFile({
   const links = useContext(WorkLinksContext);
   const rowId = `bot-file-${useId().replace(/[^\w-]/g, "")}`;
   // So Previous and Next in the pane know this file's row for "Show in chat".
-  useEffect(() => noteRow(file, rowId), [file, rowId]);
+  useEffect(() => noteRow(file, rowId, taskKey), [file, rowId, taskKey]);
   // The connection this row was drawn from: Save reads the file only while the host still has it.
   const [shown] = useState(() => shownStamp(bridge.getState().connection));
   const hostReads = hostReadsSave(bridge, true);
@@ -294,8 +294,8 @@ function BotDocument({
   const rowId = `bot-file-${useId().replace(/[^\w-]/g, "")}`;
   // So Previous and Next in the pane know each format's card for "Show in chat".
   useEffect(() => {
-    for (const file of files) noteRow(file, rowId);
-  }, [files, rowId]);
+    for (const file of files) noteRow(file, rowId, taskKey);
+  }, [files, rowId, taskKey]);
   const [shown] = useState(() => shownStamp(bridge.getState().connection));
   const first = files[0]!;
   const pdf = files.find((file) => isPdfName(file.name));

@@ -69,7 +69,7 @@ import { downloadBytes, saveHandedFile, type DownloadOutcome } from "./download.
 import { useAskAboutThis } from "./ask-about-this.tsx";
 import { currentReadingAsk, setReadingAsk } from "./reading-ask.ts";
 import { editable, ReadingBar, selectAllKey, selectPageText, stepKey } from "./ReadingBar.tsx";
-import type { ReaderPlace } from "./reader-steps.ts";
+import { currentRow, type ReaderPlace } from "./reader-steps.ts";
 import type { Step } from "./ReaderSteps.tsx";
 import { AskCells } from "./cells-quote.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
@@ -669,7 +669,9 @@ export function ArtifactReader({
           pdfScale={scale}
           pdfPlace={pdfPlace}
           onPdfSlot={setSlot}
-          onShowInChat={() => onShowInChat(request.rowId)}
+          onShowInChat={() =>
+            onShowInChat(currentRow(request.taskKey, request.file, request.rowId))
+          }
           tools={tools}
           steps={steps}
           reading={wide ? { creature, steps: stepper, onClose: () => onWide(false) } : null}
