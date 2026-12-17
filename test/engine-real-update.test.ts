@@ -81,7 +81,9 @@ describe("which round results the summary reads", () => {
         [join(ROOT, "e2e-packaged/engine-real-update/summary.ts"), "results"],
         { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH } },
       );
-      const summary = JSON.parse(readFileSync(join(dir, "engine-real-update-summary.json"), "utf8"));
+      const summary = JSON.parse(
+        readFileSync(join(dir, "engine-real-update-summary.json"), "utf8"),
+      );
       return { code: ran.status, summary };
     };
     expect(run({ idle: "passed", busy: "passed" })).toMatchObject({
