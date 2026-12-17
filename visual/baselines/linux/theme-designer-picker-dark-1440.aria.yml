@@ -47,9 +47,8 @@
     - button "Surprise me"
     - button "Apply and save theme" [disabled]
     - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.
-    - switch "Extended theme" [checked]
-    - text: Wallpaper, chat and sidebars
-    - button "Adjust"
+    - switch "Extended theme"
+    - text: Colors only
   - heading "Themes" [level=4]
   - button "Add theme"
   - list "Themes":

@@ -43,7 +43,9 @@ export type Appearance = {
   /** The theme shown in light, and in dark. */
   light: string;
   dark: string;
+  /** Effective for the current side. Only an explicit switch choice follows every theme. */
   extended: boolean;
+  extendedChoice: boolean | null;
   bubbles: Bubbles;
   sidebarPictures: "small" | "medium" | "large";
   /** Themes made or imported on this device, newest first. */
@@ -66,7 +68,7 @@ export type ThemeDraft = { name: string; light: ThemeColours; dark: ThemeColours
 /** What was in use: the mode, and the theme for each appearance. */
 export type InUse = Pick<Appearance, "mode" | "light" | "dark">;
 
-type Selection = InUse & Pick<Appearance, "extended">;
+type Selection = InUse & Pick<Appearance, "extendedChoice">;
 /** An adjustment, unlike a gallery pick, changes the saved record as well as the selection. */
 type PickChange = (
   | { kind: "theme" | "mode" | "extended" }
@@ -74,11 +76,11 @@ type PickChange = (
 ) & { set: Partial<Selection> };
 export type ThemePick = PickChange & { id: number; before: Selection };
 
-const selection = ({ mode, light, dark, extended }: Selection): Selection => ({
+const selection = ({ mode, light, dark, extendedChoice }: Selection): Selection => ({
   mode,
   light,
   dark,
-  extended,
+  extendedChoice,
 });
 
 /** Each mode as the switch names it. */
@@ -87,7 +89,7 @@ const MODE_WORDS: Record<ModeChoice, string> = { system: "System", light: "Light
 /** The most picks Undo can step back through. */
 const PICK_LIMIT = 24;
 
-const EXTENDED_DEFAULT: boolean = true;
+const extendedFor = (choice: boolean | null, id: string) => choice ?? id !== DEFAULT_THEME_ID;
 
 /** Limit new saves only. Earlier builds or simultaneous changes in two windows can leave more. */
 const SAVED_LIMIT = 200;
@@ -248,7 +250,7 @@ const sameThemes = (a: readonly Theme[], b: readonly Theme[]) =>
 
 /** Whether two appearances hold the same choices and the same saved themes. */
 const same = (a: Appearance, b: Appearance) =>
-  a.extended === b.extended &&
+  a.extendedChoice === b.extendedChoice &&
   a.mode === b.mode &&
   a.light === b.light &&
   a.dark === b.dark &&
@@ -296,7 +298,7 @@ export function coloursOf(palette: Palette): ThemeColours {
 }
 
 const choiceChanged = (was: Appearance, now: Appearance) =>
-  now.extended !== was.extended ||
+  now.extendedChoice !== was.extendedChoice ||
   now.mode !== was.mode ||
   now.light !== was.light ||
   now.dark !== was.dark;
@@ -429,17 +431,21 @@ export function createAppearanceStore(host: AppearanceHost) {
     } catch {
       // Unreadable: the default.
     }
-    return {
+    return resolveAppearance({
       mode: MODES.includes(mode as ModeChoice) ? (mode as ModeChoice) : "dark",
       ...chosen,
-      extended: extended === "on" || (extended !== "off" && EXTENDED_DEFAULT),
+      extendedChoice: extended === "on" ? true : extended === "off" ? false : null,
       sidebarPictures: pictures === "small" || pictures === "large" ? pictures : "medium",
       bubbles: bubbles === "neutral" ? "neutral" : "accent",
       saved,
-    };
+    });
   }
 
-  const shownMode = (at: Appearance = read()): Mode =>
+  function resolveAppearance(at: Omit<Appearance, "extended">): Appearance {
+    return { ...at, extended: extendedFor(at.extendedChoice, at[shownMode(at)]) };
+  }
+
+  const shownMode = (at: InUse = read()): Mode =>
     at.mode === "system" ? (host.systemLight() ? "light" : "dark") : at.mode;
 
   const themeOf = (at: Appearance, side: Mode): Theme =>
@@ -532,7 +538,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       ["theme-settings", settingsBackup(at.saved)],
       ["themes", both ? null : JSON.stringify({ light: at.light, dark: at.dark })],
       ["theme", at.mode],
-      ["extended", at.extended === EXTENDED_DEFAULT ? null : at.extended ? "on" : "off"],
+      ["extended", at.extendedChoice === null ? null : at.extendedChoice ? "on" : "off"],
       ["sidebarPictures", at.sidebarPictures === "medium" ? null : at.sidebarPictures],
       ["bubbles", at.bubbles === "accent" ? null : at.bubbles],
       ["paint", plain ? null : JSON.stringify({ light, dark })],
@@ -576,7 +582,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     if (!used && next.bubbles === was.bubbles && next.sidebarPictures === was.sidebarPictures)
       return true;
     if (used) themeRevision++;
-    state = next;
+    state = resolveAppearance(next);
     if (!how || !("gallery" in how)) preview = null;
     const kept = save();
     if (was.saved !== next.saved) sweepPictures();
@@ -652,7 +658,9 @@ export function createAppearanceStore(host: AppearanceHost) {
         beside.set(id, copy.id);
       }
     }
-    const pick = <K extends "mode" | "light" | "dark" | "bubbles" | "extended" | "sidebarPictures">(
+    const pick = <
+      K extends "mode" | "light" | "dark" | "bubbles" | "extendedChoice" | "sidebarPictures",
+    >(
       key: K,
     ): Appearance[K] =>
       was[key] !== known[key] && next[key] === known[key] ? was[key] : next[key];
@@ -661,15 +669,15 @@ export function createAppearanceStore(host: AppearanceHost) {
       if (id === was[side]) id = beside.get(id) ?? id;
       return saved.some((theme) => theme.id === id) || builtIn(id) ? id : DEFAULT_THEME_ID;
     };
-    const merged: Appearance = {
-      extended: pick("extended"),
+    const merged = resolveAppearance({
+      extendedChoice: pick("extendedChoice"),
       mode: pick("mode"),
       light: inUseOn("light"),
       dark: inUseOn("dark"),
       bubbles: pick("bubbles"),
       sidebarPictures: pick("sidebarPictures"),
       saved,
-    };
+    });
     const retained = retainsThemes(was.saved, saved);
     if (retained) {
       // Undo holds the exact version it edited. A separate gallery addition
@@ -784,12 +792,14 @@ export function createAppearanceStore(host: AppearanceHost) {
       ...themeSettings(theme, "write"),
       ...(designed ? { designed } : {}),
     };
-    if ((source === "studio" || source === "adjust") && at.extended) {
+    if ((source === "studio" || source === "adjust") && extendedFor(at.extendedChoice, kept.id)) {
       const problem = checkWallpaper(at, kept);
       if (problem) return problem;
     }
     const saved =
       editing >= 0 ? at.saved.map((each, i) => (i === editing ? kept : each)) : [kept, ...at.saved];
+    // With no switch choice, the new wallpaper already enables its own scene.
+    const enable = source === "wallpaper" && at.extendedChoice === false;
     if (show !== "gallery") reversalRevision++;
     const done =
       show === "gallery"
@@ -798,7 +808,7 @@ export function createAppearanceStore(host: AppearanceHost) {
             {
               ...at,
               saved,
-              extended: source === "wallpaper" || at.extended,
+              extendedChoice: enable ? true : at.extendedChoice,
               light: kept.id,
               dark: kept.id,
               mode: show && at.mode !== "system" ? show : at.mode,
@@ -814,7 +824,7 @@ export function createAppearanceStore(host: AppearanceHost) {
           );
     return {
       theme: kept,
-      ...(source === "wallpaper" && !at.extended ? { enabledExtended: true as const } : {}),
+      ...(enable ? { enabledExtended: true as const } : {}),
       at: editing >= 0 ? editing : 0,
       before: { mode: at.mode, light: at.light, dark: at.dark },
       kept: done,
@@ -850,7 +860,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     const at = read();
     const known = (id: string) => (find({ ...at, saved }, id) ? id : DEFAULT_THEME_ID);
     let next = {
-      extended: base.extended,
+      extendedChoice: base.extendedChoice,
       mode: base.mode,
       light: known(base.light),
       dark: known(base.dark),
@@ -909,7 +919,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       stopSystem = host.onSystemChange(() => {
         if (read().mode !== "system") return;
         // A new object, so what reads the store sees the change.
-        state = { ...read() };
+        state = resolveAppearance(read());
         themeRevision++;
         paint();
         for (const listener of listeners) listener();
@@ -925,7 +935,12 @@ export function createAppearanceStore(host: AppearanceHost) {
         const problem = checkWallpaper(at);
         if (problem) return { line: problem.refused };
       }
-      if (!change({ ...at, extended }, { kind: "extended", set: { extended } }))
+      if (
+        !change(
+          { ...at, extendedChoice: extended },
+          { kind: "extended", set: { extendedChoice: extended } },
+        )
+      )
         return { line: SESSION_LINE };
     },
     chooseSidebarPictures(sidebarPictures: Appearance["sidebarPictures"]): boolean {
@@ -1009,7 +1024,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     /** Undo of a chat undo. Put the pick back in its original place. */
     restorePick(pick: ThemePick): boolean | Refusal {
       if (
-        pick.set.extended &&
+        pick.set.extendedChoice &&
         !read().extended &&
         !picks.some((p) => p.id > pick.id && p.kind === "extended")
       ) {
@@ -1050,7 +1065,10 @@ export function createAppearanceStore(host: AppearanceHost) {
       const base = picks[0]?.before ?? at;
       return replay(
         {
-          extended: base.extended === after.extended ? before.extended : base.extended,
+          extendedChoice:
+            base.extendedChoice === after.extendedChoice
+              ? before.extendedChoice
+              : base.extendedChoice,
           mode: base.mode === after.mode ? before.mode : base.mode,
           light: base.light === after.light ? before.light : base.light,
           dark: base.dark === after.dark ? before.dark : base.dark,
@@ -1209,7 +1227,12 @@ export function createAppearanceStore(host: AppearanceHost) {
           ({ set }) => set.dark !== undo.theme.id && set.light !== undo.theme.id,
         );
         return replay(
-          { extended: base.extended, mode: base.mode, light: back("light"), dark: back("dark") },
+          {
+            extendedChoice: base.extendedChoice,
+            mode: base.mode,
+            light: back("light"),
+            dark: back("dark"),
+          },
           remaining,
           saved,
         );
@@ -1218,7 +1241,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       return change({
         ...at,
         saved: at.saved.filter((theme) => theme.id !== undo.theme.id),
-        extended: undo.enabledExtended ? false : at.extended,
+        extendedChoice: undo.enabledExtended ? false : at.extendedChoice,
         mode: undo.before.mode,
         light:
           known(undo.before.light) && undo.before.light !== undo.theme.id
