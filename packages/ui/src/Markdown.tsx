@@ -9,7 +9,13 @@ import {
 import type { Root } from "mdast";
 import remarkGfm from "remark-gfm";
 import { ReplyCodeBlock } from "./work/CodeBlock.tsx";
-import { formOfSelection, htmlQuote, MAX_RICH_COPY_CHARS, plainOfSelection } from "./rich-copy.ts";
+import {
+  formOfSelection,
+  htmlParagraph,
+  htmlQuote,
+  MAX_RICH_COPY_CHARS,
+  plainOfSelection,
+} from "./rich-copy.ts";
 import { MERMAID_WORDS } from "./work/mermaid/words.ts";
 import { ThreadLinkChip } from "./ThreadLink.tsx";
 import {
@@ -276,11 +282,12 @@ function copyClean(event: ClipboardEvent) {
 }
 
 /**
- * A message's own words in a transcript, drawn whole or in part, and the passages a sent message
- * quoted (`QuotedText`), which sit beside its bubble.
+ * A message's own words in a transcript, drawn whole or in part, the passages a sent message
+ * quoted (`QuotedText`), which sit beside its bubble, and the start of a passage a message drawn in
+ * part was cut inside, drawn as text (`PersonText`).
  */
 const MESSAGE_WORDS =
-  ".bubble > [data-markdown], .bubble > .cut-text > [data-markdown], .sent-quote-text";
+  ".bubble > [data-markdown], .bubble > .cut-text > [data-markdown], .sent-quote-text, .bubble > .cut-text > .cut-quote";
 
 /**
  * What a selection across a transcript gives from each message's words it reaches: each part's
@@ -317,7 +324,9 @@ function acrossMessages(selection: Selection, range: Range, transcript: Element)
           ? null
           : md.matches(".sent-quote-text")
             ? htmlQuote(plain)
-            : formOfSelection(part, plain, md);
+            : md.matches(".cut-quote")
+              ? htmlParagraph(plain)
+              : formOfSelection(part, plain, md);
       html = form === null ? null : html + form;
     }
   } finally {
@@ -327,8 +336,12 @@ function acrossMessages(selection: Selection, range: Range, transcript: Element)
   const plain = plains.join("\n\n");
   return {
     plain,
+    // The last part's form gets its own budget, which can end past the whole copy's.
     html:
-      html !== null && html.length <= MAX_COPY_HTML_CHARS && plain.length <= MAX_RICH_COPY_CHARS
+      html !== null &&
+      performance.now() <= until &&
+      html.length <= MAX_COPY_HTML_CHARS &&
+      plain.length <= MAX_RICH_COPY_CHARS
         ? html
         : null,
   };
