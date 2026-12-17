@@ -9,6 +9,7 @@
 // there are and of which kinds.
 
 import { MAX_SEARCH_QUERY_CHARS, type ClawtrateState } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import {
   useEffect,
   useLayoutEffect,
@@ -432,7 +433,10 @@ export function Search({
                 accessibilityRole="tab"
                 accessibilityLabel={scope.label}
                 accessibilityState={{ selected: chosen }}
-                onPress={() => search.choose(scope.id)}
+                onPress={() => {
+                  if (!chosen) void Haptics.selectionAsync().catch(() => {});
+                  search.choose(scope.id);
+                }}
                 style={({ pressed }) => ({
                   minHeight: S["tap-min"],
                   paddingHorizontal: S["space-4"],

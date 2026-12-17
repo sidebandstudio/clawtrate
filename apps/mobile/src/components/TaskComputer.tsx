@@ -7,6 +7,7 @@ import {
   type DesktopPane,
   type GatewayStamp,
 } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import {
   lazy,
   Suspense,
@@ -234,6 +235,8 @@ function ModePill({
 }) {
   const { c } = useTheme();
   const [width, setWidth] = useState(0);
+  // Ticks for the person's own switch, not for the engine moving control on its own.
+  const tick = () => void Haptics.selectionAsync().catch(() => {});
   const position = useSharedValue(control ? 1 : 0);
   useEffect(() => {
     const next = control ? 1 : 0;
@@ -263,7 +266,10 @@ function ModePill({
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ selected: !control }}
-        onPress={() => watch()}
+        onPress={() => {
+          if (control) tick();
+          watch();
+        }}
         testID="phone-computer-watching"
         style={styles.segment}
       >
@@ -276,7 +282,10 @@ function ModePill({
         accessibilityState={{ selected: control, disabled: !live }}
         accessibilityHint={control ? "Opens the keyboard" : undefined}
         disabled={!live}
-        onPress={() => take()}
+        onPress={() => {
+          if (!control) tick();
+          take();
+        }}
         testID="phone-computer-control"
         style={styles.segment}
       >
