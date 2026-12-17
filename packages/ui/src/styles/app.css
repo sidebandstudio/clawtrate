@@ -1005,12 +1005,20 @@ textarea {
 
 /* The floor under a followed end (TranscriptView's pinAt): the scrollable
    area reaches at least the pinned scroll position plus the view's own height,
-   which tracks the view as the composer or shelf resizes it. */
+   which tracks the view as the composer or shelf resizes it. Not inherited, so
+   moving the floor restyles the scroller alone, not every message in it (#3090). */
+@property --follow-floor {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 .transcript::after {
+  --follow-floor: inherit;
   position: absolute;
   top: 0;
   width: 1px;
-  height: calc(var(--follow-floor, 0px) + 100%);
+  height: calc(var(--follow-floor) + 100%);
   pointer-events: none;
   content: "";
 }
