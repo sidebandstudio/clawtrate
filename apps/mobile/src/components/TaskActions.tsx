@@ -144,6 +144,9 @@ type SharedRename = { open: OpenRename; owner: object | null; left: number };
 // bot's tasks to a list in the other pane, which takes the sheet if it starts or is there already.
 const renamesByClient = new WeakMap<PhoneClient, Store<ReadonlyMap<string, SharedRename>>>();
 const listsByClient = new WeakMap<PhoneClient, Map<string, object[]>>();
+// The words typed in an open sheet, outside the store so typing redraws no list: the sheet that
+// takes over reads them as it starts.
+const renameDrafts = new WeakMap<OpenRename, string>();
 /** How long a sheet whose list went waits for the bot's next list. */
 const RENAME_HANDOFF_MS = 2000;
 
@@ -823,6 +826,8 @@ export function useTaskActions({
       <RenameSheet
         key={renaming.task.key}
         title={redact(renaming.task.title)}
+        draft={renameDrafts.get(renaming)}
+        onDraft={(text) => renameDrafts.set(renaming, text)}
         say={say}
         onCancel={() => setRenaming(null)}
         onSave={(label) => {
@@ -961,12 +966,16 @@ const ARCHIVED_RESTORE = archivedTaskWords("restore");
  */
 function RenameSheet({
   title,
+  draft,
+  onDraft,
   say,
   onCancel,
   onSave,
 }: {
   /** The task's title as shown: scrubbed. */
   title: string;
+  draft: string | undefined;
+  onDraft: (text: string) => void;
   say: (words: string) => void;
   onCancel: () => void;
   /** Sends it and closes, or answers why it waits, the words staying in the field. */
@@ -974,7 +983,7 @@ function RenameSheet({
 }) {
   const { c, scheme } = useTheme();
   const sheet = useSheetAnimation();
-  const [value, setValue] = useState(title);
+  const [value, setValue] = useState(draft ?? title);
   const [error, setError] = useState<string | null>(null);
   // Sent once: a second press before the sheet has gone sends nothing more.
   const sent = useRef(false);
@@ -1018,6 +1027,7 @@ function RenameSheet({
             value={value}
             onChangeText={(text) => {
               setValue(text);
+              onDraft(text);
               setError(null);
             }}
             autoFocus

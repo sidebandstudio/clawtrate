@@ -313,6 +313,39 @@ describe("a bot copied, shared and added from a file on iPhone", () => {
   });
 });
 
+it("#3321: a copy made after the Duo folds opens through the onClose of the sheet's latest draw", async () => {
+  const chat = await engineChat([]);
+  const base = chat.runtime();
+  let answer = () => {};
+  const answered = new Promise<void>((done) => (answer = done));
+  const runtime = chat.runtime({
+    send: async (command) => {
+      if (command.type === "duplicateBot") await answered;
+      return base.send(command);
+    },
+  });
+  const opened: string[] = [];
+  let posture = "open";
+  const renderer = await drawOver(
+    chat,
+    (state) => {
+      const drawnIn = posture;
+      return createElement(DuplicateSheet, {
+        state,
+        bot: chat.bot(),
+        onClose: (copy) => void opened.push(`${drawnIn} ${copy}`),
+      });
+    },
+    { runtime },
+  );
+  await press(one(renderer, "duplicate-send"));
+  posture = "folded";
+  await redraw(chat);
+  await act(async () => answer());
+  await settle(() => opened.length > 0);
+  expect(opened).toEqual([`folded ${named(chat, "Otto copy")!.id}`]);
+});
+
 const WREN: BotFile = {
   writtenBy: "Clawtrate 1.0.0",
   name: "Wren",

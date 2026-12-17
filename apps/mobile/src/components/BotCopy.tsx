@@ -251,10 +251,15 @@ export function DuplicateSheet({
     },
     [],
   );
+  // The copy can be made after a fold: open it with the posture of the render it ends in.
+  const close = useRef(onClose);
+  useLayoutEffect(() => {
+    close.current = onClose;
+  });
   const named = copyName(name);
   const ended = (outcome: BotCopyOutcome) => {
     if (!live.current) return;
-    if (outcome.kind === "made") return onClose(outcome.plan.botId);
+    if (outcome.kind === "made") return close.current(outcome.plan.botId);
     if (outcome.kind === "unconfirmed") {
       setPhase("unconfirmed");
       return setError({
