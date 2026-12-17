@@ -1152,6 +1152,20 @@ describe("an Undo of a routine's pause, resume or delete, and only that", () => 
     expect(checkIn(e.record, id)).toMatchObject({ enabled: true });
   });
 
+  it("does nothing once another window edited the paused routine, so it never starts words not approved", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    const mine = made(e.command("checkin.disable", { checkInId: id }));
+    expect(
+      e.command("checkin.update", { checkInId: id, name: "New words", text: "Use the new list." })
+        .receipt.error,
+    ).toBeNull();
+    const undo = e.command("checkin.enable", { checkInId: id, ifChange: mine });
+    expect(undo.receipt.error).toBeNull();
+    expect(undo.events).toEqual([]);
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: false, text: "Use the new list." });
+  });
+
   it("undoes its own delete, and can't put back another window's delete after it was put back", () => {
     const e = engine();
     const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });

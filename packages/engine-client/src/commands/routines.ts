@@ -278,7 +278,8 @@ function lister(client: EngineClient) {
       if (now === seen && client.state.routines.status === "loaded") return settle(on);
       const { routines, omitted } = await wholeOf(client, listed);
       if (listedOn(client) !== on) return;
-      seen = now;
+      // A list with one it could not read whole is not kept as seen: the next read reads all again.
+      seen = routines.length + omitted === listed.length ? now : "";
       client.store.update((state) => ({
         ...state,
         routines: {

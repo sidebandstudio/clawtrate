@@ -348,7 +348,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const given = fieldsOf(command.payload, true);
     if (typeof given === "string") return { refused: given };
     if (Object.keys(given).length === 0) return NOTHING;
-    const fields: Payload = { ...given };
+    // An edit is a change of its own: an Undo of an earlier pause, resume or delete does nothing.
+    const fields: Payload = { ...given, changeId: null };
     if (given.schedule !== undefined && checkIn.enabled) {
       const next = firstRun(given.schedule, command.at);
       if (typeof next === "string") return { refused: next };

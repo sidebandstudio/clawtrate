@@ -293,7 +293,9 @@ test("a pause's Undo leaves the routine paused once another viewer resumed and p
   expect((await act("setRoutineEnabled", { id: made.id, enabled: false })).status).toBe("saved");
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await notice.getByRole("button", { name: "Undo" }).click();
-  await expect(view(page).getByText("Couldn't resume: it changed meanwhile.")).toBeVisible();
+  await expect(
+    notice.getByText("Couldn't resume: it changed meanwhile.", { exact: true }),
+  ).toBeVisible();
   expect((await readBack(made.id))?.enabled).toBe(false);
   await expect(toggle).toHaveAttribute("aria-checked", "false");
 });

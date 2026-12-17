@@ -246,6 +246,86 @@ describe("routines on the engine", () => {
     expect(listed(me).map((each) => each.id)).toEqual([id]);
   });
 
+  it("lists a routine put back even when a read from before its delete could not read it whole", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const add = async (key: string) => {
+      const made = await me.apply({
+        type: "createRoutine",
+        input: { ...routine(botId), name: key },
+        key,
+        stamp: stamp(me.client),
+      });
+      if (made.status !== "saved") throw new Error("not made");
+      return made.routine.id;
+    };
+    const id = await add("First");
+    const second = await add("Second");
+    const origin = () => ({ id, listedOn: listedOn(me), stamp: stamp(me.client) });
+    expect(
+      (await me.apply({ type: "setRoutineEnabled", ...origin(), enabled: false })).status,
+    ).toBe("saved");
+    const reload = () => me.apply({ type: "refreshRoutines" });
+    await reload();
+    await reload();
+    expect(listed(me)).toHaveLength(2);
+    // A read lists both before the delete, finds the first gone, and reads the second only after
+    // the Undo.
+    const read = me.client.read.bind(me.client);
+    const gotList = Promise.withResolvers<void>();
+    const releaseList = Promise.withResolvers<void>();
+    const gotMissing = Promise.withResolvers<void>();
+    const gotSlow = Promise.withResolvers<void>();
+    const releaseSlow = Promise.withResolvers<void>();
+    let held = false;
+    vi.spyOn(me.client, "read").mockImplementation(async (kind, payload) => {
+      try {
+        const data = await read(kind, payload);
+        if (kind === "checkins.list" && !held && JSON.stringify(data).includes("Renamed")) {
+          held = true;
+          gotList.resolve();
+          await releaseList.promise;
+        }
+        if (kind === "checkin.get" && payload?.checkInId === second && held) {
+          gotSlow.resolve();
+          await releaseSlow.promise;
+        }
+        return data;
+      } catch (error) {
+        if (kind === "checkin.get" && payload?.checkInId === id) gotMissing.resolve();
+        throw error;
+      }
+    });
+    await me.client.command("checkin.update", { checkInId: second, name: "Renamed" });
+    const pending = reload();
+    await gotList.promise;
+    const removed = await me.apply({ type: "removeRoutine", ...origin() });
+    if (removed.status !== "removed") throw new Error("not deleted");
+    releaseList.resolve();
+    await Promise.all([gotMissing.promise, gotSlow.promise]);
+    const restoring = me.apply({
+      type: "restoreRoutine",
+      ...origin(),
+      ...(removed.change === undefined ? {} : { ifChange: removed.change }),
+    });
+    await vi.waitFor(async () =>
+      expect(await me.apply({ type: "readRoutine", id })).toMatchObject({ id, enabled: false }),
+    );
+    releaseSlow.resolve();
+    await pending;
+    expect((await restoring).status).toBe("restored");
+    await reload();
+    await reload();
+    // Both listed, in whichever order the list gives them.
+    expect(
+      listed(me)
+        .map((each) => each.name)
+        .toSorted(),
+    ).toEqual(["First", "Renamed"]);
+  });
+
   it("shows a routine brought over as paused, and turns it on", async () => {
     const first = await engine([]);
     const maker = await peer(first.address);

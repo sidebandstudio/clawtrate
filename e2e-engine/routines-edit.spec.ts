@@ -1053,3 +1053,33 @@ test("an Undo of a delete that wasn't sent can be tried again, and then puts the
   await expect(row(page, made.name)).toBeVisible();
   expect(await readBack(made.id)).toMatchObject({ name: made.name });
 });
+
+test("an Undo of a pause starts nothing once another window changed the routine's words", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Evergreen");
+  const made = await seedRoutine(url(), { botId, name: "Old words", schedule: HOURLY });
+  await openRoutines(page);
+  await row(page, made.name).getByRole("switch").click();
+  const notice = view(page).getByTestId("rail-notice");
+  await expect(notice).toContainText("Paused “Old words”");
+  const paused = (await readBack(made.id))!;
+  expect(paused.enabled).toBe(false);
+  // Another window renames it and changes its instruction, leaving it paused.
+  await change(paused, { text: "Use the newly prepared list.", name: "New words" });
+  await expect(row(page, "New words")).toBeVisible();
+  await expect(notice).toContainText("Paused “Old words”");
+  await notice.getByRole("button", { name: "Undo" }).click();
+  await expect(notice.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await expect
+    .poll(
+      async () =>
+        (await readBack(made.id))?.enabled === true ||
+        (await notice.innerText()).includes("Couldn't resume: it changed meanwhile."),
+    )
+    .toBe(true);
+  expect(await readBack(made.id)).toMatchObject({
+    enabled: false,
+    text: "Use the newly prepared list.",
+  });
+});
