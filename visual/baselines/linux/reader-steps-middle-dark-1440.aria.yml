@@ -136,18 +136,19 @@
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
-    - heading "Disk report" [level=1]
-    - paragraph:
-      - text: The volume is
-      - strong: 82% full
-      - text: ". The largest folders:"
-    - list:
-      - listitem:
-        - code: cache/
-        - text: 41 GB
-      - listitem:
-        - code: logs/
-        - text: 12 GB
-    - paragraph: Clearing the cache frees most of it.
+    - region "disk-report.md":
+      - heading "Disk report" [level=1]
+      - paragraph:
+        - text: The volume is
+        - strong: 82% full
+        - text: ". The largest folders:"
+      - list:
+        - listitem:
+          - code: cache/
+          - text: 41 GB
+        - listitem:
+          - code: logs/
+          - text: 12 GB
+      - paragraph: Clearing the cache frees most of it.
   - status
 - status

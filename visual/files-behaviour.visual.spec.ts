@@ -142,6 +142,23 @@ test.describe("the Files tab", () => {
     );
   });
 
+  test("F-771: the Workspace row keeps focus when the task's list arrives", async ({ page }) => {
+    await page.addInitScript(() => {
+      (globalThis as { fileListsHeld?: boolean }).fileListsHeld = true;
+    });
+    await openFixture(page, `${FILES}&files=loaded`, "light");
+    const workspace = filesPanel(page).getByRole("button", {
+      name: "Otto's workspace, all files, by folder",
+    });
+    await expect(filesPanel(page).getByLabel("Loading files")).toBeVisible();
+    await workspace.focus();
+    await page.evaluate(() => {
+      (globalThis as { fileListsHeld?: boolean }).fileListsHeld = false;
+    });
+    await listed(page);
+    await expect(workspace).toBeFocused();
+  });
+
   test("F-771: Workspace is one row held at the Library's foot: the folder, its word and the chevron, named in full; the lists scroll above it", async ({
     page,
   }) => {
@@ -640,7 +657,7 @@ test.describe("the Files tab", () => {
     await expect(row(page, "usage.png")).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("heading", { name: "disk-2026-11-16.md" })).toBeFocused();
+    await expect(page.getByTestId("file-reader").locator(".reader-body")).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(row(page, "disk-2026-11-16.md")).toBeFocused();
     await expect(page.getByTestId("work-panel")).toBeVisible();
@@ -725,7 +742,7 @@ test.describe("from a step to its file, and back", () => {
     await expect(page.locator(".reader-source").getByRole("button")).toHaveCount(0);
   });
 
-  test("F-152: Open file on a write step opens Files on the file's Changes, and focus goes to its name", async ({
+  test("F-152: Open file on a write step opens Files on the file's Changes, and focus goes to its preview", async ({
     page,
   }) => {
     await page.setViewportSize({ width: WIDE.width, height: WIDE.height });
@@ -743,7 +760,7 @@ test.describe("from a step to its file, and back", () => {
       "aria-selected",
       "true",
     );
-    await expect(page.getByRole("heading", { name: "disk-2026-11-16.md" })).toBeFocused();
+    await expect(page.getByTestId("file-reader").locator(".reader-body")).toBeFocused();
     await expect(page.getByRole("tab", { name: "Changes" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -803,7 +820,7 @@ test.describe("on a phone", () => {
     const box = (await work.boundingBox())!;
     expect(box.width).toBe(PHONE.width);
     await openRow(page, "disk-2026-11-16.md");
-    await expect(page.getByRole("heading", { name: "disk-2026-11-16.md" })).toBeFocused();
+    await expect(page.getByTestId("file-reader").locator(".reader-body")).toBeFocused();
     await page.getByRole("button", { name: "Back to this task's files" }).click();
     await expect(row(page, "disk-2026-11-16.md")).toBeFocused();
     // The rows take touch sizes.

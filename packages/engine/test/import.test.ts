@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
   linkSync,
@@ -26,6 +26,8 @@ import type * as Import from "@clawtrate/import";
 import { readOpenClawHome, summarize } from "@clawtrate/import";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { GUIDES_SECTION, withSection } from "../../core/src/guides.ts";
+import { PUBLISHED_SECTIONS } from "../../core/test/guides-published.ts";
 import {
   DECOY,
   makeHome,
@@ -65,7 +67,8 @@ import {
   type ShellTask,
   type StoredEvent,
 } from "../src/index.ts";
-import { LEFT_ITEMS_MAX, unescapedSpaces } from "../src/import/work.ts";
+import { LEFT_ITEMS_MAX, retireGatewayGuides, unescapedSpaces } from "../src/import/work.ts";
+import { createBot } from "../src/bots/index.ts";
 import { createFileStore, sweepUnused } from "../src/tools/files.ts";
 import { createUploads } from "../src/tools/uploads.ts";
 import { CHAT_CHANGED, CHAT_WRITTEN_IN } from "../src/wire/frames.ts";
@@ -311,6 +314,102 @@ function expectNoDecoy(e: Engine): void {
 }
 
 describe("bringing bots over", () => {
+  it("F-751: leaves the gateway guide behind and counts only changes to the person's instructions", async () => {
+    const made = makeHome();
+    const from = join(made.mainWorkspace, "AGENTS.md");
+    const mine = "\uFEFF# My instructions\r\nKeep the notes here.\r\n";
+    write(from, withSection(mine));
+    const before = treeHash(made.root);
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const first = await importAll(e);
+    const botId = first.bots[0]!.botId!;
+    const here = join(e.botsRoot, botId, "AGENTS.md");
+    expect(readFileSync(here, "utf8")).toBe(mine);
+    expect(treeHash(made.root)).toEqual(before);
+    const { homes } = (await ask(e.peer, "read", "import.homes", {})) as {
+      homes: { id: string }[];
+    };
+    const preview = await ask(e.peer, "read", "import.preview", { home: homes[0]!.id });
+    expect(preview).toMatchObject({ bots: [{ new: { files: 0 } }, { new: { files: 0 } }] });
+    expect((await importAll(e)).bots[0]!.came.filesUpdated).toBeUndefined();
+    write(from, withSection(mine + "New rule.\n"));
+    expect((await importAll(e)).bots[0]!.came.filesUpdated).toBe(1);
+    expect(readFileSync(here, "utf8")).toBe(mine + "New rule.\n");
+  });
+
+  it("F-751: a startup without an import source removes the old guide only from a tracked copy", async () => {
+    const home = tempDir("engine-guides-");
+    const botsRoot = join(home, "bots");
+    mkdirSync(botsRoot);
+    const mine = "# Keep these instructions.\n";
+    const instructions = withSection(mine);
+    const name = "AGENTS.md";
+    const file = (bot: string) => join(botsRoot, bot, name);
+    for (const id of ["imported", "local", "linked"]) {
+      createBot(botsRoot, { id, name: id, agent: "codex", instructions });
+    }
+    const path = join(home, "record.sqlite");
+    const record = openRecord(path);
+    try {
+      checkBots({ record, botsRoot });
+      const hash = createHash("sha256").update(instructions).digest("hex");
+      for (const botId of ["imported", "linked"]) {
+        expect(
+          record.commit({
+            id: randomUUID(),
+            kind: "import.files",
+            at: T0,
+            payload: { botId, files: { [name]: hash } },
+          }).receipt.error,
+        ).toBeNull();
+      }
+    } finally {
+      record.close();
+    }
+    rmSync(file("linked"));
+    symlinkSync(file("local"), file("linked"));
+    const started = await startEngine({ home, ownerSecret: SECRET, agents: new Map(), env: {} });
+    try {
+      expect(readFileSync(file("imported"), "utf8")).toBe(mine);
+      expect(readFileSync(file("local"), "utf8")).toBe(instructions);
+      expect(readFileSync(file("linked"), "utf8")).toBe(instructions);
+    } finally {
+      await started.close();
+    }
+  });
+
+  it("F-751: retires earlier imported guides once and keeps local edits protected on reimport", async () => {
+    const made = makeHome();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const row = await importAll(e);
+    const old = row.bots.map((bot, index) => {
+      const botId = bot.botId!;
+      const path = join(e.botsRoot, botId, "AGENTS.md");
+      const guide = index ? PUBLISHED_SECTIONS[0]!.section : GUIDES_SECTION;
+      const original = "# Original\n";
+      const copy = guide + "\n" + original;
+      const hash = createHash("sha256").update(copy).digest("hex");
+      e.record.commit({
+        id: randomUUID(),
+        kind: "import.files",
+        at: T0,
+        payload: { botId, files: { "AGENTS.md": hash } },
+      });
+      const local = index ? "Someone edited this here.\n" : "";
+      write(path, copy + local);
+      return { path, expected: original + local };
+    });
+    retireGatewayGuides(e.record, e.botsRoot, T0);
+    for (const { path, expected } of old) expect(readFileSync(path, "utf8")).toBe(expected);
+    const after = e.record.shell().sequence;
+    retireGatewayGuides(e.record, e.botsRoot, T0);
+    expect(e.record.shell().sequence).toBe(after);
+    const again = await importAll(e);
+    expect(again.bots[0]!.came.filesUpdated).toBe(1);
+    expect(again.bots[1]!.left.filesKept).toBe(1);
+    expect(readFileSync(old[1]!.path, "utf8")).toBe(old[1]!.expected);
+  });
+
   it("F-751: records one start for two agents and gives the same run on replay", async () => {
     const made = makeHome();
     const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
@@ -1263,7 +1362,8 @@ describe("schedules brought over", () => {
       const byName = new Map((await listed()).map((each) => [each.name, each.id]));
       const inbox = byName.get("Inbox") as string;
       const brief = byName.get("Brief") as string;
-      expect(await ask(e.peer, "command", "checkin.enable", { checkInId: inbox })).toEqual([]);
+      // Its answer names the change it made, for an Undo of it.
+      expect(await ask(e.peer, "command", "checkin.enable", { checkInId: inbox })).toHaveLength(1);
       await ask(e.peer, "command", "checkin.update", { checkInId: brief, name: "Weekdays" });
       await ask(e.peer, "command", "checkin.remove", { checkInId: byName.get("Presents") });
       byName.delete("Presents");

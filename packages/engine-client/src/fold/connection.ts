@@ -55,6 +55,7 @@ export function welcomed(
     canWrite: operate,
     replyQuotes: frame.replyQuotes === true,
     pushKinds: frame.pushKinds === true,
+    routineRestore: frame.routineRestore === true,
     canAnswer: operate,
     canApprove: operate,
     canAdmin: frame.scopes.includes("manage"),

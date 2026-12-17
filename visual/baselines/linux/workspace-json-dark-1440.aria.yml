@@ -142,6 +142,6 @@
       - tab "Preview" [selected]
       - tab "Source"
     - button "Wrap lines"
-    - text: "{ \"machine\": \"media-box\", \"disk_percent\": { \"before\": 94, \"after\": 61 }, \"steps\": [ { \"do\": \"measure\", \"folder\": \"transcode cache\", \"gb\": 180 }, { \"do\": \"move\", \"folder\": \"transcode cache\", \"to\": \"transcode-cache.old\" }, { \"do\": \"check\", \"wait_minutes\": 10 } ], \"keep\": [ \"container images\", \"rotated logs\" ], \"undo_possible\": true, \"owner\": null }"
+    - region "cleanup-plan.json": "{ \"machine\": \"media-box\", \"disk_percent\": { \"before\": 94, \"after\": 61 }, \"steps\": [ { \"do\": \"measure\", \"folder\": \"transcode cache\", \"gb\": 180 }, { \"do\": \"move\", \"folder\": \"transcode cache\", \"to\": \"transcode-cache.old\" }, { \"do\": \"check\", \"wait_minutes\": 10 } ], \"keep\": [ \"container images\", \"rotated logs\" ], \"undo_possible\": true, \"owner\": null }"
   - status
 - status
