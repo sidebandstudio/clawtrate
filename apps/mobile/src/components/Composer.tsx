@@ -55,6 +55,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { runningTurn } from "@clawtrate/engine-client";
+import * as Haptics from "expo-haptics";
 import {
   useContext,
   useEffect,
@@ -629,6 +630,7 @@ export function Composer({
         questionId: card.id,
         answers: { [card.questions[0]!.id]: [words.trim()] },
       });
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       if (drafts.questionId(draftKey) === card.id && drafts.get(draftKey) === words)
         drafts.set(draftKey, "");
     } catch (error) {
@@ -755,6 +757,7 @@ export function Composer({
       token,
       replyTo ? chosen : null,
     );
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const pressedOn = opened;
     const madeAt = `${connection.gatewayId}|${bot.id}`;
     const saved = madeFor.get(madeAt);
@@ -869,6 +872,8 @@ export function Composer({
       else if (!held.tracked() && !(error instanceof Forgotten)) {
         // The words come back first in the field, with their chip, in the same store change.
         held.back();
+        if (mounted.current)
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
         setNotice({
           title: taskKey ? W.notSent : W.notStarted,
           reason: refusalWords(error, redact),
@@ -935,6 +940,7 @@ export function Composer({
     // Refused for certain, now or once core has checked, the words come back to this draft; while
     // core still finds out whether the task was made, they stay with that creation.
     held.backIfRefused();
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     try {
       const linked = linkedBody(token, words, false);
       body = linked.body;
@@ -974,6 +980,8 @@ export function Composer({
       // Not asked of the gateway: back first in the field. Refused, they already are.
       else if (!held.tracked()) {
         held.back();
+        if (mounted.current)
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
         setNotice({ title: M.notStarted, reason: refusalWords(error, redact) });
       } else {
         // Its answer didn't come: core checks whether it was made, and the words wait with it, so

@@ -31,6 +31,7 @@ import {
   type QuestionItem,
   type Run,
 } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
 import { Pressable, TextInput, View } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
@@ -473,7 +474,11 @@ function Pending({
     }
     questions.update(key, (now) => ({ ...now, waiting: false, sending: true, refused: null }));
     void send(command).then(
-      () => questions.update(key, (now) => ({ ...now, sending: false })),
+      () => {
+        questions.update(key, (now) => ({ ...now, sending: false }));
+        if (attempt.kind === "answer" || (attempt.kind === "late" && attempt.choice !== "skip"))
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      },
       (error: unknown) =>
         questions.update(key, (now) => ({
           ...now,

@@ -31,6 +31,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import * as Clipboard from "expo-clipboard";
+import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
@@ -763,7 +764,10 @@ function ActionDetail({
         accessibilityRole="tab"
         accessibilityLabel={label}
         accessibilityState={{ selected }}
-        onPress={() => setView(key)}
+        onPress={() => {
+          if (!selected) void Haptics.selectionAsync().catch(() => {});
+          setView(key);
+        }}
         // A 44-point target; the tab drawn in it is 36 points tall.
         style={{ flex: 1, minHeight: TOUCH.taskRow, justifyContent: "center" }}
       >

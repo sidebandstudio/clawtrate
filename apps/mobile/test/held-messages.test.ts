@@ -17,6 +17,7 @@ import {
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
+import { impactAsync } from "expo-haptics";
 import { createElement, useLayoutEffect, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -993,10 +994,13 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     const drawn = await drawEngine(await onEngine());
     scroll.scrollTo.mockClear();
     scroll.scrollToEnd.mockClear();
+    vi.mocked(impactAsync).mockClear();
     await hold(drawn, theirs(drawn), true);
+    expect(impactAsync).not.toHaveBeenCalled();
     expect(native.sheets).toEqual([]);
     await hold(drawn, theirs(drawn));
     expect(native.sheets).toHaveLength(1);
+    expect(impactAsync).toHaveBeenCalledExactlyOnceWith("medium");
     await choose("Cancel");
     expect(scroll.scrollTo).not.toHaveBeenCalled();
     expect(scroll.scrollToEnd).not.toHaveBeenCalled();

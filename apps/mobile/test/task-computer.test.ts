@@ -6,6 +6,7 @@ import {
 } from "@clawtrate/core";
 import { initialComputerState, type ComputerPane } from "../../../packages/core/src/computer.ts";
 import { initialState } from "../../../packages/core/src/types.ts";
+import { selectionAsync } from "expo-haptics";
 import { createElement, Fragment, type ComponentProps } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
@@ -263,11 +264,14 @@ it("F-660: a silent observer has its own first-frame deadline and can be retried
 it.each(["watching", "back", "background"])(
   "F-661: %s stops input as it happens, before the host confirms",
   async (action) => {
+    vi.mocked(selectionAsync).mockClear();
     const view = await mount(live);
     await act(() => view.picture()!.onFrame(1));
     await act(() => view.item("phone-computer-open").props.onPress({ nativeEvent: {} }));
+    expect(selectionAsync).not.toHaveBeenCalled();
     await view.update({ ...live, n: 2, control: true });
     await act(() => view.picture()!.onFrame(2));
+    expect(selectionAsync).toHaveBeenCalledTimes(1);
     const picture = view.picture()!;
     expect(picture.control).toBe(true);
     expect(picture.allowWrite(2)).toBe(true);
@@ -282,6 +286,7 @@ it.each(["watching", "back", "background"])(
       }
       expect(picture.allowWrite(2)).toBe(false);
     });
+    expect(selectionAsync).toHaveBeenCalledTimes(action === "watching" ? 2 : 1);
   },
 );
 

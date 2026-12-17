@@ -6,6 +6,7 @@ import {
   type ConnectionState,
   type UsagePeriod,
 } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import { isCleartext, scopeWords } from "../presentation/connect-words.ts";
 import {
   accessWords,
@@ -288,7 +289,11 @@ function DeviceSwitchRow({ setting, shown }: { setting: DeviceSwitch; shown: boo
     if (!saving) saves.settle(setting.id, shown);
   }, [saves, setting.id, shown, asked, saving]);
   const value = asked ?? shown;
-  const toggle = (on: boolean) => saves.toggle(setting, on);
+  const toggle = (on: boolean) => {
+    if (on !== value && !saves.get(setting.id).saving)
+      void Haptics.selectionAsync().catch(() => {});
+    saves.toggle(setting, on);
+  };
   return (
     <>
       <Pressable

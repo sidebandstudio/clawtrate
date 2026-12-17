@@ -7,6 +7,7 @@ const extraExclude = (process.env.CLAWTRATE_TEST_EXCLUDE ?? "")
 
 export default defineConfig({
   test: {
+    alias: { "expo-haptics": `${import.meta.dirname}/apps/mobile/test/haptics.ts` },
     include: [
       "packages/*/test/**/*.test.ts",
       "tools/*/test/**/*.test.ts",

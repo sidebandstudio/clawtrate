@@ -7,6 +7,7 @@ import {
   type DesktopPane,
   type GatewayStamp,
 } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import {
   lazy,
   Suspense,
@@ -237,6 +238,11 @@ function ModePill({
 }) {
   const { c } = useTheme();
   const [width, setWidth] = useState(0);
+  const previous = useRef(control);
+  useEffect(() => {
+    if (previous.current !== control) void Haptics.selectionAsync().catch(() => {});
+    previous.current = control;
+  }, [control]);
   const [position] = useState(() => new Animated.Value(control ? 1 : 0));
   useEffect(() => {
     const next = control ? 1 : 0;
