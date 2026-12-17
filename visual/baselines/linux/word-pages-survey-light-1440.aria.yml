@@ -129,67 +129,68 @@
     - button "Previous file"
     - text: File 6 of 8
     - button "Next file"
-    - group "Page 1 of 2":
-      - heading "Alder Creek water survey" [level=1]
-      - paragraph: "This report sets out what the volunteer crew measured along Alder Creek over the first week of July: where the water was sampled, what each sample showed, and what the crew will do before the autumn survey. Every reading was taken by hand at the same hour of the morning, and every bottle was labelled at the bank."
-      - heading "Sites" [level=1]
-      - list:
-        - listitem: • The footbridge below the mill, where the creek is widest.
-        - listitem: • The bend by the old orchard, in deep shade.
-        - listitem: • The culvert under the ridge road, after the storm drain joins.
-      - heading "Readings" [level=1]
-      - table:
-        - rowgroup:
-          - row "Site Temperature Clarity Nitrate":
-            - columnheader "Site":
-              - paragraph:
-                - strong: Site
-            - columnheader "Temperature":
-              - paragraph:
-                - strong: Temperature
-            - columnheader "Clarity":
-              - paragraph:
-                - strong: Clarity
-            - columnheader "Nitrate":
-              - paragraph:
-                - strong: Nitrate
-          - row "Footbridge 14.2 °C Clear 0.8 mg/L":
-            - cell "Footbridge":
-              - paragraph: Footbridge
-            - cell "14.2 °C":
-              - paragraph: 14.2 °C
-            - cell "Clear":
-              - paragraph: Clear
-            - cell "0.8 mg/L":
-              - paragraph: 0.8 mg/L
-          - row "Orchard bend 12.9 °C Clear 0.6 mg/L":
-            - cell "Orchard bend":
-              - paragraph: Orchard bend
-            - cell "12.9 °C":
-              - paragraph: 12.9 °C
-            - cell "Clear":
-              - paragraph: Clear
-            - cell "0.6 mg/L":
-              - paragraph: 0.6 mg/L
-          - row "Culvert 16.4 °C Cloudy 2.1 mg/L":
-            - cell "Culvert":
-              - paragraph: Culvert
-            - cell "16.4 °C":
-              - paragraph: 16.4 °C
-            - cell "Cloudy":
-              - paragraph: Cloudy
-            - cell "2.1 mg/L":
-              - paragraph: 2.1 mg/L
-      - paragraph:
-        - emphasis: Readings taken at 09:00 on each of five mornings; the table gives the mean.
-      - paragraph: Samples are filed under AC-2026-07 in the club's freezer.
-    - group "Page 2 of 2":
-      - heading "Next steps" [level=1]
-      - list:
-        - listitem: 1. Sample the culvert again after the next heavy rain.
-        - listitem: 2. Ask the road crew where the storm drain begins.
-        - listitem: 3. Repeat the full survey in the first week of October.
-      - heading "Day sheets" [level=2]
-      - paragraph: The crew keeps a paper copy of each day's sheet with the samples. Lines in this paragraph are at least eighteen points apart.
+    - region "creek-survey.docx":
+      - group "Page 1 of 2":
+        - heading "Alder Creek water survey" [level=1]
+        - paragraph: "This report sets out what the volunteer crew measured along Alder Creek over the first week of July: where the water was sampled, what each sample showed, and what the crew will do before the autumn survey. Every reading was taken by hand at the same hour of the morning, and every bottle was labelled at the bank."
+        - heading "Sites" [level=1]
+        - list:
+          - listitem: • The footbridge below the mill, where the creek is widest.
+          - listitem: • The bend by the old orchard, in deep shade.
+          - listitem: • The culvert under the ridge road, after the storm drain joins.
+        - heading "Readings" [level=1]
+        - table:
+          - rowgroup:
+            - row "Site Temperature Clarity Nitrate":
+              - columnheader "Site":
+                - paragraph:
+                  - strong: Site
+              - columnheader "Temperature":
+                - paragraph:
+                  - strong: Temperature
+              - columnheader "Clarity":
+                - paragraph:
+                  - strong: Clarity
+              - columnheader "Nitrate":
+                - paragraph:
+                  - strong: Nitrate
+            - row "Footbridge 14.2 °C Clear 0.8 mg/L":
+              - cell "Footbridge":
+                - paragraph: Footbridge
+              - cell "14.2 °C":
+                - paragraph: 14.2 °C
+              - cell "Clear":
+                - paragraph: Clear
+              - cell "0.8 mg/L":
+                - paragraph: 0.8 mg/L
+            - row "Orchard bend 12.9 °C Clear 0.6 mg/L":
+              - cell "Orchard bend":
+                - paragraph: Orchard bend
+              - cell "12.9 °C":
+                - paragraph: 12.9 °C
+              - cell "Clear":
+                - paragraph: Clear
+              - cell "0.6 mg/L":
+                - paragraph: 0.6 mg/L
+            - row "Culvert 16.4 °C Cloudy 2.1 mg/L":
+              - cell "Culvert":
+                - paragraph: Culvert
+              - cell "16.4 °C":
+                - paragraph: 16.4 °C
+              - cell "Cloudy":
+                - paragraph: Cloudy
+              - cell "2.1 mg/L":
+                - paragraph: 2.1 mg/L
+        - paragraph:
+          - emphasis: Readings taken at 09:00 on each of five mornings; the table gives the mean.
+        - paragraph: Samples are filed under AC-2026-07 in the club's freezer.
+      - group "Page 2 of 2":
+        - heading "Next steps" [level=1]
+        - list:
+          - listitem: 1. Sample the culvert again after the next heavy rain.
+          - listitem: 2. Ask the road crew where the storm drain begins.
+          - listitem: 3. Repeat the full survey in the first week of October.
+        - heading "Day sheets" [level=2]
+        - paragraph: The crew keeps a paper copy of each day's sheet with the samples. Lines in this paragraph are at least eighteen points apart.
   - status
 - status
