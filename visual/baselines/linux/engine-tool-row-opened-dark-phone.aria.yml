@@ -13,13 +13,11 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
+    - 'button "Otto, working: Rendering “Tide tables”." [expanded]': Rendering “Tide tables” 2 actions
+    - group: Tide tables Still running.
     - group:
       - img "Clawtrate"
       - text: Read task “Harbour notes”
-    - group:
-      - img "Clawtrate"
-      - text: Rendering “Tide tables” 0:02
-    - 'button "Otto, working: Rendering “Tide tables”. Show the action."': Rendering “Tide tables” 2 actions
     - status
   - button "Attach files"
   - textbox "Message Otto"

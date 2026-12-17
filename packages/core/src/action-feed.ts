@@ -445,6 +445,8 @@ export type RunLine = {
   problems: string[];
   /** The whole line, for its accessible name. */
   text: string;
+  /** How long it worked, in milliseconds, when the gateway reported both ends; else null. */
+  worked: number | null;
 };
 
 /**
@@ -531,5 +533,5 @@ export function runLineOf(
   const text = [label, count, shown, failed ? RUN_LINE.failedCount(failed) : "", ...others]
     .filter(Boolean)
     .join(" · ");
-  return { label, actions: reported, shown: drawn, failed, problems: others, text };
+  return { label, actions: reported, shown: drawn, failed, problems: others, text, worked };
 }
