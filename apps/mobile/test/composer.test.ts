@@ -325,21 +325,12 @@ const userRow = (text: string, key: string, seq: number) => ({
   __openclaw: { id: `u-${seq}`, idempotencyKey: key, seq },
 });
 
-/**
- * History holds every message the gateway took, as a real gateway's does, and none it refused: a
- * read that listed a refused one would settle it as sent. Only what the `chat.send` handler in
- * place now takes is kept; a handler set later is not.
- */
+/** History holds every message the gateway took, as a real gateway's does. */
 function keepsWhatItTook(gateway: FakeGateway) {
-  const took: Array<{ message: string; idempotencyKey: string }> = [];
-  const send = gateway.handlers["chat.send"]!;
-  gateway.handlers["chat.send"] = (params) => {
-    const answer = send(params);
-    took.push(params as (typeof took)[number]);
-    return answer;
-  };
   gateway.handlers["chat.history"] = () => ({
-    messages: took.map((sent, index) => userRow(sent.message, sent.idempotencyKey, index + 1)),
+    messages: (
+      gateway.calls("chat.send") as Array<{ message: string; idempotencyKey: string }>
+    ).map((sent, index) => userRow(sent.message, sent.idempotencyKey, index + 1)),
     hasMore: false,
   });
 }
@@ -455,11 +446,16 @@ describe("sending (F-075, F-106, F-287)", () => {
       "Sent",
     ]);
     // Refused by the gateway: never Sent.
+    const accepted = gateway.handlers["chat.history"]!(null);
+    // A rejected request never appears in history if the client rereads after the refusal.
+    gateway.handlers["chat.history"] = () => accepted;
     native.announced = [];
     gateway.handlers["chat.send"] = () => {
       throw new GatewayError({ code: "INVALID_REQUEST", message: "Budget exhausted" });
     };
     await sendText(drawn, "Try this");
+    await settle(() => gateway.calls("chat.send").length === 2);
+    expect(gateway.handlers["chat.history"]!(null)).toEqual(accepted);
     await settle(() => transcript().outbox[0]?.status === "failed");
     // The run it would have started ended as the desktop says it (`lifecycleWords`).
     expect(native.announced).toEqual([

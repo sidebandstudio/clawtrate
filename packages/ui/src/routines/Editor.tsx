@@ -45,6 +45,7 @@ import {
 import { useKeyedRead } from "./read.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
 import { atStart, machineName } from "../format.ts";
+import { TimeScale } from "./TimeScale.tsx";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
@@ -731,6 +732,9 @@ export function Editor({
             </div>
           )}
         </div>
+        {draft.when !== "every" && (
+          <TimeScale time={draft.time} onChange={(time) => set({ time })} />
+        )}
         {draft.when === "once" && (
           <div className="r-field">
             <label htmlFor="e-date">Date</label>
@@ -954,9 +958,11 @@ export function Editor({
                 {...described("text")}
               />
             </Field>
-            {when}
-            {!draft.locked && tzField}
-            {more}
+            <div className="r-timing">
+              {when}
+              {!draft.locked && tzField}
+              {more}
+            </div>
           </fieldset>
           {mine && (
             <details className="b-disclosure" data-testid="your-version">
