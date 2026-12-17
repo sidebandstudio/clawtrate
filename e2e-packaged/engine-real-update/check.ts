@@ -30,6 +30,7 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readFileSync,
   readlinkSync,
   renameSync,
   rmSync,
@@ -281,28 +282,66 @@ async function offer(device: Session): Promise<{ outcome: Frame; called: boolean
   }
 }
 
-/** Starts the update as `engine.update` does, `now` or not; the engine's restart ends the call. */
-async function update(device: Session, now: boolean, called: boolean): Promise<void> {
+/** How the stand-in's update program ended: its exit code and what it printed last. */
+interface StandInEnd {
+  code: number | null;
+  said: Frame;
+}
+
+/**
+ * Starts the update as `engine.update` does, `now` or not; the engine's restart ends the call.
+ * Standing in, the very command the call runs, in a session of its own, its output to a file: gives
+ * how it ended, once it has.
+ */
+function update(device: Session, now: boolean, called: boolean): Promise<StandInEnd> | undefined {
   if (called) {
     device.send({ t: "call", id: "update", kind: "engine.update", payload: now ? { now } : {} });
     log(`engine.update ${now ? "{ now: true }" : "{}"} sent`);
-    return;
+    return undefined;
   }
-  // The very command the call runs, in a session of its own, its output to a file.
-  const output = openSync(join(out, `${round}-update.out`), "w");
-  spawn(BIN, ["update", "--home", HOME, "--json"], {
+  const path = join(out, `${round}-update.out`);
+  const output = openSync(path, "w");
+  const child = spawn(BIN, ["update", "--home", HOME, "--json"], {
     detached: true,
     stdio: ["ignore", output, output],
-  }).unref();
-  log("stand-in update started");
+  });
+  log("stand-in: `clawtrate-engine update --json` started");
+  return new Promise((resolve) => {
+    child.once("exit", (code) => {
+      let said: Frame = {};
+      try {
+        said = JSON.parse(readFileSync(path, "utf8").trim().split("\n").at(-1) ?? "{}") as Frame;
+      } catch {
+        // Said nothing a program reads.
+      }
+      resolve({ code, said });
+    });
+  });
 }
 
-/** Watches the service until the engine runs on the candidate: whether it was ever unloaded, and the gaps. */
-async function watch(): Promise<void> {
+/** Whether the updater is done: its lock let go, and no switch of it left in the home. */
+const updaterDone = (): boolean =>
+  !existsSync(join(ROOT, ".update.lock")) &&
+  !existsSync(join(HOME, "update-switch.json")) &&
+  !existsSync(join(HOME, "update-back.json"));
+
+/**
+ * Watches the service from the update's start until the updater is done (it can still send the
+ * engine back while it watches the new version), standing in until its program has ended too:
+ * whether the service was ever unloaded, the longest stretch with no engine running, and when the
+ * new version first ran. Then the engine must run on the candidate.
+ */
+async function watch(ended: Promise<StandInEnd> | undefined): Promise<void> {
   const started = Date.now();
   let down: number | undefined;
   let longest = 0;
   let unloaded = 0;
+  let firstRan: number | undefined;
+  // The updater starts a moment after the call: done only once it was seen at work.
+  let seenAtWork = false;
+  let standInEnd: StandInEnd | undefined;
+  void ended?.then((end) => (standInEnd = end));
+  const seconds = (at: number) => Math.round((at - started) / 100) / 10;
   for (;;) {
     if (!loaded()) unloaded += 1;
     const now = status();
@@ -312,22 +351,53 @@ async function watch(): Promise<void> {
       longest = Math.max(longest, t - down);
       down = undefined;
     }
+    if (now.running && now.version === candidate && firstRan === undefined) {
+      firstRan = t;
+      log(`v${candidate}'s engine first runs ${seconds(t)} s after the update started`);
+    }
     result.downtime = { longestMs: longest, unloadedLooks: unloaded };
-    if (now.running && now.version === candidate) {
-      log(
-        `v${candidate}'s engine runs, ${Math.round((t - started) / 1000)} s after the update started`,
-      );
-      if (unloaded > 0)
-        finish("failed", `the service was unloaded at ${unloaded} looks: the engine was left down`);
-      return;
+    const done = updaterDone();
+    seenAtWork ||= !done;
+    if (
+      done &&
+      seenAtWork &&
+      firstRan !== undefined &&
+      (ended === undefined || standInEnd !== undefined)
+    ) {
+      result.timings = {
+        updateStartedAt: new Date(started).toISOString(),
+        firstRanAfterS: seconds(firstRan),
+        updaterDoneAfterS: seconds(t),
+      };
+      log(`the updater is done ${seconds(t)} s after the update started`);
+      break;
     }
     if (t - started > BACK_WITHIN_MS) {
       finish(
         "failed",
-        `the engine was not running on v${candidate} ${BACK_WITHIN_MS / 60_000} minutes on (${JSON.stringify(now)})`,
+        `the updater was not done ${BACK_WITHIN_MS / 60_000} minutes on (${JSON.stringify(now)})`,
       );
     }
     await sleep(250);
+  }
+  if (unloaded > 0) {
+    finish("failed", `the service was unloaded at ${unloaded} looks: the engine was left down`);
+  }
+  if (standInEnd !== undefined) {
+    log(
+      `stand-in: the update program ended ${standInEnd.code}: ${JSON.stringify(standInEnd.said)}`,
+    );
+    if (
+      standInEnd.code !== 0 ||
+      standInEnd.said.updated !== true ||
+      standInEnd.said.to !== candidate
+    ) {
+      finish("failed", `the update program did not end updated to v${candidate}`);
+    }
+  }
+  const now = status();
+  if (!now.running || now.version !== candidate) {
+    finish("failed", `once the updater was done, the engine is ${JSON.stringify(now)}`);
   }
 }
 
@@ -374,8 +444,7 @@ if (round === "busy") {
     }
   } else log("stand-in: the engine has no engine.update to refuse while a turn runs");
 }
-await update(device, round === "busy", called);
-await watch();
+await watch(update(device, round === "busy", called));
 device.close();
 
 // The same session, on the new engine: the record as it was.
@@ -406,5 +475,7 @@ rmSync(HOME, { recursive: true, force: true });
 rmSync(BIN, { force: true });
 finish(
   "passed",
-  `v${previous} updated to v${candidate} through the app's calls, its record intact`,
+  called
+    ? `v${previous} updated to v${candidate} through the app's calls, its record intact`
+    : `stand-in: \`clawtrate-engine update\` commands updated v${previous} to v${candidate}, its record intact`,
 );
