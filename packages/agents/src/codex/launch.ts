@@ -285,6 +285,8 @@ export function codexAskCall(
   const args = codexExecArgs(toolServers, input, [
     "--json",
     ...CODEX_NO_TOOLS,
+    "-c",
+    "features.image_generation=false",
     ...(input.images ?? []).flatMap((_, index) => ["--image", previewName(index)]),
   ]);
   return codexCall(
@@ -299,20 +301,18 @@ export function codexAskCall(
 /** Relative to the engine's private, temporary question folder. */
 export const previewName = (index: number) => "preview-" + (index + 1) + ".png";
 
-/** `codex exec`'s arguments for one call, with `extra` settings ahead of the prompt's `-`. */
-/** Keep the same tool servers, hooks and plugins off on both kinds of question. */
+const NO_HOOKS = ["-c", "features.codex_hooks=false", "-c", "features.hooks=false"];
+
+/** Keep the same tool servers and plugins off on both kinds of question. */
 function noExtensions(toolServers: readonly string[]) {
   const table = toolServers.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",");
   return [
     ...(toolServers.length === 0 ? [] : ["-c", `mcp_servers={${table}}`]),
     ...NO_PLUGINS,
+    // A flag's key is split at each dot and its first "=".
     ...toolServers
       .filter((name) => !name.includes(".") && !name.includes("="))
       .flatMap((name) => ["-c", `mcp_servers.${name}.enabled=false`]),
-    "-c",
-    "features.codex_hooks=false",
-    "-c",
-    "features.hooks=false",
   ];
 }
 
@@ -346,6 +346,7 @@ export function imageLaunch(input: AskOnceInput, toolServers: string[], path?: s
     [
       "app-server",
       ...noExtensions(toolServers),
+      ...NO_HOOKS,
       ...CODEX_NO_TOOLS,
       "-c",
       'model_provider="openai"',
@@ -356,6 +357,7 @@ export function imageLaunch(input: AskOnceInput, toolServers: string[], path?: s
   );
 }
 
+/** `codex exec`'s arguments for one call, with `extra` settings ahead of the prompt's `-`. */
 function codexExecArgs(
   toolServers: readonly string[],
   { model, effort }: { model?: string; effort?: string },
@@ -372,8 +374,7 @@ function codexExecArgs(
     ...(effort === undefined ? [] : ["-c", `model_reasoning_effort=${JSON.stringify(effort)}`]),
     "-c",
     `service_tier="${CODEX_STANDARD_TIER}"`,
-    "-c",
-    "features.image_generation=false",
+    ...NO_HOOKS,
     ...extra,
     "-",
   ];

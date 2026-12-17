@@ -147,6 +147,7 @@ it("uses the selected plan and one isolated turn, taking only an inline image", 
       "features.shell_tool=false",
       "mcp_servers.tools.enabled=false",
       "features.hooks=false",
+      "features.image_generation=true",
     ]),
   );
   expect(job.sent.map((x) => x.method)).toEqual([
