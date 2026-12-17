@@ -29,14 +29,14 @@ import {
   type SyncPhase,
 } from "../presentation/strip.ts";
 import { createContext, useContext, useEffect, useState } from "react";
-import {
-  AccessibilityInfo,
-  Animated,
-  Pressable,
-  ScrollView,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { AccessibilityInfo, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, useTheme } from "../theme/index.ts";
 import { useReduceMotion } from "./motion.ts";
@@ -155,19 +155,19 @@ export function StatusStrip({
   useEffect(() => announce(problem), [announce, problem]);
   const [now, setNow] = useState(() => Date.now());
   const [open, setOpen] = useState(false);
-  const [opacity] = useState(() => new Animated.Value(1));
+  const opacity = useSharedValue(1);
   const reduceMotion = useReduceMotion(true);
   const visible = strip !== null;
   useEffect(() => {
     if (!visible || reduceMotion) {
-      opacity.setValue(1);
+      opacity.set(1);
       return;
     }
-    opacity.setValue(0.75);
-    const fade = Animated.timing(opacity, { toValue: 1, duration: 120, useNativeDriver: true });
-    fade.start();
-    return () => fade.stop();
+    opacity.set(0.75);
+    opacity.set(withTiming(1, { duration: 120, easing: Easing.inOut(Easing.ease) }));
+    return () => cancelAnimation(opacity);
   }, [visible, reduceMotion, opacity]);
+  const faded = useAnimatedStyle(() => ({ opacity: opacity.get() }));
   const countdown = strip?.countdown ?? false;
   useEffect(() => {
     if (!countdown) return;
@@ -253,7 +253,7 @@ export function StatusStrip({
   // One frame whether or not the message is open, so opening it keeps the chevron where it was,
   // focus included.
   return (
-    <Animated.View pointerEvents="box-none" style={{ gap: 6, opacity }}>
+    <Animated.View pointerEvents="box-none" style={[{ gap: 6 }, faded]}>
       <View
         testID="status-strip"
         style={[

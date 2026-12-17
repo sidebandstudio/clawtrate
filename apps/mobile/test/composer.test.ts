@@ -90,7 +90,16 @@ vi.mock("react-native", async () => {
     },
   };
 });
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
@@ -352,82 +361,20 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
     client.stop();
   });
 
-  it("what comes in while the chat still goes to the end is followed; a drag, or a chat left elsewhere, isn't", async () => {
+  it("opens at the end and keeps a reader there as what comes in grows the chat; one who moved up stays where they are", async () => {
     const { client } = await openTask();
     const drawn = await draw(client);
-    const view = () => one(drawn, "transcript").props;
-    const at = (y: number, height: number) =>
-      act(async () =>
-        view().onScroll({
-          nativeEvent: {
-            contentOffset: { x: 0, y },
-            contentSize: { width: 390, height },
-            layoutMeasurement: { width: 390, height: 500 },
-          },
-        }),
-      );
-    const grow = (height: number) => act(async () => view().onContentSizeChange(390, height));
-    await act(async () =>
-      view().onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 500 } } }),
-    );
-    await grow(3_000);
-    // The chat opened at its end; the reader drags back to the top.
-    await act(async () => view().onScrollBeginDrag());
-    await at(0, 3_000);
+    // The list does the keeping: at the end, it follows what comes in; elsewhere, it holds the
+    // rows in view as rows come or grow above or below them.
+    expect(one(drawn, "transcript").props).toMatchObject({
+      initialScrollAtEnd: true,
+      maintainScrollAtEnd: true,
+      maintainVisibleContentPosition: true,
+    });
+    await act(async () => one(drawn, "transcript").props.onScrollBeginDrag());
     scroll.scrollToEnd.mockClear();
-    // Not at the end: nothing is followed.
-    await grow(3_050);
-    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
     await sendText(drawn, "Check the disk");
     expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: true });
-    // On its way there, the message and then the bot's card come in: the chat goes to the new end.
-    await at(1_200, 3_050);
-    scroll.scrollToEnd.mockClear();
-    await grow(3_150);
-    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
-    await at(2_400, 3_150);
-    scroll.scrollToEnd.mockClear();
-    await grow(3_400);
-    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
-    // Once there, a chat that goes elsewhere, as VoiceOver's scroll takes it, is followed no more.
-    await at(2_900, 3_400);
-    // There, what comes in is followed also when a scroll event brings its height first.
-    await sendText(drawn, "And the logs");
-    await at(2_900, 3_700);
-    await at(2_950, 3_700);
-    scroll.scrollToEnd.mockClear();
-    await grow(3_700);
-    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
-    await at(3_200, 3_700);
-    // Dragged up a point at a time past the near-end margin, the chat has left the end as one
-    // move takes it: what comes in then stays below.
-    await act(async () => view().onScrollBeginDrag());
-    for (let y = 3_199; y >= 3_100; y -= 1) await at(y, 3_700);
-    scroll.scrollToEnd.mockClear();
-    await grow(3_750);
-    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
-    const left = async (y: number, height: number) => {
-      await at(y, height);
-      scroll.scrollToEnd.mockClear();
-      await grow(height + 100);
-      expect(scroll.scrollToEnd).not.toHaveBeenCalled();
-    };
-    await left(1_000, 3_700);
-    // Nor on the way there, once the reader drags it, or it has come to rest short of the end.
-    await sendText(drawn, "And the backups");
-    await at(1_500, 3_800);
-    await act(async () => view().onScrollBeginDrag());
-    // At once: what comes in before the drag's first scroll event moves nothing.
-    scroll.scrollToEnd.mockClear();
-    await grow(3_850);
-    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
-    await left(1_400, 3_850);
-    await sendText(drawn, "And the rest");
-    await at(1_500, 3_950);
-    await act(async () =>
-      view().onMomentumScrollEnd({ nativeEvent: { contentOffset: { y: 1_500 } } }),
-    );
-    await left(1_400, 3_950);
     client.stop();
   });
 });
@@ -499,11 +446,16 @@ describe("sending (F-075, F-106, F-287)", () => {
       "Sent",
     ]);
     // Refused by the gateway: never Sent.
+    const accepted = gateway.handlers["chat.history"]!(null);
+    // A rejected request never appears in history if the client rereads after the refusal.
+    gateway.handlers["chat.history"] = () => accepted;
     native.announced = [];
     gateway.handlers["chat.send"] = () => {
       throw new GatewayError({ code: "INVALID_REQUEST", message: "Budget exhausted" });
     };
     await sendText(drawn, "Try this");
+    await settle(() => gateway.calls("chat.send").length === 2);
+    expect(gateway.handlers["chat.history"]!(null)).toEqual(accepted);
     await settle(() => transcript().outbox[0]?.status === "failed");
     // The run it would have started ended as the desktop says it (`lifecycleWords`).
     expect(native.announced).toEqual([

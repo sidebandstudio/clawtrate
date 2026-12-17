@@ -715,6 +715,7 @@ export function TaskInfo({
   left,
   onPreviewChat,
   besideChat = false,
+  ownScreen = false,
   attachment,
 }: {
   state: ClawtrateState;
@@ -726,6 +727,8 @@ export function TaskInfo({
   onClose: () => void;
   left: number;
   besideChat?: boolean;
+  /** Its own screen on the stack, whose swipe from its first page is the system's. */
+  ownScreen?: boolean;
   attachment?: Attachment | undefined;
   onPreviewChat: ((reveal: BackReveal | null) => void) | undefined;
 }) {
@@ -1039,7 +1042,7 @@ export function TaskInfo({
       <SwipeBack
         page={pickingModel ? "model" : JSON.stringify([folder?.path, file?.source, fileKey])}
         left={left}
-        onBack={computerExpanded ? undefined : goBack}
+        onBack={computerExpanded || (ownScreen && start && !pickingModel) ? undefined : goBack}
         onPreview={start && !pickingModel ? onPreviewChat : undefined}
         preview={
           pickingModel

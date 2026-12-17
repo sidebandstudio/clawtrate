@@ -55,6 +55,7 @@ import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { CheckIcon, ChevronIcon, CloseIcon } from "./icons.tsx";
 import { KeyboardPadding } from "./KeyboardPadding.tsx";
 import { useSheetAnimation } from "./motion.ts";
+import { RoutineTime } from "./RoutineTime.tsx";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
 import { Button, Choice, PageTitle, RoundButton, secondaryLine, SHEET_TURNS, Txt } from "./ui.tsx";
 
@@ -114,15 +115,20 @@ function reveal(
 ) {
   if (!view || (!focused && !field?.isFocused?.())) return;
   view.measureInWindow((_vx, viewY, _vw, viewHeight) =>
-    (group ?? field)?.measureInWindow((_gx, top) => {
+    (group ?? field)?.measureInWindow((_gx, top, _gw, groupHeight) => {
       const target = field ?? group;
       target?.measureInWindow((_x, y, _w, height) => {
         if (viewHeight <= 0) return;
         const gap = 12;
+        const room = viewHeight - 2 * gap;
         const above = top - (viewY + gap);
-        const below = y + height + gap - (viewY + viewHeight);
-        const fits = y + height - top + 2 * gap <= viewHeight;
-        const shift = !fits ? below : above < 0 ? above : Math.max(0, below);
+        const end = Math.max(y + height, Math.min(top + groupHeight, y + room));
+        const below = end + gap - (viewY + viewHeight);
+        let shift = above < 0 ? above : Math.max(0, below);
+        if (end - top > room) {
+          // A preview can wait below the controls. A validation error or focused input needs to stay visible.
+          shift = field === null || field.isFocused?.() ? below : above;
+        }
         if (shift !== 0) view.scrollTo({ y: Math.max(0, scrollY + shift), animated: true });
       });
     }),
@@ -597,8 +603,10 @@ export function RoutineEditor({
   };
 
   const normalizeTime = () => {
-    const match = /^(\d):(\d{2})$/u.exec(draft.time.trim());
-    if (match) set({ time: `0${match[1]}:${match[2]}` });
+    setDraft((each) => {
+      const match = /^(\d):(\d{2})$/u.exec(each.time.trim());
+      return match ? { ...each, time: `0${match[1]}:${match[2]}` } : each;
+    });
   };
 
   const close = () => {
@@ -1064,35 +1072,6 @@ export function RoutineEditor({
                             </View>
                           )}
 
-                          {(draft.when === "daily" ||
-                            draft.when === "weekdays" ||
-                            draft.when === "days") && (
-                            <View style={{ gap: S["space-1"], paddingTop: S["space-1"] }}>
-                              <Txt size={S["text-sm"]} color="text-muted">
-                                At (24-hour, HH:MM)
-                              </Txt>
-                              <TextInput
-                                ref={timeRef}
-                                testID="routine-time"
-                                accessibilityLabel="At"
-                                placeholder="08:00"
-                                placeholderTextColor={c["text-faint"]}
-                                keyboardType="numbers-and-punctuation"
-                                keyboardAppearance={scheme}
-                                autoCorrect={false}
-                                editable={!busy}
-                                value={draft.time}
-                                onChangeText={(time) => set({ time })}
-                                onBlur={() => {
-                                  clearFocus(timeRef.current);
-                                  normalizeTime();
-                                }}
-                                onFocus={() => trackFocus(timeRef.current, whenGroup.current)}
-                                style={inputStyle}
-                              />
-                            </View>
-                          )}
-
                           {draft.when === "every" && (
                             <View style={{ gap: S["space-2"], paddingTop: S["space-1"] }}>
                               <Txt size={S["text-sm"]} color="text-muted">
@@ -1172,50 +1151,41 @@ export function RoutineEditor({
                           )}
 
                           {draft.when === "once" && (
-                            <View style={{ gap: S["space-2"], paddingTop: S["space-1"] }}>
-                              <View style={{ gap: S["space-1"] }}>
-                                <Txt size={S["text-sm"]} color="text-muted">
-                                  On (YYYY-MM-DD)
-                                </Txt>
-                                <TextInput
-                                  ref={dateRef}
-                                  testID="routine-date"
-                                  accessibilityLabel="On"
-                                  placeholder="2026-12-20"
-                                  placeholderTextColor={c["text-faint"]}
-                                  keyboardType="numbers-and-punctuation"
-                                  keyboardAppearance={scheme}
-                                  autoCorrect={false}
-                                  editable={!busy}
-                                  value={draft.date}
-                                  onChangeText={(date) => set({ date })}
-                                  onFocus={() => trackFocus(dateRef.current, whenGroup.current)}
-                                  onBlur={() => clearFocus(dateRef.current)}
-                                  style={inputStyle}
-                                />
-                              </View>
-                              <View style={{ gap: S["space-1"] }}>
-                                <Txt size={S["text-sm"]} color="text-muted">
-                                  At (24-hour, HH:MM)
-                                </Txt>
-                                <TextInput
-                                  ref={timeRef}
-                                  testID="routine-time"
-                                  accessibilityLabel="At"
-                                  placeholder="08:00"
-                                  placeholderTextColor={c["text-faint"]}
-                                  keyboardType="numbers-and-punctuation"
-                                  keyboardAppearance={scheme}
-                                  autoCorrect={false}
-                                  editable={!busy}
-                                  value={draft.time}
-                                  onChangeText={(time) => set({ time })}
-                                  onBlur={normalizeTime}
-                                  onFocus={() => trackFocus(timeRef.current, whenGroup.current)}
-                                  style={inputStyle}
-                                />
-                              </View>
+                            <View style={{ gap: S["space-1"], paddingTop: S["space-1"] }}>
+                              <Txt size={S["text-sm"]} color="text-muted">
+                                On (YYYY-MM-DD)
+                              </Txt>
+                              <TextInput
+                                ref={dateRef}
+                                testID="routine-date"
+                                accessibilityLabel="On"
+                                placeholder="2026-12-20"
+                                placeholderTextColor={c["text-faint"]}
+                                keyboardType="numbers-and-punctuation"
+                                keyboardAppearance={scheme}
+                                autoCorrect={false}
+                                editable={!busy}
+                                value={draft.date}
+                                onChangeText={(date) => set({ date })}
+                                onFocus={() => trackFocus(dateRef.current, whenGroup.current)}
+                                onBlur={() => clearFocus(dateRef.current)}
+                                style={inputStyle}
+                              />
                             </View>
+                          )}
+                          {draft.when !== "every" && (
+                            <RoutineTime
+                              ref={timeRef}
+                              editable={!busy}
+                              value={draft.time}
+                              onChangeText={(time) => set({ time })}
+                              onBlur={() => {
+                                clearFocus(timeRef.current);
+                                normalizeTime();
+                              }}
+                              onFocus={() => trackFocus(timeRef.current, whenFieldsRef.current)}
+                              style={inputStyle}
+                            />
                           )}
                         </View>
                       </>
