@@ -449,6 +449,12 @@ export function formOfSelection(range: Range, plain: string, root: Node): string
 /** A cell's text in the clean form: its line breaks kept. */
 const cellOf = (cell: string) => textOf(cell).replace(/\r\n|\r|\n/g, "<br>");
 
+/** Text as one paragraph: its line breaks kept. */
+export const htmlParagraph = (text: string) => tag("p", cellOf(text));
+
+/** A passage a person quoted, as a quote of one paragraph. */
+export const htmlQuote = (text: string) => tag("blockquote", htmlParagraph(text));
+
 /**
  * Cells as a table, a heading row first when there is one; null past `MAX_COPY_HTML_CHARS`, past
  * `MAX_COPY_BUILD_MS`, or when building it fails.
