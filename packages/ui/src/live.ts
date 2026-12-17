@@ -1479,7 +1479,7 @@ function joinedWithAnd(words: readonly string[]): string {
 /** What a run's restart note says, from its recovery alone: its lines, and what it offers. */
 export type RestartNote = {
   kind: "not-resumed" | "unknown" | "waiting" | "resumed";
-  /** The note's first line, bold. */
+  /** The note's first line, bold; none for a run waiting on its question, which says nothing. */
   title: string;
   /** Its further lines, each a sentence. */
   lines: string[];
@@ -1506,13 +1506,8 @@ export function restartNoteOf(run: Run, bot: string): RestartNote | undefined {
         review: false,
       };
     case "waiting":
-      return {
-        kind: "waiting",
-        title: `${bot} is waiting for your answer.`,
-        lines: [],
-        sendAgain: false,
-        review: false,
-      };
+      // Its question's card, answerable, and the bar that says it asked, say it all.
+      return { kind: "waiting", title: "", lines: [], sendAgain: false, review: false };
     case "not-resumed": {
       const reason = recoveryReasonLine(recovery.reasons, true);
       return {

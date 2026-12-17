@@ -5,6 +5,7 @@
 // took again says it picked up where it left off. Mounted with a stand-in bridge.
 import {
   emptyActivity,
+  type ApprovalCard,
   initialState,
   newRun,
   type BridgeCommand,
@@ -16,6 +17,7 @@ import { createRequire } from "node:module";
 import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { resolvedView } from "../src/cards/model.ts";
 import { recoveryReasonLine, restartNoteOf } from "../src/live.ts";
 import { ResumedNote, RunEnding } from "../src/LiveTurn.tsx";
 
@@ -160,12 +162,28 @@ describe("a run a restart found at work", () => {
     renderer.unmount();
   });
 
-  it("asking a question: it waits for the answer, which the card takes, and offers nothing else", () => {
+  it("asking a question: no line of its own, as its card and the bar that says it asked show it", () => {
     const { renderer } = mount(recovered({ outcome: "waiting" }));
-    const note = renderer.root.findAllByProps({ "data-testid": "stop-note" })[0]!;
-    expect(words(note)).toBe("Otto is waiting for your answer.");
+    expect(renderer.root.findAllByProps({ "data-testid": "stop-note" })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ "data-testid": "restart-line" })).toHaveLength(0);
     expect(renderer.root.findAllByType("button")).toHaveLength(0);
     renderer.unmount();
+  });
+
+  it("an approval it was waiting on: closed by the restart; only a run put back says its bot will ask again", () => {
+    const approval = { status: "closed", kind: "plugin", agentId: "otto" } as ApprovalCard;
+    const view = (recovery: NonNullable<Run["recovery"]>) =>
+      resolvedView(approval, [OTTO as never], OTTO as never, recovered(recovery));
+    expect(view({ outcome: "unknown" })).toMatchObject({
+      tag: "Closed",
+      sentence: "Closed when the engine restarted.",
+    });
+    for (const outcome of ["resumed", "not-resumed"] as const) {
+      expect(view({ outcome }).sentence).toBe(
+        "Closed when the engine restarted. Otto will ask again if it still needs to.",
+      );
+    }
+    expect(view({ outcome: "unknown" }).sentence).not.toContain("Nothing was done");
   });
 
   it("its agent took again: one quiet line, once it did, and none while it only waited; never a stop note", async () => {

@@ -339,7 +339,7 @@ export function resolvedView(
   card: ApprovalCard,
   bots: Bot[],
   taskBot: Bot | undefined,
-  run: Pick<Run, "state" | "stopRequestedAt" | "restarted"> | undefined,
+  run: Pick<Run, "state" | "stopRequestedAt" | "restarted" | "recovery"> | undefined,
   /** On the engine, the machine the request was for. */
   on?: string,
 ): ResolvedView {
@@ -410,15 +410,21 @@ export function resolvedView(
     case "closed":
     case "pending": {
       // On the engine, an approval its run was waiting on when the engine restarted: closed, and
-      // it authorizes nothing; the bot asks again if it still needs to.
-      if (run?.restarted)
+      // it authorizes nothing. Only a run the restart put back goes on, so only its bot will ask
+      // again; one that couldn't continue says no more than that the restart closed it.
+      if (run?.restarted || run?.recovery !== undefined) {
+        const putBack =
+          run.recovery?.outcome === "resumed" || run.recovery?.outcome === "not-resumed";
         return {
           tag: "Closed",
           tone: null,
-          sentence: `Closed when the engine restarted. ${name} will ask again if it still needs to.`,
+          sentence: putBack
+            ? `Closed when the engine restarted. ${name} will ask again if it still needs to.`
+            : "Closed when the engine restarted.",
           saved: null,
           winner: null,
         };
+      }
       // Closed: the gateway settled it without saying how (`outcomeUnknown`, a
       // settlement that allows nothing), or a reload no longer listed it
       // (`inferred`, which says nothing about how it ended).

@@ -1,6 +1,6 @@
 // A run an earlier engine stopped when it restarted, with no summary of what the restart did, as the
 // desktop draws it: one line in plain words with Try again, which sends the run's own message
-// again; an approval it was waiting on is closed, and the bot asks again if it still needs to.
+// again; an approval it was waiting on is closed by the restart.
 // Mounted with a stand-in bridge. A run with the summary: restart-recovery.test.ts.
 import {
   emptyActivity,
@@ -149,13 +149,12 @@ describe("a run the engine stopped when it restarted", () => {
     renderer.unmount();
   });
 
-  it("F-755: an approval it was waiting on is closed by the restart, and the bot asks again if it still needs to", () => {
+  it("F-755: an approval it was waiting on is closed by the restart, and says no more", () => {
     const approval = { status: "closed", kind: "plugin", agentId: "otto" } as ApprovalCard;
     const view = resolvedView(approval, [OTTO as never], OTTO as never, stopped(true));
     expect(view.tag).toBe("Closed");
-    expect(view.sentence).toBe(
-      "Closed when the engine restarted. Otto will ask again if it still needs to.",
-    );
+    // Not a run the restart put back: nothing says its bot will ask again.
+    expect(view.sentence).toBe("Closed when the engine restarted.");
     // Never that nothing was done: what happened is not known.
     expect(view.sentence).not.toContain("Nothing was done");
     // A question stays open for its answer; one closed any other way keeps its words.

@@ -1,8 +1,7 @@
 // A run an earlier engine stopped when it restarted, with no summary of what the restart did,
 // waiting on an approval, against approved records at 1440 and at phone width, dark: one line that
-// Otto stopped when Clawtrate restarted, with Try again, and the approval closed by the restart,
-// Otto to ask again if it still needs to; the line an earlier engine wrote beside such a run is left
-// out. A run with the summary: restart-recovery-engine.visual.spec.ts. The transcript is the engine client's fold of the
+// Otto stopped when Clawtrate restarted, with Try again, and the approval closed by the restart;
+// the line an earlier engine wrote beside such a run is left out. A run with the summary: restart-recovery-engine.visual.spec.ts. The transcript is the engine client's fold of the
 // task's events (packages/engine-client/src/fold/transcript.ts).
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
@@ -146,9 +145,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await shoot(page, `restart-stop-dark-${size.name}.png`);
 
       await card.locator("summary").first().click();
-      await expect(card).toContainText(
-        "Closed when the engine restarted. Otto will ask again if it still needs to.",
-      );
+      await expect(card).toContainText("Closed when the engine restarted.");
+      await expect(card).not.toContainText("will ask again");
       await expect(card).not.toContainText("Nothing was done");
       await shoot(page, `restart-stop-approval-dark-${size.name}.png`);
     });

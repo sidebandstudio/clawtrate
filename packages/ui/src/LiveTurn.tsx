@@ -438,6 +438,9 @@ function RunEndingCard({
   // What a restart did to the run, from the record; an earlier engine's restart stop says only
   // `restarted`, and is drawn as it was.
   const restart = restartNoteOf(run, bot.name);
+  // A run waiting on its question says nothing here: its card, which stays answerable, and the
+  // bar that says it asked, say it.
+  if (ending.kind === "stopped" && restart?.kind === "waiting") return null;
   if (ending.kind === "stopped" && (run.restarted || restart) && restart?.kind !== "resumed") {
     // A run with no message of its own here (one a history window began inside) has nothing to send.
     // Only a run whose message never reached its agent offers to send it again.

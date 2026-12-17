@@ -2,8 +2,8 @@
 // client folds it, at 1440 and at phone width, dark, and at 1440 light: a run whose message never
 // reached its agent kept back by a limit (one reason, two joined, its time limit, three restarts in
 // five minutes), with today's note and Try again and why under it; work whose outcome is unknown,
-// with Review work, with and without the line to check the last action; a question it waits on; an
-// approval the restart closed; and a run its agent took again. Each scene is the engine client's
+// with Review work, with and without the line to check the last action; a question it waits on,
+// which says nothing of its own; an approval the restart closed; and a run its agent took again. Each scene is the engine client's
 // fold of the task's events (packages/engine-client/src/fold/transcript.ts).
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
@@ -268,29 +268,28 @@ for (const { size, theme } of SHOTS) {
       await shoot(page, name("unknown-reply"));
     });
 
-    test(`a question it waits on: the card takes the answer, ${theme}`, async ({ page }) => {
+    test(`a question it waits on: no line of its own, and the card takes the answer, ${theme}`, async ({
+      page,
+    }) => {
       await onScene(page, "waiting", theme);
       const transcript = page.getByTestId("transcript");
-      await expect(transcript.getByTestId("stop-note")).toHaveText(
-        "Otto is waiting for your answer.",
-      );
+      await expect(transcript.getByTestId("stop-note")).toHaveCount(0);
       const card = transcript.getByTestId("question-card");
       await expect(card).toHaveCount(1);
       await expect(card).not.toHaveAttribute("data-state", "closed");
       await expect(transcript.getByText(/can't be answered|Not answered/i)).toHaveCount(0);
-      await shoot(page, name("waiting"));
+      // No record: drawn as any question waiting on its answer, which other specs record.
     });
 
-    test(`an approval the restart closed: the bot asks again if it still needs to, ${theme}`, async ({
+    test(`an approval the restart closed, in work that couldn't continue: the restart closed it, no more, ${theme}`, async ({
       page,
     }) => {
       await onScene(page, "approval", theme);
       const card = page.getByTestId("transcript").getByTestId("approval-card");
       await expect(card.locator(".tag")).toHaveText("Closed");
       await card.locator("summary").first().click();
-      await expect(card).toContainText(
-        "Closed when the engine restarted. Otto will ask again if it still needs to.",
-      );
+      await expect(card).toContainText("Closed when the engine restarted.");
+      await expect(card).not.toContainText("will ask again");
       await expect(card).not.toContainText("Nothing was done");
       await shoot(page, name("approval"));
     });
