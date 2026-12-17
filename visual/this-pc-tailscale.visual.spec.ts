@@ -10,6 +10,7 @@ import {
   contextFor,
   expect,
   hold,
+  moveTarget,
   openFixture,
   OTTO_DISK,
   picture,
@@ -58,6 +59,7 @@ const leads = (name: string) =>
 
 type Fixture = {
   sent: { type: string }[];
+  setState(change: (state: { connection: { tunnel: object } }) => unknown): void;
 };
 
 const sentOf = (page: Page, type: string) =>
@@ -68,6 +70,16 @@ const sentOf = (page: Page, type: string) =>
       ).length,
     type,
   );
+
+/** The shell can report the route off while the command is still waiting for an answer. */
+const showRoute = (page: Page, on: boolean) =>
+  page.evaluate((on) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, tunnel: { ...state.connection.tunnel, on } },
+    }));
+  }, on);
 
 for (const size of WIDTHS)
   for (const theme of THEMES) {
@@ -421,4 +433,38 @@ for (const size of WIDTHS)
           expect(await sentOf(page, "phoneAddressCode")).toBe(1);
           expect(await sentOf(page, "phoneTailscaleCode")).toBe(1);
         });
+
+    for (const action of ["Try again", "Cancel", "switch target"])
+      test(`on This PC, the shell says off before Turn off fails, then ${action}`, async ({
+        page,
+      }) => {
+        const settings = await computer(page, "off-fails-once", "dark");
+        const open = settings.getByRole("button", { name: "Turn off Tailscale…" });
+        await open.click();
+        const ask = page.getByTestId("tailscale-off");
+        await hold(page);
+        await ask.getByRole("button", { name: "Turn off", exact: true }).click();
+        await showRoute(page, false);
+        await expect(settings.getByTestId("this-mac-sharing")).toHaveCount(0);
+        await expect(ask).toBeVisible();
+        if (action === "switch target") {
+          await moveTarget(page);
+          await expect(ask).toHaveCount(0);
+        }
+        await release(page);
+        if (action !== "switch target") {
+          await expect(ask.getByRole("alert")).toHaveText(
+            "Couldn't turn off Tailscale. It may still be on. Press Try again.",
+          );
+          await expect(ask.getByRole("button", { name: "Try again" })).toBeEnabled();
+          await ask.getByRole("button", { name: action }).click();
+        }
+        await expect(ask).toHaveCount(0);
+        await expect(settings.getByTestId("this-mac-phone")).toBeVisible();
+        expect(await sentOf(page, "phoneTailscaleOff")).toBe(action === "Try again" ? 2 : 1);
+        await showRoute(page, true);
+        await open.click();
+        await expect(ask.getByRole("alert")).toHaveCount(0);
+        await expect(ask.getByRole("button", { name: "Turn off", exact: true })).toBeVisible();
+      });
   });

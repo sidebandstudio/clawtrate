@@ -130,7 +130,8 @@ export function phoneWifiAnswer(
 // way; `retry`, the first Turn on `slow`, the next a code; `new-code-fails`, a code, then Make a
 // new code `slow`; `joined`, a code, then the phone that
 // joined with it; `expiring`, a code that expires as it is shown; `off-fails`, `off-changed` and
-// `off-not-running`, on, with Turn off refused or the entry left. The address is made up.
+// `off-not-running`, on, with Turn off refused or the entry left; `off-fails-once`, on, the first
+// Turn off refused and the next one taking it down. The address is made up.
 
 /** The made-up address Tailscale serves this computer's engine at, in the pictures. */
 export const tailnetHost = (wifi: string | null | undefined) =>
@@ -152,7 +153,14 @@ const ON_REFUSED: TailscaleProblem[] = [
   "refused",
   "busy",
 ];
-const ON_FROM_START = ["on", "not-ours", "off-fails", "off-changed", "off-not-running"];
+const ON_FROM_START = [
+  "on",
+  "not-ours",
+  "off-fails",
+  "off-fails-once",
+  "off-changed",
+  "off-not-running",
+];
 
 /** The engine's tunnel at the start, as its owner's state has it. */
 function tunnelAtStart(tailscale: string): TunnelState {
@@ -242,7 +250,7 @@ export function tailscaleAnswer(
     }
     case "phoneTailscaleOff": {
       const answer: TailscaleOff =
-        tailscale === "off-fails"
+        tailscale === "off-fails" || (tailscale === "off-fails-once" && tailscaleOffs++ === 0)
           ? { kind: "failed", reason: "failed" }
           : tailscale === "off-changed"
             ? { kind: "left", entry: "changed" }
@@ -269,3 +277,5 @@ export function tailscaleAnswer(
 
 /** How many times Turn on was pressed with `retry`. */
 let tailscaleAsks = 0;
+/** How many times Turn off was pressed with `off-fails-once`. */
+let tailscaleOffs = 0;

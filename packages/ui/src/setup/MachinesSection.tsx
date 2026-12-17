@@ -552,7 +552,11 @@ export function MachinePage({
                 connection={connection}
                 owner={phoneSheetKey(connection, machine.name)}
               />
-              <ThisMacSharing connection={connection} />
+              {/* A pending confirmation belongs to the connection that opened it. */}
+              <ThisMacSharing
+                key={phoneSheetKey(connection, machine.name)}
+                connection={connection}
+              />
             </>
           ) : machine.kind === "ssh" ? (
             <MachinePhone

@@ -403,7 +403,6 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
   const here = connection.computer ?? "this Mac";
   const wifi = connection.lan?.on === true;
   const tunnel = connection.tunnel?.on === true ? connection.tunnel : null;
-  if (!wifi && tunnel === null) return null;
   const listening = connection.lan?.listening === true;
   const problem = knownProblem(connection.lan);
   const offButton = (
@@ -417,7 +416,7 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
     // Its answer is in the shell: listening, or why not, which the line says.
     void bridge.invoke({ type: "phoneWifiOn" }).finally(() => setTurning(false));
   };
-  return (
+  const card = (
     <>
       <h4 className="b-group">{WIFI_WORDS.sharing}</h4>
       <div className="facts settings-card" data-testid="this-mac-sharing">
@@ -478,6 +477,12 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
         {/* With Tailscale on, Turn off sharing has a row of its own, apart from either way. */}
         {tunnel !== null && <div className="settings-card-row other-actions">{offButton}</div>}
       </div>
+    </>
+  );
+  return (
+    <>
+      {(wifi || tunnel !== null) && card}
+      {/* The shell can hide the card before Turn off reports a failure. */}
       {askingOff && <TurnOffSharing here={here} onClose={() => setAskingOff(false)} />}
       {askingTailscale && (
         <TurnOffTailscale connection={connection} onClose={() => setAskingTailscale(false)} />
