@@ -7,6 +7,8 @@
 // window at most, so Remove and Send stay in reach. A chosen file is never dropped without a
 // word: files past the message's limit, the camera off for the app, a device with no camera, or a
 // picker that didn't open, says so in one line. A pick that Forget overtook keeps nothing.
+// While the field is focused, images pasted into it, Paste or Command+V, are added the same way
+// to the draft shown (`Pickers.pasted`), with a line for any that couldn't be read.
 
 import type { SendLimits } from "@clawtrate/core";
 import {
@@ -25,6 +27,7 @@ import {
   chipsMaxHeight,
   couldNotOpen,
   notAdded,
+  pastedLine,
   removeName,
   type AttachedView,
   type ChipRow,
@@ -38,11 +41,13 @@ import { Txt } from "./ui.tsx";
 const MENU = [W.photos, W.camera, W.files, W.cancel] as const;
 const PREVIEW = 32;
 
-/** A draft's chosen files against the gateway's limits, and "+" for more. */
+/** A draft's chosen files against the gateway's limits, "+" for more, and images pasted. */
 export function useAttach(
   draft: string,
   message: { taskKey: string | null; text: string; steer: boolean; replyToId: string | null },
   limits: SendLimits | null,
+  /** The field is focused, so a paste of images is the draft's. */
+  pasting: boolean,
 ) {
   const { attached, pickers, redact } = useRuntime();
   const chips = useSyncExternalStore(attached.subscribe, () => attached.get(draft));
@@ -61,6 +66,15 @@ export function useAttach(
   useLayoutEffect(() => {
     latest.current = { draft, most: view.most };
   });
+  useEffect(() => {
+    if (!pasting) return;
+    return pickers.pasted(({ files, unread }) => {
+      const { draft: to, most } = latest.current;
+      const cut = attached.add(to, files, { generation: attached.generation(), most });
+      const line = pastedLine(unread, cut, most);
+      setSaid(line === null ? null : { draft: to, line });
+    });
+  }, [pasting, pickers, attached]);
 
   const choose = async (
     index: number,
