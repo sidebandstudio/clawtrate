@@ -7,6 +7,7 @@ import { fullDesign } from "../packages/ui/test/studio-design.ts";
 import { test, type Page } from "@playwright/test";
 import {
   contextFor,
+  enableExtended,
   escapeSettings,
   expect,
   openFixture,
@@ -170,7 +171,7 @@ for (const [size, theme] of [
       await expect(card.getByRole("alert")).toHaveCount(0);
       const box = card.getByRole("textbox", { name: "Describe a theme" });
       await expect(box).toHaveValue(words);
-      await expect(box).toHaveAttribute("placeholder", "Describe a theme…");
+      await expect(box).toHaveAttribute("placeholder", "Describe a color palette…");
       // The picker shows what it fell back to; nothing was asked.
       await expect(card.getByRole("button", { name: /^Choose theme model/ })).toHaveAttribute(
         "aria-label",
@@ -251,6 +252,7 @@ for (const rate of [6, 30]) {
   test(`a drawn theme appears without a fade and stays still under Reduce Motion at ${rate}x CPU`, async ({
     page,
   }) => {
+    await enableExtended(page);
     await openFixture(page, SCENE);
     const canvas = page.locator(".conversation .chat-landscape canvas");
     await expect(canvas).toBeVisible();

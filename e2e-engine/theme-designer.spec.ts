@@ -145,6 +145,7 @@ test("Studio draws checked layers, edits the typeface independently and keeps th
   page,
 }) => {
   await appearance(page);
+  await designer(page).getByRole("switch", { name: "Extended theme" }).click();
   const request = async (words: string, allowed: string[], answer: unknown) => {
     const count = engine.asked.length + 1;
     const asked = await ask(page, words, count);

@@ -41,7 +41,7 @@ const redrawn = {
 const { art: _drawing, ...ui } = { ...redrawn, change: "ui" };
 
 function device() {
-  const values = new Map<string, string>();
+  const values = new Map([["extended", "on"]]);
   const checkScene = vi.fn((_theme: unknown, _mode: string): string | undefined => undefined);
   const open = () =>
     createAppearanceStore({

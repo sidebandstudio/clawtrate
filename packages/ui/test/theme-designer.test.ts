@@ -2234,7 +2234,7 @@ describe("the theme designer's header", () => {
   });
 
   async function revealing() {
-    const { store } = realStore();
+    const { store } = realStore(new Map([["extended", "on"]]));
     const host = storeHost(store);
     const held = heldBridge();
     const session = designerSession(held.bridge);
