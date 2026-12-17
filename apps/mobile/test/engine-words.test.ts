@@ -71,7 +71,7 @@ describe("the phone's lines on the engine", () => {
       "Garden Mac refused",
       "This file didn't come through, so it can't be saved.",
       "Garden Mac didn't confirm whether it made your bot. Clawtrate checks before trying again.",
-      "Set up Claude Code or Codex on Garden Mac from Clawtrate on your computer.",
+      "Set up an agent on Garden Mac from Clawtrate on your computer.",
     ]);
   });
 
