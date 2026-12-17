@@ -7,6 +7,7 @@
 // engine when another has a bot of the same ID; and nothing of it is asked of the engine.
 // Every name is invented.
 
+import { swipeRow } from "./row-gestures.ts";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,18 +23,6 @@ type Sheet = {
   options: { title?: string; message?: string; options: string[]; cancelButtonIndex?: number };
   choose: (index: number) => void;
 };
-/** A touch as React Native's responder reports it. */
-type Touch = { nativeEvent: { pageX: number; pageY: number; timestamp: number } };
-type Handlers = {
-  onStartShouldSetResponderCapture: (touch: Touch) => boolean;
-  onMoveShouldSetResponder: (touch: Touch) => boolean;
-  onResponderGrant: (touch: Touch) => void;
-  onResponderMove: (touch: Touch) => void;
-  onResponderRelease: (touch: Touch) => void;
-};
-const touch = (pageX: number, pageY: number, timestamp: number): Touch => ({
-  nativeEvent: { pageX, pageY, timestamp },
-});
 const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
   announced: [] as string[],
@@ -230,25 +219,6 @@ const choose = (sheet: Sheet, words: string) =>
     expect(index, words).toBeGreaterThanOrEqual(0);
     sheet.choose(index);
   });
-/** The swipeable wrapper around a bot's row: the element the responder's handlers are on. */
-const swipeOf = (drawn: Drawn, botId: string) =>
-  drawn.renderer.root.find(
-    (node) =>
-      (node.type as unknown) === "Animated.View" &&
-      node.findAll((inner) => inner.props.testID === `bot-${botId}`).length > 0,
-  );
-/** A sideways touch on a row, as the responder hears it. Whether the row took it. */
-async function swipe(drawn: Drawn, botId: string, dx: number, dy = 2): Promise<boolean> {
-  const handlers = swipeOf(drawn, botId).props as Handlers;
-  expect(handlers.onStartShouldSetResponderCapture(touch(300, 100, 0))).toBe(false);
-  if (!handlers.onMoveShouldSetResponder(touch(300 + dx, 100 + dy, 50))) return false;
-  await act(async () => {
-    handlers.onResponderGrant(touch(300 + dx, 100 + dy, 50));
-    handlers.onResponderMove(touch(300 + dx, 100 + dy, 100));
-    handlers.onResponderRelease(touch(300 + dx, 100 + dy, 150));
-  });
-  return true;
-}
 /** Nothing of the arrangement asked of the engine: no command and no frame. */
 function askedNothing(drawn: Drawn) {
   expect(drawn.chat.commands.filter((command) => command.type === "changeSidebar")).toEqual([]);
@@ -311,7 +281,7 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
 
   it("a swipe shows Hide alone, which hides the bot here", async () => {
     const drawn = await home(await engineWithBots());
-    expect(await swipe(drawn, "otto", -120)).toBe(true);
+    await swipeRow(drawn.renderer, "bot-otto");
     expect(has(drawn, "swipe-pin-otto")).toBe(false);
     expect(has(drawn, "swipe-unpin-otto")).toBe(false);
     expect(textOf(one(drawn, "swipe-hide-otto"))).toBe("Hide");
