@@ -92,6 +92,11 @@ describe("the iOS job lists", () => {
       const titles = (JSON.parse(stdout) as { name: string }[]).map(({ name }) =>
         name.slice(`${SUITE} > `.length),
       );
+      const open = [
+        expect.stringMatching(/^on the engine: F-666:/),
+        expect.stringMatching(/^on the engine: F-667:/),
+        expect.stringMatching(/^on the engine: F-695 F-696:/),
+      ];
       const sample = expect.stringMatching(/^on the engine: F-675:/);
       const firstRun = expect.stringMatching(/^on the engine: F-684:/);
       const nameValue = expect.stringMatching(/^on the engine: F-685:/);
@@ -107,6 +112,7 @@ describe("the iOS job lists", () => {
         lists,
         sentFiles,
         frame,
+        ...open,
         expect.stringMatching(/^on the engine: F-622 F-668:/),
         expect.stringMatching(/^on the engine: F-622:/),
       ]);
@@ -118,9 +124,10 @@ describe("the iOS job lists", () => {
         lists,
         sentFiles,
         frame,
+        ...open,
       ]);
       const engineRuns = ENGINE_JOBS.flatMap((_, i) => selected(enginePattern(i + 1), phoneTitles));
-      expect(engineRuns).toEqual(expect.arrayContaining([sample, firstRun, sentFiles]));
+      expect(engineRuns).toEqual(expect.arrayContaining(open));
       expect(engineRuns.filter((title) => title.startsWith("on the engine: F-665:"))).toHaveLength(
         1,
       );

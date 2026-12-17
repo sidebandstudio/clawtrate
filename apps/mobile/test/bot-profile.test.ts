@@ -17,8 +17,14 @@ import { deferred, until } from "./fixtures/waits.ts";
 import { task } from "./fixtures/run-model.ts";
 import { profileTasks } from "../src/lists.ts";
 import { createSecrets } from "../src/host/secrets.ts";
-import { HOME, back, current, type ProfileRoute, type RoutinesRoute } from "../src/navigation.ts";
-
+import {
+  HOME,
+  back,
+  panesFor,
+  settled,
+  type ProfileRoute,
+  type RoutinesRoute,
+} from "../src/navigation.ts";
 import {
   createProfileReader,
   profileConnection,
@@ -210,7 +216,10 @@ it("F-242: a profile and its destinations belong to the bot and gateway they ope
     const routines: RoutinesRoute = { ...stamp, name: "routines", botId, id: null, profile: route };
     expect(back(routines)).toEqual(route);
     expect(back({ ...routines, id: "morning" })).toEqual(routines);
+    expect(panesFor(route, false)).toEqual({ list: null, chat: "profile" });
+    expect(panesFor(route, true)).toEqual({ list: "bot", chat: "profile" });
     expect(back({ ...route, fromHome: true })).toBe(HOME);
+    expect(panesFor({ ...route, fromHome: true }, true)).toEqual({ list: "home", chat: "profile" });
     expect(profileConnection(state, stamp, botId)).toBe(state.connection.connectedAt);
     for (const connection of [
       { ...state.connection, gatewayId: "replacement" },
@@ -218,11 +227,11 @@ it("F-242: a profile and its destinations belong to the bot and gateway they ope
     ]) {
       const changed: ClawtrateState = { ...state, connection };
       expect(profileConnection(changed, stamp, botId)).toBeNull();
-      expect(current(route, changed)).toEqual({ name: "bot", botId });
+      expect(settled(route, changed)).toEqual({ name: "bot", botId });
     }
     const removed = { ...state, bots: [] };
     expect(profileConnection(removed, stamp, botId)).toBeNull();
-    expect(current(route, removed)).toBe(HOME);
+    expect(settled(route, removed)).toBe(HOME);
   } finally {
     client.stop();
   }
@@ -294,7 +303,7 @@ it("F-034 F-627: the profile restores its draft only after the same bot and job 
         bots: [listed],
         discovery: { ...state.discovery, botsRead: { ...visiting, connectedAt: rosterAt } },
       }));
-      expect(current(visiting, client.state)).toBe(visiting);
+      expect(settled(visiting, client.state)).toBe(visiting);
       const element = createElement(
         ThemeContext.Provider,
         { value: themeFor("dark") },

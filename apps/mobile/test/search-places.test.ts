@@ -1,12 +1,13 @@
 // Where a search result goes on iPhone (docs/design/search.md, sections 9 and 11): pushed over
-// Search, which Back returns to past the bot's tasks (`src/navigation.ts`); a task two screens hold at once, the chat and Search reading
+// Search, which Back returns to past the bot's tasks, and which stays beside the chat on iPhone
+// Duo unfolded (`src/navigation.ts`); a task two screens hold at once, the chat and Search reading
 // its history, open until both let go (`src/holds.ts`); and the smallest scroll that brings an
 // opened message into view under the chat's band (`revealOffset`).
 
 import type { BridgeCommand } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { countedHolds } from "../src/holds.ts";
-import { back, HOME, type Route } from "../src/navigation.ts";
+import { back, HOME, panesFor, type Route } from "../src/navigation.ts";
 import { revealOffset } from "../src/presentation/reading-place.ts";
 
 describe("a place opened from Search", () => {
@@ -16,6 +17,22 @@ describe("a place opened from Search", () => {
   it("goes Back to Search, past the bot's tasks; a task opened from those goes Back to them", () => {
     expect(back(fromSearch)).toEqual(HOME);
     expect(back(fromBot)).toEqual({ name: "bot", botId: "otto" });
+  });
+
+  it("Search shows where Home would while it is in the stack, one screen at a time", () => {
+    expect(panesFor(HOME, false, true)).toEqual({ list: "search", chat: null });
+    expect(panesFor(HOME, false, false)).toEqual({ list: "home", chat: null });
+    expect(panesFor(fromSearch, false, true)).toEqual({ list: null, chat: "task" });
+  });
+
+  it("side by side, Search stays beside the chat it opened; a bot's tasks stay beside theirs", () => {
+    expect(panesFor(HOME, true, true)).toEqual({ list: "search", chat: "none" });
+    expect(panesFor(fromSearch, true, true)).toEqual({ list: "search", chat: "task" });
+    expect(panesFor(fromBot, true, true)).toEqual({ list: "bot", chat: "task" });
+    expect(panesFor({ name: "bot", botId: "otto" }, true, true)).toEqual({
+      list: "bot",
+      chat: "none",
+    });
   });
 });
 

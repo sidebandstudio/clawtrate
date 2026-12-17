@@ -1005,7 +1005,7 @@ describe("the iOS app", () => {
             await duoPosture(posture);
             // Maestro can clip the inner display's hierarchy to the outer display's bounds.
             // The screenshots here come from the active display.
-            await steps(`chat-status-${posture}`, [waitFor({ id: "transcript" })]);
+            await steps(`chat-status-${posture}`, [waitFor({ id: "conversation-list" })]);
             await shoot(`duo-chat-strip-${posture}`);
           }
         } finally {
@@ -4672,6 +4672,131 @@ describe("the iOS app", () => {
     },
   );
 
+  /** Opens Otto's main conversation on the engine with the phone folded. */
+  const openEngineDuoChat = async (otto: string) => {
+    launch({ fresh: true, engine: true });
+    await steps("engine-open-a-chat-from-folded-home", [
+      waitFor({ id: "home" }, 120_000),
+      homeRow({ id: `bot-${otto}` }),
+      tap({ id: `bot-${otto}` }),
+      waitFor({ id: "title-pill", text: "Otto" }),
+      notSee({ id: "conversation-list-toggle" }),
+    ]);
+  };
+
+  it(
+    "on the engine: F-666: the conversation list hides and returns in both open postures",
+    { tags: ["engine"] },
+    async ({ skip }) => {
+      if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
+      const { otto } = await engineGarden();
+      const toggle = { id: "conversation-list-toggle" };
+      const list = { id: "conversation-list" };
+      await openEngineDuoChat(otto);
+      try {
+        for (const posture of ["upright", "wide"] as const) {
+          await duoPosture(posture);
+          await steps(`engine-${posture}-with-list`, [waitFor(list), see(toggle)]);
+          const before = (await layout()).get("transcript")?.[0];
+          await steps(`engine-${posture}-hide-list`, [
+            tap(toggle),
+            waitGone(list),
+            see({ id: "title-pill", text: "Otto" }),
+          ]);
+          const expanded = (await layout()).get("transcript")?.[0];
+          expect(before).toBeDefined();
+          expect(expanded).toBeDefined();
+          expect(expanded!.x2 - expanded!.x1).toBeGreaterThan(before!.x2 - before!.x1);
+          await shoot(`engine-chat-${posture}-list-hidden`);
+          await steps(`engine-${posture}-restore-list`, [tap(toggle), waitFor(list)]);
+          await shoot(`engine-chat-${posture}-list-shown`);
+        }
+      } finally {
+        await duoPosture("folded");
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-667: a task under another bot opens directly from the conversation list",
+    { tags: ["engine"] },
+    async ({ skip }) => {
+      if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
+      const { otto, trip } = await engineGarden();
+      await openEngineDuoChat(otto);
+      try {
+        await duoPosture("upright");
+        const otherTask = { id: `pane-task-${trip}` };
+        await steps("engine-switch-to-another-bots-task", [
+          waitFor({ id: "conversation-list" }),
+          {
+            repeat: {
+              times: 5,
+              while: { notVisible: otherTask },
+              commands: [{ swipe: { start: "20%,80%", end: "20%,38%", duration: 450 } }, still],
+            },
+          },
+          tap(otherTask),
+          waitFor({ id: "title-pill", text: "Pip" }),
+          see({ id: "task-line", text: "Weekend trip" }),
+        ]);
+        await shoot("engine-chat-from-another-bot");
+        await steps("engine-search-beside-the-same-chat", [
+          tap({ id: "pane-search" }),
+          waitFor({ id: "search-field" }),
+          see({ id: "title-pill", text: "Pip" }),
+          tap({ id: "search-cancel" }),
+          waitFor({ id: "conversation-list" }),
+          see({ id: "title-pill", text: "Pip" }),
+        ]);
+      } finally {
+        await duoPosture("folded");
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-695 F-696: beside a chat on the open iPhone Duo, a bot's chevron folds its tasks, a task swipes open to Archive and a hold opens its actions",
+    { tags: ["engine"] },
+    async ({ skip }) => {
+      if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
+      const { otto, backup } = await engineGarden();
+      await openEngineDuoChat(otto);
+      try {
+        await duoPosture("upright");
+        const fold = { id: `pane-fold-${otto}` };
+        const row = { id: `pane-task-${backup}` };
+        await steps("engine-duo-list-unfolded", [
+          waitFor({ id: "conversation-list" }),
+          see(fold),
+          see(row),
+        ]);
+        await shoot("engine-duo-list-unfolded");
+        await steps("engine-duo-list-folded", [tap(fold), waitGone(row), see(fold)]);
+        await shoot("engine-duo-list-folded");
+        await steps("engine-duo-list-swiped", [
+          tap(fold),
+          waitFor(row),
+          { swipe: { from: row, direction: "LEFT" } },
+          waitFor({ id: `swipe-archive-${backup}`, text: "Archive" }, 10_000),
+        ]);
+        await shoot("engine-duo-list-swiped");
+        await steps("engine-duo-list-held", [
+          // A tap on a row closes the one swiped open, and opens nothing.
+          tap(row),
+          waitGone({ id: `swipe-archive-${backup}` }),
+          { longPressOn: row },
+          waitFor("Archive", 10_000),
+          see("Rename"),
+        ]);
+        await shoot("engine-duo-list-held");
+        await steps("engine-duo-list-held-cancel", [tap("Cancel"), waitFor(row)]);
+      } finally {
+        await duoPosture("folded");
+      }
+    },
+  );
+
   // Registered only when `pnpm mobile:check` runs on an iPhone Duo (CLAWTRATE_IOS_DEVICE_TYPE),
   // never on the run's usual iPhone; see docs/development/ios.md.
   if (process.env.CLAWTRATE_IOS_FORM === "duo") {
@@ -4718,6 +4843,7 @@ describe("the iOS app", () => {
             for (const posture of ["upright", "wide"] as const) {
               await duoPosture(posture);
               await steps(`engine-duo-controls-${posture}`, [
+                waitFor({ id: "conversation-list" }),
                 waitFor({ id: "back" }),
                 waitFor({ id: "chat-more" }),
               ]);

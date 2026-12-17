@@ -1,8 +1,10 @@
 // The app: the connection screens until the engine's bots have loaded, then the screens on the
 // system's own stack: Home, Search, a bot's task list, a task's chat or a new one, a bot's profile
 // and its routines. Every screen stays mounted under what it opened, so Back finds Search's query
-// and a chat's scroll as they were. Settings and the new-bot sheets open over the stack. The
-// shell stays up through every reconnect once it has something to show.
+// and a chat's scroll as they were. On iPhone Duo unfolded the list and the chat share the
+// window: the list's pages on the left, and the same stack of chat screens on the right. Settings
+// and the new-bot sheets open over the stack. The shell stays up through every reconnect once it
+// has something to show.
 
 import type { Bot, ClawtrateState, ConnectionError, Task, ThreadLink } from "@clawtrate/core";
 import { DEVICE_SESSION_ENDED } from "@clawtrate/engine-client";
@@ -14,6 +16,7 @@ import {
   StackActions,
   useNavigationContainerRef,
   type NavigationState,
+  type PartialState,
 } from "@react-navigation/native";
 import {
   createNativeStackNavigator,
@@ -27,6 +30,7 @@ import { setSetupAskHandler } from "../../../packages/ui/src/bots/setup-ask.ts";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -34,7 +38,16 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { AppState, Keyboard, StatusBar, useColorScheme, View, type ViewStyle } from "react-native";
+import {
+  AppState,
+  Keyboard,
+  LayoutAnimation,
+  StatusBar,
+  StyleSheet,
+  useColorScheme,
+  View,
+  type ViewStyle,
+} from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -44,7 +57,8 @@ import { createProfileReader } from "./profile-read.ts";
 import { BotTasks } from "./screens/BotTasks.tsx";
 import { Routines } from "./screens/Routines.tsx";
 import { HISTORY_BACK } from "./presentation/routines.ts";
-import { Chat } from "./screens/Chat.tsx";
+import { Chat, NoChat } from "./screens/Chat.tsx";
+import { ConversationList } from "./screens/ConversationList.tsx";
 import {
   EngineConnection,
   Protocol,
@@ -62,10 +76,10 @@ import { NewTask } from "./screens/NewTask.tsx";
 import { Search, type SearchTarget } from "./screens/Search.tsx";
 import { createStatusAnnouncement, StatusAnnouncement, useTaskSync } from "./components/Strip.tsx";
 import { VerticalBarScope, useVerticalBar } from "./components/VerticalBar.tsx";
-import { keepSheetMotion } from "./components/motion.ts";
+import { keepSheetMotion, useReduceMotion } from "./components/motion.ts";
 import { ThreadLinksContext } from "./thread-links.ts";
 import { Settings } from "./screens/Settings.tsx";
-import { HoldStackBack, SwipeBack } from "./components/SwipeBack.tsx";
+import { BackLayer, HoldStackBack, SwipeBack, type BackReveal } from "./components/SwipeBack.tsx";
 import type { OpenTarget } from "./components/MessagedCard.tsx";
 import {
   back,
@@ -75,17 +89,24 @@ import {
   HOME,
   inShell,
   keptMismatch,
+  leftBot,
+  leftPageGone,
+  leftStack,
+  leftTask,
   mainRoute,
   newTask,
+  panesFor,
   recentVisits,
   routeTask,
+  statusPane,
   tappedRoute,
+  type LeftPage,
   type ProfileRoute,
   type RoutinesRoute,
   type Route,
   type WorkList,
 } from "./navigation.ts";
-import { panes, setupWindowInsets } from "./presentation/panes.ts";
+import { chatPane, panes, setupWindowInsets } from "./presentation/panes.ts";
 import { phoneMachine } from "./presentation/gateway-state.ts";
 import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
 import type { ReadingPlace } from "./presentation/reading-place.ts";
@@ -139,6 +160,8 @@ type Visit = {
 };
 type StackParams = {
   home: undefined;
+  /** The chat pane's root on the open Duo: no chat. */
+  none: undefined;
   all: undefined;
   search: undefined;
   bot: Extract<Route, { name: "bot" }>;
@@ -164,22 +187,41 @@ const FULL_SCREEN: NativeStackNavigationOptions = {
   gestureEnabled: false,
 };
 
-/** The screens a route sits on, Home first, as Back walks them: for a screen opened from outside. */
-function stackOf(route: Route): StackRoute[] {
+const INSTANT: NativeStackNavigationOptions = { animation: "none" };
+const FILL: ViewStyle = { flex: 1 };
+const CHAT_PANE = ["task", "new", "profile", "routines"];
+const SHEETS = ["settings", "newBot", "import", "deleteBot"];
+
+/**
+ * The same screens in the other posture, keyed as they were so the chat stays mounted. Folded,
+ * Home is under them. Open, the list's own pages leave for the left pane, and an empty chat pane
+ * is the root.
+ */
+function forPosture(routes: readonly StackRoute[], split: boolean): StackRoute[] {
+  const root = split ? "none" : "home";
+  return [
+    routes.find((each) => each.name === root) ?? { name: root },
+    ...routes.filter((each) => CHAT_PANE.includes(each.name) || SHEETS.includes(each.name)),
+  ];
+}
+
+/** The screens a route sits on, as Back walks them: for a screen opened from outside. */
+function stackOf(route: Route, split: boolean): StackRoute[] {
   const routes = [route];
   while (routes[0]!.name !== "home") routes.unshift(back(routes[0]!));
-  return routes.map((each) =>
+  const stack = routes.map((each) =>
     each.name === "home" || each.name === "all"
       ? { name: each.name }
       : { name: each.name, params: each },
   );
+  return split ? forPosture(stack, true) : stack;
 }
 
 type Nav = ReturnType<typeof useNavigationContainerRef<StackParams>>;
 
 /** Opens a screen from outside the stack (a notification, a new bot, a link from Settings), over its Back screens. */
-function jump(nav: Nav, route: Route) {
-  const routes = stackOf(route);
+function jump(nav: Nav, route: Route, split: boolean) {
+  const routes = stackOf(route, split);
   nav.resetRoot({ index: routes.length - 1, routes });
 }
 
@@ -230,9 +272,21 @@ function Screens({
   const shape = useWindowShape();
   const nav = useNavigationContainerRef<StackParams>();
   // The navigator's state outlives a visit to the connection screens.
-  const kept = useRef<NavigationState | undefined>(undefined);
+  const kept = useRef<NavigationState | PartialState<NavigationState> | undefined>(undefined);
   const [shown, setShown] = useState<Route>(HOME);
   const workFirst = !!engine;
+  const layout = panes(shape);
+  const split = layout.kind === "split";
+  const duo = workFirst && split;
+  // The list pane's own pages on the open Duo, over Home.
+  const [left, navigateLeft] = useReducer(leftStack, []);
+  const [paneSearching, setPaneSearching] = useState(false);
+  const [listHidden, setListHidden] = useState(false);
+  const reduceMotion = useReduceMotion(shape?.hasHinge === true);
+  const [preview, setPreview] = useState<{ layer: string; reveal: BackReveal } | null>(null);
+  const showPreview = (layer: string) => (reveal: BackReveal | null) =>
+    setPreview((before) => (reveal ? { layer, reveal } : before?.layer === layer ? null : before));
+  const revealOf = (layer: string) => (preview?.layer === layer ? preview.reveal : null);
   const [places] = useState(() => new Map<string, ReadingPlace>());
   const [visits, setVisits] = useState<string[]>([]);
   const visit = useTaskVisit(shown);
@@ -298,6 +352,56 @@ function Screens({
     if (routes && routes.length < now!.routes.length)
       nav.resetRoot({ ...now!, routes, index: routes.length - 1 });
   };
+  const goTo = (route: Route) => jump(nav, route, split);
+  /** Opens a screen from the list: on the open Duo, in the chat pane in place of what it showed. */
+  const open = (route: Route & Visit) => {
+    if (!split) return push(route);
+    const root = forPosture((nav.getRootState()?.routes ?? []) as StackRoute[], true)[0]!;
+    nav.resetRoot({ index: 1, routes: [root, { name: route.name, params: route }] });
+  };
+  const pushLeft = (page: LeftPage) => {
+    setListHidden(false);
+    setPaneSearching(false);
+    navigateLeft(page);
+  };
+  const popLeft = () => navigateLeft("back");
+
+  // Folding or unfolding moves the same screens to the other posture before it is drawn.
+  const [posture, setPosture] = useState(split);
+  const moving = useRef(false);
+  if (posture !== split) {
+    setPosture(split);
+    moving.current = true;
+  }
+  useLayoutEffect(() => {
+    if (!moving.current) return;
+    moving.current = false;
+    const before = (nav.isReady() ? nav.getRootState() : kept.current)?.routes as
+      | StackRoute[]
+      | undefined;
+    if (!before) return;
+    const routes = forPosture(before, split);
+    if (duo) {
+      // The list page on top stays in the list pane; with no chat open, the last one opens beside it.
+      const top = [...before].reverse().find((each) => !SHEETS.includes(each.name));
+      if (top?.name === "all") navigateLeft({ name: "all" });
+      if (top?.name === "bot") navigateLeft(top.params as LeftPage);
+      if (top?.name === "search") setPaneSearching(true);
+      const last =
+        visits[0] &&
+        Object.values(client.store.get().tasksByBot)
+          .flat()
+          .find((row) => row.key === visits[0]);
+      if (routes.length === 1 && last && top?.name !== "search")
+        routes.push({
+          name: "task",
+          params: conversationRoute(client.store.get(), last, "home"),
+        });
+    }
+    const next = { index: routes.length - 1, routes };
+    if (nav.isReady()) nav.resetRoot(next);
+    else kept.current = next as PartialState<NavigationState>;
+  }, [split, duo, nav, client, visits]);
 
   // A made line's Open hands its ask here, as the desktop's shell takes it: the new bot's main
   // conversation opens on it, as `openBot` opens one.
@@ -307,11 +411,12 @@ function Screens({
         const now = client.store.get();
         setupAsks.created(ask.botId, ask);
         setKeptBot((kept) => keptAfterOpening(now, kept, ask.botId));
-        jump(nav, mainRoute(now, ask.botId));
+        jump(nav, mainRoute(now, ask.botId), split);
       }),
-    [client, setupAsks, nav],
+    [client, setupAsks, nav, split],
   );
-  const watchDrafts = workFirst && !settingsOpen && (shown.name === "home" || shown.name === "all");
+  const watchDrafts =
+    workFirst && !settingsOpen && (duo || shown.name === "home" || shown.name === "all");
   useSyncExternalStore(watchDrafts ? drafts.subscribe : () => () => {}, () =>
     watchDrafts ? drafts.revision() : 0,
   );
@@ -320,6 +425,11 @@ function Screens({
   if (listGateway !== paneGateway) {
     setListGateway(paneGateway);
     setVisits([]);
+    navigateLeft("home");
+    setListHidden(false);
+    setPaneSearching(false);
+  } else if (!split && paneSearching) {
+    setPaneSearching(false);
   }
 
   const keptMismatchNow = keptMismatch(state, mismatch);
@@ -336,16 +446,17 @@ function Screens({
   }, []);
   const selectTask = (target: { botId: string; key?: string }, from?: WorkList) => {
     const latest = client.store.get();
+    setPaneSearching(false);
     setKeptBot((before) => keptAfterOpening(latest, before, target.botId));
-    push(
+    open(
       target.key !== undefined
-        ? conversationRoute(latest, { botId: target.botId, key: target.key }, from)
+        ? conversationRoute(latest, { botId: target.botId, key: target.key }, duo ? "home" : from)
         : mainRoute(latest, target.botId),
     );
   };
   const firstBot = useFirstBot(state, (botId, ask) => {
     setupAsks.created(botId, ask);
-    jump(nav, mainRoute(client.store.get(), botId));
+    goTo(mainRoute(client.store.get(), botId));
   });
   // A tapped notification waits for the engine's welcome and its task list (`tappedRoute`).
   const [tap, setTap] = useState(() => taps?.launched() ?? null);
@@ -357,8 +468,8 @@ function Screens({
     setSettingsOpen(false);
     if (tappedTo.name === "task")
       setKeptBot((before) => keptAfterOpening(client.store.get(), before, tappedTo.botId));
-    jump(nav, tappedTo);
-  }, [tappedTo, nav, client]);
+    jump(nav, tappedTo, split);
+  }, [tappedTo, nav, client, split]);
   const threadLinks = useMemo(
     () => ({
       ...homeThreadList(state, keptBot),
@@ -464,10 +575,11 @@ function Screens({
     );
   }
   if (codeSource) setCodeSource(null);
+  if (left.some((page) => leftPageGone(page, state, visiting ?? null))) navigateLeft("home");
 
   const openProfile = (botId: string, fromHome?: true, fromChat?: ProfileRoute["fromChat"]) => {
     setKeptBot(keptAfterOpening(state, keptBot, botId));
-    push({
+    (fromChat ? push : open)({
       name: "profile",
       botId,
       page: "overview",
@@ -486,13 +598,13 @@ function Screens({
     );
   const openBot = (botId: string) => {
     setKeptBot(keptAfterOpening(state, keptBot, botId));
-    push(mainRoute(state, botId));
+    open(mainRoute(state, botId));
   };
   const newForBot = (botId: string) => {
     setKeptBot(keptAfterOpening(state, keptBot, botId));
     // Pressed again on its own empty chat, it stays there, so a creation under way still lands.
-    const next = newTask(shown, botId);
-    if (next !== shown) push(next);
+    const next = newTask(shown, botId, duo ? "home" : undefined);
+    if (next !== shown) open(next);
   };
   const workRoute = (row: WorkRow, from: WorkList): Route =>
     row.task
@@ -528,12 +640,59 @@ function Screens({
         },
         choose: ({ id, offer }) => {
           if (offer !== client.store.get().connection.target) return;
-          if (id === "home") return nav.dispatch(StackActions.popToTop());
+          if (id === "home") {
+            setPaneSearching(false);
+            return nav.dispatch(StackActions.popToTop());
+          }
           const other = previous.find((row) => id === `visit:${row.key}`);
-          if (other) jump(nav, workRoute(other, "home"));
+          if (other) goTo(workRoute(other, "home"));
         },
       }
     : undefined;
+  const shownTask =
+    shown.name === "task" || shown.name === "new" ? routeTask(state, shown) : undefined;
+  const show = panesFor(shown, split, false, workFirst ? left : undefined);
+  const beside = duo && (show.chat === "task" || shown.name === "home");
+  const statusInList = statusPane(show) === "list";
+  const splitChat = split && show.chat === "task";
+  const hidden = splitChat && !!shownTask && listHidden;
+  // While the list owns the vertical bar, the chat pane's screens leave it alone.
+  const listBarActive =
+    split &&
+    (!beside || !left.length) &&
+    !settingsOpen &&
+    show.chat !== "task" &&
+    !(shown.name === "profile" && shown.page === "files");
+  const profileUsesRail = verticalBar && listBarActive;
+  const openBeside =
+    beside && shownTask ? (other: Task) => pushLeft({ name: "read", task: other }) : undefined;
+  const toggleList = (after?: () => void) => {
+    if (paneSearching) {
+      Keyboard.dismiss();
+      setPaneSearching(false);
+    }
+    if (!reduceMotion) {
+      LayoutAnimation.configureNext(
+        { duration: 260, update: { type: LayoutAnimation.Types.easeInEaseOut } },
+        after,
+        after,
+      );
+    } else if (after) requestAnimationFrame(after);
+    setListHidden(!listHidden);
+  };
+  const place = (pane: "list" | "chat"): ViewStyle => {
+    if (layout.kind === "stack") return StyleSheet.absoluteFill;
+    const { x, width } = pane === "chat" ? chatPane(layout, hidden) : layout.list;
+    return {
+      position: "absolute",
+      top: 0,
+      bottom: 0,
+      left: pane === "list" && hidden ? -width : x,
+      width,
+    };
+  };
+  const listLeft = split ? layout.list.x : 0;
+  const chatLeft = split ? chatPane(layout, hidden).x : 0;
   const showHome = (all: boolean, active: boolean) => (
     <Home
       state={state}
@@ -541,17 +700,23 @@ function Screens({
       seen={seen}
       now={now}
       kept={keptBot}
+      selectedKey={
+        beside ? (shownTask?.key ?? (shown.name === "new" ? `new:${shown.botId}` : null)) : null
+      }
       onTaskGone={taskGone}
-      showStatus
+      onOpenBeside={openBeside}
+      besideChat={split}
+      showStatus={statusInList}
       active={active && !settingsOpen}
       work={
         work
           ? {
               ...work,
               allTasks: all,
-              open: (row) => push(workRoute(row, all ? "all" : "home")),
-              start: (botId) => push({ name: "new", botId, key: null, from: all ? "all" : "home" }),
-              toggle: () => (all ? nav.goBack() : push({ name: "all" })),
+              open: (row) => open(workRoute(row, all ? "all" : "home")),
+              start: (botId) => open({ name: "new", botId, key: null, from: all ? "all" : "home" }),
+              toggle: () =>
+                split ? pushLeft({ name: "all" }) : all ? nav.goBack() : push({ name: "all" }),
             }
           : undefined
       }
@@ -563,7 +728,37 @@ function Screens({
       onSettings={() =>
         settingsOnStack ? nav.dispatch(StackActions.push("settings")) : setSettingsOpen(true)
       }
-      onSearch={() => nav.dispatch(StackActions.push("search"))}
+      onSearch={() => (split ? setPaneSearching(true) : nav.dispatch(StackActions.push("search")))}
+    />
+  );
+  const botTasks = (
+    listed: Bot,
+    { onBack, backLabel, inPane }: { onBack: () => void; backLabel: string; inPane: boolean },
+  ) => (
+    <BotTasks
+      state={state}
+      bot={listed}
+      seen={seen}
+      now={now}
+      openKey={inPane ? (shownTask?.key ?? null) : null}
+      besideChat={inPane}
+      showStatus={statusInList}
+      onBack={onBack}
+      backLabel={backLabel}
+      onOpenTask={(key) => selectTask({ botId: listed.id, key })}
+      onProfile={() => openProfile(listed.id)}
+      onRoutines={() =>
+        open({
+          name: "routines",
+          botId: listed.id,
+          id: null,
+          target: state.connection.target,
+          gatewayId: state.connection.gatewayId,
+        })
+      }
+      onTaskGone={taskGone}
+      onOpenBeside={openBeside}
+      onNewTask={canWrite(state.connection) ? () => newForBot(listed.id) : undefined}
     />
   );
   const backTo = (below: StackRoute | undefined, bot: Bot | undefined): string | undefined => {
@@ -642,7 +837,22 @@ function Screens({
           }}
           onProfile={() => openProfile(bot.id, undefined, route)}
           setupAsk={setupAsks.forTask(task, state)}
-          onTasks={task.isMain ? () => push({ name: "bot", botId: bot.id }) : undefined}
+          sidebar={split ? { hidden: listHidden, toggle: toggleList } : undefined}
+          onInfo={
+            duo
+              ? (opened, file) =>
+                  pushLeft(
+                    file ? { name: "file", task, opened, file } : { name: "info", task, opened },
+                  )
+              : undefined
+          }
+          onTasks={
+            split
+              ? () => pushLeft({ name: "bot", botId: bot.id })
+              : task.isMain
+                ? () => push({ name: "bot", botId: bot.id })
+                : undefined
+          }
           {...withLabel(chatBackLabel(route, task, under))}
         />
       </ThreadLinksContext.Provider>
@@ -650,7 +860,7 @@ function Screens({
   };
   const screen = (render: (focused: boolean) => ReactNode, navigation: ScreenNavigation) => (
     // A screen keeps its rail layout out of focus, so the one beneath a push or a swipe back doesn't reflow.
-    <VerticalBarScope active={!settingsInline} owns={navigation.isFocused()}>
+    <VerticalBarScope active={!settingsInline} owns={navigation.isFocused() && !listBarActive}>
       <StackBack navigation={navigation}>
         <View style={{ flex: 1, backgroundColor: theme.c.bg }}>
           {render(navigation.isFocused())}
@@ -662,372 +872,495 @@ function Screens({
   const followShown = () => {
     const route = nav.getCurrentRoute();
     if (route?.name === "all") setShown({ name: "all" });
-    else if (route?.name === "home" || route?.name === "search") setShown(HOME);
+    else if (route?.name === "home" || route?.name === "search" || route?.name === "none")
+      setShown(HOME);
     else if (route && ["bot", "task", "new", "profile", "routines"].includes(route.name))
       setShown(route.params as Route);
   };
+  // From the list, a chat takes the chat pane's place at once, as a list's selection does.
+  const paneOptions = ({
+    navigation,
+    route,
+  }: {
+    navigation: ScreenNavigation;
+    route: { key: string };
+  }): NativeStackNavigationOptions =>
+    split && navigation.getState().routes[1]?.key === route.key ? INSTANT : {};
+  const home = showHome(false, show.list === "home" && !paneSearching);
+  const grouped = (
+    <ConversationList
+      key={paneGateway}
+      state={state}
+      seen={seen}
+      now={now}
+      kept={keptBot}
+      selectedKey={shownTask?.key ?? null}
+      onOpen={selectTask}
+      onBack={workFirst ? popLeft : undefined}
+      onSearch={() => setPaneSearching(true)}
+      onNew={
+        canWrite(state.connection) && state.bots.length
+          ? () =>
+              newForBot(
+                shown.name === "home" || shown.name === "all" ? state.bots[0]!.id : shown.botId,
+              )
+          : undefined
+      }
+      onNewTask={newForBot}
+      onProfile={(botId) => openProfile(botId)}
+      onTaskGone={taskGone}
+      onOpenBeside={openBeside}
+    />
+  );
+  // Folded, the left pages stay mounted out of sight, so unfolding brings them back in order.
+  const listPane = (
+    <>
+      {split && (
+        <View
+          key="list"
+          style={place("list")}
+          pointerEvents={settingsInline || hidden ? "none" : "auto"}
+          accessibilityElementsHidden={settingsInline || hidden}
+        >
+          <VerticalBarScope active={listBarActive && !settingsInline}>
+            <BackLayer shown={!paneSearching && !left.length} reveal={revealOf("home")}>
+              <ThreadLinksContext.Provider value={threadLinks}>
+                {beside || !splitChat ? home : grouped}
+              </ThreadLinksContext.Provider>
+            </BackLayer>
+            {paneSearching && (
+              <Search
+                besideChat
+                state={state}
+                kept={keptBot}
+                now={now}
+                covered={false}
+                onCancel={() => setPaneSearching(false)}
+                onOpen={(target: SearchTarget) => selectTask(target)}
+              />
+            )}
+          </VerticalBarScope>
+        </View>
+      )}
+      {left.map((page, index) => {
+        const onPreview = showPreview(left[index - 1]?.name ?? "home");
+        const listed = leftBot(page, state);
+        const selected = leftTask(page, state);
+        const visible =
+          beside && !settingsInline && !hidden && !paneSearching && page === left.at(-1);
+        return (
+          <BackLayer
+            key={`left:${page.name}`}
+            style={place("list")}
+            shown={visible}
+            reveal={revealOf(page.name)}
+          >
+            <VerticalBarScope active={false}>
+              {page.name === "read" && selected && listed ? (
+                <Chat
+                  key={selected.key}
+                  state={state}
+                  bot={listed}
+                  task={selected}
+                  now={now}
+                  onRead={onRead}
+                  onBack={popLeft}
+                  backLabel="Back"
+                  covered={!visible}
+                  backSwipe={{ page: selected.key, left: listLeft, onPreview }}
+                />
+              ) : "opened" in page && selected && listed ? (
+                <TaskInfo
+                  key={JSON.stringify([
+                    page.task.key,
+                    page.name === "file" && page.file.artifactId,
+                  ])}
+                  attachment={page.name === "file" ? page.file : undefined}
+                  opened={page.opened}
+                  state={state}
+                  bot={listed}
+                  task={selected.isMain ? { ...selected, title: listed.name } : selected}
+                  transcript={state.transcripts[page.task.key]}
+                  left={listLeft}
+                  besideChat
+                  onClose={popLeft}
+                  onPreviewChat={onPreview}
+                />
+              ) : (
+                <SwipeBack page={page.name} left={listLeft} onBack={popLeft} onPreview={onPreview}>
+                  {page.name === "all"
+                    ? grouped
+                    : listed &&
+                      botTasks(listed, { onBack: popLeft, backLabel: "Back", inPane: true })}
+                </SwipeBack>
+              )}
+            </VerticalBarScope>
+          </BackLayer>
+        );
+      })}
+    </>
+  );
+  const chatStyle: ViewStyle = {
+    ...place("chat"),
+    overflow: "hidden",
+    ...(split && !layout.atFold && !hidden
+      ? { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: theme.c.border }
+      : {}),
+  };
   const screens = (
     <View style={{ flex: 1, backgroundColor: theme.c.bg }}>
-      <NavigationContainer
-        ref={nav}
-        theme={{
-          ...(theme.scheme === "dark" ? DarkTheme : DefaultTheme),
-          colors: {
-            ...(theme.scheme === "dark" ? DarkTheme : DefaultTheme).colors,
-            background: theme.c.bg,
-          },
-        }}
-        {...(kept.current ? { initialState: kept.current } : {})}
-        onReady={followShown}
-        onStateChange={(next) => {
-          kept.current = next;
-          followShown();
-        }}
-      >
-        <Stack.Navigator screenOptions={NO_HEADER}>
-          <Stack.Screen name="home">
-            {({ navigation }) => screen((focused) => showHome(false, focused), navigation)}
-          </Stack.Screen>
-          <Stack.Screen name="all">
-            {({ navigation }) => screen((focused) => showHome(true, focused), navigation)}
-          </Stack.Screen>
-          <Stack.Screen name="search">
-            {({ navigation }) =>
-              screen(
-                (focused) => (
-                  <Search
-                    state={state}
-                    kept={keptBot}
-                    now={now}
-                    covered={!focused}
-                    onCancel={() => navigation.goBack()}
-                    onOpen={(target: SearchTarget) => {
-                      if (target.kind === "bot") {
-                        setKeptBot(keptAfterOpening(state, keptBot, target.botId));
-                        return push(mainRoute(state, target.botId, "search"));
-                      }
-                      push({
-                        ...conversationRoute(state, target, "search"),
-                        at: target.kind === "message" ? target : null,
-                      });
-                    }}
-                  />
-                ),
-                navigation,
-              )
-            }
-          </Stack.Screen>
-          <Stack.Screen name="bot">
-            {({ navigation, route }) => {
-              const listed = state.bots.find((each) => each.id === route.params.botId);
-              return screen(
-                () =>
-                  listed && (
-                    <BotTasks
+      {listPane}
+      {/* The navigator keeps its place in either posture, so its screens stay mounted. */}
+      <View style={split ? chatStyle : FILL}>
+        <NavigationContainer
+          ref={nav}
+          theme={{
+            ...(theme.scheme === "dark" ? DarkTheme : DefaultTheme),
+            colors: {
+              ...(theme.scheme === "dark" ? DarkTheme : DefaultTheme).colors,
+              background: theme.c.bg,
+            },
+          }}
+          {...(kept.current ? { initialState: kept.current } : {})}
+          onReady={followShown}
+          onStateChange={(next) => {
+            kept.current = next;
+            followShown();
+          }}
+        >
+          <Stack.Navigator screenOptions={NO_HEADER} initialRouteName={split ? "none" : "home"}>
+            <Stack.Screen name="home">
+              {({ navigation }) => screen((focused) => showHome(false, focused), navigation)}
+            </Stack.Screen>
+            <Stack.Screen name="none">
+              {({ navigation }) => screen(() => <NoChat />, navigation)}
+            </Stack.Screen>
+            <Stack.Screen name="all">
+              {({ navigation }) => screen((focused) => showHome(true, focused), navigation)}
+            </Stack.Screen>
+            <Stack.Screen name="search">
+              {({ navigation }) =>
+                screen(
+                  (focused) => (
+                    <Search
                       state={state}
-                      bot={listed}
-                      seen={seen}
+                      kept={keptBot}
                       now={now}
-                      openKey={null}
-                      showStatus
-                      onBack={() => navigation.goBack()}
-                      backLabel={
-                        backTo(below(navigation.getState().routes, route.key), listed) ??
-                        TASK_WORDS.back
-                      }
-                      onOpenTask={(key) => selectTask({ botId: listed.id, key })}
-                      onProfile={() => openProfile(listed.id)}
-                      onRoutines={() =>
+                      covered={!focused}
+                      onCancel={() => navigation.goBack()}
+                      onOpen={(target: SearchTarget) => {
+                        if (target.kind === "bot") {
+                          setKeptBot(keptAfterOpening(state, keptBot, target.botId));
+                          return push(mainRoute(state, target.botId, "search"));
+                        }
                         push({
-                          name: "routines",
-                          botId: listed.id,
-                          id: null,
-                          target: state.connection.target,
-                          gatewayId: state.connection.gatewayId,
-                        })
-                      }
-                      onTaskGone={taskGone}
-                      onNewTask={
-                        canWrite(state.connection) ? () => newForBot(listed.id) : undefined
-                      }
+                          ...conversationRoute(state, target, "search"),
+                          at: target.kind === "message" ? target : null,
+                        });
+                      }}
                     />
                   ),
-                navigation,
-              );
-            }}
-          </Stack.Screen>
-          <Stack.Screen name="task">
-            {({ navigation, route }) => {
-              const bot = state.bots.find((each) => each.id === route.params.botId);
-              const task = routeTask(state, route.params);
-              return screen(
-                (focused) =>
-                  bot &&
-                  task &&
-                  chat(
-                    route.params,
-                    task,
-                    bot,
-                    below(navigation.getState().routes, route.key),
-                    focused,
-                    () => navigation.goBack(),
-                  ),
-                navigation,
-              );
-            }}
-          </Stack.Screen>
-          <Stack.Screen name="new">
-            {({ navigation, route }) => {
-              const params = route.params;
-              const bot = state.bots.find((each) => each.id === params.botId);
-              const task = routeTask(state, params);
-              const goBack = () => navigation.goBack();
-              return screen(
-                (focused) =>
-                  bot &&
-                  (task ? (
+                  navigation,
+                )
+              }
+            </Stack.Screen>
+            <Stack.Screen name="bot">
+              {({ navigation, route }) => {
+                const listed = state.bots.find((each) => each.id === route.params.botId);
+                return screen(
+                  () =>
+                    listed &&
+                    botTasks(listed, {
+                      onBack: () => navigation.goBack(),
+                      backLabel:
+                        backTo(below(navigation.getState().routes, route.key), listed) ??
+                        TASK_WORDS.back,
+                      inPane: false,
+                    }),
+                  navigation,
+                );
+              }}
+            </Stack.Screen>
+            <Stack.Screen name="task" options={paneOptions}>
+              {({ navigation, route }) => {
+                const bot = state.bots.find((each) => each.id === route.params.botId);
+                const task = routeTask(state, route.params);
+                return screen(
+                  (focused) =>
+                    bot &&
+                    task &&
                     chat(
-                      params,
+                      route.params,
                       task,
                       bot,
                       below(navigation.getState().routes, route.key),
                       focused,
-                      goBack,
-                    )
-                  ) : (
-                    <NewTask
-                      key={workFirst ? "new" : bot.id}
-                      backMenu={backMenu}
-                      backLabel={
-                        params.from === "home"
-                          ? "Back to Home"
-                          : params.from === "all"
-                            ? "Back to All tasks"
+                      () => navigation.goBack(),
+                    ),
+                  navigation,
+                );
+              }}
+            </Stack.Screen>
+            <Stack.Screen name="new" options={paneOptions}>
+              {({ navigation, route }) => {
+                const params = route.params;
+                const bot = state.bots.find((each) => each.id === params.botId);
+                const task = routeTask(state, params);
+                const goBack = () => navigation.goBack();
+                return screen(
+                  (focused) =>
+                    bot &&
+                    (task ? (
+                      chat(
+                        params,
+                        task,
+                        bot,
+                        below(navigation.getState().routes, route.key),
+                        focused,
+                        goBack,
+                      )
+                    ) : (
+                      <NewTask
+                        key={workFirst ? "new" : bot.id}
+                        backMenu={backMenu}
+                        backLabel={
+                          params.from === "home"
+                            ? "Back to Home"
+                            : params.from === "all"
+                              ? "Back to All tasks"
+                              : undefined
+                        }
+                        choices={
+                          workFirst
+                            ? newTaskBots(
+                                state,
+                                (
+                                  arrangements.get(state.connection.gatewayId) ??
+                                  state.sidebar?.prefs
+                                )?.pins.flatMap(
+                                  (id) => state.bots.find((each) => each.id === id) ?? [],
+                                ) ?? [],
+                                null,
+                              ).bots
                             : undefined
-                      }
-                      choices={
-                        workFirst
-                          ? newTaskBots(
-                              state,
-                              (
-                                arrangements.get(state.connection.gatewayId) ?? state.sidebar?.prefs
-                              )?.pins.flatMap(
-                                (id) => state.bots.find((each) => each.id === id) ?? [],
-                              ) ?? [],
-                              null,
-                            ).bots
-                          : undefined
-                      }
-                      onSwitch={(botId) => navigation.setParams({ botId })}
-                      state={state}
-                      bot={bot}
-                      onBack={goBack}
-                      // A creation that ends after the person left this screen opens nothing.
-                      onCreated={(key) => navigation.setParams({ key })}
-                    />
-                  )),
-                navigation,
-              );
-            }}
-          </Stack.Screen>
-          <Stack.Screen name="profile">
-            {({ navigation, route }) => {
-              const profile = route.params;
-              const profileBot = state.bots.find((each) => each.id === profile.botId);
-              const goBack = () => navigation.goBack();
-              return screen(
-                (focused) =>
-                  profileBot &&
-                  (profile.page === "usage" ? (
-                    <ProfileUsage
-                      bot={profileBot}
+                        }
+                        onSwitch={(botId) => navigation.setParams({ botId })}
+                        state={state}
+                        bot={bot}
+                        onBack={goBack}
+                        // A creation that ends after the person left this screen opens nothing.
+                        onCreated={(key) => navigation.setParams({ key })}
+                      />
+                    )),
+                  navigation,
+                );
+              }}
+            </Stack.Screen>
+            <Stack.Screen name="profile" options={paneOptions}>
+              {({ navigation, route }) => {
+                const profile = route.params;
+                const profileBot = state.bots.find((each) => each.id === profile.botId);
+                const goBack = () => navigation.goBack();
+                return screen(
+                  (focused) =>
+                    profileBot &&
+                    (profile.page === "usage" ? (
+                      <ProfileUsage
+                        bot={profileBot}
+                        state={state}
+                        now={now}
+                        left={chatLeft}
+                        rail={profileUsesRail}
+                        onBack={goBack}
+                      />
+                    ) : profile.page === "files" ? (
+                      <TaskInfo
+                        bot={profileBot}
+                        state={state}
+                        opened={profile}
+                        transcript={undefined}
+                        left={chatLeft}
+                        ownScreen
+                        onClose={goBack}
+                        onPreviewChat={undefined}
+                      />
+                    ) : (
+                      <BotProfile
+                        bot={profileBot}
+                        state={state}
+                        stamp={profile}
+                        left={chatLeft}
+                        rail={profileUsesRail}
+                        reader={readProfile}
+                        visible={focused && !settingsOpen}
+                        {...withLabel(
+                          {
+                            task: "Back to chat",
+                            new: "Back to chat",
+                            home: TASK_WORDS.back,
+                          }[below(navigation.getState().routes, route.key)?.name as string],
+                        )}
+                        onBack={goBack}
+                        onRoutines={() =>
+                          push({
+                            name: "routines",
+                            botId: profile.botId,
+                            target: profile.target,
+                            gatewayId: profile.gatewayId,
+                            id: null,
+                            profile,
+                          })
+                        }
+                        onUsage={() => push({ ...profile, page: "usage" })}
+                        onFiles={() => push({ ...profile, page: "files" })}
+                        onDelete={(name) =>
+                          nav.dispatch(StackActions.push("deleteBot", { bot: profileBot, name }))
+                        }
+                        tasks={{
+                          seen,
+                          now,
+                          onOpen: (key) => selectTask({ botId: profile.botId, key }),
+                          onNew: canWrite(state.connection)
+                            ? () => newForBot(profile.botId)
+                            : undefined,
+                          onAll: () =>
+                            split
+                              ? pushLeft({ name: "bot", botId: profile.botId })
+                              : push({ name: "bot", botId: profile.botId }),
+                        }}
+                      />
+                    )),
+                  navigation,
+                );
+              }}
+            </Stack.Screen>
+            <Stack.Screen name="routines" options={paneOptions}>
+              {({ navigation, route }) => {
+                const place = route.params;
+                const routineBot = state.bots.find((each) => each.id === place.botId);
+                return screen(
+                  (focused) =>
+                    routineBot && (
+                      <Routines
+                        state={state}
+                        bot={routineBot}
+                        id={place.id}
+                        now={now}
+                        onBack={() => navigation.goBack()}
+                        {...(place.profile ? { listBackLabel: "Back to profile" } : {})}
+                        covered={!focused}
+                        onRoutine={(id, botId) =>
+                          push({ ...place, id, ...(botId ? { botId } : {}) })
+                        }
+                        onTask={(task) =>
+                          push({
+                            name: "task",
+                            botId: task.botId,
+                            key: task.key,
+                            from: "routines",
+                            routine: place,
+                          })
+                        }
+                      />
+                    ),
+                  navigation,
+                );
+              }}
+            </Stack.Screen>
+            <Stack.Screen name="settings" options={FORM_SHEET}>
+              {({ navigation }) =>
+                screen(
+                  () => (
+                    <Settings
+                      onStack
+                      appearance={appearance}
                       state={state}
                       now={now}
-                      left={0}
-                      rail={false}
-                      onBack={goBack}
+                      visible
+                      layout={panes(shape)}
+                      onClose={() => navigation.goBack()}
+                      onOpenBot={(botId) => goTo(mainRoute(state, botId))}
                     />
-                  ) : profile.page === "files" ? (
-                    <TaskInfo
-                      bot={profileBot}
+                  ),
+                  navigation,
+                )
+              }
+            </Stack.Screen>
+            <Stack.Screen name="newBot" options={FULL_SCREEN}>
+              {({ navigation }) =>
+                screen(
+                  () => (
+                    <NewBotSheet
+                      onStack
                       state={state}
-                      opened={profile}
-                      transcript={undefined}
-                      left={0}
-                      ownScreen
-                      onClose={goBack}
-                      onPreviewChat={undefined}
-                    />
-                  ) : (
-                    <BotProfile
-                      bot={profileBot}
-                      state={state}
-                      stamp={profile}
-                      left={0}
-                      rail={false}
-                      reader={readProfile}
-                      visible={focused && !settingsOpen}
-                      {...withLabel(
-                        {
-                          task: "Back to chat",
-                          new: "Back to chat",
-                          home: TASK_WORDS.back,
-                        }[below(navigation.getState().routes, route.key)?.name as string],
-                      )}
-                      onBack={goBack}
-                      onRoutines={() =>
-                        push({
-                          name: "routines",
-                          botId: profile.botId,
-                          target: profile.target,
-                          gatewayId: profile.gatewayId,
-                          id: null,
-                          profile,
-                        })
-                      }
-                      onUsage={() => push({ ...profile, page: "usage" })}
-                      onFiles={() => push({ ...profile, page: "files" })}
-                      onDelete={(name) =>
-                        nav.dispatch(StackActions.push("deleteBot", { bot: profileBot, name }))
-                      }
-                      tasks={{
-                        seen,
-                        now,
-                        onOpen: (key) => selectTask({ botId: profile.botId, key }),
-                        onNew: canWrite(state.connection)
-                          ? () => newForBot(profile.botId)
-                          : undefined,
-                        onAll: () => push({ name: "bot", botId: profile.botId }),
+                      draftState={botDraft}
+                      onClose={() => navigation.goBack()}
+                      {...(engine &&
+                        !sample && {
+                          onImport: () => navigation.dispatch(StackActions.replace("import")),
+                        })}
+                      onCreated={(botId, ask) => {
+                        setupAsks.created(botId, ask);
+                        setKeptBot(keptAfterOpening(state, keptBot, botId));
+                        goTo(mainRoute(state, botId));
                       }}
                     />
-                  )),
-                navigation,
-              );
-            }}
-          </Stack.Screen>
-          <Stack.Screen name="routines">
-            {({ navigation, route }) => {
-              const place = route.params;
-              const routineBot = state.bots.find((each) => each.id === place.botId);
-              return screen(
-                (focused) =>
-                  routineBot && (
-                    <Routines
+                  ),
+                  navigation,
+                )
+              }
+            </Stack.Screen>
+            <Stack.Screen name="import" options={FORM_SHEET}>
+              {({ navigation }) =>
+                screen(
+                  () => (
+                    <ImportSheet
+                      onStack
                       state={state}
-                      bot={routineBot}
-                      id={place.id}
-                      now={now}
-                      onBack={() => navigation.goBack()}
-                      {...(place.profile ? { listBackLabel: "Back to profile" } : {})}
-                      covered={!focused}
-                      onRoutine={(id, botId) => push({ ...place, id, ...(botId ? { botId } : {}) })}
-                      onTask={(task) =>
-                        push({
-                          name: "task",
-                          botId: task.botId,
-                          key: task.key,
-                          from: "routines",
-                          routine: place,
-                        })
+                      onClose={(open) =>
+                        open === null ? navigation.goBack() : goTo(mainRoute(state, open))
                       }
                     />
                   ),
-                navigation,
-              );
-            }}
-          </Stack.Screen>
-          <Stack.Screen name="settings" options={FORM_SHEET}>
-            {({ navigation }) =>
-              screen(
-                () => (
-                  <Settings
-                    onStack
-                    appearance={appearance}
-                    state={state}
-                    now={now}
-                    visible
-                    layout={panes(shape)}
-                    onClose={() => navigation.goBack()}
-                    onOpenBot={(botId) => jump(nav, mainRoute(state, botId))}
-                  />
-                ),
-                navigation,
-              )
-            }
-          </Stack.Screen>
-          <Stack.Screen name="newBot" options={FULL_SCREEN}>
-            {({ navigation }) =>
-              screen(
-                () => (
-                  <NewBotSheet
-                    onStack
-                    state={state}
-                    draftState={botDraft}
-                    onClose={() => navigation.goBack()}
-                    {...(engine &&
-                      !sample && {
-                        onImport: () => navigation.dispatch(StackActions.replace("import")),
-                      })}
-                    onCreated={(botId, ask) => {
-                      setupAsks.created(botId, ask);
-                      setKeptBot(keptAfterOpening(state, keptBot, botId));
-                      jump(nav, mainRoute(state, botId));
-                    }}
-                  />
-                ),
-                navigation,
-              )
-            }
-          </Stack.Screen>
-          <Stack.Screen name="import" options={FORM_SHEET}>
-            {({ navigation }) =>
-              screen(
-                () => (
-                  <ImportSheet
-                    onStack
-                    state={state}
-                    onClose={(open) =>
-                      open === null ? navigation.goBack() : jump(nav, mainRoute(state, open))
-                    }
-                  />
-                ),
-                navigation,
-              )
-            }
-          </Stack.Screen>
-          {/* Its own screen, not the profile's: the bot leaves the list at `bot.remove`, before its
+                  navigation,
+                )
+              }
+            </Stack.Screen>
+            {/* Its own screen, not the profile's: the bot leaves the list at `bot.remove`, before its
               folder's purge answers, and the sheet has to stay to say how that went. */}
-          <Stack.Screen name="deleteBot" options={FORM_SHEET}>
-            {({ navigation, route }) =>
-              screen(
-                () => (
-                  <DeleteBotSheet
-                    key={route.params.bot.id}
-                    bot={route.params.bot}
-                    name={route.params.name}
-                    state={state}
-                    onClose={() => navigation.goBack()}
-                    onStack={{
-                      short: () => navigation.setOptions({ sheetAllowedDetents: "fitToContents" }),
-                    }}
-                  />
-                ),
-                navigation,
-              )
-            }
-          </Stack.Screen>
-        </Stack.Navigator>
-      </NavigationContainer>
-      {!settingsOnStack && shown.name === "home" && (
+            <Stack.Screen name="deleteBot" options={FORM_SHEET}>
+              {({ navigation, route }) =>
+                screen(
+                  () => (
+                    <DeleteBotSheet
+                      key={route.params.bot.id}
+                      bot={route.params.bot}
+                      name={route.params.name}
+                      state={state}
+                      onClose={() => navigation.goBack()}
+                      onStack={{
+                        short: () =>
+                          navigation.setOptions({ sheetAllowedDetents: "fitToContents" }),
+                      }}
+                    />
+                  ),
+                  navigation,
+                )
+              }
+            </Stack.Screen>
+          </Stack.Navigator>
+        </NavigationContainer>
+      </View>
+      {!settingsOnStack && show.list === "home" && (
         <Settings
           appearance={appearance}
           state={state}
           now={now}
           visible={settingsOpen}
-          layout={panes(shape)}
+          layout={layout}
           fullScreen={shape?.hasHinge === true}
           onClose={() => setSettingsOpen(false)}
-          onOpenBot={(botId) => jump(nav, mainRoute(state, botId))}
+          onOpenBot={(botId) => goTo(mainRoute(state, botId))}
         />
       )}
     </View>

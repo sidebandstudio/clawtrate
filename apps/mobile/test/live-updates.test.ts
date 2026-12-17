@@ -27,6 +27,7 @@ import { DETAIL_SHOWN_CHARS } from "../../../packages/ui/src/strip-detail.ts";
 import { createDrafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { homeModel } from "../src/lists.ts";
+import { panesFor, statusPane } from "../src/navigation.ts";
 import { CONVERSATION_WORDS } from "../src/presentation/conversation-words.ts";
 import { GATEWAY_APPEARANCE, gatewayState } from "../src/presentation/gateway-state.ts";
 import {
@@ -437,8 +438,10 @@ describe("F-665: iPhone connection notices keep the conversation readable", () =
   });
 
   it("shows one strip above the transcript when the task list and chat are side by side", () => {
+    const show = panesFor({ name: "new", botId: BOT.id, key: KEY }, true);
+    expect(show).toEqual({ list: "bot", chat: "task" });
     const shown = reconnecting();
-    const listHeader = draw(() => Top({ state: shown, showStatus: false }));
+    const listHeader = draw(() => Top({ state: shown, showStatus: statusPane(show) === "list" }));
     const conversation = draw(chat(shown));
     const isStrip = (element: Element) => element.type === "StatusStrip";
     expect(all(listHeader, isStrip)).toHaveLength(0);
@@ -506,8 +509,9 @@ describe("F-665: iPhone connection notices keep the conversation readable", () =
   });
 
   it("puts the one notice and its retry in Task info beside the task list", () => {
+    const split = panesFor({ name: "new", botId: BOT.id, key: KEY }, true);
     const shown = withTask(connected(), unsubscribed());
-    const listHeader = draw(() => Top({ state: shown, showStatus: false }));
+    const listHeader = draw(() => Top({ state: shown, showStatus: statusPane(split) === "list" }));
     state.slots.length = 0;
     const more = byId(draw(chat(withTask(connected(), transcript()))), "chat-more");
     (more?.props.onChoose as (event: unknown) => void)({

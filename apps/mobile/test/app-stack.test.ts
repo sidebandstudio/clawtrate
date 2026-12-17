@@ -1,5 +1,5 @@
-import { createStore, initialState, type Bot, type Task } from "@clawtrate/core";
-import { createElement, useState, type ComponentProps } from "react";
+import { createStore, gatewayStamp, initialState, type Bot, type Task } from "@clawtrate/core";
+import { createElement, useContext, useState, type ComponentProps } from "react";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EngineSocket } from "@clawtrate/engine-client";
@@ -8,7 +8,9 @@ import { engineCodes } from "../src/engine-join.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
 import { App } from "../src/App.tsx";
 import { SwipeBack } from "../src/components/SwipeBack.tsx";
+import { ThreadLinksContext } from "../src/thread-links.ts";
 import type { Tap } from "../src/host/push.ts";
+import type { WindowShape } from "../src/presentation/panes.ts";
 import type { Chat } from "../src/screens/Chat.tsx";
 import type { Home } from "../src/screens/Home.tsx";
 import type { BotProfile } from "../src/screens/BotProfile.tsx";
@@ -16,13 +18,16 @@ import type { BotTasks } from "../src/screens/BotTasks.tsx";
 import type { Search } from "../src/screens/Search.tsx";
 import type { NewTask } from "../src/screens/NewTask.tsx";
 import type { Routines } from "../src/screens/Routines.tsx";
+import type { ConversationList } from "../src/screens/ConversationList.tsx";
 import { front } from "./navigation-native.ts";
+import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 
 const drafts = createDrafts(memoryStorage());
 const work = { follow: vi.fn(), unfollow: vi.fn() };
 const client = { store: createStore(initialState) };
 
 const native = vi.hoisted(() => ({
+  shape: null as WindowShape | null,
   read: vi.fn(),
   appChanged: null as ((status: string) => void) | null,
   /** The runtime's cancel: true when the code page stays to say the code went. */
@@ -101,7 +106,7 @@ vi.mock("../src/runtime.ts", async () => ({
 }));
 vi.mock("../src/window-shape.tsx", () => ({
   WindowShapeProvider: "WindowShapeProvider",
-  useWindowShape: () => null,
+  useWindowShape: () => native.shape,
 }));
 vi.mock("../src/screens/Connect.tsx", () => ({
   Protocol: "Protocol",
@@ -120,6 +125,9 @@ vi.mock("../src/screens/Home.tsx", () => ({
   Home: ({
     work,
     firstBot,
+    besideChat,
+    selectedKey,
+    onOpenBeside,
     onOpenBot,
     onOpenChat,
     onNewBot,
@@ -132,6 +140,9 @@ vi.mock("../src/screens/Home.tsx", () => ({
       onPress: () => onOpenBot("spruce"),
       work,
       firstBot,
+      besideChat,
+      selectedKey,
+      onOpenBeside,
       onOpenChat,
       onNewBot,
       onSearch,
@@ -143,13 +154,17 @@ vi.mock("../src/screens/Home.tsx", () => ({
 vi.mock("../src/screens/BotTasks.tsx", () => ({
   BotTasks: ({
     onOpenTask,
+    onOpenMain,
     onBack,
     backLabel,
     onRoutines,
     onProfile,
+    openKey,
   }: ComponentProps<typeof BotTasks>) =>
     createElement("BotTasks", {
       onPress: () => onOpenTask(first.key),
+      onOpenMain,
+      openKey,
       onBack,
       backLabel,
       onRoutines,
@@ -178,8 +193,11 @@ vi.mock("../src/screens/Chat.tsx", () => ({
     onOpenTask,
     setupAsk,
     onTasks,
+    onInfo,
+    sidebar,
   }: ComponentProps<typeof Chat>) => {
     const [place] = useState(() => ({}));
+    const links = useContext(ThreadLinksContext);
     // A page inside the chat that swipes back on its own, as Task info does.
     const [inner, setInner] = useState(false);
     return createElement(
@@ -192,6 +210,19 @@ vi.mock("../src/screens/Chat.tsx", () => ({
         backLabel,
         onBack,
         onTasks,
+        onInfo: () => onInfo?.(gatewayStamp(client.store.get().connection)),
+        onFile: () =>
+          onInfo?.(gatewayStamp(client.store.get().connection), {
+            source: "attachment",
+            name: "Notes.md",
+            mimeType: "text/markdown",
+            size: 2,
+            artifactId: "notes",
+            drawnOn: { ...gatewayStamp(client.store.get().connection), connectedAt: 1 },
+          }),
+        sidebarHidden: sidebar?.hidden,
+        onToggleSidebar: sidebar?.toggle,
+        onTaskLink: links?.open,
         onInner: () => setInner(!inner),
         onPress: () => onOpenTask?.({ key: second.key, botId: second.botId, runId: null }),
         onOpenFirst: () => onOpenTask?.({ key: first.key, botId: first.botId, runId: "run-1" }),
@@ -200,6 +231,22 @@ vi.mock("../src/screens/Chat.tsx", () => ({
         createElement(SwipeBack, { page: "inner", onBack: () => setInner(false), children: null }),
     );
   },
+  NoChat: "NoChat",
+}));
+vi.mock("../src/screens/ConversationList.tsx", () => ({
+  ConversationList: ({
+    selectedKey,
+    onOpen,
+    onBack,
+    onTaskGone,
+  }: ComponentProps<typeof ConversationList>) =>
+    createElement("ConversationList", {
+      selectedKey,
+      onBack,
+      onTaskGone,
+      onPress: () => onOpen({ key: first.key, botId: first.botId }),
+      onOpenMain: () => onOpen({ key: mainKey, botId: first.botId }),
+    }),
 }));
 vi.mock("../src/screens/NewTask.tsx", () => ({
   NewTask: ({ onBack, onCreated }: ComponentProps<typeof NewTask>) =>
@@ -272,7 +319,8 @@ async function draw() {
   return renderer;
 }
 
-function shell() {
+function shell(shape: WindowShape | null = null) {
+  native.shape = shape;
   client.store.set({
     ...initialState,
     connection: { ...initialState.connection, status: "connected" },
@@ -295,6 +343,7 @@ async function back(root: ReactTestInstance) {
 
 afterEach(async () => {
   await act(async () => trees.splice(0).forEach((tree) => tree.unmount()));
+  native.shape = null;
   client.store.set(initialState);
   native.cancelSetup.mockClear();
   native.launchTap = null;
@@ -711,4 +760,204 @@ it("F-507: background cuts an active join short after its hello, once, and the c
   } finally {
     native.cancelSetup.mockImplementation(async () => {});
   }
+});
+
+const duo: WindowShape = {
+  width: 800,
+  height: 850,
+  sizeClass: "regular",
+  hasHinge: true,
+  verticalBarEdge: "none",
+  safeArea: { top: 0, bottom: 0, left: 0, right: 0 },
+  regions: [],
+};
+
+/** A left-pane page's own swipe back, from `x`. */
+async function goBack(page: ReactTestInstance, x = 8) {
+  const swipe = await startSwipe(page, { x });
+  expect(swipe.captured).toBe(true);
+  await swipe.move(225, 300);
+  await swipe.release(225);
+}
+
+it("F-005: unfolding keeps the first bot form in Home beside the empty chat", async () => {
+  const stamp = { gatewayId: "garden", target: 1, connectedAt: 2 };
+  client.store.set({
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      ...stamp,
+      engine: true,
+      status: "connected",
+      canWrite: true,
+      canAdmin: true,
+    },
+    discovery: { ...initialState.discovery, status: "ready", botsRead: stamp, tasksRead: stamp },
+  });
+  const renderer = await draw();
+  const home = () => host(renderer.root, "Home")[0]!.props;
+  await act(async () => home().firstBot.first.patch({ name: "Spruce" }));
+  native.shape = duo;
+  await act(async () => renderer.update(createElement(App, {})));
+  expect(home().besideChat).toBe(true);
+  expect(home().firstBot.first.name).toBe("Spruce");
+  expect(host(renderer.root, "NoChat")).toHaveLength(1);
+});
+
+it("F-553: opening a task on the open Duo keeps Home beside the chat", async () => {
+  native.shape = duo;
+  const { root } = await engineHome();
+  const home = () => host(root, "Home")[0]!.props.work;
+  await act(async () => home().open(home().all.find((row: Task) => row.key === first.key)));
+  expect(host(root, "Chat")[0]!.props.name).toBe(first.key);
+  expect(host(root, "Home")).toHaveLength(1);
+  expect(host(root, "ConversationList")).toHaveLength(0);
+  expect(host(root, "Home")[0]!.props.selectedKey).toBe(first.key);
+  await act(async () => home().open(home().recent[0]));
+  expect(host(root, "Chat")[0]!.props.name).toBe(second.key);
+  expect(host(root, "Home")[0]!.props.selectedKey).toBe(second.key);
+});
+
+it("F-553: selecting a result after unfolding Search opens it beside Home", async () => {
+  const renderer = await engineHome();
+  const { root } = renderer;
+  await press(host(root, "Home")[0]!, "onSearch");
+  native.shape = duo;
+  await act(async () => renderer.update(createElement(App, {})));
+  await press(host(root, "Search")[0]!);
+  expect(host(root, "Home")[0]?.props.selectedKey).toBe(first.key);
+  expect(host(root, "Chat")[0]?.props.name).toBe(first.key);
+});
+
+it("F-555: folding and rotating keep the chat and restore the left stack in order", async () => {
+  native.shape = duo;
+  const renderer = await engineHome();
+  const { root } = renderer;
+  const chat = () => host(root, "Chat")[0]!;
+  const change = async (shape: WindowShape) => {
+    native.shape = shape;
+    await act(async () => renderer.update(createElement(App, {})));
+  };
+  await press(host(root, "Home")[0]!);
+  await act(async () => host(root, "Home")[0]!.props.work.toggle());
+  await press(host(root, "ConversationList")[0]!);
+  expect(chat().props.name).toBe(first.key);
+  const place = chat().props.place;
+  await press(chat(), "onTasks");
+  expect(host(root, "BotTasks")[0]!.props.openKey).toBe(first.key);
+  await press(chat(), "onToggleSidebar");
+  expect(chat().props.sidebarHidden).toBe(true);
+  await press(chat(), "onInfo");
+  expect(chat().props.sidebarHidden).toBe(false);
+  const info = host(root, "TaskInfo")[0]!;
+  expect(info.props.task.key).toBe(first.key);
+  await press(chat(), "onFile");
+  const file = host(root, "TaskInfo")[1]!;
+  expect(file.props.attachment.name).toBe("Notes.md");
+  const visible = () => {
+    for (let node = file.parent; node; node = node.parent)
+      if (node.props.accessibilityElementsHidden) return false;
+    return true;
+  };
+  expect(visible()).toBe(true);
+  await change({ ...duo, sizeClass: "compact", width: 466 });
+  expect(visible()).toBe(false);
+  expect(chat().props.sidebarHidden).toBeUndefined();
+  expect(chat().props.place).toBe(place);
+  await change({
+    ...duo,
+    width: 932,
+    height: 678,
+    regions: [{ kind: "division", x: 466, y: 0, width: 0, height: 678 }],
+  });
+  await change(duo);
+  expect(visible()).toBe(true);
+  await press(file, "onClose");
+  await press(info, "onClose");
+  await press(host(root, "BotTasks")[0]!, "onBack");
+  expect(host(root, "BotTasks")).toHaveLength(0);
+  expect(host(root, "ConversationList")[0]!.props.selectedKey).toBe(first.key);
+  await goBack(swipeHandlers(root)[0]!);
+  expect(host(root, "ConversationList")).toHaveLength(0);
+  expect(chat().props.place).toBe(place);
+  await change({ ...duo, sizeClass: "compact", width: 466 });
+  await back(root);
+  expect(host(root, "Chat")).toHaveLength(0);
+  await change(duo);
+  expect(chat().props.name).toBe(first.key);
+});
+
+it("F-553: Open beside keeps the right task mounted while reading another", async () => {
+  native.shape = duo;
+  const { root } = await engineHome();
+  const home = () => host(root, "Home")[0]!.props;
+  await act(async () => home().work.open(home().work.recent[0]));
+  const chat = host(root, "Chat")[0]!;
+  await act(async () => home().onOpenBeside(first));
+  expect(host(root, "Chat").map((node) => node.props.name)).toEqual([first.key, second.key]);
+  await press(host(root, "Chat")[0]!, "onBack");
+  expect(host(root, "Chat")).toEqual([chat]);
+});
+
+it("F-696: archiving the open task from All tasks leaves the list beside the empty pane", async () => {
+  native.shape = duo;
+  const { root } = await engineHome();
+  await act(async () => host(root, "Home")[0]!.props.work.toggle());
+  const list = () => host(root, "ConversationList")[0]!;
+  await press(list());
+  expect(list().props.selectedKey).toBe(first.key);
+  await act(async () => list().props.onTaskGone(first.key));
+  expect(list().props.selectedKey).toBeNull();
+  expect(host(root, "Chat")).toHaveLength(0);
+  expect(host(root, "NoChat")).toHaveLength(1);
+});
+
+it("F-671: a task link selects the same conversation as its row on the open Duo", async () => {
+  const { root } = await shell(duo);
+  const gatewayId = "a".repeat(64);
+  await act(async () => {
+    const state = client.store.get();
+    const connection = { ...state.connection, gatewayId };
+    client.store.set({
+      ...state,
+      connection,
+      discovery: {
+        ...state.discovery,
+        tasksRead: { ...gatewayStamp(connection), connectedAt: connection.connectedAt },
+      },
+    });
+  });
+  const chat = () => host(root, "Chat")[0]!;
+  const list = () => host(root, "ConversationList")[0]!;
+  await press(host(root, "Home")[0]!);
+  await press(list());
+  expect(list().props.selectedKey).toBe(first.key);
+  await press(list(), "onOpenMain");
+  await act(async () => chat().props.onTaskLink({ gateway: gatewayId, key: first.key }));
+  expect(list().props.selectedKey).toBe(first.key);
+  expect(chat().props.name).toBe(first.key);
+});
+
+it("uses the Duo chat pane's Back and leaves the adjacent list alone", async () => {
+  const { root } = await shell(duo);
+  await press(host(root, "Home")[0]!);
+  expect(host(root, "Chat")[0]!.props.name).toBe(mainKey);
+  const list = () => host(root, "ConversationList")[0]!;
+  const chat = () => host(root, "Chat")[0]!;
+  expect(list().props.selectedKey).toBe(mainKey);
+  const place = chat().props.place;
+  await press(chat(), "onToggleSidebar");
+  expect(chat().props.sidebarHidden).toBe(true);
+  expect(chat().props.place).toBe(place);
+  await press(chat(), "onToggleSidebar");
+  expect(chat().props.sidebarHidden).toBe(false);
+  await press(list());
+  expect(list().props.selectedKey).toBe(first.key);
+  await press(list(), "onOpenMain");
+  expect(host(root, "Chat")[0]!.props.name).toBe(mainKey);
+  await press(list());
+  await back(root);
+  expect(host(root, "Chat")).toHaveLength(0);
+  expect(host(root, "NoChat")).toHaveLength(1);
+  expect(host(root, "Home")).toHaveLength(1);
 });
