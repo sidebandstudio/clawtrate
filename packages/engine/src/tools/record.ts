@@ -5,7 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { mark } from "@clawtrate/agents";
 import { clockTime, createCheckIn, lineZone, nameFrom } from "../checkins/commands.ts";
 import { BOT_MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
-import type { CheckIn } from "../checkins/state.ts";
+import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
 import { TASK_ONLY } from "../turns/task-result.ts";
@@ -70,8 +70,7 @@ const oneLine = (text: string): string =>
     .replace(/[\p{Cc}\p{Cf}]/gu, "")
     .trim();
 
-/** A bot holds at most this many check-ins it scheduled itself. */
-export const MAX_BOT_CHECKINS = 10;
+export { MAX_BOT_CHECKINS };
 /**
  * The values a cron field of numbers (minute or hour) takes, from 0 to `max`. A part it cannot read
  * is taken as every value, so the gap it gives is never longer than the real one.

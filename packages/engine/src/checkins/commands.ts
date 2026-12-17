@@ -18,7 +18,14 @@ import type {
   StateView,
 } from "../types.ts";
 import { BOT_MIN_EVERY_MS, nextRun, parseSchedule, slotToFire, type Schedule } from "./schedule.ts";
-import type { CheckIn, CheckInRun, CheckInTarget, RunStatus } from "./state.ts";
+import {
+  MAX_BOT_CHECKINS,
+  REMOVED_KEEP_MS,
+  type CheckIn,
+  type CheckInRun,
+  type CheckInTarget,
+  type RunStatus,
+} from "./state.ts";
 
 /** A check-in's name is at most this many characters, as a person sees them. */
 export const CHECKIN_NAME_MAX_CHARS = 80;
@@ -256,6 +263,18 @@ function checkInOf(state: StateView, command: Command): CheckIn | undefined {
 }
 
 const GONE = { refused: "That routine does not exist." };
+/** Why a put-back is refused once the routine is no longer kept: purged, or past its hour. */
+const NOT_KEPT = { refused: "That routine can't be put back." };
+
+/**
+ * Whether an Undo's change has been superseded: `ifChange` names the pause, resume or delete it
+ * undoes (the id that change made), and anything since, the same state come back included, makes
+ * it another change. An Undo that names none, as an older app's, is not held to one.
+ */
+const superseded = (state: StateView, checkInId: string, command: Command): boolean => {
+  const { ifChange } = command.payload;
+  return typeof ifChange === "string" && state.changeOf(checkInId) !== ifChange;
+};
 
 /** The next run of a check-in that has just fired at `due`: none left for a `once`. */
 const afterFiring = (checkIn: CheckIn, at: number): number | null =>
@@ -329,7 +348,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const given = fieldsOf(command.payload, true);
     if (typeof given === "string") return { refused: given };
     if (Object.keys(given).length === 0) return NOTHING;
-    const fields: Payload = { ...given };
+    // An edit is a change of its own: an Undo of an earlier pause, resume or delete does nothing.
+    const fields: Payload = { ...given, changeId: null };
     if (given.schedule !== undefined && checkIn.enabled) {
       const next = firstRun(given.schedule, command.at);
       if (typeof next === "string") return { refused: next };
@@ -338,10 +358,14 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     return { events: [changed(checkIn, fields)], effects: [] };
   },
 
-  "checkin.enable"(state, command) {
+  /**
+   * `ifChange`, optional: an Undo of a pause, which does nothing once that pause is superseded.
+   * The id this change makes is the receipt's `made`, for an Undo of it.
+   */
+  "checkin.enable"(state, command, newId) {
     const checkIn = checkInOf(state, command);
     if (checkIn === undefined) return GONE;
-    if (checkIn.enabled) return NOTHING;
+    if (checkIn.enabled || superseded(state, checkIn.id, command)) return NOTHING;
     if (!ready(state, checkIn.botId)) return { refused: notReady(state, checkIn.botId) };
     if (!isOffered(state.bot(checkIn.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     const { schedule } = checkIn;
@@ -350,27 +374,93 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     }
     const next = firstRun(checkIn.schedule, command.at);
     if (typeof next === "string") return { refused: next };
-    const fields = { enabled: true, pausedReason: null, nextRunAt: next };
+    const fields = { enabled: true, pausedReason: null, nextRunAt: next, changeId: newId() };
     return { events: [changed(checkIn, fields)], effects: [] };
   },
 
-  "checkin.disable"(state, command) {
+  /**
+   * `pausedReason`, optional: `imported` puts back a routine that came over with its bot, turned on
+   * and then put back by Undo, as it was; any other value, or none, is the person's pause.
+   * `ifChange`, optional: an Undo of a resume, which does nothing once that resume is superseded.
+   * The id this change makes is the receipt's `made`, for an Undo of it.
+   */
+  "checkin.disable"(state, command, newId) {
     const checkIn = checkInOf(state, command);
     if (checkIn === undefined) return GONE;
-    if (!checkIn.enabled) return NOTHING;
-    const fields = { enabled: false, pausedReason: "person", nextRunAt: null };
+    if (!checkIn.enabled || superseded(state, checkIn.id, command)) return NOTHING;
+    const reason = command.payload.pausedReason === "imported" ? "imported" : "person";
+    const fields = { enabled: false, pausedReason: reason, nextRunAt: null, changeId: newId() };
     return { events: [changed(checkIn, fields)], effects: [] };
   },
 
-  "checkin.remove"(state, command) {
+  /** Kept for an hour to be put back. The id this delete makes is the receipt's `made`. */
+  "checkin.remove"(state, command, newId) {
     const checkIn = checkInOf(state, command);
     if (checkIn === undefined) return GONE;
     // An imported one keeps its source, so the next import leaves it out.
     const source = checkIn.sourceId === null ? {} : { sourceId: checkIn.sourceId };
+    const changeId = newId();
     return {
-      events: [{ kind: "checkin.removed", payload: { checkInId: checkIn.id, ...source } }],
+      events: [
+        { kind: "checkin.removed", payload: { checkInId: checkIn.id, changeId, ...source } },
+      ],
       effects: [],
     };
+  },
+
+  /**
+   * Puts back a routine the person deleted within the hour, with its runs, as it was. One that was
+   * on runs next from now: what fell due while it was deleted is not run. One whose bot is removed
+   * comes back stopped, as that bot's others are, and starts again with them when the bot is back;
+   * one its bot's removal paused, whose bot came back meanwhile, starts again.
+   * One the bot scheduled is refused while the bot already holds as many as it may. `ifChange`,
+   * optional: the delete it undoes, which does nothing once superseded (put back and deleted
+   * again). The id this put-back makes is the receipt's `made`.
+   */
+  "checkin.restore"(state, command, newId) {
+    const id = text(command.payload, "checkInId");
+    const checkIn = id === undefined ? undefined : state.removedCheckIn(id);
+    const removedAt = id === undefined ? undefined : state.removedAt(id);
+    if (checkIn === undefined || removedAt === undefined) return NOT_KEPT;
+    // Past its hour it can't be put back, whether or not the scheduler has purged it yet.
+    if (command.at >= removedAt + REMOVED_KEEP_MS) return NOT_KEPT;
+    if (superseded(state, checkIn.id, command)) return NOTHING;
+    if (checkIn.madeBy === "bot" && state.botMadeCheckIns(checkIn.botId) >= MAX_BOT_CHECKINS) {
+      const name = state.bot(checkIn.botId)?.name ?? "This bot";
+      return {
+        refused: `${name} has already set up ${MAX_BOT_CHECKINS} routines, the most it can.`,
+      };
+    }
+    const botRemoved = state.bot(checkIn.botId)?.status === "removed";
+    // One its bot's removal paused, whose bot came back while it was deleted, starts again as the
+    // bot's others did then.
+    const resumes = checkIn.pausedReason === "bot-removed" && !botRemoved;
+    const on = checkIn.enabled || resumes;
+    const next = on && !botRemoved ? nextRun(checkIn.schedule, command.at) : null;
+    const fields: Payload = !on
+      ? {}
+      : botRemoved
+        ? { enabled: false, pausedReason: "bot-removed", nextRunAt: null }
+        : resumes
+          ? next === null
+            ? {}
+            : { enabled: true, pausedReason: null, nextRunAt: next }
+          : next === null
+            ? { enabled: false, nextRunAt: null }
+            : { nextRunAt: next };
+    fields.changeId = newId();
+    const source = checkIn.sourceId === null ? {} : { sourceId: checkIn.sourceId };
+    return {
+      events: [{ kind: "checkin.restored", payload: { checkInId: checkIn.id, fields, ...source } }],
+      effects: [],
+    };
+  },
+
+  /** The scheduler's: a routine deleted more than an hour before goes for good, with its runs. */
+  "checkin.purge"(state, command) {
+    const id = text(command.payload, "checkInId");
+    if (id === undefined || state.removedCheckIn(id) === undefined) return NOTHING;
+    return { events: [{ kind: "checkin.purged", payload: { checkInId: id } }], effects: [] };
   },
 
   /** Runs it now, once, and leaves its schedule where it was. */
