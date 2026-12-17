@@ -75,6 +75,11 @@
   margin: 0;
 }
 
+/* On a routine's page its header stays at the top too: the band stays under it. */
+.r-view:has(.r-titles) .r-notice-band {
+  top: var(--header-height);
+}
+
 /* View switch */
 .r-seg {
   display: inline-flex;

@@ -7,10 +7,20 @@
 // later, and waited for by the page's own assertions.
 
 import { expect, test, type Page } from "@playwright/test";
-import type { Routine, RoutineRuns, RoutineSchedule } from "../packages/core/src/index.ts";
+import type {
+  Routine,
+  RoutineRuns,
+  RoutineSchedule,
+} from "../packages/core/src/index.ts";
 import { fieldsOf } from "../packages/core/src/index.ts";
 import { zonedTime } from "../packages/ui/src/routines/schedule.ts";
-import { schedule, seedBot, seedCommand, seedRoutine, seedTask } from "./seed.ts";
+import {
+  schedule,
+  seedBot,
+  seedCommand,
+  seedRoutine,
+  seedTask,
+} from "./seed.ts";
 import { ownEngine } from "./own-engine.ts";
 
 const url = ownEngine();
@@ -19,15 +29,24 @@ const NY = "America/New_York";
 test.use({ timezoneId: NY, locale: "en-US" });
 
 /** Weekdays at 8:00 in New York. */
-const WEEKDAYS: RoutineSchedule = schedule({ kind: "cron", expr: "0 8 * * 1-5", tz: NY });
+const WEEKDAYS: RoutineSchedule = schedule({
+  kind: "cron",
+  expr: "0 8 * * 1-5",
+  tz: NY,
+});
 const HOURLY: RoutineSchedule = schedule({ kind: "every", everyMs: 3_600_000 });
 /** Every five minutes, its first run `inMs` from now: the engine's next tick fires it. */
 const dueIn = (inMs: number): RoutineSchedule =>
-  schedule({ kind: "every", everyMs: 300_000, anchorMs: Date.now() - 300_000 + inMs });
+  schedule({
+    kind: "every",
+    everyMs: 300_000,
+    anchorMs: Date.now() - 300_000 + inMs,
+  });
 
 /** "Tue Nov 17, 8:00 AM", with "Today, " or "Tomorrow, " before it when it is: the page's words. */
 function spelled(ms: number, tz: string): string {
-  const day = (at: number) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(at);
+  const day = (at: number) =>
+    new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(at);
   const date = new Intl.DateTimeFormat("en-US", {
     timeZone: tz,
     weekday: "short",
@@ -45,7 +64,11 @@ function spelled(ms: number, tz: string): string {
   }).format(ms);
   const now = Date.now();
   const relative =
-    day(ms) === day(now) ? "Today, " : day(ms) === day(now + 86_400_000) ? "Tomorrow, " : "";
+    day(ms) === day(now)
+      ? "Today, "
+      : day(ms) === day(now + 86_400_000)
+        ? "Tomorrow, "
+        : "";
   return `${relative}${date}, ${time}`;
 }
 
@@ -57,7 +80,8 @@ const botRow = (page: Page, name: string) =>
 /** A routine's message where its run went, as the task shows it. */
 const routineMessages = (page: Page, text: string) =>
   page.getByTestId("transcript").getByLabel(new RegExp(`^Routine: ${text}\\b`));
-const tasksOf = (page: Page, bot: string) => page.getByRole("list", { name: `${bot}'s tasks` });
+const tasksOf = (page: Page, bot: string) =>
+  page.getByRole("list", { name: `${bot}'s tasks` });
 
 async function openRoutines(page: Page): Promise<void> {
   await page.goto(url());
@@ -79,10 +103,17 @@ const readBack = (id: string) =>
   seedCommand<Routine | null>(url(), () => ({ type: "readRoutine", id }));
 /** A routine's newest runs, as the engine pages them. */
 const runsOf = (id: string, offset = 0) =>
-  seedCommand<RoutineRuns>(url(), () => ({ type: "readRoutineRuns", id, offset }));
+  seedCommand<RoutineRuns>(url(), () => ({
+    type: "readRoutineRuns",
+    id,
+    offset,
+  }));
 
 /** Another viewer's change of a routine's fields, as its editor saves it. */
-async function change(routine: Routine, edit: Partial<ReturnType<typeof fieldsOf>>) {
+async function change(
+  routine: Routine,
+  edit: Partial<ReturnType<typeof fieldsOf>>,
+) {
   const original = fieldsOf(routine);
   const answer = await seedCommand<{ status: string }>(url(), (stamp) => ({
     type: "updateRoutine",
@@ -96,7 +127,10 @@ async function change(routine: Routine, edit: Partial<ReturnType<typeof fieldsOf
 }
 
 /** Another viewer's switch, Run now or Delete: each names the list it was read from. */
-const act = (type: "setRoutineEnabled" | "runRoutineNow" | "removeRoutine", more: object) =>
+const act = (
+  type: "setRoutineEnabled" | "runRoutineNow" | "removeRoutine",
+  more: object,
+) =>
   seedCommand<{ status: string }>(url(), (stamp, state) => ({
     type,
     ...more,
@@ -116,15 +150,25 @@ test("F-191: the list shows each routine by its next run with its schedule in wo
     name: "Tally digest",
     schedule: WEEKDAYS,
   });
-  const paused = await seedRoutine(url(), { botId: quill, name: "Quill hourly", schedule: HOURLY });
-  expect((await act("setRoutineEnabled", { id: paused.id, enabled: false })).status).toBe("saved");
+  const paused = await seedRoutine(url(), {
+    botId: quill,
+    name: "Quill hourly",
+    schedule: HOURLY,
+  });
+  expect(
+    (await act("setRoutineEnabled", { id: paused.id, enabled: false })).status,
+  ).toBe("saved");
   await openRoutines(page);
   await expect(row(page, digest.name)).toContainText("8:00 AM");
   await expect(row(page, digest.name)).toContainText("Tally · Weekdays");
-  await expect(row(page, digest.name).locator(".r-row-main")).toHaveAccessibleName(
+  await expect(
+    row(page, digest.name).locator(".r-row-main"),
+  ).toHaveAccessibleName(
     /, Weekdays, next run (tomorrow|Mon|Tue|Wed|Thu|Fri|today) 8:00 AM, no runs yet$/,
   );
-  await expect(view(page).getByRole("region", { name: "Paused" })).toContainText(paused.name);
+  await expect(
+    view(page).getByRole("region", { name: "Paused" }),
+  ).toContainText(paused.name);
   await expect(row(page, paused.name)).toContainText("Quill · Every hour");
   // The engine's scheduler is always on; it runs while the app is open, and the view says so.
   await expect(view(page).getByTestId("scheduler-off")).toHaveCount(0);
@@ -160,14 +204,18 @@ test("F-188 F-353: a routine's page shows its instruction, when it runs in words
   await expect(facts).toContainText("New York");
   await expect(facts).not.toContainText(NY);
   // The engine's own next run, in the routine's zone, written out here rather than by the product.
-  await expect(view(page).getByTestId("routine-next")).toContainText(spelled(made.nextRunAt!, NY));
+  await expect(view(page).getByTestId("routine-next")).toContainText(
+    spelled(made.nextRunAt!, NY),
+  );
   // On the engine a run goes to its task and nowhere else: no delivery and no webhooks to name.
   await expect(facts).not.toContainText("Results");
   await expect(facts).not.toContainText("webhooks");
   await expect(view(page).getByTestId("routine-task")).toHaveText(
     "Runs in one task, made at its first run.",
   );
-  await expect(view(page).getByTestId("no-runs")).toContainText("No runs yet. The first is due");
+  await expect(view(page).getByTestId("no-runs")).toContainText(
+    "No runs yet. The first is due",
+  );
 });
 
 // On the engine a cron schedule always has a zone: one given none is kept in this computer's
@@ -188,7 +236,11 @@ test.describe(() => {
       name: "Yarrow no zone",
       schedule: schedule({ kind: "cron", expr: "0 9 * * *" }),
     });
-    expect(made.schedule).toMatchObject({ kind: "cron", expr: "0 9 * * *", tz: HERE });
+    expect(made.schedule).toMatchObject({
+      kind: "cron",
+      expr: "0 9 * * *",
+      tz: HERE,
+    });
     await openRoutines(page);
     await openPage(page, made.name);
     await expect(view(page).getByTestId("routine-facts")).toContainText(
@@ -212,38 +264,62 @@ test("live: a routine another viewer made shows", async ({ page }) => {
   const botId = await seedBot(url(), "Bramble");
   await openRoutines(page);
   await expect(view(page).getByTestId("new-routine")).toBeVisible();
-  const made = await seedRoutine(url(), { botId, name: "Bramble elsewhere", schedule: HOURLY });
+  const made = await seedRoutine(url(), {
+    botId,
+    name: "Bramble elsewhere",
+    schedule: HOURLY,
+  });
   await expect(row(page, made.name)).toBeVisible();
 });
 
 test("live: another viewer's rename shows, and its pause", async ({ page }) => {
   const botId = await seedBot(url(), "Nettle");
-  const made = await seedRoutine(url(), { botId, name: "Nettle before", schedule: HOURLY });
+  const made = await seedRoutine(url(), {
+    botId,
+    name: "Nettle before",
+    schedule: HOURLY,
+  });
   await openRoutines(page);
   await expect(row(page, made.name)).toBeVisible();
   await change(made, { name: "Nettle after" });
   await expect(row(page, "Nettle after")).toBeVisible();
   await expect(row(page, made.name)).toHaveCount(0);
-  expect((await act("setRoutineEnabled", { id: made.id, enabled: false })).status).toBe("saved");
-  await expect(view(page).getByRole("region", { name: "Paused" })).toContainText("Nettle after");
+  expect(
+    (await act("setRoutineEnabled", { id: made.id, enabled: false })).status,
+  ).toBe("saved");
+  await expect(
+    view(page).getByRole("region", { name: "Paused" }),
+  ).toContainText("Nettle after");
 });
 
 test("live: another viewer's delete takes the row away, and an open page says it was deleted", async ({
   page,
 }) => {
   const botId = await seedBot(url(), "Teasel");
-  const listed = await seedRoutine(url(), { botId, name: "Teasel listed", schedule: HOURLY });
-  const open = await seedRoutine(url(), { botId, name: "Teasel open", schedule: HOURLY });
+  const listed = await seedRoutine(url(), {
+    botId,
+    name: "Teasel listed",
+    schedule: HOURLY,
+  });
+  const open = await seedRoutine(url(), {
+    botId,
+    name: "Teasel open",
+    schedule: HOURLY,
+  });
   await openRoutines(page);
   await expect(row(page, listed.name)).toBeVisible();
-  expect((await act("removeRoutine", { id: listed.id })).status).toBe("removed");
+  expect((await act("removeRoutine", { id: listed.id })).status).toBe(
+    "removed",
+  );
   await expect(row(page, listed.name)).toHaveCount(0);
   await openPage(page, open.name);
   expect((await act("removeRoutine", { id: open.id })).status).toBe("removed");
   await expect(view(page).getByTestId("routine-deleted")).toContainText(
     "This routine was deleted.",
   );
-  await expect(view(page).getByRole("heading", { name: open.name })).toBeVisible();
+  await expect(
+    view(page).getByRole("heading", { name: open.name }),
+  ).toBeVisible();
   expect(await readBack(open.id)).toBeNull();
 });
 
@@ -251,7 +327,11 @@ test("a pause and a delete are said with Undo, and Undo puts each back: the dele
   page,
 }) => {
   const botId = await seedBot(url(), "Burnet");
-  const made = await seedRoutine(url(), { botId, name: "Burnet log", schedule: HOURLY });
+  const made = await seedRoutine(url(), {
+    botId,
+    name: "Burnet log",
+    schedule: HOURLY,
+  });
   await runNow(made.id);
   await expect.poll(async () => (await runsOf(made.id)).runs.length).toBe(1);
   await openRoutines(page);
@@ -260,20 +340,30 @@ test("a pause and a delete are said with Undo, and Undo puts each back: the dele
   await row(page, made.name).getByRole("switch").click();
   await expect(notice).toContainText("Paused “Burnet log”");
   await notice.getByRole("button", { name: "Undo" }).click();
-  await expect(page.getByTestId("b-announcer")).toHaveText("Put back “Burnet log”");
+  await expect(page.getByTestId("b-announcer")).toHaveText(
+    "Put back “Burnet log”",
+  );
   await expect.poll(async () => (await readBack(made.id))?.enabled).toBe(true);
   // Deleted from its row's menu at once, with no confirmation: the engine keeps it, so Undo is
   // offered and puts it back.
   await row(page, made.name).locator(".r-row-main").click({ button: "right" });
-  await page.getByRole("menu").getByRole("menuitem", { name: "Delete routine" }).click();
+  await page
+    .getByRole("menu")
+    .getByRole("menuitem", { name: "Delete routine" })
+    .click();
   await expect(page.getByTestId("routine-delete")).toHaveCount(0);
   await expect(row(page, made.name)).toHaveCount(0);
   expect(await readBack(made.id)).toBeNull();
   await expect(notice).toContainText("Deleted “Burnet log”");
   await notice.getByRole("button", { name: "Undo" }).click();
-  await expect(page.getByTestId("b-announcer")).toHaveText("Put back “Burnet log”");
+  await expect(page.getByTestId("b-announcer")).toHaveText(
+    "Put back “Burnet log”",
+  );
   await expect(row(page, made.name)).toBeVisible();
-  expect(await readBack(made.id)).toMatchObject({ name: made.name, enabled: true });
+  expect(await readBack(made.id)).toMatchObject({
+    name: made.name,
+    enabled: true,
+  });
   expect((await runsOf(made.id)).runs).toHaveLength(1);
 });
 
@@ -281,19 +371,29 @@ test("a pause's Undo leaves the routine paused once another viewer resumed and p
   page,
 }) => {
   const botId = await seedBot(url(), "Aster");
-  const made = await seedRoutine(url(), { botId, name: "Aster hour", schedule: HOURLY });
+  const made = await seedRoutine(url(), {
+    botId,
+    name: "Aster hour",
+    schedule: HOURLY,
+  });
   await openRoutines(page);
   const notice = view(page).getByTestId("rail-notice");
   const toggle = row(page, made.name).getByRole("switch");
   await toggle.click();
   await expect(notice).toContainText("Paused “Aster hour”");
   // Another viewer resumes it, then pauses it again: the same state, but that viewer's pause.
-  expect((await act("setRoutineEnabled", { id: made.id, enabled: true })).status).toBe("saved");
+  expect(
+    (await act("setRoutineEnabled", { id: made.id, enabled: true })).status,
+  ).toBe("saved");
   await expect(toggle).toHaveAttribute("aria-checked", "true");
-  expect((await act("setRoutineEnabled", { id: made.id, enabled: false })).status).toBe("saved");
+  expect(
+    (await act("setRoutineEnabled", { id: made.id, enabled: false })).status,
+  ).toBe("saved");
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await notice.getByRole("button", { name: "Undo" }).click();
-  await expect(view(page).getByText("Couldn't resume: it changed meanwhile.")).toBeVisible();
+  await expect(
+    view(page).getByText("Couldn't resume: it changed meanwhile."),
+  ).toBeVisible();
   expect((await readBack(made.id))?.enabled).toBe(false);
   await expect(toggle).toHaveAttribute("aria-checked", "false");
 });
@@ -302,25 +402,37 @@ test("a delete's Undo can't put back another viewer's delete, once that viewer p
   page,
 }) => {
   const botId = await seedBot(url(), "Poppy");
-  const made = await seedRoutine(url(), { botId, name: "Poppy hour", schedule: HOURLY });
+  const made = await seedRoutine(url(), {
+    botId,
+    name: "Poppy hour",
+    schedule: HOURLY,
+  });
   await openRoutines(page);
   const notice = view(page).getByTestId("rail-notice");
   await row(page, made.name).locator(".r-row-main").click({ button: "right" });
-  await page.getByRole("menu").getByRole("menuitem", { name: "Delete routine" }).click();
+  await page
+    .getByRole("menu")
+    .getByRole("menuitem", { name: "Delete routine" })
+    .click();
   await expect(notice).toContainText("Deleted “Poppy hour”");
   // Another viewer puts it back, then deletes it again.
-  const other = await seedCommand<{ status: string }>(url(), (stamp, state) => ({
-    type: "restoreRoutine",
-    id: made.id,
-    listedOn: state.connection.hello,
-    stamp,
-  }));
+  const other = await seedCommand<{ status: string }>(
+    url(),
+    (stamp, state) => ({
+      type: "restoreRoutine",
+      id: made.id,
+      listedOn: state.connection.hello,
+      stamp,
+    }),
+  );
   expect(other.status).toBe("restored");
   await expect(row(page, made.name)).toBeVisible();
   expect((await act("removeRoutine", { id: made.id })).status).toBe("removed");
   await expect(row(page, made.name)).toHaveCount(0);
   await notice.getByRole("button", { name: "Undo" }).click();
-  await expect(notice).toContainText("Couldn't put back “Poppy hour”: it changed meanwhile.");
+  await expect(notice).toContainText(
+    "Couldn't put back “Poppy hour”: it changed meanwhile.",
+  );
   expect(await readBack(made.id)).toBeNull();
   await expect(row(page, made.name)).toHaveCount(0);
 });
@@ -348,23 +460,36 @@ test("F-024: a routine fires on the engine's own schedule: its run and its bot s
   expect((await readBack(made.id))?.nextRunAt).toBe(due + 300_000);
   // The run's conversation is its task: the message as sent, and the bot at work.
   await run.click();
-  await expect(view(page).getByTestId("scheduled-message")).toContainText("Please wait");
-  await expect(view(page).getByTestId("run-view")).toContainText("Working on it.");
+  await expect(view(page).getByTestId("scheduled-message")).toContainText(
+    "Please wait",
+  );
+  await expect(view(page).getByTestId("run-view")).toContainText(
+    "Working on it.",
+  );
   // The turn ends: its task's Stop.
   await view(page)
     .getByRole("button", { name: `Back to ${name}, all runs` })
     .click();
   await botRow(page, "Vetch").click();
-  await tasksOf(page, "Vetch").getByTestId("task").filter({ hasText: name }).click();
+  await tasksOf(page, "Vetch")
+    .getByTestId("task")
+    .filter({ hasText: name })
+    .click();
   await page.getByRole("button", { name: "Stop Vetch" }).click();
-  await expect(botRow(page, "Vetch")).not.toHaveAttribute("data-state", "working");
+  await expect(botRow(page, "Vetch")).not.toHaveAttribute(
+    "data-state",
+    "working",
+  );
   // The routine's history keeps the one run, and says how its turn ended.
   await expect
-    .poll(async () => (await runsOf(made.id)).runs.map(({ status, turn }) => [status, turn]))
+    .poll(async () =>
+      (await runsOf(made.id)).runs.map(({ status, turn }) => [status, turn]),
+    )
     .toEqual([["ok", "stopped"]]);
   const [fired] = (await runsOf(made.id)).runs;
   // Its day in the list's words, from the run's own time: near midnight the page may say either.
-  const day = (at: number) => new Intl.DateTimeFormat("en-CA", { timeZone: NY }).format(at);
+  const day = (at: number) =>
+    new Intl.DateTimeFormat("en-CA", { timeZone: NY }).format(at);
   const now = Date.now();
   const word =
     day(fired!.runAt) === day(now) && day(now - 60_000) === day(now)
@@ -376,19 +501,28 @@ test("F-024: a routine fires on the engine's own schedule: its run and its bot s
   );
   await openPage(page, name);
   await expect(view(page).getByTestId("run-row")).toHaveCount(1);
-  await expect(view(page).getByTestId("run-row").first()).toContainText("Stopped");
+  await expect(view(page).getByTestId("run-row").first()).toContainText(
+    "Stopped",
+  );
 });
 
 test("F-193: a routine's latest run and the bot's tasks share the sidebar cap in recency order", async ({
   page,
 }) => {
   const botId = await seedBot(url(), "Woad");
-  const made = await seedRoutine(url(), { botId, name: "Woad recent", schedule: HOURLY });
-  for (let index = 0; index < 6; index += 1) await seedTask(url(), botId, `Woad task ${index}`);
+  const made = await seedRoutine(url(), {
+    botId,
+    name: "Woad recent",
+    schedule: HOURLY,
+  });
+  for (let index = 0; index < 6; index += 1)
+    await seedTask(url(), botId, `Woad task ${index}`);
   await page.goto(url());
   await botRow(page, "Woad").click();
   // Its main conversation is one of the rows, as Main.
-  const tasks = tasksOf(page, "Woad").locator('[data-testid="task"], [data-testid="main-task"]');
+  const tasks = tasksOf(page, "Woad").locator(
+    '[data-testid="task"], [data-testid="main-task"]',
+  );
   await expect(tasks).toHaveCount(4);
   await expect(tasks.filter({ hasText: made.name })).toHaveCount(0);
   await runNow(made.id);
@@ -402,7 +536,12 @@ test("F-190 F-193: a run opens its conversation as the run sent it, from the rou
 }) => {
   const botId = await seedBot(url(), "Zinnia");
   const name = "Zinnia conversation";
-  const made = await seedRoutine(url(), { botId, name, text: "Say hello", schedule: HOURLY });
+  const made = await seedRoutine(url(), {
+    botId,
+    name,
+    text: "Say hello",
+    schedule: HOURLY,
+  });
   await runNow(made.id);
   await expect
     .poll(async () => (await runsOf(made.id)).runs.map((run) => run.turn))
@@ -416,14 +555,21 @@ test("F-190 F-193: a run opens its conversation as the run sent it, from the rou
   const message = view(page).getByTestId("scheduled-message");
   await expect(message).toContainText("The routine's message, as it was sent");
   await expect(message.locator("> p")).toHaveText("Say hello");
-  await expect(view(page).getByTestId("run-view")).toContainText("Hello from the scripted bot.");
+  await expect(view(page).getByTestId("run-view")).toContainText(
+    "Hello from the scripted bot.",
+  );
   await expect(view(page).getByTestId("run-view")).toContainText("Done");
   // The rail: the run's own task under Zinnia opens the same conversation.
   await botRow(page, "Zinnia").click();
-  await tasksOf(page, "Zinnia").getByTestId("task").filter({ hasText: name }).click();
+  await tasksOf(page, "Zinnia")
+    .getByTestId("task")
+    .filter({ hasText: name })
+    .click();
   await expect(routineMessages(page, "Say hello")).toHaveCount(1);
   await expect(
-    page.getByTestId("transcript").getByText("Hello from the scripted bot.", { exact: true }),
+    page
+      .getByTestId("transcript")
+      .getByText("Hello from the scripted bot.", { exact: true }),
   ).toHaveCount(1);
 });
 
@@ -431,10 +577,18 @@ for (const kind of ["question", "approval"]) {
   test(`F-190: a run with a pending ${kind} opens the chat where it can be answered`, async ({
     page,
   }) => {
-    const botId = await seedBot(url(), kind === "question" ? "Aster" : "Fennel");
+    const botId = await seedBot(
+      url(),
+      kind === "question" ? "Aster" : "Fennel",
+    );
     const name = `Garden ${kind}`;
     const text = kind === "question" ? "Ask a question" : "Ask for approval";
-    const made = await seedRoutine(url(), { botId, name, text, schedule: HOURLY });
+    const made = await seedRoutine(url(), {
+      botId,
+      name,
+      text,
+      schedule: HOURLY,
+    });
     await runNow(made.id);
     await openRoutines(page);
     await openPage(page, name);
@@ -455,7 +609,10 @@ test("F-190: a done run leaves later replies in its chat", async ({ page }) => {
   await runNow(made.id);
   await page.goto(url());
   await botRow(page, "Sorrel").click();
-  await tasksOf(page, "Sorrel").getByTestId("task").filter({ hasText: name }).click();
+  await tasksOf(page, "Sorrel")
+    .getByTestId("task")
+    .filter({ hasText: name })
+    .click();
   const composer = page.getByTestId("composer-input");
   await composer.fill("Ask a question");
   await composer.press("Enter");
@@ -464,7 +621,9 @@ test("F-190: a done run leaves later replies in its chat", async ({ page }) => {
   await expect(page.getByTestId("transcript")).toContainText(later);
   await composer.fill("hand over AGENTS.md");
   await composer.press("Enter");
-  await expect(page.getByTestId("transcript").getByTestId("bot-file")).toBeVisible();
+  await expect(
+    page.getByTestId("transcript").getByTestId("bot-file"),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Routines", exact: true }).click();
   await openPage(page, name);
   await view(page).getByTestId("run-row").first().click();
@@ -487,13 +646,17 @@ test("F-190: a run shows the handed file and its reply without an empty bubble",
     schedule: HOURLY,
   });
   await runNow(made.id);
-  await expect.poll(async () => (await runsOf(made.id)).runs[0]?.turn).toBe("done");
+  await expect
+    .poll(async () => (await runsOf(made.id)).runs[0]?.turn)
+    .toBe("done");
   await openRoutines(page);
   await openPage(page, name);
   await view(page).getByTestId("run-row").first().click();
   const run = view(page).getByTestId("run-view");
   await expect(run).toContainText("That's everything I made.");
-  await expect(run.locator(".bubble").filter({ hasText: /^\s*$/ })).toHaveCount(0);
+  await expect(run.locator(".bubble").filter({ hasText: /^\s*$/ })).toHaveCount(
+    0,
+  );
   const file = run.getByTestId("bot-file");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -511,11 +674,18 @@ test("F-190: a routine that runs in one task keeps each run there, and its page 
 }) => {
   const botId = await seedBot(url(), "Linden");
   const name = "Linden shared";
-  const made = await seedRoutine(url(), { botId, name, schedule: HOURLY, target: "other" });
+  const made = await seedRoutine(url(), {
+    botId,
+    name,
+    schedule: HOURLY,
+    target: "other",
+  });
   for (const _ of [1, 2]) {
     await runNow(made.id);
     await expect
-      .poll(async () => (await runsOf(made.id)).runs.every((run) => run.turn === "done"))
+      .poll(async () =>
+        (await runsOf(made.id)).runs.every((run) => run.turn === "done"),
+      )
       .toBe(true);
   }
   const { runs } = await runsOf(made.id);
@@ -525,9 +695,13 @@ test("F-190: a routine that runs in one task keeps each run there, and its page 
   await openPage(page, name);
   // Each run reads as its own part of the one task.
   await view(page).getByTestId("run-row").first().click();
-  await expect(view(page).getByTestId("scheduled-message").locator("> p")).toHaveText("Say hello");
   await expect(
-    view(page).getByTestId("run-view").getByText("Hello from the scripted bot.", { exact: true }),
+    view(page).getByTestId("scheduled-message").locator("> p"),
+  ).toHaveText("Say hello");
+  await expect(
+    view(page)
+      .getByTestId("run-view")
+      .getByText("Hello from the scripted bot.", { exact: true }),
   ).toHaveCount(1);
   await view(page)
     .getByRole("button", { name: `Back to ${name}, all runs` })
@@ -535,7 +709,9 @@ test("F-190: a routine that runs in one task keeps each run there, and its page 
   await view(page).getByTestId("routine-task").click();
   await expect(routineMessages(page, "Say hello")).toHaveCount(2);
   await expect(
-    page.getByTestId("transcript").getByText("Hello from the scripted bot.", { exact: true }),
+    page
+      .getByTestId("transcript")
+      .getByText("Hello from the scripted bot.", { exact: true }),
   ).toHaveCount(2);
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
 });
@@ -558,7 +734,10 @@ test("F-355: a routine's page lists its 20 newest runs in the engine's order, an
   await openRoutines(page);
   await openPage(page, name);
   const rows = view(page).locator('[data-testid="run-row"][data-run-at]');
-  const shown = () => rows.evaluateAll((each) => each.map((el) => el.getAttribute("data-run-at")));
+  const shown = () =>
+    rows.evaluateAll((each) =>
+      each.map((el) => el.getAttribute("data-run-at")),
+    );
   await expect(rows).toHaveCount(20);
   expect(await shown()).toEqual(order.slice(0, 20));
   const older = view(page).getByRole("button", { name: "Load older runs" });
@@ -572,33 +751,48 @@ test("F-197: the week calendar shows today's run and the coming scheduled times,
   page,
 }) => {
   const botId = await seedBot(url(), "Briar");
-  const digest = await seedRoutine(url(), { botId, name: "Briar calendar", schedule: WEEKDAYS });
+  const digest = await seedRoutine(url(), {
+    botId,
+    name: "Briar calendar",
+    schedule: WEEKDAYS,
+  });
   await runNow(digest.id);
   await openRoutines(page);
-  await view(page).getByRole("button", { name: "Calendar", exact: true }).click();
+  await view(page)
+    .getByRole("button", { name: "Calendar", exact: true })
+    .click();
   await view(page).getByRole("radio", { name: "Week" }).click();
   const calendar = view(page).getByTestId("calendar");
   // Today's run, from the engine's runs, and each weekday morning still to come this week.
-  const ran = calendar.locator('.r-occ[data-past="true"]', { hasText: digest.name });
+  const ran = calendar.locator('.r-occ[data-past="true"]', {
+    hasText: digest.name,
+  });
   await expect(ran).toHaveCount(1);
   const now = Date.now();
   // The week is Monday to Sunday, the week of today.
   const back = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(
-    new Intl.DateTimeFormat("en-US", { timeZone: NY, weekday: "short" }).format(now),
+    new Intl.DateTimeFormat("en-US", { timeZone: NY, weekday: "short" }).format(
+      now,
+    ),
   );
   const mornings = Array.from({ length: 7 }, (_, days) => {
-    const [month, day, year] = new Intl.DateTimeFormat("en-US", { timeZone: NY })
+    const [month, day, year] = new Intl.DateTimeFormat("en-US", {
+      timeZone: NY,
+    })
       .format(now + (days - back) * 86_400_000)
       .split("/")
       .map(Number) as [number, number, number];
     return zonedTime(year, month, day, 8, 0, NY);
   }).filter((at) => {
-    const weekday = new Intl.DateTimeFormat("en-US", { timeZone: NY, weekday: "short" }).format(at);
+    const weekday = new Intl.DateTimeFormat("en-US", {
+      timeZone: NY,
+      weekday: "short",
+    }).format(at);
     return at > now && weekday !== "Sat" && weekday !== "Sun";
   });
-  await expect(calendar.locator(".r-occ:not([data-past])", { hasText: digest.name })).toHaveCount(
-    mornings.length,
-  );
+  await expect(
+    calendar.locator(".r-occ:not([data-past])", { hasText: digest.name }),
+  ).toHaveCount(mornings.length);
   // The first day shown says where the dates are.
   const range = calendar.locator(".r-cal-dayhead").first();
   const before = await range.textContent();

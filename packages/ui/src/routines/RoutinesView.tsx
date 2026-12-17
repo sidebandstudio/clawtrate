@@ -17,6 +17,7 @@ import {
   type Routine,
   type RoutineRun,
   type RoutineRemove,
+  type RoutineRestore,
   type RoutineRuns,
   type Task,
   MAX_SHOWN_RUNS,
@@ -68,7 +69,7 @@ import { ScheduleList, Templates } from "./Schedule.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
 import { runTask, useRunRefresh } from "./runHistory.ts";
 import { useKeyedRead, type Read } from "./read.ts";
-import { screenStamp, shownStamp } from "../stamp.ts";
+import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import {
   ownerOf,
   routineZone,
@@ -854,15 +855,24 @@ export function RoutinesView({
     shownStamp(state.connection),
     notices.tell,
   );
+  // What is on screen now, for a reply that lands after the person moved on or reconnected.
+  const latest = useRef({ nav, listedOn: store.listedOn, connection: state.connection });
+  latest.current = { nav, listedOn: store.listedOn, connection: state.connection };
+  /** Leaves a deleted routine's page, only if the view still shows it. */
+  const leaveDeleted = (id: string) => {
+    const now = latest.current.nav;
+    if (now.routine === id) onNav({ ...now, routine: null, run: null });
+  };
   /** A delete with no confirmation, on an engine that keeps the routine for Undo. */
   const removeNow = async (routine: Routine) => {
     let result: RoutineRemove;
+    const shown = shownStamp(state.connection);
     try {
       result = await bridge.invoke({
         type: "removeRoutine",
         id: routine.id,
         listedOn: store.listedOn,
-        stamp: await screenStamp(bridge, shownStamp(state.connection)),
+        stamp: await screenStamp(bridge, shown),
       });
     } catch (failure) {
       const why = failure instanceof Error ? failure.message : String(failure);
@@ -883,29 +893,42 @@ export function RoutinesView({
     notices.tell({
       tone: "info",
       text: ROUTINE_SAID.deleted(routine.name),
-      action: { label: UNDO, onSelect: () => void restore(routine, result.change) },
+      action: { label: UNDO, onSelect: () => void restore(routine, shown, result.change) },
     });
-    if (nav.routine === routine.id) onNav({ ...nav, routine: null, run: null });
+    leaveDeleted(routine.id);
   };
   /**
    * Undo of a delete: the engine puts it back as it was, with its runs, within the hour, unless it
-   * was put back and deleted again since (`ifChange`, the delete this Undo is for).
+   * was put back and deleted again since (`ifChange`, the delete this Undo is for). It goes to the
+   * engine the delete was on (`shown`), with the list shown now. One that wasn't sent can be tried
+   * again, there; on another engine it is said, and not offered again.
    */
-  const restore = async (routine: Routine, ifChange?: string) => {
+  const restore = async (routine: Routine, shown: ShownStamp, ifChange?: string) => {
+    const now = latest.current;
+    const elsewhere =
+      now.connection.target !== shown.target ||
+      (shown.gatewayId !== null && now.connection.gatewayId !== shown.gatewayId);
+    let result: RoutineRestore | null = null;
     let note: string | null;
-    try {
-      const result = await bridge.invoke({
-        type: "restoreRoutine",
-        id: routine.id,
-        ...(ifChange === undefined ? {} : { ifChange }),
-        listedOn: store.listedOn,
-        stamp: await screenStamp(bridge, shownStamp(state.connection)),
-      });
-      note = restoreNote(routine.name, result);
-    } catch (failure) {
-      note = `Couldn't put back “${routine.name}”: ${failure instanceof Error ? failure.message : String(failure)}`;
-    }
-    if (note !== null) return notices.tell({ tone: "danger", text: note });
+    if (elsewhere) note = restoreNote(routine.name, { status: "not-sent", reason: "gateway" });
+    else
+      try {
+        result = await bridge.invoke({
+          type: "restoreRoutine",
+          id: routine.id,
+          ...(ifChange === undefined ? {} : { ifChange }),
+          listedOn: now.listedOn,
+          stamp: await screenStamp(bridge, shown),
+        });
+        note = restoreNote(routine.name, result);
+      } catch (failure) {
+        note = `Couldn't put back “${routine.name}”: ${failure instanceof Error ? failure.message : String(failure)}`;
+      }
+    const again =
+      result?.status === "not-sent" && result.reason !== "admin"
+        ? { action: { label: UNDO, onSelect: () => void restore(routine, shown, ifChange) } }
+        : {};
+    if (note !== null) return notices.tell({ tone: "danger", text: note, ...again });
     // Put back: the trackpad says so only once the engine has.
     haptic("return");
     announce(ROUTINE_SAID.putBack(routine.name));
@@ -1442,6 +1465,7 @@ export function RoutinesView({
           shown={shownStamp(state.connection)}
           onCancel={() => setDeleting(null)}
           onDeleted={(restorable, change) => {
+            const shown = shownStamp(state.connection);
             // A reply that comes back once this view is gone (closed, covered, another machine)
             // is said, focused and followed nowhere.
             if (!mounted.current) return;
@@ -1452,11 +1476,11 @@ export function RoutinesView({
               notices.tell({
                 tone: "info",
                 text: ROUTINE_SAID.deleted(gone.name),
-                action: { label: UNDO, onSelect: () => void restore(gone, change) },
+                action: { label: UNDO, onSelect: () => void restore(gone, shown, change) },
               });
             else announce(`Deleted ${gone.name}`);
             setDeleting(null);
-            onNav({ ...nav, routine: null, run: null });
+            leaveDeleted(gone.id);
           }}
         />
       )}

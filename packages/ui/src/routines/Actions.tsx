@@ -108,6 +108,10 @@ export function useRoutineActions(
       if (!undoing) haptic("align");
       putNote(routine.id, null);
       const word = enabled ? "resume" : "pause";
+      // An Undo can come from Calendar or History, where no row shows a note: it says so in the
+      // notice. A switch's own failure stays under its row.
+      const failed = (text: string | null) =>
+        undoing && text !== null ? tell({ tone: "danger", text }) : putNote(routine.id, text);
       try {
         const result = await bridge.invoke({
           type: "setRoutineEnabled",
@@ -121,7 +125,7 @@ export function useRoutineActions(
           listedOn,
           stamp: await screenStamp(bridge, { gatewayId, target, connectedAt }),
         });
-        if (result.status !== "saved") putNote(routine.id, switchNote(word, result));
+        if (result.status !== "saved") failed(switchNote(word, result));
         else if (undoing) {
           // Put back: the trackpad says so only once the engine has.
           haptic("return");
@@ -137,7 +141,7 @@ export function useRoutineActions(
             },
           });
       } catch (error) {
-        putNote(routine.id, `Couldn't ${word}: ${errorText(error)}`);
+        failed(`Couldn't ${word}: ${errorText(error)}`);
       } finally {
         putPending(routine.id, null);
       }

@@ -16,7 +16,11 @@ const row = (page: Page, name: string) =>
   view(page).getByTestId("routine-row").filter({ hasText: name });
 const announcer = (page: Page) => page.getByTestId("b-announcer");
 
-async function open(page: Page, query: string, theme: "dark" | "light" = "dark") {
+async function open(
+  page: Page,
+  query: string,
+  theme: "dark" | "light" = "dark",
+) {
   await openFixture(page, `${ADMIN}${query}`, theme);
   await onEngine(page);
   // In one pane the rail is its own screen: back to it from the open conversation.
@@ -29,7 +33,10 @@ async function open(page: Page, query: string, theme: "dark" | "light" = "dark")
 /** Delete a routine from its row's menu. */
 async function chooseDelete(page: Page, name: string) {
   await row(page, name).locator(".r-row-main").click({ button: "right" });
-  await page.getByRole("menu").getByRole("menuitem", { name: "Delete routine" }).click();
+  await page
+    .getByRole("menu")
+    .getByRole("menuitem", { name: "Delete routine" })
+    .click();
 }
 
 async function shot(page: Page, name: string) {
@@ -65,10 +72,9 @@ for (const [size, theme] of [
       await expect(notice(page)).toContainText("Resumed “Inbox tidy-up”");
       await shot(page, `routine-undo-resumed-${theme}-${size.name}.png`);
       await notice(page).getByRole("button", { name: "Undo" }).click();
-      await expect(row(page, "Inbox tidy-up").getByRole("switch")).toHaveAttribute(
-        "aria-checked",
-        "false",
-      );
+      await expect(
+        row(page, "Inbox tidy-up").getByRole("switch"),
+      ).toHaveAttribute("aria-checked", "false");
       // Deleted at once, with no confirmation: gone from the list, said with Undo; Undo puts it
       // back where it was.
       await view(page).evaluate((element) => (element.scrollTop = 0));
@@ -90,16 +96,25 @@ for (const [size, theme] of [
       await expect(notice(page)).toContainText("Resumed “Inbox tidy-up”");
       // The gap under the notice at rest, once its rise in is finished (held at its end, not waited).
       const gapAtRest = await band(page).evaluate((element) => {
-        for (const animation of element.getAnimations({ subtree: true })) animation.finish();
+        for (const animation of element.getAnimations({ subtree: true }))
+          animation.finish();
         const notice = element.firstElementChild!.getBoundingClientRect();
         return element.getBoundingClientRect().bottom - notice.bottom;
       });
       // Scrolled so one row starts right at the band's lower edge and the one before it is behind.
       await view(page).evaluate((scroller) => {
-        const band = scroller.querySelector<HTMLElement>('[data-testid="routine-notice-band"]')!;
-        const rows = [...scroller.querySelectorAll<HTMLElement>('[data-testid="routine-row"]')];
+        const band = scroller.querySelector<HTMLElement>(
+          '[data-testid="routine-notice-band"]',
+        )!;
+        const rows = [
+          ...scroller.querySelectorAll<HTMLElement>(
+            '[data-testid="routine-row"]',
+          ),
+        ];
         const under = rows[2]!;
-        const offset = under.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+        const offset =
+          under.getBoundingClientRect().top -
+          scroller.getBoundingClientRect().top;
         scroller.scrollTop += offset - band.offsetHeight;
       });
       // The scroll has settled: the same place three frames running.
@@ -110,17 +125,25 @@ for (const [size, theme] of [
               new Promise<boolean>((resolve) => {
                 const at = scroller.scrollTop;
                 requestAnimationFrame(() =>
-                  requestAnimationFrame(() => resolve(scroller.scrollTop === at)),
+                  requestAnimationFrame(() =>
+                    resolve(scroller.scrollTop === at),
+                  ),
                 );
               }),
           ),
         )
         .toBe(true);
       const seen = await view(page).evaluate((scroller) => {
-        const band = scroller.querySelector<HTMLElement>('[data-testid="routine-notice-band"]')!;
+        const band = scroller.querySelector<HTMLElement>(
+          '[data-testid="routine-notice-band"]',
+        )!;
         const notice = band.firstElementChild!.getBoundingClientRect();
         const box = band.getBoundingClientRect();
-        const rows = [...scroller.querySelectorAll<HTMLElement>('[data-testid="routine-row"]')];
+        const rows = [
+          ...scroller.querySelectorAll<HTMLElement>(
+            '[data-testid="routine-row"]',
+          ),
+        ];
         // Every point of the band, top edge to bottom, side to side, is the band's own.
         const stray: string[] = [];
         for (let y = box.top + 0.5; y < box.bottom; y += 2)
@@ -204,7 +227,49 @@ test.describe("Delete on an engine that keeps nothing, and an Undo that can't pu
         .getByRole("button", { name: "Runs and details" })
         .click();
       await view(page).getByRole("button", { name: "More" }).click();
-      await expect(page.getByRole("menuitem", { name: label, exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("menuitem", { name: label, exact: true }),
+      ).toBeVisible();
     }
+  });
+});
+
+test.describe("the notice on a routine's page", () => {
+  test.use(
+    contextFor(
+      SIZES.find(({ name }) => name === "1440")!,
+      "dark",
+    ),
+  );
+
+  test("stays under the page's header as its runs scroll", async ({ page }) => {
+    await openFixture(
+      page,
+      "scene=main&routines=many&access=admin&delete=keep",
+      "dark",
+    );
+    await onEngine(page);
+    await page.getByRole("button", { name: "Routines", exact: true }).click();
+    await row(page, "Morning digest").locator(".r-row-main").click();
+    await page
+      .getByTestId("routine-editor")
+      .getByRole("button", { name: "Runs and details" })
+      .click();
+    await expect(view(page).locator("[data-run-at]")).toHaveCount(20);
+    await view(page)
+      .getByRole("button", { name: "Pause", exact: true })
+      .click();
+    await expect(notice(page)).toContainText("Paused “Morning digest”");
+    await view(page).evaluate((scroller) => (scroller.scrollTop = 500));
+    await expect
+      .poll(() => view(page).evaluate((scroller) => scroller.scrollTop))
+      .toBeGreaterThan(80);
+    await settle(page);
+    const boxes = await view(page).evaluate((scroller) => ({
+      head: scroller.querySelector(".r-head")!.getBoundingClientRect().bottom,
+      band: scroller.querySelector(".r-notice-band")!.getBoundingClientRect()
+        .top,
+    }));
+    expect(boxes.band).toBeGreaterThanOrEqual(boxes.head);
   });
 });
