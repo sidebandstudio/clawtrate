@@ -257,7 +257,9 @@ const listedOn = (client: EngineClient) => client.state.connection.hello;
 /**
  * Reads the list into `state.routines`; a read asked for while one runs goes again after it. Each
  * check-in is read whole again only when the list changed since the last read on this connection;
- * one whose last run's turn was running is read again until it ends, which changes no list.
+ * one whose last run's turn was running is read again until it ends, which changes no list. A
+ * rebuild (`fresh`) reads every one whole again, in a read that starts after it is asked for: a
+ * read from before a change can match the last list while the screen's list has moved on.
  */
 function lister(client: EngineClient) {
   let reading: Promise<void> | null = null;
@@ -315,10 +317,12 @@ function lister(client: EngineClient) {
       },
     }));
   };
-  return (): Promise<void> => {
+  return (fresh = false): Promise<void> => {
+    if (fresh) seen = "";
     if (reading !== null) {
       again = true;
-      return reading;
+      // A rebuild waits for the read that goes after this one.
+      return fresh ? reading.then(() => refresh(client)) : reading;
     }
     reading = read().finally(() => {
       reading = null;
@@ -330,11 +334,11 @@ function lister(client: EngineClient) {
     return reading;
   };
 }
-const listers = new WeakMap<EngineClient, () => Promise<void>>();
-function refresh(client: EngineClient): Promise<void> {
+const listers = new WeakMap<EngineClient, (fresh?: boolean) => Promise<void>>();
+function refresh(client: EngineClient, fresh = false): Promise<void> {
   let list = listers.get(client);
   if (list === undefined) listers.set(client, (list = lister(client)));
-  return list();
+  return list(fresh);
 }
 
 /**
@@ -700,7 +704,8 @@ export const ROUTINE_COMMANDS = {
       if (error instanceof EngineRefusal && error.reason === NOT_KEPT) return { status: "gone" };
       return failed(error);
     }
-    await refresh(client).catch(() => undefined);
+    // Rebuilt: a read from before the delete could leave the list without it.
+    await refresh(client, true).catch(() => undefined);
     // Put back and deleted again since: not this Undo's delete, so nothing was done.
     if (command.ifChange !== undefined && made.length === 0) return { status: "conflict" };
     return { status: "restored" };

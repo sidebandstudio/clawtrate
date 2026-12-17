@@ -195,6 +195,56 @@ describe("routines on the engine", () => {
     expect(await me.apply({ type: "readRoutine", id })).toBeNull();
   });
 
+  it("lists a routine put back even when a list read from before its delete answers after", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const made = await me.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      key: "one",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not made");
+    const id = made.routine.id;
+    const origin = () => ({ id, listedOn: listedOn(me), stamp: stamp(me.client) });
+    expect((await me.apply({ type: "setRoutineEnabled", ...origin(), enabled: false })).status).toBe(
+      "saved",
+    );
+    await until(me.client, (state) => state.routines.routines[0]?.enabled === false);
+    const reload = () => me.apply({ type: "refreshRoutines" });
+    await reload();
+    // One list read, made before the delete, answers only after the Undo.
+    const read = me.client.read.bind(me.client);
+    const got = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let first = true;
+    vi.spyOn(me.client, "read").mockImplementation(async (kind, payload) => {
+      const data = await read(kind, payload);
+      if (kind === "checkins.list" && first) {
+        first = false;
+        got.resolve();
+        await release.promise;
+      }
+      return data;
+    });
+    const pending = reload();
+    await got.promise;
+    expect((await me.apply({ type: "removeRoutine", ...origin() })).status).toBe("removed");
+    expect(listed(me)).toEqual([]);
+    const restoring = me.apply({ type: "restoreRoutine", ...origin() });
+    await vi.waitFor(async () =>
+      expect(await me.apply({ type: "readRoutine", id })).toMatchObject({ id, enabled: false }),
+    );
+    release.resolve();
+    await pending;
+    expect((await restoring).status).toBe("restored");
+    expect(listed(me).map((each) => each.id)).toEqual([id]);
+    await reload();
+    expect(listed(me).map((each) => each.id)).toEqual([id]);
+  });
+
   it("shows a routine brought over as paused, and turns it on", async () => {
     const first = await engine([]);
     const maker = await peer(first.address);

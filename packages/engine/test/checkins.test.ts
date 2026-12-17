@@ -1270,6 +1270,55 @@ describe("an Undo of a routine's pause, resume or delete, and only that", () => 
     expect(checkIn(e.record, id)).toMatchObject({ enabled: true, pausedReason: null });
   });
 
+  describe("a routine and its bot, deleted and put back in any order", () => {
+    type Step = "delete" | "remove bot" | "restore routine" | "restore bot";
+    const orders: Step[][] = [
+      ["delete", "remove bot", "restore routine", "restore bot"],
+      ["delete", "remove bot", "restore bot", "restore routine"],
+      ["remove bot", "delete", "restore routine", "restore bot"],
+      ["remove bot", "delete", "restore bot", "restore routine"],
+    ];
+    const run = (e: Engine, id: string, steps: Step[]) => {
+      for (const step of steps) {
+        e.clock.set(e.clock.now() + MINUTE);
+        if (step === "delete") e.command("checkin.remove", { checkInId: id });
+        else if (step === "restore routine") {
+          expect(e.command("checkin.restore", { checkInId: id }).receipt.error).toBeNull();
+          // Back with its bot still removed: shown paused, nothing due and nothing run.
+          if (steps.indexOf("restore bot") > steps.indexOf("restore routine")) {
+            expect(checkIn(e.record, id)?.nextRunAt).toBeNull();
+            e.clock.set(e.clock.now() + 2 * HOUR);
+            expect(e.scheduler.tick()).toBe(0);
+            expect(runs(e.record, id)).toEqual([]);
+          }
+        } else e.bot(step === "remove bot" ? "remove" : "restore");
+      }
+    };
+
+    for (const steps of orders)
+      it(`one the person had on runs again once both are back: ${steps.join(", ")}`, () => {
+        const e = engine();
+        const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + MINUTE });
+        run(e, id, steps);
+        const back = checkIn(e.record, id);
+        expect(back).toMatchObject({ enabled: true, pausedReason: null });
+        expect(back?.nextRunAt).toBeGreaterThan(e.clock.now());
+      });
+
+    for (const steps of orders)
+      it(`one the person paused keeps their pause: ${steps.join(", ")}`, () => {
+        const e = engine();
+        const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + MINUTE });
+        e.command("checkin.disable", { checkInId: id });
+        run(e, id, steps);
+        expect(checkIn(e.record, id)).toMatchObject({
+          enabled: false,
+          pausedReason: "person",
+          nextRunAt: null,
+        });
+      });
+  });
+
   it("refuses to put back one the bot scheduled while the bot holds as many as it may", () => {
     const e = engine();
     const taskId = String(
