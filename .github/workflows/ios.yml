@@ -4,7 +4,8 @@ name: iOS
 # - A pull request runs one Simulator job, "pr": the few engine checks jobs.ts's PR_CHECKS names,
 #   within 120 minutes. It runs when a pull request changes the iPhone app, this workflow, the
 #   engine packages the phone runs on, or a file the checks import from elsewhere
-#   (test/ci-ios-gate.test.ts checks that list).
+#   (test/ci-ios-gate.test.ts checks that list). It passes without building when every file it
+#   reads is the same as in an earlier run of that pull request whose job passed.
 # - The 09:00 nightly and a run started by hand run every check: six "engine-" jobs and "duo",
 #   each within 180 minutes. A run by hand can name one check instead.
 #
@@ -99,12 +100,68 @@ jobs:
       EXPO_PUBLIC_CLAWTRATE_BRIEFS: ${{ contains(needs.resolve.outputs.check, 'F-724') && '1' || '' }}
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      # A pull request's job ends here, passed, when every file it can read is the same as in an
+      # earlier run of this pull request whose job passed, as after main moves on with only
+      # desktop, site, docs or other CI changes. The key is the pull request's number and the
+      # content of FILES, the files the job reads (test/ci-ios-gate.test.ts follows its imports to
+      # hold the list to them). A cache a pull request's run saves is read only by that pull
+      # request's own later runs. If the list can't be read, the job runs.
+      - id: files
+        if: matrix.job == 'pr'
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          FILES: >-
+            .github/workflows/ios.yml
+            apps/mobile
+            packages/agents
+            packages/core
+            packages/engine
+            packages/engine-client
+            packages/import
+            packages/ui
+            tools/dev-gateway/src
+            tools/brand/src/png.ts
+            tools/credits/src/generate.ts
+            apps/desktop/src/host/runtime.ts
+            apps/desktop/src/host/engine-runtime.ts
+            package.json
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            .npmrc
+            tsconfig.base.json
+            :(glob)apps/*/package.json
+            :(glob)packages/*/package.json
+            :(glob)tools/*/package.json
+            :(glob)**/tsconfig.json
+        run: |
+          set -f
+          # FILES splits into pathspecs, and set -f leaves their globs to git.
+          # shellcheck disable=SC2086
+          if listed=$(git ls-files -s --error-unmatch -- $FILES); then
+            echo "key=ios-pr-$PR-$(shasum --algorithm 256 <<< "$listed" | cut -c1-64)" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The files this job reads could not all be listed, so it runs."
+          fi
+      - id: reuse
+        if: steps.files.outputs.key
+        uses: actions/cache/restore@v6
+        with:
+          path: apps/mobile/build/pr-pass.txt
+          key: ${{ steps.files.outputs.key }}
+      - if: steps.reuse.outputs.cache-hit == 'true'
+        run: |
+          line="Reused the pass of $(cat apps/mobile/build/pr-pass.txt): every file this job reads is the same, so nothing was built or checked."
+          echo "::notice::$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+      - if: steps.reuse.outputs.cache-hit != 'true'
+        uses: pnpm/action-setup@v6
+      - if: steps.reuse.outputs.cache-hit != 'true'
+        uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - if: steps.reuse.outputs.cache-hit != 'true'
+        run: pnpm install --frozen-lockfile
       - name: Select iPhone Duo on iOS 27.1
         if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)
         run: |
@@ -130,6 +187,7 @@ jobs:
           fi
           echo "pattern=$pattern" >> "$GITHUB_OUTPUT"
       - name: Install Maestro
+        if: steps.reuse.outputs.cache-hit != 'true'
         working-directory: ${{ runner.temp }}
         run: |
           curl --fail --silent --show-error --location --retry 3 \
@@ -140,14 +198,17 @@ jobs:
           unzip -q maestro.zip
           echo "MAESTRO=$RUNNER_TEMP/maestro/bin/maestro" >> "$GITHUB_ENV"
           echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
-      - run: pnpm mobile:build
+      - if: steps.reuse.outputs.cache-hit != 'true'
+        run: pnpm mobile:build
       # The device boots after the build, in a step of its own so its time shows. Booting it during
       # the build made the build take 30 minutes instead of about 10 on this runner. check.ts uses
       # this device, or removes it and boots another once more if this boot failed. A device left
       # by an earlier run is cleaned up first, as the checks' own boot does.
       - name: Boot the Simulator
+        if: steps.reuse.outputs.cache-hit != 'true'
         run: node apps/mobile/scripts/check.ts --boot || echo "::warning::The boot failed; the checks boot once more."
-      - env:
+      - if: steps.reuse.outputs.cache-hit != 'true'
+        env:
           ONE_CHECK: ${{ steps.one.outputs.pattern }}
           CLAWTRATE_IOS_SHOTS: ${{ inputs.shots && format('{0}/ios-shots', runner.temp) || '' }}
         run: |
@@ -193,6 +254,17 @@ jobs:
           name: ios-shots-${{ matrix.job }}
           path: ${{ runner.temp }}/ios-shots/*.png
           retention-days: 3
+      # Records the pass for the files step's key, with this run's address for the log of a run
+      # that reuses it.
+      - if: steps.files.outputs.key && steps.reuse.outputs.cache-hit != 'true'
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: echo "run $RUN_URL" > apps/mobile/build/pr-pass.txt
+      - if: steps.files.outputs.key && steps.reuse.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: apps/mobile/build/pr-pass.txt
+          key: ${{ steps.files.outputs.key }}
 
   # A scheduled run's failure shows only in the Actions tab, so it is kept in one open issue,
   # found by its label, until a later scheduled run passes. Each nightly has a label of its own,

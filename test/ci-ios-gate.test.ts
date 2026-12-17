@@ -4,12 +4,15 @@
 // the workflow's steps run, the app the build bundles, the checks in the Simulator folder (Vitest
 // loads them all for any check), and every file those import. The walk stops at packages/: the
 // paths name the engine's packages, and the nightlies check the rest of the shared code on main.
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { ENGINE_JOBS, JOBS, PR_CHECKS } from "../apps/mobile/simulator/jobs.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
   load(text: string): unknown;
@@ -83,12 +86,16 @@ function importedByChecks(): Set<string> {
 
 /**
  * Every file the scheduled jobs' checks reach outside packages/, following imports and files
- * started by path (the development gateway and the scripts it starts).
+ * started by path (the development gateway and the scripts it starts). With `packages`, inside
+ * packages/ too.
  */
-function reachedByChecks(): Set<string> {
-  let entries = [...new Set([...stepFiles, APP_ENTRY, ...tracked(SIMULATOR)])];
+function reachedByChecks(
+  from = [...stepFiles, APP_ENTRY, ...tracked(SIMULATOR)],
+  { packages = false } = {},
+): Set<string> {
+  let entries = [...new Set(from)];
   for (;;) {
-    const files = reached(entries);
+    const files = reached(entries, { packages });
     const more = [...files].filter((file) => /\.m?ts$/.test(file)).flatMap(startedBy);
     const next = [...new Set([...entries, ...more])];
     if (next.length === entries.length) return files;
@@ -162,6 +169,167 @@ describe("the iOS workflow's gate", () => {
   });
 });
 
+const REUSED_NOT = "steps.reuse.outputs.cache-hit != 'true'";
+
+describe("a pull request's Simulator job, which reuses a pass on the same files (#3207)", () => {
+  const steps = workflow.jobs.simulator.steps;
+  const files = steps.find((step) => step.id === "files")!;
+  const reuse = steps.find((step) => step.id === "reuse")!;
+  const SPECS = files.env!.FILES!.split(/\s+/).filter(Boolean);
+  const listed = new Set(tracked(...SPECS));
+  const ALL = new Set(tracked());
+
+  /** The tsconfig.json nearest a file with those it extends, and the package.json nearest it. */
+  function configs(file: string): string[] {
+    const nearest = (name: string) => {
+      for (let dir = dirname(file); ; dir = dirname(dir)) {
+        const path = dir === "." ? name : `${dir}/${name}`;
+        if (ALL.has(path)) return path;
+        if (dir === ".") return undefined;
+      }
+    };
+    const found = [nearest("package.json")];
+    for (let config = nearest("tsconfig.json"); config;) {
+      found.push(config);
+      const base = ts.readConfigFile(join(ROOT, config), ts.sys.readFile).config?.extends;
+      config =
+        typeof base === "string" && base.startsWith(".")
+          ? relative(ROOT, resolve(ROOT, dirname(config), base))
+              .split("\\")
+              .join("/")
+          : undefined;
+    }
+    return found.filter((path): path is string => path !== undefined);
+  }
+
+  /**
+   * What the job reads: the files its steps run, the app and its build's own scripts and config
+   * (apps/mobile but its unit tests, which pnpm test runs), the Simulator checks, everything those
+   * import or start, in packages/ too, the config each of those is built with, what pnpm install
+   * reads, and this workflow.
+   */
+  function reads(): Set<string> {
+    const app = tracked("apps/mobile", ":(exclude)apps/mobile/test");
+    const code = reachedByChecks([...stepFiles, ...app], { packages: true });
+    const workspace = (
+      yaml.load(readFileSync(join(ROOT, "pnpm-workspace.yaml"), "utf8")) as { packages: string[] }
+    ).packages.flatMap((glob) => tracked(`:(glob)${glob}/package.json`));
+    const install = [
+      "package.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      ".npmrc",
+      ...workspace,
+    ];
+    const all = new Set([...code, ...install, ".github/workflows/ios.yml"]);
+    for (const file of [...all]) for (const config of configs(file)) all.add(config);
+    return all;
+  }
+
+  /** The files step's key on HEAD's files after `change` edits a copy of the index. */
+  function key(change: (git: (...args: string[]) => string) => void = () => {}, pr = "7") {
+    const dir = tempDir("ios-key-");
+    const env = {
+      ...process.env,
+      GIT_INDEX_FILE: join(dir, "index"),
+      GITHUB_OUTPUT: join(dir, "output"),
+      PR: pr,
+      FILES: files.env!.FILES!,
+    };
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: ROOT, env }).toString();
+    git("read-tree", "HEAD");
+    change(git);
+    writeFileSync(env.GITHUB_OUTPUT, "");
+    execFileSync("bash", ["-eo", "pipefail", "-c", files.run!], { cwd: ROOT, env, stdio: "pipe" });
+    return /^key=(.+)$/m.exec(readFileSync(env.GITHUB_OUTPUT, "utf8"))?.[1];
+  }
+  /** Points `path` in the index at another file's content, adding it if it is new. */
+  const swap = (path: string) => (git: (...args: string[]) => string) => {
+    const other = git("rev-parse", "HEAD:LICENSE").trim();
+    git("update-index", "--add", "--cacheinfo", `100644,${other},${path}`);
+  };
+
+  it("keys on every file the job reads, followed through its imports", () => {
+    const read = reads();
+    for (const file of ["apps/mobile/simulator/harness.ts", "packages/engine/src/index.ts"])
+      expect(read.has(file), file).toBe(true);
+    expect([...read].filter((file) => !listed.has(file))).toEqual([]);
+  });
+
+  it("lists no path that matches nothing, so the key can be read", () => {
+    for (const spec of SPECS) expect(tracked(spec).length, spec).toBeGreaterThan(0);
+  });
+
+  it("is the same key for the same files, and for a change to a file the job doesn't read", () => {
+    const same = key();
+    expect(same).toMatch(/^ios-pr-7-[0-9a-f]{64}$/);
+    expect(key()).toBe(same);
+    const desktop = tracked("apps/desktop/src").find((file) => !listed.has(file))!;
+    expect(key(swap(desktop))).toBe(same);
+    expect(key(swap("apps/desktop/src/new-file.ts"))).toBe(same);
+    expect(key(swap("docs/new-file.md"))).toBe(same);
+  });
+
+  it("is a new key for a change to the app, a package it imports, the lockfile or this workflow", () => {
+    const same = key();
+    for (const path of [
+      "apps/mobile/src/App.tsx",
+      "apps/mobile/src/new-file.ts",
+      "packages/engine/src/index.ts",
+      "packages/ui/src/format.ts",
+      "pnpm-lock.yaml",
+      ".github/workflows/ios.yml",
+      "apps/desktop/src/host/runtime.ts",
+    ])
+      expect(key(swap(path)), path).not.toBe(same);
+    expect(key(undefined, "8")).not.toBe(same);
+  });
+
+  it("gives no key, so the job runs, when a listed path is gone", () => {
+    expect(key((git) => void git("update-index", "--force-remove", "tools/brand/src/png.ts"))).toBe(
+      undefined,
+    );
+  });
+
+  it("ends a reused run passed, after saying whose pass it reused", () => {
+    expect(files.if).toBe("matrix.job == 'pr'");
+    expect(files.env!.PR).toBe("${{ github.event.pull_request.number }}");
+    expect(reuse).toMatchObject({
+      if: "steps.files.outputs.key",
+      uses: "actions/cache/restore@v6",
+      with: { key: "${{ steps.files.outputs.key }}" },
+    });
+    expect(reuse.with).not.toHaveProperty("restore-keys");
+    const after = steps.slice(steps.indexOf(reuse) + 1);
+    const notice = after[0]!;
+    expect(notice.if).toBe("steps.reuse.outputs.cache-hit == 'true'");
+    expect(notice.run).toContain(`Reused the pass of $(cat ${reuse.with!.path})`);
+    expect(notice.run).toContain('echo "::notice::$line"');
+    // Every later step is skipped on a reused run: by the reuse's guard, or because a pull
+    // request has no inputs, never the Duo's job, and no failure when nothing ran.
+    for (const step of after.slice(1))
+      expect(
+        step.if?.includes(REUSED_NOT) ||
+          /^(?:failure\(\)|\$\{\{ !cancelled\(\) && inputs\.shots \}\}|needs\.resolve\.outputs\.check|matrix\.job == 'duo' \|\| .*)$/.test(
+            step.if ?? "",
+          ),
+        JSON.stringify(step),
+      ).toBe(true);
+  });
+
+  it("saves a pass only after every step of a pull request's job passed", () => {
+    const [record, save] = steps.slice(-2);
+    const when = `steps.files.outputs.key && ${REUSED_NOT}`;
+    expect(record!.if).toBe(when);
+    expect(record!.run).toBe(`echo "run $RUN_URL" > ${reuse.with!.path}`);
+    expect(save).toEqual({
+      if: when,
+      uses: "actions/cache/save@v6",
+      with: { path: reuse.with!.path, key: "${{ steps.files.outputs.key }}" },
+    });
+  });
+});
+
 describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
   const { inputs } = workflow.on.workflow_dispatch;
   const { resolve, simulator } = workflow.jobs;
@@ -228,7 +396,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     const run = at((step) => step === checks);
     // The Duo's device type is chosen before the boot, which boots that kind.
     expect([duo < build, build < boot, boot < run]).toEqual([true, true, true]);
-    expect(steps[boot]!.if).toBeUndefined();
+    expect(steps[boot]!.if).toBe(REUSED_NOT);
     // A failed boot doesn't end the job: the checks boot once more.
     expect(steps[boot]!.run).toBe(
       'node apps/mobile/scripts/check.ts --boot || echo "::warning::The boot failed; the checks boot once more."',
