@@ -96,24 +96,26 @@
     - button "Previous file"
     - text: File 8 of 8
     - button "Next file" [disabled]
-    - paragraph: 2 comments · Select a number to read it.
-    - heading "North ridge trail" [level=1]
-    - paragraph:
-      - emphasis: Field notes from the maintenance crew
-    - paragraph:
-      - text: The valley route crosses the stream twice.
-      - mark: Both footbridges are closed for repairs.
-      - button "Comment 1 by Site lead" [expanded]: "1"
-      - text: Keep the crossing signs in place.
-    - note "Comment 1":
-      - button "Close comment 1"
-      - strong: Comment 1 · Site lead
-      - paragraph: Keep the detour on the map until both inspections are complete. Check the west bridge first.
-    - heading "The ridge route" [level=2]
-    - paragraph:
-      - text: The path climbs through pine forest before the last switchback.
-      - mark: Allow an extra 20 minutes for the climb.
-      - button "Comment 2 by Trail crew": "2"
-    - paragraph: Reopen the lower trail once the crew has inspected both bridges.
+    - region "site-notes.docx":
+      - paragraph: 2 comments · Select a number to read it.
+      - group "Page 1 of 1":
+        - heading "North ridge trail" [level=1]
+        - paragraph:
+          - emphasis: Field notes from the maintenance crew
+        - paragraph:
+          - text: The valley route crosses the stream twice.
+          - mark: Both footbridges are closed for repairs.
+          - button "Comment 1 by Site lead" [expanded]: "1"
+          - text: Keep the crossing signs in place.
+        - note "Comment 1":
+          - button "Close comment 1"
+          - strong: Comment 1 · Site lead
+          - paragraph: Keep the detour on the map until both inspections are complete. Check the west bridge first.
+        - heading "The ridge route" [level=2]
+        - paragraph:
+          - text: The path climbs through pine forest before the last switchback.
+          - mark: Allow an extra 20 minutes for the climb.
+          - button "Comment 2 by Trail crew": "2"
+        - paragraph: Reopen the lower trail once the crew has inspected both bridges.
   - status
 - status

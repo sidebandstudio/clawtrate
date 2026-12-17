@@ -99,6 +99,6 @@
       - tab "Preview"
       - tab "Source" [selected]
     - button "Wrap lines"
-    - text: folder,before_gb,after_gb,note transcode cache,180,0,"Moved to transcode-cache.old" container images,40,40,"In use, kept" rotated logs,6,6,"Weekly, ""keep 4""" media library,1210,1210, backups,24,24,"Two copies; one on rack-1"
+    - region "disk-by-folder.csv": folder,before_gb,after_gb,note transcode cache,180,0,"Moved to transcode-cache.old" container images,40,40,"In use, kept" rotated logs,6,6,"Weekly, ""keep 4""" media library,1210,1210, backups,24,24,"Two copies; one on rack-1"
   - status
 - status

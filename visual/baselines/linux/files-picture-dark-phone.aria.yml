@@ -94,6 +94,7 @@
     - button "Save usage.png"
     - paragraph: charts · 169 KB · Today 5:37 PM
     - paragraph: No source in this task
-    - img "usage.png"
+    - region "usage.png":
+      - img "usage.png"
   - status
 - status

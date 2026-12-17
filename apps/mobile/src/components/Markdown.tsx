@@ -13,13 +13,11 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
 import {
   ActionSheetIOS,
-  Animated,
   Linking,
   Pressable,
   type ViewStyle,
@@ -28,6 +26,15 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from "react-native-reanimated";
 import {
   besideShown,
   carriesCredential,
@@ -233,35 +240,31 @@ function StreamingCaret({ onScreen }: { onScreen: boolean }) {
   const { fontScale } = useWindowDimensions();
   const front = useInFront(onScreen);
   const reduce = useReduceMotion(front);
-  const [opacity] = useState(() => new Animated.Value(1));
+  const opacity = useSharedValue(1);
   useEffect(() => {
     if (reduce || !front) return;
-    const fade = (toValue: number) =>
-      Animated.timing(opacity, {
-        toValue,
-        duration: 600,
-        useNativeDriver: true,
-        isInteraction: false,
-      });
-    const loop = Animated.loop(Animated.sequence([fade(0.35), fade(1)]));
-    loop.start();
+    const fade = { duration: 600, easing: Easing.inOut(Easing.ease) };
+    opacity.set(withRepeat(withSequence(withTiming(0.35, fade), withTiming(1, fade)), -1));
     return () => {
-      loop.stop();
-      opacity.setValue(1);
+      cancelAnimation(opacity);
+      opacity.set(1);
     };
   }, [front, reduce, opacity]);
+  const faded = useAnimatedStyle(() => ({ opacity: opacity.get() }));
   return (
     <Animated.View
       testID="streaming-caret"
       accessible={false}
-      style={{
-        width: 2,
-        height: TOUCH.bodyText * fontScale,
-        marginLeft: 2,
-        borderRadius: 1,
-        backgroundColor: c["accent-line"],
-        opacity,
-      }}
+      style={[
+        {
+          width: 2,
+          height: TOUCH.bodyText * fontScale,
+          marginLeft: 2,
+          borderRadius: 1,
+          backgroundColor: c["accent-line"],
+        },
+        faded,
+      ]}
     />
   );
 }

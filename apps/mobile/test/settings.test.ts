@@ -2062,7 +2062,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
   const bots = ["Pip", "Otto", "Ada", "Bram"].map((name) => ({ id: name.toLowerCase(), name }));
 
   /** Settings on an engine whose state the test changes, with what Settings sent. */
-  function open(engineUpdate?: EngineUpdateState, connection = managing) {
+  function open(engineUpdate?: EngineUpdateState, connection = managing, onStack = false) {
     const send = vi.fn(async (_command: BridgeCommand) => {});
     const shown = createStore<Partial<ClawtrateState>>({
       connection,
@@ -2092,6 +2092,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
             state: { ...initialState, ...OFF, ...extra },
             now: 0,
             visible,
+            onStack,
             onClose: () => {},
             onOpenBot: () => {},
           }),
@@ -2417,5 +2418,14 @@ describe("F-791: Update engine in iPhone Settings", () => {
     press(closed.renderer, "settings-close");
     expect(closed.sent()).toContainEqual({ type: "dismissEngineUpdate" });
     act(() => closed.renderer.unmount());
+  });
+
+  it("on the stack, a retried end and a Settings taken away put nothing away", () => {
+    const view = open({ phase: "rolled-back", version: "1.0.0" }, managing, true);
+    press(view.renderer, "engine-update-open");
+    press(view.renderer, "engine-update-again");
+    view.set({ engineUpdate: { phase: "waiting" } });
+    act(() => view.renderer.unmount());
+    expect(view.sent()).not.toContainEqual({ type: "dismissEngineUpdate" });
   });
 });

@@ -122,74 +122,75 @@
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
-    - textbox "Filter rows"
-    - tablist "See as":
-      - tab "Table"
-      - tab "Chart" [selected]
-    - status: 12 rows
-    - button "Copy table"
-    - radiogroup "Kind of chart":
-      - radio "Bars" [checked]
-      - radio "Line"
-    - text: By
-    - combobox "By category":
-      - option "leg" [selected]
-      - option "stop"
-      - option "km"
-      - option "climb_m"
-      - option "surface"
-      - option "note"
-      - option "Row number"
-    - group "Values drawn":
-      - button "km values" [pressed]: km
-      - button "climb_m values": climb_m
-    - group "Chart of km by leg. Arrow keys go through the values.":
-      - strong: L10
-      - text: "km: 21.4"
-    - status: "L10: km: 21.4"
-    - 'table "trail-log.csv: km by leg"':
-      - caption: "trail-log.csv: km by leg"
-      - rowgroup:
-        - row "leg km":
-          - columnheader "leg"
-          - columnheader "km"
-      - rowgroup:
-        - row "L1 0":
-          - rowheader "L1"
-          - cell "0"
-        - row "L2 3.1":
-          - rowheader "L2"
-          - cell "3.1"
-        - row "L10 21.4":
-          - rowheader "L10"
-          - cell "21.4"
-        - row "L3 6.0":
-          - rowheader "L3"
-          - cell "6.0"
-        - row "L4 7.5":
-          - rowheader "L4"
-          - cell "7.5"
-        - row "L5 8.2":
-          - rowheader "L5"
-          - cell "8.2"
-        - row "L6 9.0":
-          - rowheader "L6"
-          - cell "9.0"
-        - row "L7 13.8":
-          - rowheader "L7"
-          - cell "13.8"
-        - row "L8 16.1":
-          - rowheader "L8"
-          - cell "16.1"
-        - row "L9 18.0":
-          - rowheader "L9"
-          - cell "18.0"
-        - row "L11 23.0":
-          - rowheader "L11"
-          - cell "23.0"
-        - row "L12 24.2":
-          - rowheader "L12"
-          - cell "24.2"
-    - status
+    - region "trail-log.csv":
+      - textbox "Filter rows"
+      - tablist "See as":
+        - tab "Table"
+        - tab "Chart" [selected]
+      - status: 12 rows
+      - button "Copy table"
+      - radiogroup "Kind of chart":
+        - radio "Bars" [checked]
+        - radio "Line"
+      - text: By
+      - combobox "By category":
+        - option "leg" [selected]
+        - option "stop"
+        - option "km"
+        - option "climb_m"
+        - option "surface"
+        - option "note"
+        - option "Row number"
+      - group "Values drawn":
+        - button "km values" [pressed]: km
+        - button "climb_m values": climb_m
+      - group "Chart of km by leg. Arrow keys go through the values.":
+        - strong: L10
+        - text: "km: 21.4"
+      - status: "L10: km: 21.4"
+      - 'table "trail-log.csv: km by leg"':
+        - caption: "trail-log.csv: km by leg"
+        - rowgroup:
+          - row "leg km":
+            - columnheader "leg"
+            - columnheader "km"
+        - rowgroup:
+          - row "L1 0":
+            - rowheader "L1"
+            - cell "0"
+          - row "L2 3.1":
+            - rowheader "L2"
+            - cell "3.1"
+          - row "L10 21.4":
+            - rowheader "L10"
+            - cell "21.4"
+          - row "L3 6.0":
+            - rowheader "L3"
+            - cell "6.0"
+          - row "L4 7.5":
+            - rowheader "L4"
+            - cell "7.5"
+          - row "L5 8.2":
+            - rowheader "L5"
+            - cell "8.2"
+          - row "L6 9.0":
+            - rowheader "L6"
+            - cell "9.0"
+          - row "L7 13.8":
+            - rowheader "L7"
+            - cell "13.8"
+          - row "L8 16.1":
+            - rowheader "L8"
+            - cell "16.1"
+          - row "L9 18.0":
+            - rowheader "L9"
+            - cell "18.0"
+          - row "L11 23.0":
+            - rowheader "L11"
+            - cell "23.0"
+          - row "L12 24.2":
+            - rowheader "L12"
+            - cell "24.2"
+      - status
   - status
 - status

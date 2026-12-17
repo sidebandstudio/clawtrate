@@ -106,38 +106,39 @@
       - menuitem "Rain barrel, level 3": Rain barrel
       - menuitem "Costs, level 2": Costs
       - menuitem "What we would change next year if the spring is as wet as this one was, the shed is still where it stands now, and the…, level 2": What we would change next year if the spring is as wet as this one was, the shed is still where it stands now, and the…
-    - heading "Garden plan" [level=1]
-    - paragraph: Four raised beds, a herb strip and a compost corner, planned over two weekends.
-    - heading "Beds" [level=2]
-    - paragraph: The layout of the beds took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
-    - paragraph: The path between the beds took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
-    - heading "North bed" [level=3]
-    - paragraph: The north bed took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
-    - heading "South bed" [level=3]
-    - paragraph: The south bed took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
-    - heading "Soil" [level=2]
-    - paragraph: The soil test took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
-    - paragraph: The compost order took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
-    - heading "Seed list" [level=2]:
-      - link "Seed list":
-        - /url: https://seeds.example/list
-    - list:
-      - listitem: Beans, two rows
-      - listitem: Lettuce, every three weeks
-      - listitem: Carrots, in the south bed
-    - paragraph: The seed order took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
-    - heading "Watering <b>schedule</b>" [level=2]
-    - paragraph: The watering took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
-    - group "Python":
-      - button "Copy the code"
-      - code: print("water", 2, "litres")
-      - status
-    - heading "Rain barrel" [level=3]
-    - paragraph: The rain barrel took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
-    - heading "Costs" [level=2]
-    - paragraph: The costs took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
-    - heading "What we would change next year if the spring is as wet as this one was, the shed is still where it stands now, and the hedge along the lane is finally cut back" [level=2]
-    - paragraph: The list of changes took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
-    - paragraph: The last walk round took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+    - region "garden-plan.md":
+      - heading "Garden plan" [level=1]
+      - paragraph: Four raised beds, a herb strip and a compost corner, planned over two weekends.
+      - heading "Beds" [level=2]
+      - paragraph: The layout of the beds took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+      - paragraph: The path between the beds took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+      - heading "North bed" [level=3]
+      - paragraph: The north bed took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+      - heading "South bed" [level=3]
+      - paragraph: The south bed took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+      - heading "Soil" [level=2]
+      - paragraph: The soil test took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+      - paragraph: The compost order took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+      - heading "Seed list" [level=2]:
+        - link "Seed list":
+          - /url: https://seeds.example/list
+      - list:
+        - listitem: Beans, two rows
+        - listitem: Lettuce, every three weeks
+        - listitem: Carrots, in the south bed
+      - paragraph: The seed order took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+      - heading "Watering <b>schedule</b>" [level=2]
+      - paragraph: The watering took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+      - group "Python":
+        - button "Copy the code"
+        - code: print("water", 2, "litres")
+        - status
+      - heading "Rain barrel" [level=3]
+      - paragraph: The rain barrel took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+      - heading "Costs" [level=2]
+      - paragraph: The costs took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+      - heading "What we would change next year if the spring is as wet as this one was, the shed is still where it stands now, and the hedge along the lane is finally cut back" [level=2]
+      - paragraph: The list of changes took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+      - paragraph: The last walk round took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
   - status
 - status
