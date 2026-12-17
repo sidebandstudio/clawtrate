@@ -1,4 +1,4 @@
-// Paint the landscape once in a 300 by 200 coordinate system. The theme id fixes the positions
+// Paint the chat at 300 by 200 and previews at the same height, framed to their width. The theme id fixes the positions
 // of individual stars, clouds and reflections across redraws and window resizes.
 import { mix, type Mode } from "./colour.ts";
 import { seeded } from "./designer/light.ts";
@@ -155,13 +155,20 @@ function brushes(ctx: CanvasRenderingContext2D) {
   return { gradient, box, disk, halo, shape };
 }
 
-export function drawLandscape(ctx: CanvasRenderingContext2D, art: ReturnType<typeof landscape>) {
+export function drawLandscape(
+  ctx: CanvasRenderingContext2D,
+  art: ReturnType<typeof landscape>,
+  view: "chat" | "card" | "header" = "chat",
+) {
+  const chat = view === "chat";
+  const small = view === "card";
+  const span = chat ? 300 : (200 * ctx.canvas.width) / ctx.canvas.height;
   const { scene, seed, day, sky, low, haze, lit, mid, deep, ink, glow } = art;
   const random = seeded(seed);
   const between = (a: number, b: number) => a + (b - a) * random();
   const { box, disk, halo, shape, gradient } = brushes(ctx);
   ctx.save();
-  ctx.scale(ctx.canvas.width / 300, ctx.canvas.height / 200);
+  ctx.scale(ctx.canvas.width / span, ctx.canvas.height / 200);
   const cape = scene === "cape",
     city = scene === "city",
     night = scene === "night",
@@ -169,14 +176,16 @@ export function drawLandscape(ctx: CanvasRenderingContext2D, art: ReturnType<typ
   const sailing = scene === "harbor" || scene === "isle";
   const mountains = night || scene === "peaks" || scene === "alpine";
   const horizon = cape ? 142 : city ? 150 : sailing ? 130 : 136;
-  const sun = 186,
+  const sun = chat
+      ? 186
+      : span * (small ? (cape ? 0.43 : city ? 0.55 : 0.5) : span < 520 ? 0.62 : 0.655),
     height = cape ? 99 : city ? 80 : night ? 64 : scene === "pines" ? 78 : desert ? 89 : 88;
-  const radius = cape ? 35 : city ? 41 : night ? 27 : desert ? 44 : 30;
-  box(0, 0, 300, 200, gradient(0, horizon, sky, low, haze));
+  const radius = small ? 36 : cape ? 35 : city ? 41 : night ? 27 : desert ? 44 : 30;
+  box(0, 0, span, 200, gradient(0, horizon, sky, low, haze));
   halo(sun, height, 165, lit, 0.25);
   if (!day)
-    for (let i = 0; i < 69; i++) {
-      const x = between(0, 300),
+    for (let i = 0; i < Math.ceil(span * 0.23); i++) {
+      const x = between(0, span),
         y = between(0, 88);
       disk(x, y, i % 21 === 0 ? 1.16 : between(0.2, 0.77), lit, between(0.28, 1) * (1 - y / 115));
       if (i % 21 === 0) {
@@ -193,8 +202,8 @@ export function drawLandscape(ctx: CanvasRenderingContext2D, art: ReturnType<typ
       for (let row = 0; row < 68; row++) {
         const t = row / 67;
         ctx.beginPath();
-        for (let x = -5; x < 308; x += 3) {
-          const angle = (4.3 * x) / 300 + 0.92 * t + wave * 1.83;
+        for (let x = -5; x < span + 8; x += 3) {
+          const angle = (4.3 * x) / span + 0.92 * t + wave * 1.83;
           ctx.lineTo(
             x,
             56 +
@@ -214,7 +223,7 @@ export function drawLandscape(ctx: CanvasRenderingContext2D, art: ReturnType<typ
   ctx.save();
   if (night && !day) {
     const cutout = new Path2D();
-    cutout.rect(0, 0, 300, 200);
+    cutout.rect(0, 0, span, 200);
     cutout.moveTo(sun + 1.39 * radius, height - 0.33 * radius);
     cutout.arc(sun + 0.48 * radius, height - 0.33 * radius, 0.91 * radius, 0, Math.PI * 2);
     ctx.clip(cutout, "evenodd");
@@ -254,7 +263,7 @@ export function drawLandscape(ctx: CanvasRenderingContext2D, art: ReturnType<typ
       shape(outline, colour, alpha);
     };
     for (let i = 0; i < 32; i++) {
-      const x = between(0, 300),
+      const x = between(0, span),
         y = between(30, 122),
         width = between(27, 141);
       if (Math.abs(x - sun) >= 67 || y >= height + 15)
@@ -269,7 +278,7 @@ export function drawLandscape(ctx: CanvasRenderingContext2D, art: ReturnType<typ
         [137, 47, 0.41, 0.26],
       ] as const) {
         ctx.save();
-        ctx.translate(x, y);
+        ctx.translate(x + sun - 186, y);
         ctx.rotate(angle);
         ctx.scale(scale, scale);
         shape("M-10 -4Q-3 -4 -.5 0Q3 -5 10 -5Q3 -3 0 2.3Q-3 -2 -10 -4", ink);
@@ -281,19 +290,19 @@ export function drawLandscape(ctx: CanvasRenderingContext2D, art: ReturnType<typ
     const edge = new Path2D();
     edge.moveTo(-3, 203);
     let noise = 0;
-    for (let x = -3; x < 305; x += step) {
+    for (let x = -3; x < span + 5; x += step) {
       noise = noise * 0.74 + between(-rough, rough);
       edge.lineTo(x, level(x) + noise);
     }
-    edge.lineTo(305, 203);
+    edge.lineTo(span + 5, 203);
     shape(edge, colour);
   }
-  const slope = (x: number) => Math.min(1, Math.abs(x - sun) / 84);
+  const slope = (x: number) => Math.min(1, Math.abs(x - sun) / (chat ? 84 : span * 0.28));
   const hills = (x: number, d: number) =>
     11 * Math.sin(0.024 * x + d) + 3.6 * Math.sin(0.071 * x + 2 * d) + 7 * Math.cos(0.009 * x + d);
   if (city) {
     for (const colour of [mid, deep, ink]) {
-      for (let x = -1; x < 300;) {
+      for (let x = -1; x < span;) {
         const w = between(7, 24),
           top = horizon - between(15, Math.abs(x - sun) < 32 ? 28 : 87);
         box(x, top, w, 160 - top, colour);
@@ -305,9 +314,12 @@ export function drawLandscape(ctx: CanvasRenderingContext2D, art: ReturnType<typ
         x += w;
       }
     }
+    ctx.save();
+    ctx.translate(sun - 186, 0);
     shape("M214 150V99H218V70H223V47H227L229 17L232 52H236V81H241V150Z", ink);
     box(225, 55, 2, 48, haze);
     disk(229, 17, 1.4, lit);
+    ctx.restore();
   } else {
     ridge(
       (x) =>
@@ -326,7 +338,7 @@ export function drawLandscape(ctx: CanvasRenderingContext2D, art: ReturnType<typ
         [251, 60, 1.05],
       ] as const) {
         ctx.save();
-        ctx.translate(x, y);
+        ctx.translate(x + sun - 186, y);
         ctx.scale(scale, scale);
         shape(
           "M-138 89L-76 51 -63 49 -49 36 -36 32 -12 7 -8 10 0 0 7 12 12 13 20 24 27 25 43 46 52 47 72 54 120 89Z",
@@ -364,7 +376,7 @@ export function drawLandscape(ctx: CanvasRenderingContext2D, art: ReturnType<typ
     box(
       0,
       horizon,
-      300,
+      span,
       200 - horizon,
       gradient(horizon, 201, mix(haze, mid, city ? 0.8 : 0.49), city ? ink : deep, ink),
     );
@@ -373,11 +385,11 @@ export function drawLandscape(ctx: CanvasRenderingContext2D, art: ReturnType<typ
     sheen.addColorStop(0.5, haze);
     sheen.addColorStop(1, lit + "00");
     box(sun - 104, horizon, 208, 59, sheen, 0.38);
-    for (let i = 0; i < 880; i++) {
+    for (let i = 0; i < (small ? 260 : 880); i++) {
       const y = between(horizon, 200),
         distance = (y - horizon) / (200 - horizon);
       box(
-        between(0, 300),
+        between(0, span),
         y,
         between(0.7, 14) * (distance + 0.42),
         between(0.24, 1.3),
@@ -402,7 +414,7 @@ export function drawLandscape(ctx: CanvasRenderingContext2D, art: ReturnType<typ
   }
   if (sailing) {
     ctx.save();
-    ctx.translate(sun + 42.9, horizon + 19);
+    ctx.translate(sun + Math.min(91, span * 0.143), horizon + 19);
     const scale = scene === "isle" ? 0.76 : 1.06;
     ctx.scale(scale, scale);
     shape("M-36 -3H31L19 5H-28Z", ink);
@@ -415,11 +427,15 @@ export function drawLandscape(ctx: CanvasRenderingContext2D, art: ReturnType<typ
     for (let i = 0; i < 22; i++)
       box(between(-26, 12), between(6, 31), between(2, 15), between(0.55, 1.8), ink, 0.6);
     ctx.restore();
-    ridge((x) => 188 + 27 * Math.cos(((x - sun) * 8) / 300) - Math.max(0, x - 252) ** 0.7, 1, ink);
+    ridge(
+      (x) => 188 + 27 * Math.cos(((x - sun) * 8) / span) - Math.max(0, x - span * 0.84) ** 0.7,
+      1,
+      ink,
+    );
     if (scene === "isle")
       for (let tree = 0; tree < 4; tree++) {
         ctx.save();
-        ctx.translate(between(268, 300), between(40, 110));
+        ctx.translate(between(span - 32, span), between(40, 110));
         ctx.rotate(-between(0.12, 0.4));
         shape("M-3 144Q-17 25 -3 0H0Q-10 40 8 144Z", ink);
         for (let leaf = 0; leaf < 9; leaf++) {
@@ -429,9 +445,10 @@ export function drawLandscape(ctx: CanvasRenderingContext2D, art: ReturnType<typ
         ctx.restore();
       }
   } else if (cape) {
-    ridge((x) => Math.max(116, 184 - (x - 165) * 0.8) + 3 * Math.sin(x * 0.16), 2, ink);
+    const lighthouse = chat ? 249 : sun + Math.min(142, span * 0.212);
+    ridge((x) => Math.max(116, 184 - (x - lighthouse + 84) * 0.8) + 3 * Math.sin(x * 0.16), 2, ink);
     ctx.save();
-    ctx.translate(249, 117);
+    ctx.translate(lighthouse, 117);
     shape("M-14 1L-7 -58H7L14 1Z", ink);
     shape("M-12 0L-7 -56H5L7 0Z", lit);
     shape("M-3 -56H6L11 0H1Z", mid);
@@ -445,13 +462,13 @@ export function drawLandscape(ctx: CanvasRenderingContext2D, art: ReturnType<typ
     box(32, -11, 4, 5, lit);
     halo(-3, -71, 19, "#ffd097", 0.7);
     ctx.restore();
-    ridge((x) => 203 + 9 * Math.cos(x * 0.032) - Math.max(0, 123 - x) * 0.28, 1.5, ink);
+    ridge((x) => 203 + 9 * Math.cos(x * 0.032) - Math.max(0, span * 0.41 - x) * 0.28, 1.5, ink);
   } else if (!city && !desert) {
     const bank = (x: number) => 175 - 60 * slope(x) ** 2 + Math.sin(x * 0.04) * 5;
     ridge(bank, 0.92, deep);
     ridge((x) => bank(x) + 42, 2, ink);
     if (scene === "petals") {
-      for (const x of [27, 292]) {
+      for (const x of [27, span - 8]) {
         ctx.save();
         ctx.translate(x, 181);
         shape(
@@ -470,9 +487,9 @@ export function drawLandscape(ctx: CanvasRenderingContext2D, art: ReturnType<typ
         ctx.restore();
       }
       for (let i = 0; i < 88; i++)
-        box(between(55, 300), between(66, 194), between(0.8, 3), between(0.6, 1.6), lit, 0.69);
+        box(between(55, span), between(66, 194), between(0.8, 3), between(0.6, 1.6), lit, 0.69);
     } else {
-      for (let x = 0; x < 300; x += between(2, 6)) {
+      for (let x = 0; x < span; x += between(2, 6)) {
         if (slope(x) < 0.26) continue;
         const h = between(6, scene === "pines" ? 87 : 42) * slope(x);
         const y = bank(x) + between(4, 45);
@@ -487,7 +504,7 @@ export function drawLandscape(ctx: CanvasRenderingContext2D, art: ReturnType<typ
       }
       if (night || scene === "pines") {
         ctx.save();
-        ctx.translate(237, 169);
+        ctx.translate(sun + Math.min(79, 0.17 * span), 169);
         shape("M-74 9L-43 -4 -14 -9 65 0 62 12Z M-18 -6V-23L-7 -34H19L31 -23V0Z", ink);
         box(17, -39, 4, 13, ink);
         box(-11, -23, 7, 9, lit);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { landscape } from "../src/appearance/landscape.ts";
+import { drawLandscape, landscape } from "../src/appearance/landscape.ts";
 import { SCENES } from "../src/appearance/theme-settings.ts";
 import { THEMES } from "../src/appearance/themes.ts";
 import { cachedBound, rememberBound, sceneKey } from "../src/appearance/scene-cache.ts";
@@ -178,4 +178,58 @@ describe("a contrast check kept on the device", () => {
     storage.corrupt(() => "{");
     expect(cachedBound(key)).toBeUndefined();
   });
+});
+
+it("frames every scene for the card and wide header without stretching the sun or changing chat framing", () => {
+  const noop = () => {};
+  const gradient = () => ({ addColorStop: noop });
+  const scale = vi.fn();
+  const canvas = { width: 800, height: 160 };
+  const ctx = {
+    canvas,
+    scale,
+    fillRect: noop,
+    createLinearGradient: gradient,
+    createRadialGradient: gradient,
+    save: noop,
+    restore: noop,
+    rotate: noop,
+    translate: noop,
+    beginPath: noop,
+    arc: noop,
+    clip: noop,
+    lineTo: noop,
+    stroke: noop,
+    fill: noop,
+  } as unknown as CanvasRenderingContext2D;
+  vi.stubGlobal(
+    "Path2D",
+    class {
+      rect = noop;
+      moveTo = noop;
+      lineTo = noop;
+      arc = noop;
+      closePath = noop;
+      quadraticCurveTo = noop;
+      bezierCurveTo = noop;
+    },
+  );
+  try {
+    for (const scene of SCENES) {
+      const spec = landscape({ ...THEMES[0]!, scene }, "dark");
+      for (const [view, width, height] of [
+        ["card", 100, 60],
+        ["header", 800, 160],
+        ["chat", 1800, 1200],
+      ] as const) {
+        Object.assign(canvas, { width, height });
+        scale.mockClear();
+        drawLandscape(ctx, spec, view);
+        expect(scale.mock.calls[0]![0]).toBeCloseTo(height / 200);
+        expect(scale.mock.calls[0]![1]).toBeCloseTo(height / 200);
+      }
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

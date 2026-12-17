@@ -2633,6 +2633,55 @@ describe("Undo a prompt copied over New", () => {
   }
 });
 
+it("the header follows the local gallery choice while a question only sees its colours", () => {
+  const { store } = realStore();
+  const host = storeHost(store);
+  const { bridge } = heldBridge();
+  store.chooseTheme("ocean");
+  expect(host.source?.()).toEqual(store.shownTheme());
+  expect(host.current()).toEqual({
+    name: "Ocean",
+    dark: expect.any(Object),
+    light: expect.any(Object),
+  });
+  const header = render(bridge, ["claude"], host);
+  expect(header).toContain('class="ap-print"');
+  expect(header).toContain('aria-label="Play animation"');
+  designerSession(bridge).bring(host, "mist at dawn");
+  const fresh = render(bridge, ["claude"], host);
+  expect(fresh).toContain('class="td-still"');
+  expect(fresh).not.toContain('class="ap-print"');
+});
+
+it("replay, Stop and switching mode never send, replace the draft or create a turn", async () => {
+  const { store } = realStore();
+  const host = storeHost(store);
+  const view = await mountTheme(createElement(ThemeDesigner, { host }), askableAccounts(), ["old"]);
+  try {
+    const session = designerSession(view.bridge);
+    await act(() => session.bring(host, "the morning tide"));
+    const draft = session.get();
+    const press = (label: string) =>
+      act(() =>
+        (view.tree.root.findByProps({ "aria-label": label }).props.onClick as () => void)(),
+      );
+    const lights = () => view.tree.root.findAll((n) => n.props.className === "td-moving");
+    await press("Play animation");
+    expect(lights()).toHaveLength(1);
+    await press("Stop animation");
+    expect(lights()).toHaveLength(0);
+    await press("Play animation");
+    await act(() => {
+      store.chooseMode("light");
+    });
+    expect(lights()).toHaveLength(0);
+    expect(session.get()).toBe(draft);
+    expect(view.asked).toEqual([]);
+  } finally {
+    await view.close();
+  }
+});
+
 describe("Studio waits for artwork", () => {
   const source = {
     ...MIDNIGHT,

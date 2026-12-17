@@ -259,8 +259,9 @@ test.describe("trackpad feedback at each other moment", () => {
     // A card applied, and one of its sides; the System menu's own choice is not.
     await forget(page);
     const ocean = settings.getByRole("listitem").filter({ hasText: /^Ocean$/ });
-    await ocean.getByRole("button", { name: "Ocean", exact: true }).click();
-    await ocean.getByRole("button", { name: "Ocean, light" }).click();
+    await ocean.getByRole("button", { name: "Use Ocean", exact: true }).click();
+    await ocean.getByRole("button", { name: "Options for Ocean" }).click();
+    await page.getByRole("menuitem", { name: "Use in light mode" }).click();
     await modes.getByRole("radio", { name: "System" }).click();
     await ocean.getByRole("button", { name: "Options for Ocean" }).click();
     await page.getByRole("menuitemradio", { name: "Use for dark mode" }).click();

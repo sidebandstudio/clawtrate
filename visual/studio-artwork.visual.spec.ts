@@ -133,7 +133,7 @@ test("a later selection keeps the finished illustration in its own gallery entry
   await ask(card, "Gold over mountains");
   await answer(page, plan);
   await expect(card.getByText("Creating artwork", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Ocean", exact: true }).click();
+  await page.getByRole("button", { name: "Use Ocean", exact: true }).click();
   await escapeSettings(page);
   await answer(page, { model: "gpt-image", route: "chatgpt", photo: await illustration(page) });
   const notice = page.getByTestId("rail-notice");
@@ -141,16 +141,26 @@ test("a later selection keeps the finished illustration in its own gallery entry
   await expect(notice.getByRole("button", { name: "Undo" })).toHaveCount(0);
   expect((await themeInUse(page)).palette).toBe("ocean");
   await notice.getByRole("button", { name: "Open" }).click();
-  const saved = page.getByRole("button", { name: plan.name, exact: true });
+  const saved = page.getByRole("button", { name: `Use ${plan.name}`, exact: true });
   await expect(saved).toBeFocused();
+  await expect(card).toBeVisible();
+  await expect(saved).toBeInViewport();
+  await expect(saved.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
   await saved.click();
+  const header = card.locator(".td-header");
+  await expect(header.getByRole("button", { name: "View full artwork" })).toBeVisible();
   await expect(card.getByText(/Artwork edits share this illustration with OpenAI/)).toBeVisible();
   await ask(card, "Move the moon");
-  await page.getByRole("button", { name: "Ocean", exact: true }).click();
+  await page.getByRole("button", { name: "Use Ocean", exact: true }).click();
   await answer(page, { ...plan, change: "art" });
+  await expect(header.getByText("Editing artwork", { exact: true })).toBeVisible();
+  await expect(header.locator("strong")).toHaveText(plan.name);
+  await expect(header.locator(".ap-print")).toHaveCount(0);
+  await expect(header.locator(".td-art-controls")).toHaveCount(0);
   await expect.poll(async () => (await request(page)).images?.length).toBe(1);
   await card.getByRole("button", { name: "Stop creating theme" }).click();
   expect((await themeInUse(page)).palette).toBe("ocean");
+  await expect(header.locator(".ap-print")).toHaveAttribute("data-scene", "alpine");
 });
 
 for (const [size, theme] of [
@@ -241,7 +251,7 @@ test("a refused illustration leaves the palette, gallery and prompt unchanged", 
   await answer(page, { model: "gpt-image", route: "other", photo: "https://example.invalid/" });
   await expect(card.getByRole("alert")).toContainText("GPT Image couldn’t finish the artwork.");
   await expect(box).toHaveValue("Night over blue hills");
-  await expect(page.getByRole("button", { name: plan.name, exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: `Use ${plan.name}`, exact: true })).toHaveCount(0);
   expect(await themeInUse(page)).toEqual(initial);
 });
 

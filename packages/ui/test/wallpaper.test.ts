@@ -26,6 +26,7 @@ import {
   checkPixelsOverTheme,
   exportTheme,
   loadWallpaper,
+  previewPhoto,
   previewWallpaper,
   RENDER_ERROR,
   saveWallpaper,
@@ -494,4 +495,27 @@ describe("local application", () => {
     });
     expect(JSON.stringify(session.get().turns)).not.toContain(wallpaper);
   });
+});
+
+it("checks local photos before previewing them, with a small gallery copy and the full artwork in Studio", async () => {
+  const { close, context } = drawing();
+  vi.mocked(createImageBitmap).mockResolvedValue({
+    width: 1800,
+    height: 900,
+    close,
+  } as unknown as ImageBitmap);
+  await expect(previewPhoto(wallpaper, true)).resolves.toBe(photo);
+  expect(context.drawImage.mock.calls[0]!.slice(1)).toEqual([0, 0, 256, 128]);
+  await expect(previewPhoto(wallpaper, false)).resolves.toBe(photo);
+  expect(context.drawImage).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalledTimes(2);
+  vi.mocked(createImageBitmap).mockResolvedValue({
+    width: 2201,
+    height: 1,
+    close,
+  } as unknown as ImageBitmap);
+  await expect(previewPhoto(wallpaper, false)).rejects.toThrow(UNREADABLE);
+  vi.mocked(getPicture).mockResolvedValue("bad");
+  await expect(previewPhoto(wallpaper, true)).rejects.toThrow(RENDER_ERROR);
+  await expect(previewPhoto(pictureId("bad"), false)).rejects.toThrow(UNREADABLE);
 });

@@ -76,7 +76,7 @@ for (const size of [WIDE, PHONE]) {
         const cards = settings.getByRole("list", { name: "Themes" }).getByRole("listitem");
         await expect(cards).toHaveCount(12);
         await expect(
-          settings.getByRole("button", { name: "Clawtrate", exact: true }),
+          settings.getByRole("button", { name: "Use Clawtrate", exact: true }),
         ).toHaveAttribute("aria-pressed", "true");
         await expect(
           settings
@@ -91,11 +91,10 @@ for (const size of [WIDE, PHONE]) {
         const settings = await appearance(page);
         const name = theme === "dark" ? "Ocean" : "Solstice";
         const before = await root(page);
-        await settings.getByRole("button", { name, exact: true }).click();
-        await expect(settings.getByRole("button", { name, exact: true })).toHaveAttribute(
-          "aria-pressed",
-          "true",
-        );
+        await settings.getByRole("button", { name: `Use ${name}`, exact: true }).click();
+        await expect(
+          settings.getByRole("button", { name: `Use ${name}`, exact: true }),
+        ).toHaveAttribute("aria-pressed", "true");
         const after = await root(page);
         expect(after.palette).toBe(name.toLowerCase());
         expect(after.ground).not.toBe(before.ground);
@@ -113,15 +112,15 @@ for (const size of [WIDE, PHONE]) {
 test.describe("appearance before the app draws", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("draws a chosen theme's colours before the bundle runs, and a circle shows its appearance", async ({
+  test("draws a chosen theme's colours before the bundle runs, and the card menu switches appearance", async ({
     page,
   }) => {
     await openFixture(page, SCENE, "dark");
     const settings = await appearance(page);
-    // Lagoon's light circle: the light appearance, in Lagoon.
-    await settings.getByRole("button", { name: "Lagoon, light" }).click();
+    await settings.getByRole("button", { name: "Options for Lagoon" }).click();
+    await page.getByRole("menuitem", { name: "Use in light mode" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-    await expect(settings.getByRole("button", { name: "Lagoon, light" })).toHaveAttribute(
+    await expect(settings.getByRole("button", { name: "Use Lagoon", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
