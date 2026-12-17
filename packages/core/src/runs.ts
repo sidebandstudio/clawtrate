@@ -549,6 +549,30 @@ export type RunEnding = {
   status: string | null;
 };
 
+/** Why a restart didn't carry a run on, as the engine keeps it. */
+export type RecoveryReason = "model" | "account" | "folder" | "time-limit" | "restarts";
+
+/** What a restart did to a run on the engine (`Run.recovery`). */
+export type RunRecovery = {
+  /**
+   * `resumed`: its message had never reached its agent; it went again and the agent took it.
+   * `not-resumed`: its message had never reached its agent, and a limit kept it from going again.
+   * `unknown`: its message reached its agent, or may have: what it did is not known.
+   * `waiting`: it was asking a question, which stays open for an answer.
+   */
+  outcome: "resumed" | "not-resumed" | "unknown" | "waiting";
+  /** Why it was not carried on, in the engine's order; absent for none. */
+  reasons?: RecoveryReason[];
+  /** An action of it had started and had no result when the engine stopped. */
+  action?: true;
+  /**
+   * The one place in the run its note is about, by the step's id among its `steps` or the reply's
+   * row: for `unknown`, where its work stood, which Review work takes the person to; for `resumed`,
+   * the first reply of the attempt its agent took, before which it says so.
+   */
+  target?: { kind: "step" | "reply"; id: string };
+};
+
 export type Run = {
   /** The gateway's run id, or this client's idempotency key until the gateway answers. */
   id: string;
@@ -717,6 +741,12 @@ export type Run = {
   gaveBack?: true;
   /** On the engine, the engine stopped the run because it restarted while the run was working. */
   restarted?: true;
+  /**
+   * On the engine, what a restart did to the run, from the record (the turn's `recovery`), never
+   * from any words. Absent for a run no restart found at work, and for one an engine from before
+   * it stopped at a restart (`restarted` alone).
+   */
+  recovery?: RunRecovery;
   /**
    * The anchor the run's next reasoning block is numbered from: `t.<toolCallId>`
    * of the latest tool call, `c` when a history window began inside the run

@@ -167,14 +167,17 @@ test("F-064: your messages are right-aligned round bubbles in the accent, and th
       return color;
     }),
   );
-  // The choice is in Settings, Appearance.
+  // The choice is in Settings, Appearance. Its colours fade for a moment; they are read once the
+  // fade's class is gone.
   const choose = async (name: "Accent" | "Neutral") => {
     await page.keyboard.press("ControlOrMeta+,");
     await page.getByRole("button", { name: "Appearance", exact: true }).click();
-    await page
+    const radio = page
       .getByRole("radiogroup", { name: "Your messages" })
-      .getByRole("radio", { name })
-      .click();
+      .getByRole("radio", { name });
+    await radio.click();
+    await expect(radio).toBeChecked();
+    await expect(page.locator("html")).not.toHaveClass(/(^|\s)ts-switching(\s|$)/);
   };
   await choose("Neutral");
   // Neutral is the inverse fill: black with white text in the light theme.
@@ -419,4 +422,62 @@ test("F-076: find reads text as it is rendered, across bold, emphasis, links and
     return [contents.querySelector("a")?.textContent, contents.querySelector("code")?.textContent];
   });
   expect(covered).toEqual(["the library's help page", "Add a library"]);
+});
+
+test.describe("A task with hundreds of messages", () => {
+  const LONG = `scene=main&${OTTO_DISK}&long=1000`;
+  const turn = (page: Page, note: number) =>
+    page.getByTestId("transcript-turn").filter({ hasText: `(note-${note})` });
+  const allDrawn = (page: Page) =>
+    expect(page.getByTestId("transcript-turn")).toHaveCount(1000, { timeout: 20_000 });
+
+  test("#3090: it opens at its latest message and stays there while the older ones are drawn", async ({
+    page,
+  }) => {
+    await openFixture(page, LONG, "light");
+    await expect(turn(page, 1000)).toBeInViewport();
+    await allDrawn(page);
+    await settle(page);
+    await expect(turn(page, 1000)).toBeInViewport();
+    await expect(page.getByTestId("jump-latest")).toHaveCount(0);
+  });
+
+  test("#3090: a reader scrolled back keeps their message in place while older ones are drawn above it", async ({
+    page,
+  }) => {
+    await openFixture(page, LONG, "light");
+    const transcript = page.getByTestId("transcript");
+    await transcript.evaluate((el) => {
+      el.scrollTop -= 1500;
+    });
+    await settle(page);
+    const read = await transcript.evaluate((el) => {
+      const line = el.getBoundingClientRect().top + 200;
+      const at = [...el.querySelectorAll<HTMLElement>("[data-item]")].find(
+        (each) => each.getBoundingClientRect().top > line,
+      )!;
+      return { item: at.dataset.item!, top: at.getBoundingClientRect().top };
+    });
+    await allDrawn(page);
+    await settle(page);
+    const top = await transcript.evaluate(
+      (el, item) => el.querySelector(`[data-item="${item}"]`)!.getBoundingClientRect().top,
+      read.item,
+    );
+    expect(Math.abs(top - read.top)).toBeLessThanOrEqual(4);
+  });
+
+  test("#3090: Find reaches its first message as it opens, and Jump to latest goes back to the end", async ({
+    page,
+  }) => {
+    await openFixture(page, LONG, "light");
+    await page.getByTestId("transcript").focus();
+    await page.keyboard.press("ControlOrMeta+F");
+    await page.getByRole("textbox", { name: "Find in conversation" }).fill("(note-1)");
+    await expect(page.getByTestId("find-bar").getByRole("status")).toHaveText("1 of 1");
+    await expect(turn(page, 1)).toBeInViewport();
+    await page.keyboard.press("Escape");
+    await page.getByTestId("jump-latest").click();
+    await expect(turn(page, 1000)).toBeInViewport();
+  });
 });

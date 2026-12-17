@@ -5,7 +5,16 @@
 // desktop app on another machine's engine (`?other=`); every name and address is made up.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const KEY = "agent:otto:disk-space";
 const HOLD = "You can send when this chat finishes syncing.";
@@ -316,6 +325,19 @@ test.describe("The reader's place through the restore", () => {
     expect(live.inView).toBe(true);
     expect(Math.abs(live.top - kept.top)).toBeLessThanOrEqual(2);
     await expect(page.getByText("All four are ready for review.")).not.toBeInViewport();
+  });
+
+  test("#3090: a chat of hundreds of messages read far back opens at that message, which stays as the older ones are drawn", async ({
+    page,
+  }) => {
+    await reopen(page, true, 0, 0, "&long=1000", { index: 500, offset: -20 });
+    const item = await keptId(page, 500);
+    const kept = await where(page, item);
+    expect(kept.inView).toBe(true);
+    await expect(page.getByTestId("transcript-turn")).toHaveCount(1000, { timeout: 20_000 });
+    await settle(page);
+    const drawn = await where(page, item);
+    expect(Math.abs(drawn.top - kept.top)).toBeLessThanOrEqual(4);
   });
 
   test("F-104: a chat read at its end opens there, and follows what comes live", async ({

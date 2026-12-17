@@ -14,7 +14,7 @@ import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live } from "./turns/live.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import { answerForKinds, listsByKind, shellForKinds } from "./kinds-view.ts";
-import { olderEvent, olderTurns } from "./older-view.ts";
+import { viewEvent, viewTurns } from "./older-view.ts";
 import type { FollowResult, Payload, StoredEvent } from "./types.ts";
 import {
   AGENTS,
@@ -235,6 +235,12 @@ interface Connection {
    * (`older-view.ts`). Never changed once a task has been sent, so no stream switches views.
    */
   retries: boolean;
+  /**
+   * It said it understands what a restart did to a turn (`connection.understands` with
+   * `recovery`), before anything of a task was sent to it; otherwise work whose outcome a restart
+   * left unknown is sent as an ordinary stop (`older-view.ts`). Fixed as `retries` is.
+   */
+  recovery: boolean;
   /** Something of a task has been sent to it: what it understands is fixed. */
   delivered: boolean;
   /**
@@ -574,6 +580,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.retries !== undefined && typeof payload.retries !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.recovery !== undefined && typeof payload.recovery !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     const named = payload.agents;
     if (
       named !== undefined &&
@@ -587,6 +596,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     if (!connection.delivered && payload.retries !== undefined) {
       connection.retries = payload.retries;
+    }
+    if (!connection.delivered && payload.recovery !== undefined) {
+      connection.recovery = payload.recovery;
     }
     if (named !== undefined) {
       // Only kinds this engine knows: a newer app's others are never sent anyway.
@@ -603,6 +615,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ok: true,
       value: {
         retries: connection.retries,
+        ...(payload.recovery === undefined ? {} : { recovery: connection.recovery }),
         ...(named === undefined ? {} : { agents: [...connection.kinds] }),
       },
     };
@@ -660,12 +673,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (result.mode === "events") {
       const { events } = result;
       connection.tasks.set(taskId, events.at(-1)?.sequence ?? frame.after ?? 0);
-      const sent = connection.retries ? events : events.map(olderEvent);
+      const sent = events.map((event) => viewEvent(event, connection));
       return send(connection, { t: "task.events", taskId, events: sent });
     }
     const { sequence, task, ...rest } = result.snapshot;
     connection.tasks.set(taskId, sequence);
-    const held = connection.retries ? rest : olderTurns(rest);
+    const held = viewTurns(rest, connection);
     send(connection, { t: "task.snapshot", taskId, sequence, task: task ?? null, ...held });
   };
 
@@ -790,6 +803,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       t: "welcome",
       replyQuotes: true,
       pushKinds: true,
+      routineRestore: true,
       ...welcomed,
       scopes: [...scopes],
       ...session,
@@ -843,8 +857,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             record.shell(clock.now(), false).subscriptions.map((each) => [each.id, each.agent]),
           );
         const viewed = (answer: ServerFrame): ServerFrame =>
-          history && !connection.retries && answer.t === "answer" && answer.ok
-            ? { ...answer, value: olderTurns(answer.value as { turns: Turn[] }) }
+          history && answer.t === "answer" && answer.ok
+            ? { ...answer, value: viewTurns(answer.value as { turns: Turn[] }, connection) }
             : listed && answer.t === "answer" && answer.ok
               ? {
                   ...answer,
@@ -898,6 +912,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       answered: true,
       bufferedAtPing: 0,
       retries: false,
+      recovery: false,
       delivered: false,
       kinds: new Set(KINDS_READ_UNNAMED),
     };
@@ -1072,6 +1087,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { taskId } = event;
     const arrived =
       (event.kind === "bot.message" && event.payload.status === "whole") ||
+      (typeof event.payload.fromTask === "string" &&
+        (event.kind === "file.sent" ||
+          (event.kind === "message.sent" && event.payload.role === "bot"))) ||
       (event.kind === "request.changed" && event.payload.status === "open");
     if (!arrived || taskId === null) return;
     if ([...connections].some((connection) => connection.tasks.has(taskId))) return;
@@ -1168,21 +1186,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     markUnread(event);
     notify(event);
     if (event.taskId === null) return;
-    // One text for each view: as kept, and the older one.
-    let text: string | undefined;
-    let older: string | undefined;
+    // One text for each view a connection has.
+    const texts = new Map<string, string>();
     for (const connection of connections) {
       const last = connection.tasks.get(event.taskId);
       if (last === undefined || event.sequence <= last) continue;
       connection.tasks.set(event.taskId, event.sequence);
       const taskId = event.taskId;
-      if (connection.retries) {
-        text ??= JSON.stringify({ t: "task.events", taskId, events: [event] });
-        sendText(connection, text);
-      } else {
-        older ??= JSON.stringify({ t: "task.events", taskId, events: [olderEvent(event)] });
-        sendText(connection, older);
+      const key = `${connection.retries}:${connection.recovery}`;
+      let text = texts.get(key);
+      if (text === undefined) {
+        text = JSON.stringify({ t: "task.events", taskId, events: [viewEvent(event, connection)] });
+        texts.set(key, text);
       }
+      sendText(connection, text);
       // Nothing of a deleted task is sent after its deletion.
       if (event.kind === "task.deleted") unfollowTask(connection, event.taskId);
     }

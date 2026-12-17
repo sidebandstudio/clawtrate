@@ -15,6 +15,7 @@ import {
   type ChatFileRead,
   type ClawtrateState,
   type EngineContext,
+  type HandedSaveResult,
   type SaveResult,
 } from "@clawtrate/core";
 import { reviewsDraftPdf } from "../../../../tools/dev-gateway/src/scripted-files.ts";
@@ -94,6 +95,10 @@ import { chartPicture } from "./files.ts";
 // fit, for zoom and pan (F-117; `bot-screenshot.ts`).
 // `artifact-earlier` sends the first files two days ago and those of `artifact-kinds` today, so the
 // Library shows "Today" over the earlier files folded under "N earlier files".
+// `artifact-document` sends the first files and a guide in PDF and Word two days ago, then today a
+// trail report in PDF and Word and a crew rota in Word alone. The engine recorded each guide's and
+// report's formats as one document (`ChatFile.document`); the rota, and the guide's and report's
+// names, say nothing of it.
 export const BOT_FILE_SCENES = [
   "bot-files",
   "artifact-table",
@@ -114,6 +119,7 @@ export const BOT_FILE_SCENES = [
   "artifact-compare",
   "artifact-compare-long",
   "artifact-earlier",
+  "artifact-document",
 ] as const;
 export type BotFileScene = (typeof BOT_FILE_SCENES)[number];
 
@@ -428,6 +434,82 @@ const wordFile = (id: string) => {
   return wordFiles[id] ?? null;
 };
 const SHOT = "artifact_managed_media_c0ffee12-5a7b-4c3d-9e8f-1a2b3c4d5e60";
+const DOC_REPORT_PDF = "artifact_managed_media_d0c0a001-1b2c-4d3e-8f40-5a6b7c8d9e41";
+const DOC_REPORT_WORD = "artifact_managed_media_d0c0a002-1b2c-4d3e-8f40-5a6b7c8d9e42";
+const DOC_ROTA = "artifact_managed_media_d0c0a003-1b2c-4d3e-8f40-5a6b7c8d9e43";
+const DOC_GUIDE_PDF = "artifact_managed_media_d0c0a004-1b2c-4d3e-8f40-5a6b7c8d9e44";
+const DOC_GUIDE_WORD = "artifact_managed_media_d0c0a005-1b2c-4d3e-8f40-5a6b7c8d9e45";
+
+/** The trail report as one Letter page, in the words of its Word copy (`reportDocx`). ASCII only. */
+function trailReportPdf(): string {
+  const lines = [
+    "Prepared for the volunteer crew after the spring walk of the ridge loop.",
+    "Two bridges need work before summer, and one sign is missing.",
+    "",
+    "What we found",
+    "Fern gully bridge: two boards cracked. The left rail is loose.",
+    "Ridge top: the trail sign is gone.",
+    "Old mill: the path is clear.",
+    "",
+    "Work, in order",
+    "1. Replace the cracked boards.",
+    "2. Put up a new sign at the ridge top.",
+  ];
+  const body = [
+    "0.16 0.35 0.29 rg 0 652 612 140 re f",
+    "BT /F2 28 Tf 1 1 1 rg 56 712 Td (Trail maintenance report) Tj ET",
+    "BT /F1 12 Tf 1 1 1 rg 56 680 Td (Ridge loop, spring walk) Tj ET",
+    ...lines.map((line, index) =>
+      line ? `BT /F1 12 Tf 0.1 0.1 0.1 rg 56 ${600 - index * 22} Td (${line}) Tj ET` : "",
+    ),
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R >>",
+    `<< /Length ${body.length} >>\nstream\n${body}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>",
+  ];
+  let out = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objects.forEach((each, index) => {
+    offsets.push(out.length);
+    out += `${index + 1} 0 obj\n${each}\nendobj\n`;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) out += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return out;
+}
+
+/** The document scene's files, made once. */
+let documentFiles: Record<string, { data: Uint8Array; type: string }> | null = null;
+const documentFile = (id: string) => {
+  const pdf = (text: string) => ({
+    data: new TextEncoder().encode(text),
+    type: "application/pdf",
+  });
+  documentFiles ??= {
+    [DOC_REPORT_PDF]: pdf(trailReportPdf()),
+    [DOC_REPORT_WORD]: { data: reportDocx(chartPicture()), type: DOCX_TYPE },
+    [DOC_ROTA]: { data: reviewedDocx(), type: DOCX_TYPE },
+    [DOC_GUIDE_PDF]: pdf(fieldGuidePdf()),
+    [DOC_GUIDE_WORD]: { data: essayDocx(), type: DOCX_TYPE },
+  };
+  return documentFiles[id] ?? null;
+};
+
+/** Which document each of the scene's files is a format of, as the engine recorded it. */
+const DOCUMENTS: Record<string, { id: string; name: string }> = {
+  [DOC_REPORT_PDF]: { id: "document-trail-report", name: "Trail report" },
+  [DOC_REPORT_WORD]: { id: "document-trail-report", name: "Trail report" },
+  [DOC_GUIDE_PDF]: { id: "document-ridge-guide", name: "Ridge loop guide" },
+  [DOC_GUIDE_WORD]: { id: "document-ridge-guide", name: "Ridge loop guide" },
+};
 
 /** A made-up PDF of `count` small pages, each with one line naming it. */
 export function manyPagesPdf(count: number): string {
@@ -1022,14 +1104,72 @@ function limitRows(start: number) {
   ];
 }
 
+/** The document scene's answers: a guide earlier, then today a report in two formats and a rota. */
+function documentRows(earlier: number, start: number) {
+  const sent = (id: string, name: string) =>
+    attachment(id, name, documentFile(id)!.type, documentFile(id)!.data.length);
+  return [
+    {
+      role: "user",
+      content: "Make me a guide to the ridge loop I can print and edit.",
+      timestamp: earlier + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here is the guide, to print and to edit." },
+        sent(DOC_GUIDE_PDF, "ridge-guide.pdf"),
+        sent(DOC_GUIDE_WORD, "ridge-guide.docx"),
+      ],
+      timestamp: earlier + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+    {
+      role: "user",
+      content: "Finish the trail report and send an editable copy too, with the crew rota.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-9", seq: 9 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here is the report as a PDF and in Word, and the rota." },
+        sent(DOC_REPORT_PDF, "trail-report.pdf"),
+        sent(DOC_REPORT_WORD, "trail-report.docx"),
+        sent(DOC_ROTA, "crew-rota.docx"),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-10", seq: 10, runId: "run-files-4" },
+    },
+  ];
+}
+
+/** The document scene's reads: each file's bytes as the host hands them over. */
+function documentAnswer(artifactId: string): ChatFileRead | null {
+  const file = documentFile(artifactId);
+  return file
+    ? {
+        status: "content",
+        mimeType: file.type,
+        bytes: file.data.length,
+        transfer: { id: null, chunks: 1, data: toBase64(file.data) },
+      }
+    : null;
+}
+
 export function botFileScene(
   base: ClawtrateState,
   now: number,
   scene: BotFileScene = "bot-files",
 ): ClawtrateState {
   const start = now - 20 * 60 * SECOND;
+  const earlier = now - 2 * 24 * 60 * 60 * SECOND;
   const history = [
-    ...rows(scene === "artifact-earlier" ? now - 2 * 24 * 60 * 60 * SECOND : start),
+    ...rows(scene === "artifact-earlier" || scene === "artifact-document" ? earlier : start),
+    ...(scene === "artifact-document" ? documentRows(earlier, start) : []),
     ...(scene === "artifact-table" ? tableRows(start, attachment) : []),
     ...(scene === "artifact-chart" ? rotaRows(start, attachment) : []),
     ...(scene === "artifact-pane" ? paneRows(start) : []),
@@ -1056,7 +1196,17 @@ export function botFileScene(
       ...base.transcripts,
       [OPEN_TASK]: {
         ...transcript,
-        items: mapHistory(history),
+        items: mapHistory(history).map((item) =>
+          item.files?.some((file) => file.artifactId && DOCUMENTS[file.artifactId])
+            ? {
+                ...item,
+                files: item.files.map((file) => {
+                  const document = file.artifactId ? DOCUMENTS[file.artifactId] : undefined;
+                  return document ? { ...file, document } : file;
+                }),
+              }
+            : item,
+        ),
         runs: runsFromHistory(history, null, ctx),
         outbox: [],
         approvals: [],
@@ -1069,6 +1219,7 @@ export function botFileScene(
 /** The host's read of a file: the PDF's bytes and the route's; the notes the gateway no longer has. */
 export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
   const kind =
+    documentAnswer(command.artifactId) ??
     kindAnswer(command.artifactId) ??
     compareAnswer(command.artifactId) ??
     longAnswer(command.artifactId) ??
@@ -1131,8 +1282,11 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
   };
 }
 
-/** What this host saved, by name, as base64: a check reads it back. */
-export type SavedFile = { name: string; data: string };
+/**
+ * What this host saved, by name, as base64: a check reads it back. A file saved by its ids has its
+ * id and no bytes.
+ */
+export type SavedFile = { name: string; data: string; fileId?: string };
 
 /** The host's save: it says "saved" only once it has the bytes, and waits while answers are held. */
 export function botFileSave(
@@ -1145,6 +1299,20 @@ export function botFileSave(
         let binary = "";
         for (const byte of new Uint8Array(file.data)) binary += String.fromCharCode(byte);
         saved.push({ name: file.name, data: btoa(binary) });
+        resolve({ status: "saved", name: file.name });
+      }),
+    );
+}
+
+/** The host's save of a handed file by its ids, as the desktop app's on the engine: no bytes read. */
+export function botFileSaveHanded(
+  saved: SavedFile[],
+  later: (run: () => void) => void,
+): (file: { fileId: string; name: string }) => Promise<HandedSaveResult> {
+  return (file) =>
+    new Promise((resolve) =>
+      later(() => {
+        saved.push({ name: file.name, data: "", fileId: file.fileId });
         resolve({ status: "saved", name: file.name });
       }),
     );

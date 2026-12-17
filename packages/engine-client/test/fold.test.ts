@@ -798,9 +798,15 @@ describe("the shell and the connection", () => {
       connectedAt: 9,
       hello: 1,
       pushKinds: false,
+      routineRestore: false,
     });
     expect(
       welcomed(initialState.connection, { ...welcome, scopes: [], pushKinds: true }, 9).pushKinds,
+    ).toBe(true);
+    // An engine that keeps a deleted routine to put back says so; one from before says nothing.
+    expect(
+      welcomed(initialState.connection, { ...welcome, scopes: [], routineRestore: true }, 9)
+        .routineRestore,
     ).toBe(true);
     expect(refusal("protocol")).toMatchObject({
       code: "PROTOCOL_MISMATCH",

@@ -22,6 +22,7 @@
 //   &search=on, &src=…, &routinepage=3 …            search (search.ts)
 //   &delshared=1, &delresult=partial …              Delete bot… (bot-delete.ts)
 //   &copyresult=attention, &copykept=1 …            Duplicate <Bot> (bot-copy.ts)
+//   &long=400                                      Otto's disk task with 400 messages (long-task.ts)
 //   &engineupdate=ready, &engineupdate=restarting …  the engine's own update (engine-update.ts)
 
 import type { HapticKind } from "@clawtrate/core";
@@ -118,6 +119,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   botDelete: botDeleteParams(params),
   botCopy: botCopyParams(params),
   search: searchParams(params),
+  long: Number(params.get("long") ?? 0),
   fullPairing: params.get("full") === "1",
   device: params.get("device"),
   deviceRead: params.get("deviceread"),
@@ -129,6 +131,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   showGatewayBot: params.get("gatewaybot") === "on",
   taskModel: params.get("taskmodel"),
   desktopPictures: params.get("pictures") === "desktop",
+  desktopHanded: params.get("handed") === "desktop",
 });
 if (params.has("hold")) bridge.hold();
 // The theme designer's subscriptions and answers (`designer=on`): no other scene has them.

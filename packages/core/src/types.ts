@@ -131,6 +131,11 @@ export type ConnectionState = {
   replyQuotes?: boolean;
   /** The engine's `device.push.set` takes `offKinds` (its welcome's `pushKinds`). */
   pushKinds?: boolean;
+  /**
+   * The engine keeps a deleted routine to put back (its welcome's `routineRestore`): Delete goes at
+   * once with Undo. False on a gateway and on an engine from before: Delete asks first.
+   */
+  routineRestore?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */
@@ -541,6 +546,11 @@ export type ChatPicture = {
    * label alone (`isLookedAtPicture`); absent for every other picture, drawn as before.
    */
   lookedAt?: true;
+  /**
+   * The document this picture is one format of, as `ChatFile.document`: only the Library reads it;
+   * the conversation draws and opens the picture as any other.
+   */
+  document?: ChatDocument;
 };
 
 /**
@@ -562,7 +572,15 @@ export type ChatFile = {
   sentAt?: number;
   /** The row that carried it (`__openclaw.id`), as for a picture. */
   messageId?: string;
+  /**
+   * The document this file is one format of, when the engine recorded that its bot sent it so:
+   * the files with the same `id` are one document. Never guessed from a name.
+   */
+  document?: ChatDocument;
 };
+
+/** A document a bot sent in several formats: its id in the task and the name the bot gave it. */
+export type ChatDocument = { id: string; name: string };
 
 /**
  * A file a person sent with their message, as the gateway's history names it

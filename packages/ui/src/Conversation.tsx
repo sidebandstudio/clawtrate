@@ -55,6 +55,7 @@ import { liveRead } from "./TaskModel.tsx";
 import {
   Fragment,
   memo,
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -125,7 +126,13 @@ import {
   type FolderWords,
   type StatusLineView,
 } from "./live.ts";
-import { IncompleteCaption, OutgoingBubble, RunEnding, RunReply } from "./LiveTurn.tsx";
+import {
+  IncompleteCaption,
+  OutgoingBubble,
+  ResumedNote,
+  RunEnding,
+  RunReply,
+} from "./LiveTurn.tsx";
 import {
   ActionScope,
   ReplyUpdates,
@@ -159,6 +166,7 @@ import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from 
 import { SentFiles } from "./SentFiles.tsx";
 import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { ReplyFiles } from "./ReplyFiles.tsx";
+import { ChatDocuments } from "./BotFiles.tsx";
 import { OldDrafts } from "./OldDrafts.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
@@ -487,6 +495,17 @@ function useReading(): ReadingContext {
 /** How close to the end counts as "reading the latest", in pixels. */
 const NEAR_BOTTOM_PX = 96;
 
+/**
+ * A long task opens with its newest messages, several screens of them, and draws the older ones
+ * this many at a time once the frame is drawn, so opening it never waits on all of them (#3090).
+ */
+const DRAWN_AT_A_TIME = 40;
+
+/** The message `DRAWN_AT_A_TIME` before `from`, or null when that reaches the first. */
+function drawnBefore(items: TranscriptItem[], from: number): string | null {
+  return from > DRAWN_AT_A_TIME ? items[from - DRAWN_AT_A_TIME]!.id : null;
+}
+
 type Caret = { node: Node; offset: number };
 
 /** The text position under a point, from whichever caret API the engine has. */
@@ -610,6 +629,7 @@ function TranscriptView({
   liveOptions,
   onAnnounce,
   wrap,
+  whole,
 }: {
   exchanges: ThemeExchange[];
   task: Task;
@@ -620,6 +640,8 @@ function TranscriptView({
   onAnnounce: (text: string) => void;
   /** The task's transcript's wrap, kept through its states (`TaskTranscript`). */
   wrap: HTMLDivElement | null;
+  /** Something looks for a message in the transcript, such as Find: every message is drawn. */
+  whole: boolean;
 }) {
   const reading = useReading();
   const { bots, tasksByBot, connection, openclawUpdating, discovery } = useClawtrateSelector(
@@ -749,6 +771,29 @@ function TranscriptView({
     connection.saved?.tasks.includes(task.key) ? (connection.saved.place ?? null) : null,
   );
   const [atEnd, setAtEnd] = useState(opensAt === null);
+  // The first message drawn, or null once all are: the newest first, down to the kept place.
+  const [firstDrawn, setFirstDrawn] = useState(() => {
+    const kept = opensAt && items.findIndex((item) => item.id === opensAt.item);
+    // Two above the kept message, so there is something to scroll above it.
+    return drawnBefore(items, Math.min(items.length, kept === null ? Infinity : kept - 2));
+  });
+  if (whole && firstDrawn !== null) setFirstDrawn(null);
+  const drawWhole = useCallback(() => setFirstDrawn(null), []);
+  useEffect(() => {
+    if (firstDrawn === null) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // After the frame is drawn; as a transition, so typing and scrolling go first.
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => {
+        const from = items.findIndex((item) => item.id === firstDrawn);
+        startTransition(() => setFirstDrawn(from < 0 ? null : drawnBefore(items, from)));
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [items, firstDrawn]);
   const [seenActivity, setSeenActivity] = useState(activity);
   const [now] = useState(() => Date.now());
   const newActivity = !atEnd && activity !== seenActivity;
@@ -869,9 +914,11 @@ function TranscriptView({
   const askEarlier = useCallback(
     (source: "scroll" | "auto" | "quote") => {
       const element = scroller.current;
+      // The page before is asked for only once every message here is drawn.
       if (
         !element ||
         asking.current ||
+        firstDrawn !== null ||
         !wantsEarlier(transcript, source === "quote" ? 0 : element.scrollTop)
       )
         return false;
@@ -887,7 +934,7 @@ function TranscriptView({
         });
       return true;
     },
-    [send, task.key, transcript, firstShown],
+    [send, task.key, transcript, firstShown, firstDrawn],
   );
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -1084,9 +1131,14 @@ function TranscriptView({
         rows.push(<ThemeExchangeRow key={`studio-${turn.id}`} turn={turn} />);
   };
   let earlier: TranscriptItem[] = [];
+  // Where the drawn rows start: the first drawn message's, or its group's.
+  let cut = 0;
   for (const [index, item] of items.entries()) {
     const start = rows.length;
+    if (item.id === firstDrawn) cut = start;
     if (exchanges.length) addExchanges(index);
+    const resumed = live.resumedBefore.get(item.id);
+    if (resumed) rows.push(resumed);
     // A skill note folded into its run's line is drawn there (F-560).
     if (live.folded.has(item.id)) {
       earlier = [];
@@ -1136,6 +1188,7 @@ function TranscriptView({
               {messages}
             </ReplyUpdates>,
           );
+          cut = Math.min(cut, rows.length - 1);
         }
         earlier = [];
       }
@@ -1172,7 +1225,7 @@ function TranscriptView({
 
   return (
     <>
-      <CardScope taskKey={task.key} transcript={transcript}>
+      <CardScope taskKey={task.key} transcript={transcript} onTarget={drawWhole}>
         <ActionScope
           taskKey={task.key}
           transcript={transcript}
@@ -1193,8 +1246,9 @@ function TranscriptView({
                 transcript={transcript}
                 loadingEarlier={loadingEarlier}
                 askEarlier={askEarlier}
+                onOpen={drawWhole}
               >
-                {rows}
+                {cut ? rows.slice(cut) : rows}
                 <BudgetLine bot={bot} />
                 <TrailingCards except={live.drawsCards} />
                 {live.foot}
@@ -1405,6 +1459,11 @@ type LiveParts = {
   foot: ReactNode;
   /** Run endings, placed before the next message of yours, or at the end (`null`). */
   endingsBefore: Map<string | null, ReactNode[]>;
+  /**
+   * A run a restart put back that its agent took again says so before the row of its new
+   * attempt's first reply, where that work begins, by that row's id.
+   */
+  resumedBefore: Map<string, ReactNode>;
   /** History items that end a reply cut off by a stop or a failure. */
   incomplete: Set<string>;
   /** History items that only repeat a failed run's error, which its card already says. */
@@ -1460,6 +1519,7 @@ export function buildLive(
   const foot: ReactNode[] = [];
   const placed = new Set<string>();
   const endingsBefore = new Map<string | null, ReactNode[]>();
+  const resumedBefore = new Map<string, ReactNode>();
   const incomplete = new Set<string>();
   // Wherever the run's card is drawn, so search, which leaves out the same rows, agrees (#723).
   const echoes = new Set(saidErrorRows(transcript));
@@ -1482,6 +1542,14 @@ export function buildLive(
     return notes;
   };
   const shown = new Set(transcript.items.map((item) => item.id));
+  // A run a restart put back that its agent took again says so once: before the row of its new
+  // attempt's first reply when history draws it (true), else where its run's block begins.
+  const resumedAtReply = (run: Run): boolean => {
+    const target = run.recovery?.target;
+    if (target?.kind !== "reply" || !shown.has(target.id)) return false;
+    resumedBefore.set(target.id, <ResumedNote key={`resumed-${run.id}`} run={run} bot={bot} />);
+    return true;
+  };
   const signature: string[] = [];
   const resent = resentCopies(transcript, task.key);
 
@@ -1509,6 +1577,9 @@ export function buildLive(
       continue;
     }
     const list = endingsBefore.get(at) ?? [];
+    // Before its new attempt's first reply, where that work begins; with none drawn, its ending's.
+    if (run.recovery?.outcome === "resumed" && !resumedAtReply(run))
+      list.push(<ResumedNote key={`resumed-${run.id}`} run={run} bot={bot} />);
     if (callsWithoutRow(run, transcript.items)) {
       // No row of history draws its calls, so they come from the engine's record, in its place.
       engineRuns.push(run);
@@ -1587,6 +1658,9 @@ export function buildLive(
     const bubbles = placed.size;
     if (run.messageId) bubble(run.messageId);
     const held = run === active || heldByEngine(run, transcript);
+    // The live run a restart put back says so, once its agent took it, before its reply.
+    if (run.recovery?.outcome === "resumed" && !resumedAtReply(run))
+      foot.push(<ResumedNote key={`resumed-${run.id}`} run={run} bot={bot} />);
     if (held) {
       // The run's record, from the engine: its action cards, the cards at their calls,
       // its text beside calls, its reply.
@@ -1712,6 +1786,7 @@ export function buildLive(
     bot,
     foot,
     endingsBefore,
+    resumedBefore,
     incomplete,
     echoes,
     folded,
@@ -1842,6 +1917,7 @@ export function Conversation({
   setupAsk = null,
   confirmations = NO_CONFIRMATIONS,
   machine = null,
+  revealing = false,
 }: {
   /** When the rail is hidden, its notice fits above the composer without moving the field. */
   aboveComposer?: ReactNode;
@@ -1849,6 +1925,8 @@ export function Conversation({
   confirmations?: Confirmations;
   /** The engine or gateway last verified, by its id (the shell's): another is another machine. */
   machine?: string | null;
+  /** A search result is being brought into view in this task. */
+  revealing?: boolean;
   task: Task | null;
   bot: Bot | undefined;
   taskCount: number;
@@ -2478,6 +2556,7 @@ export function Conversation({
         bot={bot}
         transcript={transcript}
         wrap={transcriptWrap}
+        whole={finding || revealing}
         liveOptions={{
           // Only the connection says "Offline": a load still being tried, or one that failed,
           // never does (#592).
@@ -2519,7 +2598,7 @@ export function Conversation({
         wrap={setTranscriptWrap}
       >
         <ReplyFiles taskKey={task.key} transcript={transcript} connection={connection}>
-          {body}
+          <ChatDocuments transcript={transcript}>{body}</ChatDocuments>
           {folder && (
             <MissingFolder
               botId={bot.id}

@@ -1005,12 +1005,20 @@ textarea {
 
 /* The floor under a followed end (TranscriptView's pinAt): the scrollable
    area reaches at least the pinned scroll position plus the view's own height,
-   which tracks the view as the composer or shelf resizes it. */
+   which tracks the view as the composer or shelf resizes it. Not inherited, so
+   moving the floor restyles the scroller alone, not every message in it (#3090). */
+@property --follow-floor {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 .transcript::after {
+  --follow-floor: inherit;
   position: absolute;
   top: 0;
   width: 1px;
-  height: calc(var(--follow-floor, 0px) + 100%);
+  height: calc(var(--follow-floor) + 100%);
   pointer-events: none;
   content: "";
 }
@@ -2592,6 +2600,49 @@ button.thread-link:hover {
 @keyframes orbit {
   to {
     --orbit: 360deg;
+  }
+}
+
+/* A theme or mode switch: for a moment (the root's .ts-switching, set by the appearance store) the
+   surfaces fade to their new colours. Otherwise colours change at once, hover included. */
+@media (prefers-reduced-motion: no-preference) {
+  :root.ts-switching
+    :is(
+      .app,
+      .titlebar,
+      .shell,
+      .rail,
+      .main-pane,
+      .conversation,
+      .settings-pane,
+      .work-panel,
+      .settings-card,
+      .ap-card,
+      .ap-choose,
+      .card,
+      .bubble,
+      .composer-box,
+      .tabs,
+      .tab,
+      .task,
+      .bot,
+      .pin,
+      .b-nav-item
+    ) {
+    transition:
+      background-color 0.16s ease,
+      color 0.16s ease,
+      border-color 0.16s ease;
+  }
+
+  /* A settling row keeps its own fade and step aside. */
+  :root.ts-switching .task-list .task {
+    transition:
+      opacity var(--dur-quick) var(--ease-out),
+      transform var(--dur-quick) var(--ease-out),
+      background-color 0.16s ease,
+      color 0.16s ease,
+      border-color 0.16s ease;
   }
 }
 

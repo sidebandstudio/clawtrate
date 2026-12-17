@@ -5,6 +5,7 @@
 // again. What says which is its attempt's phase (`turn_attempts`), never whether its message was
 // handed over: that mark is also set by a steer, and a turn's items and requests count for it too.
 import type { StateView, Turn } from "../types.ts";
+import type { RecoveryReason, TurnRecovery } from "../wire/frames.ts";
 
 /** Restarts that put the same turn back with nothing to show between them, at most, in... */
 export const MAX_RECOVERIES = 3;
@@ -72,4 +73,115 @@ export function whyNotResumed(state: StateView, turn: Turn, on: RunsOn): string 
     }
   }
   return undefined;
+}
+
+/** Whether the subscription `id`'s sign-in folder is not the one the turn `turnId` began in. */
+function homeMoved(state: StateView, turnId: string, id: string): boolean {
+  const subscription = state.subscription(id);
+  if (subscription === undefined || subscription.home === null) return false;
+  const recorded = state.turnHome(turnId);
+  return subscription.homeChanged || recorded === null || subscription.homeIdentity !== recorded;
+}
+
+/**
+ * Every reason `turn` can't go again on `on`, as `whyNotResumed` finds the first: its `account`
+ * (another subscription, or its sign-in folder changed), its `model`, its working `folder`.
+ */
+export function movedReasons(state: StateView, turn: Turn, on: RunsOn): RecoveryReason[] {
+  const first = state.firstAttempt(turn.id);
+  if (first === undefined) return [];
+  const reasons: RecoveryReason[] = [];
+  if (first.model !== on.model) reasons.push("model");
+  if (first.subscriptionId !== on.subscriptionId || homeMoved(state, turn.id, on.subscriptionId)) {
+    reasons.push("account");
+  }
+  if (first.folder !== on.folder) reasons.push("folder");
+  return reasons;
+}
+
+/**
+ * What a restart at `at` can say of `turn` without its bot resolved: its `account` changed (another
+ * subscription, or its sign-in folder), its `model` changed to one chosen by name, its time limit
+ * passed, or it was put back `MAX_RECOVERIES` times in `RECOVERY_WINDOW_MS`.
+ */
+export function restartReasons(state: StateView, turn: Turn, at: number): RecoveryReason[] {
+  const reasons: RecoveryReason[] = [];
+  const first = state.firstAttempt(turn.id);
+  const task = state.task(turn.taskId);
+  const bot = task === undefined ? undefined : state.bot(task.botId);
+  if (first !== undefined && task !== undefined && bot !== undefined) {
+    const chosen = task.model ?? bot.model;
+    if (chosen !== null && chosen !== first.model) reasons.push("model");
+    const now = bot.subscription ?? bot.agent;
+    if (
+      first.subscriptionId !== null &&
+      (first.subscriptionId !== now || homeMoved(state, turn.id, now))
+    ) {
+      reasons.push("account");
+    }
+  }
+  const started = first?.startedAt;
+  const limit = state.settings().turnLimitMinutes * 60_000;
+  if (started !== null && started !== undefined && at - started >= limit)
+    reasons.push("time-limit");
+  if (
+    state.attempt(turn.id)?.phase !== undefined &&
+    state.recoveriesSince(turn.id, at - RECOVERY_WINDOW_MS) >= MAX_RECOVERIES
+  ) {
+    reasons.push("restarts");
+  }
+  return reasons;
+}
+
+/**
+ * What a restart at `at` keeps on `turn`, which it ends rather than carries on (`TurnRecovery`):
+ * undefined for a turn a person stopped or whose task is archived (an ordinary stop), and for a
+ * queued one with no attempt kept. A running turn with none, which an engine from before attempts
+ * began, is work whose outcome is unknown: nothing proves its message never went. `reasons`, when
+ * given, are why it was not carried on; else they are found.
+ */
+export function restartSummary(
+  state: StateView,
+  turn: Turn,
+  at: number,
+  reasons?: readonly RecoveryReason[],
+): TurnRecovery | undefined {
+  if (!showsRestart(state, turn)) return undefined;
+  const attempt = state.attempt(turn.id);
+  if (attempt === undefined && turn.status !== "running") return undefined;
+  const why = [...(reasons ?? restartReasons(state, turn, at))];
+  const common = {
+    generation: attempt?.generation ?? 1,
+    at,
+    ...(why.length > 0 && { reasons: why }),
+  };
+  const asking = state
+    .openRequests(turn.taskId)
+    .some((request) => request.turnId === turn.id && request.kind === "question");
+  if (asking) return { ...common, outcome: "waiting" };
+  if (attempt?.phase === "claimed" || attempt?.phase === "queued") {
+    return { ...common, outcome: "not-resumed" };
+  }
+  const output = state.turnOutput(turn.id);
+  const item = output.unfinishedItem ?? output.lastItem;
+  return {
+    ...common,
+    outcome: "unknown",
+    ...(output.unfinishedItem !== undefined && { action: true as const }),
+    ...(item !== undefined
+      ? { boundary: { item } }
+      : output.lastMessage !== undefined
+        ? { boundary: { message: output.lastMessage } }
+        : {}),
+  };
+}
+
+/**
+ * Whether a restart's end of `turn` is said as one: not when a person asked it to stop, which stays
+ * an ordinary stop, nor when its task is archived or gone.
+ */
+export function showsRestart(state: StateView, turn: Turn): boolean {
+  if (turn.stopRequested) return false;
+  const task = state.task(turn.taskId);
+  return task !== undefined && task.archivedAt === null;
 }

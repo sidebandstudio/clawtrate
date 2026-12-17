@@ -381,7 +381,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - Question card: 120,000, today's figure plus headroom: 81,509 on 2026-11-29
   - Approval card: 130,000, today's figure plus headroom: 88,109 on 2026-11-29
   - Per task: 30,000,000, today's figure plus headroom: 20,689,551 on 2026-11-29
-  - State: 300,000,000, today's figure plus headroom: 209,052,947 on 2026-11-29
+  - State: 350,000,000, today's figure plus headroom: 300,318,558 on 2026-12-17
   - One viewer's snapshot: 500,000,000, a real limit: under the longest string the host's JavaScript can hold, 536,870,888 characters (`buffer.constants.MAX_STRING_LENGTH`): a snapshot is written to its socket as one string, and this leaves room for the message around it
   - Host: 1,500,000,000, today's figure plus headroom: 958,277,475 on 2026-11-29
 
@@ -924,6 +924,8 @@ The host side of "Another computer" (`docs/design/setup.md` sections 5, 8 and 19
   - Preparing a route again for another endpoint retires the old preparation before both new files are written, so a failed write leaves the route unprepared; it says so, and nothing connects on a half-written configuration. Staging both files first can follow.
 
 ## The bots' guides in their instructions
+
+The gateway guide below belongs to the gateway. Its instructions for starting tasks promise a reply through gateway tools. The engine has its own tools and tells the bot how they work at session start. It removes only verified, published guide sections from imported copies, as described in [Bringing bots over](engine-v2.md#bringing-bots-over). For a whole request, [the handoff](engine-v2.md#a-bot-handing-work-to-its-own-task) ends the calling turn. Returning the completed answer directly keeps one bot responsible for the work and frees the caller's worker while the task runs.
 
 Clawtrate's two guides, how a bot talks to its person and what a task is in Clawtrate, reach a bot as a section Clawtrate keeps at the top of its `AGENTS.md`, always (#532, #544, #628, #795). The texts are in `packages/core/src/guide-text.ts`; the voice guide is the voice plugin's own `voice.md`, and a test holds them equal. Code: `packages/core/src/guides.ts`; Settings: `packages/ui/src/BotGuides.tsx`.
 

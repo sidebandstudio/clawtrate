@@ -44,10 +44,12 @@ export async function navigationNativeStack() {
     createNavigatorFactory: (navigator: unknown) => unknown;
   };
   function Stack({
+    id,
     children,
     screenOptions,
     initialRouteName,
   }: {
+    id?: string;
     children: ReactNode;
     screenOptions?: object;
     initialRouteName?: string;
@@ -68,6 +70,7 @@ export async function navigationNativeStack() {
           "StackScreen",
           {
             key: route.key,
+            navigator: id,
             name: route.name,
             front: index === state.index,
             options: descriptors[route.key]!.options,
@@ -87,10 +90,13 @@ export async function navigationNativeStack() {
   return { createNativeStackNavigator: core.createNavigatorFactory(Stack) };
 }
 
-/** The screen in front. */
-export function front(root: ReactTestInstance): ReactTestInstance {
+/** The screen in front of the stack whose navigator has `id`: by default, the app's own. */
+export function front(root: ReactTestInstance, id?: string): ReactTestInstance {
   const shown = root.findAll(
-    (node) => (node.type as unknown) === "StackScreen" && node.props.front === true,
+    (node) =>
+      (node.type as unknown) === "StackScreen" &&
+      node.props.front === true &&
+      node.props.navigator === id,
   );
   if (shown.length !== 1) throw new Error(`${shown.length} screens in front`);
   return shown[0]!;

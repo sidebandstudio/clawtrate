@@ -58,6 +58,7 @@ import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
 import type { ReplyFiles } from "../tools/reply-files.ts";
 import type { TaskFiles } from "./files.ts";
 import { briefHandoff, lateRepliesHandoff, taskHandoff } from "./handoff.ts";
+import { TaskAnswer } from "./task-result.ts";
 import type { Live } from "./live.ts";
 
 /** A task's agent session is closed after this long without a turn. */
@@ -74,6 +75,8 @@ export const SESSION_OPEN_WAIT_MS = 10_000;
 export const TURN_LIMIT_CHECK_MS = 5000;
 /** While a reply streams, the record is written at most this often. */
 export const STREAM_WRITE_MS = 2000;
+/** A handoff is already committed. Give the program this long to identify its completed call. */
+const HANDOFF_RECEIPT_MS = 2000;
 /** A task's line when its agent's conversation could not go on and nothing could be carried over. */
 export const FRESH_CONVERSATION_LINE =
   "The earlier conversation could not be continued, so this one starts fresh.";
@@ -409,6 +412,18 @@ const turnLinks = (links: readonly TaskLink[]): TurnLink[] =>
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/**
+ * Which of a turn's reasons not to go again two of `settingsOf`'s answers show: its `account` (agent
+ * or subscription) or its `model` (the bot's or the task's) changed. Any other setting that changed
+ * gives no reason of its own.
+ */
+function settingsMoved(before: string, after: string): string[] {
+  const read = (said: string): unknown[] => (said === "" ? [] : (JSON.parse(said) as unknown[]));
+  const [was, now] = [read(before), read(after)];
+  const moved = (...at: number[]) => at.some((index) => was[index] !== now[index]);
+  return [...(moved(2, 7) ? ["model"] : []), ...(moved(0, 1) ? ["account"] : [])];
+}
+
 /** Whether a restart's attempt of `turn` may still go at `now`: still running, and within its limits. */
 function stillGoes(state: StateView, turn: Running, now: number): boolean {
   const kept = state.turn(turn.id);
@@ -538,8 +553,12 @@ interface Running {
   readonly engine: Map<string, { tool: string; title?: string }>;
   /** Each tool call's last report this turn, without its input: a proof that comes after it adds to it. */
   readonly reported: Map<string, Payload>;
+  /** Set by the record, never by the program's account of a call. No more work on this turn. */
+  delegated?: { taskId: string; cancel: () => void };
   /** Messages stored whole: final, so later pieces for them are dropped. */
   readonly whole: Set<string>;
+  /** Only for a task whose answer goes back to its original conversation. */
+  answer?: TaskAnswer;
   /** The model it asked its agent for, once known: a refusal of it names it. */
   model?: string | undefined;
   /** When it first began, by the runner's clock: its time limit counts from then. */
@@ -765,6 +784,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   ): void => {
     if (turn.ended) return;
     turn.ended = true;
+    turn.delegated?.cancel();
     // A time without its zone would be read in this computer's: it is taken as none.
     const resetsAt = failure?.kind === "usage_limit" ? zonedTime(failure.resetsAt) : NaN;
     // A refused model's own words, beside the engine's line, so a wrong reading of them shows.
@@ -793,7 +813,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
     }
     // Its open items and requests are settled in the same commit.
-    report(turn, "turn.end", { status, ...failed });
+    report(turn, "turn.end", {
+      status,
+      ...failed,
+      ...(turn.delegated && { delegated: true }),
+      ...(turn.answer && { answerIds: turn.answer.ids }),
+    });
     // A skill the agent wrote in one program's place gets its link in the other's.
     if (turn.session !== undefined) linkFor(turn, turn.session.botId);
     if (status === "finished") markAnswered(turn);
@@ -815,14 +840,26 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   /** A restart's attempt ended before its input went, as the restart ends a turn (`turn.restart.end`). */
-  const endedByRestart = (turn: Running): void => {
+  const endedByRestart = (turn: Running, reasons: readonly string[] = []): void => {
     if (turn.ended) return;
-    mustCommit(turn.taskId, `${turn.prefix}:restart-end`, "turn.restart.end", { turnId: turn.id });
+    mustCommit(turn.taskId, `${turn.prefix}:restart-end`, "turn.restart.end", {
+      turnId: turn.id,
+      reasons: [...reasons],
+    });
     turn.ended = true;
     if (active.get(turn.taskId) === turn) active.delete(turn.taskId);
     if (active.size === 0) stopLimitCheck();
     turn.markStarted();
     turn.markEnded();
+  };
+
+  /** Retire the program as soon as its task takes over, without tying up a worker for the reply. */
+  const handedOff = (turn: Running): void => {
+    if (!turn.delegated || turn.ended) return;
+    finish(turn, turn.stopRequested ? "stopped" : "finished");
+    if (turn.session && sessions.get(turn.taskId) === turn.session) {
+      void closeSession(turn.taskId, turn.session);
+    }
   };
 
   /** A turn ended by an error: the engine's own line as it is, any other error's words cleaned. */
@@ -920,7 +957,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   const onMessage = (turn: Running, event: MessageEvent): void => {
-    const messageId = `${turn.id}/${event.id}`;
+    // Each attempt's replies are its own: one a restart put back never takes an earlier one's.
+    const messageId = `${turn.prefix}/${event.id}`;
     if (turn.whole.has(messageId)) return;
     if (event.streaming) {
       live.publish({ taskId: turn.taskId, turnId: turn.id, messageId, text: event.text });
@@ -943,7 +981,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             },
           );
     turn.written.set(messageId, clock.now());
-    if (!event.streaming) turn.whole.add(messageId);
+    if (!event.streaming) {
+      turn.whole.add(messageId);
+      turn.answer?.add(messageId, event);
+    }
     report(turn, "turn.message", { messageId, text, whole: !event.streaming });
   };
 
@@ -951,6 +992,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (event.status === "closed") {
       if (sessions.get(taskId) === held) void closeSession(taskId, held);
       const turn = active.get(taskId);
+      if (turn?.session === held && turn.delegated) return handedOff(turn);
       if (turn?.session === held) finish(turn, "failed", { kind: "process_ended" });
       return;
     }
@@ -1078,6 +1120,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const turn = active.get(taskId);
     // Work that outlives its turn is not the next turn's.
     if (turn === undefined || turn.session !== held || event.turnId !== turn.id) return;
+    // Only the receipt for the accepted start can still add to this turn. In particular,
+    // never let another message, command or question turn into a second attempt at the work.
+    if (
+      turn.delegated &&
+      (event.type !== "work_item" ||
+        event.kind !== "tool_call" ||
+        event.status !== "completed" ||
+        event.startedTaskId !== turn.delegated.taskId)
+    ) {
+      return handedOff(turn);
+    }
     switch (event.type) {
       case "turn_started":
         turn.started = true;
@@ -1125,6 +1178,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...shown,
           ...inputOf(turn, itemId, files ? undefined : event.input),
         });
+        if (turn.delegated) handedOff(turn);
         return;
       }
       case "request": {
@@ -1441,7 +1495,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         record.view((state) => settingsOf(state, task.id, task.botId)) !== resumedOn
       ) {
         setImmediate(() => void closeSession(turn.taskId, held));
-        return endedByRestart(turn);
+        const now = record.view((state) => settingsOf(state, task.id, task.botId));
+        return endedByRestart(turn, settingsMoved(resumedOn, now));
       }
       // Checked again once its session is open, before the program is given anything: the folder
       // on disk, and for a retry the folder it may run in. A changed one gives it nothing, and the
@@ -1513,8 +1568,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
       const lateHandoff =
         late.length === 0 ? undefined : lateRepliesHandoff(record, { replies: late, timeZone });
+      const started =
+        task.startedBy?.botId === task.botId
+          ? record.view((state) => state.handoffTo(turn.id))
+          : undefined;
+      if (started?.tool === "start_task" && started.replyBack) turn.answer = new TaskAnswer();
+      const assignment =
+        started?.tool === "start_task"
+          ? "You own the work in this brief. Do it here once. Do not pass the same job on again. " +
+            (started.replyBack
+              ? "Clawtrate delivers your final answer and the files you send here to the original chat automatically. Put the complete answer in your final reply."
+              : "Give the result in this task.")
+          : undefined;
       const context = [
         owing ? history : undefined,
+        assignment,
         brief?.handoff,
         lateHandoff,
         note?.context,
@@ -1596,7 +1664,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (turn !== undefined) {
         await turn.whenStarted;
         try {
-          if (!turn.ended && turn.session !== undefined) {
+          if (!turn.ended && !turn.delegated && turn.session !== undefined) {
             // A steer carries its message's files and links into the turn: both agents take them
             // mid-turn.
             const message = record.view((state) => state.message(messageId));
@@ -1653,6 +1721,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   // A deleted task's turn ends here and its session closes at once; a purged bot's sessions too.
   const unsubscribe = record.subscribe((event) => {
+    if (
+      event.kind === "task.origin" &&
+      event.taskId !== null &&
+      event.payload.tool === "start_task" &&
+      (event.payload.handoff === "here" || event.payload.handoff === "task")
+    ) {
+      const turn = active.get(String(event.payload.taskId));
+      if (turn && turn.id === event.payload.turnId && !turn.ended && !turn.delegated) {
+        turn.delegated = {
+          taskId: event.taskId,
+          cancel: clock.after(HANDOFF_RECEIPT_MS, () => handedOff(turn)),
+        };
+      }
+      return;
+    }
     if (event.kind === "settings.changed") {
       checkLimits();
       return;

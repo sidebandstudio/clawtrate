@@ -41,6 +41,8 @@ test("Extended gives both sides room and uses a quieter scene before making repl
   await expect(layer).toHaveAttribute("data-contrast", "quiet");
   await expect(layer).toHaveCSS("--scene-tint", "80%");
   await expect(layer).not.toHaveAttribute("data-solid", "");
+  // The switch's colour fade is over once its class is gone.
+  await expect(page.locator("html")).not.toHaveClass(/(^|\s)ts-switching(\s|$)/);
   await expect(reply).toHaveCSS("background-color", /0.94/);
 });
 

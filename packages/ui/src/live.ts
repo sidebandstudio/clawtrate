@@ -44,7 +44,7 @@ import {
   type Run,
   type Transcript,
 } from "@clawtrate/core";
-import type { HandoffStop } from "@clawtrate/core";
+import type { HandoffStop, RecoveryReason } from "@clawtrate/core";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
 import { machineName } from "./format.ts";
 
@@ -1437,4 +1437,99 @@ export function withOpenQuestions(transcript: Transcript, engine: boolean): Tran
   return questions.length === transcript.questions.length
     ? transcript
     : { ...transcript, questions };
+}
+
+/**
+ * Why a restart didn't carry a run on, from the record's reasons alone:
+ * "its model and folder changed while the engine was off", "its time limit passed while the engine
+ * was off", "the engine restarted three times in five minutes", joined with "and". `withPrefix`
+ * reads it as "Not resumed: …", for a run whose message never reached its agent; without, as a
+ * sentence of its own, for work whose outcome is unknown. Undefined for no reason.
+ */
+export function recoveryReasonLine(
+  reasons: readonly RecoveryReason[] | undefined,
+  withPrefix: boolean,
+): string | undefined {
+  if (reasons === undefined || reasons.length === 0) return undefined;
+  const names: Partial<Record<RecoveryReason, string>> = {
+    model: "model",
+    account: "account",
+    folder: "folder",
+  };
+  const moved = reasons.flatMap((reason) => names[reason] ?? []);
+  const off = [
+    ...(moved.length > 0 ? [`its ${joinedWithAnd(moved)} changed`] : []),
+    ...(reasons.includes("time-limit") ? ["its time limit passed"] : []),
+  ];
+  const clauses = [
+    ...(off.length > 0 ? [`${off.join(" and ")} while the engine was off`] : []),
+    ...(reasons.includes("restarts") ? ["the engine restarted three times in five minutes"] : []),
+  ];
+  if (clauses.length === 0) return undefined;
+  const said = clauses.join(", and ");
+  return withPrefix ? `Not resumed: ${said}.` : `${said[0]!.toUpperCase()}${said.slice(1)}.`;
+}
+
+/** "a", "a and b", "a, b and c". */
+function joinedWithAnd(words: readonly string[]): string {
+  if (words.length <= 1) return words.join("");
+  return `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
+/** What a run's restart note says, from its recovery alone: its lines, and what it offers. */
+export type RestartNote = {
+  kind: "not-resumed" | "unknown" | "waiting" | "resumed";
+  /** The note's first line, bold; none for a run waiting on its question, which says nothing. */
+  title: string;
+  /** Its further lines, each a sentence. */
+  lines: string[];
+  /** Try again, which sends the run's own message: only for a run whose message never reached its agent. */
+  sendAgain: boolean;
+  /** Review work, which takes the person to the last affected action or partial answer. */
+  review: boolean;
+};
+
+/**
+ * A run's restart note, from the record (`Run.recovery`), never from words; undefined for a run with
+ * none, which an earlier engine's restart stop (`restarted` alone) draws as it did.
+ */
+export function restartNoteOf(run: Run, bot: string): RestartNote | undefined {
+  const recovery = run.recovery;
+  if (recovery === undefined) return undefined;
+  switch (recovery.outcome) {
+    case "resumed":
+      return {
+        kind: "resumed",
+        title: `${bot} picked up where it left off after the engine restarted.`,
+        lines: [],
+        sendAgain: false,
+        review: false,
+      };
+    case "waiting":
+      // Its question's card, answerable, and the bar that says it asked, say it all.
+      return { kind: "waiting", title: "", lines: [], sendAgain: false, review: false };
+    case "not-resumed": {
+      const reason = recoveryReasonLine(recovery.reasons, true);
+      return {
+        kind: "not-resumed",
+        title: `${bot} stopped when Clawtrate restarted.`,
+        lines: reason === undefined ? [] : [reason],
+        sendAgain: true,
+        review: false,
+      };
+    }
+    case "unknown": {
+      const reason = recoveryReasonLine(recovery.reasons, false);
+      return {
+        kind: "unknown",
+        title: `${bot} couldn't continue after the engine restarted.`,
+        lines: [
+          ...(recovery.action === true ? ["Check whether the last action finished."] : []),
+          ...(reason === undefined ? [] : [reason]),
+        ],
+        sendAgain: false,
+        review: recovery.target !== undefined,
+      };
+    }
+  }
 }
