@@ -21,7 +21,6 @@ import type { NewTask } from "../src/screens/NewTask.tsx";
 import type { Routines } from "../src/screens/Routines.tsx";
 import type { ConversationList } from "../src/screens/ConversationList.tsx";
 import { front } from "./navigation-native.ts";
-import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 
 const drafts = createDrafts(memoryStorage());
 const work = { follow: vi.fn(), unfollow: vi.fn() };
@@ -871,12 +870,9 @@ const duo: WindowShape = {
   regions: [],
 };
 
-/** A left-pane page's own swipe back, from `x`. */
-async function goBack(page: ReactTestInstance, x = 8) {
-  const swipe = await startSwipe(page, { x });
-  expect(swipe.captured).toBe(true);
-  await swipe.move(225, 300);
-  await swipe.release(225);
+/** A left-pane page swiped back, as the native stack hands it on. */
+async function goBack(root: ReactTestInstance) {
+  await act(async () => front(root, "left").props.onDismissed());
 }
 
 it("F-005: unfolding keeps the first bot form in Home beside the empty chat", async () => {
@@ -976,7 +972,7 @@ it("F-555: folding and rotating keep the chat and restore the left stack in orde
   await press(host(root, "BotTasks")[0]!, "onBack");
   expect(host(root, "BotTasks")).toHaveLength(0);
   expect(host(root, "ConversationList")[0]!.props.selectedKey).toBe(first.key);
-  await goBack(swipeHandlers(root)[0]!);
+  await goBack(root);
   expect(host(root, "ConversationList")).toHaveLength(0);
   expect(chat().props.place).toBe(place);
   await change({ ...duo, sizeClass: "compact", width: 466 });
@@ -996,7 +992,7 @@ it("F-553: Open beside keeps the right task mounted while reading another", asyn
   const chat = host(root, "Chat")[0]!;
   await act(async () => home().onOpenBeside(first));
   expect(host(root, "Chat").map((node) => node.props.name)).toEqual([first.key, second.key]);
-  await goBack(swipeHandlers(root)[0]!);
+  await goBack(root);
   expect(host(root, "Chat")).toEqual([chat]);
 });
 
