@@ -342,3 +342,60 @@ test("without a ChatGPT plan Yes keeps No, offers Accounts and sends nothing", a
   await billing.getByRole("link", { name: "Accounts" }).click();
   await expect(settingsPage(page).locator("#b-section-title")).toHaveText("Accounts");
 });
+
+test("a reference keeps the local wallpaper until a new Yes discloses both actions, and Undo restores it", async ({
+  page,
+}) => {
+  await openFixture(page, scene);
+  const card = await designer(page);
+  const control = card.getByRole("group", { name: "Use GPT Image Gen" });
+  const yes = control.getByRole("button", { name: "Yes", exact: true });
+  const no = control.getByRole("button", { name: "No", exact: true });
+  const attach = async (file: string) => {
+    const choose = page.waitForEvent("filechooser");
+    await card.getByRole("button", { name: "Attach image" }).click();
+    await (await choose).setFiles("assets/brand/" + file);
+    await expect(card.getByRole("button", { name: "Set wallpaper locally" })).toBeVisible();
+  };
+  const saved = () =>
+    page.evaluate(
+      () =>
+        JSON.parse(localStorage.getItem("clawtrate.saved-themes")!)[0] as {
+          id: string;
+          wallpaper: string;
+        },
+    );
+  await yes.click();
+  await attach("logo.png");
+  await card.getByRole("button", { name: "Set wallpaper locally" }).click();
+  await expect(no).toHaveAttribute("aria-pressed", "true");
+  const original = await saved();
+  await attach("social-github.png");
+  await expect(no).toHaveAttribute("aria-pressed", "true");
+  await expect(card.getByText("Keeps the current image. No image request.")).toBeVisible();
+  await ask(card, "Match the colours");
+  const colours = await request(page);
+  expect(colours.images).toHaveLength(1);
+  await answer(page, MIDNIGHT);
+  await expect(card.getByText("Updated and saved My wallpaper.")).toBeVisible();
+  expect((await request(page)).illustration).toBeUndefined();
+  const before = await saved();
+  expect(before.wallpaper).toBe(original.wallpaper);
+  await attach("social-github.png");
+  await yes.click();
+  await expect(
+    card.getByText(
+      "GPT Image uses your ChatGPT plan. This replaces your local wallpaper. Reference previews go to OpenAI.",
+    ),
+  ).toBeVisible();
+  await ask(card, "Replace with mountains");
+  await answer(page, plan);
+  await expect.poll(async () => (await request(page)).illustration).toBe(true);
+  expect((await request(page)).images).toEqual(colours.images);
+  await answer(page, { model: "gpt-image", route: "chatgpt", photo: await illustration(page) });
+  await expect.poll(async () => (await saved()).wallpaper).not.toBe(before.wallpaper);
+  expect((await saved()).id).toBe(before.id);
+  await card.getByTitle("Undo My wallpaper").click();
+  expect(await saved()).toEqual(before);
+  await expect(no).toHaveAttribute("aria-pressed", "true");
+});

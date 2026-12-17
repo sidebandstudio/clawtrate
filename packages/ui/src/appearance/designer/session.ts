@@ -341,12 +341,29 @@ export function createDesignerSession(
     const id = ++serial;
     const { long } = choice;
     const artwork = choice.artwork;
+    // Reading the revision follows writes whose storage event is still in flight.
+    // Do this before validating the target or preparing either question.
+    const intended = refine ? host.mark() : undefined;
+    const revision = () => host.revision?.() ?? host.mark();
+    const started = revision();
+    const picture = refine ? host.picture?.() : undefined;
+    const replace = artwork?.replace;
+    if (
+      (refine && intended !== host.mark()) ||
+      (artwork && picture && !picture.generated && !replace) ||
+      (replace &&
+        (replace.target !== selectedTheme(host) ||
+          replace.wallpaper !== picture?.id ||
+          picture.generated))
+    ) {
+      change({ failure: SELECTION_CHANGED });
+      return { failure: SELECTION_CHANGED };
+    }
     if (
       artwork &&
       (!host.extended?.() ||
         !host.prepareArtwork ||
-        (artwork.edit &&
-          (!refine || host.picture?.()?.id !== artwork.edit || !host.picture?.()?.generated)))
+        (artwork.edit && (picture?.id !== artwork.edit || !picture.generated)))
     ) {
       const failure =
         "Studio couldn’t verify the ChatGPT connection for images. Your theme is unchanged.";
@@ -359,8 +376,6 @@ export function createDesignerSession(
     });
     const asked = { stop: () => finish("stopped") };
     out = asked;
-    const revision = () => host.revision?.() ?? host.mark();
-    const started = revision();
     // Refining: the theme in use goes with the question, so only what is asked for changes.
     const current: DesignedTheme | undefined = refine ? host.current() : undefined;
     const source = refine ? host.source?.() : undefined;

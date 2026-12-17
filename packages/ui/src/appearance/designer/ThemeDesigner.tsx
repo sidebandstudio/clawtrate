@@ -443,14 +443,14 @@ export function DesignerCard({
   const [preference, prefer] = useState(imagePreference);
   const [needsPlan, showPlanHelp] = useState(false);
   const openSettings = useContext(OpenSettings);
-  const [replace, allowReplace] = useState<string>();
+  const [replace, allowReplace] = useState<{ target: string; wallpaper: string }>();
   const extended = useSyncExternalStore(
     host.subscribe ?? NO_SUBSCRIBE,
     host.extended ?? (() => false),
     () => false,
   );
   const picture = refiningName ? host.picture?.() : undefined;
-  const local = picture && !picture.generated && !count ? picture.id : undefined;
+  const local = picture && !picture.generated ? picture.id : undefined;
   useEffect(() => allowReplace(undefined), [local, target, extended]);
   const painter = designer && painterFor(askable, designer);
   const labels = designer && pickerLabels(askable, designer);
@@ -463,9 +463,9 @@ export function DesignerCard({
       preference: painter ? preference : "no",
       references: count,
       ...(picture ? { base: picture.generated ? "illustration" : { wallpaper: picture.id } } : {}),
-      ...(replace ? { replace } : {}),
+      ...(replace?.target === target ? { replace: replace.wallpaper } : {}),
     });
-  const artwork = artworkChoice(painter ?? undefined, plan ?? undefined, picture?.id);
+  const artwork = artworkChoice(painter ?? undefined, plan ?? undefined, picture?.id, target);
   const refs = useReferences(session, studio, host, choice?.recipient, !!artwork?.edit);
   const asked = designer && artwork ? { ...designer, artwork } : designer;
   const ready = !refs.reading && !refs.unsupported && (count > 0 || studio.question.trim() !== "");
@@ -774,7 +774,7 @@ export function DesignerCard({
                 if (missing) return;
                 rememberImages(value);
                 prefer(value);
-                allowReplace(value === "yes" ? local : undefined);
+                allowReplace(value === "yes" && local ? { target, wallpaper: local } : undefined);
               }}
             />
           ) : undefined

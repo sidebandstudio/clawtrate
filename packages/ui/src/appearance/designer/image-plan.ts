@@ -13,7 +13,7 @@ export function rememberImages(choice: ImagePreference) {
 }
 
 export type ImagePlan =
-  | { kind: "paint"; source: "references" | "none"; line: string }
+  | { kind: "paint"; source: "references" | "none"; replace?: string; line: string }
   | { kind: "revise"; source: "illustration"; line: string }
   | { kind: "preserve" | "vector"; source: "none"; line: string };
 
@@ -36,7 +36,7 @@ const PLAN = "GPT Image uses your ChatGPT plan.";
 export function imagePlan(request: ImageRequest): ImagePlan | undefined {
   if (!request.extended || !request.available) return;
   const { references, preference, model } = request;
-  const base = references ? undefined : request.base;
+  const base = references && request.base === "illustration" ? undefined : request.base;
   const local = typeof base === "object";
   const on = preference === "yes" && (!local || request.replace === base.wallpaper);
   if (!on) {
@@ -54,13 +54,11 @@ export function imagePlan(request: ImageRequest): ImagePlan | undefined {
   return {
     kind: "paint",
     source: references ? "references" : "none",
+    ...(local ? { replace: base.wallpaper } : {}),
     line:
       PLAN +
-      (references
-        ? " Reference previews go to OpenAI."
-        : local
-          ? " This replaces your local wallpaper."
-          : ""),
+      (local ? " This replaces your local wallpaper." : "") +
+      (references ? " Reference previews go to OpenAI." : ""),
   };
 }
 

@@ -21,12 +21,13 @@ import {
   type AppearanceHost,
   type AppearanceStore,
 } from "../src/appearance/store.ts";
-import { themeFileText } from "../src/appearance/theme-file.ts";
+import { savedThemesText, themeFileText } from "../src/appearance/theme-file.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
 import { CloseSettings } from "../src/settings-close.ts";
 import {
   hexOf,
   readTheme,
+  readArtwork,
   THEME_NAME_MAX_CHARS,
   THEME_SCHEMA,
   themeQuestion,
@@ -49,6 +50,7 @@ import type {
 } from "../src/appearance/designer/host.ts";
 import {
   ASK_TIME_LIMIT_MS,
+  SELECTION_CHANGED,
   createDesignerSession,
   designerSession,
   NO_THEME,
@@ -2674,6 +2676,112 @@ describe("Studio waits for artwork", () => {
     session.type("First light");
     return { host, did, answer, sent, session };
   }
+
+  const install = (store: AppearanceStore, wallpaper = "a".repeat(64)) => {
+    const { light, dark } = store.shownTheme();
+    const saved = store.saveTheme(
+      {
+        id: "",
+        name: "My wallpaper",
+        light,
+        dark,
+        designed: true,
+        wallpaper,
+        wallpaperContrast: "quiet",
+      },
+      undefined,
+      "wallpaper",
+    );
+    if ("refused" in saved) throw new Error(saved.refused);
+    return saved.theme;
+  };
+
+  it("a wallpaper installed in another window before Send blocks a stale Refine and retains the draft", async () => {
+    const { store, storage } = realStore();
+    const host = storeHost(store);
+    const { bridge, sent } = heldBridge();
+    const session = createDesignerSession(bridge);
+    session.refine(host);
+    session.type("Dawn in the forest");
+    const original = store.shownTheme();
+    const local = install(realStore(storage).store);
+    expect(store.shownTheme()).toBe(original);
+    const running = askFromCard(session, designerProgress(session), host, withImages);
+    expect(sent).toEqual([]);
+    expect(await running).toEqual({ failure: SELECTION_CHANGED });
+    expect(session.get()).toMatchObject({ asking: false, question: "Dawn in the forest" });
+    expect(store.shownTheme()).toEqual(local);
+  });
+
+  it("rejects a remembered Yes when Refine has a new reference and a local wallpaper", async () => {
+    const { store } = realStore();
+    const host = storeHost(store);
+    const local = install(store);
+    const { bridge, sent } = heldBridge();
+    const session = createDesignerSession(bridge);
+    session.installed({ name: local.name, undo: () => {} });
+    const reference = { preview: "sky", wire: "sky" };
+    session.attach([reference]);
+    session.type("Match the colours");
+    const running = session.ask(host, { ...withImages, artwork: { ...artwork, references: true } });
+    expect(sent).toEqual([]);
+    expect(await running).toEqual({ failure: SELECTION_CHANGED });
+    expect(session.get()).toMatchObject({ question: "Match the colours", references: [reference] });
+    expect(store.shownTheme()).toEqual(local);
+  });
+
+  it("a separate Yes covers only the selected record and the exact wallpaper it named", async () => {
+    const { store } = realStore();
+    const host = storeHost(store);
+    const local = install(store);
+    const { bridge, sent } = heldBridge();
+    const session = createDesignerSession(bridge);
+    session.refine(host);
+    session.type("New sky");
+    for (const replace of [
+      { target: "another", wallpaper: local.wallpaper! },
+      { target: local.id, wallpaper: "b".repeat(64) },
+    ]) {
+      const reply = session.ask(host, { ...withImages, artwork: { ...artwork, replace } });
+      expect(sent).toEqual([]);
+      expect(await reply).toEqual({ failure: SELECTION_CHANGED });
+      expect(store.shownTheme()).toEqual(local);
+    }
+  });
+
+  it("Undo after a replacement restores the local wallpaper and its contrast on disk", () => {
+    const { store, storage } = realStore();
+    const host = storeHost(store);
+    const local = install(store);
+    const { scene, look, layout } = readArtwork(source, "paint")!;
+    const result = host.refine({
+      ...MIDNIGHT,
+      artwork: {
+        scene,
+        look,
+        layout,
+        wallpaper: "b".repeat(64),
+        wallpaperContrast: "opaque",
+      },
+    });
+    if ("refused" in result) throw new Error(result.refused);
+    expect(result.copied).toBe(false);
+    expect(store.shownTheme().wallpaper).toBe("b".repeat(64));
+    result.undo();
+    expect(store.shownTheme()).toEqual(local);
+    expect(realStore(storage).store.shownTheme()).toEqual(local);
+  });
+
+  it("dropping a replacement look retains settings from a newer version", () => {
+    const local = install(realStore().store);
+    const { look } = readArtwork(source, "paint")!;
+    const previous = JSON.stringify([
+      { id: local.id, look: { ...look, future: "unknown" }, extra: 42 },
+    ]);
+    const [saved] = JSON.parse(savedThemesText([local], previous)!);
+    expect(saved.look).toEqual({ future: "unknown" });
+    expect(saved.extra).toBe(42);
+  });
 
   it("sends just the brief and chosen previews to the plan, and saves nothing when it refuses", async () => {
     const { host, did, answer, sent, session } = start();

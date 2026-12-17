@@ -48,7 +48,7 @@ describe("Studio's choice of artwork", () => {
   });
 
   it("names the previews being shared, even when they replace an earlier illustration", () => {
-    for (const base of ["illustration", "vector", { wallpaper: "local" }] as const) {
+    for (const base of ["illustration", "vector"] as const) {
       expect(imagePlan({ ...fresh, base, references: 4, preference: "yes" })).toEqual({
         kind: "paint",
         source: "references",
@@ -56,6 +56,23 @@ describe("Studio's choice of artwork", () => {
       });
       expect(imagePlan({ ...fresh, base, references: 1, preference: "no" })).toEqual(vector);
     }
+  });
+
+  it("a reference does not authorize replacing the local wallpaper", () => {
+    const local = {
+      ...fresh,
+      base: { wallpaper: "local" },
+      preference: "yes",
+      references: 1,
+    } as const;
+    expect(imagePlan(local)).toEqual(keep);
+    expect(imagePlan({ ...local, replace: "another" })).toEqual(keep);
+    expect(imagePlan({ ...local, replace: "local", preference: "no" })).toEqual(keep);
+    expect(imagePlan({ ...local, replace: "local" })).toMatchObject({
+      kind: "paint",
+      source: "references",
+      line: "GPT Image uses your ChatGPT plan. This replaces your local wallpaper. Reference previews go to OpenAI.",
+    });
   });
 
   it("only an illustration Studio made can be sent back for editing", () => {
@@ -75,6 +92,7 @@ describe("Studio's choice of artwork", () => {
     expect(imagePlan({ ...local, replace: "local" })).toEqual({
       kind: "paint",
       source: "none",
+      replace: "local",
       line: plan + " This replaces your local wallpaper.",
     });
   });

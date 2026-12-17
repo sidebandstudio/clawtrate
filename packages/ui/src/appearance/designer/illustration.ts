@@ -7,7 +7,12 @@ import { normalizeArtwork } from "./picture.ts";
 import type { ImagePlan } from "./image-plan.ts";
 
 export type Painter = { subscription: string; model: string; effort?: string };
-export type ArtworkChoice = Painter & { edit?: string; references: boolean };
+export type ArtworkChoice = Painter & {
+  edit?: string;
+  references: boolean;
+  /** Only the displayed theme and local picture covered by a separate Yes. */
+  replace?: { target: string; wallpaper: string };
+};
 export type ArtworkProgress = { theme: DesignedTheme; line: string };
 
 /** Use a selected Codex subscription itself. A different designer can use only the
@@ -29,9 +34,14 @@ export function artworkChoice(
   painter: Painter | undefined,
   plan: ImagePlan | undefined,
   id?: string,
+  target?: string,
 ): ArtworkChoice | undefined {
   if (!painter || !plan) return;
-  if (plan.kind === "paint") return { ...painter, references: plan.source === "references" };
+  if (plan.kind === "paint") {
+    const paint = { ...painter, references: plan.source === "references" };
+    if (!plan.replace) return paint;
+    if (target && plan.replace === id) return { ...paint, replace: { target, wallpaper: id } };
+  }
   if (plan.kind === "revise" && id) return { ...painter, edit: id, references: false };
 }
 
