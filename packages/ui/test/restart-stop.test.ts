@@ -153,7 +153,6 @@ describe("a run the engine stopped when it restarted", () => {
     const approval = { status: "closed", kind: "plugin", agentId: "otto" } as ApprovalCard;
     const view = resolvedView(approval, [OTTO as never], OTTO as never, stopped(true));
     expect(view.tag).toBe("Closed");
-    // Not a run the restart put back: nothing says its bot will ask again.
     expect(view.sentence).toBe("Closed when the engine restarted.");
     // Never that nothing was done: what happened is not known.
     expect(view.sentence).not.toContain("Nothing was done");

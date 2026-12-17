@@ -170,20 +170,13 @@ describe("a run a restart found at work", () => {
     renderer.unmount();
   });
 
-  it("an approval it was waiting on: closed by the restart; only a run put back says its bot will ask again", () => {
+  it("an approval it was waiting on: closed by the restart, in the one short sentence, whatever the outcome", () => {
     const approval = { status: "closed", kind: "plugin", agentId: "otto" } as ApprovalCard;
-    const view = (recovery: NonNullable<Run["recovery"]>) =>
-      resolvedView(approval, [OTTO as never], OTTO as never, recovered(recovery));
-    expect(view({ outcome: "unknown" })).toMatchObject({
-      tag: "Closed",
-      sentence: "Closed when the engine restarted.",
-    });
-    for (const outcome of ["resumed", "not-resumed"] as const) {
-      expect(view({ outcome }).sentence).toBe(
-        "Closed when the engine restarted. Otto will ask again if it still needs to.",
-      );
+    for (const outcome of ["unknown", "waiting", "resumed", "not-resumed"] as const) {
+      expect(
+        resolvedView(approval, [OTTO as never], OTTO as never, recovered({ outcome })),
+      ).toMatchObject({ tag: "Closed", sentence: "Closed when the engine restarted." });
     }
-    expect(view({ outcome: "unknown" }).sentence).not.toContain("Nothing was done");
   });
 
   it("its agent took again: one quiet line, once it did, and none while it only waited; never a stop note", async () => {

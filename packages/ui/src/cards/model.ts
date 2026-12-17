@@ -410,17 +410,12 @@ export function resolvedView(
     case "closed":
     case "pending": {
       // On the engine, an approval its run was waiting on when the engine restarted: closed, and
-      // it authorizes nothing. Only a run the restart put back goes on, so only its bot will ask
-      // again; one that couldn't continue says no more than that the restart closed it.
+      // it authorizes nothing.
       if (run?.restarted || run?.recovery !== undefined) {
-        const putBack =
-          run.recovery?.outcome === "resumed" || run.recovery?.outcome === "not-resumed";
         return {
           tag: "Closed",
           tone: null,
-          sentence: putBack
-            ? `Closed when the engine restarted. ${name} will ask again if it still needs to.`
-            : "Closed when the engine restarted.",
+          sentence: "Closed when the engine restarted.",
           saved: null,
           winner: null,
         };
