@@ -231,7 +231,7 @@ async function settle(check: () => boolean) {
   }
 }
 describe("Home on the engine", () => {
-  it("#3287 F-707: one impact per refresh, even when the last pull failed", async () => {
+  it("F-707: one pull retries once with one impact, releases even on failure and lets you pull again", async () => {
     const drawn = await home();
     const control = () => one(drawn, "home").props.refreshControl.props;
     const retry = Promise.withResolvers<never>();

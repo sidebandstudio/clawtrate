@@ -18,6 +18,10 @@ import { Avatar } from "./Avatar.tsx";
 import { HandleIcon } from "./icons.tsx";
 import { Txt } from "./ui.tsx";
 
+// Haptics reject on some devices; a missed tick isn't worth an unhandled rejection.
+const impact = (style: ImpactFeedbackStyle) => void impactAsync(style).catch(() => {});
+const tick = () => void selectionAsync().catch(() => {});
+
 export type OrderGroup = Pick<SidebarOrderGroup, "section"> & { bots: Bot[] };
 
 type Drag = { id: string; dy: number; target: string };
@@ -153,18 +157,18 @@ function OrderRow({
     onBegin: ({ absoluteY }) => {
       start.set(absoluteY);
       drag.set({ id, dy: 0, target: id });
-      scheduleOnRN(impactAsync, ImpactFeedbackStyle.Medium);
+      scheduleOnRN(impact, ImpactFeedbackStyle.Medium);
     },
     onUpdate: ({ absoluteY }) => {
       const dy = absoluteY - start.value;
       const target = ids[targetAt(dy)]!;
-      if (target !== drag.value?.target) scheduleOnRN(selectionAsync);
+      if (target !== drag.value?.target) scheduleOnRN(tick);
       drag.set({ id, dy, target });
     },
     onFinalize: ({ absoluteY, canceled }) => {
       if (!canceled) {
         scheduleOnRN(move, targetAt(absoluteY - start.value));
-        scheduleOnRN(impactAsync, ImpactFeedbackStyle.Light);
+        scheduleOnRN(impact, ImpactFeedbackStyle.Light);
       }
       drag.set(null);
     },
