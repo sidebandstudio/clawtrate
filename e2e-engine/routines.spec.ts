@@ -280,13 +280,13 @@ test("a pause and a delete are said with Undo, and Undo puts each back: the dele
 test("a pause's Undo leaves the routine paused once another viewer resumed and paused it again", async ({
   page,
 }) => {
-  const botId = await seedBot(url(), "Aster");
-  const made = await seedRoutine(url(), { botId, name: "Aster hour", schedule: HOURLY });
+  const botId = await seedBot(url(), "Hollowmere");
+  const made = await seedRoutine(url(), { botId, name: "Hollowmere hour", schedule: HOURLY });
   await openRoutines(page);
   const notice = view(page).getByTestId("rail-notice");
   const toggle = row(page, made.name).getByRole("switch");
   await toggle.click();
-  await expect(notice).toContainText("Paused “Aster hour”");
+  await expect(notice).toContainText("Paused “Hollowmere hour”");
   // Another viewer resumes it, then pauses it again: the same state, but that viewer's pause.
   expect((await act("setRoutineEnabled", { id: made.id, enabled: true })).status).toBe("saved");
   await expect(toggle).toHaveAttribute("aria-checked", "true");
@@ -301,13 +301,13 @@ test("a pause's Undo leaves the routine paused once another viewer resumed and p
 test("a delete's Undo can't put back another viewer's delete, once that viewer put it back and deleted it again", async ({
   page,
 }) => {
-  const botId = await seedBot(url(), "Poppy");
-  const made = await seedRoutine(url(), { botId, name: "Poppy hour", schedule: HOURLY });
+  const botId = await seedBot(url(), "Bramblefen");
+  const made = await seedRoutine(url(), { botId, name: "Bramblefen hour", schedule: HOURLY });
   await openRoutines(page);
   const notice = view(page).getByTestId("rail-notice");
   await row(page, made.name).locator(".r-row-main").click({ button: "right" });
   await page.getByRole("menu").getByRole("menuitem", { name: "Delete routine" }).click();
-  await expect(notice).toContainText("Deleted “Poppy hour”");
+  await expect(notice).toContainText("Deleted “Bramblefen hour”");
   // Another viewer puts it back, then deletes it again.
   const other = await seedCommand<{ status: string }>(url(), (stamp, state) => ({
     type: "restoreRoutine",
@@ -320,7 +320,7 @@ test("a delete's Undo can't put back another viewer's delete, once that viewer p
   expect((await act("removeRoutine", { id: made.id })).status).toBe("removed");
   await expect(row(page, made.name)).toHaveCount(0);
   await notice.getByRole("button", { name: "Undo" }).click();
-  await expect(notice).toContainText("Couldn't put back “Poppy hour”: it changed meanwhile.");
+  await expect(notice).toContainText("Couldn't put back “Bramblefen hour”: it changed meanwhile.");
   expect(await readBack(made.id)).toBeNull();
   await expect(row(page, made.name)).toHaveCount(0);
 });

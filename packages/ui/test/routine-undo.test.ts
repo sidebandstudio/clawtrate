@@ -115,7 +115,7 @@ describe("a pause or resume, with Undo", () => {
     expect(view.sent[0]).not.toHaveProperty("pausedReason");
   });
 
-  it("an Undo the host refuses is not felt as put back, and says why under the row", async () => {
+  it("an Undo the host refuses is not felt as put back, and says why in the notice", async () => {
     let refuse = false;
     const view = await actionsWith((command) =>
       refuse ? { status: "refused", error: "That routine does not exist." } : saved(command),
@@ -128,7 +128,12 @@ describe("a pause or resume, with Undo", () => {
     });
     expect(view.felt).toEqual(["align"]);
     expect(view.said).toEqual([]);
-    expect(view.actions().notes.tides).toBe("Couldn't resume: That routine does not exist.");
+    // Said in the notice, which shows in every tab, not under a row Calendar or History lacks.
+    expect(view.notices.at(-1)).toMatchObject({
+      tone: "danger",
+      text: "Couldn't resume: That routine does not exist.",
+    });
+    expect(view.actions().notes.tides ?? null).toBeNull();
   });
 });
 
