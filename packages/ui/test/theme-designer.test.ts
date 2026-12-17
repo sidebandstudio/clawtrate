@@ -1196,6 +1196,20 @@ describe("F-775: the card after a pick, and after the window opens again", () =>
     expect(render(bridge, ["claude"], host)).not.toContain("Undo");
   });
 
+  it("uses the Extended prompt for vector designs even without image generation", () => {
+    const { host } = fakeHost();
+    const bridge = heldBridge().bridge;
+    const html = () => render(bridge, ["claude"], host);
+    host.extended = () => true;
+    expect(html()).toContain("Describe a theme…");
+    designerSession(bridge).refine(host);
+    expect(html()).toContain("Refine Midnight Gold…");
+    host.extended = () => false;
+    expect(html()).toContain("Refine Midnight Gold colors…");
+    designerSession(bridge).startNew(host);
+    expect(html()).toContain("Describe a color palette…");
+  });
+
   it("after a restart, offers Refine for a theme it made, and New; never for one it didn't", () => {
     const first = realStore();
     const kept = storeHost(first.store).keep(MIDNIGHT);
@@ -1204,7 +1218,7 @@ describe("F-775: the card after a pick, and after the window opens again", () =>
     const again = realStore(new Map(first.storage));
     const host = storeHost(again.store);
     const html = render(heldBridge().bridge, ["claude"], host);
-    expect(html).toContain("Refine Midnight Gold colors…");
+    expect(html).toContain("Refine Midnight Gold…");
     expect(html).toContain(">New<");
     expect(createDesignerSession(heldBridge().bridge).refining(host)).toBe(true);
     // A theme of the same name that was imported, not made here: a new theme, as before.
@@ -1212,8 +1226,8 @@ describe("F-775: the card after a pick, and after the window opens again", () =>
     imported.store.keepDraft(MIDNIGHT);
     const plain = storeHost(realStore(new Map(imported.storage)).store);
     const other = render(heldBridge().bridge, ["claude"], plain);
-    expect(other).not.toContain("Refine Midnight Gold colors…");
-    expect(other).toContain("Describe a color palette…");
+    expect(other).not.toContain("Refine Midnight Gold…");
+    expect(other).toContain("Describe a theme…");
   });
 });
 
@@ -1276,7 +1290,7 @@ describe("F-775: the theme designer's New and Refine drafts", () => {
     expect(style).toEqual(painted);
     expect(store.shownTheme()).toEqual(inUse);
     const html = card();
-    expect(html).toContain("Describe a color palette…");
+    expect(html).toContain("Describe a theme…");
     expect(html).toContain(">Refine<");
     expect(html).not.toContain("a warmer sidebar");
     expect(html).not.toContain("Created and saved");
@@ -1291,7 +1305,7 @@ describe("F-775: the theme designer's New and Refine drafts", () => {
     session.refine(host);
     expect(session.get()).toMatchObject({ fresh: false, question: "a warmer sidebar" });
     expect(card()).toContain(">a warmer sidebar</textarea>");
-    expect(card()).toContain("Refine Midnight Gold colors…");
+    expect(card()).toContain("Refine Midnight Gold…");
     session.startNew(host);
     expect(session.get()).toMatchObject({ fresh: true, question: "a foggy morning" });
     expect(card()).toContain(">a foggy morning</textarea>");

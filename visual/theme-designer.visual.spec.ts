@@ -227,7 +227,7 @@ for (const size of [WIDE, PHONE]) {
 
         await go("New");
         await expect(box).toHaveValue("");
-        await expect(box).toHaveAttribute("placeholder", "Describe a color palette…");
+        await expect(box).toHaveAttribute("placeholder", "Describe a theme…");
         await expect(card.getByText("Created and saved Midnight Gold.")).toHaveCount(0);
         expect(await page.evaluate(() => getComputedStyle(document.body).background)).toBe(
           background,
@@ -236,7 +236,7 @@ for (const size of [WIDE, PHONE]) {
 
         await go("Refine");
         await expect(box).toHaveValue("a warmer sidebar");
-        await expect(box).toHaveAttribute("placeholder", "Refine Midnight Gold colors…");
+        await expect(box).toHaveAttribute("placeholder", "Refine Midnight Gold…");
         await go("New");
         await expect(box).toHaveValue("a foggy morning");
         await go("Refine");
@@ -247,7 +247,7 @@ for (const size of [WIDE, PHONE]) {
         await page.getByRole("button", { name: "Use Ocean", exact: true }).click();
         await link("Refine").click();
         await expect(box).toHaveValue("");
-        await expect(box).toHaveAttribute("placeholder", "Refine Ocean colors…");
+        await expect(box).toHaveAttribute("placeholder", "Refine Ocean…");
         await expect(card.getByRole("alert")).toHaveCount(0);
       });
     });

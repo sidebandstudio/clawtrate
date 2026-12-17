@@ -11,7 +11,8 @@ import { applyDesign, designRequest, UNCHANGED_ART } from "./design-request.ts";
 import {
   artworkSchema,
   extendedThemeSchema,
-  readExtendedTheme,
+  ANSWER_TOO_LONG,
+  checkExtendedTheme,
   readTheme,
   THEME_SCHEMA,
   themeQuestion,
@@ -30,8 +31,6 @@ const BACKSTOP_MS = 60_000;
 const DECLINED =
   "The model declined this request. Your theme is unchanged. Try describing the scene or colors directly.";
 const INCOMPLETE = "Studio didn't receive a complete reply. Your theme is unchanged.";
-const ANSWER_TOO_LONG =
-  "The reply was too large to open. Your theme is unchanged. Try a simpler scene.";
 const PROGRAM_LIMIT = "The model stopped before completing the request. Your theme is unchanged.";
 const MALFORMED = "The theme data was missing or malformed. Your theme is unchanged.";
 const CONNECTION_LOST = "The connection timed out. Your theme is unchanged.";
@@ -495,8 +494,9 @@ export function createDesignerSession(
     if (artFailure) return failed(artFailure);
     let theme: DesignedTheme | undefined;
     if (request && !retry) {
-      const reply = readExtendedTheme(end.answer, request);
+      const reply = checkExtendedTheme(end.answer, request);
       if (!reply) return failed(long ? MALFORMED : NO_THEME);
+      if ("refused" in reply) return failed(reply.refused);
       theme = applyDesign(reply, current);
       if (!theme) return failed(UNCHANGED_ART);
     } else {

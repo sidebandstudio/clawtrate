@@ -2,7 +2,7 @@ import type { BridgeCommand, ClawtrateBridge } from "@clawtrate/core";
 import { expect, it, vi } from "vitest";
 import { fullDesign, interfaceDesign } from "./studio-design.ts";
 import { THEME_SCHEMA, extendedThemeSchema } from "../src/appearance/designer/answer.ts";
-import { createDesignerSession, NO_THEME } from "../src/appearance/designer/session.ts";
+import { createDesignerSession } from "../src/appearance/designer/session.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
 import { createAppearanceStore } from "../src/appearance/store.ts";
 import { readThemeFile, themeFileText } from "../src/appearance/theme-file.ts";
@@ -161,12 +161,20 @@ it("refuses a mismatched change, a malformed drawing and an unchanged art answer
   await ask("an inlet", design);
   const before = new Map(values);
   for (const [words, bad, line] of [
-    ["change only the drawing", ui, NO_THEME],
-    ["make the sidebar darker", design, NO_THEME],
+    [
+      "change only the drawing",
+      ui,
+      "The model returned an invalid edit. Your design is unchanged. Try one change at a time.",
+    ],
+    [
+      "make the sidebar darker",
+      design,
+      "The model returned an invalid edit. Your design is unchanged. Try one change at a time.",
+    ],
     [
       "add a moon",
       { ...redrawn, art: { ...design.art, layers: [...design.art.layers, "<path/>"] } },
-      NO_THEME,
+      "The model couldn’t finish the wallpaper. Your current theme is unchanged. Try a simpler scene.",
     ],
     [
       "redraw the moon",
@@ -180,6 +188,33 @@ it("refuses a mismatched change, a malformed drawing and an unchanged art answer
     expect(session.get().turns).toHaveLength(1);
   }
 });
+
+it.each([
+  [{ scene: "unlisted" }, "The model returned an unsupported scene. Your theme is unchanged."],
+  [
+    { name: "" },
+    "The model returned an invalid theme name or description. Your theme is unchanged.",
+  ],
+  [{ dark: {} }, "The dark palette has a missing or invalid color. Your theme is unchanged."],
+  [{ light: {} }, "The light palette has a missing or invalid color. Your theme is unchanged."],
+  [{ layout: {} }, "The layout didn’t pass validation. Your current theme is unchanged."],
+  [
+    { style: {} },
+    "The model couldn’t finish the wallpaper. Your current theme is unchanged. Try a simpler scene.",
+  ],
+  [
+    { extra: "é".repeat(13000) },
+    "The reply was too large to open. Your theme is unchanged. Try a simpler scene.",
+  ],
+] as const)(
+  "keeps the prompt and reports why an Extended design failed · %#",
+  async (fields, failure) => {
+    const { ask, session, values } = device();
+    await expect(ask("an inlet", { ...design, ...fields })).resolves.toEqual({ failure });
+    expect(values.has("saved-themes")).toBe(false);
+    expect(session.get()).toMatchObject({ question: "an inlet", failure, turns: [] });
+  },
+);
 
 it("Undo removes the first drawing, scene, style and layout from both stores", async () => {
   const { ask, session, host, store, open, values } = device();
