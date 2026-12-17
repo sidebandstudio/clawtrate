@@ -1,6 +1,7 @@
 // A Word document previews as its pages: what is read of how the file sets its paragraphs, runs
 // and pages, each as a bounded number or a named choice, and how the body is drawn as one white
 // sheet for each page the file breaks to. The documents are made up (docx-fixtures.ts).
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -383,5 +384,21 @@ describe("a Word document drawn as its pages", () => {
       ["Page 1 of 2", "595.3", "841.9"],
       ["Page 2 of 2", "841.9", "595.3"],
     ]);
+  });
+
+  it("scales every sheet by one scale, the pane's width over the file's widest page, so type is the same size on each", async () => {
+    const survey = renderToStaticMarkup(
+      createElement(DocxView, { doc: await readDocx(layoutReportDocx()) }),
+    );
+    // A4 portrait, then landscape: both at the landscape page's scale.
+    expect(survey).toContain('<div class="docx-pages" style="--docx-widest:841.9">');
+    const essay = renderToStaticMarkup(
+      createElement(DocxView, { doc: await readDocx(essayDocx()) }),
+    );
+    expect(essay).toContain('<div class="docx-pages" style="--docx-widest:612">');
+    // Every sheet's point is worked out from that one width, never its own page's.
+    const css = readFileSync(new URL("../src/work/docx/docx.css", import.meta.url), "utf8");
+    expect(css).toMatch(/--docx-pt: min\(100cqw \/ var\(--docx-widest\), 4px \/ 3\);/);
+    expect(css).not.toMatch(/--docx-pt:[^;]*--docx-page-width/);
   });
 });

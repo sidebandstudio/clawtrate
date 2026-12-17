@@ -166,7 +166,7 @@ describe("a Word document's numbers are checked before use", () => {
       }),
     );
     expect(html).toMatch(
-      /^<div class="md docx"><div class="docx-pages"><div class="docx-sheet" role="group" aria-label="Page 1 of 1" style="[^"]*"><h6>Deep<\/h6><h6>Zero<\/h6><\/div><\/div><\/div>$/,
+      /^<div class="md docx"><div class="docx-pages" style="[^"]*"><div class="docx-sheet" role="group" aria-label="Page 1 of 1" style="[^"]*"><h6>Deep<\/h6><h6>Zero<\/h6><\/div><\/div><\/div>$/,
     );
   });
 });

@@ -34,8 +34,9 @@
   --accent-on: #ffffff;
   --warn: #935600;
   --warn-line: rgba(147, 86, 0, 0.32);
-  /* A point at the pane's scale: the pane's width over the page's, never past its own size. */
-  --docx-pt: min(100cqw / var(--docx-page-width), 4px / 3);
+  /* A point at the file's one scale: the pane's width over the widest page's, never past its
+     own size, so type is the same size on every sheet. */
+  --docx-pt: min(100cqw / var(--docx-widest), 4px / 3);
   box-sizing: border-box;
   flex: none;
   width: calc(var(--docx-page-width) * var(--docx-pt));

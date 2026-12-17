@@ -32,16 +32,32 @@ async function show(page: Page, name: string, theme: "dark" | "light" = "dark") 
   await settle(page);
 }
 
-/** Each sheet's width and the room the pages have, in pixels. */
+/**
+ * Each sheet's width, the room the pages have, and how far each sheet's centre is from the
+ * pages' centre, in pixels.
+ */
 const fit = (page: Page) =>
   reader(page)
     .locator(".docx-pages")
-    .evaluate((pages) => ({
-      room: pages.clientWidth,
-      widths: [...pages.querySelectorAll(".docx-sheet")].map(
-        (sheet) => Math.round(sheet.getBoundingClientRect().width * 10) / 10,
-      ),
-    }));
+    .evaluate((pages) => {
+      const box = pages.getBoundingClientRect();
+      const each = [...pages.querySelectorAll(".docx-sheet")].map((sheet) =>
+        sheet.getBoundingClientRect(),
+      );
+      return {
+        room: pages.clientWidth,
+        widths: each.map((sheet) => Math.round(sheet.width * 10) / 10),
+        offsets: each.map((sheet) => sheet.left + sheet.width / 2 - (box.left + box.width / 2)),
+      };
+    });
+
+/** The type size of each sheet's first plain paragraph, as drawn. */
+const sizes = (page: Page) =>
+  reader(page)
+    .locator(".docx-sheet")
+    .evaluateAll((all) =>
+      all.map((sheet) => getComputedStyle(sheet.querySelector(".docx-p")!).fontSize),
+    );
 
 for (const theme of ["dark", "light"] as const) {
   test.describe(`word pages ${theme} 1440`, () => {
@@ -97,10 +113,15 @@ test.describe("word pages behaviour", () => {
     page,
   }) => {
     await show(page, SURVEY);
-    // A4 portrait, then a landscape page: the landscape one fits the width, the portrait one too.
+    // A4 portrait, then a landscape page, at one scale: the landscape one fits the width, the
+    // portrait one is as much narrower as its page is, centred, and type is one size on both.
     const opened = await fit(page);
     expect(opened.widths[1]).toBeCloseTo(opened.room, 0);
-    expect(opened.widths[0]).toBeCloseTo(opened.room, 0);
+    expect(opened.widths[0]).toBeCloseTo((opened.room * 595.3) / 841.9, 0);
+    expect(opened.offsets[0]).toBeCloseTo(0, 0);
+    expect(await sizes(page)).toEqual([expect.any(String), expect.any(String)]);
+    const [first, second] = await sizes(page);
+    expect(first).toBe(second);
     const edge = page.getByTestId("panel-edge");
     await edge.focus();
     await page.keyboard.press("Home");

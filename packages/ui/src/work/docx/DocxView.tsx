@@ -8,8 +8,9 @@
 // the reader bounded and choices it named.
 //
 // The scale is layout, not a transform: every length is points times `--docx-pt`, the pane's width
-// over the page's, so text stays selectable and Find's marks, focus rings and scrolling land where
-// the text is, at any width and as the pane is resized.
+// over the file's widest page, one scale for every sheet, so type is the same size on each and a
+// narrower sheet sits centred. Text stays selectable and Find's marks, focus rings and scrolling
+// land where the text is, at any width and as the pane is resized.
 
 import { Fragment, useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { OpenablePicture } from "../../PictureViewer.tsx";
@@ -336,7 +337,7 @@ export function sheetsOf(doc: Pick<DocxDocument, "blocks" | "sections">): Sheet[
   return sheets;
 }
 
-/** The page's size and margins, as numbers the sheet's lengths are worked out from. */
+/** The page's size and margins, at the file's one scale. */
 const sheetStyle = ({ width, height, top, right, bottom, left }: PageLayout) =>
   ({
     "--docx-page-width": width,
@@ -348,9 +349,11 @@ const sheetStyle = ({ width, height, top, right, bottom, left }: PageLayout) =>
 export function DocxView({ doc }: { doc: DocxDocument }) {
   const pictures = useMemo(() => pictureAddresses(doc.pictures), [doc]);
   const sheets = useMemo(() => sheetsOf(doc), [doc]);
+  // One scale for the file: the pane's width over its widest page.
+  const widest = Math.max(...sheets.map((sheet) => sheet.layout.width));
   return (
     <div className="md docx">
-      <div className="docx-pages">
+      <div className="docx-pages" style={{ "--docx-widest": widest } as CSSProperties}>
         {sheets.map((sheet, index) => (
           <div
             key={index}
