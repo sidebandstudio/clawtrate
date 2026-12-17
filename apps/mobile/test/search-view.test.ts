@@ -209,6 +209,15 @@ describe("the rows", () => {
     expect(row!.spoken).toMatch(/: At 61%\. What Before After Disk 94% 61%$/);
   });
 
+  it("#3234: keep a command's pipes, shown and heard", () => {
+    for (const snippet of ["cat - | sort", "git log | grep fix | sort | uniq"]) {
+      const messages = view({ messages: done({ hits: [hit(1, { snippet })] }) });
+      const [row] = rows(messages.groups.find((g) => g.id === "messages")!);
+      expect(row!.second).toBe(snippet);
+      expect(row!.spoken.endsWith(`: ${snippet}`)).toBe(true);
+    }
+  });
+
   it("are read whole: what each is and where it leads", () => {
     const shown = view({
       query: "o",
