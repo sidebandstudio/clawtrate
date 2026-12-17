@@ -508,6 +508,7 @@ export function Settings({
   onOpenBot,
   layout,
   fullScreen = false,
+  onStack = false,
 }: {
   appearance: BubblePreference;
   state: Pick<
@@ -523,6 +524,8 @@ export function Settings({
   now: number;
   layout?: Panes;
   fullScreen?: boolean;
+  /** A sheet screen on the app's stack, not a modal of its own. */
+  onStack?: boolean;
   visible: boolean;
   onClose: () => void;
   /** A bot tapped on Providers: Settings closes on it. */
@@ -592,6 +595,14 @@ export function Settings({
   const seen = () => {
     if (result) void send({ type: "dismissEngineUpdate" }).catch(() => {});
   };
+  // On the stack a swipe closes the sheet without `close`: the update's result is seen all the same.
+  useEffect(
+    () =>
+      onStack && result
+        ? () => void send({ type: "dismissEngineUpdate" }).catch(() => {})
+        : undefined,
+    [onStack, result, send],
+  );
   useEffect(() => {
     if (!visible || reduceMotion) {
       progress.setValue(1);
@@ -1072,7 +1083,7 @@ export function Settings({
     </View>
   );
   // Keep the same Settings tree while the Duo moves its controls into or out of the rail.
-  if (inline) return visible ? content : null;
+  if (inline || onStack) return visible ? content : null;
   return (
     <Modal
       supportedOrientations={SHEET_TURNS}
