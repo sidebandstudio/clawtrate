@@ -136,7 +136,7 @@ import {
   worstCase,
   type Bound,
 } from "./bounds.ts";
-import { DOCUMENT_ID_CHARS, MAX_DOCUMENT_NAME_CHARS } from "./handed-files.ts";
+import { DOCUMENT_ID_CHARS, MAX_DOCUMENT_NAME_CHARS } from "./chat-document.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
 import { MAX_START_TASKS_REASON_CHARS, type StartTasks } from "./start-tasks.ts";
 import {
