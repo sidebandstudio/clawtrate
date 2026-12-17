@@ -180,7 +180,7 @@ for (const size of [WIDE, PHONE]) {
       await openOversized(page, size);
       await pressFileRow(page, chip(page, "trail-report.docx"));
       await expect(reader(page).getByTestId("artifact-cannot")).toContainText(
-        "trail-report.docx is 12 MB.",
+        "trail-report.docx is 12 MB, too big to show here. Save it to open it in another app.",
       );
       await reader(page).getByRole("button", { name: "Save trail-report.docx" }).click();
       await expect

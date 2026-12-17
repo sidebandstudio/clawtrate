@@ -1047,6 +1047,7 @@ export function ArtifactView({
         phase={phase}
         onRetry={onRetry}
         onDownload={onDownload}
+        savesByIds={savesByIds}
       />
       {content && content.body !== "none" && (
         <div
@@ -1084,12 +1085,15 @@ function ArtifactState({
   phase,
   onRetry,
   onDownload,
+  savesByIds,
 }: {
   file: ChatFile;
   sentAt: number | null;
   phase: ArtifactPhase;
   onRetry: () => void;
   onDownload: () => void;
+  /** The host saves a file too large to read here by its ids: its line says to save it. */
+  savesByIds: boolean;
 }) {
   const name = file.name;
   const facts = <ArtifactFacts file={factsOf(file, phase)} sentAt={sentAt} />;
@@ -1122,7 +1126,7 @@ function ArtifactState({
               ? ARTIFACT_WORDS.unsupported
               : phase.status === "not-handed-over"
                 ? ARTIFACT_WORDS.notHandedOver
-                : ARTIFACT_WORDS.tooLarge(name, phase.size)}
+                : ARTIFACT_WORDS.tooLarge(name, phase.size, savesByIds)}
           </p>
         </div>
       );
