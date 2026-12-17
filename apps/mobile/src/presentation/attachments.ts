@@ -45,6 +45,17 @@ export const couldNotOpen = (what: string) => `Couldn't open ${what}.`;
 export const notAdded = (count: number, most: number) =>
   `${count === 1 ? "1 file wasn't" : `${count} files weren't`} added. A message can carry up to ${most} files.`;
 
+/** Images a paste gave that couldn't be read. */
+export const notPasted = (count: number) =>
+  count === 1
+    ? "The pasted image couldn't be read. Copy it again and paste it."
+    : `${count} pasted images couldn't be read. Copy them again and paste them.`;
+/** What a paste of images says: those that couldn't be read, and those past the message's limit. */
+export const pastedLine = (unread: number, cut: number, most: number) =>
+  [unread > 0 ? notPasted(unread) : "", cut > 0 ? notAdded(cut, most) : ""]
+    .filter(Boolean)
+    .join(" ") || null;
+
 /** The most of the window's height the chosen files take before they scroll. */
 export const CHIPS_SHARE = 0.2;
 /** The chosen files' tallest: a fifth of the window, never less than one row. */

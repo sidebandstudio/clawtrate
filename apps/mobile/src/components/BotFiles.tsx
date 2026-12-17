@@ -1,5 +1,7 @@
 import type { ChatFile } from "@clawtrate/core";
 import {
+  lazy,
+  Suspense,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -14,7 +16,12 @@ import { readBotFile, saveBotFile } from "../bot-files.ts";
 import { FileLinksContext, fileReference } from "../file-links.ts";
 import { PREVIEW_WORDS } from "../host/preview.ts";
 import { createViewer } from "../host/share.ts";
-import { BOT_FILE_WORDS as W, botFileView, type BotFilePhase } from "../presentation/bot-files.ts";
+import {
+  BOT_FILE_WORDS as W,
+  botFileView,
+  isInteractivePage,
+  type BotFilePhase,
+} from "../presentation/bot-files.ts";
 import {
   documentThumbnails,
   samePreviewConnection,
@@ -30,6 +37,8 @@ import { BotPicture } from "./BotPicture.tsx";
 import { FileIcon } from "./icons.tsx";
 import { LookedAtPictures } from "./LookedAtPictures.tsx";
 import { Button, Txt } from "./ui.tsx";
+
+const InteractivePage = lazy(() => import("./InteractivePage.tsx"));
 
 function BotFile({
   taskKey,
@@ -185,6 +194,21 @@ function BotFile({
     );
   };
 
+  // Under a message a published page runs in place. In a list of files it stays a row.
+  if (!fill && canRead && isInteractivePage(file))
+    return (
+      <Suspense fallback={null}>
+        <InteractivePage
+          taskKey={taskKey}
+          file={file}
+          drawnOn={drawnOn}
+          onScreen={onScreen}
+          onSave={save}
+          saving={view.busy}
+          note={view.note}
+        />
+      </Suspense>
+    );
   const previewNote = previewReading ? W.reading : previewError?.note;
   const note = (canRead ? previewNote : null) ?? view.note;
   return (
