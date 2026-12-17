@@ -84,13 +84,16 @@ for (const size of [WIDE, PHONE]) {
   test.describe(`chat document states dark ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("a chip focused by keyboard marks the card; matches its baseline", async ({ page }) => {
+    test("a chip focused by keyboard rings alone; matches its baseline", async ({ page }) => {
       await open(page, size);
       await rest(page);
       await report(page).locator(".bot-document-name").focus();
       await page.keyboard.press("Tab");
       await expect(chip(page, "trail-report.pdf")).toBeFocused();
-      await expect(report(page)).toHaveCSS("border-top-color", await accent(page));
+      // Only the focused chip rings: the card keeps its own border.
+      await expect(chip(page, "trail-report.pdf")).toHaveCSS("outline-style", "solid");
+      await expect(report(page)).not.toHaveCSS("border-top-color", await accent(page));
+      await expect(report(page)).toHaveCSS("outline-style", "none");
       await settle(page);
       await expect(page).toHaveScreenshot(`chat-document-chip-focus-dark-${size.name}.png`);
     });
@@ -117,6 +120,72 @@ for (const size of [WIDE, PHONE]) {
         await page.keyboard.press("Escape");
         await expect(reader(page)).toBeHidden();
       }
+    });
+  });
+}
+
+/** The report's Word file, as the fixture names it. */
+const REPORT_WORD = "artifact_managed_media_d0c0a002-1b2c-4d3e-8f40-5a6b7c8d9e42";
+type Fixture = {
+  clawtrateFixture: {
+    savedFiles: Array<{ name: string; data: string; fileId?: string }>;
+    setState(change: (state: Record<string, unknown>) => Record<string, unknown>): void;
+  };
+};
+
+/** The report's Word file grown past what Clawtrate reads, on a host that saves by its ids. */
+async function openOversized(page: Page, size: Size) {
+  await openFixture(page, `${scene(size)}&handed=desktop`);
+  await expect(report(page)).toBeVisible();
+  await page.evaluate(
+    ({ id, bytes }) => {
+      type Item = { files?: Array<{ artifactId: string | null; sizeBytes: number | null }> };
+      type State = { transcripts: Record<string, { items: Item[] }> };
+      (window as unknown as Fixture).clawtrateFixture.setState((raw) => {
+        const state = raw as unknown as State;
+        const transcripts = Object.fromEntries(
+          Object.entries(state.transcripts).map(([key, transcript]) => [
+            key,
+            {
+              ...transcript,
+              items: transcript.items.map((item) =>
+                item.files?.some((file) => file.artifactId === id)
+                  ? {
+                      ...item,
+                      files: item.files.map((file) =>
+                        file.artifactId === id ? { ...file, sizeBytes: bytes } : file,
+                      ),
+                    }
+                  : item,
+              ),
+            },
+          ]),
+        );
+        return { ...state, transcripts } as unknown as Record<string, unknown>;
+      });
+    },
+    { id: REPORT_WORD, bytes: 12 * 1024 * 1024 },
+  );
+  await expect(chip(page, "trail-report.docx")).toHaveAttribute("title", "12 MB");
+  await covered(page, report(page));
+}
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`chat document oversized dark ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("a Word format too large to preview is saved from its chip, then the reader's Save", async ({
+      page,
+    }) => {
+      await openOversized(page, size);
+      await pressFileRow(page, chip(page, "trail-report.docx"));
+      await expect(reader(page).getByTestId("artifact-cannot")).toContainText(
+        "trail-report.docx is 12 MB.",
+      );
+      await reader(page).getByRole("button", { name: "Save trail-report.docx" }).click();
+      await expect
+        .poll(() => page.evaluate(() => (window as unknown as Fixture).clawtrateFixture.savedFiles))
+        .toEqual([{ name: "trail-report.docx", data: "", fileId: REPORT_WORD }]);
     });
   });
 }

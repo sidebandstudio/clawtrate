@@ -316,10 +316,6 @@
   font-size: var(--text-sm);
 }
 
-.bot-document:has(button:focus-visible) {
-  border-color: var(--accent);
-}
-
 .bot-document-cover {
   flex: none;
   width: 60px;

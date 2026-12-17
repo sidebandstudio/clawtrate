@@ -42,12 +42,11 @@
       - button "More for your message"
     - group "Otto":
       - paragraph: Here is the guide, to print and to edit.
-    - button "ridge-guide.pdf, PDF, 98 KB. Open in the Work pane.": ridge-guide.pdf PDF · 98 KB
-    - button "Save ridge-guide.pdf": Save
-    - status
-    - button "ridge-guide.docx, Word document, 7.2 KB. Open in the Work pane.": ridge-guide.docx Word document · 7.2 KB
-    - button "Save ridge-guide.docx": Save
-    - status
+    - button "Preview Ridge loop guide"
+    - button "Ridge loop guide"
+    - button "Preview ridge-guide.pdf from chat": PDF
+    - button "Preview ridge-guide.docx from chat": Word
+    - button "Open Ridge loop guide in the panel"
     - toolbar "Actions for Otto's message":
       - button "More for Otto's message"
     - text: Today 5:22 PM
@@ -57,12 +56,11 @@
       - button "More for your message"
     - group "Otto":
       - paragraph: Here is the report as a PDF and in Word, and the rota.
-    - button "trail-report.pdf, PDF, 1.6 KB. Open in the Work pane.": trail-report.pdf PDF · 1.6 KB
-    - button "Save trail-report.pdf": Save
-    - status
-    - button "trail-report.docx, Word document, 178 KB. Open in the Work pane.": trail-report.docx Word document · 178 KB
-    - button "Save trail-report.docx": Save
-    - status
+    - button "Preview Trail report"
+    - button "Trail report"
+    - button "Preview trail-report.pdf from chat": PDF
+    - button "Preview trail-report.docx from chat": Word
+    - button "Open Trail report in the panel"
     - button "crew-rota.docx, Word document, 5.9 KB. Open in the Work pane.": crew-rota.docx Word document · 5.9 KB
     - button "Save crew-rota.docx": Save
     - status
