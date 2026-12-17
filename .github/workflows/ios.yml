@@ -30,7 +30,7 @@ on:
         type: boolean
         default: false
       check:
-        description: "Run only the check whose title starts with this, in one Simulator job. It must start exactly one check's title, in letters, digits, spaces and ' , - . / : ; alone."
+        description: "Run only the check whose title starts with this, in one Simulator job. It must start exactly one check's title, in letters, digits, spaces and # ' , - . / : ; alone."
         type: string
         default: ""
       duo:

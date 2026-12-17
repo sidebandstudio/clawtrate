@@ -229,6 +229,39 @@ export function clawtrateToolRow(
   return { action, running: `${now} “${title}”`, done: `${then} “${title}”`, title };
 }
 
+/**
+ * A run that called a recognized Clawtrate tool (`clawtrateToolRow`): its actions fold under its
+ * live row while it runs and under one line once it ends, with commands shown or hidden.
+ */
+export function callsClawtrateTool(run: Run, ctx: ReadingContext, engine: boolean): boolean {
+  return (
+    engine &&
+    run.steps.some(
+      (step) =>
+        step.kind === "tool" &&
+        step.toolCallId !== null &&
+        clawtrateToolRow(callFromStep(step, run), ctx, true) !== null,
+    )
+  );
+}
+
+/** What a Clawtrate tool acts on, as the bold line of an opened tool row names it with no title. */
+const TOOL_NOUNS: Record<string, string> = {
+  rename_bot: "The bot's name",
+  set_bot_picture: "The bot's picture",
+  send_file: "A file",
+  preview_page: "A page",
+  render_page: "An HTML page",
+  read_task: "A task",
+  schedule_check_in: "A routine",
+  make_bot: "A new bot",
+};
+
+/** The bold line of an opened Clawtrate tool row: its title, else what the tool acts on. */
+export function clawtrateToolName(row: ToolRow, call: ActionCall): string {
+  return row.title ?? TOOL_NOUNS[engineToolOf(call) ?? ""] ?? "A tool";
+}
+
 /** The status line's words for a running call: its card's running words (section 5). */
 export function actionPhrase(call: ActionCall, ctx: ReadingContext = {}): string {
   const line = lineOf(call, ctx);

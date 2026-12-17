@@ -8,6 +8,7 @@
 // the task as the engine lists it then. The rest of the list's touch and hold is in
 // held-tasks.test.ts. Every name and text is invented.
 
+import "./row-gestures.ts";
 import { REGENERATE_FAILED } from "@clawtrate/core";
 import type { Task } from "@clawtrate/core";
 import { OutcomeUnknownError } from "@clawtrate/engine-client";
@@ -120,9 +121,16 @@ vi.mock("react-native", async () => {
   };
 });
 vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
   SafeAreaListener: "SafeAreaListener",
   SafeAreaView: "SafeAreaView",
 }));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("expo-clipboard", () => ({
   setStringAsync: async (text: string) => {
     native.copied.push(text);

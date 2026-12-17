@@ -60,11 +60,19 @@ vi.mock("react-native", async () => ({
     isReduceMotionEnabled: async () => native.reduce,
   },
 }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaProvider: "SafeAreaProvider" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaProvider: "SafeAreaProvider",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-gesture-handler", () => ({
   GestureHandlerRootView: "GestureHandlerRootView",
 }));
-vi.mock("react-native-keyboard-controller", () => ({ KeyboardProvider: "KeyboardProvider" }));
 vi.mock("../src/reads-store.ts", () => ({ READS_STORE: {} }));
 vi.mock("../src/reads.ts", () => ({ usePhoneReads: () => ({ seen: {}, onRead: native.read }) }));
 vi.mock("../src/runtime.ts", async () => ({

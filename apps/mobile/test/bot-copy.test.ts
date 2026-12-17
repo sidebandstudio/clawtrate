@@ -2,6 +2,7 @@
 // (fixtures/engine-chat.ts) whose bots are Otto and Pip: a held bot's Duplicate… and Share…, and
 // a chosen bot file's review before Add Bot. Every name and text is invented.
 
+import "./row-gestures.ts";
 import { readBotFile, writeBotFile, type BotFile } from "@clawtrate/core";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -75,9 +76,16 @@ vi.mock("react-native", async () => {
   };
 });
 vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
   SafeAreaListener: "SafeAreaListener",
   SafeAreaView: "SafeAreaView",
 }));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));

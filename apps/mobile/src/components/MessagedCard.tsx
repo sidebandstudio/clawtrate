@@ -403,6 +403,8 @@ export function MessagedCard({
               </Txt>
               {back.error !== null && (
                 <CodeBlock
+                  taskKey={taskKey}
+                  viewKey={viewKey}
                   testID="messaged-error"
                   label={RAW_WORDS.error}
                   text={back.error}
@@ -447,7 +449,7 @@ export function MessagedCard({
               </Txt>
             </Pressable>
           </View>
-          {shown && <RawPanel raw={shown} />}
+          {shown && <RawPanel taskKey={taskKey} viewKey={viewKey} raw={shown} />}
         </View>
       )}
     </View>

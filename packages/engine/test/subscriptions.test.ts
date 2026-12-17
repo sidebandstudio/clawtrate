@@ -995,6 +995,8 @@ describe("the subscription a failed turn ran on", () => {
     const [queued] = e.record.snapshot(taskId).turns;
     expect(queued).not.toHaveProperty("subscriptionId");
     commit(e.record, "turn.begin", { turnId: queued!.id, subscriptionId: work.id });
+    // Its input given: a restart ends it, never giving it again.
+    commit(e.record, "turn.hand", { turnId: queued!.id });
     commit(e.record, "turns.recover", {});
     expect(e.record.snapshot(taskId).turns[0]).toMatchObject({
       status: "stopped",

@@ -20,6 +20,7 @@ import {
   GATEWAY_CUT_NOTE,
   gatewayStamp,
   sameStamp,
+  unansweredSend,
   WHOLE_READ_TASK_CHANGED,
   type ConnectionState,
   type GatewayStamp,
@@ -57,7 +58,10 @@ import {
   replyQuoteWords,
   wholeMessageText,
 } from "../../../../packages/ui/src/message-words.ts";
-import { elsewhere, refusalWords } from "../presentation/composer.ts";
+import { elsewhere, refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
+import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
+import { addQuote, quotesAt } from "../../../../packages/ui/src/quotes.ts";
+import { quickSendOffered, QUOTE_WORDS, type Passage } from "../reply-quotes.ts";
 import { GATEWAY_APPEARANCE } from "../presentation/gateway-state.ts";
 import { createLast, useCurrent } from "../presentation/kept.ts";
 import { incomingMessageOf, wholeIncomingText } from "../presentation/messaged.ts";
@@ -190,13 +194,13 @@ export function useMessageActions({
    * top, where a reply would go unseen or be sent as the answer.
    */
   replies: boolean;
-  /** The connection, whose gateway the composer's draft belongs to. */
-  connection: Pick<ConnectionState, "gatewayId" | "target" | "status">;
+  /** The connection, whose gateway the composer's draft belongs to, and whether it takes quotes. */
+  connection: Pick<ConnectionState, "gatewayId" | "target" | "status" | "replyQuotes">;
   /** The gateway the chat was opened on (`useOpenedOn`): the one its sheets act on. */
   opened: GatewayStamp;
   covered: boolean;
 }) {
-  const { client, drafts, redact, redactExcerpt, send, engine } = useRuntime();
+  const { client, drafts, attached, redact, redactExcerpt, send, engine } = useRuntime();
   const { scheme } = useTheme();
   const scrolls = useRef(0);
   // Where the chat is now, for a sheet whose choice comes later; whether it is still here; and
@@ -460,6 +464,61 @@ export function useMessageActions({
     if ("text" in whole) setSelecting({ ...selection, result: whole });
     else if (whole.current()) readSelection(selection, whole);
   };
+  // Quote (#3224): a bot's reply, on an engine that takes quotes, in a chat that writes.
+  const quoteIn = (at: Selection) => {
+    const message = transcript && messageOf(transcript, at.messageId, at.bubbleKey);
+    if (at.incoming || message?.role !== "assistant" || !writes || !connection.replyQuotes)
+      return null;
+    const place = { gatewayId: connection.gatewayId, taskKey };
+    const reply = (passage: Passage, comment: string) => ({
+      messageId: at.messageId,
+      at: passage.at,
+      text: passage.text,
+      comment,
+      ...(passage.cut && { cut: true }),
+    });
+    return {
+      bot: redact(botName),
+      offersSend: () =>
+        quickSendOffered({
+          text: drafts.get(at.draft),
+          files: attached.get(at.draft).length,
+          chip: drafts.chip(at.draft) !== null,
+          taskKeys: drafts.taskKeys(at.draft).length,
+          quotes: quotesAt(place).length,
+          replying: replying?.draft === at.draft,
+        }),
+      onAdd: (passage: Passage, comment: string) =>
+        addQuote(place, {
+          title: botName,
+          where: null,
+          text: passage.text,
+          cut: passage.cut,
+          reply: { messageId: at.messageId, at: passage.at, comment },
+        }) === "added",
+      // Only the passage and its comment go: no words, files or links of the draft.
+      onSend: async (passage: Passage, comment: string) => {
+        const waits = sendWait(opened, client.store.get());
+        if (waits) return waitWords(waits, client.store.get().connection);
+        if (!still({ taskKey, stamp: opened }, true)) return QUOTE_WORDS.cantSend;
+        try {
+          await send({
+            type: "sendMessage",
+            key: taskKey,
+            text: "",
+            mode: "auto",
+            attachmentIds: [],
+            quotes: [reply(passage, comment)],
+          });
+          return null;
+        } catch (error) {
+          // Sent with no answer: it stays in the chat on its way, never offered to go twice.
+          if (unansweredSend(error)) return null;
+          return refusalWords(error, redact);
+        }
+      },
+    };
+  };
   const [last] = useState(() => createLast<object>());
   const canReadWhole = sameGateway && connection.status === "connected";
   const drawn = last(
@@ -560,6 +619,7 @@ export function useMessageActions({
             ? (words) => drafts.set(open.draft, withQuote(drafts.get(open.draft), words))
             : null
         }
+        quote={quoteIn(open)}
         onClose={() => setSelecting(null)}
       />
     ),
@@ -914,14 +974,18 @@ export function OutboxQuote({
  * place. Pressed, it shows the whole question; pressed again, one line.
  */
 export function QuestionQuote({
+  taskKey,
+  rowKey,
   question,
   onToggle,
 }: {
+  taskKey: string;
+  rowKey: string;
   question: string;
   /** Told as it opens or closes, so the chat holds the reader's place (`toggled`). */
   onToggle?: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useView<boolean>(taskKey, `question-quote:${rowKey}`, false);
   const toggle = () => {
     setOpen(!open);
     onToggle?.(!open);

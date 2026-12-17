@@ -3,6 +3,7 @@
 // the other without opening it again; and a change storage refuses applies in its window for the
 // session and says so, and the other window hears of it only once a change is kept. No pictures:
 // what a person sees here is the theme designer's and the gallery's own.
+import { fullDesign, interfaceDesign } from "../packages/ui/test/studio-design.ts";
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
 
@@ -10,6 +11,7 @@ const WIDE = SIZES.find((size) => size.name === "1440")!;
 const SCENE = `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`;
 
 const MIDNIGHT = {
+  ...fullDesign,
   name: "Midnight Gold",
   light: {
     background: "#f7f3ea",
@@ -100,7 +102,12 @@ test.describe("F-786: two windows on one device", () => {
 
     await box.fill("a darker sidebar");
     await box.press("Enter");
-    await answer(page, { ...MIDNIGHT, dark: { ...MIDNIGHT.dark, sidebar: "#05080f" } });
+    await answer(page, {
+      ...MIDNIGHT,
+      ...interfaceDesign,
+      art: undefined,
+      dark: { ...MIDNIGHT.dark, sidebar: "#05080f" },
+    });
     await expect(card.getByText("Updated and saved Midnight Gold.")).toBeVisible();
     const refined = await painted(page);
     expect(refined.rail).not.toBe(made.rail);
