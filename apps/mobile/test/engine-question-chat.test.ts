@@ -154,6 +154,7 @@ function fakePickers() {
     write: async () => "file:///cache/Edited/notes",
     remove: () => {},
     sweep: () => {},
+    pasted: () => () => {},
   };
   return pickers;
 }

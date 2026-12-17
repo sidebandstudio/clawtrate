@@ -12,7 +12,8 @@ import {
   type BotBinding,
   type GatewayAccount,
 } from "./accounts.ts";
-import { gatewayWords, type HelpCheck, type HelpFix } from "./diagnostics.ts";
+import { gatewayWords } from "./diagnostic-words.ts";
+import type { HelpCheck, HelpFix } from "./diagnostics.ts";
 import { asRecord } from "./mapping.ts";
 import type { NotRunKind } from "./not-run.ts";
 import type { FailureReason } from "./runs.ts";

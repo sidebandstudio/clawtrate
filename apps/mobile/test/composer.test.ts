@@ -178,6 +178,7 @@ function runtimeOf(
       read: async () => "",
       remove: () => {},
     }),
+    pickers: { pasted: () => () => {} },
   } as unknown as Runtime;
   return { runtime, commands };
 }
