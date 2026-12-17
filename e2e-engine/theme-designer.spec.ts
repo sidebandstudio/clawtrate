@@ -4,7 +4,7 @@
 // designer at all.
 import { fullDesign, interfaceDesign } from "../packages/ui/test/studio-design.ts";
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { command } from "./seed.ts";
 import { settingsPage } from "./settings-page.ts";
 import { MODELS, startThemeEngine, type Asked, type ThemeEngine } from "./theme-engine.ts";
@@ -141,7 +141,7 @@ test("F-775: a theme asked for in words is put in use at once, refined, and undo
   await expect(card.getByRole("button", { name: "Undo" })).toHaveCount(0);
 });
 
-test("Studio draws checked layers, edits the typeface independently and keeps the drawing after reload", async ({
+test("Studio, gallery and chat show the same drawing through art and type edits and reload", async ({
   page,
 }) => {
   await appearance(page);
@@ -156,19 +156,38 @@ test("Studio draws checked layers, edits the typeface independently and keeps th
     await expect(box(page)).toHaveValue("");
     return asked.input.prompt;
   };
-  await request("A golden inlet", ["both"], MIDNIGHT);
-  const art = {
+  const disc = (color: string) => ({
     ...MIDNIGHT.art,
-    layers: [...MIDNIGHT.art.layers, "fill #fb4030 #fb4030 100 M0 0 H100 V100 H0 Z"],
+    layers: [...MIDNIGHT.art.layers, `disc ${color} 100 600 400 200 200`],
+  });
+  const header = designer(page).locator(".td-header canvas.ap-print");
+  const card = page.getByRole("button", { name: "Use Midnight Gold", exact: true });
+  const center = (canvas: Locator) =>
+    canvas.evaluate((node: HTMLCanvasElement) => {
+      const pixel = node.getContext("2d")!.getImageData(node.width / 2, node.height / 2, 1, 1);
+      return Array.from(pixel.data);
+    });
+  const checkPreviews = async (color: "blue" | "red") => {
+    await card.scrollIntoViewIfNeeded();
+    for (const canvas of [header, card.locator("canvas.ap-print")]) {
+      const pixel = await center(canvas);
+      // The drawing's paper grain varies slightly with canvas size.
+      expect.soft(pixel[color === "blue" ? 2 : 0], canvas.toString()).toBeGreaterThan(225);
+      expect.soft(pixel[color === "blue" ? 0 : 2], canvas.toString()).toBeLessThan(30);
+    }
   };
+  await request("An inlet with a blue disc", ["both"], { ...MIDNIGHT, art: disc("#0000ff") });
+  await checkPreviews("blue");
+  const art = disc("#ff0000");
   const before = await ground(page);
-  const prompt = await request("Add a red square to the drawing", ["art"], {
+  const prompt = await request("Make the disc in the drawing red", ["art"], {
     ...MIDNIGHT,
     change: "art",
     art,
     dark: colours("#543210", "#112233"),
     style: { ...MIDNIGHT.style, font: "mono" },
   });
+  await checkPreviews("red");
   expect(prompt).toContain(MIDNIGHT.art.layers[0]);
   expect(await ground(page)).toBe(before);
   const html = page.locator("html");
@@ -179,7 +198,7 @@ test("Studio draws checked layers, edits the typeface independently and keeps th
     art: undefined,
     style: { ...MIDNIGHT.style, font: "mono" },
   });
-  expect(refine).toContain("fill #fb4030");
+  expect(refine).toContain("disc #ff0000");
   expect(refine).not.toContain("scatter");
   await expect(html).toHaveAttribute("data-look-font", "mono");
   await request("Make it quieter", ["art", "ui", "both"], {
@@ -191,18 +210,14 @@ test("Studio draws checked layers, edits the typeface independently and keeps th
   await expect(html).toHaveAttribute("data-look-density", "compact");
   await page.keyboard.press("Escape");
   const drawing = page.locator(".conversation .chat-landscape canvas");
-  async function pixel() {
-    await expect(drawing).toBeVisible();
-    return drawing.evaluate((node: HTMLCanvasElement) =>
-      Array.from(node.getContext("2d")!.getImageData(70, 70, 1, 1).data),
-    );
-  }
-  const square = await pixel();
-  expect(square[0]).toBeGreaterThan(220);
-  expect(square[1]).toBeLessThan(90);
+  await expect(drawing).toBeVisible();
+  const pixel = await center(drawing);
+  expect(pixel[0]).toBeGreaterThan(225);
+  expect(pixel[2]).toBeLessThan(30);
   await page.reload();
   await expect(html).toHaveAttribute("data-look-font", "mono");
-  expect(await pixel()).toEqual(square);
+  await expect(drawing).toBeVisible();
+  expect(await center(drawing)).toEqual(pixel);
 });
 
 test("F-787 F-775: an answer that isn't a theme is refused and nothing changes", async ({

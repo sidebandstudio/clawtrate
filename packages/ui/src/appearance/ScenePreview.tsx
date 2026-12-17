@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Mode } from "./colour.ts";
 import { seeded } from "./designer/light.ts";
+import { drawArt } from "./draw-art.ts";
 import { drawLandscape, landscape } from "./landscape.ts";
 import type { Theme } from "./themes.ts";
 import { previewPhoto } from "./wallpaper.ts";
@@ -89,7 +90,8 @@ export const ScenePreview = memo(function ScenePreview({ theme, mode, small = fa
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
-    const art = landscape(theme, mode);
+    const art = theme.art ?? landscape(theme, mode);
+    const scene = "scene" in art ? art.scene : "drawing";
     const draw = () => {
       const scale = Math.min(2.5, Math.max(1.25, devicePixelRatio || 1));
       const w = Math.round(node.clientWidth * scale),
@@ -99,7 +101,7 @@ export const ScenePreview = memo(function ScenePreview({ theme, mode, small = fa
         !h ||
         (node.width === w &&
           node.height === h &&
-          node.dataset.scene === art.scene &&
+          node.dataset.scene === scene &&
           node.dataset.mode === mode)
       )
         return;
@@ -108,9 +110,12 @@ export const ScenePreview = memo(function ScenePreview({ theme, mode, small = fa
       try {
         const ctx = node.getContext("2d", { alpha: false });
         if (!ctx) return;
-        drawLandscape(ctx, art, small ? "card" : "header");
-        texture(ctx, small);
-        node.dataset.scene = art.scene;
+        if ("layers" in art) drawArt(ctx, art);
+        else {
+          drawLandscape(ctx, art, small ? "card" : "header");
+          texture(ctx, small);
+        }
+        node.dataset.scene = scene;
         node.dataset.mode = mode;
       } catch {
         // Keep the theme usable when a canvas cannot be drawn.
