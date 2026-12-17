@@ -51,8 +51,9 @@ export const fullDesign = {
 // In tests about the session or store, supply just the fields requested by
 // the scripted question. Colour-only replies and refusals pass through.
 export function scriptedAnswer(schema: unknown, end: { answer: unknown } | { refused: string }) {
-  const shape = schema as { properties?: { change?: { enum: string[] } } };
-  const changes = shape.properties?.change?.enum;
+  const shape = schema as { properties?: { change?: { enum: string[] }; imageBrief?: unknown } };
+  if (shape?.properties?.imageBrief) return end;
+  const changes = shape?.properties?.change?.enum;
   if (!changes || !("answer" in end) || !end.answer || typeof end.answer !== "object") return end;
   const extra = changes.includes("both") ? fullDesign : interfaceDesign;
   return { answer: { ...extra, ...end.answer } };

@@ -436,7 +436,11 @@ export function createDesignerSession(
                 ...(choice.effort === undefined ? {} : { effort: choice.effort }),
                 prompt: themeQuestion(text, current),
                 ...(images.length ? { images } : {}),
-                schema: artwork ? artworkSchema(artwork.edit ? "revise" : "paint") : request ? extendedThemeSchema(request) : THEME_SCHEMA,
+                schema: artwork
+                  ? artworkSchema(artwork.edit ? "revise" : "paint")
+                  : request
+                    ? extendedThemeSchema(request)
+                    : THEME_SCHEMA,
                 ...(long ? { wait: "long" as const } : {}),
               })
               .then(async (first) => {

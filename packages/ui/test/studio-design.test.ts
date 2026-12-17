@@ -287,3 +287,24 @@ it("saves a late drawing separately with its proposed name and the original them
     original,
   ]);
 });
+
+it("a generated wallpaper replaces the drawing in a gallery copy or an edit, and Undo restores its layers", async () => {
+  const { ask, store, host, open } = device();
+  await ask("an inlet", design);
+  const before = store.shownTheme();
+  const artwork = { wallpaper: "b".repeat(64), wallpaperContrast: "original" as const };
+  const photo = { ...palette, artwork };
+  const copy = host.saveAside!(photo, before);
+  expect(copy).toHaveProperty("target");
+  const gallery = open().get().saved;
+  expect(gallery[0]).toMatchObject(artwork);
+  expect(gallery[0]).not.toHaveProperty("art");
+  expect(gallery[1]).toEqual(before);
+  const result = host.refine(photo);
+  if ("refused" in result) throw Error(result.refused);
+  expect(open().shownTheme()).toMatchObject(artwork);
+  expect(open().shownTheme()).not.toHaveProperty("art");
+  result.undo();
+  expect(open().shownTheme()).toEqual(before);
+  expect(open().get().saved).toEqual(gallery);
+});

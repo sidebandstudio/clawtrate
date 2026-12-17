@@ -787,6 +787,9 @@ export function createAppearanceStore(host: AppearanceHost) {
     }
     // Made by the theme designer: as the caller says, else as the theme saved over was.
     const designed = theme.designed ?? (editing >= 0 ? at.saved[editing]!.designed : undefined);
+    const previous =
+      editing >= 0 && source !== "restore" ? themeSettings(at.saved[editing]!, "write") : {};
+    if (theme.wallpaper) delete previous.art;
     const kept: Theme = {
       id: editing >= 0 ? theme.id : newThemeId(),
       name: uniqueName(name, editing >= 0 ? theme.id : undefined),
@@ -794,7 +797,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       dark,
       saved: true,
       // Colour edits and refinements supply only the palettes.
-      ...(editing >= 0 && source !== "restore" ? themeSettings(at.saved[editing]!, "write") : {}),
+      ...previous,
       ...themeSettings(theme, "write"),
       ...(designed ? { designed } : {}),
     };
