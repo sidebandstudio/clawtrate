@@ -477,7 +477,8 @@ function RowView({
   cards,
   column = { above: false, below: false },
   line,
-  onToggle: toggled = () => {},
+  rowKey = rowId(row),
+  onEventDisclosureChange,
   shelf,
   ring,
   ending,
@@ -502,7 +503,8 @@ function RowView({
   column?: Column;
   /** The status line's bot and whether it is on screen. */
   line?: { bot: Bot; onScreen: boolean };
-  onToggle?: (open: boolean) => void;
+  rowKey?: string;
+  onEventDisclosureChange?: DisclosureChange;
   /** The message opened from Search: its bubble's ring, and how long it stays (`Ring`). */
   ring?: { reduce: boolean; done: () => void } | undefined;
   /** What a run's ending acts in, and the effort its task asks for (`RunEnd.tsx`). */
@@ -516,6 +518,7 @@ function RowView({
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
+  const toggled = (open: boolean) => onEventDisclosureChange?.(rowKey, open, null, true);
   const ringed = ring && <Ring {...ring} />;
   const mark = useQuoteMark(row.kind === "bot" ? row.messageId : undefined);
   switch (row.kind) {
@@ -1945,7 +1948,8 @@ export function Chat({
                   cards={cards}
                   column={{ above, below }}
                   line={line}
-                  onToggle={(open) => eventDisclosureChanged(rowKey(row), open, null, true)}
+                  rowKey={rowKey(row)}
+                  onEventDisclosureChange={eventDisclosureChanged}
                   shelf={shelf}
                   ring={ringed === rowKey(row) ? { reduce, done: unring } : undefined}
                   ending={ending}
