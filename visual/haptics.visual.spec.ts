@@ -47,6 +47,48 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
   test.describe(`trackpad feedback, motion ${reducedMotion}`, () => {
     test.use({ ...contextFor(WIDE, "dark"), reducedMotion });
 
+    test("Adjust steps on every value press and confirms only a changed save", async ({ page }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`);
+      await page.keyboard.press("ControlOrMeta+,");
+      await settingsPage(page).getByRole("button", { name: "Appearance", exact: true }).click();
+      const adjust = page.getByRole("button", { name: "Adjust", exact: true });
+      const sheet = page.getByRole("dialog", { name: "Adjust theme" });
+      const press = (name: string) => sheet.getByRole("button", { name, exact: true }).click();
+
+      await adjust.click();
+      await forget(page);
+      for (const value of [
+        "Quiet",
+        "Quiet",
+        "Mono",
+        "Soft",
+        "Compact",
+        "Glass",
+        "Framed",
+        "Tint",
+      ]) {
+        await press(value);
+        expect.soft(await felt(page), value).toEqual(["align"]);
+        await forget(page);
+      }
+      await press("Cancel");
+      await adjust.click();
+      await press("Done");
+      expect(await felt(page)).toEqual([]);
+
+      for (const [value, save] of [
+        ["Airy", "Save copy"],
+        ["Compact", "Save"],
+      ] as const) {
+        await adjust.click();
+        await press(value);
+        await forget(page);
+        await press(save);
+        await expect(sheet).toHaveCount(0);
+        expect.soft(await felt(page), save).toEqual(["confirm"]);
+      }
+    });
+
     test("Extended gives one step in each direction after stopping a design", async ({ page }) => {
       await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`);
       await page.keyboard.press("ControlOrMeta+,");

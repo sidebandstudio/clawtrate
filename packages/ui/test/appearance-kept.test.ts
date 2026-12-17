@@ -34,6 +34,7 @@ import {
   type AppearanceStore,
 } from "../src/appearance/store.ts";
 
+import { DEFAULT_LOOK } from "../src/appearance/theme-settings.ts";
 const STAMP = "appearance-stamp";
 
 /** What a write does when the test says it fails: throws, or keeps something else. */
@@ -1175,6 +1176,19 @@ describe("the saved theme limit", () => {
     );
   }
 
+  it("refuses an Adjust copy at capacity and leaves all settings and the selection intact", () => {
+    const here = full();
+    const { store } = here.window();
+    store.chooseTheme("iris");
+    const before = new Map(here.storage);
+    expect(store.adjustTheme({ ...DEFAULT_LOOK, shape: "soft" }, store.themeRevision())).toEqual({
+      refused: line("Iris copy"),
+    });
+    expect(here.storage).toEqual(before);
+    expect(store.shownTheme().id).toBe("iris");
+    checkBoth(here.storage, store);
+  });
+
   it("refuses import 201 and keeps every accepted theme and its settings", () => {
     const here = full();
     const { store } = here.window();
@@ -1674,5 +1688,125 @@ describe("a Studio design after leaving Appearance", () => {
     } finally {
       release();
     }
+  });
+});
+
+describe("Adjust theme", () => {
+  const look = { ...DEFAULT_LOOK, font: "mono", shape: "angular", depth: "quiet" } as const;
+  it("previews on this window alone, then restores every choice without a write", () => {
+    const { page, here } = withHarbour();
+    const other = here.window();
+    const before = new Map(here.storage);
+    const { store } = page;
+    const revision = store.themeRevision();
+    store.previewLook(look, revision);
+    expect(page.dataset.lookFont).toBe("mono");
+    expect(page.dataset.lookShape).toBe("angular");
+    expect(page.dataset.lookDepth).toBe("quiet");
+    expect(other.dataset.lookFont).toBeUndefined();
+    expect(store.shownTheme().look).toBeUndefined();
+    expect(store.picks()).toEqual([]);
+    store.previewLook(null);
+    expect(page.dataset.lookFont).toBeUndefined();
+    expect(here.storage).toEqual(before);
+    expect(store.themeRevision()).toBe(revision);
+  });
+  it("copies a gallery theme with its scene, applies both modes and undoes just that copy", () => {
+    const here = device();
+    const { store, dataset } = here.window();
+    store.chooseTheme("iris", "light");
+    store.chooseMode("dark");
+    const before = store.get();
+    expect(store.adjustTheme(look, store.themeRevision())).toMatchObject({ kept: true });
+    const copy = store.shownTheme();
+    expect(copy).toMatchObject({ saved: true, name: "Clawtrate copy", scene: "harbor", look });
+    expect(store.get().light).toBe(copy.id);
+    expect(store.get().dark).toBe(copy.id);
+    expect(here.window().store.shownTheme()).toEqual(copy);
+    expect(dataset.lookFont).toBe("mono");
+    expect(store.backTo()).toBe("new theme");
+    expect(store.undoPick()).toBe(true);
+    expect(here.window().store.get()).toEqual(before);
+    expect(store.backTo()).toBe("Light");
+  });
+  it("edits a saved theme in place and Undo removes the first look from both records", () => {
+    const { page, here, harbour } = withHarbour();
+    const { store } = page;
+    expect(store.adjustTheme(look, store.themeRevision())).toMatchObject({ kept: true });
+    expect(store.get().saved).toEqual([{ ...harbour, look }]);
+    expect(store.backTo()).toBe("theme edit");
+    expect(here.window().store.shownTheme().look).toEqual(look);
+    const next = { ...look, font: "editorial" } as const;
+    store.adjustTheme(next, store.themeRevision());
+    store.undoPick();
+    expect(here.window().store.shownTheme().look).toEqual(look);
+    store.undoPick();
+    expect(here.window().store.shownTheme()).toEqual(harbour);
+    expect(here.storage.get("theme-settings")).toBeUndefined();
+  });
+  for (const copy of [false, true]) {
+    it(`keeps Undo for an adjusted ${copy ? "copy" : "edit"} when another window adds to the gallery`, () => {
+      const { page, here, harbour } = withHarbour();
+      const { store } = page;
+      if (copy) store.chooseTheme("iris");
+      const original = store.shownTheme();
+      store.adjustTheme(look, store.themeRevision());
+      const adjusted = store.shownTheme();
+      const pick = store.picks().at(-1)!;
+      const other = here.window();
+      other.store.saveTheme({ ...harbour, id: "", name: "Dusk" }, "gallery", "studio");
+      page.deliver();
+      expect(store.undoPick()).toBe(true);
+      const reopened = here.window().store;
+      expect(reopened.shownTheme()).toEqual(original);
+      expect(reopened.get().saved.map((entry) => entry.name)).toEqual(["Dusk", "Harbour"]);
+      other.deliver();
+      other.store.saveTheme({ ...harbour, id: "", name: "Day" }, "gallery", "studio");
+      page.deliver();
+      expect(store.restorePick(pick)).toBe(true);
+      expect(here.window().store.shownTheme()).toEqual(adjusted);
+      expect(store.get().saved.map((entry) => entry.name)).toContain("Day");
+    });
+  }
+  it("does not overwrite a change from a second window, even before its event", () => {
+    const { page, here } = withHarbour();
+    const other = here.window();
+    const revision = page.store.themeRevision();
+    page.store.previewLook(look, revision);
+    other.store.chooseTheme("ocean");
+    page.sync();
+    expect(page.store.adjustTheme(look, revision)).toEqual({ refused: SELECTION_CHANGED });
+    expect(page.dataset.lookFont).toBe(DEFAULT_LOOK.font);
+    expect(page.store.shownTheme().id).toBe("ocean");
+    expect(here.window().store.shownTheme().id).toBe("ocean");
+  });
+  it("keeps a later edit in another window when Undo races its storage event", () => {
+    const { page, here } = withHarbour();
+    page.store.adjustTheme(look, page.store.themeRevision());
+    const other = here.window();
+    other.store.adjustTheme({ ...look, font: "sans" }, other.store.themeRevision());
+    page.sync();
+    page.store.undoPick();
+    expect(here.window().store.shownTheme().look?.font).toBe("sans");
+  });
+  it("reports a temporary adjustment and can undo it when writes are blocked", () => {
+    const { page, here, harbour } = withHarbour();
+    here.fail((key) => (key === "saved-themes" ? "throw" : undefined));
+    expect(page.store.adjustTheme(look, page.store.themeRevision())).toMatchObject({ kept: false });
+    expect(page.store.shownTheme().look).toEqual(look);
+    expect(here.window().store.shownTheme()).toEqual(harbour);
+    page.store.undoPick();
+    expect(page.store.shownTheme()).toEqual(harbour);
+  });
+  it("keeps a failed adjustment out of both modes and leaves Undo intact", () => {
+    const { page, here, harbour } = withHarbour();
+    const before = new Map(here.storage);
+    page.host.checkScene = (_, mode) => (mode === "dark" ? "bad draw" : undefined);
+    expect(page.store.adjustTheme(look, page.store.themeRevision())).toEqual({
+      refused: "bad draw",
+    });
+    expect(page.store.shownTheme()).toEqual(harbour);
+    expect(here.storage).toEqual(before);
+    expect(page.store.picks()).toEqual([]);
   });
 });

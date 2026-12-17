@@ -101,15 +101,17 @@ function checkBound(
       tint = fills.pane[trial === "original" ? (look?.depth ?? "balanced") : "quiet"];
       const art = mix(bound, pane, tint);
       const surfaces =
-        trial === "opaque"
+        trial === "opaque" || look?.finish === "solid"
           ? [pane, bubble, composer]
-          : [pane, mix(art, bubble, fills.bubble), mix(art, composer, fills.composer)];
+          : look?.finish === "paper"
+            ? [pane, mix(bubble, inks[3] ?? bubble, fills.paper), composer]
+            : [pane, mix(art, bubble, fills.bubble), mix(art, composer, fills.composer)];
       ratio = Math.min(
         ...surfaces.flatMap((surface) => inks.map((ink) => contrastOf(ink, surface))),
       );
       return ratio >= 4.5 ? undefined : mode;
     });
-    return { step, tint, solid: step === "opaque", ratio };
+    return { step, tint, solid: step === "opaque" || look?.finish === "solid", ratio };
   } catch (error) {
     return { line: error instanceof Error ? error.message : DRAW_FAILURE };
   }
@@ -117,11 +119,17 @@ function checkBound(
 
 type Picture = {
   canvas: HTMLCanvasElement;
+  bound: string;
   step: ArtContrast;
   tint: number;
   solid: boolean;
   ratio: number;
 };
+/** Adjust checks trial fills against the same drawing without reading pixels again. */
+export function previewScene(picture: Picture, theme: Theme, mode: Mode, look: Look) {
+  return checkBound(picture.bound, mode, wallpaperColours(theme, mode), look);
+}
+
 const last: Partial<Record<Mode, { key: string; picture: Picture }>> = {};
 
 // Validation of a known image needs no canvas. The visible side is still drawn
@@ -157,7 +165,7 @@ export function renderWallpaper(theme: Theme, mode: Mode): Picture | { line: str
     const check = checkBound(bound, mode, colours, theme.look);
     if (check.line !== undefined) return { line: check.line };
     if (!known) rememberBound(key, bound);
-    const picture = { canvas, ...check };
+    const picture = { canvas, bound, ...check };
     last[mode] = { key, picture };
     return picture;
   } catch {

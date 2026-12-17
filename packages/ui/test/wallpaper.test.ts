@@ -19,12 +19,14 @@ import {
   settingsBackup,
   themeFileText,
 } from "../src/appearance/theme-file.ts";
+import { DEFAULT_LOOK, LOOK } from "../src/appearance/theme-settings.ts";
 import { THEMES } from "../src/appearance/themes.ts";
 import {
   BUNDLE_LIMIT,
   checkPixelsOverTheme,
   exportTheme,
   loadWallpaper,
+  previewWallpaper,
   RENDER_ERROR,
   saveWallpaper,
   unpackTheme,
@@ -149,6 +151,20 @@ describe("wallpaper drawings", () => {
     expect(checkPixelsOverTheme({ ...theme, look: { ...look, depth: "quiet" } }, pixel(255))).toBe(
       "original",
     );
+  });
+  it("checks all nine wallpaper previews against the same pixels as the saved look in one scan", async () => {
+    const pixels = pixel(255);
+    const { context } = drawing(pixels);
+    const reads = vi.spyOn(context, "getImageData");
+    const preview = await previewWallpaper(wallpaper, theme);
+    for (const depth of LOOK.depth) {
+      for (const finish of LOOK.finish) {
+        const look = { ...DEFAULT_LOOK, depth, finish };
+        expect(preview.contrast(look)).toBe(checkPixelsOverTheme({ ...theme, look }, pixels));
+      }
+    }
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(getPicture).toHaveBeenCalledTimes(1);
   });
   it("keeps the adjustment with the local picture and rechecks an import", async () => {
     drawing(pixel(255));
@@ -396,6 +412,19 @@ describe("local application", () => {
       first.undo();
       expect(store.shownTheme().id).toBe(builtIn.id);
     }
+  });
+  it("keeps the chosen picture when adjusting the interface and restores its earlier contrast on Undo", async () => {
+    drawing(pixel(255));
+    const { store, host } = device();
+    await host.wallpaper!(photo, () => true);
+    const before = store.shownTheme();
+    expect(before.wallpaperContrast).toBe("quiet");
+    const look = { ...DEFAULT_LOOK, finish: "solid", depth: "vivid" } as const;
+    const result = store.adjustTheme(look, store.themeRevision(), "original");
+    expect(result).toMatchObject({ kept: true });
+    expect(store.shownTheme()).toMatchObject({ wallpaper, look, wallpaperContrast: "original" });
+    expect(store.undoPick()).toBe(true);
+    expect(store.shownTheme()).toEqual(before);
   });
   it("saves a refinement's new adjustment and puts the earlier one back on Undo", async () => {
     drawing(pixel(255));

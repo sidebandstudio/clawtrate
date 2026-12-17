@@ -971,7 +971,9 @@ test.describe("Studio after closing the window", () => {
     await ask(card, "midnight blue");
     await escapeSettings(page);
     await page.reload();
-    await designer(page);
+    // Reload can finish before the app has mounted its keyboard shortcuts.
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await settingsPage(page).getByRole("button", { name: "Appearance", exact: true }).click();
     await expect(card.getByText("Stopped designing the theme")).toBeVisible();
     await expect(card.getByRole("textbox", { name: "Describe a theme" })).toHaveValue("");
   });
