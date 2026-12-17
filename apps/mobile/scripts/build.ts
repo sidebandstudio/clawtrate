@@ -3,7 +3,8 @@
 // writes the native project from app.json (it is not committed), CocoaPods
 // installs the native modules, and xcodebuild builds for the Simulator, which
 // signs the app ad hoc. The JavaScript is bundled into the app, so it runs
-// without Metro.
+// without Metro. `pnpm mobile:dev` makes a Debug build the same way, which
+// loads its JavaScript from Metro instead.
 
 import { spawnSync } from "node:child_process";
 import { mkdirSync, openSync, readFileSync } from "node:fs";
@@ -13,10 +14,10 @@ import { findDeveloperDir } from "./xcode.ts";
 
 export const APP_DIR = join(import.meta.dirname, "..");
 export const BUILD_DIR = join(APP_DIR, "build");
-export const APP_PATH = join(
-  BUILD_DIR,
-  "DerivedData/Build/Products/Release-iphonesimulator/Clawtrate.app",
-);
+export type Configuration = "Release" | "Debug";
+export const appPath = (configuration: Configuration) =>
+  join(BUILD_DIR, `DerivedData/Build/Products/${configuration}-iphonesimulator/Clawtrate.app`);
+export const APP_PATH = appPath("Release");
 export const BUNDLE_ID = "dev.clawtrate.mobile";
 
 function run(
@@ -38,7 +39,7 @@ function run(
   }
 }
 
-export function build(): string {
+export function build(configuration: Configuration = "Release"): string {
   const developerDir = findDeveloperDir();
   mkdirSync(BUILD_DIR, { recursive: true });
   const env = {
@@ -75,7 +76,7 @@ export function build(): string {
       "-scheme",
       "Clawtrate",
       "-configuration",
-      "Release",
+      configuration,
       "-sdk",
       "iphonesimulator",
       "-destination",
@@ -90,8 +91,9 @@ export function build(): string {
     env,
     join(BUILD_DIR, "xcodebuild.log"),
   );
-  console.log(`Built ${APP_PATH}`);
-  return APP_PATH;
+  const built = appPath(configuration);
+  console.log(`Built ${built}`);
+  return built;
 }
 
 if (process.argv[1] === import.meta.filename) {
