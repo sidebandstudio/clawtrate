@@ -35,6 +35,8 @@ import { outlineAnswer, outlineRows } from "./bot-outline.ts";
 import { cacheScreenshot } from "./bot-screenshot.ts";
 import { rotaAnswer, rotaRows, tableAnswer, tableRows } from "./bot-tables.ts";
 import {
+  essayDocx,
+  layoutReportDocx,
   reportDocx,
   reviewedDocx,
   siteNotesDocx,
@@ -77,6 +79,9 @@ import { chartPicture } from "./files.ts";
 // `artifact-word` instead adds an answer with Word documents: a report, one with tracked changes, a
 // comment, a text box and a chart, one that isn't a document (F-650), and site notes whose first
 // paragraph has no heading over it, under a long heading a table (#1370).
+// `artifact-word-pages` instead adds an answer with two Word documents set as their files set them,
+// drawn as their pages: an essay (a centred title, double spacing, first-line indents, references
+// after a page break with hanging indents) and a survey on A4 and then a landscape page.
 // `artifact-compare-long` instead adds two one-line logs at the comparison's bound (F-638).
 // `artifact-compare` instead adds answers with the same-named notes three times, a packing list
 // and a long camp log (`bot-compare.ts`), for "Compare with…" in the reader (F-638).
@@ -97,6 +102,7 @@ export const BOT_FILE_SCENES = [
   "artifact-read",
   "artifact-outline",
   "artifact-word",
+  "artifact-word-pages",
   "artifact-sheet",
   "artifact-deck",
   "artifact-diagram",
@@ -143,6 +149,8 @@ const WORD_REPORT = "artifact_managed_media_d0c50a11-1b2c-4d3e-8f40-5a6b7c8d9e01
 const WORD_ROTA = "artifact_managed_media_d0c50a12-1b2c-4d3e-8f40-5a6b7c8d9e02";
 const WORD_BROKEN = "artifact_managed_media_d0c50a13-1b2c-4d3e-8f40-5a6b7c8d9e03";
 const WORD_NOTES = "artifact_managed_media_d0c50a14-1b2c-4d3e-8f40-5a6b7c8d9e04";
+const WORD_ESSAY = "artifact_managed_media_d0c50a15-1b2c-4d3e-8f40-5a6b7c8d9e05";
+const WORD_SURVEY = "artifact_managed_media_d0c50a16-1b2c-4d3e-8f40-5a6b7c8d9e06";
 const SHEET_BUDGET = "artifact_managed_media_5eed0a21-1b2c-4d3e-8f40-5a6b7c8d9e11";
 const SHEET_LOG = "artifact_managed_media_5eed0a22-1b2c-4d3e-8f40-5a6b7c8d9e12";
 const SHEET_BROKEN = "artifact_managed_media_5eed0a23-1b2c-4d3e-8f40-5a6b7c8d9e13";
@@ -407,6 +415,8 @@ const wordFile = (id: string) => {
     [WORD_ROTA]: reviewedDocx(),
     [WORD_BROKEN]: new TextEncoder().encode("PK\u0003\u0004 these minutes were never saved whole"),
     [WORD_NOTES]: siteNotesDocx(),
+    [WORD_ESSAY]: essayDocx(),
+    [WORD_SURVEY]: layoutReportDocx(),
   };
   return wordFiles[id] ?? null;
 };
@@ -889,6 +899,29 @@ function sheetAnswer(artifactId: string): ChatFileRead | null {
     : null;
 }
 
+/** The Word pages scene's answer: an essay and a survey, each set as its file sets it. */
+function wordPageRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Send the fern essay and the creek survey as Word documents.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here are both." },
+        attachment(WORD_ESSAY, "fern-essay.docx", DOCX_TYPE, wordFile(WORD_ESSAY)!.length),
+        attachment(WORD_SURVEY, "creek-survey.docx", DOCX_TYPE, wordFile(WORD_SURVEY)!.length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
 /** The Word scene's reads: each document's bytes as the host hands them over. */
 function wordAnswer(artifactId: string): ChatFileRead | null {
   const data = wordFile(artifactId);
@@ -992,6 +1025,7 @@ export function botFileScene(
     ...(scene === "artifact-read" ? readRows(start) : []),
     ...(scene === "artifact-outline" ? outlineRows(start) : []),
     ...(scene === "artifact-word" ? wordRows(start) : []),
+    ...(scene === "artifact-word-pages" ? wordPageRows(start) : []),
     ...(scene === "artifact-sheet" ? sheetRows(start) : []),
     ...(scene === "artifact-deck" ? deckRows(start) : []),
     ...(scene === "artifact-diagram" ? diagramRows(start) : []),

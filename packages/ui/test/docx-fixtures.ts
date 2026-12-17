@@ -156,8 +156,14 @@ export function docxFiles({
   footnotes,
   extra = [],
   deflate,
+  styles = STYLES,
+  section = "<w:sectPr/>",
 }: {
   body: string;
+  /** The styles part, when not the plain one. */
+  styles?: string;
+  /** The body's own section settings: its last section's page. */
+  section?: string;
   media?: Record<string, Uint8Array>;
   /** More relationships of the main part: `[id, type, target, external]`. */
   rels?: Array<[string, string, string, boolean?]>;
@@ -188,7 +194,7 @@ export function docxFiles({
     },
     {
       name: "word/document.xml",
-      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document ${W} ${R} ${DRAWING}><w:body>${body}<w:sectPr/></w:body></w:document>`,
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document ${W} ${R} ${DRAWING}><w:body>${body}${section}</w:body></w:document>`,
     },
     {
       name: "word/_rels/document.xml.rels",
@@ -199,7 +205,7 @@ export function docxFiles({
         )
         .join("")}</Relationships>`,
     },
-    { name: "word/styles.xml", data: STYLES },
+    { name: "word/styles.xml", data: styles },
     { name: "word/numbering.xml", data: NUMBERING },
     ...(footnotes
       ? [
@@ -424,6 +430,164 @@ export function annotatedDocx(rest = " Keep the crossing signs in place.") {
       body,
       rels: [["review", REL_TYPE + "/comments", "notes/review.xml"]],
       extra: [{ name: "word/notes/review.xml", data: comments }],
+    }),
+  );
+}
+
+/** A section's page: its size and margins in twentieths of a point, and how it starts. */
+export const sectPr = (
+  width: number,
+  height: number,
+  margins: number | [number, number, number, number],
+  type?: string,
+) => {
+  const [top, right, bottom, left] =
+    typeof margins === "number" ? [margins, margins, margins, margins] : margins;
+  return `<w:sectPr>${type ? `<w:type w:val="${type}"/>` : ""}<w:pgSz w:w="${width}" w:h="${height}"${width > height ? ' w:orient="landscape"' : ""}/><w:pgMar w:top="${top}" w:right="${right}" w:bottom="${bottom}" w:left="${left}" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr>`;
+};
+
+/** A styles part with the document's defaults and `styles` after them. */
+export const stylesWith = (defaults: string, styles: string) =>
+  `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:styles ${W}><w:docDefaults>${defaults}</w:docDefaults>${styles}</w:styles>`;
+
+/**
+ * A student's essay, as a word processor sets one: Times New Roman at 12 points, double spaced,
+ * each paragraph's first line indented half an inch; a centred title and the lines under it; then,
+ * after a page break, its references, each hanging half an inch. US Letter, inch margins.
+ */
+export function essayDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
+  const styles = stylesWith(
+    '<w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="24"/></w:rPr></w:rPrDefault>' +
+      '<w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="480" w:lineRule="auto"/></w:pPr></w:pPrDefault>',
+    '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:ind w:firstLine="720"/></w:pPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/><w:ind w:firstLine="0"/></w:pPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:jc w:val="center"/><w:ind w:firstLine="0"/></w:pPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Bibliography"><w:name w:val="Bibliography"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="720" w:hanging="720"/></w:pPr></w:style>',
+  );
+  const centred = '<w:jc w:val="center"/><w:ind w:firstLine="0"/>';
+  const body = [
+    para(run("Shade and Spores: How Ferns Hold the Forest Floor"), "Title"),
+    para(run("Mara Quill"), undefined, centred),
+    para(run("Field Ecology 204: Forest Understory"), undefined, centred),
+    para(run("Professor D. Okafor"), undefined, centred),
+    para(run("October 14, 2026"), undefined, centred),
+    para(
+      run(
+        "On the north slope of the ravine, where the canopy closes by late May, ferns are often the only green below knee height. They are easy to pass over as filler, yet the ground they cover behaves differently from the bare ground beside it: it holds water longer after rain, it loses less soil in a storm, and it shelters seedlings that would otherwise dry out within a week.",
+      ),
+    ),
+    para(
+      run(
+        "This essay argues that ferns do quiet structural work in a shaded forest. Drawing on three seasons of plot counts and on published studies of understory cover, it shows how a fern layer slows runoff, how its litter feeds the soil, and why its loss after a dry summer is ",
+      ) +
+        run("felt", ["i"]) +
+        run(" far more widely than the ferns themselves."),
+    ),
+    para(
+      run(
+        "The plots were laid out in pairs, one inside a stand of ferns and one on open ground a few metres away, so that slope, light and soil were as close to the same as the site allowed.",
+      ),
+    ),
+    '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
+    para(run("References", ["b"]), "Heading1"),
+    para(
+      run(
+        "Brennan, L., & Sato, K. (2021). Understory cover and soil moisture after summer storms in temperate ravines. ",
+      ) +
+        run("Journal of Forest Floor Studies, 14", ["i"]) +
+        run("(3), 211–229."),
+      "Bibliography",
+    ),
+    para(
+      run("Hollis, M. (2019). ") +
+        run("Shade and spores: A field guide to woodland ferns", ["i"]) +
+        run(" (2nd ed.). Northfield Press."),
+      "Bibliography",
+    ),
+    para(
+      run(
+        "Okafor, D., Lind, P., & Varga, E. (2024). Litter fall and nutrient return under fern canopies over three growing seasons. ",
+      ) +
+        run("Ecology of the Understory, 9", ["i"]) +
+        run(", 45–63."),
+      "Bibliography",
+    ),
+  ].join("");
+  return zip(docxFiles({ body, styles, section: sectPr(12240, 15840, 1440), deflate }));
+}
+
+const THEME = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Office Theme"><a:themeElements><a:fontScheme name="Office"><a:majorFont><a:latin typeface="Calibri Light"/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>`;
+
+/**
+ * A report set in its theme's sans fonts on A4 with three-quarter-inch margins: a title and
+ * headings at their own sizes with space around them, a justified paragraph, a list, a table, a
+ * caption at an exact line height, a code in a mono font; then a section on a landscape page.
+ */
+export function layoutReportDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
+  const theme = (kind: string) => `<w:rFonts w:asciiTheme="${kind}" w:hAnsiTheme="${kind}"/>`;
+  const styles = stylesWith(
+    `<w:rPrDefault><w:rPr>${theme("minorHAnsi")}<w:sz w:val="22"/></w:rPr></w:rPrDefault>` +
+      '<w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault>',
+    '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>' +
+      `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="80" w:line="240" w:lineRule="auto"/></w:pPr><w:rPr>${theme("majorHAnsi")}<w:sz w:val="56"/></w:rPr></w:style>` +
+      `<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="360" w:after="80"/></w:pPr><w:rPr>${theme("majorHAnsi")}<w:sz w:val="32"/></w:rPr></w:style>` +
+      `<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="160" w:after="80"/></w:pPr><w:rPr>${theme("majorHAnsi")}<w:sz w:val="26"/></w:rPr></w:style>` +
+      '<w:style w:type="character" w:styleId="Code"><w:name w:val="Code"/><w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/><w:sz w:val="20"/></w:rPr></w:style>',
+  );
+  const body = [
+    para(run("Alder Creek water survey"), "Title"),
+    para(
+      run(
+        "This report sets out what the volunteer crew measured along Alder Creek over the first week of July: where the water was sampled, what each sample showed, and what the crew will do before the autumn survey. Every reading was taken by hand at the same hour of the morning, and every bottle was labelled at the bank.",
+      ),
+      undefined,
+      '<w:jc w:val="both"/>',
+    ),
+    para(run("Sites"), "Heading1"),
+    item("The footbridge below the mill, where the creek is widest.", 1),
+    item("The bend by the old orchard, in deep shade.", 1),
+    item("The culvert under the ridge road, after the storm drain joins.", 1),
+    para(run("Readings"), "Heading1"),
+    table([
+      ["Site", "Temperature", "Clarity", "Nitrate"],
+      ["Footbridge", "14.2 °C", "Clear", "0.8 mg/L"],
+      ["Orchard bend", "12.9 °C", "Clear", "0.6 mg/L"],
+      ["Culvert", "16.4 °C", "Cloudy", "2.1 mg/L"],
+    ]),
+    para(
+      '<w:r><w:rPr><w:i/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">Readings taken at 09:00 on each of five mornings; the table gives the mean.</w:t></w:r>',
+      undefined,
+      '<w:spacing w:line="240" w:lineRule="exact"/>',
+    ),
+    para(
+      run("Samples are filed under ") +
+        '<w:r><w:rPr><w:rStyle w:val="Code"/></w:rPr><w:t>AC-2026-07</w:t></w:r>' +
+        run(" in the club's freezer."),
+      undefined,
+      sectPr(11906, 16838, 1080),
+    ),
+    para(run("Next steps"), "Heading1"),
+    item("Sample the culvert again after the next heavy rain.", 2),
+    item("Ask the road crew where the storm drain begins.", 2),
+    item("Repeat the full survey in the first week of October.", 2),
+    para(run("Day sheets"), "Heading2"),
+    para(
+      run(
+        "The crew keeps a paper copy of each day's sheet with the samples. Lines in this paragraph are at least eighteen points apart.",
+      ),
+      undefined,
+      '<w:spacing w:line="360" w:lineRule="atLeast"/>',
+    ),
+  ].join("");
+  return zip(
+    docxFiles({
+      body,
+      styles,
+      section: sectPr(16838, 11906, 1080),
+      rels: [["rTheme", `${REL_TYPE}/theme`, "theme/theme1.xml"]],
+      extra: [{ name: "word/theme/theme1.xml", data: THEME }],
+      deflate,
     }),
   );
 }

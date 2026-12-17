@@ -9,6 +9,11 @@
 // it never loads or runs: a picture or link kept outside the file, an embedded object, a macro, a
 // field's code (only the result the file stored is shown), an embedded font. Tracked changes are
 // read as accepted. What a document has that this can't show is named once (`left`).
+//
+// How it is laid out, as bounded numbers and named choices only: each paragraph's alignment, line
+// spacing, indents, space before and after, size and family of type (`Look`), each run's own size
+// and family, and each section's page size and margins (`PageLayout`). A font's name is read only
+// to choose serif, sans or mono (`familyOf`); no font is ever loaded from the file.
 
 import {
   MAX_DOCX_BLOCKS,
@@ -23,6 +28,9 @@ import { child, elements, parseXml, xmlText, type XmlNode } from "./xml.ts";
 import { Comments, type CommentRef } from "./comments.ts";
 import { openZip, type Zip } from "./zip.ts";
 
+/** The local family a font of the file is drawn in: never the file's own font. */
+export type Family = "serif" | "sans" | "mono";
+
 export type Marks = {
   bold?: true;
   italic?: true;
@@ -31,6 +39,37 @@ export type Marks = {
   sup?: true;
   sub?: true;
   highlight?: true;
+  /** The run's own size in points, where it sets one. */
+  size?: number;
+  /** The run's own family, where it sets one. */
+  family?: Family;
+};
+
+/**
+ * How a paragraph is set, as its file and its styles say; only what they set is here. Lengths are
+ * in points. `first` is the first line's indent, negative for a hanging one. A line is a multiple
+ * of a single line, or exact or at least a number of points.
+ */
+export type Look = {
+  align?: "start" | "center" | "end" | "justify";
+  line?: { rule: "multiple" | "exact" | "atLeast"; value: number };
+  before?: number;
+  after?: number;
+  start?: number;
+  end?: number;
+  first?: number;
+  size?: number;
+  family?: Family;
+};
+
+/** A section's page: its size and margins, in points. */
+export type PageLayout = {
+  width: number;
+  height: number;
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
 };
 
 export type Inline =
@@ -42,18 +81,19 @@ export type Inline =
   | { kind: "picture"; picture: number; alt: string; width: number | null }
   | { kind: "note"; number: number };
 
-export type ListItem = { label: string; content: Inline[]; lists: ListBlock[] };
+export type ListItem = { label: string; content: Inline[]; lists: ListBlock[]; look?: Look };
 export type ListBlock = { kind: "list"; ordered: boolean; items: ListItem[] };
 export type Cell = { span: number; blocks: Block[] };
 export type Row = { header: boolean; cells: Cell[] };
 
 export type Block =
-  /** `title` for the document's Title style: drawn larger than its first level of headings. */
-  | { kind: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; content: Inline[]; title?: true }
-  | { kind: "paragraph"; content: Inline[] }
+  /** `title` for the document's Title style. */
+  | { kind: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; content: Inline[]; title?: true; look?: Look }
+  | { kind: "paragraph"; content: Inline[]; look?: Look }
   | ListBlock
   | { kind: "table"; rows: Row[] }
-  | { kind: "page" };
+  /** A new page; what follows it is on a page of `sections[section]`. */
+  | { kind: "page"; section: number };
 
 /** What a document has that the preview doesn't show, each named once over the text. */
 export type Left =
@@ -81,6 +121,8 @@ export type DocxDocument = {
   left: Left[];
   /** Past a bound (`MAX_DOCX_BLOCKS` and the rest): what is drawn is the document's first part. */
   cut: boolean;
+  /** Each section's page, in order; the first page is the first section's. Never empty. */
+  sections: PageLayout[];
 };
 
 /** A document that can't be read at all. */
@@ -94,6 +136,9 @@ type Style = {
   num: { id: string; level: number } | null;
   /** Whether a paragraph in it starts a page; null where the style doesn't say. */
   pageBefore: boolean | null;
+  /** Its paragraph and run settings, read when a paragraph or run in it is. */
+  pPr: XmlNode | undefined;
+  rPr: XmlNode | undefined;
 };
 type Level = { format: string; text: string; start: number };
 
@@ -223,6 +268,152 @@ const MAX_LIST_START = 32_767;
 /** The widest a picture is drawn from the size its document gives, in CSS pixels. */
 const MAX_PICTURE_WIDTH = 4_096;
 
+/** The most a length of the file is, in twentieths of a point: Word's largest page side, 22 in. */
+const MAX_TWIPS = 31_680;
+
+/** A length of the file in twentieths of a point, as points; null outside `min` to `max`. */
+function points(value: string | undefined, min: number, max = MAX_TWIPS): number | null {
+  const twips = intIn(value, min, max);
+  return twips === null ? null : twips / 20;
+}
+
+/** Each alignment a file may give, as the one drawn; a map, so no other name finds anything. */
+const ALIGN = new Map<string, NonNullable<Look["align"]>>([
+  ["left", "start"],
+  ["start", "start"],
+  ["center", "center"],
+  ["right", "end"],
+  ["end", "end"],
+  ["both", "justify"],
+  ["distribute", "justify"],
+  ["thaiDistribute", "justify"],
+  ["lowKashida", "justify"],
+  ["mediumKashida", "justify"],
+  ["highKashida", "justify"],
+]);
+
+/** `pPr`'s alignment, spacing and indents over `look`: each one it sets replaces the one before. */
+function setParagraph(look: Look, pPr: XmlNode | undefined) {
+  if (!pPr) return;
+  const align = ALIGN.get(child(pPr, "w:jc")?.attrs["w:val"] ?? "");
+  if (align) look.align = align;
+  const spacing = child(pPr, "w:spacing");
+  if (spacing) {
+    const before = points(spacing.attrs["w:before"], 0);
+    if (before !== null) look.before = before;
+    const after = points(spacing.attrs["w:after"], 0);
+    if (after !== null) look.after = after;
+    const rule = spacing.attrs["w:lineRule"] ?? "auto";
+    const line = intIn(spacing.attrs["w:line"], 1, MAX_TWIPS);
+    // A multiple is counted in 240ths of a line, an exact or least height in twips.
+    if (line !== null && rule === "auto") look.line = { rule: "multiple", value: line / 240 };
+    else if (line !== null && (rule === "exact" || rule === "atLeast"))
+      look.line = { rule, value: line / 20 };
+  }
+  const ind = child(pPr, "w:ind");
+  if (ind) {
+    const start = points(ind.attrs["w:start"] ?? ind.attrs["w:left"], -MAX_TWIPS);
+    if (start !== null) look.start = start;
+    const end = points(ind.attrs["w:end"] ?? ind.attrs["w:right"], -MAX_TWIPS);
+    if (end !== null) look.end = end;
+    // A hanging indent wins over a first line's, as in Word.
+    const hanging = points(ind.attrs["w:hanging"], 0);
+    const first = points(ind.attrs["w:firstLine"], 0);
+    if (hanging !== null) look.first = hanging === 0 ? 0 : -hanging;
+    else if (first !== null) look.first = first;
+  }
+}
+
+/** The theme's two fonts, as the families they are drawn in. */
+type ThemeFamilies = { major: Family | null; minor: Family | null };
+
+/** What every paragraph's look starts from: the document's defaults, its default style, its theme. */
+type Looks = {
+  pPr: XmlNode | undefined;
+  rPr: XmlNode | undefined;
+  style: string | null;
+  theme: ThemeFamilies;
+};
+
+/** `rPr`'s size and family over `look`, when it sets them. */
+function setRun(
+  look: { size?: number; family?: Family },
+  rPr: XmlNode | undefined,
+  theme: ThemeFamilies,
+) {
+  if (!rPr) return;
+  // Half-points, from 1 to 1638 points.
+  const half = intIn(child(rPr, "w:sz")?.attrs["w:val"], 2, 3276);
+  if (half !== null) look.size = half / 2;
+  const fonts = child(rPr, "w:rFonts");
+  if (fonts) {
+    const themed = fonts.attrs["w:asciiTheme"] ?? fonts.attrs["w:hAnsiTheme"];
+    const named = fonts.attrs["w:ascii"] ?? fonts.attrs["w:hAnsi"];
+    const family = themed
+      ? themed.startsWith("major")
+        ? theme.major
+        : themed.startsWith("minor")
+          ? theme.minor
+          : null
+      : named !== undefined
+        ? familyOf(named)
+        : null;
+    if (family) look.family = family;
+  }
+}
+
+const MONO =
+  /mono|code|courier|consol|menlo|monaco|lucida console|typewriter|andale|inconsolata|fixedsys/;
+const SANS =
+  /sans|arial|helvetica|calibri|aptos|verdana|tahoma|segoe|trebuchet|gothic|futura|roboto|\blato\b|montserrat|\binter\b|avenir|candara|corbel|ubuntu|poppins|nunito|raleway|frutiger|myriad|univers|optima|geneva|grotesk|grotesque|oswald|lucida grande|system-ui|sf pro|san francisco/;
+
+/**
+ * The local family a font of the file is drawn in: mono or sans for a font known as one, serif for
+ * every other, known or not. Only this choice is kept; the name is never drawn or loaded.
+ */
+export function familyOf(name: string): Family {
+  const lower = name.slice(0, 64).toLowerCase();
+  if (MONO.test(lower)) return "mono";
+  // A serif by name ("Noto Serif", "Roboto Slab"), but not "Sans Serif".
+  if (lower.includes("slab") || (lower.includes("serif") && !lower.includes("sans")))
+    return "serif";
+  if (SANS.test(lower)) return "sans";
+  return "serif";
+}
+
+/** A US Letter page with inch margins: Word's, where a section doesn't say. */
+const LETTER: PageLayout = { width: 612, height: 792, top: 72, right: 72, bottom: 72, left: 72 };
+
+/** A section's page, from its `sectPr`: Letter for what it doesn't give, or gives out of bounds. */
+export function layoutOf(sectPr: XmlNode | undefined): PageLayout {
+  const size = child(sectPr, "w:pgSz");
+  const width = points(size?.attrs["w:w"], 1440) ?? LETTER.width;
+  const height = points(size?.attrs["w:h"], 1440) ?? LETTER.height;
+  const margins = child(sectPr, "w:pgMar");
+  // A negative top or bottom margin is one text may not move past: the same room.
+  const margin = (name: string, fallback: number) => {
+    const at = points(margins?.attrs[name], -MAX_TWIPS);
+    return at === null ? fallback : Math.abs(at);
+  };
+  let [top, right, bottom, left] = [
+    margin("w:top", LETTER.top),
+    margin("w:right", LETTER.right),
+    margin("w:bottom", LETTER.bottom),
+    margin("w:left", LETTER.left),
+  ];
+  // Margins that leave less than an inch of the page are not drawn as given.
+  if (left + right > width - 72) [left, right] = [Math.min(72, width / 8), Math.min(72, width / 8)];
+  if (top + bottom > height - 72)
+    [top, bottom] = [Math.min(72, height / 8), Math.min(72, height / 8)];
+  return { width, height, top, right, bottom, left };
+}
+
+/** Whether a section starts on a new page; one that runs on (`continuous`, `nextColumn`) doesn't. */
+const startsPage = (sectPr: XmlNode | undefined) => {
+  const type = child(sectPr, "w:type")?.attrs["w:val"];
+  return type !== "continuous" && type !== "nextColumn";
+};
+
 /** A list number in its level's format; a number no count gives is written as digits. */
 export function formatNumber(n: number, format: string): string {
   if (!Number.isSafeInteger(n) || n < 0) return String(n);
@@ -265,12 +456,21 @@ class Builder {
   private fields: Array<"code" | "result"> = [];
   private inCode = 0;
   private counters = new Map<string, Array<number | undefined>>();
+  /** Reading the body's own blocks: not a table's, a note's or a comment's. */
+  inBody = false;
+  /** Each section's settings that ended in the body so far, in order. */
+  readonly sectPrs: XmlNode[] = [];
+  /** The new page each section ended in the body gives, by the section it starts. */
+  readonly sectionPages = new Map<Block, number>();
+  /** Nothing drawn yet since the document's start or its last new page. */
+  private pageTop = true;
 
   private part: string;
   private rels: Map<string, Rel>;
   private readonly styles: Map<string, Style>;
   private readonly levels: (numId: string) => Level[] | null;
   private readonly starts: (numId: string, level: number) => number | null;
+  private readonly look: Looks;
 
   constructor(
     part: string,
@@ -278,12 +478,14 @@ class Builder {
     styles: Map<string, Style>,
     levels: (numId: string) => Level[] | null,
     starts: (numId: string, level: number) => number | null,
+    look: Looks,
   ) {
     this.part = part;
     this.rels = rels;
     this.styles = styles;
     this.levels = levels;
     this.starts = starts;
+    this.look = look;
   }
 
   /** From now on, pictures and links are looked up in `part`'s own relationships. */
@@ -314,6 +516,7 @@ class Builder {
     const add = (block: Block) => {
       out.push(block);
       list = null;
+      this.pageTop = block.kind === "page";
     };
     for (const node of elements(container)) {
       if (this.cut) break;
@@ -326,16 +529,32 @@ class Builder {
           for (const piece of this.paragraph(node)) {
             if (piece.kind === "item") {
               if (!this.block()) break;
-              const item: ListItem = { label: piece.label, content: piece.content, lists: [] };
+              const item: ListItem = {
+                label: piece.label,
+                content: piece.content,
+                lists: [],
+                ...(piece.look ? { look: piece.look } : {}),
+              };
               if (!list || list.numId !== piece.numId) {
                 const block: ListBlock = { kind: "list", ordered: piece.ordered, items: [] };
                 out.push(block);
                 list = { block, numId: piece.numId };
               }
               place(list.block, piece.level, item, piece.ordered);
+              this.pageTop = false;
             } else if (piece.kind === "empty") {
               // An empty paragraph is room in Word; it ends no list.
             } else if (this.block()) add(piece);
+          }
+          // The body's section ends with this paragraph: the next starts a page unless it runs on.
+          const sectPr = this.inBody ? child(child(node, "w:pPr"), "w:sectPr") : undefined;
+          if (sectPr && !this.cut) {
+            this.sectPrs.push(sectPr);
+            const page: Block = { kind: "page", section: this.sectPrs.length };
+            if (this.block()) {
+              add(page);
+              this.sectionPages.set(page, this.sectPrs.length);
+            }
           }
           break;
         }
@@ -374,6 +593,17 @@ class Builder {
   }
 
   private table(node: XmlNode, depth: number): Block {
+    // A table's cells are not the body: a section never ends in one.
+    const inBody = this.inBody;
+    this.inBody = false;
+    try {
+      return this.rows(node, depth);
+    } finally {
+      this.inBody = inBody;
+    }
+  }
+
+  private rows(node: XmlNode, depth: number): Block {
     const rows: Row[] = [];
     // Rows and cells wrapped past the bound aren't read: those before them are, then it is cut.
     const trs: XmlNode[] = [];
@@ -434,10 +664,24 @@ class Builder {
         label: string;
         ordered: boolean;
         content: Inline[];
+        look?: Look;
       }
   > {
     const pPr = child(p, "w:pPr");
-    const chain = this.style(child(pPr, "w:pStyle")?.attrs["w:val"]);
+    const styleId = child(pPr, "w:pStyle")?.attrs["w:val"];
+    const chain = this.style(styleId);
+    // Set as the file sets it: its defaults, then its style's (the document's default style where
+    // it names none), base first, then its own.
+    const look: Look = {};
+    setParagraph(look, this.look.pPr);
+    setRun(look, this.look.rPr, this.look.theme);
+    const looks = styleId === undefined ? this.style(this.look.style ?? undefined) : chain;
+    for (const style of [...looks].reverse()) {
+      setParagraph(look, style.pPr);
+      setRun(look, style.rPr, this.look.theme);
+    }
+    setParagraph(look, pPr);
+    const set = Object.keys(look).length ? { look } : {};
     let heading: number | null = null;
     let title = false;
     for (const style of chain) {
@@ -474,9 +718,11 @@ class Builder {
     const before = direct
       ? isOn(direct)
       : (chain.find((style) => style.pageBefore !== null)?.pageBefore ?? false);
-    if (before && this.blocks > 0) out.push({ kind: "page" });
+    // Not again where a page has just begun.
+    if (before && this.blocks > 0 && !this.pageTop)
+      out.push({ kind: "page", section: this.sectPrs.length });
     pieces.forEach((content, index) => {
-      if (index > 0) out.push({ kind: "page" });
+      if (index > 0) out.push({ kind: "page", section: this.sectPrs.length });
       const has = content.some((each) => each.kind !== "text" || each.text.trim() !== "");
       if (!has) {
         out.push({ kind: "empty" });
@@ -491,6 +737,7 @@ class Builder {
           level,
           content: [...prefix, ...content],
           ...(title ? { title: true as const } : {}),
+          ...set,
         });
       } else if (num && label && index === 0)
         out.push({
@@ -500,8 +747,9 @@ class Builder {
           label: label.text,
           ordered: label.ordered,
           content,
+          ...set,
         });
-      else out.push({ kind: "paragraph", content });
+      else out.push({ kind: "paragraph", content, ...set });
     });
     return out;
   }
@@ -623,7 +871,12 @@ class Builder {
     // Hidden text is hidden in Word too.
     if (isOn(child(rPr, "w:vanish"))) return;
     const marks = marksOf(rPr);
-    this.runContent(r, marks, pieces);
+    // Its size and family: its character style's, base first, then its own.
+    const own: { size?: number; family?: Family } = {};
+    for (const style of this.style(child(rPr, "w:rStyle")?.attrs["w:val"]).reverse())
+      setRun(own, style.rPr, this.look.theme);
+    setRun(own, rPr, this.look.theme);
+    this.runContent(r, { ...marks, ...own }, pieces);
   }
 
   private runContent(r: XmlNode, marks: Marks, pieces: Inline[][]) {
@@ -758,7 +1011,9 @@ const sameMarks = (a: Marks, b: Marks) =>
   a.strike === b.strike &&
   a.sup === b.sup &&
   a.sub === b.sub &&
-  a.highlight === b.highlight;
+  a.highlight === b.highlight &&
+  a.size === b.size &&
+  a.family === b.family;
 
 const textOf = (node: XmlNode): string =>
   node.children.map((each) => (typeof each === "string" ? each : "")).join("");
@@ -828,12 +1083,19 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
   };
 
   const styles = new Map<string, Style>();
-  for (const style of elements((await load("styles")) ?? emptyNode, "w:style")) {
+  const styleRoot = (await load("styles")) ?? emptyNode;
+  let defaultStyle: string | null = null;
+  for (const style of elements(styleRoot, "w:style")) {
+    const isDefault = ["1", "true", "on"].includes(style.attrs["w:default"] ?? "");
+    if (style.attrs["w:type"] === "paragraph" && isDefault)
+      defaultStyle ??= style.attrs["w:styleId"] ?? null;
     const pPr = child(style, "w:pPr");
     const numPr = child(pPr, "w:numPr");
     const outline = child(pPr, "w:outlineLvl")?.attrs["w:val"];
     const pageBefore = child(pPr, "w:pageBreakBefore");
     styles.set(style.attrs["w:styleId"] ?? "", {
+      pPr,
+      rPr: child(style, "w:rPr"),
       pageBefore: pageBefore ? isOn(pageBefore) : null,
       name: child(style, "w:name")?.attrs["w:val"] ?? "",
       basedOn: child(style, "w:basedOn")?.attrs["w:val"] ?? null,
@@ -875,15 +1137,30 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
     nums.set(num.attrs["w:numId"] ?? "", { levels, starts });
   }
 
+  const defaults = child(styleRoot, "w:docDefaults");
   const builder = new Builder(
     part,
     rels,
     styles,
     (numId) => nums.get(numId)?.levels ?? null,
     (numId, level) => nums.get(numId)?.starts.get(level) ?? null,
+    {
+      pPr: child(child(defaults, "w:pPrDefault"), "w:pPr"),
+      rPr: child(child(defaults, "w:rPrDefault"), "w:rPr"),
+      style: defaultStyle,
+      theme: themeFamilies(await load("theme").catch(() => null)),
+    },
   );
-  const blocks = builder.blocksOf(body, 0);
+  builder.inBody = true;
+  const walked = builder.blocksOf(body, 0);
+  builder.inBody = false;
   builder.comments.finish();
+  // The last section's settings are the body's own. A section that runs on gives no new page.
+  const sectPrs = [...builder.sectPrs, child(body, "w:sectPr")];
+  const blocks = walked.filter((block) => {
+    const section = builder.sectionPages.get(block);
+    return section === undefined || startsPage(sectPrs[section]);
+  });
 
   // Notes, numbered in the order the text first refers to them. Each note part has relationships
   // of its own: a note's pictures and links are looked up there, never in the main part's.
@@ -947,7 +1224,18 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
     pictures,
     left: LEFT_ORDER.filter((each) => builder.left.has(each)),
     cut: builder.cut,
+    sections: sectPrs.map(layoutOf),
   };
+}
+
+/** The families of a theme's heading (major) and body (minor) fonts, from its Latin typefaces. */
+function themeFamilies(theme: XmlNode | null): ThemeFamilies {
+  const scheme = child(child(theme ?? undefined, "a:themeElements"), "a:fontScheme");
+  const family = (name: string) => {
+    const typeface = child(child(scheme, name), "a:latin")?.attrs.typeface;
+    return typeface ? familyOf(typeface) : null;
+  };
+  return { major: family("a:majorFont"), minor: family("a:minorFont") };
 }
 
 const emptyNode: XmlNode = { name: "", attrs: {}, children: [] };

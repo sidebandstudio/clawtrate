@@ -1,20 +1,70 @@
-// A Word document's tree (docx.ts), drawn by the app's own elements in the rendered Markdown
-// view's measure and type (F-650): `.md` inside `.reader-preview`, so Find, the outline and the
-// place a file reopens at work on it as they do on a report. Every kind is a React element of its
-// own and every string is text; nothing from the file is markup, an attribute or an address,
-// except a link's address that `safeHref` let through, which opens as a Markdown link does.
+// A Word document's tree (docx.ts), drawn by the app's own elements (F-650) as its pages: one white
+// sheet for each page the file breaks to, in its page's size and margins, scaled to the pane's
+// width, each paragraph set as the file sets it, in a local serif, sans or mono family. Inside
+// `.md` in `.reader-preview`, so Find, the outline and the place a file reopens at work on it as
+// they do on a report. Every kind is a React element of its own and every string is text; nothing
+// from the file is markup, an attribute or an address, except a link's address that `safeHref`
+// let through, which opens as a Markdown link does. What the file sets is drawn only as numbers
+// the reader bounded and choices it named.
+//
+// The scale is layout, not a transform: every length is points times `--docx-pt`, the pane's width
+// over the page's, so text stays selectable and Find's marks, focus rings and scrolling land where
+// the text is, at any width and as the pane is resized.
 
-import { Fragment, useId, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { OpenablePicture } from "../../PictureViewer.tsx";
 import { CloseIcon } from "../../icons.tsx";
 import { bytesAddress } from "../artifact.ts";
 import type { Comment } from "./comments.ts";
-import type { Block, DocxDocument, Inline, ListBlock, Marks } from "./docx.ts";
+import type { Block, DocxDocument, Inline, ListBlock, Look, Marks, PageLayout } from "./docx.ts";
 import { DOCX_WORDS } from "./words.ts";
 import "./docx.css";
 
+/** `n` points on the sheet, at its scale. */
+const pt = (n: number) => `calc(${Math.round(n * 100) / 100} * var(--docx-pt))`;
+
+/** A single line's height as a multiple of the size: about Word's for its usual faces. */
+const SINGLE = 1.15;
+
+/** A paragraph's look as its style; nothing where the file sets nothing. */
+function lookStyle(look: Look | undefined, indents = true): CSSProperties | undefined {
+  if (!look) return undefined;
+  const style: CSSProperties = {};
+  if (look.align) style.textAlign = look.align;
+  if (look.size !== undefined) style.fontSize = pt(look.size);
+  if (look.line) {
+    const { rule, value } = look.line;
+    style.lineHeight =
+      rule === "multiple"
+        ? Math.round(value * SINGLE * 1000) / 1000
+        : rule === "exact"
+          ? pt(value)
+          : `max(${SINGLE}em, ${pt(value)})`;
+  }
+  // Word adds the space after one paragraph to the space before the next: padding, not margins.
+  if (look.before) style.paddingBlockStart = pt(look.before);
+  if (look.after) style.paddingBlockEnd = pt(look.after);
+  if (indents) {
+    if (look.start) style.marginInlineStart = pt(look.start);
+    if (look.end) style.marginInlineEnd = pt(look.end);
+    if (look.first) style.textIndent = pt(look.first);
+  }
+  return style;
+}
+
+const familyClass = (family: Look["family"]) => (family ? `docx-${family}` : undefined);
+
 function marked(text: string, marks: Marks): ReactNode {
   let out: ReactNode = text;
+  if (marks.size !== undefined || marks.family)
+    out = (
+      <span
+        className={familyClass(marks.family)}
+        style={marks.size !== undefined ? { fontSize: pt(marks.size) } : undefined}
+      >
+        {out}
+      </span>
+    );
   if (marks.sup) out = <sup>{out}</sup>;
   if (marks.sub) out = <sub>{out}</sub>;
   if (marks.strike) out = <s>{out}</s>;
@@ -83,7 +133,7 @@ function Inlines({ content, pictures, selection }: TextProps & { selection: Sele
           <span
             key={index}
             className="docx-picture"
-            style={each.width ? { maxWidth: each.width } : undefined}
+            style={each.width ? { width: pt(each.width * 0.75) } : undefined}
           >
             <OpenablePicture url={url} alt={each.alt || DOCX_WORDS.picture} />
           </span>
@@ -99,9 +149,11 @@ function Passage({
   className,
   content,
   pictures,
+  look,
 }: TextProps & {
   tag: "p" | "span" | (typeof HEADINGS)[number];
   className?: string | undefined;
+  look?: Look | undefined;
 }) {
   const [opened, setOpened] = useState<{
     content: Inline[];
@@ -123,7 +175,10 @@ function Passage({
   const id = useId();
   return (
     <>
-      <Tag className={className}>
+      <Tag
+        className={[className, familyClass(look?.family)].filter(Boolean).join(" ") || undefined}
+        style={lookStyle(look, Tag !== "span")}
+      >
         <Inlines content={content} pictures={pictures} selection={{ current, toggle, id }} />
       </Tag>
       {current && (
@@ -167,7 +222,13 @@ function List({ list, pictures }: { list: ListBlock; pictures: Array<string | nu
       {list.items.map((item, index) => (
         <li key={index}>
           {item.label && <span className="docx-label">{item.label}</span>}
-          <Passage tag="span" className="docx-item" content={item.content} pictures={pictures} />
+          <Passage
+            tag="span"
+            className="docx-item"
+            content={item.content}
+            pictures={pictures}
+            look={item.look}
+          />
           {item.lists.map((sub, at) => (
             <List key={at} list={sub} pictures={pictures} />
           ))}
@@ -192,6 +253,7 @@ function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string 
             className={block.title ? "docx-title" : undefined}
             content={block.content}
             pictures={pictures}
+            look={block.look}
           />
         );
       }
@@ -203,10 +265,13 @@ function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string 
             className="docx-p"
             content={block.content}
             pictures={pictures}
+            look={block.look}
           />
         );
       case "list":
         return <List key={index} list={block} pictures={pictures} />;
+      // A page break inside a table's cell or a note: a quiet rule. In the body each starts a
+      // sheet of its own (`sheetsOf`), so none reaches here.
       case "page":
         return <hr key={index} className="docx-page" />;
       case "table":
@@ -254,21 +319,59 @@ export function pictureAddresses(
   });
 }
 
-/** The document, drawn; its notes at the end. */
+/** A page's blocks and its layout. */
+type Sheet = { layout: PageLayout; blocks: Block[] };
+
+/**
+ * The body's blocks as the pages the file breaks them to: a new sheet at each page break, at a
+ * paragraph set to start a page and at a section that starts one, nowhere else. Text is never
+ * measured to break a page: a long run with no break is one sheet, as tall as it needs.
+ */
+export function sheetsOf(doc: Pick<DocxDocument, "blocks" | "sections">): Sheet[] {
+  const layout = (section: number) => doc.sections[section] ?? doc.sections.at(-1)!;
+  const sheets: Sheet[] = [{ layout: layout(0), blocks: [] }];
+  for (const block of doc.blocks)
+    if (block.kind === "page") sheets.push({ layout: layout(block.section), blocks: [] });
+    else sheets.at(-1)!.blocks.push(block);
+  return sheets;
+}
+
+/** The page's size and margins, as numbers the sheet's lengths are worked out from. */
+const sheetStyle = ({ width, height, top, right, bottom, left }: PageLayout) =>
+  ({
+    "--docx-page-width": width,
+    "--docx-page-height": height,
+    padding: `${pt(top)} ${pt(right)} ${pt(bottom)} ${pt(left)}`,
+  }) as CSSProperties;
+
+/** The document, drawn as its pages; its notes at the end of the last. */
 export function DocxView({ doc }: { doc: DocxDocument }) {
   const pictures = useMemo(() => pictureAddresses(doc.pictures), [doc]);
+  const sheets = useMemo(() => sheetsOf(doc), [doc]);
   return (
     <div className="md docx">
-      <Blocks blocks={doc.blocks} pictures={pictures} />
-      {doc.notes.length > 0 && (
-        <ol className="docx-notes" aria-label={DOCX_WORDS.notes}>
-          {doc.notes.map((note) => (
-            <li key={note.number} value={note.number}>
-              <Blocks blocks={note.blocks} pictures={pictures} />
-            </li>
-          ))}
-        </ol>
-      )}
+      <div className="docx-pages">
+        {sheets.map((sheet, index) => (
+          <div
+            key={index}
+            className="docx-sheet"
+            role="group"
+            aria-label={DOCX_WORDS.page(index + 1, sheets.length)}
+            style={sheetStyle(sheet.layout)}
+          >
+            <Blocks blocks={sheet.blocks} pictures={pictures} />
+            {index === sheets.length - 1 && doc.notes.length > 0 && (
+              <ol className="docx-notes" aria-label={DOCX_WORDS.notes}>
+                {doc.notes.map((note) => (
+                  <li key={note.number} value={note.number}>
+                    <Blocks blocks={note.blocks} pictures={pictures} />
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
