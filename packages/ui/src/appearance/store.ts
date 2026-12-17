@@ -155,11 +155,19 @@ export type AppearanceHost = {
   search(): string;
   systemLight(): boolean;
   onSystemChange(listener: () => void): () => void;
+  /** Whether the person asked for less motion; with no answer, nothing fades. */
+  stillMotion?(): boolean;
   root(): {
     dataset: Record<string, string | undefined>;
     style: { setProperty(name: string, value: string): void; removeProperty(name: string): void };
+    /** Where the root's class for a switch goes; with none, nothing fades. */
+    classList?: { add(name: string): void; remove(name: string): void };
   } | null;
 };
+
+/** The root's class while a switch fades the colours it paints, and for how long. */
+export const SWITCHING_CLASS = "ts-switching";
+export const SWITCHING_MS = 245;
 
 const MODES: readonly ModeChoice[] = ["dark", "light", "system"];
 const SIDES = ["light", "dark"] as const;
@@ -327,6 +335,11 @@ export function createAppearanceStore(host: AppearanceHost) {
   const listeners = new Set<() => void>();
   const backgroundListeners = new Set<(color: string) => void>();
   let painted: string[] = [];
+  /** The colours the last paint showed: the appearance, your messages and the painted values. */
+  let shownColours: string | null = null;
+  /** The theme the last paint showed, in its appearance and with its own colours. */
+  let shownTheme: string | null = null;
+  let switchTimer: ReturnType<typeof setTimeout> | undefined;
   /** The background last given to the background listeners. */
   let given: string | null = null;
   let stopSystem: (() => void) | null = null;
@@ -482,7 +495,11 @@ export function createAppearanceStore(host: AppearanceHost) {
     styleLayout(root, shown ? ((draft ? draft.layout : theme.layout) ?? null) : null);
   }
 
-  function paint() {
+  /**
+   * The page painted for what is in use. `switched`: a theme or mode switch, whose colours fade for
+   * a moment when they visibly change; never at launch, for a preview, or with less motion.
+   */
+  function paint(switched = false) {
     const root = host.root();
     if (!root) return;
     const at = read();
@@ -492,6 +509,29 @@ export function createAppearanceStore(host: AppearanceHost) {
     const tokens = Object.fromEntries(
       Object.entries(tokensFor(at, side, theme)).filter(([, value]) => paintable(value)),
     );
+    const colours = JSON.stringify([side, at.bubbles, tokens]);
+    const themeShown = JSON.stringify([theme.id, side, theme[side]]);
+    const recoloured = colours !== shownColours;
+    const rethemed = themeShown !== shownTheme;
+    if (
+      switched &&
+      shownColours !== null &&
+      (recoloured || rethemed) &&
+      !(host.stillMotion?.() ?? true)
+    ) {
+      clearTimeout(switchTimer);
+      // The colours fade only when what is painted changes.
+      if (recoloured) root.classList?.add(SWITCHING_CLASS);
+      // The header's picture and title come in for a theme or mode switch. The mark alternates, so
+      // each switch starts their fade again, even for a layer that stays.
+      if (rethemed) root.dataset.themeSwitch = root.dataset.themeSwitch === "a" ? "b" : "a";
+      switchTimer = setTimeout(() => {
+        root.classList?.remove(SWITCHING_CLASS);
+        delete root.dataset.themeSwitch;
+      }, SWITCHING_MS);
+    }
+    shownColours = colours;
+    shownTheme = themeShown;
     for (const name of painted) if (!(name in tokens)) root.style.removeProperty(name);
     for (const [name, value] of Object.entries(tokens)) root.style.setProperty(name, value);
     painted = Object.keys(tokens);
@@ -617,7 +657,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       }
       picks = [];
     }
-    paint();
+    paint(true);
     for (const listener of listeners) listener();
     return kept;
   }
@@ -737,7 +777,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     const now = state;
     const used = selectionChanged(was, now);
     if (!used && now.bubbles === was.bubbles && now.sidebarPictures === was.sidebarPictures) return;
-    paint();
+    paint(true);
     for (const listener of listeners) listener();
   }
 
@@ -951,7 +991,7 @@ export function createAppearanceStore(host: AppearanceHost) {
         // A new object, so what reads the store sees the change.
         state = resolveAppearance(read());
         themeRevision++;
-        paint();
+        paint(true);
         for (const listener of listeners) listener();
       });
     },
@@ -978,7 +1018,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       if (sidebarPictures === read().sidebarPictures && base?.sidebarPictures !== sidebarPictures) {
         const kept = save();
         // A save can take in what another window wrote before its event came.
-        paint();
+        paint(true);
         for (const listener of listeners) listener();
         return kept;
       }
@@ -1341,6 +1381,9 @@ function windowHost(): AppearanceHost {
     },
     search: () => globalThis.location?.search ?? "",
     systemLight: () => media()?.matches === true,
+    stillMotion: () =>
+      globalThis.document?.documentElement.dataset.motion === "reduce" ||
+      (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? true),
     onSystemChange(listener) {
       const query = media();
       query?.addEventListener("change", listener);
