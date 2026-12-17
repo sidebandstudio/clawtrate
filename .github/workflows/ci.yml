@@ -439,9 +439,14 @@ jobs:
       # shows as skipped. The built engine serves in homes it makes in temporary folders of the
       # tests' own, with no agent's program on its PATH; the home check reads those folders' access
       # lists in Windows PowerShell; the channel's clients and the programs on its old ports are the
-      # tests' own, on 127.0.0.1. No share is touched and Tailscale is never run.
-      - name: Check serve, its home's access lists and its control channel on Windows
-        run: pnpm exec vitest run ./packages/engine/test/built.test.ts ./packages/engine/test/serve-windows.test.ts ./packages/engine/test/control-windows.test.ts ./packages/engine/test/control-mode.test.ts ./packages/engine/test/home-windows.test.ts --maxWorkers=1 --reporter=verbose
+      # tests' own, on 127.0.0.1. No share is touched and Tailscale is never run. With the variable,
+      # the service's cases also run as tasks of the runner's own account in Task Scheduler, each
+      # named for the test, removed at the end, pass or fail, and running the engine with the
+      # scripted agent; the variable makes them fail, not skip, anywhere but a GitHub-hosted runner.
+      - name: Check serve, its service, its home's access lists and its control channel on Windows
+        run: pnpm exec vitest run ./packages/engine/test/built.test.ts ./packages/engine/test/serve-windows.test.ts ./packages/engine/test/service-windows.test.ts ./packages/engine/test/control-windows.test.ts ./packages/engine/test/control-mode.test.ts ./packages/engine/test/home-windows.test.ts --maxWorkers=1 --reporter=verbose
+        env:
+          CLAWTRATE_WINDOWS_SERVICE_TESTS: "1"
       # The handed-over files of an engine `serve` starts on Windows, in temporary folders of the
       # test's own, with junctions to folders of its own: only those cases, as the file's others
       # are written for macOS and Linux. A name that matches none skips all and passes, so the

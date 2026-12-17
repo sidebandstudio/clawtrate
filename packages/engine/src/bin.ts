@@ -17,7 +17,9 @@ import { parseArgs } from "node:util";
 import type { AgentAdapter } from "@clawtrate/agents";
 import { spawnSetUpProgram } from "./agents/setup.ts";
 import type { ImportFrom } from "./import/work.ts";
-import { askControl } from "./control.ts";
+import { askControl, NoEngineError, type ControlAnswer } from "./control.ts";
+import { askWindowsControl } from "./control-windows.ts";
+import { checkWindowsHome } from "./home-windows.ts";
 import { SCHEMA_VERSION } from "./schema.ts";
 import { realEngineOptions } from "./real.ts";
 import { Refusal, refusalJson } from "./refusal.ts";
@@ -36,6 +38,7 @@ import {
   runService,
   serviceStateOf,
   stableProgram,
+  windowsTasks,
   type ServiceStarter,
 } from "./service.ts";
 import type { TrashPlace } from "./bots/trash.ts";
@@ -264,6 +267,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
           unitFolder: unitFolderOf(platform, personHome),
           uid: process.getuid?.() ?? -1,
           starter: systemStarter,
+          ...(platform === "win32" && { tasks: windowsTasks() }),
         },
         home,
       );
@@ -295,6 +299,19 @@ function unitFolderOf(platform: NodeJS.Platform, personHome: string): string {
     : join(config, "systemd", "user");
 }
 
+/**
+ * Asks the engine on `home` for its status: through its control socket, or on Windows through its
+ * channel once the home has been checked as a command that reaches it checks it.
+ */
+const askStatus =
+  (platform: NodeJS.Platform) =>
+  async (home: string): Promise<ControlAnswer> => {
+    if (platform !== "win32") return askControl(home, { request: "status" }, platform);
+    const checked = await checkWindowsHome(home, "reach");
+    if (checked.found === "missing") throw new NoEngineError(`${home} is not there.`);
+    return askWindowsControl(checked.home, { request: "status" });
+  };
+
 /** The system's own service programs: run here alone, never in a test. */
 const systemStarter: ServiceStarter = (command, deadline) =>
   runBounded(command, deadline === undefined ? {} : { deadline });
@@ -318,7 +335,8 @@ async function serviceCommand(argv: readonly string[]): Promise<void> {
     euid: process.geteuid?.() ?? -1,
     user: userInfo().username,
     starter: systemStarter,
-    ask: (home) => askControl(home, { request: "status" }, platform),
+    ...(platform === "win32" && { tasks: windowsTasks() }),
+    ask: askStatus(platform),
     stdout: process.stdout,
   }).catch(fail);
   process.exit(0);
@@ -354,7 +372,7 @@ async function updateCommand(argv: readonly string[]): Promise<void> {
       uid: process.getuid?.() ?? -1,
       starter: systemStarter,
     },
-    ask: (home) => askControl(home, { request: "status" }, platform),
+    ask: askStatus(platform),
     stdout: process.stdout,
     // A closed terminal or Ctrl-C mid-switch is ignored until the switch has ended either way.
     critical: (on) => {

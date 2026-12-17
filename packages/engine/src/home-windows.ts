@@ -18,6 +18,7 @@
 import { lstatSync } from "node:fs";
 import { win32 } from "node:path";
 import { CONTROL_FILE, CONTROL_FILE_NEW, runWindowsPowerShell } from "./control-windows.ts";
+import { LAUNCHER_FILE } from "./service-windows.ts";
 
 /** A folder above the home, the home, a folder in it, or a file in it. */
 export type HomePlace = "above" | "home" | "folder" | "file";
@@ -64,6 +65,10 @@ const SERVE_PLACES: readonly (readonly [string, HomePlace])[] = [
   ["serve.json", "file"],
   [CONTROL_FILE, "file"],
   [CONTROL_FILE_NEW, "file"],
+  // What the service keeps there: the launcher its task runs, and its log.
+  [LAUNCHER_FILE, "file"],
+  ["service.log", "file"],
+  ["service.log.1", "file"],
 ];
 /** What a command that reaches the engine reads or writes in the home. */
 const REACH_PLACES: readonly (readonly [string, HomePlace])[] = [

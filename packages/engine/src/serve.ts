@@ -15,7 +15,13 @@ import { askWindowsControl } from "./control-windows.ts";
 import { checkWindowsHome } from "./home-windows.ts";
 import { hostName } from "./devices/devices.ts";
 import { Refusal } from "./refusal.ts";
-import { rootRefused, rotateServiceLog, SERVICE_ENV, type ServiceState } from "./service.ts";
+import {
+  openServiceLog,
+  rootRefused,
+  rotateServiceLog,
+  SERVICE_ENV,
+  type ServiceState,
+} from "./service.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
@@ -199,7 +205,12 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   const home = options.platform === "win32" ? (await checkWindowsHome(asked, "serve")).home : asked;
   // A settings file that can't be read or understood fails the start before anything else.
   const kept = readKept(home);
-  rotateServiceLog(home, options.env[SERVICE_ENV] === "1");
+  const underService = options.env[SERVICE_ENV] === "1";
+  // Under the service on Windows, where a task gives no output of its own, the engine writes its
+  // log to the home's `service.log` itself, with why a start failed.
+  const log = options.platform === "win32" && underService ? openServiceLog(home) : undefined;
+  if (log === undefined) rotateServiceLog(home, underService);
+  const stdout = log ?? options.stdout;
   const { agents, env, setUp, importFrom, computer, pushUrl, makeSecret = runSecret } = options;
   // The port is the engine's to keep, in its record: the one given, else the last one, else the
   // default. A taken one fails the start with the engine's own line, never moving to another.
@@ -207,14 +218,14 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     home,
     ownerSecret: makeSecret(),
     // Its own unit's variable: the one thing that says no app holds this engine up.
-    runsOnItsOwn: options.env[SERVICE_ENV] === "1",
+    runsOnItsOwn: underService,
     ...(port === undefined ? {} : { port }),
     fixedPort: { fallback: DEFAULT_SERVE_PORT, free: portFree },
     agents,
     env,
     setUp,
     control: { platform: options.platform },
-    ...(options.tunnel === undefined ? {} : { tunnel: announced(options.tunnel, options.stdout) }),
+    ...(options.tunnel === undefined ? {} : { tunnel: announced(options.tunnel, stdout) }),
     ...(options.lan === undefined ? {} : { lan: options.lan }),
     ...(importFrom === undefined ? {} : { importFrom }),
     ...(computer && { computer }),
@@ -225,10 +236,18 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     stop: options.stop,
     ...(options.programRoot === undefined ? {} : { programRoot: options.programRoot }),
     // A line its output can't take, as once that output's reader has closed, ends nothing.
-    log: logTo(options.stdout),
+    log: logTo(stdout),
+  }).catch((error: unknown) => {
+    log?.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    log?.destroy();
+    throw error;
   });
   const closed = new Promise<void>((resolve, reject) => {
-    const close = (): void => void engine.close().then(resolve, reject);
+    const close = (): void =>
+      void engine.close().then(() => {
+        log?.destroy();
+        resolve();
+      }, reject);
     if (options.stop.aborted) return close();
     options.stop.addEventListener("abort", close, { once: true });
   });
@@ -240,7 +259,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     options.platform === "win32" && kept.host === undefined
       ? `To let a device in, give the address a tunnel serves port ${engine.port} at, with: ${pair} --host <name>`
       : `To let a device in, run: ${pair}`;
-  options.stdout.write(
+  stdout.write(
     engine.held !== undefined
       ? // Held closed: it listens nowhere, and no device can be let in.
         `The engine in ${home} is not open to apps. To see why, run \`clawtrate-engine status${flag}\`.\n`
@@ -578,8 +597,10 @@ export async function runStatus(
       return 1;
     }
     if (down === undefined) throw error;
+    // On Windows the service is a task, which is turned off rather than not loaded.
+    const unloaded = where.platform === "win32" ? "turned off" : "not loaded";
     options.stdout.write(
-      `No engine is running in ${where.home}: its service is installed but ${down === "unloaded" ? "not loaded" : "stopped"}. To start it, run \`clawtrate-engine service install${homeFlag(where)}\`.\n`,
+      `No engine is running in ${where.home}: its service is installed but ${down === "unloaded" ? unloaded : "stopped"}. To start it, run \`clawtrate-engine service install${homeFlag(where)}\`.\n`,
     );
     return 1;
   }

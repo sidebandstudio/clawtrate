@@ -755,10 +755,10 @@ describe("service install", () => {
     }
   });
 
-  it("is not available on Windows", async () => {
+  it("is not available on a system other than macOS, Linux and Windows", async () => {
     const s = stand("linux");
-    await expect(runService(s.options(["install"], { platform: "win32" }))).rejects.toThrow(
-      "clawtrate-engine service is not available on Windows yet.",
+    await expect(runService(s.options(["install"], { platform: "freebsd" }))).rejects.toThrow(
+      new Refusal("clawtrate-engine service is not available on freebsd.", "platform"),
     );
     expect(s.commands).toEqual([]);
   });
@@ -1475,7 +1475,7 @@ describe("--json", () => {
     const s = stand("linux");
     expect(await reasonOf(s, ["start"])).toBe("usage");
     expect(await reasonOf(s, ["status", "--what"])).toBe("usage");
-    expect(await reasonOf(s, ["install"], { platform: "win32" })).toBe("platform");
+    expect(await reasonOf(s, ["install"], { platform: "freebsd" })).toBe("platform");
     expect(await reasonOf(s, ["install"], { path: "bin:/usr/bin" })).toBe("unit-value");
     expect(await reasonOf(s, ["install"], { node: "/made/up/no*de" })).toBe("unit-value");
     s.answer = { ok: true, port: 4790, engineId: "e-1", sharing: false, devices: 0 };

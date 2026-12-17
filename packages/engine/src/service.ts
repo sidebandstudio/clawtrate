@@ -1,8 +1,9 @@
 // `clawtrate-engine service install`, `uninstall` and `status`: `serve` as a service of the person's
 // own, started at login and started again when it stops. A launch agent on macOS, a systemd user
-// unit on Linux; nothing here needs or asks for administrator rights. Every program that starts,
-// stops or looks at a service is run through the starter given, and every folder is given. Each
-// command takes `--json`: one JSON object on standard output in place of the sentences.
+// unit on Linux, a task of theirs in Task Scheduler on Windows (`service-windows.ts`); nothing here
+// needs or asks for administrator rights. Every program that starts, stops or looks at a service is
+// run through the starter given, or on Windows the Task Scheduler given, and every folder is given.
+// Each command takes `--json`: one JSON object on standard output in place of the sentences.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
@@ -18,6 +19,7 @@ import {
   openSync,
   readFileSync,
   readSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -25,14 +27,38 @@ import {
   writeSync,
   type Stats,
 } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
-import type { Writable } from "node:stream";
+import { basename, dirname, join, resolve, win32 } from "node:path";
+import { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { NoAnswerError, NoEngineError, type ControlAnswer } from "./control.ts";
+import { runWindowsPowerShell } from "./control-windows.ts";
 import { prepareHome } from "./home.ts";
+import { checkWindowsHome } from "./home-windows.ts";
 import { Refusal, type RefusalReason } from "./refusal.ts";
 import { defaultServeHome } from "./serve.ts";
+import {
+  drivePath,
+  LAUNCHER_FILE,
+  launcherArgs,
+  launcherFiles,
+  parseLauncherArgs,
+  powerShellTasks,
+  TASK_DISABLED,
+  TASK_PREFIX,
+  TASK_RUNNING,
+  taskEnded,
+  taskXml,
+  windowsArg,
+  WINDOWS_KEPT,
+  type LauncherFiles,
+  type LauncherSpec,
+  type TaskDone,
+  type TaskFound,
+  type TaskLook,
+  type WindowsTasks,
+} from "./service-windows.ts";
+import { LAUNCHER_EXIT } from "./service-windows/launcher.ts";
 import { PORT_TAKEN_EXIT, PortTakenError } from "./start.ts";
 
 /** The launch agent's label: apart from the desktop app's bundle identifier, `dev.clawtrate.desktop`. */
@@ -58,7 +84,8 @@ export const CARRIED_ENV = ["OPENCLAW_STATE_DIR", "OPENCLAW_WORKSPACE_DIR", "HER
 export const SERVICE_LOG_LIMIT = 10 * 1024 * 1024;
 /** A unit larger than this is not one of ours. */
 const MAX_UNIT_BYTES = 64 * 1024;
-const MARKER =
+/** In each unit, task and launcher we write: how one is known for ours. */
+export const MARKER =
   "Written by clawtrate-engine service install; clawtrate-engine service uninstall removes it.";
 
 /** How a command ended; `code` is null when it could not be started. */
@@ -178,6 +205,10 @@ export interface ServiceOptions {
   env: Readonly<Record<string, string | undefined>>;
   /** Where the unit is kept: `~/Library/LaunchAgents` on macOS, `~/.config/systemd/user` on Linux. */
   unitFolder: string;
+  /** Task Scheduler, on Windows, where the service is a task and no unit is kept (`windowsTasks`). */
+  tasks?: WindowsTasks;
+  /** The task's launcher in the engine's home, on Windows; this computer's when none is given. */
+  launchers?: LauncherFiles;
   uid: number;
   /** The effective user id, where the system has one: `install` refuses root, 0. */
   euid: number;
@@ -621,13 +652,21 @@ export function stableProgram(
 
 /**
  * How the service of ours that runs `home` is, as its system says, read only; undefined when no
- * unit of ours runs that home, or on a system with no service.
+ * unit of ours runs that home, or on a system with no service. On Windows the service is our task
+ * in `tasks`, looked at without holding or changing it.
  */
 export async function serviceStateOf(
-  options: Pick<ServiceOptions, "platform" | "unitFolder" | "uid" | "starter">,
+  options: Pick<ServiceOptions, "platform" | "unitFolder" | "uid" | "starter" | "tasks">,
   home: string,
 ): Promise<ServiceState | undefined> {
   const { platform, unitFolder, uid, starter } = options;
+  if (platform === "win32") {
+    if (options.tasks === undefined) return undefined;
+    const { found } = await options.tasks.look();
+    const runs = found.kind === "ours" && found.actions === 1 ? taskHome(found.program) : undefined;
+    if (runs === undefined || !samePath(win32.resolve(runs), win32.resolve(home))) return undefined;
+    return taskState(found);
+  }
   if (platform !== "darwin" && platform !== "linux") return undefined;
   const system = platform === "darwin" ? macSystem(unitFolder, uid) : linuxSystem(unitFolder);
   let found: Found;
@@ -814,14 +853,9 @@ const USE = "Use: clawtrate-engine service install|uninstall|status [--home <fol
 /** `service install`, `uninstall` or `status`, as `argv` says. */
 export async function runService(options: ServiceOptions): Promise<void> {
   const [command, ...rest] = options.argv;
-  if (options.platform === "win32") {
-    throw new Refusal("clawtrate-engine service is not available on Windows yet.", "platform");
-  }
-  if (options.platform !== "darwin" && options.platform !== "linux") {
-    throw new Refusal(
-      `clawtrate-engine service is not available on ${options.platform}.`,
-      "platform",
-    );
+  const { platform } = options;
+  if (platform !== "darwin" && platform !== "linux" && platform !== "win32") {
+    throw new Refusal(`clawtrate-engine service is not available on ${platform}.`, "platform");
   }
   if (command !== "install" && command !== "uninstall" && command !== "status")
     throw new Refusal(USE, "usage");
@@ -833,6 +867,7 @@ export async function runService(options: ServiceOptions): Promise<void> {
   });
   if (values.home === "") throw new Refusal("--home takes a folder.", "usage");
   const json = values.json === true;
+  if (platform === "win32") return windowsService(options, command, values.home, json);
   const system =
     options.platform === "darwin"
       ? macSystem(options.unitFolder, options.uid)
@@ -857,11 +892,13 @@ export async function runService(options: ServiceOptions): Promise<void> {
  * Each of `CARRIED_ENV` set in `env`, with its value, a leading `~/` (or `~` alone) made the
  * person's home, as a shell that quoted it never did; and the names of the ones left out, which
  * are still not an absolute path of printable characters. The service runs without those, as it
- * did before any was carried.
+ * did before any was carried. On Windows an absolute path is a full one on a drive, and `~\`
+ * names the person's home too.
  */
 function carriedEnv(
   env: Readonly<Record<string, string | undefined>>,
   personHome: string,
+  windows = false,
 ): { carried: (readonly [string, string])[]; left: string[] } {
   const carried: (readonly [string, string])[] = [];
   const left: string[] = [];
@@ -871,15 +908,16 @@ function carriedEnv(
     const value =
       given === "~"
         ? personHome
-        : given.startsWith("~/")
-          ? join(personHome, given.slice(2))
+        : given.startsWith("~/") || (windows && given.startsWith("~\\"))
+          ? (windows ? win32.join : join)(personHome, given.slice(2))
           : given;
     const printable = [...value].every((char) => {
       const code = char.codePointAt(0) as number;
       return code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f);
     });
-    if (value.startsWith("/") && printable) carried.push([name, value]);
-    else left.push(name);
+    if ((windows ? drivePath(value) : value.startsWith("/")) && printable) {
+      carried.push([name, value]);
+    } else left.push(name);
   }
   return { carried, left };
 }
@@ -1232,17 +1270,594 @@ async function status(
   if (found.kind === "ours" && lingering !== undefined) {
     unit += ` ${lingerLine(options.user, lingering)}`;
   }
+  options.stdout.write(`${unit}\n${await engineLine(options, home)}\n`);
+}
+
+/** Whether an engine answers on `home`, and with what, as `status` says it. */
+async function engineLine(options: ServiceOptions, home: string): Promise<string> {
   const answer = await answering(options, home);
-  let engine: string;
-  if (answer === undefined) engine = `No engine answers in ${home}.`;
-  else if (!answer.ok) engine = `The engine in ${home} answers, but refused: ${answer.reason}.`;
-  else {
-    const devices = answer.devices as number;
-    const sharing =
-      answer.sharing === true
-        ? `Sharing is on, with ${devices} ${devices === 1 ? "device" : "devices"}.`
-        : "Sharing is off.";
-    engine = `The engine ${String(answer.engineId)} listens on 127.0.0.1:${String(answer.port)}. ${sharing}`;
+  if (answer === undefined) return `No engine answers in ${home}.`;
+  if (!answer.ok) return `The engine in ${home} answers, but refused: ${answer.reason}.`;
+  const devices = answer.devices as number;
+  const sharing =
+    answer.sharing === true
+      ? `Sharing is on, with ${devices} ${devices === 1 ? "device" : "devices"}.`
+      : "Sharing is off.";
+  return `The engine ${String(answer.engineId)} listens on 127.0.0.1:${String(answer.port)}. ${sharing}`;
+}
+
+/** Task Scheduler on this computer, as `clawtrate-engine service` uses it on Windows. */
+export const windowsTasks = (): WindowsTasks =>
+  powerShellTasks(TASK_PREFIX, MARKER, runWindowsPowerShell);
+
+/** The launcher of the engine's task on this computer, as `clawtrate-engine service` builds it. */
+export const windowsLaunchers = (): LauncherFiles => launcherFiles(MARKER, runWindowsPowerShell);
+
+/**
+ * On Windows, where a task's action has no output of its own, what `serve` writes to under the
+ * service: `service.log` in its checked home, moved aside past its size first, and appended to.
+ * Each line is written before `write` returns, so a failure said just before the process ends is
+ * there. Destroying it closes the file.
+ */
+export function openServiceLog(home: string): Writable {
+  const fd = openSync(join(home, SERVICE_LOG), "a");
+  rotateServiceLog(home, true, fd);
+  return new Writable({
+    write(chunk: Buffer, _encoding, done) {
+      try {
+        writeSync(fd, chunk);
+        done();
+      } catch (error) {
+        done(error as Error);
+      }
+    },
+    destroy(error, done) {
+      closeSync(fd);
+      done(error);
+    },
+  });
+}
+
+/** The sentence for a task Task Scheduler runs elevated, whose launcher therefore starts nothing. */
+const elevatedLine = (name: string): string =>
+  `Task Scheduler runs the task ${name} with administrator rights, as it does when User Account Control is off, and Clawtrate doesn't run bots with them, so its launcher started nothing; turn User Account Control on, or install the service as an account without administrator rights.`;
+
+/** The sentence for a Windows computer the person is not logged in to. */
+export const NO_SESSION_WINDOWS_LINE =
+  "You are not logged in to this computer, so the service has no session to start in; it starts when you next log in.";
+
+/**
+ * How long `install` and `uninstall` wait on Windows for another of the person's to finish: longer
+ * than one takes, its stop wait included.
+ */
+export const HOLD_WAIT_MS = 4 * STOP_WAIT_MS;
+
+/** The longest command line Windows starts a program with. */
+const COMMAND_LINE_LIMIT = 32_767;
+
+/** `value` as one word PowerShell reads back as it is: in single quotes, each one written twice. */
+const powerShellWord = (value: string): string => `'${value.replace(/['‘-‛]/g, "$&$&")}'`;
+
+/** The program as `status` prints it on Windows: as the launcher starts it. */
+const shownWindows = (program: readonly string[]): string => program.map(windowsArg).join(" ");
+
+/** What the launcher of a task of ours starts, from the task's program; undefined for any other. */
+function taskSpec(program: readonly string[] | undefined): LauncherSpec | undefined {
+  return program === undefined || program.length < 2
+    ? undefined
+    : parseLauncherArgs(program.slice(1));
+}
+
+/**
+ * The home a task of ours runs `serve` in, from its program: its launcher in that home, starting
+ * `serve --home` on it. Undefined for any other program.
+ */
+function taskHome(program: readonly string[] | undefined): string | undefined {
+  const args = taskSpec(program)?.args;
+  if (args?.length !== 4 || args[1] !== "serve" || args[2] !== "--home") return undefined;
+  const launcher = program![0]!;
+  const inHome =
+    win32.dirname(launcher) === args[3] &&
+    /^clawtrate-service-[0-9a-f]{8}\.exe$/.test(win32.basename(launcher));
+  return inHome ? args[3] : undefined;
+}
+
+const taskLeftAlone = (name: string, what: "denied" | "not-ours"): Error =>
+  new Refusal(
+    `The task ${name} in Task Scheduler ${what === "denied" ? "can't be read" : "was not written by clawtrate-engine"}; it is left as it is.`,
+    "unit-not-ours",
+  );
+
+/** Another `install` or `uninstall` of the person's still held the service when the wait ended. */
+const heldElsewhere = (name: string): Error =>
+  new Refusal(
+    `Another clawtrate-engine service install or uninstall is changing the task ${name}; run this again once it has finished.`,
+    "busy",
+  );
+
+/** A task of ours as `ServiceState` says it. */
+function taskState(found: TaskFound): ServiceState {
+  if (found.kind !== "ours") return "unloaded";
+  if (!found.enabled || found.state === TASK_DISABLED) return "unloaded";
+  if (found.state === TASK_RUNNING) return "running";
+  return found.state === 2 || found.state === 3 ? "stopped" : "unknown";
+}
+
+/** What `put` gives once the task is registered, whether or not it could start now. */
+const REGISTERED: readonly TaskDone[] = ["done", "no-session", "no-scheduler", "unstarted"];
+
+/** Whether a task of ours, as it is now, runs `launcher`; true when Task Scheduler can't say. */
+async function namesLauncher(tasks: WindowsTasks, launcher: string): Promise<boolean> {
+  try {
+    const { found } = await tasks.look();
+    const program = found.kind === "ours" ? found.program?.[0] : undefined;
+    return found.kind !== "none" && (program === undefined || samePath(program, launcher));
+  } catch {
+    return true;
   }
-  options.stdout.write(`${unit}\n${engine}\n`);
+}
+
+/** A change to the task that did not happen as asked, as the error that says why. */
+function notDone(done: TaskDone, name: string, waitMs: number): Error | undefined {
+  if (done === "done") return undefined;
+  if (done === "no-session") return new Refusal(NO_SESSION_WINDOWS_LINE, "no-session");
+  if (done === "no-scheduler") {
+    return new Error(
+      `The task ${name} is in Task Scheduler, but Task Scheduler's service is not running, so it can't start now; it starts once that service runs again.`,
+    );
+  }
+  if (done === "unstarted") {
+    return new Error(
+      `The task ${name} is in Task Scheduler, but Task Scheduler did not start it now; its triggers start it within a minute.`,
+    );
+  }
+  if (done === "stuck") {
+    return new Error(
+      `The task ${name} in Task Scheduler was still running ${Math.ceil(waitMs / 1000)} seconds after it was asked to stop; it is left as it was.`,
+    );
+  }
+  if (done === "unsure") {
+    return new Error(
+      `A run of the task ${name} in Task Scheduler could not be told for certain, or its program could not be watched to its end; the task is left as it was.`,
+    );
+  }
+  return new Refusal(
+    `The task ${name} in Task Scheduler changed while the engine changed it; it is left as it is.`,
+    "unit-not-ours",
+  );
+}
+
+/** The PATH the task's engine is given: this one, without its empty entries. */
+function windowsPath(path: string): string {
+  const entries = path.split(";").filter((entry) => entry !== "");
+  const loose = entries.find((entry) => {
+    const bare = /^"(.*)"$/.exec(entry)?.[1] ?? entry;
+    return !drivePath(bare) && !/^\\\\[^\\]+\\[^\\]+/.test(bare);
+  });
+  if (loose !== undefined) {
+    throw new Refusal(
+      `This terminal's PATH holds a relative entry, ${JSON.stringify(loose)}, which the service would look for programs in; take it out of PATH and install again.`,
+      "unit-value",
+    );
+  }
+  return entries.join(";");
+}
+
+/** Whether a full path Windows gave for a file is `path`, whose case Windows ignores. */
+const samePath = (given: string, path: string): boolean =>
+  given.toLowerCase() === path.toLowerCase();
+
+/**
+ * Removes the launcher of ours at `launcher`, in `home`, which is checked again first as a command
+ * that reaches it checks it: never made, and refused with a link or a folder another account could
+ * change on the way to it. The launcher goes only through a handle to the file whose full path,
+ * through every folder on the way, is still `launcher`, which `install` made sure was its own, and
+ * only when that file is ours; anything else is left. Says why one is left.
+ */
+async function removeLauncher(
+  launchers: LauncherFiles,
+  home: string,
+  launcher: string,
+): Promise<string | undefined> {
+  try {
+    const checked = await checkWindowsHome(home, "reach");
+    if (checked.found === "missing") return undefined;
+  } catch (error) {
+    return `is in a home the engine could not check: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  const result = await launchers.remove(launcher, launcher);
+  return "removed" in result || result.why === "is no longer there" ? undefined : result.why;
+}
+
+/** `service install`, `uninstall` or `status` on Windows. */
+async function windowsService(
+  options: ServiceOptions,
+  command: "install" | "uninstall" | "status",
+  given: string | undefined,
+  json: boolean,
+): Promise<void> {
+  const { tasks } = options;
+  if (tasks === undefined) throw new Error("No Task Scheduler was given.");
+  /** The home a command is for, from what is at the task's name now. */
+  const homeOf = (found: TaskFound) => {
+    const unitHome = found.kind === "ours" ? taskHome(found.program) : undefined;
+    const fallback = defaultServeHome(options.personHome);
+    // With no --home, the home our task names: a command never moves the service unasked.
+    const home = (given === undefined ? undefined : win32.resolve(given)) ?? unitHome ?? fallback;
+    return {
+      unitHome,
+      home,
+      homeFlag: home === fallback ? "" : ` --home ${powerShellWord(home)}`,
+      repair: `clawtrate-engine service install --home ${powerShellWord(home)}`,
+    };
+  };
+  if (command === "status") {
+    const look = await tasks.look();
+    const { home, repair } = homeOf(look.found);
+    return statusWindows(options, look, home, repair, json);
+  }
+  // One install or uninstall of the person's at a time, whatever session or home each is for. What
+  // is at the task's name, and so the home a command without --home is for, is read once it is
+  // held, so that another's move can't change it under this one.
+  const release = await tasks.hold(HOLD_WAIT_MS);
+  if (release === undefined) throw heldElsewhere((await tasks.look()).name);
+  try {
+    const look = await tasks.look();
+    const { unitHome, home, homeFlag } = homeOf(look.found);
+    if (look.found.kind === "other") throw taskLeftAlone(look.name, look.found.what);
+    if (command === "uninstall") return await uninstallWindows(options, tasks, look, home, json);
+    const moves = unitHome !== undefined && unitHome !== home ? unitHome : undefined;
+    return await installWindows(options, tasks, { home, homeFlag, moves, json });
+  } finally {
+    await release();
+  }
+}
+
+async function installWindows(
+  options: ServiceOptions,
+  tasks: WindowsTasks,
+  { home: asked, homeFlag, moves, json }: InstallHome,
+): Promise<void> {
+  const { node, entry, personHome } = options;
+  for (const value of [node, entry, asked, personHome]) {
+    if (hasControlCharacter(value) || /[%"]/.test(value)) {
+      throw new Refusal(
+        `${JSON.stringify(value)} holds a line break, another control character, % or ", which a task in Task Scheduler can't carry as it is.`,
+        "unit-value",
+      );
+    }
+  }
+  for (const value of [node, entry, personHome]) {
+    if (!drivePath(value)) {
+      throw new Refusal(
+        `${value} is not a full path on a drive, which a task in Task Scheduler needs.`,
+        "unit-value",
+      );
+    }
+  }
+  const path = windowsPath(options.path);
+  const { carried, left } = carriedEnv(options.env, personHome, true);
+  const notCarried = left.length === 0 ? {} : { notCarried: left };
+  /** What the launcher starts, for the engine's home at `home`, and its arguments. */
+  const launching = (home: string) => {
+    const spec: LauncherSpec = {
+      program: node,
+      args: [entry, "serve", "--home", home],
+      kept: WINDOWS_KEPT,
+      values: { HOME: personHome, PATH: path, ...Object.fromEntries(carried), [SERVICE_ENV]: "1" },
+    };
+    const launcher = win32.join(home, LAUNCHER_FILE);
+    const args = launcherArgs(spec);
+    return { launcher, args, long: `"${launcher}" ${args.join(" ")}`.length > COMMAND_LINE_LIMIT };
+  };
+  if (launching(win32.resolve(asked)).long) {
+    throw new Refusal(
+      "This terminal's PATH is longer than a program Task Scheduler starts can be given; shorten it and install again.",
+      "unit-value",
+    );
+  }
+  if (left.length > 0 && !json) options.stdout.write(`${notCarriedLine(left)}\n`);
+  // Made private when missing, refused when another account could open or replace it, or reached
+  // through a link. From then on it is the folder's own full path, as Windows gives it through
+  // every folder on the way, short names spelled out: the launcher is removed later only at that.
+  const home = realpathSync.native((await checkWindowsHome(asked, "serve")).home);
+  const { launcher, args, long } = launching(home);
+  if (long) {
+    throw new Refusal(
+      "This terminal's PATH is longer than a program Task Scheduler starts can be given; shorten it and install again.",
+      "unit-value",
+    );
+  }
+  const want = taskXml(MARKER, { program: launcher, args, folder: personHome });
+  const launchers = options.launchers ?? windowsLaunchers();
+  const there = await launchers.look(launcher);
+  const theirs =
+    there.kind === "other"
+      ? there.what
+      : there.kind !== "file"
+        ? undefined
+        : !samePath(there.final, launcher)
+          ? "is reached through a link to another folder"
+          : there.links !== 1
+            ? "has more than one name"
+            : !there.ours || !there.current
+              ? "was not written by clawtrate-engine"
+              : !there.mine
+                ? "is owned by another account"
+                : undefined;
+  if (theirs !== undefined) {
+    throw new Refusal(`${launcher} ${theirs}; it is left as it is.`, "unit-not-ours");
+  }
+  const { name, found } = await tasks.look(want);
+  if (found.kind === "other") throw taskLeftAlone(name, found.what);
+  const waitMs = options.stopWaitMs ?? STOP_WAIT_MS;
+  const ask = () => answering(options, home);
+  const finish = (line: string): Promise<void> =>
+    finishWindows(options, tasks, name, { home, homeFlag, json }, line, notCarried);
+  const changed = (done: TaskDone): void => {
+    const error = notDone(done, name, waitMs);
+    if (error !== undefined) throw error;
+  };
+  if (found.kind === "ours" && found.same === true && there.kind === "file") {
+    // The same task: started when it is off or not running. One whose runs end on a taken port, its
+    // engine not answering, is started afresh and watched below.
+    const looping = taskEnded(found) === PORT_TAKEN_EXIT && (await ask()) === undefined;
+    const state = looping ? "stopped" : taskState(found);
+    const older = state === "running" ? await runningVersion(options, home) : undefined;
+    if (older?.version !== undefined && older.version !== options.version) {
+      changed(await tasks.restart(waitMs));
+      return finish(
+        `The task ${name} in Task Scheduler ran version ${older.version}; it is started again on ${options.version}.`,
+      );
+    }
+    if (state === "running") {
+      options.stdout.write(
+        json
+          ? jsonLine({ installed: true, running: true, unit: name, ...notCarried })
+          : `The engine is already installed as a service, as the task ${name} in Task Scheduler, and Task Scheduler says it is running.\n`,
+      );
+      return;
+    }
+    if ((await ask()) !== undefined) throw runningAlready(home);
+    changed(await tasks.start());
+    return finish(
+      state === "unloaded"
+        ? `The task ${name} in Task Scheduler was turned off; it is turned on and started.`
+        : `The task ${name} in Task Scheduler was not running; it is started again.`,
+    );
+  }
+  // The answering engine is the service's own only when the service runs on this home.
+  if ((await ask()) !== undefined) {
+    const servicesOwn =
+      found.kind === "ours" && taskHome(found.program) === home && found.state === TASK_RUNNING;
+    if (!servicesOwn) throw runningAlready(home);
+  }
+  if (moves !== undefined && !json) {
+    options.stdout.write(`The service runs on ${moves}; it moves to ${home}.\n`);
+  }
+  // A launcher built now is this install's own, and goes again, by its file index, if the task
+  // can't be put in place; one that was there stays.
+  let built: { final: string; id: string } | undefined;
+  if (there.kind === "none") {
+    const made = await launchers.build(launcher);
+    if (made === "taken") {
+      throw new Refusal(
+        `Something was put at ${launcher} while the engine built its launcher there; it is left as it is.`,
+        "unit-not-ours",
+      );
+    }
+    built = { final: made.final, id: made.id };
+    if (!samePath(made.final, launcher)) {
+      const gone = await launchers.remove(launcher, made.final, made.id);
+      const left = "removed" in gone ? "it is removed again" : `${made.final} ${gone.why}`;
+      throw new Refusal(
+        `${home} was reached through a link to another folder while the engine built its launcher; ${left}.`,
+        "unit-not-ours",
+      );
+    }
+  }
+  const ours = found.kind === "ours";
+  let done: TaskDone;
+  try {
+    done = await tasks.put(want, ours ? "update" : "create", waitMs);
+  } catch (error) {
+    // Whether the task was registered before the failure is not known: the launcher built now
+    // goes only when no task of ours names it.
+    if (built !== undefined && !(await namesLauncher(tasks, launcher))) {
+      await launchers.remove(launcher, built.final, built.id);
+    }
+    throw error;
+  }
+  const isRegistered = REGISTERED.includes(done);
+  if (!isRegistered && built !== undefined) {
+    await launchers.remove(launcher, built.final, built.id);
+  }
+  // The launcher the task ran before, in the home it left or of an older text, goes once nothing
+  // runs it: the change stopped its run first.
+  const before = ours ? found.program?.[0] : undefined;
+  const beforeHome = ours ? taskHome(found.program) : undefined;
+  const leftAlone =
+    isRegistered && before !== undefined && beforeHome !== undefined && !samePath(before, launcher)
+      ? await removeLauncher(launchers, beforeHome, before)
+      : undefined;
+  if (leftAlone !== undefined && !json) {
+    options.stdout.write(`${before} ${leftAlone}; it is left as it is.\n`);
+  }
+  changed(done);
+  return finish(
+    ours
+      ? `The task ${name} in Task Scheduler is rewritten.`
+      : `The service is the task ${name} in Task Scheduler.`,
+  );
+}
+
+/**
+ * Watches the task just started, for at most `watchMs`, as `watchStart` does: a run that ended with
+ * `PORT_TAKEN_EXIT` is a taken port, read from the log's end. Then says what was done.
+ */
+async function finishWindows(
+  options: ServiceOptions,
+  tasks: WindowsTasks,
+  name: string,
+  { home, homeFlag, json }: Omit<InstallHome, "moves">,
+  first: string,
+  notCarried: { notCarried?: string[] },
+): Promise<void> {
+  const until = Date.now() + (options.watchMs ?? PORT_WATCH_MS);
+  let found: TaskFound;
+  for (;;) {
+    ({ found } = await tasks.look());
+    const ended = taskEnded(found);
+    if (ended === LAUNCHER_EXIT.elevated) {
+      options.stdout.write(
+        json
+          ? jsonLine({
+              installed: true,
+              running: false,
+              unit: name,
+              ...notCarried,
+            })
+          : `${elevatedLine(name)}\n`,
+      );
+      return;
+    }
+    if (ended === PORT_TAKEN_EXIT) {
+      const taken = loggedTakenPort(home);
+      if (taken !== undefined) {
+        options.stdout.write(
+          json
+            ? jsonLine({
+                installed: true,
+                running: false,
+                unit: name,
+                refused: "port-in-use" satisfies RefusalReason,
+                port: taken,
+                ...notCarried,
+              })
+            : `The task ${name} in Task Scheduler can't start the engine. ${new PortTakenError(taken).message}\n`,
+        );
+        return;
+      }
+    }
+    const left = until - Date.now();
+    if (ended !== undefined || left <= 0 || (await answering(options, home)) !== undefined) break;
+    await sleep(Math.min(PORT_WATCH_STEP_MS, left));
+  }
+  if (json) {
+    options.stdout.write(
+      jsonLine({
+        installed: true,
+        running: taskState(found) === "running",
+        unit: name,
+        ...notCarried,
+      }),
+    );
+    return;
+  }
+  options.stdout.write(
+    [
+      first,
+      `The engine is starting in ${home}, with no window; its log is ${join(home, SERVICE_LOG)}.`,
+      `To let a device in, give the address a tunnel serves its port at, with: clawtrate-engine pair${homeFlag} --host <name>`,
+      "It runs while you are logged in to this computer, and Task Scheduler starts it again within a minute when it stops.",
+      "",
+    ].join("\n"),
+  );
+}
+
+function notInstalled(options: ServiceOptions, name: string, json: boolean): void {
+  options.stdout.write(
+    json
+      ? jsonLine({ installed: false, unit: name, removed: false })
+      : "The engine is not installed as a service.\n",
+  );
+}
+
+async function uninstallWindows(
+  options: ServiceOptions,
+  tasks: WindowsTasks,
+  { name, found }: TaskLook,
+  home: string,
+  json: boolean,
+): Promise<void> {
+  if (found.kind === "none") return notInstalled(options, name, json);
+  if (found.kind === "other") throw taskLeftAlone(name, found.what);
+  const waitMs = options.stopWaitMs ?? STOP_WAIT_MS;
+  const done = await tasks.remove(waitMs);
+  if (done === "stuck") {
+    throw new Error(
+      `The service could not be stopped, so the task ${name} is left as it is: it was still running ${Math.ceil(waitMs / 1000)} seconds after it was asked to stop.`,
+    );
+  }
+  const error = notDone(done, name, waitMs);
+  if (error !== undefined) throw error;
+  // Its launcher goes too, once nothing runs it; the home, its record and its bots stay.
+  const launcher = found.program?.[0];
+  const launcherHome = taskHome(found.program);
+  const why =
+    launcher !== undefined && launcherHome !== undefined
+      ? await removeLauncher(options.launchers ?? windowsLaunchers(), launcherHome, launcher)
+      : undefined;
+  if (json) {
+    options.stdout.write(
+      jsonLine({
+        installed: false,
+        unit: name,
+        removed: true,
+        ...(why !== undefined && { leftAlone: [launcher] }),
+      }),
+    );
+    return;
+  }
+  options.stdout.write(
+    [
+      `The service is stopped and the task ${name} is removed from Task Scheduler.`,
+      ...(why === undefined ? [] : [`${launcher} ${why}; it is left as it is.`]),
+      `The engine's home ${home} is left as it is, with its record and its bots.`,
+      "",
+    ].join("\n"),
+  );
+}
+
+async function statusWindows(
+  options: ServiceOptions,
+  { name, found }: TaskLook,
+  home: string,
+  repair: string,
+  json: boolean,
+): Promise<void> {
+  let state: ServiceState | undefined;
+  let unit: string;
+  const program = found.kind === "ours" ? found.program : undefined;
+  if (found.kind === "none") unit = "The engine is not installed as a service.";
+  else if (found.kind === "other") {
+    unit = `The task ${name} in Task Scheduler ${found.what === "denied" ? "can't be read" : "was not written by clawtrate-engine"}; the engine is not installed as a service.`;
+  } else if (found.actions !== 1 || taskHome(program) === undefined) {
+    unit = `The task ${name} in Task Scheduler can't be read; install again to repair it: ${repair}`;
+  } else {
+    const spec = taskSpec(program)!;
+    const shown = shownWindows([spec.program, ...spec.args]);
+    const missing = [program![0]!, spec.program, spec.args[0]!].find((each) => !existsSync(each));
+    if (missing !== undefined) {
+      unit = `The task ${name} in Task Scheduler is set to run ${shown}, but ${missing} is no longer there; install again to repair it: ${repair}`;
+    } else if (taskEnded(found) === LAUNCHER_EXIT.elevated) {
+      state = taskState(found);
+      unit = elevatedLine(name);
+    } else {
+      state = taskState(found);
+      unit = {
+        running: `The task ${name} in Task Scheduler runs ${shown}; Task Scheduler says it is running.`,
+        stopped: `The task ${name} in Task Scheduler runs ${shown}; Task Scheduler says it is not running, and starts it again within a minute. To start it now: ${repair}`,
+        unloaded: `The task ${name} in Task Scheduler is set to run ${shown}, but it is turned off. To turn it on: ${repair}`,
+        unknown: `The task ${name} in Task Scheduler is set to run ${shown}; Task Scheduler did not say whether it is running.`,
+      }[state];
+    }
+  }
+  if (json) {
+    options.stdout.write(
+      jsonLine({ installed: found.kind === "ours", running: state === "running", unit: name }),
+    );
+    return;
+  }
+  options.stdout.write(`${unit}\n${await engineLine(options, home)}\n`);
 }
