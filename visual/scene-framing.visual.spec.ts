@@ -48,7 +48,7 @@ async function opened(dialog: Locator) {
 const rowNames = (page: Page) =>
   sheet(page).locator(".ap-adjust-options .ap-adjust-row > span").allTextContents();
 
-test("a theme without a layout opens on Interface; Scene frames the preview and Cancel writes nothing", async ({
+test("a theme without a layout opens on Interface; Scene alone sets strength, frames the preview, and Cancel writes nothing", async ({
   page,
 }) => {
   await start(page);
@@ -56,7 +56,6 @@ test("a theme without a layout opens on Interface; Scene frames the preview and 
   await expect(tabs.getByRole("button")).toHaveText(["Scene", "Interface"]);
   await expect(tabs.getByRole("button", { pressed: true })).toHaveText("Interface");
   expect(await rowNames(page)).toEqual([
-    "Wallpaper",
     "Typeface",
     "Bubbles",
     "Spacing",
@@ -92,6 +91,9 @@ test("a theme without a layout opens on Interface; Scene frames the preview and 
   await sheet(page).getByText("Fine-tune the crop").click();
   const sliders = sheet(page).getByRole("slider");
   await expect(sliders).toHaveCount(3);
+  // Each value shows beside its slider, which already reads it out; the readout stays silent.
+  await expect(sheet(page).locator(".ap-adjust-crop output")).toHaveText(["16%", "84%", "40%"]);
+  await expect(sheet(page).getByRole("status")).toHaveCount(0);
   for (const [name, value] of [
     ["Left subject", "16"],
     ["Right subject", "84"],
@@ -108,7 +110,6 @@ test("a theme without a layout opens on Interface; Scene frames the preview and 
 
   await press(page, "Interface");
   expect(await rowNames(page)).toEqual([
-    "Wallpaper",
     "Typeface",
     "Bubbles",
     "Spacing",
@@ -196,6 +197,11 @@ test("a saved layout frames the chat with the scene choices, survives reload, an
     await expect(frame).toBeVisible();
     await expect(chat(page).locator(".chat-landscape > canvas")).toBeHidden();
     await expect(frame.locator(".scene-side")).toHaveCount(2);
+    // The wide crop draws light on water out along the water, more than the close-up does.
+    await expect(frame.locator(".scene-left .scene-ground")).toHaveCSS(
+      "filter",
+      /url\("#scene-water[^"]*-wide"\)/,
+    );
     await expect(html(page)).toHaveAttribute("data-scene-frame", "right");
     await expect(html(page)).toHaveAttribute("data-scene-shot", "wide");
     expect(

@@ -333,7 +333,7 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
                         value={layout[key]}
                         onChange={(e) => chooseLayout({ ...layout, [key]: Number(e.target.value) })}
                       />
-                      <output>{layout[key]}%</output>
+                      <output aria-hidden="true">{layout[key]}%</output>
                     </label>
                   ),
                 )}
@@ -354,7 +354,7 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
             </>
           ) : (
             <>
-              {LOOK_FIELDS.filter((field) => field !== "depth" || !theme.layout).map((field) => (
+              {LOOK_FIELDS.filter((field) => field !== "depth").map((field) => (
                 <LookRow key={field} field={field} look={look} choose={chooseLook} />
               ))}
               {presentation &&

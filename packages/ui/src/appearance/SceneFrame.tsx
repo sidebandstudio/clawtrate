@@ -1,4 +1,12 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  memo,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { pictureUrl } from "./layout.ts";
 import "./scene-frame.css";
 
@@ -61,6 +69,7 @@ function Side({ side }: { side: "left" | "right" }) {
 export const SceneFrame = memo(function SceneFrame({ picture }: { picture: string | undefined }) {
   const url = pictureUrl(picture);
   const ref = useRef<HTMLDivElement>(null);
+  const water = "scene-water" + useId().replace(/[^a-zA-Z0-9-]/g, "");
   useLayoutEffect(() => {
     const frame = ref.current;
     const holder = frame?.parentElement?.closest<HTMLElement>(".conversation, .ap-sample") ?? frame;
@@ -70,7 +79,33 @@ export const SceneFrame = memo(function SceneFrame({ picture }: { picture: strin
   }, [url]);
   if (!url) return null;
   return (
-    <div ref={ref} className="scene-frame" aria-hidden="true" inert>
+    <div
+      ref={ref}
+      className="scene-frame"
+      aria-hidden="true"
+      inert
+      style={
+        {
+          "--scene-water": `url(#${water})`,
+          "--scene-water-wide": `url(#${water}-wide)`,
+        } as CSSProperties
+      }
+    >
+      {/* Drawn out along the water only; the picture stays opaque to the crop's edge. */}
+      <svg className="scene-filters" width="0" height="0" focusable="false">
+        <filter id={water} x="0" y="0" width="1" height="1">
+          <feGaussianBlur stdDeviation="5 0.6" edgeMode="duplicate" />
+          <feComponentTransfer>
+            <feFuncA type="linear" slope="8" />
+          </feComponentTransfer>
+        </filter>
+        <filter id={water + "-wide"} x="0" y="0" width="1" height="1">
+          <feGaussianBlur stdDeviation="16 1.2" edgeMode="duplicate" />
+          <feComponentTransfer>
+            <feFuncA type="linear" slope="8" />
+          </feComponentTransfer>
+        </filter>
+      </svg>
       <div className="scene-periphery" />
       <div className="scene-horizon" />
       <Side side="left" />

@@ -56,17 +56,16 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
       const press = (name: string) => sheet.getByRole("button", { name, exact: true }).click();
 
       await adjust.click();
+      await press("Scene");
       await forget(page);
-      for (const value of [
-        "Quiet",
-        "Quiet",
-        "Mono",
-        "Soft",
-        "Compact",
-        "Glass",
-        "Framed",
-        "Tint",
-      ]) {
+      for (const value of ["Quiet", "Quiet"]) {
+        await press(value);
+        expect.soft(await felt(page), value).toEqual(["align"]);
+        await forget(page);
+      }
+      await press("Interface");
+      await forget(page);
+      for (const value of ["Mono", "Soft", "Compact", "Glass", "Framed", "Tint"]) {
         await press(value);
         expect.soft(await felt(page), value).toEqual(["align"]);
         await forget(page);
