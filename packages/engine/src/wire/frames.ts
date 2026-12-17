@@ -77,8 +77,8 @@ export interface Message {
   /** The bot whose agent sent it with `message_bot`; null for anyone else's. */
   fromBot: string | null;
   /**
-   * On a bot's reply that came back to the task whose `message_bot` call started its task: that
-   * task, where the reply was written. Absent on every other message.
+   * The task where a returned reply or file was written, for both another bot's reply and
+   * a result this bot handed to a task of its own.
    */
   fromTask?: string;
   /** A file a bot's agent handed over with it, read with `task.file`. */

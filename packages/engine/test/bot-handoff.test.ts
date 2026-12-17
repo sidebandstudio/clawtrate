@@ -9,6 +9,7 @@ import {
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -139,7 +140,7 @@ async function engine(ada: AgentAdapter, bo: AgentAdapter) {
   };
   const task = async (botId: string) =>
     made(await command(peer, "task.create", { botId, title: "Launch" }));
-  return { peer, adaId, boId, shown, settled, task };
+  return { home, engineId: started.engineId, peer, adaId, boId, shown, settled, task };
 }
 
 /** What a prompt hands over, between its marks. */
@@ -152,6 +153,201 @@ const handedIn = (prompt: string | undefined): string | undefined => {
 };
 
 const BRIEF = "What is six times seven? Answer with the number.";
+
+const delegate = (handoff: "here" | "task"): ScriptStep => ({
+  type: "tool",
+  id: "start",
+  tool: "start_task",
+  input: { handoff, message: BRIEF },
+});
+
+describe("a request handed to a task of the same bot", () => {
+  it("F-587: ends the starting turn and delivers one complete answer without a second turn", async () => {
+    const result = "The answer is 42. " + "Long report. ".repeat(1700) + "End of report.";
+    const ada = agent([
+      [[say("I'll start that task."), delegate("here"), say("A second draft.")]],
+      [[say("Progress only."), say(result)], [say("A later, separate answer.")]],
+      [[say("Following up.")]],
+    ]);
+    const e = await engine(ada.adapter, agent([]).adapter);
+    const taskId = await e.task(e.adaId);
+    await command(e.peer, "message.send", {
+      taskId,
+      text: "Start a task and put the answer here.",
+    });
+    const source = await e.settled(taskId, 1);
+    expect(source.turns).toMatchObject([{ status: "finished" }]);
+    expect(source.items).toMatchObject([
+      { engineTool: "start_task", status: "completed", startedTaskId: expect.any(String) },
+    ]);
+    const child = String((source.items as Frame[])[0]!.startedTaskId);
+    const task = await e.settled(child, 1);
+    expect(task.messages).toMatchObject([
+      { text: BRIEF },
+      { text: "Progress only." },
+      { text: result },
+    ]);
+    expect(ada.prompts).toHaveLength(2);
+    expect(ada.opened[1]!.instructions).toContain("started by the bot Ada");
+    expect(ada.prompts[1]).toContain("Clawtrate delivers your final answer");
+    await command(e.peer, "message.send", { taskId: child, text: "For this task only." });
+    await e.settled(child, 2);
+    const after = await e.shown(taskId);
+    expect(after.turns).toHaveLength(1);
+    expect(after.messages).toMatchObject([
+      { role: "person" },
+      { text: "I'll start that task." },
+      { text: result, role: "bot", status: "whole", fromTask: child, turnId: null },
+    ]);
+    await command(e.peer, "message.send", { taskId, text: "Explain the answer." });
+    await e.settled(taskId, 2);
+    expect(ada.prompts[3]).toContain("already been delivered");
+    expect(ada.prompts[3]).toContain(child);
+    expect(ada.prompts[3]).toContain("The answer is 42.");
+    expect(ada.prompts[3]!.split("The answer is 42.")).toHaveLength(2);
+    expect(ada.prompts[3]).not.toContain("A later, separate answer.");
+  });
+
+  for (const [kind, steps] of [
+    [
+      "marked parts",
+      [
+        { type: "say", pieces: ["First section."], phase: "partial_answer" },
+        { type: "say", pieces: ["Working."], phase: "commentary" },
+        { type: "say", pieces: ["Last section."], phase: "final_answer" },
+      ],
+    ],
+    [
+      "blocks of the final response",
+      [
+        { type: "say", pieces: ["Working."], responseId: "first" },
+        { type: "say", pieces: ["First section."], responseId: "second" },
+        { type: "say", pieces: ["Last section."], responseId: "second" },
+      ],
+    ],
+  ] as const) {
+    it(`F-587: returns all ${kind} and skips progress`, async () => {
+      const ada = agent([[[delegate("here")]], [steps]]);
+      const e = await engine(ada.adapter, agent([]).adapter);
+      const taskId = await e.task(e.adaId);
+      await command(e.peer, "message.send", {
+        taskId,
+        text: "Have a task write the report and send it here.",
+      });
+      const source = await e.settled(taskId, 1);
+      const child = String((source.items as Frame[])[0]!.startedTaskId);
+      await e.settled(child, 1);
+      expect((await e.shown(taskId)).messages).toMatchObject([
+        { role: "person" },
+        { text: "First section.\n\nLast section.", fromTask: child },
+      ]);
+    });
+  }
+
+  for (const end of [
+    { type: "end", outcome: "stopped" },
+    { type: "end", outcome: "failed", failure: { kind: "other", message: "Could not finish." } },
+    { type: "end", outcome: "finished" },
+  ] as const) {
+    it(`leaves progress in the task when its turn is ${end.outcome} without an answer`, async () => {
+      const ada = agent([
+        [[delegate("here"), say("Duplicate.")]],
+        [[{ type: "say", pieces: ["Starting."], phase: "commentary" }, end]],
+      ]);
+      const e = await engine(ada.adapter, agent([]).adapter);
+      const taskId = await e.task(e.adaId);
+      await command(e.peer, "message.send", {
+        taskId,
+        text: "Give this job to a task and return the result.",
+      });
+      const source = await e.settled(taskId, 1);
+      const child = String((source.items as Frame[])[0]!.startedTaskId);
+      expect((await e.settled(child, 1)).turns).toMatchObject([{ status: end.outcome }]);
+      expect((await e.shown(taskId)).messages).toMatchObject([{ role: "person" }]);
+      expect(ada.prompts).toHaveLength(2);
+    });
+  }
+
+  it("F-587: carries the request's attachment and returns an independent file with the result", async () => {
+    const ada = agent([
+      [[delegate("here"), say("I did it again.")]],
+      [
+        [
+          {
+            type: "tool",
+            tool: "send_file",
+            id: "doc",
+            input: { path: "report.txt", caption: "Report" },
+          },
+          say("[Ready](report.txt)"),
+        ],
+      ],
+    ]);
+    const e = await engine(ada.adapter, agent([]).adapter);
+    const taskId = await e.task(e.adaId);
+    writeFileSync(join(e.home, "bots", e.adaId, "report.txt"), "The result");
+    const call = async (kind: string, payload: Frame) => {
+      const id = `f-${++ids}`;
+      e.peer.send({ t: kind === "task.file" ? "read" : "call", id, kind, payload });
+      const answer = await until(e.peer, (frame) => frame.t === "answer" && frame.id === id);
+      expect(answer.ok).toBe(true);
+      return answer.value as Frame;
+    };
+    const bytes = Buffer.from("Source material");
+    const { uploadId } = await call("file.put.begin", {
+      taskId,
+      name: "notes.txt",
+      size: bytes.length,
+    });
+    await call("file.put.piece", { uploadId, offset: 0, bytes: bytes.toString("base64") });
+    const { fileId } = await call("file.put.end", { uploadId });
+    await command(e.peer, "message.send", {
+      taskId,
+      text: "Start a task and send the report here.",
+      files: [fileId],
+    });
+    const source = await e.settled(taskId, 1);
+    const child = String((source.items as Frame[])[0]!.startedTaskId);
+    const task = await e.settled(child, 1);
+    const [brief, output] = task.messages as Frame[];
+    const copy = (brief!.files as Frame[])[0]!;
+    expect(copy.id).not.toBe(fileId);
+    expect(await call("task.file", { taskId: child, fileId: copy.id, offset: 0 })).toMatchObject({
+      name: "notes.txt",
+      bytes: bytes.toString("base64"),
+    });
+    expect(ada.prompts[1]).toContain("notes.txt");
+    const after = await e.shown(taskId);
+    expect(after.messages).toMatchObject([
+      { role: "person" },
+      { role: "bot", text: "Report", fromTask: child, file: { name: "report.txt" } },
+      { fromTask: child },
+    ]);
+    const file = (after.messages as Frame[])[1]!.file as Frame;
+    expect(file.id).not.toBe((output!.file as Frame).id);
+    expect((after.messages as Frame[])[2]!.text).toBe(
+      `[Ready](clawtrate://file/${e.engineId}/${taskId}/${file.id})`,
+    );
+    await command(e.peer, "task.delete", { taskId: child });
+    expect(await call("task.file", { taskId, fileId: file.id, offset: 0 })).toMatchObject({
+      bytes: Buffer.from("The result").toString("base64"),
+    });
+  });
+
+  it("F-587: leaves a task-only answer in that task and also ends the starting turn", async () => {
+    const ada = agent([[[delegate("task"), say("A duplicate answer.")]], [[say("Only here.")]]]);
+    const e = await engine(ada.adapter, agent([]).adapter);
+    const taskId = await e.task(e.adaId);
+    await command(e.peer, "message.send", { taskId, text: "Give this job to a task." });
+    const source = await e.settled(taskId, 1);
+    const child = String((source.items as Frame[])[0]!.startedTaskId);
+    expect((await e.settled(child, 1)).messages).toMatchObject([
+      { text: BRIEF },
+      { text: "Only here." },
+    ]);
+    expect((await e.shown(taskId)).messages).toMatchObject([{ role: "person" }]);
+  });
+});
 
 describe("a task one bot starts on another", () => {
   it("opens with the sender's brief and none of its conversation; the reply comes back to the sender as a brief, with the task it came from", async () => {

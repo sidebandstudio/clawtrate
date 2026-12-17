@@ -8,6 +8,7 @@ import { BOT_MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/sche
 import type { CheckIn } from "../checkins/state.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
+import { TASK_ONLY } from "../turns/task-result.ts";
 import {
   checkedMessage,
   lateReply,
@@ -20,6 +21,7 @@ import { MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 import { shownName } from "../bots/index.ts";
 import { isClosedTo } from "../bots/bot.ts";
 import { servedType } from "./send-file.ts";
+import { copyFiles } from "./put.ts";
 
 /**
  * A task a tool started is one deeper than the task that started it, whichever bot each is of; a
@@ -251,6 +253,17 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       if (source.status !== "running" || source.stopRequested) return { refused: TURN_STOPPED };
     }
     const fromBot = botId === by.botId ? undefined : by.botId;
+    const handoff = command.payload.handoff;
+    if (
+      handoff !== undefined &&
+      ((handoff !== "here" && handoff !== "task") ||
+        tool !== "start_task" ||
+        source === undefined ||
+        parent.botId !== botId ||
+        fromBot !== undefined ||
+        !state.sentByClient(source.messageId))
+    )
+      return { refused: "Only the person's request can be handed to a task of your own." };
     // Only a new task is refused: one started before, and its reply, go on.
     if (fromBot !== undefined && isClosedTo(target.closedTo, fromBot)) {
       return { refused: `You can't message ${target.name}.` };
@@ -264,15 +277,23 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     // A call that does not wait has the reply come back, unless the turn making it answers a reply
     // that came back: two bots never answer each other's replies on and on.
     const answering = source && state.message(source.messageId)?.fromTask !== undefined;
-    const replyBack = tool === "message_bot" && command.payload.replyBack === true && !answering;
+    const replyBack =
+      handoff === "here" ||
+      (tool === "message_bot" && command.payload.replyBack === true && !answering);
     const taskId = newId();
     const named = words(title);
-    // Checked as every message is; a tool's carries no file and links no task.
+    // A handoff carries only the files on the very request the turn is answering.
+    // The caller cannot supply ids or extend another task's linked-task access.
     const checked = checkedMessage(state, taskId, { text: body });
     if ("refused" in checked) return checked;
-    const sent = sendToTask(state, taskId, checked.body, newId);
+    const files =
+      handoff !== undefined && source
+        ? state.message(source.messageId)?.files.map((file) => ({ ...file, from: file.id }))
+        : undefined;
+    const sent = sendToTask(state, taskId, checked.body, newId, files?.length ? { files } : {});
     const [message, ...rest] = sent.events;
     if (message === undefined) throw new Error("A sent message has its event.");
+    if (files?.length) message.payload.copiedFromTask = parent.id;
     const events: NewEvent[] = [
       { kind: "task.created", taskId, payload: { botId, title: "" } },
       {
@@ -290,6 +311,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
                 tool,
                 to: botId,
                 firstTurnId: message.payload.startsTurn,
+                ...(handoff && { handoff }),
                 ...(replyBack ? { replyBack } : {}),
               }),
         },
@@ -468,7 +490,7 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       String(tool),
       String(to),
       typeof firstTurnId === "string" ? firstTurnId : null,
-      replyBack === true ? 1 : 0,
+      replyBack === true ? 1 : event.payload.handoff === "task" ? TASK_ONLY : 0,
     );
   },
   "file.linked"(db, event) {
@@ -488,8 +510,8 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       hash: string;
     };
     db.prepare(
-      `INSERT INTO messages (id, task_id, role, text, status, turn_id, file_json, created_at, ordinal)
-       VALUES (?, ?, 'bot', ?, 'whole', ?, ?, ?, ?)`,
+      `INSERT INTO messages (id, task_id, role, text, status, turn_id, file_json, created_at, ordinal, from_task)
+       VALUES (?, ?, 'bot', ?, 'whole', ?, ?, ?, ?, ?)`,
     ).run(
       messageId,
       event.taskId,
@@ -502,20 +524,25 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       ),
       event.occurredAt,
       ordinal,
+      typeof event.payload.fromTask === "string" ? event.payload.fromTask : null,
     );
-    db.prepare(
-      `INSERT INTO files (id, task_id, message_id, name, type, size, hash, created_at)
+    if (event.payload.copies) {
+      copyFiles(db, event);
+    } else {
+      db.prepare(
+        `INSERT INTO files (id, task_id, message_id, name, type, size, hash, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      file.id,
-      event.taskId,
-      messageId,
-      file.name,
-      file.type,
-      file.size,
-      hash,
-      event.occurredAt,
-    );
+      ).run(
+        file.id,
+        event.taskId,
+        messageId,
+        file.name,
+        file.type,
+        file.size,
+        hash,
+        event.occurredAt,
+      );
+    }
     const changed = db
       .prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?")
       .run(event.occurredAt, event.sequence, event.taskId);
