@@ -6,7 +6,7 @@
 // The canvases are decoration; the words are real text.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { CloseIcon, ExpandIcon } from "../../icons.tsx";
+import { CloseIcon } from "../../icons.tsx";
 import { ScenePreview, usePreviewPhoto } from "../ScenePreview.tsx";
 import type { ThemeColours, ThemeDesignerHost } from "./host.ts";
 import {
@@ -244,7 +244,17 @@ function Artwork({ name, photo }: { name: string; photo: string }) {
         aria-label="View full artwork"
         onClick={() => dialog.current?.showModal()}
       >
-        <ExpandIcon />
+        <svg
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          fill="none"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M4 9V5q0-1 1-1h4m6 0h4q1 0 1 1v4m0 6v4q0 1-1 1h-4m-6 0H5q-1 0-1-1v-4" />
+        </svg>
       </button>
       <dialog
         className="td-artwork"
@@ -332,10 +342,14 @@ export function DesignerHeader({
   return (
     <div
       className="td-header"
+      data-photo={photo ? (preview?.layout?.shot ?? "close") : undefined}
       data-phase={phase}
       data-motion={moving ? "moving" : "still"}
       data-tall={fresh || !!source?.wallpaper || undefined}
     >
+      {photo && preview?.layout?.shot === "wide" && (
+        <img className="td-wide-sky" alt="" draggable={false} src={photo} />
+      )}
       {photo ? (
         <img
           className="ap-print"
@@ -343,9 +357,12 @@ export function DesignerHeader({
           draggable={false}
           src={photo}
           style={{
-            objectPosition: preview?.layout
-              ? `50% ${Math.max(0, preview.layout.heightFocus - 38)}%`
-              : "center",
+            objectPosition:
+              preview?.layout?.shot === "wide"
+                ? "right center"
+                : preview?.layout
+                  ? `50% ${Math.max(0, preview.layout.heightFocus - 38)}%`
+                  : "center",
           }}
         />
       ) : preview && !preview.wallpaper ? (

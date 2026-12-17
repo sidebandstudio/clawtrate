@@ -149,6 +149,11 @@ test("a later selection keeps the finished illustration in its own gallery entry
   await saved.click();
   const header = card.locator(".td-header");
   await expect(header.getByRole("button", { name: "View full artwork" })).toBeVisible();
+  await expect(header.locator(".ap-print")).toHaveCSS("object-position", "100% 50%");
+  await expect(header.locator(".td-wide-sky")).toHaveAttribute(
+    "src",
+    (await header.locator(".ap-print").getAttribute("src"))!,
+  );
   await expect(card.getByText(/Artwork edits share this illustration with OpenAI/)).toBeVisible();
   await ask(card, "Move the moon");
   await page.getByRole("button", { name: "Use Ocean", exact: true }).click();

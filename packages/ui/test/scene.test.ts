@@ -14,6 +14,35 @@ import {
 } from "../src/appearance/scene.ts";
 import { statusOf } from "../src/appearance/designer/progress.ts";
 
+it("keeps Clawtrate first and gives Sundown and Downtown their own scenes in both appearances", () => {
+  expect(THEMES.map((theme) => theme.id)).toEqual([
+    "clawtrate",
+    "sundown",
+    "iris",
+    "ocean",
+    "grove",
+    "ember",
+    "downtown",
+    "blossom",
+    "moonrise",
+    "lagoon",
+    "solstice",
+    "graphite",
+    "orchid",
+    "afterglow",
+  ]);
+  const coast = THEMES[1]!;
+  const city = THEMES[6]!;
+  for (const mode of ["light", "dark"] as const) {
+    expect(landscape(coast, mode).scene).toBe("cape");
+    expect(landscape(city, mode).scene).toBe("city");
+  }
+  expect(coast.dark).toMatchObject({ canvas: "#15141b", accent: "#ffb589", second: "#ad87de" });
+  expect(coast.light).toMatchObject({ canvas: "#fff9f4", accent: "#ab4626", message: "#ffbe91" });
+  expect(city.dark).toMatchObject({ canvas: "#100f1b", accent: "#fff33d", second: "#09ebfc" });
+  expect(city.light).toMatchObject({ canvas: "#faf9ef", accent: "#3a398a", message: "#fff168" });
+});
+
 it("keeps a theme's scene and seed across light and dark, even if its name suggests a different scene", () => {
   const base = { ...THEMES[0]!, id: "saved", name: "Northern Lights" };
   expect(landscape(base, "dark").scene).toBe("aurora");

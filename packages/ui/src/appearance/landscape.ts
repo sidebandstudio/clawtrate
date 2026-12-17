@@ -17,6 +17,8 @@ const gallery: Record<string, Colours> = {
     "#18535e",
     "#092336",
   ],
+  sundown: ["cape", "#282142", "#c76575", "#ffbd7c", "#fff3c8", "#985574", "#493656", "#171730"],
+  downtown: ["city", "#12102b", "#49338b", "#ff3975", "#fff33d", "#37328b", "#292153", "#0b0a1d"],
   ocean: ["alpine", "#112e62", "#387fc9", "#a6dbfc", "#fff7df", "#548ccb", "#245482", "#122746"],
   iris: ["night", "#241950", "#886ec6", "#eab4ec", "#fff0fd", "#906aba", "#50398a", "#231747"],
   grove: ["pines", "#0c3538", "#459881", "#e6edb6", "#fff7cc", "#609b75", "#285b55", "#102f31"],
@@ -45,7 +47,7 @@ const fallback: Scene[] = [
 const subjects: [Scene, RegExp][] = [
   [
     "city",
-    /\b(city|cities|neon|skyline|avenue|electric|district|cyber\w*|blue hour|drive|arcade|circuit|phosphor|tokyo)\b/i,
+    /\b(city|cities|downtown|neon|skyline|avenue|electric|district|cyber\w*|blue hour|drive|arcade|circuit|phosphor|tokyo)\b/i,
   ],
   ["aurora", /\b(aurora|northern lights|polar|arctic)\b/i],
   ["desert", /\b(desert|dunes?|fire|sandstone|canyon|terracotta|embers?)\b/i],

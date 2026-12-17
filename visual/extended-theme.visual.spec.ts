@@ -459,3 +459,19 @@ test("Undo removes the local picture and shows the previous theme's scene again"
   await expect(wallpaper(page)).toBeVisible();
   await expect(page.locator(".chat-landscape")).toHaveAttribute("data-contrast", "quiet");
 });
+
+for (const mode of ["light", "dark"] as const) {
+  test(`Sundown and Downtown keep a checked scene behind the chat in ${mode} mode`, async ({
+    page,
+  }) => {
+    await openFixture(page, scene, mode);
+    for (const name of ["Sundown", "Downtown"]) {
+      await appearance(page);
+      await page.getByRole("button", { name: `Use ${name}`, exact: true }).click();
+      await page.keyboard.press("Escape");
+      await expect(page.locator("html")).toHaveAttribute("data-palette", name.toLowerCase());
+      await expect(wallpaper(page)).toBeVisible();
+      await expect(page.locator(".chat-landscape")).toHaveAttribute("data-contrast", "original");
+    }
+  });
+}

@@ -18,6 +18,15 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.name === "phone"))
       page,
     }) => {
       const header = await openGallery(page);
+      await expect(header.locator("strong")).toHaveCSS("font-weight", "600");
+      for (const [name, subject] of [
+        ["Sundown", "cape"],
+        ["Downtown", "city"],
+      ] as const) {
+        const button = page.getByRole("button", { name: `Use ${name}`, exact: true });
+        await button.scrollIntoViewIfNeeded();
+        await expect(button.locator("canvas")).toHaveAttribute("data-scene", subject);
+      }
       const ocean = page.getByRole("button", { name: "Use Ocean", exact: true });
       const prompt = page.getByRole("textbox", { name: "Describe a theme" });
       await prompt.fill("save this draft");
@@ -75,6 +84,8 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.name === "phone"))
         }),
       ).toBeLessThanOrEqual(256);
       const enlarge = header.getByRole("button", { name: "View full artwork" });
+      await expect(header.locator("img.ap-print")).toHaveCSS("object-fit", "cover");
+      await expect(header.locator("img.ap-print")).toHaveCSS("object-position", "50% 2%");
       const dialog = page.getByRole("dialog", { name: "My wallpaper artwork" });
       for (const close of ["Escape", "backdrop", "Close"]) {
         await enlarge.click();

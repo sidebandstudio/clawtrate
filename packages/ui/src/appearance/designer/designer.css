@@ -74,7 +74,9 @@
   display: flex;
   align-items: center;
   overflow: hidden;
-  height: clamp(147px, calc(22cqi + 8px), 186px);
+  /* Frame and type follow the whole card, including its padding and border. */
+  --td-card-width: calc(100cqi + 2 * (var(--td-pad-x) + 1px));
+  height: clamp(147px, calc(0.22 * var(--td-card-width)), 186px);
   margin: calc(-1 * var(--td-pad-top)) calc(-1 * var(--td-pad-x)) 13px;
   /* The card's top corners, inside its border. */
   border-radius: calc(var(--td-radius) - 1px) calc(var(--td-radius) - 1px) 0 0;
@@ -103,12 +105,37 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
-  /* Even a white photograph needs to leave the full title legible. */
-  background: linear-gradient(90deg, #030c10ee, #071014a6 54%, transparent 66%);
+  background: linear-gradient(90deg, #050611ed, #050611bc 30%, #05061175 47%, transparent 69%);
+}
+.td-header[data-photo]::after {
+  background:
+    linear-gradient(90deg, #030c10fa, #051016ed 22%, #07101420 71%, transparent),
+    linear-gradient(0deg, #03101459, transparent 40%);
+}
+.td-header[data-photo] .td-scope {
+  opacity: 1;
+  text-shadow: 0 1px 4px #0007;
+}
+/* For a wide composition show the whole subject on the right, with a wash
+   from its own sky behind the title. */
+.td-wide-sky {
+  position: absolute;
+  top: 0;
+  left: -99.4%;
+  width: 455%;
+  max-width: none;
+  height: auto;
+  pointer-events: none;
+}
+.td-header[data-photo="wide"] > .ap-print {
+  left: auto;
+  width: auto;
+  max-width: 100%;
+  mask-image: linear-gradient(90deg, transparent, #0008 24%, black 44%);
 }
 
 .td-header[data-tall] {
-  height: clamp(147px, calc(27cqi + 10px), 232px);
+  height: clamp(147px, calc(0.27 * var(--td-card-width)), 232px);
 }
 .td-art-controls {
   position: absolute;
@@ -244,9 +271,10 @@
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  font-size: clamp(26px, 4.4cqi, 38px);
-  font-weight: 550;
-  line-height: 1.15;
+  font-size: clamp(26px, calc(0.044 * var(--td-card-width)), 38px);
+  font-weight: 600;
+  letter-spacing: -0.026em;
+  line-height: 1.1;
   text-wrap: balance;
   overflow-wrap: anywhere;
   text-shadow: 0 1px 2px #0001;

@@ -74,7 +74,10 @@ for (const size of [WIDE, PHONE]) {
           theme === "dark" ? "Dark" : "Light",
         );
         const cards = settings.getByRole("list", { name: "Themes" }).getByRole("listitem");
-        await expect(cards).toHaveCount(12);
+        await expect(cards).toHaveCount(14);
+        await expect(cards.nth(1)).toContainText("Sundown");
+        await expect(cards.nth(5)).toContainText("Ember");
+        await expect(cards.nth(6)).toContainText("Downtown");
         await expect(
           settings.getByRole("button", { name: "Use Clawtrate", exact: true }),
         ).toHaveAttribute("aria-pressed", "true");
