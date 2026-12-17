@@ -41,7 +41,6 @@ import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
 import { READ_SCOPE } from "../../../packages/core/src/scopes.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import { createAttached } from "../src/attached.ts";
-import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import type { ChatMenuButton } from "../src/components/ChatMenuButton.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
@@ -952,25 +951,20 @@ describe("leaving the chat on the engine (F-113, F-303)", () => {
 describe("the keyboard and the chat's line while an engine's question is open (F-303, F-292)", () => {
   it("F-303: the question, composer and Send rise together above the keyboard outside the transcript", async () => {
     const drawn = await (await askedOnEngine()).draw();
-    const padding = drawn.renderer.root.findByType(KeyboardPadding)
-      .children[0] as ReactTestInstance;
     const field = one(drawn, "composer-field");
     await act(async () => {
-      padding.props.onLayout(layout(700, 144));
       field.props.onFocus();
       field.props.onChangeText("Coast weekend");
     });
-    await act(async () => {
-      for (const show of native.keyboard)
-        show({
-          endCoordinates: { screenX: 0, screenY: 508, width: 390, height: 336 },
-          duration: 0,
-          easing: "keyboard",
-        });
-    });
-    expect(padding.props.style[1].paddingBottom.value).toBe(336);
+    const riding = drawn.renderer.root.findAll(
+      (node) =>
+        (node.type as string) === "KeyboardStickyView" && within(node, "composer-field").length > 0,
+    );
+    // The keyboard carries the composer up; risen, it sits on the keyboard, not the home bar's inset.
+    expect(riding).toHaveLength(1);
+    expect(riding[0]!.props.offset).toEqual({ opened: 0 });
     for (const id of ["answer-bar", "composer-field", "send"]) {
-      expect(within(padding, id)).toHaveLength(1);
+      expect(within(riding[0]!, id)).toHaveLength(1);
       expect(within(one(drawn, "transcript"), id)).toHaveLength(0);
     }
   });
@@ -1469,7 +1463,8 @@ describe("a task's files on iPhone, on the engine", () => {
     expect(sheet).toHaveBeenCalledTimes(2);
     expect(remove.mock.calls).toEqual([["file"], ["file"]]);
     scroll.scrollTo.mockClear();
-    const chat = transcript.parent!.parent!;
+    let chat = transcript.parent!;
+    while (chat.props.accessibilityElementsHidden === undefined) chat = chat.parent!;
     expect(chat.props.accessibilityElementsHidden).toBe(true);
     await back(drawn, "this task's files");
     await back(drawn, "chat");

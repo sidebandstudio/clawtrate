@@ -887,8 +887,12 @@ describe("the list and the chip, on the phone, on the engine", () => {
     const { drawn } = await onEngine();
     await focus(drawn);
     await slash(drawn);
-    const avoiding = drawn.renderer.root.findByType(KeyboardPadding);
-    expect(avoiding.findAll((node) => node.props.testID === "composer-menu").length).toBe(1);
+    const [riding] = drawn.renderer.root.findAll(
+      (node) =>
+        (node.type as string) === "KeyboardStickyView" &&
+        node.findAll((inside) => inside === field(drawn)).length > 0,
+    );
+    expect(riding!.findAll((node) => node.props.testID === "composer-menu").length).toBe(1);
     expect(one(drawn, "composer-menu-list").props.style).toEqual({
       maxHeight: menuMaxHeight(844),
     });

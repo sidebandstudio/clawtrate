@@ -1,12 +1,13 @@
 // The chat's list and the keyboard's views in the unit tests. The list draws every row, in order,
-// in a scroll view the test lays out as it would the screen, its props on the scroll view for the
-// test to read; what the chat asks of the list goes to the scroll view's own methods. The list
-// places no row of its own, so each row is where its layout says. The keyboard's views are plain.
+// in a scroll view the test lays out as it would the screen, its props, rows included, on the
+// scroll view for the test to read; what the chat asks of the list goes to the scroll view's own
+// methods. The list places no row of its own, so each row is where its layout says. The
+// keyboard's views are plain.
 
 import { createElement, Fragment, type ReactNode, type Ref } from "react";
 
 type Scroller = {
-  scrollTo?: (to: { y: number; animated?: boolean }) => void;
+  scrollTo?: (to: { y: number; animated?: boolean | undefined }) => void;
   scrollToEnd?: (options?: { animated?: boolean }) => void;
 };
 
@@ -25,14 +26,12 @@ export function legendListKeyboard() {
     // No hooks, so a test that draws the chat by hand draws it too.
     KeyboardAwareLegendList({
       ref,
-      data,
-      renderItem,
-      keyExtractor,
       ListHeaderComponent,
       ListFooterComponent,
       extraData: _extraData,
       ...props
     }: ListProps) {
+      const { data, renderItem, keyExtractor } = props;
       let view: Scroller | null = null;
       const list = {
         scrollToOffset: ({ offset, animated }: { offset: number; animated?: boolean }) =>

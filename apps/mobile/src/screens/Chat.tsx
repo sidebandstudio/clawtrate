@@ -979,7 +979,7 @@ export function Chat({
     duo && stacked(fontScale) && keyboardHeight > 0 && windowHeight - keyboardHeight < 480;
   // Where each row sits in its cell of the list, and the reader's place among the rows.
   const boxes = useRef(new Map<string, { y: number; height: number }>());
-  const extent = useRef({ view: 0, content: 0 });
+  const extent = useRef({ top: 0, width: 0, view: 0, content: 0 });
   const place = useRef<ReadingPlace | null>(null);
   const scrollY = useRef(0);
 
@@ -2123,8 +2123,29 @@ export function Chat({
             if (reduce) setRinged(null);
           }}
           onLayout={({ nativeEvent }) => {
-            setViewHeight(nativeEvent.layout.height);
-            extent.current = { ...extent.current, view: nativeEvent.layout.height };
+            const { y, width, height } = nativeEvent.layout;
+            const top = y + readingTop;
+            const { top: previousTop, width: was, view, content } = extent.current;
+            setViewHeight(height);
+            // A strip or a compact header moves the reading area: the same words stay at the same
+            // place on screen. A new width rewraps the rows, and the list keeps the place itself.
+            if (
+              !showingInfo &&
+              !following.current &&
+              view > 0 &&
+              was === width &&
+              top !== previousTop
+            ) {
+              const to = Math.max(
+                0,
+                Math.min(content - height, scrollY.current + top - previousTop),
+              );
+              if (to !== scrollY.current) {
+                void scroller.current?.scrollToOffset({ offset: to, animated: false });
+                scrollY.current = to;
+              }
+            }
+            extent.current = { ...extent.current, top, width, view: height };
             look();
             bringIntoView();
             bringTarget();
@@ -2196,7 +2217,6 @@ export function Chat({
           }}
         />
         {actions.copying && (
-
           <Txt
             testID="copy-reading"
             size={S["text-sm"]}

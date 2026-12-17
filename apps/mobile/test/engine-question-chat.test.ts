@@ -585,7 +585,7 @@ describe("a bot's question card in a chat on the engine", () => {
         transcript.props.onContentSizeChange(390, content);
         await sleep(5);
       });
-    // At the end, following it: the chat keeps to the end as it grows.
+    // At the end, following it: the list keeps to the end as it grows.
     await act(async () => {
       transcript.props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
       transcript.props.onContentSizeChange(390, 1000);
@@ -597,12 +597,11 @@ describe("a bot's question card in a chat on the engine", () => {
         },
       });
     });
-    scrollToEnd.mockClear();
-    await grows(1100);
-    expect(scrollToEnd).toHaveBeenCalled();
+    expect(transcript.props.maintainScrollAtEnd).toBe(true);
     scrollToEnd.mockClear();
     await press(one(renderer, "question-quote"));
     await grows(1200);
+    expect(transcript.props.maintainScrollAtEnd).toBe(false);
     expect(scrollToEnd).not.toHaveBeenCalled();
   });
 
