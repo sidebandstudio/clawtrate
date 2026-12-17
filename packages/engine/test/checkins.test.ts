@@ -1344,9 +1344,7 @@ describe("an Undo of a routine's pause, resume or delete, and only that", () => 
     e.command("checkin.remove", { checkInId: id });
     expect(schedule().receipt.error).toBeNull();
     const undo = e.command("checkin.restore", { checkInId: id });
-    expect(undo.receipt.error).toBe(
-      "Bot already has 10 routines it scheduled, the most a bot may.",
-    );
+    expect(undo.receipt.error).toBe("Bot has already set up 10 routines, the most it can.");
     const mine = list(e.record).filter((each) => each.madeBy === "bot");
     expect(mine).toHaveLength(10);
     expect(mine.every((each) => each.enabled)).toBe(true);

@@ -427,7 +427,7 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     if (checkIn.madeBy === "bot" && state.botMadeCheckIns(checkIn.botId) >= MAX_BOT_CHECKINS) {
       const name = state.bot(checkIn.botId)?.name ?? "This bot";
       return {
-        refused: `${name} already has ${MAX_BOT_CHECKINS} routines it scheduled, the most a bot may.`,
+        refused: `${name} has already set up ${MAX_BOT_CHECKINS} routines, the most it can.`,
       };
     }
     const botRemoved = state.bot(checkIn.botId)?.status === "removed";
