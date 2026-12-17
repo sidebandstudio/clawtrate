@@ -1225,7 +1225,7 @@ it("F-022: the open engine task stays unread through a reply and a re-render", a
   const { chat, disk } = made;
   const drawn = await draw(made, { openKey: disk });
   await choose((await hold(drawn, disk))!, "Mark as unread");
-  await settle(() => chat.sent("task.mark").length > 0);
+  await settle(() => chat.task().unread === true);
   await made.pace.next();
   await settle(() => chat.task().status === "done");
   expect(chat.sent("task.mark")).toEqual([{ taskId: disk, unread: true }]);
