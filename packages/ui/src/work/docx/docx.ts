@@ -773,10 +773,9 @@ class Builder {
       return out;
     }
     pieces.forEach((content, index) => {
-      if (index > 0) {
-        // Where Word broke a page that has just begun (after a break, a section, a paragraph set to
-        // start one), no other page.
-        if (this.rendered.has(content) && top) return;
+      // Where Word broke a page that has just begun (after a break, a section, a paragraph set to
+      // start one), no other page.
+      if (index > 0 && !(this.rendered.has(content) && top)) {
         out.push({ kind: "page", section: this.sectPrs.length });
         top = true;
       }

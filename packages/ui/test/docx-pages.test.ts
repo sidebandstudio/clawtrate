@@ -7,10 +7,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { familyOf, readDocx, type Block, type DocxDocument } from "../src/work/docx/docx.ts";
 import { DocxView, sheetsOf } from "../src/work/docx/DocxView.tsx";
+import { DOCX_WORDS } from "../src/work/docx/words.ts";
 import {
   docxFiles,
   essayDocx,
   layoutReportDocx,
+  longEssayDocx,
   para,
   run,
   sectPr,
@@ -400,5 +402,206 @@ describe("a Word document drawn as its pages", () => {
     const css = readFileSync(new URL("../src/work/docx/docx.css", import.meta.url), "utf8");
     expect(css).toMatch(/--docx-pt: min\(100cqw \/ var\(--docx-widest\), 4px \/ 3\);/);
     expect(css).not.toMatch(/--docx-pt:[^;]*--docx-page-width/);
+  });
+});
+
+/** Each block as a line: a page and the section it starts, or a block's first words and its split. */
+const outline = (doc: DocxDocument) =>
+  doc.blocks.map((block) => {
+    if (block.kind === "page") return `page ${block.section}`;
+    if (block.kind !== "paragraph" && block.kind !== "heading") return block.kind;
+    const first = block.content[0];
+    const words = first?.kind === "text" ? first.text.split(" ").slice(0, 3).join(" ") : "(blank)";
+    return [words, block.continues && "continues", block.continued && "continued"]
+      .filter(Boolean)
+      .join(" · ");
+  });
+
+/** A run that starts where Word last broke a page. */
+const marked = (text: string) =>
+  `<w:r><w:lastRenderedPageBreak/><w:t xml:space="preserve">${text}</w:t></w:r>`;
+
+describe("where Word last broke a document's pages", () => {
+  it("starts a sheet at each mark: inside a paragraph it splits it in two parts, at a paragraph's start it splits nothing", async () => {
+    const doc = await readDocx(longEssayDocx(true));
+    expect(outline(doc).slice(5)).toEqual([
+      "Ferns are old",
+      "We laid out · continues",
+      "page 0",
+      "before the sun · continued",
+      "The first result",
+      "Part of that",
+      "page 0",
+      "That something, the",
+      "The second result",
+      "The third result · continues",
+      "page 0",
+      "the upper plots · continued",
+      "Taken together, the",
+    ]);
+    expect(sheetsOf(doc)).toHaveLength(4);
+  });
+
+  it("leaves a file with no marks one sheet: nothing is measured", async () => {
+    const doc = await readDocx(longEssayDocx(false));
+    expect(doc.blocks.some((block) => block.kind === "page")).toBe(false);
+    expect(sheetsOf(doc)).toHaveLength(1);
+  });
+
+  it("starts no blank sheet where a mark comes right after a break, a section's end or a paragraph set to start a page", async () => {
+    const doc = await read(
+      [
+        para(run("One")),
+        '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
+        `<w:p>${marked("Two")}</w:p>`,
+        para(run("End of a section"), undefined, sectPr(12240, 15840, 1440)),
+        `<w:p>${marked("Three")}</w:p>`,
+        `<w:p><w:pPr><w:pageBreakBefore/></w:pPr>${marked("Four")}</w:p>`,
+      ].join(""),
+    );
+    expect(outline(doc)).toEqual([
+      "One",
+      "page 0",
+      "Two",
+      "End of a",
+      "page 1",
+      "Three",
+      "page 1",
+      "Four",
+    ]);
+  });
+
+  it("starts no page at a mark in a table's cell or a note", async () => {
+    const doc = await readDocx(
+      zip(
+        docxFiles({
+          body:
+            para(run("Before")) +
+            `<w:tbl><w:tr><w:tc><w:p>${run("Top of the cell ")}${marked("rest of the cell")}</w:p></w:tc></w:tr></w:tbl>` +
+            para(run("After") + '<w:r><w:footnoteReference w:id="1"/></w:r>'),
+          footnotes: `<w:footnote w:id="1"><w:p>${run("A note ")}${marked("that runs on")}</w:p></w:footnote>`,
+        }),
+      ),
+    );
+    expect(outline(doc)).toEqual(["Before", "table", "After"]);
+    expect(doc.notes[0]!.blocks).toHaveLength(1);
+  });
+
+  it("draws a split paragraph's ends where they are: the space before and first indent on its first part, the space after on its last, a justified last line where it runs on", async () => {
+    const doc = await read(
+      `<w:p><w:pPr><w:jc w:val="both"/><w:spacing w:before="240" w:after="120"/><w:ind w:firstLine="720"/></w:pPr>${run("Starts on one page and ")}${marked("ends on the next.")}</w:p>`,
+    );
+    const html = renderToStaticMarkup(createElement(DocxView, { doc }));
+    expect(html).toContain(
+      '<p class="docx-p" style="text-align:justify;padding-block-start:calc(12 * var(--docx-pt));text-align-last:justify;text-indent:calc(36 * var(--docx-pt))" data-continues="">Starts on one page and </p>',
+    );
+    expect(html).toContain(
+      '<p class="docx-p" style="text-align:justify;padding-block-end:calc(6 * var(--docx-pt))" data-continued="">ends on the next.</p>',
+    );
+  });
+});
+
+describe("an empty paragraph, contextual spacing and the space between paragraphs", () => {
+  it("draws an empty paragraph as one blank line at the size its paragraph mark gives, and a paragraph of a page break as none", async () => {
+    const doc = await read(
+      [
+        para(run("Above")),
+        '<w:p><w:pPr><w:spacing w:after="240"/><w:rPr><w:sz w:val="32"/></w:rPr></w:pPr></w:p>',
+        '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
+        para(run("Below")),
+      ].join(""),
+    );
+    expect(doc.blocks[1]).toEqual({
+      kind: "paragraph",
+      content: [],
+      look: { after: 12, size: 16 },
+    });
+    expect(outline(doc)).toEqual(["Above", "(blank)", "page 0", "Below"]);
+    const html = renderToStaticMarkup(createElement(DocxView, { doc }));
+    expect(html).toContain(
+      '<p class="docx-p" aria-hidden="true" style="font-size:calc(16 * var(--docx-pt));padding-block-end:calc(12 * var(--docx-pt))"><br/></p>',
+    );
+  });
+
+  it("adds the space after one paragraph to the space before the next, as padding that never collapses", async () => {
+    const doc = await read(
+      para(run("First"), undefined, '<w:spacing w:after="240"/>') +
+        para(run("Second"), undefined, '<w:spacing w:before="360"/>'),
+    );
+    const html = renderToStaticMarkup(createElement(DocxView, { doc }));
+    expect(html).toContain('style="padding-block-end:calc(12 * var(--docx-pt))">First</p>');
+    expect(html).toContain('style="padding-block-start:calc(18 * var(--docx-pt))">Second</p>');
+    // No margin of the rendered Markdown's between them: padding adds, margins would collapse.
+    const css = readFileSync(new URL("../src/work/docx/docx.css", import.meta.url), "utf8");
+    expect(css).toMatch(
+      /\.docx \.docx-sheet :is\(p, h1, h2, h3, h4, h5, h6, ul, ol, table, \.table-wrap\) \{\s*margin: 0;/,
+    );
+  });
+
+  it("drops the space between two paragraphs of the same style where contextual spacing is set, on its own side only", async () => {
+    const styles =
+      '<w:style w:type="paragraph" w:styleId="Item"><w:name w:val="Item"/><w:pPr><w:contextualSpacing/><w:spacing w:before="120" w:after="120"/></w:pPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Body"><w:name w:val="Body"/><w:pPr><w:spacing w:before="120" w:after="120"/></w:pPr></w:style>';
+    const doc = await read(
+      [
+        para(run("Body before"), "Body"),
+        para(run("First item"), "Item"),
+        para(run("Second item"), "Item"),
+        para(run("Third, set apart"), "Item", '<w:contextualSpacing w:val="0"/>'),
+        para(run("Body after"), "Body"),
+        para(run("Body again"), "Body"),
+      ].join(""),
+      { styles },
+    );
+    expect(looks(doc)).toEqual([
+      { before: 6, after: 6 },
+      // Beside a paragraph of another style, its space stays.
+      { before: 6 },
+      {},
+      // Set apart: its own space stays; the item before it still drops its side.
+      { before: 6, after: 6 },
+      { before: 6, after: 6 },
+      // Same style, but neither sets contextual spacing: both spaces stay, and add.
+      { before: 6, after: 6 },
+    ]);
+  });
+});
+
+describe("headers and footers named on the line of what the preview leaves out", () => {
+  const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+  /** A document whose sections use a header and a footer of `header` and `footer`. */
+  const withParts = (header: string, footer: string) =>
+    readDocx(
+      zip(
+        docxFiles({
+          body: para(run("The report")),
+          section:
+            '<w:sectPr><w:headerReference w:type="default" r:id="rHead"/><w:footerReference w:type="default" r:id="rFoot"/></w:sectPr>',
+          rels: [
+            ["rHead", `${REL}/header`, "header1.xml"],
+            ["rFoot", `${REL}/footer`, "footer1.xml"],
+          ],
+          extra: [
+            { name: "word/header1.xml", data: `<w:hdr ${W}>${header}</w:hdr>` },
+            { name: "word/footer1.xml", data: `<w:ftr ${W}>${footer}</w:ftr>` },
+          ],
+        }),
+      ),
+    );
+
+  it("names a header with words and a footer with a page number", async () => {
+    const doc = await withParts(
+      para(run("Alder Creek water survey")),
+      '<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>',
+    );
+    expect(doc.left).toEqual(["headers", "footers"]);
+    expect(DOCX_WORDS.left(doc.left)).toBe("This preview leaves out its headers and footers.");
+  });
+
+  it("names none that shows nothing", async () => {
+    const doc = await withParts("<w:p/>", para(run("   ")));
+    expect(doc.left).toEqual([]);
+    expect(DOCX_WORDS.left(doc.left)).toBeNull();
   });
 });
