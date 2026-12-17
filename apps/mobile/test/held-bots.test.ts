@@ -8,6 +8,7 @@
 // keeps no pins and no arrangement of its own, so Pin, Hide, Move and swipes are not here. Every
 // name and text is invented.
 
+import "./row-gestures.ts";
 import { taskLinkMarkdown, type BridgeCommand } from "@clawtrate/core";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";

@@ -8,6 +8,7 @@
 // the task as the engine lists it then. The rest of the list's touch and hold is in
 // held-tasks.test.ts. Every name and text is invented.
 
+import "./row-gestures.ts";
 import { REGENERATE_FAILED } from "@clawtrate/core";
 import type { Task } from "@clawtrate/core";
 import { OutcomeUnknownError } from "@clawtrate/engine-client";

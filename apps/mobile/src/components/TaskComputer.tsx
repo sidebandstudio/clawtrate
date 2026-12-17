@@ -19,9 +19,7 @@ import {
   type ReactNode,
 } from "react";
 import {
-  Animated,
   AppState,
-  Easing,
   Keyboard,
   Pressable,
   StyleSheet,
@@ -30,6 +28,14 @@ import {
   View,
   type LayoutRectangle,
 } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { ClockRow, ScreenFrame, type ScreenPane } from "./ScreenFrame.tsx";
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
@@ -49,7 +55,7 @@ import { StateValue } from "./NameValueRow.tsx";
 import { Button, Txt, type DotTone } from "./ui.tsx";
 
 const DesktopPicture = lazy(() => import("./DesktopPicture.tsx"));
-const ease = () => Easing.out(Easing.cubic);
+const ease = Easing.out(Easing.cubic);
 const FIRST_FRAME_MS = 15_000;
 
 const words: Record<DesktopPane["status"], string> = {
@@ -67,23 +73,14 @@ const words: Record<DesktopPane["status"], string> = {
 };
 
 function StateWord({ word, reduce, tone }: { word: string; reduce: boolean; tone?: DotTone }) {
-  const [opacity] = useState(() => new Animated.Value(reduce ? 1 : 0));
+  const opacity = useSharedValue(reduce ? 1 : 0);
   useEffect(() => {
-    if (reduce) {
-      opacity.setValue(1);
-      return;
-    }
-    const fade = Animated.timing(opacity, {
-      toValue: 1,
-      duration: 150,
-      easing: ease(),
-      useNativeDriver: true,
-    });
-    fade.start();
-    return () => fade.stop();
+    opacity.set(reduce ? 1 : withTiming(1, { duration: 150, easing: ease }));
+    return () => cancelAnimation(opacity);
   }, [opacity, reduce]);
+  const faded = useAnimatedStyle(() => ({ opacity: opacity.get() }));
   return (
-    <Animated.View style={{ opacity }}>
+    <Animated.View style={faded}>
       {tone ? (
         <StateValue
           state={{ label: word, tone }}
@@ -237,23 +234,16 @@ function ModePill({
 }) {
   const { c } = useTheme();
   const [width, setWidth] = useState(0);
-  const [position] = useState(() => new Animated.Value(control ? 1 : 0));
+  const position = useSharedValue(control ? 1 : 0);
   useEffect(() => {
     const next = control ? 1 : 0;
-    if (reduce) {
-      position.setValue(next);
-      return;
-    }
-    const slide = Animated.timing(position, {
-      toValue: next,
-      duration: 180,
-      easing: ease(),
-      useNativeDriver: true,
-    });
-    slide.start();
-    return () => slide.stop();
+    position.set(reduce ? next : withTiming(next, { duration: 180, easing: ease }));
+    return () => cancelAnimation(position);
   }, [control, position, reduce]);
   const bounds = Math.max(0, width / 2 - 4);
+  const slid = useAnimatedStyle(() => ({
+    transform: [{ translateX: position.get() * bounds }],
+  }));
   // Keep both labels whole at accessibility text sizes on the smallest phone.
   const label = {
     numberOfLines: 1,
@@ -268,18 +258,7 @@ function ModePill({
     >
       <Animated.View
         pointerEvents="none"
-        style={[
-          styles.mark,
-          {
-            width: bounds,
-            backgroundColor: c["bg-selected"],
-            transform: [
-              {
-                translateX: position.interpolate({ inputRange: [0, 1], outputRange: [0, bounds] }),
-              },
-            ],
-          },
-        ]}
+        style={[styles.mark, { width: bounds, backgroundColor: c["bg-selected"] }, slid]}
       />
       <Pressable
         accessibilityRole="button"
@@ -381,7 +360,7 @@ function Computer({
   const [frame, setFrame] = useState<LayoutRectangle | null>(null);
   const [thumb, setThumb] = useState<LayoutRectangle | null>(null);
   const [transition, setTransition] = useState<ReturnType<typeof drawBetween> | null>(null);
-  const [progress] = useState(() => new Animated.Value(1));
+  const progress = useSharedValue(1);
   const full = expanded && open;
   if (expanded && !open) {
     setExpanded(false);
@@ -429,25 +408,15 @@ function Computer({
 
   const changeSize = (next: boolean) => {
     if (frame && thumb && !reduce) {
-      progress.setValue(0);
+      progress.set(0);
       setTransition(drawBetween(next ? thumb : frame, next ? frame : thumb));
     }
     setExpanded(next);
   };
   useLayoutEffect(() => {
     if (!transition) return;
-    if (reduce) {
-      progress.setValue(1);
-      return;
-    }
-    const grow = Animated.timing(progress, {
-      toValue: 1,
-      duration: 220,
-      easing: ease(),
-      useNativeDriver: true,
-    });
-    grow.start();
-    return () => grow.stop();
+    progress.set(reduce ? 1 : withTiming(1, { duration: 220, easing: ease }));
+    return () => cancelAnimation(progress);
   }, [progress, reduce, transition]);
 
   useLayoutEffect(() => {
@@ -497,18 +466,18 @@ function Computer({
   // Keep enough of Task Details scrollable when the access card grows with Dynamic Type.
   const scrollSetup = stack && (status === "off" || status === "needs-admin");
   const box = full ? frame : thumb;
-  const transform = transition
-    ? [
-        {
-          translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [transition.dx, 0] }),
-        },
-        {
-          translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [transition.dy, 0] }),
-        },
-        { scaleX: progress.interpolate({ inputRange: [0, 1], outputRange: [transition.sx, 1] }) },
-        { scaleY: progress.interpolate({ inputRange: [0, 1], outputRange: [transition.sy, 1] }) },
-      ]
-    : [];
+  const grown = useAnimatedStyle(() => {
+    if (!transition) return { transform: [] };
+    const from = (start: number, end: number) => interpolate(progress.get(), [0, 1], [start, end]);
+    return {
+      transform: [
+        { translateX: from(transition.dx, 0) },
+        { translateY: from(transition.dy, 0) },
+        { scaleX: from(transition.sx, 1) },
+        { scaleY: from(transition.sy, 1) },
+      ],
+    };
+  });
 
   const row = online && advertised && (
     <View
@@ -646,8 +615,8 @@ function Computer({
               height: box.height,
               backgroundColor: c["bg-inset"],
               borderRadius: full ? 0 : S["radius-sm"],
-              transform,
             },
+            grown,
           ]}
         >
           <Suspense fallback={null}>

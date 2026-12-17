@@ -5,6 +5,7 @@
 // Hiding, moving and swiping on the engine, kept on this phone and with no bot pin, are in
 // engine-home-arrangement.test.ts. Every name and text is invented.
 
+import { scrollOffset, splash } from "./row-gestures.ts";
 import type { ClawtrateState } from "@clawtrate/core";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -30,9 +31,7 @@ const native = vi.hoisted(() => ({
   /** Times the app put an open sheet away. */
   dismissed: 0,
   reduceMotion: false,
-  splash: vi.fn(),
   motion: new Set<(reduce: boolean) => void>(),
-  tracking: false,
   /** What moved a swiped row: set at once, or a spring. */
   moves: [] as Array<{ how: "set" | "spring"; to: number }>,
   /** Where Home's list was asked to scroll. */
@@ -69,11 +68,6 @@ vi.mock("react-native", async () => {
     Animated: {
       View: "Animated.View",
       Value,
-      timing: () => ({ start: native.splash }),
-      attachNativeEvent: () => {
-        native.tracking = true;
-        return { detach: () => (native.tracking = false) };
-      },
       spring: (value: Value, config: { toValue: number }) => ({
         start: () => {
           value.value = config.toValue;
@@ -132,7 +126,7 @@ beforeEach(() => {
   native.sheets = [];
   native.dismissed = 0;
   native.reduceMotion = false;
-  native.splash.mockClear();
+  splash.mockClear();
   native.moves = [];
   native.scrolls = [];
 });
@@ -255,26 +249,26 @@ describe("Home on the engine", () => {
     });
     expect(drawn.chat.commands).toEqual([{ type: "retry" }]);
     expect(control().refreshing).toBe(true);
-    expect(native.splash).toHaveBeenCalledTimes(1);
+    expect(splash).toHaveBeenCalledTimes(1);
     await act(async () => retry.reject(new Error("Offline")));
     expect(control().refreshing).toBe(false);
     await act(async () => control().onRefresh());
     expect(drawn.chat.commands).toEqual([{ type: "retry" }, { type: "retry" }]);
     expect(control().refreshing).toBe(false);
-    expect(native.splash).toHaveBeenCalledTimes(2);
+    expect(splash).toHaveBeenCalledTimes(2);
   });
 
   it("F-553 F-707: Reduce Motion stops the wave without losing the open chat", async () => {
     const drawn = await home([], undefined, false, true);
-    expect(native.tracking).toBe(true);
+    expect(scrollOffset).toHaveBeenLastCalledWith(expect.any(Function));
     await act(async () => native.motion.forEach((change) => change(true)));
-    expect(native.tracking).toBe(false);
+    expect(scrollOffset).toHaveBeenLastCalledWith(null);
     await act(async () => one(drawn, "home").props.refreshControl.props.onRefresh());
     expect(drawn.chat.commands).toEqual([{ type: "retry" }]);
-    expect(native.splash).not.toHaveBeenCalled();
+    expect(splash).not.toHaveBeenCalled();
     expect(one(drawn, `recent-${drawn.chat.key}`).props.accessibilityState.selected).toBe(true);
     await act(async () => native.motion.forEach((change) => change(false)));
-    expect(native.tracking).toBe(true);
+    expect(scrollOffset).toHaveBeenLastCalledWith(expect.any(Function));
   });
 
   it("F-553: the open task has a rounded selection with neither adjacent divider", async () => {

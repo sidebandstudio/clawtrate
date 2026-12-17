@@ -2,12 +2,13 @@
 // in this process (fixtures/engine-chat.ts), whose agent plays the test's script, paced where a
 // check needs a run going. React Native's components are host elements that keep their props, as
 // in composer.test.ts; the system's sheet and its alert are lists of what was asked of them, and a
-// hold is the press-in and the long press iOS reports for it, and a swipe is what React Native's
-// responder hears. Beside the list, the chat's real read of the open task (`useGatewayRead`), as on
+// hold is the press-in and the long press iOS reports for it, and a swipe is a horizontal
+// pan. Beside the list, the chat's real read of the open task (`useGatewayRead`), as on
 // iPhone Duo unfolded; or, in its place, the list of every bot the open Duo shows beside a chat.
 // Rename, Archive and Restore are in engine-held-tasks.test.ts. One check of Mark as unread stays
 // on core's in-memory gateway. Every name and text is invented.
 
+import { swipeRow } from "./row-gestures.ts";
 import {
   ACTIVE_RUN_MESSAGE,
   createBridgeSession,
@@ -464,32 +465,6 @@ const writes = (made: Phone, from = made.setUp) =>
     .map((frame) => ({ kind: frame.kind, payload: frame.payload }))
     .slice(from);
 const notice = (drawn: Drawn) => textOf(one(drawn, "task-notice-text"));
-type Responder = Record<
-  | "onStartShouldSetResponderCapture"
-  | "onMoveShouldSetResponder"
-  | "onResponderGrant"
-  | "onResponderMove"
-  | "onResponderRelease",
-  (touch: { nativeEvent: { pageX: number; pageY: number; timestamp: number } }) => boolean | void
->;
-/** A swipe left across a task's row, as the responder of the row's swipeable wrapper hears it. */
-async function swipeLeft(drawn: Drawn, key: string) {
-  const handlers = drawn.renderer.root.find(
-    (node) =>
-      (node.type as unknown) === "Animated.View" &&
-      node.findAll((inner) => inner.props.testID === `${drawn.prefix}${key}`).length > 0,
-  ).props as Responder;
-  const at = (pageX: number, timestamp: number) => ({
-    nativeEvent: { pageX, pageY: 100, timestamp },
-  });
-  handlers.onStartShouldSetResponderCapture(at(300, 0));
-  expect(handlers.onMoveShouldSetResponder(at(180, 50))).toBe(true);
-  await act(async () => {
-    handlers.onResponderGrant(at(180, 50));
-    handlers.onResponderMove(at(180, 100));
-    handlers.onResponderRelease(at(180, 150));
-  });
-}
 const draftOf = (made: Phone, key: string) => draftKey(made.chat.me.client.state.connection, key);
 
 describe("touching and holding a task on iPhone", () => {
@@ -591,7 +566,7 @@ describe("swiping a task, and holding one beside a chat (F-696)", () => {
     const drawn = await draw(made);
     const { disk } = made;
     expect(all(drawn, `swipe-archive-${disk}`)).toHaveLength(0);
-    await swipeLeft(drawn, disk);
+    await swipeRow(drawn.renderer, `${drawn.prefix}${disk}`);
     expect(textOf(one(drawn, `swipe-archive-${disk}`))).toBe("Archive");
     await press(one(drawn, `swipe-archive-${disk}`));
     await settle(() => all(drawn, `task-${disk}`).length === 0);
@@ -607,7 +582,7 @@ describe("swiping a task, and holding one beside a chat (F-696)", () => {
   it("F-696: a swipe's Archive on a task with a run going asks Stop and archive first, and Cancel sends nothing", async () => {
     const made = await phone({ running: ["disk"] });
     const drawn = await draw(made);
-    await swipeLeft(drawn, made.disk);
+    await swipeRow(drawn.renderer, `${drawn.prefix}${made.disk}`);
     await press(one(drawn, `swipe-archive-${made.disk}`));
     expect(native.alerts.map((asked) => asked.title)).toEqual(["Stop and archive “Disk space”?"]);
     await answer("Cancel");
@@ -628,7 +603,7 @@ describe("swiping a task, and holding one beside a chat (F-696)", () => {
       ]),
     );
     await act(async () => beside.choose(beside.options.cancelButtonIndex!));
-    await swipeLeft(drawn, made.disk);
+    await swipeRow(drawn.renderer, `${drawn.prefix}${made.disk}`);
     await press(one(drawn, `swipe-archive-${made.disk}`));
     await settle(() => all(drawn, `pane-task-${made.disk}`).length === 0);
     expect(made.chat.sent("task.archive")).toEqual([{ taskId: made.disk, stop: false }]);
@@ -640,7 +615,7 @@ describe("swiping a task, and holding one beside a chat (F-696)", () => {
   it("F-696: beside a chat, a tap on the open task's swiped row closes the swipe and opens nothing", async () => {
     const made = await phone();
     const drawn = await draw(made, { list: true, openKey: made.disk });
-    await swipeLeft(drawn, made.disk);
+    await swipeRow(drawn.renderer, `${drawn.prefix}${made.disk}`);
     expect(all(drawn, `swipe-archive-${made.disk}`)).toHaveLength(1);
     await press(row(drawn, made.disk));
     expect(all(drawn, `swipe-archive-${made.disk}`)).toHaveLength(0);
@@ -650,7 +625,7 @@ describe("swiping a task, and holding one beside a chat (F-696)", () => {
   it("F-696: on the open Duo, Stop and archive on the open task closes its chat, and the bot's list shown in its place keeps the line, whose Restore brings the task back", async () => {
     const made = await phone({ running: ["disk"] });
     const drawn = await draw(made, { list: true, openKey: made.disk, closesToTasks: true });
-    await swipeLeft(drawn, made.disk);
+    await swipeRow(drawn.renderer, `${drawn.prefix}${made.disk}`);
     await press(one(drawn, `swipe-archive-${made.disk}`));
     await answer("Stop and archive");
     // The list beside the chat went with the chat: Otto's own list is drawn now.

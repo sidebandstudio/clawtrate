@@ -9,7 +9,16 @@
 
 import { activeRun, type Bot, type Transcript } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Animated, Easing, View, type LayoutChangeEvent } from "react-native";
+import { AccessibilityInfo, View, type LayoutChangeEvent } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+  type SharedValue,
+} from "react-native-reanimated";
 import {
   lifecycleWords,
   questionPending,
@@ -39,54 +48,58 @@ export function useLineMoves(line: Pick<RunningLine, "tone">, onScreen: boolean)
 
 /**
  * The desktop's light across the phrase (a band of `text` over `text-muted`, left to right every
- * two seconds): a window over the phrase, which moves on the native driver, shows the phrase in
+ * two seconds): a window over the phrase, which moves on the UI thread, shows the phrase in
  * `text` inside it, and a wider one half way between the two colours softens its edges.
  */
 function Light({ text, width, height }: { text: string; width: number; height: number }) {
-  const [x] = useState(() => new Animated.Value(-width / 2));
+  const x = useSharedValue(-width / 2);
   useEffect(() => {
-    x.setValue(-width / 2);
-    const loop = Animated.loop(
-      Animated.timing(x, {
-        toValue: width * 1.5,
-        duration: SHIMMER_MS,
-        easing: Easing.linear,
-        useNativeDriver: true,
-      }),
-    );
-    loop.start();
-    return () => loop.stop();
+    x.set(-width / 2);
+    x.set(withRepeat(withTiming(width * 1.5, { duration: SHIMMER_MS, easing: Easing.linear }), -1));
+    return () => cancelAnimation(x);
   }, [x, width]);
-  const band = (share: number, color: ColorToken | "middle") => {
-    const left = Animated.add(x, (-width * share) / 2);
-    return (
-      <Animated.View
-        key={color}
-        style={{
-          position: "absolute",
-          top: 0,
-          left: 0,
-          width: width * share,
-          height,
-          overflow: "hidden",
-          transform: [{ translateX: left }],
-        }}
-      >
-        <Animated.View style={{ width, transform: [{ translateX: Animated.multiply(left, -1) }] }}>
-          <Phrase text={text} color={color} />
-        </Animated.View>
-      </Animated.View>
-    );
-  };
+  const band = { x, text, width, height };
   return (
     <View
       testID="running-light"
       pointerEvents="none"
       style={{ position: "absolute", top: 0, left: 0, width, height }}
     >
-      {band(0.6, "middle")}
-      {band(0.2, "text")}
+      <Band {...band} share={0.6} color="middle" />
+      <Band {...band} share={0.2} color="text" />
     </View>
+  );
+}
+
+function Band({
+  x,
+  share,
+  color,
+  text,
+  width,
+  height,
+}: {
+  x: SharedValue<number>;
+  share: number;
+  color: ColorToken | "middle";
+  text: string;
+  width: number;
+  height: number;
+}) {
+  const shift = (-width * share) / 2;
+  const window = useAnimatedStyle(() => ({ transform: [{ translateX: x.get() + shift }] }));
+  const phrase = useAnimatedStyle(() => ({ transform: [{ translateX: -(x.get() + shift) }] }));
+  return (
+    <Animated.View
+      style={[
+        { position: "absolute", top: 0, left: 0, width: width * share, height, overflow: "hidden" },
+        window,
+      ]}
+    >
+      <Animated.View style={[{ width }, phrase]}>
+        <Phrase text={text} color={color} />
+      </Animated.View>
+    </Animated.View>
   );
 }
 
