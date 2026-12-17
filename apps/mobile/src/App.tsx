@@ -1236,9 +1236,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                           // A creation that ends after the person left this screen or switched its
                           // bot, even back again, opens nothing.
                           onCreated={(key) => {
-                            const now = navigation
-                              .getState()
-                              .routes.find((each) => each.key === route.key);
+                            const now = nav.getRootState()?.routes.find((r) => r.key === route.key);
                             if (now?.params === params) navigation.setParams({ key });
                           }}
                         />
