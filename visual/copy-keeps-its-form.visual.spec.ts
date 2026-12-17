@@ -516,6 +516,63 @@ test.describe("copying a bot's messages keeps their form (#3089)", () => {
     // The selection is the person's again, its direction kept, so Shift and an arrow go on from it.
     expect(await where()).toEqual(before);
   });
+
+  test("#3089: a selection from a sent message's quote into its words copies the quoted text, and none of the quote's item", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=write`, "dark");
+    await pressFileRow(page, opener(page, "disk-report.md"));
+    await expect(reader(page)).toHaveAttribute("data-body", "markdown");
+    await page.evaluate(() => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector(".reader-preview p")!);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+    });
+    await page.getByTestId("ask-about-this").click();
+    await page.getByTestId("composer-input").fill("What is taking the space?");
+    await page.keyboard.press("Enter");
+    const sent = page.getByTestId("outgoing").last();
+    await expect(sent.locator(".bubble")).toHaveText("What is taking the space?");
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    // From the start of the quote's text, or of its item line, to the end of the words or to `end`
+    // characters into the quote's text.
+    const select = (from: "text" | "item", end: "words" | number) =>
+      sent.evaluate(
+        (unit, [from, end]) => {
+          const quote = unit.querySelector(
+            from === "item" ? ".sent-quote-from" : ".sent-quote-text",
+          )!;
+          const range = document.createRange();
+          range.setStart(quote, 0);
+          if (end === "words") {
+            const words = unit.querySelector(".bubble > [data-markdown]")!;
+            range.setEnd(words, words.childNodes.length);
+          } else range.setEnd(unit.querySelector(".sent-quote-text")!.firstChild!, end);
+          getSelection()!.removeAllRanges();
+          getSelection()!.addRange(range);
+        },
+        [from, end] as const,
+      );
+
+    await select("text", "words");
+    await page.keyboard.press("ControlOrMeta+C");
+    let copied = await clipboard(page);
+    expect(copied["text/plain"]).toBe(
+      "The volume is 82% full. The largest folders:\n\nWhat is taking the space?",
+    );
+    expect(html(copied)).toBe(
+      "<blockquote><p>The volume is 82% full. The largest folders:</p></blockquote><p>What is taking the space?</p>",
+    );
+    clean(html(copied));
+
+    // From the quote's item line to inside its text: only the selected part of the text.
+    await select("item", "The volume is 82% full.".length);
+    await page.keyboard.press("ControlOrMeta+C");
+    copied = await clipboard(page);
+    expect(copied["text/plain"]).toBe("The volume is 82% full.");
+    expect(html(copied)).toBe("<blockquote><p>The volume is 82% full.</p></blockquote>");
+  });
 });
 
 test.describe("the clean copy does nothing anywhere else", () => {
