@@ -367,14 +367,25 @@ async function ask(
   request: ControlRequest,
   refused: (reason: string) => Error | undefined = () => undefined,
 ): Promise<ControlAnswer & { ok: true }> {
+  return okOf(await answerFrom(where, request), refused);
+}
+
+/** As `answerOf`, but with no engine there the `no-engine` refusal. */
+async function answerFrom(where: Where, request: ControlRequest): Promise<ControlAnswer> {
   if (where.missing === true) throw noEngine(where);
-  let answer: ControlAnswer;
   try {
-    answer = await answerOf(where, request);
+    return await answerOf(where, request);
   } catch (error) {
     if (error instanceof NoEngineError) throw noEngine(where, error);
     throw error;
   }
+}
+
+/** The answer when it is `ok`; else the engine's refusal, as `refused` says it or plainly. */
+function okOf(
+  answer: ControlAnswer,
+  refused: (reason: string) => Error | undefined = () => undefined,
+): ControlAnswer & { ok: true } {
   if (!answer.ok && answer.reason === "busy") {
     throw new Refusal("The engine is busy; try again in a moment.", "busy");
   }
@@ -544,18 +555,16 @@ export async function runStatus(
   let status: ControlAnswer & { ok: true };
   try {
     where = await checkReach(where);
-    // An engine not open to apps answers its status with why (`ClosedControl`), never `ok`.
-    const closed =
-      where.missing === true
-        ? undefined
-        : await answerOf(where, { request: "status" }).catch(() => undefined);
-    if (closed?.ok === false && (closed.reason === "settling" || closed.reason === "held")) {
+    // One request: an engine not open to apps answers its status with why (`ClosedControl`),
+    // never `ok`, so a program that never answers is waited on once.
+    const said = await answerFrom(where, { request: "status" });
+    if (!said.ok && (said.reason === "settling" || said.reason === "held")) {
       options.stdout.write(
-        json ? `${JSON.stringify(closedStatus(where.home, closed))}\n` : closedLine(closed),
+        json ? `${JSON.stringify(closedStatus(where.home, said))}\n` : closedLine(said),
       );
       return 1;
     }
-    status = await ask(where, { request: "status" });
+    status = okOf(said);
   } catch (error) {
     if (!(error instanceof Refusal) || error.reason !== "no-engine") throw error;
     // No engine answers: its service may be installed and not loaded, as one an update from

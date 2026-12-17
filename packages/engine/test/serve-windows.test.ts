@@ -34,6 +34,7 @@ import {
   controlFileText,
   controlKeys,
   helloLine,
+  openRequest,
   parseControlFile,
   sealAnswer,
 } from "../src/control-windows.ts";
@@ -787,6 +788,91 @@ describe.runIf(process.platform === "win32")("serve on Windows", () => {
     // Two starts and six commands, each with a home check in Windows PowerShell, around a wait
     // of up to 30 seconds for the silent program to be reached.
   }, 90_000);
+
+  it("asks its engine for status once, and says what each answer means", async () => {
+    const { personHome, home } = homes();
+    mkdirSync(home);
+    homeCheck.gives = () => ({ home, found: "ready" });
+    onTestFinished(() => {
+      homeCheck.gives = undefined;
+      homeCheck.asked.length = 0;
+    });
+    // An engine on the channel that gives the answer the test sets, or, with none, ends the
+    // connection once it is asked, as one that is closing does; each request it opens is kept.
+    const key = randomBytes(32);
+    const keys = controlKeys(key);
+    let answer: object | undefined;
+    const requests: (string | undefined)[] = [];
+    const engine = createServer((socket) => {
+      socket.on("error", () => {});
+      const challenge = randomBytes(32);
+      socket.write(`${helloLine(challenge)}\n`);
+      let pending = "";
+      socket.on("data", (chunk: Buffer) => {
+        pending += String(chunk);
+        const end = pending.indexOf("\n");
+        if (end === -1) return;
+        const line = pending.slice(0, end);
+        requests.push(openRequest(keys, challenge, line)?.toString());
+        if (answer === undefined) return void socket.destroy();
+        socket.end(`${sealAnswer(keys, challenge, line, JSON.stringify(answer))}\n`);
+      });
+    });
+    await new Promise<void>((resolve) => engine.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => void engine.close());
+    const { port } = engine.address() as { port: number };
+    writeFileSync(join(home, CONTROL_FILE), controlFileText({ port, key }));
+    const status = async (given: object | undefined, ...argv: string[]) => {
+      answer = given;
+      requests.length = 0;
+      const said = command(runStatus, personHome, ["--home", home, ...argv]);
+      await said.catch(() => {});
+      expect(requests).toEqual(['{"request":"status"}']);
+      return said;
+    };
+
+    const open = { ok: true, port: 4321, engineId: "e-1", version: "9.0.0", sharing: false };
+    expect(await status({ ...open, devices: 0, tunnel: null, lan: null })).toEqual({
+      returned: 0,
+      text: "The engine e-1 listens on 127.0.0.1:4321.\nSharing is off.\n",
+    });
+    const busy = await refusedBy(status({ ok: false, reason: "busy" }));
+    expect([busy.reason, busy.message]).toEqual([
+      "busy",
+      "The engine is busy; try again in a moment.",
+    ]);
+    const starting = { ok: false, reason: "settling", version: "9.0.0", schema: SCHEMA_VERSION };
+    expect(await status(starting)).toEqual({
+      returned: 1,
+      text: "The engine 9.0.0 is starting. It has changed its record for the new version and opens to apps in a few seconds.\n",
+    });
+    expect(await status(starting, "--json")).toEqual({
+      returned: 1,
+      text: `${JSON.stringify({ running: false, home, starting: true, version: "9.0.0", schema: SCHEMA_VERSION })}\n`,
+    });
+    const held = {
+      ok: false,
+      reason: "held",
+      why: "failing",
+      version: "9.0.0",
+      failures: 3,
+      schema: BEFORE,
+      reads: SCHEMA_VERSION,
+      detail: "Its port is taken.",
+      service: false,
+    };
+    expect(await status(held)).toEqual({
+      returned: 1,
+      text: "The engine 9.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed and has left its record as it was before the update. The last failure: Its port is taken. To go back to the version before, run `clawtrate-engine update --back`.\n",
+    });
+    // One that ends as it is asked is no engine.
+    const noEngine = `No engine is running in ${home}; start one with: clawtrate-engine serve --home '${home}'`;
+    await expect(status(undefined)).rejects.toThrow(noEngine);
+    expect(await status(undefined, "--json")).toEqual({
+      returned: 1,
+      text: `${JSON.stringify({ running: false, home })}\n`,
+    });
+  });
 
   it("refuses a home reached through a junction, and a command never makes a home", async () => {
     const { root, personHome } = homes();
