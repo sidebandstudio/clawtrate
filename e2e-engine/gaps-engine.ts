@@ -66,7 +66,7 @@ export function gapScript(text: string): ScriptStep[] {
   const both = /\bstart a task to (.+?), then message (\S+) about (.+)$/i.exec(text);
   if (both !== null)
     return [
-      tool("start-1", "start_task", { message: both[1]!, title: both[1]! }),
+      tool("start-1", "start_task", { handoff: "background", message: both[1]!, title: both[1]! }),
       tool("message-1", "message_bot", { bot: both[2]!, message: both[3]!.trim() }),
       say(`I started a task and messaged ${both[2]}.`),
     ];

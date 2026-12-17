@@ -11,6 +11,7 @@ import type {
   AskOnceAnswer,
   AskOnceInput,
   ChangedFile,
+  MessageEvent,
   NameTaskInput,
   NoticeEvent,
   OpenSessionInput,
@@ -32,7 +33,13 @@ import { OpenWork } from "./settle.ts";
 
 export type ScriptStep =
   /** One message, streamed piece by piece; the last piece ends its streaming. */
-  | { readonly type: "say"; readonly pieces: readonly string[]; readonly id?: string }
+  | {
+      readonly type: "say";
+      readonly pieces: readonly string[];
+      readonly id?: string;
+      readonly phase?: MessageEvent["phase"];
+      readonly responseId?: string;
+    }
   /** Shows a work item, or updates one shown earlier with the same id. */
   | {
       readonly type: "work";
@@ -396,7 +403,15 @@ class ScriptedSession implements AgentSession {
       if (this.#turn !== turn) return;
       text += piece;
       const streaming = index < pieces.length - 1;
-      this.#emitFor(turn, { type: "message", turnId: turn.id, id, text, streaming });
+      this.#emitFor(turn, {
+        type: "message",
+        turnId: turn.id,
+        id,
+        text,
+        streaming,
+        ...(!streaming && step.phase && { phase: step.phase }),
+        ...(!streaming && step.responseId && { responseId: step.responseId }),
+      });
     }
   }
 

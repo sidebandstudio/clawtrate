@@ -60,6 +60,26 @@
   max-width: none;
 }
 
+/* A pause, a resume or a delete said with Undo (RoutinesView.tsx), first in the body's column. It
+   stays in view at the top of the scroll area while the list scrolls, on an opaque band from that
+   top edge to the same gap under it as at rest, so no row shows above, beside or under it. */
+.r-notice-band {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 8px 0;
+  background: var(--bg-pane);
+}
+
+.r-notice-band > .rail-notice {
+  margin: 0;
+}
+
+/* On a routine's page its header stays at the top too: the band stays under it. */
+.r-view:has(.r-titles) .r-notice-band {
+  top: var(--header-height);
+}
+
 /* View switch */
 .r-seg {
   display: inline-flex;

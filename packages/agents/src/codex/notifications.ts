@@ -117,7 +117,16 @@ function itemEvents(
     const text = completed ? item.text : (turn.messages.get(item.id) ?? item.text);
     if (completed) turn.messages.delete(item.id);
     else turn.messages.set(item.id, text);
-    return [{ type: "message", turnId: turn.id, id: item.id, text, streaming: !completed }];
+    return [
+      {
+        type: "message",
+        turnId: turn.id,
+        id: item.id,
+        text,
+        streaming: !completed,
+        ...(completed && item.phase && { phase: item.phase }),
+      },
+    ];
   }
   const view = workItem(item, completed, hide, engineServer, receipts);
   return view ? [{ type: "work_item", turnId: turn.id, id: item.id, ...view }] : [];

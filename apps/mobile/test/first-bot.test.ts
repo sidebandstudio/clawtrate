@@ -10,6 +10,7 @@ import {
   type GatewayAccount,
 } from "@clawtrate/core";
 import { OutcomeUnknownError } from "@clawtrate/engine-client";
+import { impactAsync, notificationAsync } from "expo-haptics";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -344,6 +345,8 @@ it("F-005: a bot with the same name but a different reserved ID cannot take the 
 it("F-005: one Send makes the bot once, then a refusal leaves the person's message in its chat for Retry", async () => {
   const p = await phone();
   p.send.mockClear();
+  vi.mocked(impactAsync).mockClear();
+  vi.mocked(notificationAsync).mockClear();
   const first = p.flow.first!;
   await act(async () => {
     await Promise.all([first.submit(text, p.capture), first.submit(text, p.capture)]);
@@ -360,6 +363,8 @@ it("F-005: one Send makes the bot once, then a refusal leaves the person's messa
   const ask = p.ask()!;
   p.send.mockRejectedValueOnce(new Error("Refused"));
   await ask.ask();
+  expect(impactAsync).toHaveBeenCalledExactlyOnceWith("light");
+  expect(notificationAsync).toHaveBeenCalledExactlyOnceWith("error");
   expect(p.ask()).toMatchObject({ state: "unasked", firstMessage: text });
   expect(p.read().bots).toHaveLength(1);
   await p.ask()!.ask();
