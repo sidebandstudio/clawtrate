@@ -69,7 +69,7 @@ import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
 import { ENGINE_VERSION } from "../src/version.ts";
 import { DatabaseSync } from "node:sqlite";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
-import { BEFORE_QUOTES } from "./helpers.ts";
+import { BEFORE_ENGINE_CALLS } from "./helpers.ts";
 
 /** The run's owner's secret, looked for afterwards in the home and the output. */
 const RUN_SECRET = "serve-run-secret-7c41-2b9e-4d80-a6f3-1e5d";
@@ -1983,7 +1983,7 @@ describe("serve on an engine that holds its record closed", () => {
     openDatabase(record).close();
     const db = new DatabaseSync(record);
     db.exec(
-      `${BEFORE_QUOTES} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
+      `${BEFORE_ENGINE_CALLS} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
     );
     db.close();
     // Its port held by another program: each start migrates, fails there, and puts the record back.

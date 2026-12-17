@@ -13,10 +13,11 @@ import { VERSION_PATTERN } from "./version.ts";
 /**
  * Whether the engine has the two calls at all. Off, neither is registered nor given a scope, so a
  * connected app gets what an engine from before them answers to a call it has never heard of, and
- * takes this engine for one of those. The command itself is the same either way. Off until the
- * update's rollback after a migration is fixed.
+ * takes this engine for one of those. The command itself is the same either way. On: an update
+ * that migrates the record keeps the version that reads it, and puts the record back only while
+ * it was never opened (`record-switch.ts`).
  */
-export const IN_APP_UPDATE: boolean = false;
+export const IN_APP_UPDATE: boolean = true;
 
 /** What either call answers, from what `clawtrate-engine update --json` printed. */
 export type UpdateOutcome =
