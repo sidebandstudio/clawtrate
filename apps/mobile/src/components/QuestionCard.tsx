@@ -1,5 +1,5 @@
 // A bot's question in a task's chat (conversation.md section 13): the desktop's card at touch
-// size. Pending, it has the question, Dismiss, the options lettered A to D with their grey second
+// size. Pending, it has the question, Dismiss, the options lettered from A with their grey second
 // lines, and "Type your own answer"; one question with one answer is answered by tapping an
 // option or sending a typed answer, and several answers or several questions by "Send answer"
 // or "Send answers" at the foot, with how far the answers are. A choice shows at once and stays
@@ -34,7 +34,6 @@ import {
 import { useEffect, useRef, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
 import { Pressable, TextInput, View } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
-import { LETTERS } from "../../../../packages/ui/src/cards/model.ts";
 import {
   answersAtOnce,
   answersOf,
@@ -611,7 +610,8 @@ function Pending({
               style={{ borderRadius: S["radius-md"], backgroundColor: c.bg, overflow: "hidden" }}
             >
               {item.options.map((option, index) => {
-                const letter = LETTERS[index] ?? "";
+                // Agents offer more than four: a Claude Code question adds Decline, Codex's Skip.
+                const letter = String.fromCharCode(65 + index);
                 const chosen = draft.picked.includes(index);
                 return (
                   <Pressable
