@@ -207,7 +207,8 @@ const VIDEO_NAMES = new Set(["m4v", "mkv", "mov", "mp4", "ogv", "webm"]);
  */
 export function isPreviewedPicture(name: string, mimeType: string | null): boolean {
   const type = mimeType?.toLowerCase().split(";")[0]!.trim() || null;
-  if (type === "image/svg+xml" || isShownPictureType(type)) return true;
+  // `kindOf`, as the pane draws it: the engine serves an `.svg` as `text/plain`.
+  if (kindOf(name, type) === "svg" || isShownPictureType(type)) return true;
   if (type !== null && !GENERIC_TYPES.has(type)) return false;
   return PREVIEWED_PICTURE_NAMES.has(extensionOf(name));
 }
