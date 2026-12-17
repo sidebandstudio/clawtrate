@@ -1594,7 +1594,8 @@ export function buildLive(
     if (run.messageId) bubble(run.messageId);
     const held = run === active || heldByEngine(run, transcript);
     // The live run a restart put back says so, once its agent took it, before its reply.
-    if (run === active) foot.push(<ResumedNote key={`resumed-${run.id}`} run={run} bot={bot} />);
+    if (run === active && run.recovery?.outcome === "resumed")
+      foot.push(<ResumedNote key={`resumed-${run.id}`} run={run} bot={bot} />);
     if (held) {
       // The run's record, from the engine: its action cards, the cards at their calls,
       // its text beside calls, its reply.

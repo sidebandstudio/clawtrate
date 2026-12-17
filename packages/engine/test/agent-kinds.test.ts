@@ -550,7 +550,7 @@ describe("migration 35", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     expect(after.prepare("SELECT * FROM turns ORDER BY id").all()).toEqual(
-      before.map((row) => ({ ...row, failure_choice: null, works_on: null })),
+      before.map((row) => ({ ...row, failure_choice: null, works_on: null, recovery_json: null })),
     );
     // Migration 38 gives each item its times, none for one from before; 40 each message its reply,
     // none; 42 no message from before a place among its turn's calls; 43 each item its changes,
