@@ -63,9 +63,9 @@ jobs:
         env:
           CHECK: ${{ inputs.check }}
         run: |
-          form="^[A-Za-z0-9 ',./:;-]+$"
+          form="^[A-Za-z0-9 #',./:;-]+$"
           if [[ ${#CHECK} -gt 400 || ! "$CHECK" =~ $form ]]; then
-            echo "::error::The check input must be 1 to 400 letters, digits, spaces or ' , - . / : ; characters."
+            echo "::error::The check input must be 1 to 400 letters, digits, spaces or # ' , - . / : ; characters."
             exit 1
           fi
           echo "check=$CHECK" >> "$GITHUB_OUTPUT"
