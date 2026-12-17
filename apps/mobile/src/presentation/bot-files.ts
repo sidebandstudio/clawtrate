@@ -11,6 +11,10 @@ import {
   type ChatFile,
 } from "@clawtrate/core";
 
+/** A page the bot published with `render_page`: it runs in the chat (`InteractivePage.tsx`). */
+export const isInteractivePage = (file: ChatFile): file is ChatFile & { artifactId: string } =>
+  file.mimeType === "application/vnd.clawtrate.page" && file.artifactId !== null;
+
 /** Where Save is: before it, reading, the sheet open, its outcome, or why it stopped. */
 export type BotFilePhase =
   | { status: "ready" }

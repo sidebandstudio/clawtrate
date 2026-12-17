@@ -8,7 +8,10 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 export const BEFORE_TURN_ATTEMPTS = "DROP TABLE turn_attempts;";
 /** A record from the release before the last migration: undoes that migration alone. */
 export const BEFORE_LAST_MIGRATION = BEFORE_TURN_ATTEMPTS;
-export const BEFORE_QUOTES = `${BEFORE_TURN_ATTEMPTS} ALTER TABLE messages DROP COLUMN quotes_json;`;
+/** Engine calls weren't marked on items before migration 52. */
+export const BEFORE_ENGINE_CALLS = `${BEFORE_TURN_ATTEMPTS} ALTER TABLE items DROP COLUMN engine_tool; ALTER TABLE items DROP COLUMN engine_title;`;
+/** Quotes weren't kept on messages before migration 51. */
+export const BEFORE_QUOTES = `${BEFORE_ENGINE_CALLS} ALTER TABLE messages DROP COLUMN quotes_json;`;
 /** Refusals' kinds weren't kept before migration 50. Each earlier record builds on this one. */
 export const BEFORE_REFUSAL_KINDS =
   BEFORE_QUOTES + " ALTER TABLE receipts DROP COLUMN refused_kind;";

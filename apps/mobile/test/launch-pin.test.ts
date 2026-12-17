@@ -88,6 +88,8 @@ describe.skipIf(process.platform === "win32")("each launch of the app", () => {
         GATEWAY,
         "-ClawtrateDevGatewayInstance",
         INSTANCE,
+        "-clawtrate.homeRecent",
+        "on",
       ],
     };
     expect(runs().filter((run) => run.args[0] === "launch")).toEqual([started, started, started]);

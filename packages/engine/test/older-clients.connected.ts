@@ -42,13 +42,25 @@ import { manualClock, SECRET, serve } from "./socket.ts";
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const RESET = 50_000;
 
-/** Releases with the designer exercise questions. Earlier apps cover retries and agent kinds. */
-const PINNED = JSON.parse(
-  readFileSync(new URL("./older-releases.json", import.meta.url), "utf8"),
-) as { tag: string; commit: string; kindsOnly?: true; asks?: true }[];
-const BEFORE_RETRIES = PINNED.filter((each) => !each.asks);
+/**
+ * Releases with the designer exercise questions. Earlier apps cover retries and agent kinds. A
+ * client pinned by its commit alone is named, and stands where a release's tag would.
+ */
+const PINNED = (
+  JSON.parse(readFileSync(new URL("./older-releases.json", import.meta.url), "utf8")) as {
+    tag?: string;
+    name?: string;
+    commit: string;
+    kindsOnly?: true;
+    asks?: true;
+    rowsOnly?: true;
+  }[]
+).map(({ name, ...each }) => ({ ...each, tag: each.tag ?? name ?? each.commit }));
+const BEFORE_RETRIES = PINNED.filter((each) => !each.asks && !each.rowsOnly);
 const RELEASES = BEFORE_RETRIES.filter((each) => !each.kindsOnly);
 const DESIGNERS = PINNED.filter((each) => each.asks);
+/** The clients a task's rows are checked on: releases that ask questions, and those checked for rows alone. */
+const ROWS = PINNED.filter((each) => each.asks || each.rowsOnly);
 
 /**
  * A release's own packages, as `older-clients-prepare.sh` read them from its commit alone, copied
@@ -510,6 +522,7 @@ describe.each(BEFORE_RETRIES)(
         e.ok("task.start", { botId: "otto", text: "Help", startedBy, replyBack: true }).events[0]
           ?.taskId,
       );
+      // The engine's own call, as the engine marks one now: a released app reads it as ever.
       e.ok("turn.item", {
         turnId: adaTurn,
         itemId: "call-1",
@@ -517,6 +530,12 @@ describe.each(BEFORE_RETRIES)(
         status: "completed",
         title: "message_bot",
         startedTaskId: left,
+        engineTool: "message_bot",
+        engineTitle: "otto",
+      });
+      expect(e.record().snapshot(own).items[0]).toMatchObject({
+        engineTool: "message_bot",
+        engineTitle: "otto",
       });
       e.ok("turn.end", { turnId: adaTurn, status: "finished" });
       // A person's message linking Otto's task, answered.
@@ -563,6 +582,19 @@ describe.each(BEFORE_RETRIES)(
       const queued = e.turns(left).at(-1)!;
       e.ok("turn.begin", { turnId: queued.id, subscriptionId: "opencode" });
       await opened.look((got) => got.runs.some((run) => run.id === queued.id));
+      // An engine call marked as it comes, live: drawn as an ordinary call, nothing thrown.
+      e.ok("turn.item", {
+        turnId: queued.id,
+        itemId: "call-2",
+        kind: "tool_call",
+        status: "completed",
+        title: "read_task",
+        engineTool: "read_task",
+        engineTitle: "Help",
+      });
+      const live = await details(opened, (got) => got.calls.length > 0);
+      expect(live.thrown).toEqual([]);
+      for (const call of live.calls) expect(call.card).toBe(false);
       expect(await opened.ask("stopall")).toEqual({ stopped: [queued.id] });
       expect(e.turns(left).find((turn) => turn.id === queued.id)?.stopRequested).toBe(true);
       expect((await details(opened, () => true)).thrown).toEqual([]);
@@ -909,6 +941,66 @@ describe.each(DESIGNERS)(
         if (tries > 400) throw new Error(`Never back: ${JSON.stringify(got)}`);
         await new Promise((done) => setTimeout(done, 5));
       }
+    });
+  },
+);
+
+describe.each(ROWS)(
+  "$tag, showing a call the engine marked as its own",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("draws a marked call exactly as the same call unmarked, in a snapshot and live", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      /** The same call twice in one turn: the second as the engine marks its own now. */
+      const pair = (turnId: string, at: string) => {
+        const call = {
+          turnId,
+          kind: "tool_call",
+          status: "completed",
+          title: "clawtrate: read_task",
+        };
+        e.ok("turn.item", { ...call, itemId: `${at}-plain` });
+        e.ok("turn.item", {
+          ...call,
+          itemId: `${at}-marked`,
+          engineTool: "read_task",
+          engineTitle: "Harbour notes",
+        });
+      };
+      e.ok("message.send", { taskId: own, text: "Read it" });
+      const first = e.turns(own)[0]!.id;
+      e.ok("turn.begin", { turnId: first, subscriptionId: "codex" });
+      pair(first, "kept");
+      e.ok("turn.end", { turnId: first, status: "finished" });
+      expect(
+        e
+          .record()
+          .snapshot(own)
+          .items.map((item) => item.engineTool ?? null),
+      ).toEqual([null, "read_task"]);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      await holding(older);
+      const kept = await details(older, (got) => got.calls.length >= 2);
+      expect(kept.thrown).toEqual([]);
+      expect(kept.calls).toHaveLength(2);
+      expect(kept.calls[1]).toEqual(kept.calls[0]);
+
+      // Live, as a turn reports them.
+      e.ok("message.send", { taskId: own, text: "Again" });
+      const second = e.turns(own).at(-1)!.id;
+      e.ok("turn.begin", { turnId: second, subscriptionId: "codex" });
+      pair(second, "live");
+      const live = await details(older, (got) => got.calls.length >= 4);
+      expect(live.thrown).toEqual([]);
+      expect(live.calls).toHaveLength(4);
+      expect(live.calls[3]).toEqual(live.calls[2]);
+      expect(live.calls[2]).toEqual(kept.calls[0]);
+      e.ok("turn.end", { turnId: second, status: "finished" });
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
   },
 );

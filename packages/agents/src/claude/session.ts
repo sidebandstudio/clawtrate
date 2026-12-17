@@ -6,6 +6,7 @@
 import { readFileSync, statSync } from "node:fs";
 import type {
   EffortLevel,
+  HookInput,
   SDKControlInterruptResponse,
   SDKMessage,
   SDKRateLimitInfo,
@@ -37,8 +38,11 @@ import { Asks } from "./asks.ts";
 import { engineServer } from "../engine-tools.ts";
 import { failureOf, limitWindow, stampOf, Translator } from "./events.ts";
 import {
+  allowedWithTicket,
+  CLAUDE_ENGINE_TICKETS,
   queryOptions,
   refusedOption,
+  ticketHookOutput,
   TOOL_SERVER_NAME,
   type QueryLike,
   type RunQuery,
@@ -114,6 +118,8 @@ export interface SessionDeps {
   readonly log: (line: string) => void;
   readonly newUuid: () => string;
   readonly clock: Clock;
+  /** Gives each call of the engine's tool its ticket; `CLAUDE_ENGINE_TICKETS` when not given. */
+  readonly engineTickets?: boolean;
 }
 
 export class ClaudeSession implements AgentSession {
@@ -322,9 +328,21 @@ export class ClaudeSession implements AgentSession {
     const chosen = { ...fresh, ...this.#inForce };
     const input = resumeSessionId === undefined ? chosen : { ...chosen, resumeSessionId };
     const options = queryOptions(input, this.#deps.executable, {
-      canUseTool: (toolName, toolInput, options) =>
-        this.#asks.decide(this.#turn?.id ?? null, toolName, toolInput, options),
+      canUseTool: async (toolName, toolInput, options) => {
+        const turnId = this.#turn?.id ?? null;
+        const answer = await this.#asks.decide(turnId, toolName, toolInput, options);
+        const tickets = (this.#deps.engineTickets ?? CLAUDE_ENGINE_TICKETS) && input.toolServer;
+        return tickets
+          ? allowedWithTicket(tickets, turnId, toolName, options.toolUseID, answer)
+          : answer;
+      },
       beforeTool: (hookInput) => this.#asks.beforeTool(this.#turn?.id ?? null, hookInput),
+      ...((this.#deps.engineTickets ?? CLAUDE_ENGINE_TICKETS) && input.toolServer?.ticket
+        ? {
+            ticketTool: async (hookInput: HookInput) =>
+              ticketHookOutput(input.toolServer, this.#turn?.id ?? null, hookInput),
+          }
+        : {}),
       stderr: (data) => (this.#stderr = (this.#stderr + data).slice(-STDERR_TAIL)),
     });
     this.#prompts = new AsyncQueue<SDKUserMessage>();

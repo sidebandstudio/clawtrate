@@ -97,6 +97,9 @@ export const scheduleCheckIn = defineTool({
     const made = result.events.find((event) => event.kind === "checkin.created");
     const checkIn = made?.payload.checkIn as CheckIn;
     const first = new Date(Number(checkIn.nextRunAt)).toISOString();
-    return `Scheduled the check-in ${checkIn.id}. Its first run is at ${first}.`;
+    return {
+      text: `Scheduled the check-in ${checkIn.id}. Its first run is at ${first}.`,
+      ...(typeof checkIn.name === "string" ? { title: checkIn.name } : {}),
+    };
   },
 });

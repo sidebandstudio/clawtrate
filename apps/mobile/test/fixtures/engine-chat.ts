@@ -327,6 +327,7 @@ export async function engineChat(
         questions: createQuestionDrafts(me.client.store),
         attached: createAttached(files, { read: async () => "", remove: () => {} }),
         attachments: files,
+        pickers: { pasted: () => () => {} },
         threadReads: createStore<readonly string[]>([]),
         ...extra,
       }) as unknown as Runtime,

@@ -928,6 +928,15 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   { version: 51, sql: "ALTER TABLE messages ADD COLUMN quotes_json TEXT;" },
   {
+    version: 52,
+    // A call of the engine's own tool, as its handler took it: the tool, and the title of the
+    // record it acted on then. Null on every item before, on any other call, and on an import.
+    sql: `
+      ALTER TABLE items ADD COLUMN engine_tool TEXT;
+      ALTER TABLE items ADD COLUMN engine_title TEXT;
+      `,
+  },
+  {
     version: 53,
     // Each attempt to start a turn's work, so a start finds after any restart whether the turn's
     // input never went to its agent, went, or was taken. `phase`: `queued` (put back by a restart,
