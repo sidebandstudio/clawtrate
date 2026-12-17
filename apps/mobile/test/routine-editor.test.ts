@@ -7,6 +7,7 @@ import {
   type ClawtrateState,
   type Routine,
 } from "@clawtrate/core";
+import { selectionAsync } from "expo-haptics";
 import { createElement, type ReactElement } from "react";
 import {
   act,
@@ -44,6 +45,24 @@ vi.mock("react-native", async () => ({
   Switch: "Switch",
   useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
 }));
+vi.mock("expo-haptics", () => ({ selectionAsync: vi.fn(async () => {}) }));
+vi.mock("react-native-gesture-handler", () => ({
+  GestureDetector: "GestureDetector",
+  useTapGesture: (tap: object) => tap,
+  usePanGesture: (pan: object) => pan,
+  useCompetingGestures: (pan: object, tap: object) => ({ pan, tap }),
+}));
+vi.mock("react-native-reanimated", async (load) => ({
+  ...(await load<object>()),
+  default: { View: "View", createAnimatedComponent: (component: unknown) => component },
+  useAnimatedProps: (read: () => { text: string }) => ({
+    get text() {
+      return read().text;
+    },
+  }),
+  clamp: (value: number, min: number, max: number) => Math.max(min, Math.min(value, max)),
+}));
+vi.mock("../src/components/RoutineHarbour.tsx", () => ({ RoutineHarbour: "RoutineHarbour" }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("react-native-keyboard-controller", async () =>
   (await import("./legend-list-native.ts")).keyboardController(),
@@ -213,6 +232,7 @@ it("F-189 F-195: creates a routine on iPhone with plain-language schedule and en
   await typeText("routine-name", "Evening check");
   await typeText("routine-instruction", "Check the garden notes.");
   await press("routine-when-every");
+  expect(allById("routine-time-scale")).toHaveLength(0);
   await typeText("routine-count", "3");
   await press("routine-editor-save");
 
@@ -259,6 +279,68 @@ it("F-189 F-195: creates a routine on iPhone with plain-language schedule and en
   });
   expect(allById("routine-editor")).toHaveLength(0);
   expect(onRoutine).toHaveBeenCalledWith(created.id, pip.id);
+});
+
+it("#3293: sliding previews a time, cancel restores the exact minute and VoiceOver adjusts it by a quarter hour", async () => {
+  send.mockImplementation(async (command) =>
+    command.type === "updateRoutine" ? { status: "saved", routine: initialRoutine } : EMPTY_RUNS,
+  );
+  await render(fixture(), initialRoutine.id);
+  await press("routine-edit");
+  await typeText("routine-time", "8:17");
+  await act(async () => byId("routine-time").props.onBlur());
+  const scale = () => byId("routine-time-scale").props;
+  const time = () => byId("routine-time").props.value;
+  const adjust = (actionName: string) =>
+    act(async () => scale().onAccessibilityAction({ nativeEvent: { actionName } }));
+  await act(async () => scale().onLayout({ nativeEvent: { layout: { width: 352 } } }));
+  expect(scale().accessibilityValue.text).toBe("08:17");
+  expect(time()).toBe("08:17");
+  const { pan, tap } = view!.root.findByType(nativeType("GestureDetector")).props.gesture;
+  vi.mocked(selectionAsync).mockClear();
+  const preview = textOf(byId("routine-preview"));
+  await act(async () => pan.onActivate({ x: 176 }));
+  expect(byId("routine-time").props.animatedProps.text).toBe("12:00");
+  expect(time()).toBe("08:17");
+  expect(textOf(byId("routine-preview"))).toBe(preview);
+  await act(async () => pan.onUpdate({ x: 177 }));
+  expect(selectionAsync).toHaveBeenCalledTimes(1);
+  for (let step = 0; step < 96; step++) {
+    pan.onUpdate({ x: 16 + (320 * step) / 96 });
+    const minutes = step * 15;
+    const expected = new Date(minutes * 60_000).toISOString().slice(11, 16);
+    expect(byId("routine-time").props.animatedProps.text).toBe(expected);
+  }
+  await act(async () => pan.onDeactivate({ canceled: true }));
+  expect(byId("routine-time").props.animatedProps.text).toBe("08:17");
+  await adjust("increment");
+  expect(time()).toBe("08:30");
+  await typeText("routine-time", "08:17");
+  await adjust("decrement");
+  expect(time()).toBe("08:15");
+  await act(async () => tap.onActivate({ x: 0 }));
+  await adjust("decrement");
+  expect(time()).toBe("00:00");
+  await act(async () => {
+    pan.onActivate({ x: 155 });
+    pan.onDeactivate({ x: 400, canceled: false });
+  });
+  expect(time()).toBe("23:45");
+  await typeText("routine-time", "23:59");
+  await adjust("increment");
+  expect(time()).toBe("23:59");
+  await adjust("decrement");
+  expect(time()).toBe("23:45");
+  expect(textOf(byId("routine-preview"))).not.toBe(preview);
+  await press("routine-editor-save");
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "updateRoutine",
+      edit: expect.objectContaining({
+        schedule: expect.objectContaining({ expr: "45 23 * * 1-5", tz: "America/New_York" }),
+      }),
+    }),
+  );
 });
 
 it("F-189: edits an existing routine from its detail screen and sends original and edited fields", async () => {
@@ -353,6 +435,7 @@ it("F-189: keeps a locked schedule untouched while editing name and instruction,
   await render(fixture({ admin: true, routines: [locked] }), locked.id);
   await press("routine-edit");
   expect(allById("routine-locked")).toHaveLength(1);
+  expect(allById("routine-time-scale")).toHaveLength(0);
   expect(textOf(byId("routine-locked"))).toContain(
     "This schedule can't be changed in this editor.",
   );
@@ -453,12 +536,14 @@ it("F-195: choosing a When option scrolls its added fields and preview into view
   const measure =
     (y: number, height: number) => (cb: (x: number, y: number, w: number, h: number) => void) =>
       cb(0, y, 390, height);
+  const body = { measureInWindow: measure(115, 652), scrollTo };
   await render(fixture({ admin: true, routines: [] }), null, {
     createNodeMock: (element: ReactElement) => {
       const testID = (element.props as { testID?: string }).testID;
-      if (testID === "routine-editor-body") return { measureInWindow: measure(115, 652), scrollTo };
+      if (testID === "routine-editor-body") return body;
       if (testID === "routine-when-fields") return { measureInWindow: measure(768, 78) };
       if (testID === "routine-preview-row") return { measureInWindow: measure(862, 39) };
+      if (element.type === "View") return { measureInWindow: measure(436, 465) };
       if (element.type === "TextInput")
         return { focus, isFocused: () => false, measureInWindow: measure(798, 48) };
       return null;
@@ -481,13 +566,24 @@ it("F-195: choosing a When option scrolls its added fields and preview into view
   expect(scrollTo).toHaveBeenCalledWith({ y: 346, animated: true });
   expect(focus).not.toHaveBeenCalled();
 
-  // Switching to another When choice ("Some days of the week") also reveals its fields.
+  // With room for only the controls, leave the preview below them.
   scrollTo.mockClear();
+  body.measureInWindow = measure(115, 124);
   await press("routine-when-days");
   while (frames.length > 0) {
     const next = frames.shift()!;
     await act(async () => next());
   }
-  expect(scrollTo).toHaveBeenCalledWith({ y: 346, animated: true });
+  expect(scrollTo).toHaveBeenCalledWith({ y: 841, animated: true });
   expect(focus).not.toHaveBeenCalled();
+
+  await typeText("routine-name", "Garden notes");
+  await typeText("routine-instruction", "Check the greenhouse.");
+  await press("routine-when-every");
+  await typeText("routine-count", "2");
+  scrollTo.mockClear();
+  await press("routine-editor-save");
+  expect(textOf(byId("routine-when-error"))).toContain("at least 5 minutes");
+  // The error is at the bottom of the group, below the choices on a short display.
+  expect(scrollTo).toHaveBeenCalledWith({ y: 874, animated: true });
 });

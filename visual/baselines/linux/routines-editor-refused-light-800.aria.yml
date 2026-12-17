@@ -182,6 +182,7 @@
         - option "Once"
       - text: Time New York
       - textbox "Time": 08:00
+      - slider "Time of day": "480"
       - group "Day of the week":
         - button "Monday": Mo
         - button "Tuesday": Tu
