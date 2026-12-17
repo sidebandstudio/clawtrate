@@ -16,12 +16,44 @@ import {
   whyCommandRefused,
   whyNotRunnable,
 } from "../turns/commands.ts";
-import type { Decider, NewEvent, Payload, Projector, Reader, StateView } from "../types.ts";
-import { MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
+import type { Decider, NewEvent, Payload, Projector, Reader, StateView, Turn } from "../types.ts";
+import { MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 import { shownName } from "../bots/index.ts";
 import { isClosedTo } from "../bots/bot.ts";
 import { servedType } from "./send-file.ts";
-import { copyFiles } from "./put.ts";
+import { copyFiles, type NamedFile } from "./put.ts";
+
+/**
+ * The files a handoff carries: those of the request its turn answers, then those of each steer of
+ * the person's the agent was given in that turn before the call, in order. A steer not yet given,
+ * or sent after the call, stays with the turn. As many as one message carries and the new task
+ * has room for; the names of the rest are in `left`.
+ */
+function carriedFiles(state: StateView, turn: Turn): { files: NamedFile[]; left: string[] } {
+  const steers = state
+    .messages(turn.taskId)
+    .filter(
+      (message) =>
+        message.status === "steered" &&
+        message.turnId === turn.id &&
+        state.given(message.id) &&
+        state.sentByClient(message.id),
+    );
+  const files: NamedFile[] = [];
+  const left: string[] = [];
+  let room = MAX_TASK_FILE_BYTES;
+  for (const file of [state.message(turn.messageId), ...steers].flatMap(
+    (message) => message?.files ?? [],
+  )) {
+    if (files.length >= MAX_MESSAGE_FILES || file.size > room) {
+      left.push(file.name);
+      continue;
+    }
+    room -= file.size;
+    files.push({ ...file, from: file.id });
+  }
+  return { files, left };
+}
 
 /**
  * A task a tool started is one deeper than the task that started it, whichever bot each is of; a
@@ -282,18 +314,31 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       (tool === "message_bot" && command.payload.replyBack === true && !answering);
     const taskId = newId();
     const named = words(title);
-    // A handoff carries only the files on the very request the turn is answering.
-    // The caller cannot supply ids or extend another task's linked-task access.
+    // A handoff carries the files the person gave the turn so far, from the record alone. The
+    // caller cannot supply ids or extend another task's linked-task access.
     const checked = checkedMessage(state, taskId, { text: body });
     if ("refused" in checked) return checked;
-    const files =
-      handoff !== undefined && source
-        ? state.message(source.messageId)?.files.map((file) => ({ ...file, from: file.id }))
-        : undefined;
-    const sent = sendToTask(state, taskId, checked.body, newId, files?.length ? { files } : {});
+    const { files, left } =
+      handoff !== undefined && source ? carriedFiles(state, source) : { files: [], left: [] };
+    const sent = sendToTask(state, taskId, checked.body, newId, files.length ? { files } : {});
     const [message, ...rest] = sent.events;
     if (message === undefined) throw new Error("A sent message has its event.");
-    if (files?.length) message.payload.copiedFromTask = parent.id;
+    if (files.length) message.payload.copiedFromTask = parent.id;
+    // What did not fit is named in the new task, as a result's files that do not fit are.
+    const leftLine: NewEvent[] = left.length
+      ? [
+          {
+            kind: "message.sent",
+            taskId,
+            payload: {
+              messageId: newId(),
+              role: "system",
+              ordinal: Number(message.payload.ordinal) + 1,
+              text: `Not all the files fit in this task. These stayed in the chat it was started from: ${left.join(", ")}.`,
+            },
+          },
+        ]
+      : [];
     const events: NewEvent[] = [
       { kind: "task.created", taskId, payload: { botId, title: "" } },
       {
@@ -318,6 +363,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       },
       fromBot === undefined ? message : { ...message, payload: { ...message.payload, fromBot } },
       ...rest,
+      ...leftLine,
       {
         kind: "task.titled",
         taskId,

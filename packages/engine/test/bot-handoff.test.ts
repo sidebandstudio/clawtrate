@@ -8,13 +8,16 @@ import {
   type AgentAdapter,
   type OpenSessionInput,
   type ScriptStep,
+  type SteerInput,
 } from "@clawtrate/agents";
+import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
+import { MAX_MESSAGE_FILES } from "../src/wire/frames.ts";
 import {
   briefIntro,
   briefTurnText,
@@ -35,17 +38,22 @@ import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
 
-/** A scripted agent whose sessions each play the next of `scripts`, and each turn's prompt. */
-function agent(scripts: (readonly ScriptStep[])[][]) {
+/**
+ * A scripted agent whose sessions each play the next of `scripts`, and each turn's prompt. With
+ * `canSteer`, it takes steers, each kept as it was given.
+ */
+function agent(scripts: (readonly ScriptStep[])[][], { canSteer = false } = {}) {
   const prompts: string[] = [];
   const opened: OpenSessionInput[] = [];
+  const steers: SteerInput[] = [];
+  const capabilities = { canSteer };
   const adapter: AgentAdapter = {
     kind: "scripted",
-    capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
+    capabilities: () => new ScriptedAgent({ turns: [], capabilities }).capabilities(),
     async openSession(input) {
       opened.push(input);
       const turns = scripts.shift() ?? [];
-      const scripted = new ScriptedAgent({ turns, sessionId: `s-${opened.length}` });
+      const scripted = new ScriptedAgent({ turns, capabilities, sessionId: `s-${opened.length}` });
       const session = await scripted.openSession(input);
       return {
         subscribe: (listener) => session.subscribe(listener),
@@ -53,14 +61,14 @@ function agent(scripts: (readonly ScriptStep[])[][]) {
           await session.startTurn(turn);
           prompts.push(...scripted.prompts.splice(0));
         },
-        steerTurn: (steer) => session.steerTurn(steer),
+        steerTurn: (steer) => (steers.push(steer), session.steerTurn(steer)),
         interruptTurn: () => session.interruptTurn(),
         respond: (answer) => session.respond(answer),
         close: () => session.close(),
       };
     },
   };
-  return { adapter, prompts, opened };
+  return { adapter, prompts, opened, steers };
 }
 
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
@@ -346,6 +354,175 @@ describe("a request handed to a task of the same bot", () => {
       { text: "Only here." },
     ]);
     expect((await e.shown(taskId)).messages).toMatchObject([{ role: "person" }]);
+  });
+});
+
+type Engine = Awaited<ReturnType<typeof engine>>;
+
+/** A file the person puts in the task, sent with no message yet: its id. */
+async function upload(e: Engine, taskId: string, name: string, text: string): Promise<string> {
+  const call = async (kind: string, payload: Frame) => {
+    const id = `u-${++ids}`;
+    e.peer.send({ t: "call", id, kind, payload });
+    const answer = await until(e.peer, (frame) => frame.t === "answer" && frame.id === id);
+    expect(answer.ok, `${kind}: ${JSON.stringify(answer.error)}`).toBe(true);
+    return answer.value as Frame;
+  };
+  const bytes = Buffer.from(text);
+  const { uploadId } = await call("file.put.begin", { taskId, name, size: bytes.length });
+  await call("file.put.piece", { uploadId, offset: 0, bytes: bytes.toString("base64") });
+  return String((await call("file.put.end", { uploadId })).fileId);
+}
+
+/** Waits until the task shows a message with `text`. */
+async function saidIn(e: Engine, taskId: string, text: string): Promise<void> {
+  while (!((await e.shown(taskId)).messages as Frame[]).some((each) => each.text === text)) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+/** The names of the files a message carries, as a socket's frame or the record's. */
+const names = (message: { files?: unknown } | undefined) =>
+  ((message?.files ?? []) as { name: string }[]).map((file) => file.name);
+
+/** A turn that starts with no file, takes a steer, then hands the work to a task. */
+const steeredThenHanded = (handoff: "here" | "task"): ScriptStep[] => [
+  say("Ready"),
+  { type: "heed", saying: "Heard: " },
+  delegate(handoff),
+];
+
+describe("files from a steer, in a request handed to a task of the same bot", () => {
+  for (const handoff of ["here", "task"] as const) {
+    it(`carries a file from a steer the agent took to the task, with ${handoff}`, async () => {
+      const ada = agent([[steeredThenHanded(handoff)], [[say("Summary.")]]], { canSteer: true });
+      const e = await engine(ada.adapter, agent([]).adapter);
+      const taskId = await e.task(e.adaId);
+      await command(e.peer, "message.send", { taskId, text: "Get ready." });
+      await saidIn(e, taskId, "Ready");
+      const fileId = await upload(e, taskId, "notes.txt", "Source notes");
+      await command(e.peer, "message.send", {
+        taskId,
+        text: "Summarise notes.txt in a task.",
+        files: [fileId],
+      });
+      const source = await e.settled(taskId, 1);
+      expect(source.turns).toMatchObject([{ status: "finished" }]);
+      expect(ada.steers.map((steer) => steer.files?.map((file) => file.name))).toEqual([
+        ["notes.txt"],
+      ]);
+      const child = String((source.items as Frame[])[0]!.startedTaskId);
+      const [brief] = (await e.settled(child, 1)).messages as Frame[];
+      expect(brief).toMatchObject({ text: BRIEF });
+      expect(names(brief)).toEqual(["notes.txt"]);
+      expect((brief!.files as Frame[])[0]!.id).not.toBe(fileId);
+      expect(ada.prompts[1]).toContain("notes.txt");
+    });
+  }
+
+  it("leaves a file from an earlier turn in the chat", async () => {
+    const ada = agent([[[say("Read it.")], steeredThenHanded("here")], [[say("Summary.")]]], {
+      canSteer: true,
+    });
+    const e = await engine(ada.adapter, agent([]).adapter);
+    const taskId = await e.task(e.adaId);
+    const old = await upload(e, taskId, "old.txt", "Earlier notes");
+    await command(e.peer, "message.send", { taskId, text: "Read this.", files: [old] });
+    await e.settled(taskId, 1);
+    await command(e.peer, "message.send", { taskId, text: "Get ready." });
+    await saidIn(e, taskId, "Ready");
+    const fileId = await upload(e, taskId, "notes.txt", "Source notes");
+    await command(e.peer, "message.send", {
+      taskId,
+      text: "Summarise notes.txt in a task.",
+      files: [fileId],
+    });
+    const source = await e.settled(taskId, 2);
+    const child = String((source.items as Frame[])[0]!.startedTaskId);
+    const [brief] = (await e.settled(child, 1)).messages as Frame[];
+    expect(names(brief)).toEqual(["notes.txt"]);
+  });
+
+  /**
+   * A record with Ada ready and a task of hers whose turn runs and can be steered, each command
+   * committed as the runner and the tools commit it, so a steer can be held before it is given.
+   */
+  function steering() {
+    const path = recordPath();
+    const record = testRecord(path, { newId: randomUUID });
+    onTestFinished(() => record.close());
+    const db = new DatabaseSync(path);
+    db.prepare(
+      `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+       VALUES ('ada', 'Ada', 'null', 'codex', 'full', 0, 'ready')`,
+    ).run();
+    db.close();
+    let at = 1000;
+    const commit = (kind: string, payload: Frame) => {
+      const result = record.commit({ id: randomUUID(), kind, payload, at: ++at });
+      expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
+      return result;
+    };
+    const taskId = String(commit("task.create", { botId: "ada" }).events[0]?.taskId);
+    const put = (name: string) => {
+      const payload = { taskId, name, type: "text/plain", size: 5, hash: "a".repeat(64) };
+      return String((commit("file.put", payload).events[0]?.payload.file as Frame).id);
+    };
+    /** A message of the person's with a file of each name: its id. */
+    const send = (text: string, files: string[] = []) =>
+      String(
+        commit("message.send", { taskId, text, files: files.map(put) }).events[0]?.payload
+          .messageId,
+      );
+    const request = send("Get ready.");
+    const turnId = String(record.snapshot(taskId).turns[0]?.id);
+    commit("turn.begin", { turnId, canSteer: true });
+    commit("message.hand", { messageId: request });
+    /** A steer given to the agent's program, as the runner marks it before it gives it. */
+    const steer = (text: string, files: string[]) => {
+      const messageId = send(text, files);
+      expect(record.view((state) => state.message(messageId)?.status)).toBe("steered");
+      commit("message.hand", { messageId });
+      return messageId;
+    };
+    /** `start_task` with `handoff`: the brief of the task it started. */
+    const start = (handoff: "here" | "task") => {
+      const startedBy = { botId: "ada", taskId, turnId, tool: "start_task" };
+      const started = commit("task.start", { botId: "ada", text: BRIEF, handoff, startedBy });
+      const child = String(started.events[0]?.taskId);
+      return { child, messages: record.snapshot(child).messages };
+    };
+    return { record, taskId, send, steer, start };
+  }
+
+  it("leaves a steer not yet given, and one sent after the call, with the turn", () => {
+    const s = steering();
+    s.steer("Summarise notes.txt in a task.", ["notes.txt"]);
+    const waiting = s.send("Also this one.", ["waiting.txt"]);
+    const { child, messages } = s.start("here");
+    expect(names(messages[0])).toEqual(["notes.txt"]);
+    const later = s.send("And this.", ["later.txt"]);
+    expect(names(s.record.snapshot(child).messages[0])).toEqual(["notes.txt"]);
+    const kept = s.record.snapshot(s.taskId).messages;
+    expect(names(kept.find((message) => message.id === waiting))).toEqual(["waiting.txt"]);
+    expect(names(kept.find((message) => message.id === later))).toEqual(["later.txt"]);
+  });
+
+  it("carries as many files as a message holds and names the rest in the new task", () => {
+    const s = steering();
+    const first = Array.from({ length: MAX_MESSAGE_FILES - 2 }, (_, i) => `first-${i + 1}.txt`);
+    s.steer("Here are the notes.", first);
+    s.steer("And these.", ["second-1.txt", "second-2.txt", "second-3.txt", "second-4.txt"]);
+    const { messages } = s.start("task");
+    expect(names(messages[0])).toEqual([...first, "second-1.txt", "second-2.txt"]);
+    expect(messages.slice(1)).toMatchObject([
+      {
+        role: "system",
+        text:
+          "Not all the files fit in this task. These stayed in the chat it was started from: " +
+          "second-3.txt, second-4.txt.",
+      },
+    ]);
   });
 });
 
