@@ -4,6 +4,8 @@
 import type { Left } from "./docx.ts";
 
 const LEFT_OUT: Partial<Record<Left, string>> = {
+  headers: "headers",
+  footers: "footers",
   comments: "comments",
   "text-boxes": "text boxes",
   shapes: "drawn shapes",
@@ -35,4 +37,6 @@ export const DOCX_WORDS = {
   /** A picture's text when the document gives it none. */
   picture: "A picture in the document",
   notes: "Notes",
+  /** A sheet's name: one for each page the file breaks to. */
+  page: (n: number, of: number) => `Page ${n} of ${of}`,
 };
