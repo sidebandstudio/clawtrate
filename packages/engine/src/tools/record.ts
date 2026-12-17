@@ -648,7 +648,9 @@ export const TOOL_READERS: Record<string, Reader> = {
       WHERE messages.task_id = ? AND messages.file_json IS NOT NULL`;
     const rows = db
       .prepare(
-        `SELECT files.id, files.name, files.type, files.size, files.created_at, messages.ordinal
+        `SELECT files.id, files.name, files.type, files.size, files.created_at, messages.ordinal,
+           json_extract(messages.file_json, '$.document.id') AS document_id,
+           json_extract(messages.file_json, '$.document.name') AS document_name
          ${handed} AND (? IS NULL OR messages.ordinal < ?)
          ORDER BY messages.ordinal DESC LIMIT ?`,
       )
@@ -661,6 +663,10 @@ export const TOOL_READERS: Record<string, Reader> = {
       size: Number(row.size),
       at: Number(row.created_at),
       ordinal: Number(row.ordinal),
+      ...(typeof row.document_id === "string" &&
+        typeof row.document_name === "string" && {
+          document: { id: row.document_id, name: row.document_name },
+        }),
     }));
     const next = rows.length > size ? (files.at(-1)?.ordinal ?? null) : null;
     return { value: { files, total, next } };

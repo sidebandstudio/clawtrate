@@ -244,6 +244,8 @@ export interface HandedFile {
   /** When it was handed over, in milliseconds since the epoch. */
   at: number;
   ordinal: number;
+  /** The document it is one format of, as its message records it (`TaskFile.document`). */
+  document?: TaskDocument;
 }
 
 /** A file in a task: what a message shows of it. Its bytes are read with `task.file`. */

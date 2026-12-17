@@ -4,6 +4,9 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+  chatDocument,
+  DOCUMENT_ID_CHARS,
+  MAX_DOCUMENT_NAME_CHARS,
   fromBase64,
   CHANGED_WHILE_CHOOSING,
   type ChatFile,
@@ -17,6 +20,7 @@ import { HANDED_COMMANDS, handedForSave } from "../src/commands/handed.ts";
 import { EngineRefusal } from "../src/requests.ts";
 import type { Viewer } from "../src/session.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+import { entryName, sentEntries, sentList } from "../../ui/src/work/sent-in-chat.ts";
 
 /** A 1×1 PNG. */
 const PNG = Buffer.from(
@@ -268,6 +272,74 @@ describe("a file a bot hands over, on the engine", () => {
     });
     if (read.status !== "content") throw new Error("not read");
     expect(bytesOf(read.transfer)).toEqual(TEXT);
+  });
+});
+
+/** The task's messages, all turns ended, then opened again: it holds only its newest page. */
+async function reopened(me: Peer, key: string, after: string[]) {
+  for (const text of after) {
+    await me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+  }
+  await until(me.client, () =>
+    me.client
+      .record(key)
+      ?.turns.every((turn) => turn.status !== "running" && turn.status !== "queued"),
+  );
+  await me.apply({ type: "closeSession", key });
+  await me.apply({ type: "openSession", key });
+  await until(me.client, () => (me.client.record(key)?.messages.length ?? 0) > 0);
+}
+
+/** What the Library lists for the task: a document by its name, a file by its own. */
+async function libraryNames(me: Peer, key: string) {
+  const listed = await me.apply({ type: "listHandedFiles", key, stamp: stamp(me.client) });
+  return sentEntries(sentList(me.client.state.transcripts[key], listed).rows).map(entryName);
+}
+
+describe("a document a bot sent in several formats, in Sent in chat", () => {
+  const REPORT = { "report.pdf": Buffer.from("%PDF-1.4"), "report.md": TEXT };
+  const NAMED = { "report.pdf": "Trail report", "report.md": "Trail report" };
+
+  it("stays one document when its messages are older than the ones held", async () => {
+    const { me, key } = await handedOver(REPORT, 2, NAMED);
+    expect(
+      sentEntries(sentList(me.client.state.transcripts[key], null).rows).map(entryName),
+    ).toEqual(["Trail report"]);
+    await reopened(me, key, ["Thanks", "And again"]);
+    expect(files(me, key)).toEqual([]);
+    expect(await libraryNames(me, key)).toEqual(["Trail report"]);
+  });
+
+  it("stays one document when one format is held and the other is older", async () => {
+    const { me, key } = await handedOver(REPORT, 1, NAMED);
+    await reopened(me, key, []);
+    expect(files(me, key).map((file) => file.name)).toEqual(["report.md"]);
+    expect(await libraryNames(me, key)).toEqual(["Trail report"]);
+  });
+
+  it("keeps a picture that is one of its formats in the document, drawn as any picture", async () => {
+    const { me, key } = await handedOver(
+      { "chart.pdf": Buffer.from("%PDF-1.4"), "chart.png": PNG },
+      undefined,
+      { "chart.pdf": "My chart", "chart.png": "My chart" },
+    );
+    expect(pictures(me, key)).toEqual([
+      expect.objectContaining({
+        alt: "chart.png",
+        document: expect.objectContaining({ name: "My chart" }),
+      }),
+    ]);
+    expect(await libraryNames(me, key)).toEqual(["My chart"]);
+  });
+
+  it("keeps only a document of the engine's shape: an id of its size and a name of at most 120", () => {
+    const id = "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9";
+    expect(chatDocument({ id, name: "Report" })).toEqual({ id, name: "Report" });
+    expect(chatDocument({ id, name: "x".repeat(500) })?.name).toHaveLength(MAX_DOCUMENT_NAME_CHARS);
+    expect(chatDocument({ id: "x".repeat(DOCUMENT_ID_CHARS), name: "Report" })).toBeUndefined();
+    expect(chatDocument({ id: `${id}0`, name: "Report" })).toBeUndefined();
+    expect(chatDocument({ id, name: "" })).toBeUndefined();
+    expect(chatDocument("Report")).toBeUndefined();
   });
 });
 

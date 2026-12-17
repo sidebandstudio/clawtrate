@@ -1,6 +1,8 @@
 // A followed task's record as the transcript an open task draws.
 import {
   type AnsweredQuestion,
+  type ChatDocument,
+  chatDocument,
   cleanFileName,
   emptyActivity,
   type EngineLine,
@@ -54,6 +56,12 @@ const linksOf = (message: Message): SentThreadLink[] =>
 export const isHandedPicture = (file: TaskFile) =>
   isShownPictureType(file.type) && file.size <= MAX_PICTURE_BYTES;
 
+/** The document a handed file is one format of, kept only in the shape the client bounds. */
+function documentOf(file: { document?: unknown }): { document?: ChatDocument } {
+  const document = chatDocument(file.document);
+  return document ? { document } : {};
+}
+
 /**
  * The file a bot's message hands over, as a gateway's bot gives one: a picture, or a file to open
  * or save. Its id is the one `readChatPicture` and `readChatFile` read it by.
@@ -75,6 +83,7 @@ function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> 
             height: null,
             sizeBytes: file.size,
             ...sent,
+            ...documentOf(file),
           },
         ],
       }
@@ -87,10 +96,7 @@ function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> 
             sizeBytes: file.size,
             ...sent,
             ...(file.updates && { updates: file.updates }),
-            ...(typeof file.document?.id === "string" &&
-              typeof file.document.name === "string" && {
-                document: { id: file.document.id, name: file.document.name },
-              }),
+            ...documentOf(file),
           },
         ],
       };

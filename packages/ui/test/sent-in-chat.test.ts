@@ -291,6 +291,24 @@ describe("a document the bot sent in several formats, as the record says", () =>
     ]);
   });
 
+  it("keeps a document whole when one format is held and the other only listed, older", () => {
+    const held = transcript([item("b", NOW - 110_000, [word])], true);
+    const listed: HandedFileList = {
+      files: [
+        { ...gateway([["trail-report.docx", 2]]).files[0]!, artifactId: word.artifactId! },
+        {
+          ...gateway([["trail-report.pdf", 1]]).files[0]!,
+          artifactId: pdf.artifactId!,
+          document: doc,
+        },
+      ],
+      total: 2,
+    };
+    expect(shape(sentEntries(sentList(held, listed).rows))).toEqual([
+      { document: "Trail report", formats: ["trail-report.pdf", "trail-report.docx"] },
+    ]);
+  });
+
   it("keeps a message's formats in their order when one message carries them", () => {
     const one = transcript([
       item(

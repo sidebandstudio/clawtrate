@@ -58,6 +58,7 @@ export function sentList(
               name: entry.name,
               mimeType: entry.mimeType,
               sizeBytes: entry.sizeBytes,
+              ...(entry.document && { document: entry.document }),
             },
             null,
           ),
