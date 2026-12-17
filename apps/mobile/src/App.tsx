@@ -80,7 +80,7 @@ import { VerticalBarScope, useVerticalBar } from "./components/VerticalBar.tsx";
 import { keepSheetMotion, useReduceMotion } from "./components/motion.ts";
 import { ThreadLinksContext } from "./thread-links.ts";
 import { Settings } from "./screens/Settings.tsx";
-import { BackLayer, HoldStackBack, SwipeBack, type BackReveal } from "./components/SwipeBack.tsx";
+import { BackLayer, HoldStackBack, SwipeBack } from "./components/SwipeBack.tsx";
 import type { OpenTarget } from "./components/MessagedCard.tsx";
 import {
   back,
@@ -92,7 +92,6 @@ import {
   keptMismatch,
   leftBot,
   leftPageGone,
-  leftStack,
   leftTask,
   mainRoute,
   newTask,
@@ -171,8 +170,11 @@ type StackParams = {
   deleteBot: { bot: Bot; name: string };
 };
 type StackRoute = { name: keyof StackParams; key?: string; params?: object | undefined };
+/** The open Duo's list pane: its root shows Home or the list beside the chat, its pages go over it. */
+type LeftParams = { list: undefined } & { [Page in LeftPage as Page["name"]]: Page };
 
 const Stack = createNativeStackNavigator<StackParams>();
+const LeftStack = createNativeStackNavigator<LeftParams>();
 const NO_HEADER = { headerShown: false } as const;
 const FORM_SHEET: NativeStackNavigationOptions = {
   presentation: "formSheet",
@@ -275,15 +277,13 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
   const layout = panes(shape);
   const split = layout.kind === "split";
   const duo = workFirst && split;
-  // The list pane's own pages on the open Duo, over Home.
-  const [left, navigateLeft] = useReducer(leftStack, []);
+  // The list pane's own pages on the open Duo, over Home, on a stack of their own.
+  const leftNav = useNavigationContainerRef<LeftParams>();
+  const leftKept = useRef<NavigationState | PartialState<NavigationState> | undefined>(undefined);
+  const [left, setLeft] = useState<LeftPage[]>([]);
   const [paneSearching, setPaneSearching] = useState(false);
   const [listHidden, setListHidden] = useState(false);
   const reduceMotion = useReduceMotion(shape?.hasHinge === true);
-  const [preview, setPreview] = useState<{ layer: string; reveal: BackReveal } | null>(null);
-  const showPreview = (layer: string) => (reveal: BackReveal | null) =>
-    setPreview((before) => (reveal ? { layer, reveal } : before?.layer === layer ? null : before));
-  const revealOf = (layer: string) => (preview?.layer === layer ? preview.reveal : null);
   const [places] = useState(() => new Map<string, ReadingPlace>());
   const [visits, setVisits] = useState<string[]>([]);
   const visit = useTaskVisit(shown);
@@ -357,6 +357,21 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
       return jump(nav, route, split, client.store.get());
     const root = forPosture((nav.getRootState()?.routes ?? []) as StackRoute[], true)[0]!;
     nav.resetRoot({ index: 1, routes: [root, { name: route.name, params: route }] });
+  };
+  const navigateLeft = (action: LeftPage | "back" | "home") => {
+    const now = leftNav.isReady() ? leftNav.getRootState() : undefined;
+    if (!now) return;
+    if (action === "back" || action === "home") {
+      if (now.index > 0)
+        leftNav.dispatch(action === "home" ? StackActions.popToTop() : StackActions.pop());
+      return;
+    }
+    // More stays available on the right. Choosing the same page again returns to it.
+    leftNav.dispatch(
+      now.routes.some((route) => route.name === action.name)
+        ? StackActions.popTo(action.name, action)
+        : StackActions.push(action.name, action),
+    );
   };
   const pushLeft = (page: LeftPage) => {
     setListHidden(false);
@@ -436,7 +451,9 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
   if (listGateway !== paneGateway) {
     setListGateway(paneGateway);
     setVisits([]);
-    navigateLeft("home");
+    // The left stack is keyed by the gateway, so it starts again at Home.
+    leftKept.current = undefined;
+    setLeft([]);
     setListHidden(false);
     setPaneSearching(false);
   } else if (!split && paneSearching) {
@@ -527,6 +544,10 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
     }
     drop((route) => screenGone(route, state));
   });
+  // Left pages whose task or bot is gone leave the left stack.
+  useEffect(() => {
+    if (left.some((page) => leftPageGone(page, state, visiting ?? null))) navigateLeft("home");
+  });
 
   // An ended engine session leaves the shell: nothing it holds can be reached again.
   const ended = !!engineSession && connection.error?.code === DEVICE_SESSION_ENDED;
@@ -593,7 +614,6 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
     );
   }
   if (codeSource) setCodeSource(null);
-  if (left.some((page) => leftPageGone(page, state, visiting ?? null))) navigateLeft("home");
 
   const openProfile = (botId: string, fromHome?: true, fromChat?: ProfileRoute["fromChat"]) => {
     setKeptBot(keptAfterOpening(state, keptBot, botId));
@@ -951,110 +971,159 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
       onOpenBeside={openBeside}
     />
   );
-  // Folded, the left pages stay mounted out of sight, so unfolding brings them back in order.
+  const navigationTheme = {
+    ...(theme.scheme === "dark" ? DarkTheme : DefaultTheme),
+    colors: {
+      ...(theme.scheme === "dark" ? DarkTheme : DefaultTheme).colors,
+      background: theme.c.bg,
+    },
+  };
+  const listContent = (
+    <VerticalBarScope active={listBarActive && !settingsInline}>
+      <BackLayer shown={!paneSearching && !searching}>
+        <ThreadLinksContext.Provider value={threadLinks}>
+          {beside
+            ? home
+            : show.chat !== "task" && show.list === "bot" && listBot
+              ? botTasks(listBot, {
+                  onBack: () => nav.goBack(),
+                  backLabel: "Back",
+                  inPane: true,
+                })
+              : splitChat
+                ? grouped
+                : home}
+        </ThreadLinksContext.Provider>
+      </BackLayer>
+      {paneSearching && (
+        <Search
+          besideChat
+          state={state}
+          kept={keptBot}
+          now={now}
+          covered={false}
+          onCancel={() => setPaneSearching(false)}
+          onOpen={(target: SearchTarget) => selectTask(target)}
+        />
+      )}
+    </VerticalBarScope>
+  );
+  // Left pages stay on their stack under what the list pane shows in their place.
+  const leftCovered = left.length > 0 && (!beside || paneSearching || searching);
+  const leftFront = beside && !settingsInline && !hidden && !paneSearching && !searching;
+  const leftPage = (navigation: LeftNavigation, render: (front: boolean) => ReactNode) => (
+    <VerticalBarScope active={false}>
+      <StackBack navigation={navigation}>
+        <View style={{ flex: 1, backgroundColor: theme.c.bg }}>
+          {render(leftFront && navigation.isFocused())}
+        </View>
+      </StackBack>
+    </VerticalBarScope>
+  );
+  const leftInfo = (page: LeftParams["info"] | LeftParams["file"]) => {
+    const listed = leftBot(page, state);
+    const selected = leftTask(page, state);
+    return (
+      selected &&
+      listed && (
+        <TaskInfo
+          key={JSON.stringify([page.task.key, page.name === "file" && page.file.artifactId])}
+          attachment={page.name === "file" ? page.file : undefined}
+          opened={page.opened}
+          state={state}
+          bot={listed}
+          task={selected.isMain ? { ...selected, title: listed.name } : selected}
+          transcript={state.transcripts[page.task.key]}
+          left={listLeft}
+          besideChat
+          ownScreen
+          onClose={popLeft}
+          onPreviewChat={undefined}
+        />
+      )
+    );
+  };
+  // Folded, the left stack stays mounted out of sight, so unfolding brings its pages back in order.
   const listPane = (
     <>
-      {split && (
+      <View
+        key={`left:${paneGateway}`}
+        style={[place("list"), !split && { opacity: 0 }]}
+        pointerEvents={split && !settingsInline && !hidden ? "auto" : "none"}
+        accessibilityElementsHidden={!split || settingsInline || hidden}
+        importantForAccessibility={
+          split && !settingsInline && !hidden ? "auto" : "no-hide-descendants"
+        }
+      >
+        <NavigationContainer
+          ref={leftNav}
+          theme={navigationTheme}
+          {...(leftKept.current ? { initialState: leftKept.current } : {})}
+          onStateChange={(next) => {
+            leftKept.current = next;
+            setLeft((next?.routes.slice(1).map((route) => route.params) ?? []) as LeftPage[]);
+          }}
+        >
+          <LeftStack.Navigator id="left" screenOptions={NO_HEADER}>
+            <LeftStack.Screen name="list">
+              {() => (split && !leftCovered ? listContent : null)}
+            </LeftStack.Screen>
+            <LeftStack.Screen name="all">
+              {({ navigation }) => leftPage(navigation, () => grouped)}
+            </LeftStack.Screen>
+            <LeftStack.Screen name="bot">
+              {({ navigation, route }) =>
+                leftPage(navigation, () => {
+                  const listed = leftBot(route.params, state);
+                  return (
+                    listed && botTasks(listed, { onBack: popLeft, backLabel: "Back", inPane: true })
+                  );
+                })
+              }
+            </LeftStack.Screen>
+            <LeftStack.Screen name="read">
+              {({ navigation, route }) =>
+                leftPage(navigation, (front) => {
+                  const listed = leftBot(route.params, state);
+                  const selected = leftTask(route.params, state);
+                  return (
+                    selected &&
+                    listed && (
+                      <Chat
+                        key={selected.key}
+                        state={state}
+                        bot={listed}
+                        task={selected}
+                        now={now}
+                        onRead={onRead}
+                        onBack={popLeft}
+                        backLabel="Back"
+                        covered={!front}
+                      />
+                    )
+                  );
+                })
+              }
+            </LeftStack.Screen>
+            <LeftStack.Screen name="info">
+              {({ navigation, route }) => leftPage(navigation, () => leftInfo(route.params))}
+            </LeftStack.Screen>
+            <LeftStack.Screen name="file">
+              {({ navigation, route }) => leftPage(navigation, () => leftInfo(route.params))}
+            </LeftStack.Screen>
+          </LeftStack.Navigator>
+        </NavigationContainer>
+      </View>
+      {split && leftCovered && (
         <View
           key="list"
           style={place("list")}
           pointerEvents={settingsInline || hidden ? "none" : "auto"}
           accessibilityElementsHidden={settingsInline || hidden}
         >
-          <VerticalBarScope active={listBarActive && !settingsInline}>
-            <BackLayer
-              shown={!paneSearching && !searching && (!beside || !left.length)}
-              reveal={revealOf("home")}
-            >
-              <ThreadLinksContext.Provider value={threadLinks}>
-                {beside
-                  ? home
-                  : show.chat !== "task" && show.list === "bot" && listBot
-                    ? botTasks(listBot, {
-                        onBack: () => nav.goBack(),
-                        backLabel: "Back",
-                        inPane: true,
-                      })
-                    : splitChat
-                      ? grouped
-                      : home}
-              </ThreadLinksContext.Provider>
-            </BackLayer>
-            {paneSearching && (
-              <Search
-                besideChat
-                state={state}
-                kept={keptBot}
-                now={now}
-                covered={false}
-                onCancel={() => setPaneSearching(false)}
-                onOpen={(target: SearchTarget) => selectTask(target)}
-              />
-            )}
-          </VerticalBarScope>
+          {listContent}
         </View>
       )}
-      {left.map((page, index) => {
-        const onPreview = showPreview(left[index - 1]?.name ?? "home");
-        const listed = leftBot(page, state);
-        const selected = leftTask(page, state);
-        const visible =
-          beside &&
-          !settingsInline &&
-          !hidden &&
-          !paneSearching &&
-          !searching &&
-          page === left.at(-1);
-        return (
-          <BackLayer
-            key={`left:${page.name}`}
-            style={place("list")}
-            shown={visible}
-            reveal={revealOf(page.name)}
-          >
-            <VerticalBarScope active={false}>
-              {page.name === "read" && selected && listed ? (
-                <Chat
-                  key={selected.key}
-                  state={state}
-                  bot={listed}
-                  task={selected}
-                  now={now}
-                  onRead={onRead}
-                  onBack={popLeft}
-                  backLabel="Back"
-                  covered={!visible}
-                  backSwipe={{ page: selected.key, left: listLeft, onPreview }}
-                />
-              ) : "opened" in page && selected && listed ? (
-                <TaskInfo
-                  key={JSON.stringify([
-                    page.task.key,
-                    page.name === "file" && page.file.artifactId,
-                  ])}
-                  attachment={page.name === "file" ? page.file : undefined}
-                  opened={page.opened}
-                  state={state}
-                  bot={listed}
-                  task={selected.isMain ? { ...selected, title: listed.name } : selected}
-                  transcript={state.transcripts[page.task.key]}
-                  left={listLeft}
-                  besideChat
-                  onClose={popLeft}
-                  onPreviewChat={onPreview}
-                />
-              ) : (
-                <SwipeBack page={page.name} left={listLeft} onBack={popLeft} onPreview={onPreview}>
-                  {page.name === "all"
-                    ? grouped
-                    : listed &&
-                      botTasks(listed, { onBack: popLeft, backLabel: "Back", inPane: true })}
-                </SwipeBack>
-              )}
-            </VerticalBarScope>
-          </BackLayer>
-        );
-      })}
     </>
   );
   const chatStyle: ViewStyle = {
@@ -1076,13 +1145,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
       <View style={split ? (stackName === "search" ? place("list") : chatStyle) : FILL}>
         <NavigationContainer
           ref={nav}
-          theme={{
-            ...(theme.scheme === "dark" ? DarkTheme : DefaultTheme),
-            colors: {
-              ...(theme.scheme === "dark" ? DarkTheme : DefaultTheme).colors,
-              background: theme.c.bg,
-            },
-          }}
+          theme={navigationTheme}
           {...(kept.current ? { initialState: kept.current } : {})}
           onReady={() => {
             becameReady();
@@ -1474,13 +1537,14 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
 }
 
 type ScreenNavigation = NativeStackNavigationProp<StackParams>;
+type LeftNavigation = NativeStackNavigationProp<LeftParams>;
 
 /** A page inside the screen that swipes back on its own holds the system's swipe off meanwhile. */
 function StackBack({
   navigation,
   children,
 }: {
-  navigation: ScreenNavigation;
+  navigation: Pick<ScreenNavigation | LeftNavigation, "setOptions">;
   children: ReactNode;
 }) {
   const holds = useRef(0);

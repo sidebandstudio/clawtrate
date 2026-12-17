@@ -88,6 +88,15 @@ describe("a routine row's action from a viewer behind the host", () => {
     expect(gateway.calls("cron.update")).toHaveLength(0);
     expect(gateway.calls("cron.run")).toHaveLength(0);
     expect(gateway.calls("cron.remove")).toHaveLength(0);
+    // A gateway deletes at once: there is nothing to put back, and nothing is sent.
+    expect(
+      await viewer.apply({
+        type: "restoreRoutine",
+        id: JOB,
+        listedOn: client.state.routines.listedOn,
+        stamp,
+      }),
+    ).toEqual({ status: "unsupported" });
     // From rows of the list the host has now, the same action goes out.
     expect(
       await viewer.apply({

@@ -165,6 +165,7 @@ import {
   type RoutineFields,
   type RoutineRevision,
   type RoutineRemove,
+  type RoutineRestore,
   type RoutineRunNow,
   type RoutineSchedule,
   type RoutineSaveCheck,
@@ -637,11 +638,32 @@ export type BridgeCommand =
       type: "setRoutineEnabled";
       id: string;
       enabled: boolean;
+      /**
+       * On the engine, pausing with Undo of a resume: `imported` puts back one that came over with
+       * its bot as it was. Any other pause is the person's.
+       */
+      pausedReason?: "imported";
+      /**
+       * An Undo's: the pause or resume it undoes (`RoutineWrite.change`). The engine does nothing
+       * once that change is superseded; null, for one that changed nothing, sends nothing.
+       */
+      ifChange?: string | null;
       listedOn: number;
       stamp: GatewayStamp;
     }
   | { type: "runRoutineNow"; id: string; listedOn: number; stamp: GatewayStamp }
   | { type: "removeRoutine"; id: string; listedOn: number; stamp: GatewayStamp }
+  /**
+   * Undo of a delete: puts back a routine the engine still keeps (`RoutineRemove.restorable`).
+   * `ifChange`: the delete it undoes (`RoutineRemove.change`); nothing is done once superseded.
+   */
+  | {
+      type: "restoreRoutine";
+      id: string;
+      ifChange?: string;
+      listedOn: number;
+      stamp: GatewayStamp;
+    }
   // Provider accounts (bots.md sections 3 to 11). Writes need admin.
   /**
    * Read the accounts, sign-ins, bindings and catalogue again. `named`, from Providers only: on the
@@ -1412,6 +1434,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setRoutineEnabled: RoutineWrite;
   runRoutineNow: RoutineRunNow;
   removeRoutine: RoutineRemove;
+  restoreRoutine: RoutineRestore;
   refreshAccounts: void;
   checkClaudeCode: ClaudeCodeCheck;
   useClaudeCode: ClaudeCodeMove;
@@ -2729,6 +2752,22 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setRoutineEnabled",
         id: id(command.id, "routine id"),
         enabled: flag(command.enabled),
+        ...(command.pausedReason === "imported" ? { pausedReason: "imported" as const } : {}),
+        ...(command.ifChange === null
+          ? { ifChange: null }
+          : command.ifChange === undefined
+            ? {}
+            : { ifChange: id(command.ifChange, "routine change") }),
+        listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "restoreRoutine":
+      return {
+        type: command.type,
+        id: id(command.id, "routine id"),
+        ...(command.ifChange === undefined
+          ? {}
+          : { ifChange: id(command.ifChange, "routine change") }),
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
         stamp: gatewayStampOf(command.stamp),
       };
@@ -4613,6 +4652,9 @@ class ViewerSession implements BridgeSession {
         return client.runRoutineNow(command.id, owner, command.listedOn, command.stamp);
       case "removeRoutine":
         return client.removeRoutine(command.id, owner, command.listedOn, command.stamp);
+      // A gateway deletes a routine at once: there is nothing to put back.
+      case "restoreRoutine":
+        return { status: "unsupported" } satisfies RoutineRestore;
       case "refreshAccounts":
         return client.refreshAccounts();
       // Only a host that can look on its own Mac answers this, before it gets here (#1657).

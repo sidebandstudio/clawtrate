@@ -1061,6 +1061,7 @@ const connection = object<ConnectionState>()({
   canWrite: FLAG,
   replyQuotes: FLAG,
   pushKinds: FLAG,
+  routineRestore: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canAdmin: FLAG,

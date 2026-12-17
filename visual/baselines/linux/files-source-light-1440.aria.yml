@@ -146,6 +146,6 @@
       - tab "Source" [selected]
       - tab "Changes"
     - button "Wrap lines"
-    - text: Watch disk use. Report above 90%.
+    - region "media-box.md": Watch disk use. Report above 90%.
   - status
 - status

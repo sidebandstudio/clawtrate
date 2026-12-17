@@ -346,7 +346,9 @@ test("a picture wins over a scene, Colors only hides both, and removing the pict
     localStorage.setItem(key, JSON.stringify(themes));
   });
   await page.reload();
-  await expect(picture).toBeVisible();
+  // A local picture is saved framed in full: the frame shows it, the picture element stays behind.
+  await expect(page.locator(".conversation-wallpaper > .scene-frame")).toBeVisible();
+  await expect(picture).toBeHidden();
   await expect(wallpaper(page)).toHaveCount(0);
   await expect(notice(page)).toHaveCount(0);
   await appearance(page);
@@ -366,7 +368,9 @@ test("a picture wins over a scene, Colors only hides both, and removing the pict
     }
   });
   await page.reload();
-  await expect(wallpaper(page)).toBeVisible();
+  // The scene keeps the theme's Full framing.
+  await expect(page.locator(".chat-landscape > .scene-frame")).toBeVisible();
+  await expect(wallpaper(page)).toBeAttached();
   await expect(picture).toHaveCount(0);
   await expect(notice(page)).toHaveCount(0);
 });
@@ -400,7 +404,7 @@ test("Undo removes the local picture and shows the previous theme's scene again"
   await page.getByRole("button", { name: "Use Iris", exact: true }).click();
   await installPicture(page);
   await page.keyboard.press("Escape");
-  await expect(page.locator(".conversation-wallpaper img")).toBeVisible();
+  await expect(page.locator(".conversation-wallpaper > .scene-frame")).toBeVisible();
   await expect(page.locator(".chat-landscape")).toHaveCount(0);
   await appearance(page);
   await page.getByTitle("Undo My wallpaper").click();

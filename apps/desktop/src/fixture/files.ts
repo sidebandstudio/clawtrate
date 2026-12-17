@@ -14,6 +14,7 @@
 //   &checkout=1          the task works in a git checkout
 //   &fileload=failed     the first opening of a file fails; Try again succeeds
 //   window.fileReadsHeld while true, every opening of a file waits (its loading state)
+//   window.fileListsHeld while true, every fetch of the task's list waits (its loading state)
 //   window.fileReadsSeen when set to a list, every path read is added to it
 //   window.ledgerChanged when true, report/ledger.pdf (files=covers) reads as a new version,
 //                        changed a minute later, in its reads and in the lists fetched after
@@ -833,6 +834,8 @@ export function fileAnswers(now: number, params: FileParams) {
       case "listTaskFiles": {
         lists += 1;
         if (params.state === "loading") return forever;
+        const held = globalThis as { fileListsHeld?: boolean };
+        while (held.fileListsHeld === true) await new Promise((wait) => setTimeout(wait, 20));
         // The first fetch fails; Try again succeeds.
         if (params.state === "error" && lists === 1)
           throw new Error("The gateway did not answer in time.");

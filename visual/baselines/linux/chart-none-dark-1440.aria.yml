@@ -122,13 +122,14 @@
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
-    - textbox "Filter rows"
-    - tablist "See as":
-      - tab "Table"
-      - tab "Chart" [selected]
-    - status: 3 rows
-    - button "Copy table"
-    - paragraph: This table has no column of numbers to chart.
-    - status
+    - region "crew-rota.csv":
+      - textbox "Filter rows"
+      - tablist "See as":
+        - tab "Table"
+        - tab "Chart" [selected]
+      - status: 3 rows
+      - button "Copy table"
+      - paragraph: This table has no column of numbers to chart.
+      - status
   - status
 - status

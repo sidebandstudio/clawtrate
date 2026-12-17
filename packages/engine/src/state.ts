@@ -1,4 +1,5 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite";
+import { ENGINE_ID, readMeta } from "./schema.ts";
 import { BOT_COMMANDS_PROJECTORS } from "./bots/agent-commands.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
@@ -196,6 +197,9 @@ const SQL_UNTOLD_UNLINKS = `SELECT messages.id, link.value AS link FROM messages
 /** Reads the state rows; it has no way to write them. */
 export function stateView(db: DatabaseSync, botsRoot?: string): StateView {
   return {
+    get engineId() {
+      return readMeta(db, ENGINE_ID) ?? "";
+    },
     task(id) {
       const row = stmt(db, SQL_TASK_BY_ID).get(id);
       return row === undefined ? undefined : toTask(row);
@@ -358,9 +362,11 @@ export const PROJECTORS: Record<string, Projector> = {
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);
     const { startsTurn } = event.payload;
-    // A reply that came back with no turn of its own is news in its task: no person read it.
+    // A late message from another bot is news in its task. Returned answers of this bot
+    // follow the same read rule as its other answers, based on who follows the task.
     const late = typeof event.payload.fromTask === "string" && typeof startsTurn !== "string";
-    if (late) db.prepare("UPDATE tasks SET unread = 1 WHERE id = ?").run(event.taskId);
+    if (late && event.payload.role === "person")
+      db.prepare("UPDATE tasks SET unread = 1 WHERE id = ?").run(event.taskId);
     // A check-in's message is sent by itself, not by a person reading the task.
     const byPerson =
       event.payload.role === "person" && event.payload.checkInId === undefined && !late;

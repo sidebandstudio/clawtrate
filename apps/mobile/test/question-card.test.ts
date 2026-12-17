@@ -1320,7 +1320,7 @@ describe("a task's files on iPhone, on the engine", () => {
       const read = onRead.mock.calls.length;
       const swipe = await startSwipe(swipeHandlers(drawn.renderer.root)[0]!);
       expect(swipe.captured).toBe(true);
-      await swipe.move(240, 300);
+      await swipe.move(240);
       expect(drawn.commands).toHaveLength(commands);
       expect(native.focused).toHaveLength(focused);
       expect(onRead).toHaveBeenCalledTimes(read);
