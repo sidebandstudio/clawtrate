@@ -325,12 +325,21 @@ const userRow = (text: string, key: string, seq: number) => ({
   __openclaw: { id: `u-${seq}`, idempotencyKey: key, seq },
 });
 
-/** History holds every message the gateway took, as a real gateway's does. */
+/**
+ * History holds every message the gateway took, as a real gateway's does, and none it refused: a
+ * read that listed a refused one would settle it as sent. Only what the `chat.send` handler in
+ * place now takes is kept; a handler set later is not.
+ */
 function keepsWhatItTook(gateway: FakeGateway) {
+  const took: Array<{ message: string; idempotencyKey: string }> = [];
+  const send = gateway.handlers["chat.send"]!;
+  gateway.handlers["chat.send"] = (params) => {
+    const answer = send(params);
+    took.push(params as (typeof took)[number]);
+    return answer;
+  };
   gateway.handlers["chat.history"] = () => ({
-    messages: (
-      gateway.calls("chat.send") as Array<{ message: string; idempotencyKey: string }>
-    ).map((sent, index) => userRow(sent.message, sent.idempotencyKey, index + 1)),
+    messages: took.map((sent, index) => userRow(sent.message, sent.idempotencyKey, index + 1)),
     hasMore: false,
   });
 }
@@ -601,6 +610,14 @@ describe("Stop (F-097)", () => {
     const { client, gateway, transcript } = await openTask();
     const drawn = await draw(client);
     expect(all(drawn, "stop")).toHaveLength(0);
+    // The run goes on until the gateway says how it ended, and a history read meanwhile says so:
+    // one that said nothing runs would settle the Stop as stopped before the gateway's word.
+    let running = true;
+    gateway.handlers["chat.history"] = () => ({
+      messages: [],
+      hasMore: false,
+      sessionInfo: { hasActiveRun: running },
+    });
     await sendText(drawn, "Take your time");
     await settle(() => transcript().outbox[0]?.status === "sent");
     expect(buttons(drawn, "Stop Otto")).toHaveLength(1);
@@ -619,6 +636,7 @@ describe("Stop (F-097)", () => {
     expect(native.announced).toEqual(["Otto is working", "Sending", "Sent", "Stopping"]);
     await settle(() => gateway.calls("chat.abort").length === 1);
     const { runId } = gateway.calls("chat.abort")[0] as { runId: string };
+    running = false;
     gateway.emit("chat", { runId, sessionKey: KEY, seq: 2, state: "aborted", stopReason: "rpc" });
     await settle(() => transcript().runs.at(-1)?.state === "stopped");
     expect(all(drawn, "stopping")).toHaveLength(0);
@@ -631,6 +649,12 @@ describe("Stop (F-097)", () => {
   it("typed as Stop now during a run, it stops and is not sent as words", async () => {
     const { client, gateway, transcript } = await openTask();
     const drawn = await draw(client);
+    // The run goes on: a history read while it stops says so, as in the case above.
+    gateway.handlers["chat.history"] = () => ({
+      messages: [],
+      hasMore: false,
+      sessionInfo: { hasActiveRun: true },
+    });
     await sendText(drawn, "Take your time");
     await settle(() => transcript().outbox[0]?.status === "sent");
     await sendText(drawn, "Stop now");
