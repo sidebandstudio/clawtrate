@@ -7,6 +7,7 @@ import { digestKey, digestOf, enforce } from "./bounds.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 import {
   findRun,
+  withRecords,
   isOpenStep,
   isTerminal,
   type Run,
@@ -14,7 +15,8 @@ import {
   type Step,
   type TaskActivity,
 } from "./runs.ts";
-import { APPROVAL, MAX_SENT_DECISIONS, MAX_SETTLING_RECORDS } from "./state-bounds.ts";
+export { withRecords } from "./runs.ts";
+import { APPROVAL, MAX_SENT_DECISIONS } from "./state-bounds.ts";
 
 export type ApprovalKind = "exec" | "plugin" | "system-agent";
 export type ApprovalDecision = "allow-once" | "allow-always" | "deny";
@@ -256,14 +258,6 @@ export type DecisionAttempt = { attempt: number; decision: ApprovalDecision };
 export type SettlingRecord = { via: string; record: unknown };
 /** A request this client sent to settle a request: its method and its parameters, as sent. */
 export type SentRequest = { method: string; params: unknown };
-
-/** Add records to those kept: a newer record from the same source replaces the older one. */
-export function withRecords(kept: SettlingRecord[], added: SettlingRecord[]): SettlingRecord[] {
-  if (added.length === 0) return kept;
-  let out = kept;
-  for (const each of added) out = [...out.filter((one) => one.via !== each.via), each];
-  return out.slice(-MAX_SETTLING_RECORDS);
-}
 
 export type ApprovalAccess = "unavailable" | "loading" | "ready" | "partial" | "error";
 export type ApprovalSourceAccess = "unavailable" | "loading" | "ready" | "error";

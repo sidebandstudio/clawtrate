@@ -34,6 +34,7 @@ import {
 import { ENGINE_ID, readMeta, SCHEMA_VERSION } from "./schema.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import { EXPIRED_LOOK_MS, removeExpired } from "./record-copy.ts";
+import { ACTIVATION_LOOK_MS, mayRunWork } from "./activation.ts";
 import {
   checkImports,
   IMPORT_UNAVAILABLE,
@@ -434,6 +435,21 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   const start = randomUUID();
   let running = false;
   let stopLooking = (): void => {};
+  /** Stops a start held for an update's decision from looking again (`activation.ts`). */
+  let stopWaiting = (): void => {};
+  /** Resolves once this start runs work: turns, effects, check-ins and agent calls wait for it. */
+  let markWorking!: () => void;
+  const working = new Promise<void>((resolve) => (markWorking = resolve));
+  /** A caller that starts agent programs, held until this start runs work. */
+  const heldUntilWorking = <C extends Record<string, (...args: never[]) => Promise<unknown>>>(
+    callers: C,
+  ): C =>
+    Object.fromEntries(
+      Object.entries(callers).map(([kind, call]) => [
+        kind,
+        async (...args: never[]) => (await working, call(...args)),
+      ]),
+    ) as C;
   // The home's lock, held from the start's first look at the record to its close.
   let homeLock: HomeLock | undefined;
   /** A port only suggested, given way to a free one when a closed start found it taken. */
@@ -442,6 +458,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   const shutDown = async (): Promise<void> => {
     running = false;
     stopLooking();
+    stopWaiting();
     try {
       // No check-in fires once the close has begun.
       scheduler?.stop();
@@ -674,9 +691,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...botCallers({ record, botsRoot }),
         ...tools.computer,
         ...uploads.callers,
-        ...namer.callers,
-        ...asker.callers,
-        ...programs.callers,
+        ...heldUntilWorking(namer.callers),
+        ...heldUntilWorking(asker.callers),
+        ...heldUntilWorking(programs.callers),
         ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),
         ...(lan?.callers ?? LAN_UNAVAILABLE_CALLERS),
         ...(IN_APP_UPDATE &&
@@ -715,68 +732,91 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         { clock, platform },
       );
     }
-    // Last, once nothing else can fail: what changes the record and starts agents.
-    if (!checked) checkBots({ record, botsRoot, at: clock.now() });
-    // A copy of the record an update kept, and a record it set aside, go at the date in its name:
-    // looked for now, which catches one whose date came while the engine was off, and once a day.
-    const lookForExpired = (): void => {
-      removeExpired(folder, clock.now());
-      stopLooking = clock.after(EXPIRED_LOOK_MS, lookForExpired);
-    };
-    lookForExpired();
-    if (!checked) {
-      checkMainTasks(record, clock.now());
-      // An import left running by a process that ended has stopped, whether or not this one
-      // imports.
-      checkImports({ record, at: clock.now() });
-    }
-    const { computer } = options;
-    const situation = createSituation({ record, botsRoot, clock, ...(computer && { computer }) });
-    runner = createTurnRunner({
-      record,
-      agents,
-      resolveBot,
-      live,
-      clock,
-      env: { ...env },
-      situation,
-      tools,
-      files: (taskFiles = createTaskFiles(folder, record, files)),
-      replyFiles: createReplyFiles({
+    // Last, once nothing else can fail, and only on the engine an update ends on: what changes the
+    // record and starts agents, a restart's turns put back first (`activation.ts`).
+    const made = { record, namer, tools };
+    const runWork = (): void => {
+      const { record, namer, tools } = made;
+      if (!checked) checkBots({ record, botsRoot, at: clock.now() });
+      // A copy of the record an update kept, and a record it set aside, go at the date in its name:
+      // looked for now, which catches one whose date came while the engine was off, and once a day.
+      const lookForExpired = (): void => {
+        removeExpired(folder, clock.now());
+        stopLooking = clock.after(EXPIRED_LOOK_MS, lookForExpired);
+      };
+      lookForExpired();
+      if (!checked) {
+        checkMainTasks(record, clock.now());
+        // An import left running by a process that ended has stopped, whether or not this one
+        // imports.
+        checkImports({ record, at: clock.now() });
+      }
+      const { computer } = options;
+      const situation = createSituation({ record, botsRoot, clock, ...(computer && { computer }) });
+      runner = createTurnRunner({
         record,
-        botsRoot,
-        files,
-        sweep: () => sweepUnused(held, files),
-      }),
-      skills: { link: (botId) => linkBotSkills(botsRoot, botId) },
-    });
-    const turns = runner;
-    worker = record.startWorker({
-      handlers: {
-        ...runner.handlers,
-        ...namer.handlers,
-        ...retryEffectHandlers(record),
-        ...botEffectHandlers(record, botsRoot, (botId) => turns.closeBot(botId), options.trash),
-        ...subscriptionEffectHandlers(folder, {
-          endSignIn: (id) => programs?.endSignInOf(id) ?? Promise.resolve(true),
+        agents,
+        resolveBot,
+        live,
+        clock,
+        env: { ...env },
+        situation,
+        tools,
+        files: (taskFiles = createTaskFiles(folder, record, files)),
+        replyFiles: createReplyFiles({
+          record,
+          botsRoot,
+          files,
+          sweep: () => sweepUnused(held, files),
         }),
-        ...(importFrom === undefined
-          ? {}
-          : importEffectHandlers({
-              record,
-              botsRoot,
-              importFrom,
-              engineHome: folder,
-              now: clock.now,
-            })),
-      },
-      now: clock.now,
-      wait: (ms) => new Promise((resolve) => clock.after(ms, resolve)),
-      pools: namer.pools,
-    });
-    // The check-ins that come due from now on.
-    scheduler = createCheckInScheduler({ record, clock });
-    scheduler.start();
+        skills: { link: (botId) => linkBotSkills(botsRoot, botId) },
+      });
+      const turns = runner;
+      worker = record.startWorker({
+        handlers: {
+          ...runner.handlers,
+          ...namer.handlers,
+          ...retryEffectHandlers(record),
+          ...botEffectHandlers(record, botsRoot, (botId) => turns.closeBot(botId), options.trash),
+          ...subscriptionEffectHandlers(folder, {
+            endSignIn: (id) => programs?.endSignInOf(id) ?? Promise.resolve(true),
+          }),
+          ...(importFrom === undefined
+            ? {}
+            : importEffectHandlers({
+                record,
+                botsRoot,
+                importFrom,
+                engineHome: folder,
+                now: clock.now,
+              })),
+        },
+        now: clock.now,
+        wait: (ms) => new Promise((resolve) => clock.after(ms, resolve)),
+        pools: namer.pools,
+      });
+      // The check-ins that come due from now on.
+      scheduler = createCheckInScheduler({ record, clock });
+      scheduler.start();
+      markWorking();
+    };
+    if (mayRunWork(folder, version, options.programRoot)) runWork();
+    else {
+      // Running as the update watching it needs, its health said, but held until it decides.
+      const look = (): void => {
+        stopWaiting = () => {};
+        let may = false;
+        try {
+          may = mayRunWork(folder, version, options.programRoot);
+        } catch {
+          // Looked at again next time.
+        }
+        // Once: a failure here ends the process, and its service starts it again, decided.
+        if (may) return runWork();
+        stopWaiting = clock.after(ACTIVATION_LOOK_MS, look);
+      };
+      stopWaiting = clock.after(ACTIVATION_LOOK_MS, look);
+    }
     running = true;
     // No agent program is looked at until a client follows the shell.
   } catch (error) {

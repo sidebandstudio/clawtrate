@@ -642,7 +642,11 @@ describe("whether a turn reached the agent's program", () => {
     commit("turn.begin", { turnId: given.turnId });
     commit("turn.hand", { turnId: given.turnId });
     commit("turns.recover", {});
-    expect(turnEvents("turn.ended")).toEqual([false, true]);
+    // The turn given ends as before; the one whose session was still opening is put back to go
+    // again, given nothing yet.
+    expect(turnEvents("turn.ended")).toEqual([true]);
+    expect(record.snapshot(taskId).turns).toMatchObject([{ status: "running", handed: false }]);
+    expect(turnEvents("turn.recovering")).toHaveLength(1);
     expect(handedAgrees(record, other, given.messageId)).toBe(true);
     expect(handedAgrees(record, taskId, opening.messageId)).toBe(false);
   });

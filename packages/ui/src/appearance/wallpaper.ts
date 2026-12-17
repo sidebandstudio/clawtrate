@@ -184,6 +184,20 @@ async function storedPicture(id: string) {
   return url;
 }
 
+/** Previews have no text surfaces from the chat. Check the asset and its decoded
+ * bounds, then keep only a small copy for the card. */
+export async function previewPhoto(id: string, small: boolean) {
+  const url = await storedPicture(id);
+  return readPicture(
+    photoFile(url),
+    (image) => {
+      if (Math.max(image.width, image.height) > WALLPAPER_EDGE) throw new Error(UNREADABLE);
+      return small ? drawPicture(image, 256).toDataURL("image/png") : url;
+    },
+    PHOTO_PIXELS,
+  );
+}
+
 export async function previewWallpaper(id: string, theme: Paint) {
   const { canvas, pixels } = await drawWallpaper(await storedPicture(id));
   return { canvas, contrast: measurePicture(theme, pixels, true) };

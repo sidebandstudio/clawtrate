@@ -3,8 +3,16 @@
 // pointer however far it moves; a bot's row dragged lifts once, steps once at each place it passes and
 // returns once when let go there, and Escape puts it back with no return; ⌘B's fold is a step.
 // Reduced motion keeps every one of them: feedback moves nothing on screen. No picture is taken.
+import { fullDesign, interfaceDesign } from "../packages/ui/test/studio-design.ts";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  enableExtended,
+  openFixture,
+  OTTO_DISK,
+  settingsPage,
+  SIZES,
+} from "./fixture.ts";
 import { onEngine } from "./routines-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -48,6 +56,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     test.use({ ...contextFor(WIDE, "dark"), reducedMotion });
 
     test("Adjust steps on every value press and confirms only a changed save", async ({ page }) => {
+      await enableExtended(page);
       await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`);
       await page.keyboard.press("ControlOrMeta+,");
       await settingsPage(page).getByRole("button", { name: "Appearance", exact: true }).click();
@@ -91,6 +100,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     test("Scene steps on each layout choice, never on a tab, the crop or Reset crop", async ({
       page,
     }) => {
+      await enableExtended(page);
       await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`);
       await page.keyboard.press("ControlOrMeta+,");
       await settingsPage(page).getByRole("button", { name: "Appearance", exact: true }).click();
@@ -131,6 +141,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     });
 
     test("Extended gives one step in each direction after stopping a design", async ({ page }) => {
+      await enableExtended(page);
       await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`);
       await page.keyboard.press("ControlOrMeta+,");
       await settingsPage(page).getByRole("button", { name: "Appearance", exact: true }).click();
@@ -300,8 +311,9 @@ test.describe("trackpad feedback at each other moment", () => {
     // A card applied, and one of its sides; the System menu's own choice is not.
     await forget(page);
     const ocean = settings.getByRole("listitem").filter({ hasText: /^Ocean$/ });
-    await ocean.getByRole("button", { name: "Ocean", exact: true }).click();
-    await ocean.getByRole("button", { name: "Ocean, light" }).click();
+    await ocean.getByRole("button", { name: "Use Ocean", exact: true }).click();
+    await ocean.getByRole("button", { name: "Options for Ocean" }).click();
+    await page.getByRole("menuitem", { name: "Use in light mode" }).click();
     await modes.getByRole("radio", { name: "System" }).click();
     await ocean.getByRole("button", { name: "Options for Ocean" }).click();
     await page.getByRole("menuitemradio", { name: "Use for dark mode" }).click();
@@ -361,7 +373,11 @@ test.describe("trackpad feedback at each other moment", () => {
           ).clawtrateDesigner.answer(given),
         value,
       );
-    const theme = (name: string) => ({
+    const theme = (
+      name: string,
+      fields: typeof fullDesign | typeof interfaceDesign = fullDesign,
+    ) => ({
+      ...fields,
       name,
       light: {
         background: "#f7f3ea",
@@ -401,7 +417,7 @@ test.describe("trackpad feedback at each other moment", () => {
     await card.getByRole("button", { name: "Refine", exact: true }).click();
     await box.fill("a warmer sidebar");
     await box.press("Enter");
-    await answer(theme("Midnight Gold"));
+    await answer(theme("Midnight Gold", interfaceDesign));
     await expect(card.getByText("Updated and saved Midnight Gold.")).toBeVisible();
     expect(await felt(page)).toEqual(["align", "align"]);
 

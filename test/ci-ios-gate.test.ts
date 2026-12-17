@@ -249,6 +249,8 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     // The starts the job lists use pass; what a shell, or a line of output, would read doesn't.
     const form = new RegExp(/form="([^"]+)"/.exec(check.run!)![1]!);
     for (const entry of JOBS.flat()) expect(form.test(entry), entry).toBe(true);
+    // New checks start with their issue number.
+    expect(form.test("on the engine: #3222: on iPhone")).toBe(true);
     for (const bad of [
       "",
       "$(id)",

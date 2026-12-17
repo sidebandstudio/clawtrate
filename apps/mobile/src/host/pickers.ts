@@ -8,6 +8,8 @@
 // photo comes as the JPEG the system makes of it, which every bot can read; nothing else makes a
 // picture smaller. A camera photo is a JPEG at quality 0.8, so a 12-megapixel one fits the
 // gateway's picture limit. A file goes by the name, type and size of the copy handed over.
+// Images pasted into the composer come the same way (`modules/clawtrate-paste`): only on the
+// person's own Paste or Command+V, PNG, JPEG, GIF and WebP as they are, any other as JPEG.
 
 import { fromBase64 } from "@clawtrate/core";
 import * as DocumentPicker from "expo-document-picker";
@@ -27,6 +29,20 @@ export type Picked =
 /** What modules/clawtrate-camera gives JavaScript: whether the device has a camera to open. */
 export type CameraCheck = { available(): Promise<boolean> };
 
+/** Images pasted into the composer: the app's copies, and how many couldn't be read. */
+export type Pasted = { files: PickedFile[]; unread: number };
+
+/** What modules/clawtrate-paste gives JavaScript: each paste of images while it is listened to. */
+export type NativePaste = {
+  addListener(
+    event: "onPaste",
+    listener: (paste: {
+      files: Array<{ uri: string; name: string; mimeType: string }>;
+      unread: number;
+    }) => void,
+  ): { remove(): void };
+};
+
 export type Pickers = {
   /** Pictures and videos from the library, at most `most` of them, in the order chosen. */
   photos(most: number): Promise<Picked>;
@@ -34,6 +50,12 @@ export type Pickers = {
   camera(): Promise<Picked>;
   /** Any files from Files. */
   files(): Promise<Picked>;
+  /**
+   * Images pasted into the focused field, Paste or Command+V, while this listens: the
+   * pasteboard's images then go here and nothing goes into the text. With no listener, and for a
+   * paste with no image, the field pastes as ever. Stop listening with the function it gives.
+   */
+  pasted(listener: (paste: Pasted) => void): () => void;
   /** A copy's content as base64. */
   read(uri: string): Promise<string>;
   /** Keep a file given back to be edited, from its base64, as a new copy; the copy's address. */
@@ -47,7 +69,7 @@ export type Pickers = {
 /** The folder for copies of files given back to be edited (`write`). */
 const EDITED = "Edited";
 /** The folders in the app's cache the pickers put their copies in, and nothing else. */
-const COPIES = ["ImagePicker", "DocumentPicker", EDITED];
+const COPIES = ["ImagePicker", "DocumentPicker", "Pasted", EDITED];
 
 /** The type a file goes as when its picker names none, as the desktop's. */
 const UNTYPED = "application/octet-stream";
@@ -76,7 +98,7 @@ function picked(uri: string, name: string | null | undefined, mimeType: string |
   return { uri, name: nameOf(uri, name), mimeType: mimeType || UNTYPED, bytes: new File(uri).size };
 }
 
-export function createPickers(device: CameraCheck): Pickers {
+export function createPickers(device: CameraCheck, paste: NativePaste): Pickers {
   /** Copies written in this launch; the folder is swept at the next (`sweep`). */
   let written = 0;
   return {
@@ -123,6 +145,15 @@ export function createPickers(device: CameraCheck): Pickers {
         status: "picked",
         files: result.assets.map((each) => picked(each.uri, each.name, each.mimeType)),
       };
+    },
+    pasted: (listener) => {
+      const subscription = paste.addListener("onPaste", ({ files, unread }) =>
+        listener({
+          files: files.map((each) => picked(each.uri, each.name, each.mimeType)),
+          unread,
+        }),
+      );
+      return () => subscription.remove();
     },
     read: (uri) => new File(uri).base64(),
     write: async (content) => {

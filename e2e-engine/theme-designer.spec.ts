@@ -2,8 +2,9 @@
 // question as the check says: a theme asked for and put in use across the app, refined, undone,
 // a question stopped, one past the time limit, and an engine from before the call, which shows no
 // designer at all.
+import { fullDesign, interfaceDesign } from "../packages/ui/test/studio-design.ts";
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { command } from "./seed.ts";
 import { settingsPage } from "./settings-page.ts";
 import { MODELS, startThemeEngine, type Asked, type ThemeEngine } from "./theme-engine.ts";
@@ -25,7 +26,12 @@ const colours = (background: string, accent: string) => ({
   secondary: "#7d93c7",
 });
 const PALE = { ...colours("#f7f3ea", "#9a6b12"), text: "#1d2433" };
-const MIDNIGHT = { name: "Midnight Gold", light: PALE, dark: colours("#101828", "#d4a84b") };
+const MIDNIGHT = {
+  ...fullDesign,
+  name: "Midnight Gold",
+  light: PALE,
+  dark: colours("#101828", "#d4a84b"),
+};
 
 /**
  * Settings › Appearance, opened as a person would, once the window can take the shortcut. A bot is
@@ -103,21 +109,29 @@ test("F-775: a theme asked for in words is put in use at once, refined, and undo
 
   // It is a saved theme of the person's, in the gallery and in use.
   const gallery = page.getByRole("list", { name: "Themes" });
-  await expect(gallery.getByRole("button", { name: "Midnight Gold", exact: true })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  await expect(
+    gallery.getByRole("button", { name: "Use Midnight Gold", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
 
   // Refine: the theme in use goes with the question, and the answer is saved over it.
   const second = await ask(page, "keep the gold, darken the background", 2);
   expect(second.input.prompt).toContain("The theme in use now:");
-  second.answer(JSON.stringify({ ...MIDNIGHT, dark: colours("#2a0f3d", "#d4a84b") }));
+  second.answer(
+    JSON.stringify({
+      ...MIDNIGHT,
+      ...interfaceDesign,
+      art: undefined,
+      dark: colours("#2a0f3d", "#d4a84b"),
+    }),
+  );
   await expect(card.getByText("Updated and saved Midnight Gold.")).toBeVisible();
   await expect.poll(() => ground(page)).not.toBe(designed);
-  await expect(gallery.getByRole("button", { name: "Midnight Gold", exact: true })).toHaveCount(1);
-  await expect(gallery.getByRole("button", { name: "Midnight Gold 2", exact: true })).toHaveCount(
-    0,
+  await expect(gallery.getByRole("button", { name: "Use Midnight Gold", exact: true })).toHaveCount(
+    1,
   );
+  await expect(
+    gallery.getByRole("button", { name: "Use Midnight Gold 2", exact: true }),
+  ).toHaveCount(0);
 
   // Undo: the earlier colours, then what was in use before.
   await card.getByRole("button", { name: "Undo" }).click();
@@ -125,6 +139,85 @@ test("F-775: a theme asked for in words is put in use at once, refined, and undo
   await card.getByRole("button", { name: "Undo" }).click();
   await expect.poll(() => ground(page)).toBe(before);
   await expect(card.getByRole("button", { name: "Undo" })).toHaveCount(0);
+});
+
+test("Studio, gallery and chat show the same drawing through art and type edits and reload", async ({
+  page,
+}) => {
+  await appearance(page);
+  await designer(page).getByRole("switch", { name: "Extended theme" }).click();
+  const request = async (words: string, allowed: string[], answer: unknown) => {
+    const count = engine.asked.length + 1;
+    const asked = await ask(page, words, count);
+    expect(engine.questions[count - 1]).toMatchObject({
+      schema: { properties: { change: { enum: allowed } } },
+    });
+    asked.answer(JSON.stringify(answer));
+    await expect(box(page)).toHaveValue("");
+    return asked.input.prompt;
+  };
+  const disc = (color: string) => ({
+    ...MIDNIGHT.art,
+    layers: [...MIDNIGHT.art.layers, `disc ${color} 100 600 400 200 200`],
+  });
+  const header = designer(page).locator(".td-header canvas.ap-print");
+  const card = page.getByRole("button", { name: "Use Midnight Gold", exact: true });
+  const center = (canvas: Locator) =>
+    canvas.evaluate((node: HTMLCanvasElement) => {
+      const pixel = node.getContext("2d")!.getImageData(node.width / 2, node.height / 2, 1, 1);
+      return Array.from(pixel.data);
+    });
+  const checkPreviews = async (color: "blue" | "red") => {
+    await card.scrollIntoViewIfNeeded();
+    for (const canvas of [header, card.locator("canvas.ap-print")]) {
+      const pixel = await center(canvas);
+      // The drawing's paper grain varies slightly with canvas size.
+      expect.soft(pixel[color === "blue" ? 2 : 0], canvas.toString()).toBeGreaterThan(225);
+      expect.soft(pixel[color === "blue" ? 0 : 2], canvas.toString()).toBeLessThan(30);
+    }
+  };
+  await request("An inlet with a blue disc", ["both"], { ...MIDNIGHT, art: disc("#0000ff") });
+  await checkPreviews("blue");
+  const art = disc("#ff0000");
+  const before = await ground(page);
+  const prompt = await request("Make the disc in the drawing red", ["art"], {
+    ...MIDNIGHT,
+    change: "art",
+    art,
+    dark: colours("#543210", "#112233"),
+    style: { ...MIDNIGHT.style, font: "mono" },
+  });
+  await checkPreviews("red");
+  expect(prompt).toContain(MIDNIGHT.art.layers[0]);
+  expect(await ground(page)).toBe(before);
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-look-font", "rounded");
+  const refine = await request("Use a mono typeface", ["ui"], {
+    ...MIDNIGHT,
+    ...interfaceDesign,
+    art: undefined,
+    style: { ...MIDNIGHT.style, font: "mono" },
+  });
+  expect(refine).toContain("disc #ff0000");
+  expect(refine).not.toContain("scatter");
+  await expect(html).toHaveAttribute("data-look-font", "mono");
+  await request("Make it quieter", ["art", "ui", "both"], {
+    ...MIDNIGHT,
+    ...interfaceDesign,
+    art: undefined,
+    style: { ...MIDNIGHT.style, font: "mono", density: "compact" },
+  });
+  await expect(html).toHaveAttribute("data-look-density", "compact");
+  await page.keyboard.press("Escape");
+  const drawing = page.locator(".conversation .chat-landscape canvas");
+  await expect(drawing).toBeVisible();
+  const pixel = await center(drawing);
+  expect(pixel[0]).toBeGreaterThan(225);
+  expect(pixel[2]).toBeLessThan(30);
+  await page.reload();
+  await expect(html).toHaveAttribute("data-look-font", "mono");
+  await expect(drawing).toBeVisible();
+  expect(await center(drawing)).toEqual(pixel);
 });
 
 test("F-787 F-775: an answer that isn't a theme is refused and nothing changes", async ({
@@ -205,13 +298,20 @@ test("F-787: a stopped refinement cannot repaint, save or add an Undo when its a
   expect(refinement.input.prompt).toContain("The theme in use now:");
   await card.getByRole("button", { name: "Stop creating theme" }).click();
   await expect.poll(() => refinement.stopped()).toBe(true);
-  refinement.answer(JSON.stringify({ ...MIDNIGHT, dark: colours("#481f14", "#fffefe") }));
+  refinement.answer(
+    JSON.stringify({
+      ...MIDNIGHT,
+      ...interfaceDesign,
+      art: undefined,
+      dark: colours("#481f14", "#fffefe"),
+    }),
+  );
   await expect(box(page)).toHaveValue("a warmer sidebar");
   await expect(card.getByRole("alert")).toHaveCount(0);
   expect(await appearanceState(page)).toEqual(before);
   await card.getByRole("button", { name: "Undo" }).click();
   await expect(card.getByRole("button", { name: "Undo" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Midnight Gold", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Use Midnight Gold", exact: true })).toHaveCount(0);
 });
 
 for (const [reason, line, end] of [

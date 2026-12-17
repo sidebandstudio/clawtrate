@@ -74,7 +74,9 @@
   display: flex;
   align-items: center;
   overflow: hidden;
-  height: clamp(147px, 22cqi, 186px);
+  /* Frame and type follow the whole card, including its padding and border. */
+  --td-card-width: calc(100cqi + 2 * (var(--td-pad-x) + 1px));
+  height: clamp(147px, calc(0.22 * var(--td-card-width)), 186px);
   margin: calc(-1 * var(--td-pad-top)) calc(-1 * var(--td-pad-x)) 13px;
   /* The card's top corners, inside its border. */
   border-radius: calc(var(--td-radius) - 1px) calc(var(--td-radius) - 1px) 0 0;
@@ -103,7 +105,128 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(90deg, #0a0916d6, #100e1fa1 33%, transparent 62%);
+  background: linear-gradient(90deg, #050611ed, #050611bc 30%, #05061175 47%, transparent 69%);
+}
+.td-header[data-photo]::after {
+  background:
+    linear-gradient(90deg, #030c10fa, #051016ed 22%, #07101420 71%, transparent),
+    linear-gradient(0deg, #03101459, transparent 40%);
+}
+.td-header[data-photo] .td-scope {
+  opacity: 1;
+  text-shadow: 0 1px 4px #0007;
+}
+/* For a wide composition show the whole subject on the right, with a wash
+   from its own sky behind the title. */
+.td-wide-sky {
+  position: absolute;
+  top: 0;
+  left: -99.4%;
+  width: 455%;
+  max-width: none;
+  height: auto;
+  pointer-events: none;
+}
+.td-header[data-photo="wide"] > .ap-print {
+  left: auto;
+  width: auto;
+  max-width: 100%;
+  mask-image: linear-gradient(90deg, transparent, #0008 24%, black 44%);
+}
+
+.td-header[data-tall] {
+  height: clamp(147px, calc(0.27 * var(--td-card-width)), 232px);
+}
+.td-art-controls {
+  position: absolute;
+  bottom: 14px;
+  right: 16px;
+  z-index: 1;
+  display: flex;
+  gap: 8px;
+}
+.td-art-controls button {
+  display: grid;
+  place-items: center;
+  width: 35px;
+  height: 35px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid #ffffff69;
+  background: #100e1fab;
+  color: white;
+  cursor: pointer;
+}
+.td-art-controls button:hover {
+  background: #181625da;
+  border-color: #ffffffab;
+}
+.td-art-controls button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+.td-art-controls svg {
+  width: 17px;
+  height: 17px;
+}
+.td-artwork {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  max-width: 94vw;
+  max-height: 94dvh;
+  border-radius: 16px;
+  background: #020709;
+  overflow: clip;
+  box-shadow: 0 12px 70px #0007;
+}
+.td-artwork::backdrop {
+  background: #020709d9;
+}
+.td-artwork img {
+  display: block;
+  max-width: 94vw;
+  max-height: 94dvh;
+  object-fit: contain;
+}
+.td-artwork button {
+  position: absolute;
+  right: 14px;
+  top: 14px;
+}
+@container ap (width < 608px) {
+  .td-art-controls {
+    bottom: 10px;
+    right: 11px;
+  }
+  .td-art-controls button {
+    width: 40px;
+    height: 40px;
+  }
+}
+@container ap (width < 333px) {
+  .td-art-controls {
+    flex-direction: column;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .td-art-controls button:active {
+    transform: scale(0.962);
+  }
+  .td-header > .ap-print,
+  .td-header-words strong {
+    animation: td-print-in 0.175s ease-out;
+  }
+  @keyframes td-print-in {
+    from {
+      opacity: 0.18;
+    }
+    to {
+      opacity: 1;
+    }
+  }
 }
 
 .td-header-words {
@@ -148,12 +271,36 @@
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  font-size: clamp(26px, 4.4cqi, 38px);
-  font-weight: 550;
-  line-height: 1.15;
+  font-size: clamp(26px, calc(0.044 * var(--td-card-width)), 38px);
+  font-weight: 600;
+  letter-spacing: -0.026em;
+  line-height: 1.1;
   text-wrap: balance;
   overflow-wrap: anywhere;
   text-shadow: 0 1px 2px #0001;
+}
+
+@container ap (width < 608px) {
+  .td-header-words {
+    width: 54%;
+    padding-left: 21px;
+  }
+}
+@container ap (width < 405px) {
+  .td-header:not([data-tall]) {
+    height: 140px;
+  }
+  .td-header-words {
+    gap: 3px;
+    width: 55%;
+    padding-left: 16px;
+  }
+  .td-header-words strong {
+    font-size: 23px;
+  }
+  .td-scope {
+    font-size: 12px;
+  }
 }
 
 /* The answer's six colours as one joined strip with a thin light ring. */

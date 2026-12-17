@@ -11,7 +11,7 @@ import {
   themeFileName,
   themeFileText,
 } from "../src/appearance/theme-file.ts";
-import { THEMES } from "../src/appearance/themes.ts";
+import { THEMES, type Theme } from "../src/appearance/themes.ts";
 
 const OCEAN = THEMES.find((theme) => theme.id === "ocean")!;
 const HEX = /^#[0-9a-f]{6}$/;
@@ -308,7 +308,12 @@ describe("#3218: optional theme settings", () => {
   });
 
   it("reads only known look choices and never exports arbitrary fields or pictures", () => {
-    const more = { ...settings, look: { ...look, style: "other" }, art: {}, photo: "picture" };
+    const more = {
+      ...settings,
+      look: { ...look, style: "other" },
+      art: {} as NonNullable<Theme["art"]>,
+      photo: "picture",
+    };
     const read = readThemeFile(file({ accent: "#abc" }, more));
     expect(read).toMatchObject(settings);
     if (!read.ok) throw new Error(read.line);

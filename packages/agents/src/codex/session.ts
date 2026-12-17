@@ -44,6 +44,8 @@ export class CodexSession implements AgentSession {
   readonly #own: OwnSettings | undefined;
   /** The engine's own tool server, when the session was given one. */
   readonly #engine: EngineServer | undefined;
+  /** The engine's receipts are given back on its done calls. */
+  readonly #receipts: boolean;
   readonly #endedTurns = new Set<string>();
   #state: SessionEvent = { type: "session", status: "starting" };
   #threadId: string | null = null;
@@ -56,7 +58,8 @@ export class CodexSession implements AgentSession {
   /** Notices said before anyone listened, at most `UNHEARD_NOTICES`, for the first listener. */
   #unheard: AgentEvent[] = [];
 
-  constructor(process: CodexProcess, input: OpenSessionInput, clock?: Clock) {
+  constructor(process: CodexProcess, input: OpenSessionInput, clock?: Clock, receipts = false) {
+    this.#receipts = receipts;
     this.#process = process;
     this.#input = input;
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
@@ -202,6 +205,7 @@ export class CodexSession implements AgentSession {
       endedTurns: this.#endedTurns,
       hide: (text) => this.#secrets.text(text),
       engineServer: this.#engine?.name,
+      receipts: this.#receipts,
     });
     if (!effect) return;
     if (effect.limits) {

@@ -1,3 +1,4 @@
+import { fullDesign, interfaceDesign } from "./studio-design.ts";
 import { describe, expect, it, vi } from "vitest";
 import type { ClawtrateBridge } from "@clawtrate/core";
 import { DEFAULT_LOOK } from "../src/appearance/theme-settings.ts";
@@ -27,7 +28,9 @@ function setup() {
   });
   const host = storeHost(store);
   const theme = { ...host.current(), name: "Winter Sky" };
-  const invoke = vi.fn(async () => ({ answer: theme }));
+  const invoke = vi.fn(async (): Promise<{ answer: unknown }> => ({
+    answer: { ...theme, ...fullDesign },
+  }));
   const session = createDesignerSession({ invoke: invoke as ClawtrateBridge["invoke"] });
   const answer = (words: string) => localThemeReply(words, store, session);
   const run = (words: string) => answer(words)?.reply;
@@ -37,6 +40,7 @@ function setup() {
 describe("Local theme commands", () => {
   it("restores an adjusted copy from chat without undoing a later mode choice", () => {
     const { store, answer } = setup();
+    store.chooseExtended(true);
     store.adjustTheme({ ...DEFAULT_LOOK, density: "airy" }, store.themeRevision());
     const copy = store.shownTheme();
     const back = answer("undo")!;
@@ -75,6 +79,7 @@ describe("Local theme commands", () => {
 
   it("cannot restore an adjusted version over a later edit or a missing original", () => {
     const { store, answer } = setup();
+    store.chooseExtended(true);
     const adjust = (density: "airy" | "compact") =>
       store.adjustTheme({ ...DEFAULT_LOOK, density }, store.themeRevision());
     adjust("airy");
@@ -197,19 +202,19 @@ describe("Local theme commands", () => {
   it("replays an Extended switch independently of earlier and later chat mode picks", () => {
     const { store, answer } = setup();
     const light = answer("light")!;
-    store.chooseExtended(false);
+    store.chooseExtended(true);
     light.undo!.run();
-    expect(store.get()).toMatchObject({ extended: false, mode: "dark" });
+    expect(store.get()).toMatchObject({ extended: true, mode: "dark" });
     const back = answer("undo")!;
     expect(back.reply).toBe("Undid the appearance change. Clawtrate is active.");
-    expect(store.get().extended).toBe(true);
+    expect(store.get().extended).toBe(false);
     const mode = answer("system")!;
     back.undo!.run();
-    expect(store.get()).toMatchObject({ extended: false, mode: "system" });
+    expect(store.get()).toMatchObject({ extended: true, mode: "system" });
     mode.undo!.run();
-    expect(store.get()).toMatchObject({ extended: false, mode: "dark" });
+    expect(store.get()).toMatchObject({ extended: true, mode: "dark" });
     store.undoPick();
-    expect(store.get().extended).toBe(true);
+    expect(store.get().extended).toBe(false);
   });
   it("keeps a mode reply reversible after another design takes over the header Undo", () => {
     const { host, theme, store, answer } = setup();
@@ -272,7 +277,11 @@ describe("Local theme commands", () => {
     await session.ask(host, choice);
     const before = store.shownTheme();
     invoke.mockResolvedValueOnce({
-      answer: { ...host.current(), dark: { ...host.current().dark, accent: "#f2bc75" } },
+      answer: {
+        ...host.current(),
+        ...interfaceDesign,
+        dark: { ...host.current().dark, accent: "#f2bc75" },
+      },
     });
     session.type("make the accent amber");
     await session.ask(host, choice);
@@ -406,7 +415,11 @@ it("a manual color edit after a refinement survives typed Undo and stale buttons
   await session.ask(host, choice);
   const creation = savedUndo(store, session, session.get().turns[0]!.id);
   invoke.mockResolvedValueOnce({
-    answer: { ...host.current(), dark: { ...host.current().dark, accent: "#f2bc75" } },
+    answer: {
+      ...host.current(),
+      ...interfaceDesign,
+      dark: { ...host.current().dark, accent: "#f2bc75" },
+    },
   });
   session.type("make the accent amber");
   await session.ask(host, choice);

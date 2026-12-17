@@ -61,6 +61,10 @@ vi.mock("react-native", async () => ({
   },
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaProvider: "SafeAreaProvider" }));
+vi.mock("react-native-gesture-handler", () => ({
+  GestureHandlerRootView: "GestureHandlerRootView",
+}));
+vi.mock("react-native-keyboard-controller", () => ({ KeyboardProvider: "KeyboardProvider" }));
 vi.mock("../src/reads-store.ts", () => ({ READS_STORE: {} }));
 vi.mock("../src/reads.ts", () => ({ usePhoneReads: () => ({ seen: {}, onRead: native.read }) }));
 vi.mock("../src/runtime.ts", async () => ({
@@ -398,7 +402,7 @@ it("F-553: opening a task on the open Duo keeps Home beside the chat", async () 
   expect(host(root, "Home")).toHaveLength(1);
   expect(host(root, "ConversationList")).toHaveLength(0);
   expect(host(root, "Home")[0]!.props.selectedKey).toBe(first.key);
-  await act(async () => home().open(home().recent[0]));
+  await act(async () => home().open(home().all.find((row: Task) => row.key === second.key)));
   expect(host(root, "Chat")[0]!.props.name).toBe(second.key);
   expect(host(root, "Home")[0]!.props.selectedKey).toBe(second.key);
 });
@@ -476,7 +480,9 @@ it("F-553: Open beside keeps the right task mounted while reading another", asyn
   native.shape = duo;
   const { root } = await engineHome();
   const home = () => host(root, "Home")[0]!.props;
-  await act(async () => home().work.open(home().work.recent[0]));
+  await act(async () =>
+    home().work.open(home().work.all.find((row: Task) => row.key === second.key)),
+  );
   const chat = host(root, "Chat")[0]!;
   await act(async () => home().onOpenBeside(first));
   expect(host(root, "Chat").map((node) => node.props.name)).toEqual([first.key, second.key]);
@@ -526,9 +532,9 @@ it("F-708: typing a new task does not rebuild Home, and Back picks up its draft"
   expect(listed).not.toHaveBeenCalled();
   listed.mockRestore();
   await goBack(swipeHandlers(root)[0]!);
-  expect(host(root, "Home")[0]!.props.work.recent[0].draft).toBe("Water roses");
+  expect(host(root, "Home")[0]!.props.work.all[0].draft).toBe("Water roses");
   await act(async () => drafts.set(key, ""));
-  expect(host(root, "Home")[0]!.props.work.recent[0].draft).toBeUndefined();
+  expect(host(root, "Home")[0]!.props.work.all[0].draft).toBeUndefined();
 });
 
 it("F-793: a chat opened under its bot on Home goes Back to Home, not to the bot's page", async () => {

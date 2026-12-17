@@ -2,6 +2,7 @@
 // window, for this session, and the person is told so, until a later change is kept with
 // everything else; and two windows on one device, each its own store over the same storage, where
 // each saved change carries a stamp the other window follows once.
+import { scriptedAnswer } from "./studio-design.ts";
 import {
   initialAccountsState,
   initialState,
@@ -194,7 +195,10 @@ function withHarbour() {
 function heldBridge() {
   const waiting: ((end: AgentAskEnd) => void)[] = [];
   const invoke = vi.fn((command: BridgeCommand) => {
-    if (command.type === "askAgent") return new Promise((resolve) => waiting.push(resolve));
+    if (command.type === "askAgent")
+      return new Promise((resolve) =>
+        waiting.push((end) => resolve(scriptedAnswer(command.schema, end))),
+      );
     return Promise.resolve(undefined);
   });
   return {
@@ -1173,7 +1177,9 @@ describe("the saved theme limit", () => {
       saved.map(({ id }) => id),
     );
     expect(JSON.parse(storage.get("theme-settings")!)).toEqual(
-      saved.filter((theme) => theme.scene).map(({ id, scene }) => ({ id, scene })),
+      saved
+        .filter((theme) => theme.scene)
+        .map(({ id, scene, art, look, layout }) => ({ id, scene, art, look, layout })),
     );
   }
 
@@ -1357,6 +1363,46 @@ describe("the saved theme limit", () => {
 });
 
 describe("Extended theme on this device", () => {
+  it("follows another window's theme default until someone chooses a switch position", () => {
+    const here = device();
+    const a = here.window();
+    const b = here.window();
+    a.store.chooseTheme("iris");
+    b.deliver();
+    expect(b.store.get().extended).toBe(true);
+    b.store.chooseTheme("clawtrate");
+    a.deliver();
+    expect(a.store.get().extended).toBe(false);
+    expect(here.storage.has("extended")).toBe(false);
+
+    a.store.chooseExtended(true);
+    b.deliver();
+    expect(b.store.get().extended).toBe(true);
+    b.store.chooseTheme("iris");
+    b.store.chooseExtended(false);
+    a.deliver();
+    expect(a.store.get().extended).toBe(false);
+    a.store.chooseTheme("clawtrate");
+    a.store.chooseTheme("ocean");
+    expect(here.window().store.get().extended).toBe(false);
+  });
+
+  it("keeps a concurrent switch choice when another window changes the theme", () => {
+    const here = device();
+    const a = here.window();
+    const b = here.window();
+    a.store.chooseExtended(true);
+    b.store.chooseTheme("ocean");
+    a.deliver();
+    b.deliver();
+    expect(here.storage.get("extended")).toBe("on");
+    expect(a.store.shownTheme().id).toBe("ocean");
+    b.store.chooseTheme("clawtrate");
+    a.deliver();
+    expect(a.store.get().extended).toBe(true);
+    expect(here.window().store.get().extended).toBe(true);
+  });
+
   it("starts on, follows other windows and can be undone independently of a gallery pick", () => {
     const { here, page, harbour } = withHarbour();
     const other = here.window();
@@ -1386,6 +1432,7 @@ describe("Extended theme on this device", () => {
   it("reports a session-only switch and retries it on the next save", () => {
     const here = device();
     const { store } = here.window();
+    store.chooseTheme("iris");
     here.fail((key) => (key === "extended" ? "throw" : undefined));
     expect(store.chooseExtended(false)).toEqual({ line: SESSION_LINE });
     expect(store.get().extended).toBe(false);
@@ -1715,6 +1762,7 @@ describe("Adjust theme", () => {
   it("copies a gallery theme with its scene, applies both modes and undoes just that copy", () => {
     const here = device();
     const { store, dataset } = here.window();
+    store.chooseExtended(true);
     store.chooseTheme("iris", "light");
     store.chooseMode("dark");
     const before = store.get();

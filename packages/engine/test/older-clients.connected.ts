@@ -36,19 +36,31 @@ import { askControl } from "../src/control.ts";
 import { CLOSED_MS } from "../src/record-switch.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import { startEngine } from "../src/start.ts";
-import { BEFORE_QUOTES, recordPath, testRecord } from "./helpers.ts";
+import { BEFORE_LAST_MIGRATION, recordPath, testRecord } from "./helpers.ts";
 import { manualClock, SECRET, serve } from "./socket.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const RESET = 50_000;
 
-/** Releases with the designer exercise questions. Earlier apps cover retries and agent kinds. */
-const PINNED = JSON.parse(
-  readFileSync(new URL("./older-releases.json", import.meta.url), "utf8"),
-) as { tag: string; commit: string; kindsOnly?: true; asks?: true }[];
-const BEFORE_RETRIES = PINNED.filter((each) => !each.asks);
+/**
+ * Releases with the designer exercise questions. Earlier apps cover retries and agent kinds. A
+ * client pinned by its commit alone is named, and stands where a release's tag would.
+ */
+const PINNED = (
+  JSON.parse(readFileSync(new URL("./older-releases.json", import.meta.url), "utf8")) as {
+    tag?: string;
+    name?: string;
+    commit: string;
+    kindsOnly?: true;
+    asks?: true;
+    rowsOnly?: true;
+  }[]
+).map(({ name, ...each }) => ({ ...each, tag: each.tag ?? name ?? each.commit }));
+const BEFORE_RETRIES = PINNED.filter((each) => !each.asks && !each.rowsOnly);
 const RELEASES = BEFORE_RETRIES.filter((each) => !each.kindsOnly);
 const DESIGNERS = PINNED.filter((each) => each.asks);
+/** The clients a task's rows are checked on: releases that ask questions, and those checked for rows alone. */
+const ROWS = PINNED.filter((each) => each.asks || each.rowsOnly);
 
 /**
  * A release's own packages, as `older-clients-prepare.sh` read them from its commit alone, copied
@@ -250,6 +262,58 @@ describe.each(RELEASES)(
       expect(reread.runs.map((run) => run.id)).toContain(f.turnId);
       expect(reread.runs.map((run) => run.id)).not.toContain(queued.id);
       expect(reread.outbox).toEqual([ordinary]);
+    });
+
+    it("a turn a restart puts back, its input never given: still one running run, its message once and never waiting, then finished as any", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId, text: "Plan it" });
+      const turn = e.turns(taskId)[0]!;
+      const on = { turnId: turn.id, subscriptionId: "codex", folder: "/work" };
+      // Begun, its session opening, when the engine stopped.
+      e.ok("turn.begin", on);
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await older.look((seen) =>
+        seen.runs.some((run) => run.id === turn.id && run.state === "running"),
+      );
+
+      // The engine restarted and put the turn back: the app reads it anew, running as before.
+      const record = e.reopen();
+      const recovered = e.ok("turns.recover", {});
+      expect(recovered.events.map((event) => event.kind)).toEqual(["turn.recovering"]);
+      const { port: again } = await serve(record);
+      const reread = await app(dir, again, taskId);
+      const running = await reread.look((seen) =>
+        seen.runs.some((run) => run.id === turn.id && run.state === "running"),
+      );
+      expect(once(running.history, turn.messageId)).toBe(1);
+      expect(running.outbox).toEqual([]);
+      expect(running.runs.map((run) => run.id)).toEqual([turn.id]);
+
+      // It goes again and finishes: an ordinary finished run, its message still once.
+      expect(e.ok("turn.resume", on).events.map((event) => event.kind)).toEqual(["turn.resumed"]);
+      e.ok("turn.hand", { turnId: turn.id });
+      e.ok("turn.message", {
+        turnId: turn.id,
+        messageId: randomUUID(),
+        text: "Planned.",
+        whole: true,
+      });
+      e.ok("turn.end", { turnId: turn.id, status: "finished" });
+      const finished = await reread.look((seen) =>
+        seen.runs.some((run) => run.id === turn.id && run.state !== "running"),
+      );
+      expect(finished.runs).toEqual([
+        expect.objectContaining({
+          id: turn.id,
+          state: expect.not.stringMatching(/stopped|failed/),
+        }),
+      ]);
+      expect(once(finished.history, turn.messageId)).toBe(1);
+      expect(finished.outbox).toEqual([]);
+      expect(reread.errors()).toBe("");
     });
 
     it("a begun retry's run has its Stop, on that run alone; its failure's Try again is refused by the app before anything is sent", async () => {
@@ -458,6 +522,7 @@ describe.each(BEFORE_RETRIES)(
         e.ok("task.start", { botId: "otto", text: "Help", startedBy, replyBack: true }).events[0]
           ?.taskId,
       );
+      // The engine's own call, as the engine marks one now: a released app reads it as ever.
       e.ok("turn.item", {
         turnId: adaTurn,
         itemId: "call-1",
@@ -465,6 +530,12 @@ describe.each(BEFORE_RETRIES)(
         status: "completed",
         title: "message_bot",
         startedTaskId: left,
+        engineTool: "message_bot",
+        engineTitle: "otto",
+      });
+      expect(e.record().snapshot(own).items[0]).toMatchObject({
+        engineTool: "message_bot",
+        engineTitle: "otto",
       });
       e.ok("turn.end", { turnId: adaTurn, status: "finished" });
       // A person's message linking Otto's task, answered.
@@ -511,6 +582,19 @@ describe.each(BEFORE_RETRIES)(
       const queued = e.turns(left).at(-1)!;
       e.ok("turn.begin", { turnId: queued.id, subscriptionId: "opencode" });
       await opened.look((got) => got.runs.some((run) => run.id === queued.id));
+      // An engine call marked as it comes, live: drawn as an ordinary call, nothing thrown.
+      e.ok("turn.item", {
+        turnId: queued.id,
+        itemId: "call-2",
+        kind: "tool_call",
+        status: "completed",
+        title: "read_task",
+        engineTool: "read_task",
+        engineTitle: "Help",
+      });
+      const live = await details(opened, (got) => got.calls.length > 0);
+      expect(live.thrown).toEqual([]);
+      for (const call of live.calls) expect(call.card).toBe(false);
       expect(await opened.ask("stopall")).toEqual({ stopped: [queued.id] });
       expect(e.turns(left).find((turn) => turn.id === queued.id)?.stopRequested).toBe(true);
       expect((await details(opened, () => true)).thrown).toEqual([]);
@@ -788,7 +872,7 @@ describe.each(DESIGNERS)(
       openDatabase(record).close();
       const lower = new DatabaseSync(record);
       lower.exec(
-        `${BEFORE_QUOTES} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
+        `${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
       );
       lower.close();
       const port = await new Promise<number>((resolve) => {
@@ -857,6 +941,66 @@ describe.each(DESIGNERS)(
         if (tries > 400) throw new Error(`Never back: ${JSON.stringify(got)}`);
         await new Promise((done) => setTimeout(done, 5));
       }
+    });
+  },
+);
+
+describe.each(ROWS)(
+  "$tag, showing a call the engine marked as its own",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("draws a marked call exactly as the same call unmarked, in a snapshot and live", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      /** The same call twice in one turn: the second as the engine marks its own now. */
+      const pair = (turnId: string, at: string) => {
+        const call = {
+          turnId,
+          kind: "tool_call",
+          status: "completed",
+          title: "clawtrate: read_task",
+        };
+        e.ok("turn.item", { ...call, itemId: `${at}-plain` });
+        e.ok("turn.item", {
+          ...call,
+          itemId: `${at}-marked`,
+          engineTool: "read_task",
+          engineTitle: "Harbour notes",
+        });
+      };
+      e.ok("message.send", { taskId: own, text: "Read it" });
+      const first = e.turns(own)[0]!.id;
+      e.ok("turn.begin", { turnId: first, subscriptionId: "codex" });
+      pair(first, "kept");
+      e.ok("turn.end", { turnId: first, status: "finished" });
+      expect(
+        e
+          .record()
+          .snapshot(own)
+          .items.map((item) => item.engineTool ?? null),
+      ).toEqual([null, "read_task"]);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      await holding(older);
+      const kept = await details(older, (got) => got.calls.length >= 2);
+      expect(kept.thrown).toEqual([]);
+      expect(kept.calls).toHaveLength(2);
+      expect(kept.calls[1]).toEqual(kept.calls[0]);
+
+      // Live, as a turn reports them.
+      e.ok("message.send", { taskId: own, text: "Again" });
+      const second = e.turns(own).at(-1)!.id;
+      e.ok("turn.begin", { turnId: second, subscriptionId: "codex" });
+      pair(second, "live");
+      const live = await details(older, (got) => got.calls.length >= 4);
+      expect(live.thrown).toEqual([]);
+      expect(live.calls).toHaveLength(4);
+      expect(live.calls[3]).toEqual(live.calls[2]);
+      expect(live.calls[2]).toEqual(kept.calls[0]);
+      e.ok("turn.end", { turnId: second, status: "finished" });
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
   },
 );

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { appearanceStore, useAppearance } from "./store.ts";
-import { sceneShown } from "./scene-notice.ts";
 import { hasScene, renderWallpaper } from "./scene.ts";
 import { SceneFrame, useScenePicture } from "./SceneFrame.tsx";
 import type { Mode } from "./colour.ts";
@@ -54,7 +53,6 @@ export function Wallpaper() {
         layer.prepend(picture.canvas);
       }
       setDrawn({ canvas: picture.canvas, theme, mode });
-      sceneShown(theme);
     }
     const observer = new IntersectionObserver((entries) => {
       // Closing Settings just after Undo can deliver both visibility changes at once.

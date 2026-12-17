@@ -927,6 +927,39 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     sql: "ALTER TABLE receipts ADD COLUMN refused_kind TEXT;",
   },
   { version: 51, sql: "ALTER TABLE messages ADD COLUMN quotes_json TEXT;" },
+  {
+    version: 52,
+    // A call of the engine's own tool, as its handler took it: the tool, and the title of the
+    // record it acted on then. Null on every item before, on any other call, and on an import.
+    sql: `
+      ALTER TABLE items ADD COLUMN engine_tool TEXT;
+      ALTER TABLE items ADD COLUMN engine_title TEXT;
+      `,
+  },
+  {
+    version: 53,
+    // Each attempt to start a turn's work, so a start finds after any restart whether the turn's
+    // input never went to its agent, went, or was taken. `phase`: `queued` (put back by a restart,
+    // not begun), `claimed` (begun, its input not yet given), `sending` (written, flushed, before
+    // the input goes), `accepted` (the agent answered on it), `ended`. `recovered_at` is set on an
+    // attempt a restart put back. The first attempt's `started_at` is when the turn's time limit
+    // counts from; `subscription_id`, `model` and `folder` (a digest of its path, never the path)
+    // are what it began on.
+    sql: `
+      CREATE TABLE turn_attempts (
+        turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+        generation INTEGER NOT NULL,
+        phase TEXT NOT NULL,
+        recovered_at INTEGER,
+        started_at INTEGER,
+        subscription_id TEXT,
+        model TEXT,
+        folder TEXT,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (turn_id, generation)
+      );
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

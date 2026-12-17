@@ -1,6 +1,7 @@
 - region "Studio":
   - status: Current theme
   - strong: Midnight Gold
+  - button "Play animation"
   - heading "Studio" [level=4]
   - button "Undo"
   - group "Theme action":
@@ -14,7 +15,7 @@
     - group: Sonnet · High effort
     - status: Stopped designing the theme
   - textbox "Describe a theme":
-    - /placeholder: Refine Midnight Gold colors…
+    - /placeholder: Refine Midnight Gold…
     - text: a warmer sidebar
   - button "Attach image": Add reference
   - 'button "Choose theme model: Claude Code, Sonnet"': Claude Code Sonnet

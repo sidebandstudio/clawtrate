@@ -33,6 +33,7 @@ import {
   lastSaidItem,
   LIVE_UPDATES_NOT_STARTED,
   noReplyWords,
+  readingContextOf,
   saidErrorRows,
   starterAsk,
   unansweredMessage,
@@ -104,6 +105,7 @@ import {
 } from "./Composer.tsx";
 import { takeCardArrival } from "./notify.ts";
 import {
+  callsClawtrateTool,
   callsWithoutRow,
   currentRun,
   folderExplains,
@@ -113,6 +115,7 @@ import {
   nextRunRow,
   lifecycleWords,
   outgoingBubbles,
+  phraseCallOf,
   resentCopies,
   sendingLineFor,
   statusLineFor,
@@ -127,6 +130,7 @@ import {
   ActionScope,
   ReplyUpdates,
   ItemFeed,
+  LiveActions,
   RunFeed,
   RunLine,
   showAction,
@@ -1640,6 +1644,8 @@ export function buildLive(
   const sending = active ? null : sendingLineFor(transcript, options.connected);
   if (active) {
     status = statusLineFor(active, transcript, options);
+    // Read as the status line reads it: with what the gateway said of the task's tools.
+    const reading = { ...options.reading, ...readingContextOf(transcript) };
     const running = status.callId;
     // The gateway reports a wait this tier is not sent: say so, and how to see it.
     if (
@@ -1667,6 +1673,20 @@ export function buildLive(
         view={status}
         onShow={running ? () => options.onShowAction(running) : null}
         actions={active.steps.filter((step) => step.kind === "tool").length}
+        {...(callsClawtrateTool(active, reading, options.engine === true)
+          ? {
+              folded: {
+                taskKey: task.key,
+                runId: active.id,
+                body: (
+                  <LiveActions
+                    runId={active.id}
+                    callId={phraseCallOf(active, reading)?.id ?? null}
+                  />
+                ),
+              },
+            }
+          : {})}
       />,
     );
   } else if (sending) {

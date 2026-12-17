@@ -21,7 +21,10 @@ import {
   ActionSheetIOS,
   Animated,
   Linking,
+  Pressable,
+  type ViewStyle,
   ScrollView,
+  Text,
   useWindowDimensions,
   View,
 } from "react-native";
@@ -36,12 +39,30 @@ import {
   type Inline,
 } from "../markdown.ts";
 import { FileLinksContext } from "../file-links.ts";
+import { useHeldPress, useHeldText } from "../screens/ReplyThread.tsx";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import { HeldContent, useHeldText } from "./MessageActions.tsx";
 import { useInFront, useReduceMotion } from "./motion.ts";
 import { ThreadLine } from "./ThreadLink.tsx";
 import { Txt } from "./ui.tsx";
+
+/**
+ * The content of a sideways scroller in a bot's bubble that can be held (a table, a code block):
+ * it takes the hold itself. React Native's iOS scroll view doesn't scroll while a view above it
+ * holds the touch (`_shouldDisableScrollInteraction`), so the touch is held below the scroller: a
+ * sideways drag scrolls it and cancels the hold, and a hold there opens the menu. Elsewhere it is
+ * a plain view.
+ */
+export function HeldContent({ style, children }: { style?: ViewStyle; children: ReactNode }) {
+  const press = useHeldPress();
+  return press ? (
+    <Pressable accessible={false} {...press} style={style}>
+      {children}
+    </Pressable>
+  ) : (
+    <View style={style}>{children}</View>
+  );
+}
 
 /**
  * Leave the app for a link, at once: where it goes is beside its text, and opening a page
@@ -96,6 +117,9 @@ function FileLink({ url, nodes }: { url: string; nodes: Inline[] }) {
 
 const noSubscribe = () => () => {};
 
+/** The passage a sent quote jumped to: the accent line at 34 %, as on the desktop. */
+const quoted = (c: { "accent-line": string }) => `${c["accent-line"]}57`;
+
 function Inlines({ nodes }: { nodes: Inline[] }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
@@ -111,7 +135,14 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
       {nodes.map((node, index) => {
         switch (node.t) {
           case "text":
-            return <Fragment key={index}>{node.text}</Fragment>;
+            return node.mark ? (
+              // A bare Text keeps the weight and slant of the inline it sits in.
+              <Text key={index} style={{ backgroundColor: quoted(c) }}>
+                {node.text}
+              </Text>
+            ) : (
+              <Fragment key={index}>{node.text}</Fragment>
+            );
           case "break":
             return <Fragment key={index}>{"\n"}</Fragment>;
           case "thread":
@@ -145,7 +176,10 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
               <Txt
                 key={index}
                 size={TOUCH.bodyText * 0.88}
-                style={{ fontFamily: FONTS.mono, backgroundColor: c["bg-code"] }}
+                style={{
+                  fontFamily: FONTS.mono,
+                  backgroundColor: node.mark ? quoted(c) : c["bg-code"],
+                }}
               >
                 {node.text}
               </Txt>
@@ -379,13 +413,20 @@ export function Markdown({
   filePreview = false,
   streaming = false,
   onScreen = false,
+  mark = null,
 }: {
   text: string;
   filePreview?: boolean;
   streaming?: boolean;
   onScreen?: boolean;
+  /** Where in `text` a sent quote's passage is, highlighted (`passageRange`). */
+  mark?: { start: number; end: number } | null;
 }) {
-  const blocks = useMemo(() => parseMarkdown(text), [text]);
+  const blocks = useMemo(
+    () => parseMarkdown(text, mark),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- by its place, not its object
+    [text, mark?.start, mark?.end],
+  );
   return (
     <FilePreview.Provider value={filePreview}>
       <Blocks blocks={blocks} caret={streaming && <StreamingCaret onScreen={onScreen} />} />
