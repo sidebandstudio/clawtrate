@@ -157,6 +157,63 @@ describe("work whose outcome a restart left unknown", () => {
   });
 });
 
+describe("a question or an approval a restart found waiting", () => {
+  /** Otto's turn asking `kind`, given its input, when the engine restarted. */
+  function asked(kind: "question" | "approval") {
+    const begunTurn = begun();
+    const { record, turnId } = begunTurn;
+    commit(record, "turn.hand", { turnId }, T0 + 1);
+    commit(
+      record,
+      "turn.request",
+      {
+        turnId,
+        requestId: "q1",
+        kind,
+        prompt: "Which disk?",
+        options: kind === "approval" ? [{ id: "approved", label: "Allow" }] : [],
+        status: "open",
+      },
+      T0 + 2,
+    );
+    recover(record, T0 + MINUTE);
+    return begunTurn;
+  }
+  const answer = (record: EngineRecord, turnId: string, id: string, given: Payload) =>
+    record.commit({
+      id,
+      kind: "request.answer",
+      payload: { turnId, requestId: "q1", answer: given },
+      at: T0 + 2 * MINUTE,
+    });
+
+  it("a question takes one answer, sent once with its question as a new turn; a second device's is refused", () => {
+    const { record, taskId, turnId } = asked("question");
+    const first = answer(record, turnId, "phone", { text: "The media disk." });
+    expect(first.receipt.status).toBe("accepted");
+    // The answer goes with its question as the person's message, which starts a turn of its own.
+    expect(first.events.map((event) => event.kind)).toEqual(["request.answered", "message.sent"]);
+    // The same command again is the same answer: nothing more is queued.
+    const repeat = answer(record, turnId, "phone", { text: "The media disk." });
+    expect(repeat.committed).toBe(false);
+    const other = answer(record, turnId, "desktop", { text: "The other disk." });
+    expect(other.receipt).toMatchObject({ status: "refused" });
+    const { turns, requests } = record.snapshot(taskId);
+    expect(turns.map((turn) => turn.status)).toEqual(["stopped", "queued"]);
+    expect(requests[0]).toMatchObject({ status: "answered" });
+  });
+
+  it("an approval is closed and authorizes nothing: an answer after the restart is refused and starts nothing", () => {
+    const { record, taskId, turnId } = asked("approval");
+    expect(record.snapshot(taskId).requests[0]!.status).toBe("closed");
+    const late = answer(record, turnId, "phone", { optionId: "approved" });
+    expect(late.receipt).toMatchObject({ status: "refused" });
+    expect(late.events).toEqual([]);
+    expect(record.snapshot(taskId).turns.map((turn) => turn.status)).toEqual(["stopped"]);
+    expect(record.snapshot(taskId).requests[0]!.status).toBe("closed");
+  });
+});
+
 describe("a turn a restart put back that its agent took again", () => {
   it("says it was resumed once, with its first answer, never while it waited", () => {
     const { record, taskId, turnId } = begun();

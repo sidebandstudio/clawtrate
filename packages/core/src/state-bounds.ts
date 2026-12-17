@@ -167,6 +167,7 @@ import type {
   Run,
   RunEnding,
   RunError,
+  RunRecovery,
   Step,
   StepFiles,
   RunErrorRaw,
@@ -581,6 +582,12 @@ const preamble = object<Preamble>()({
   ended: FLAG,
   beforeCall: ID,
 });
+const runRecovery = object<RunRecovery>()({
+  outcome: ENUM,
+  reasons: list(5, ENUM),
+  action: FLAG,
+  review: object<NonNullable<RunRecovery["review"]>>()({ step: ID, message: ID }),
+});
 export const RUN: Bound = flagged<Run>()({
   id: ID,
   bound: FLAG,
@@ -627,6 +634,7 @@ export const RUN: Bound = flagged<Run>()({
   answeredInHistory: FLAG,
   gaveBack: FLAG,
   restarted: FLAG,
+  recovery: runRecovery,
   anchorKeyed: FLAG,
   retryFiles: ENUM,
   retryGatewayChanged: FLAG,

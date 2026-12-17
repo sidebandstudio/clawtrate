@@ -9,7 +9,7 @@ import {
   type RunState,
   type Step,
 } from "@clawtrate/core";
-import type { AgentRequest, Turn, WorkItem } from "@clawtrate/engine/wire";
+import { recoveryOf, type AgentRequest, type Turn, type WorkItem } from "@clawtrate/engine/wire";
 import { cardId, drawnAs } from "./cards.ts";
 
 const ENDED: Record<string, RunState> = {
@@ -181,6 +181,38 @@ function closedCard(request: AgentRequest, turn: Turn): ClosedCard {
 }
 
 /**
+ * What a restart did to the turn, from its record alone (`Turn.recovery`), with where Review work
+ * takes the person: the step of the action it names, or the turn's reply.
+ */
+function recoveryOfTurn(
+  turn: Turn,
+  items: readonly WorkItem[],
+  replyId: string | null,
+): Pick<Run, "recovery"> {
+  const kept = recoveryOf(turn.recovery);
+  if (kept === undefined) return {};
+  const { boundary } = kept;
+  const item =
+    boundary !== undefined && "item" in boundary
+      ? items.find((each) => each.ordinal === boundary.item && each.kind !== "thinking")
+      : undefined;
+  const review =
+    item !== undefined
+      ? { step: item.id }
+      : boundary !== undefined && replyId !== null
+        ? { message: replyId }
+        : undefined;
+  return {
+    recovery: {
+      outcome: kept.outcome,
+      ...(kept.reasons === undefined ? {} : { reasons: [...kept.reasons] }),
+      ...(kept.action === true ? { action: true as const } : {}),
+      ...(review === undefined ? {} : { review }),
+    },
+  };
+}
+
+/**
  * One turn as a run: `text` is its reply, "" when none; `whole` once the engine holds it whole.
  * `first`: no message the conversation draws stands between the turn's own message and its reply,
  * so the reply's row is the one after that message (`replyRow`), known from the record's order.
@@ -259,6 +291,7 @@ export function runOf(
     ...(turn.status === "stopped" && turn.failureKind === "engine-restarted"
       ? { restarted: true as const }
       : {}),
+    ...recoveryOfTurn(turn, items, text?.messageId ?? null),
     finishedBeforeStop: false,
     stopError: null,
     lastSeq: null,

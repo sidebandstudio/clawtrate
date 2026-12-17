@@ -5,6 +5,7 @@ import {
   ENGINE_TOOL_NAME,
   MAX_ENGINE_TITLE_CHARS,
   MAX_STARTED_TASK_ID_CHARS,
+  recoveryOf,
   type AgentRequest,
   type HandoffStop,
   type Message,
@@ -28,6 +29,16 @@ const orNull = <T>(value: unknown): T | null => (value === undefined ? null : (v
  */
 const handedBy = (payload: Payload, turn: Turn): boolean =>
   typeof payload.handed === "boolean" ? payload.handed : turn.handed;
+
+/**
+ * What a restart did to the turn, as the event says it (only its known shape); an event that says
+ * none keeps what the turn had.
+ */
+function recoveryBy(payload: Payload, turn: Turn): Pick<Turn, "recovery"> {
+  const recovery = recoveryOf(payload.recovery);
+  if (recovery !== undefined) return { recovery };
+  return turn.recovery === undefined ? {} : { recovery: turn.recovery };
+}
 
 /** `list` with each row `match` takes changed; the same list when none changed. */
 function change<T>(list: readonly T[], match: (row: T) => boolean, edit: (row: T) => T) {
@@ -372,6 +383,27 @@ export const PROJECT: Record<string, Projector> = {
       ...ranOn(event.payload, turn),
       handed: handedBy(event.payload, turn),
     })),
+  // A put-back turn's new attempt began: nothing an earlier attempt streamed stays, as its replies
+  // are under ids of the attempt's own (`<turn>~<attempt>/…`, the first attempt's `<turn>/…`).
+  "turn.resumed"(record, event) {
+    const turnId = text(event.payload, "turnId");
+    const generation = Number(event.payload.generation);
+    if (!Number.isSafeInteger(generation) || generation < 2) return record;
+    const own = `${turnId}~${generation}/`;
+    const earlier = Object.values(record.live).filter(
+      (piece) => piece.turnId === turnId && !piece.messageId.startsWith(own),
+    );
+    if (earlier.length === 0) return record;
+    const live = { ...record.live };
+    for (const piece of earlier) delete live[piece.messageId];
+    return { ...record, live };
+  },
+  // What a restart did to the turn, told on its own: a put-back turn its agent took again.
+  "turn.recovery": (record, event) =>
+    editTurn(record, text(event.payload, "turnId"), (turn) => ({
+      ...turn,
+      ...recoveryBy(event.payload, turn),
+    })),
   // The turn's message was given to the agent's program: from here it can't be removed.
   "turn.handed": (record, event) =>
     editTurn(record, text(event.payload, "turnId"), (turn) => ({ ...turn, handed: true })),
@@ -429,6 +461,7 @@ export const PROJECT: Record<string, Projector> = {
       ...ranOn(payload, turn),
       handed: handedBy(payload, turn),
       stopReason: payload.stopReason === "limit" ? "limit" : null,
+      ...recoveryBy(payload, turn),
     }));
     // Whatever the turn left open ends with it, but a question: it never expires.
     return {
