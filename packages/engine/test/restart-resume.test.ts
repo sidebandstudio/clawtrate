@@ -95,7 +95,7 @@ async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame>
 
 /** A home with a ready bot and a task of it, made by an engine that then closed. */
 async function seeded(): Promise<{ home: string; taskId: string; botId: string }> {
-  const home = join(tempDir("engine-resume-"), "home");
+  const home = join(tempDir("res-"), "h");
   const engine = await startEngine({
     home,
     ownerSecret: SECRET,
