@@ -2,6 +2,7 @@
 // window, for this session, and the person is told so, until a later change is kept with
 // everything else; and two windows on one device, each its own store over the same storage, where
 // each saved change carries a stamp the other window follows once.
+import { scriptedAnswer } from "./studio-design.ts";
 import {
   initialAccountsState,
   initialState,
@@ -193,7 +194,10 @@ function withHarbour() {
 function heldBridge() {
   const waiting: ((end: AgentAskEnd) => void)[] = [];
   const invoke = vi.fn((command: BridgeCommand) => {
-    if (command.type === "askAgent") return new Promise((resolve) => waiting.push(resolve));
+    if (command.type === "askAgent")
+      return new Promise((resolve) =>
+        waiting.push((end) => resolve(scriptedAnswer(command.schema, end))),
+      );
     return Promise.resolve(undefined);
   });
   return {
@@ -1172,7 +1176,9 @@ describe("the saved theme limit", () => {
       saved.map(({ id }) => id),
     );
     expect(JSON.parse(storage.get("theme-settings")!)).toEqual(
-      saved.filter((theme) => theme.scene).map(({ id, scene }) => ({ id, scene })),
+      saved
+        .filter((theme) => theme.scene)
+        .map(({ id, scene, art, look, layout }) => ({ id, scene, art, look, layout })),
     );
   }
 

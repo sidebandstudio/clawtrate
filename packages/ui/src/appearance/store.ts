@@ -32,7 +32,13 @@ import { collectPictures } from "./wallpaper-storage.ts";
 import type { ArtContrast } from "./art-contrast.ts";
 import { SELECTION_CHANGED } from "./designer/host.ts";
 import { landscape } from "./landscape.ts";
-import { DEFAULT_LOOK, LOOK_FIELDS, themeSettings, type Look } from "./theme-settings.ts";
+import {
+  DEFAULT_LOOK,
+  LOOK_FIELDS,
+  themeSettings,
+  type Look,
+  type ThemeSettings,
+} from "./theme-settings.ts";
 import { DEFAULT_THEME_ID, THEMES, type Theme } from "./themes.ts";
 import { checkScene, hasScene } from "./scene.ts";
 
@@ -533,9 +539,12 @@ export function createAppearanceStore(host: AppearanceHost) {
     const light = firstFrame(tokensFor(at, "light"));
     const dark = firstFrame(tokensFor(at, "dark"));
     const plain = !Object.keys(light).length && !Object.keys(dark).length;
+    const previous = host.read("saved-themes");
+    const saved = savedThemesText(at.saved, previous);
+    const settings = settingsBackup(at.saved);
     const values: Array<[string, string | null]> = [
-      ["saved-themes", savedThemesText(at.saved, host.read("saved-themes"))],
-      ["theme-settings", settingsBackup(at.saved)],
+      ["saved-themes", saved],
+      ["theme-settings", settings],
       ["themes", both ? null : JSON.stringify({ light: at.light, dark: at.dark })],
       ["theme", at.mode],
       ["extended", at.extendedChoice === null ? null : at.extendedChoice ? "on" : "off"],
@@ -551,6 +560,15 @@ export function createAppearanceStore(host: AppearanceHost) {
       base = at;
       held = raw();
       return true;
+    }
+    // Until the backup is replaced, explicitly mask settings removed by Undo.
+    // Finish with the exact original record, without the temporary nulls.
+    if (saved !== previous && settings !== host.read("theme-settings")) {
+      const masked = savedThemesText(at.saved, previous, true);
+      if (masked !== saved) {
+        values[0] = ["saved-themes", masked];
+        values.splice(2, 0, ["saved-themes", saved]);
+      }
     }
     const mark = stamp();
     const stampText = JSON.stringify({ ...mark, p: applied } satisfies Written);
@@ -755,7 +773,7 @@ export function createAppearanceStore(host: AppearanceHost) {
    */
   function saveTheme(
     theme: Omit<Theme, "saved">,
-    show?: Mode | "gallery",
+    show?: Mode | "gallery" | "matching",
     source?: "studio" | "wallpaper" | "adjust" | "restore",
   ): KeptTheme | Refusal {
     // Whoever calls this, what is kept is colours read here and written out as `#rrggbb`.
@@ -781,6 +799,9 @@ export function createAppearanceStore(host: AppearanceHost) {
     }
     // Made by the theme designer: as the caller says, else as the theme saved over was.
     const designed = theme.designed ?? (editing >= 0 ? at.saved[editing]!.designed : undefined);
+    const previous =
+      editing >= 0 && source !== "restore" ? themeSettings(at.saved[editing]!, "write") : {};
+    if (theme.wallpaper) delete previous.art;
     const kept: Theme = {
       id: editing >= 0 ? theme.id : newThemeId(),
       name: uniqueName(name, editing >= 0 ? theme.id : undefined),
@@ -788,11 +809,15 @@ export function createAppearanceStore(host: AppearanceHost) {
       dark,
       saved: true,
       // Colour edits and refinements supply only the palettes.
-      ...(editing >= 0 && source !== "restore" ? themeSettings(at.saved[editing]!, "write") : {}),
+      ...previous,
       ...themeSettings(theme, "write"),
       ...(designed ? { designed } : {}),
     };
-    if ((source === "studio" || source === "adjust") && extendedFor(at.extendedChoice, kept.id)) {
+    // A drawing can arrive for the gallery after the person switches to Colors only.
+    const studioDrawing = source === "studio" && kept.art !== undefined;
+    const extendedDesign =
+      (source === "studio" || source === "adjust") && extendedFor(at.extendedChoice, kept.id);
+    if (studioDrawing || extendedDesign) {
       const problem = checkWallpaper(at, kept);
       if (problem) return problem;
     }
@@ -800,6 +825,11 @@ export function createAppearanceStore(host: AppearanceHost) {
       editing >= 0 ? at.saved.map((each, i) => (i === editing ? kept : each)) : [kept, ...at.saved];
     // With no switch choice, the new wallpaper already enables its own scene.
     const enable = source === "wallpaper" && at.extendedChoice === false;
+    // An art edit follows only the sides that were using the edited theme.
+    const selection =
+      show === "matching" && at.light !== at.dark
+        ? { [shownMode(at)]: kept.id }
+        : { light: kept.id, dark: kept.id };
     if (show !== "gallery") reversalRevision++;
     const done =
       show === "gallery"
@@ -809,9 +839,8 @@ export function createAppearanceStore(host: AppearanceHost) {
               ...at,
               saved,
               extendedChoice: enable ? true : at.extendedChoice,
-              light: kept.id,
-              dark: kept.id,
-              mode: show && at.mode !== "system" ? show : at.mode,
+              ...selection,
+              mode: show && show !== "matching" && at.mode !== "system" ? show : at.mode,
             },
             source === "adjust"
               ? {
@@ -1201,7 +1230,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       return { ok: true as const };
     },
     /** A draft kept as a new saved theme and used; Undo with `undoKeep`. Every colour is checked here. */
-    keepDraft(draft: ThemeDraft, side?: Mode, made?: { designed: true }) {
+    keepDraft(draft: ThemeDraft, side?: Mode, made?: { designed: true } & ThemeSettings) {
       const checked = draftPalettes(draft);
       if (!checked.ok) return checked;
       const kept = saveTheme(
@@ -1265,7 +1294,8 @@ export function createAppearanceStore(host: AppearanceHost) {
       const result = saveTheme({ id: "", ...file, ...picture });
       if ("refused" in result) return { ok: false, line: result.refused, full: true };
       const { theme, kept } = result;
-      const colorsOnly = file.extras && !picture && !file.scene && !file.look && !file.layout;
+      const colorsOnly =
+        file.extras && !picture && !file.scene && !file.look && !file.layout && !file.art;
       return { ok: true, theme, line: THEME_FILE_LINES.imported(theme.name, colorsOnly), kept };
     },
   };
