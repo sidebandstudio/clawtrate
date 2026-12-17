@@ -10,6 +10,7 @@ import {
   type ChatFile,
   type HandedFileList,
   type Transcript,
+  type TranscriptItem,
 } from "@clawtrate/core";
 import { isKind, type LibraryFilter } from "./library.ts";
 import { opens, pictureFile, type Handed } from "./reader-steps.ts";
@@ -206,4 +207,52 @@ export function deliveryParts(files: readonly ChatFile[]): DeliveryPart[] {
     }
   }
   return parts;
+}
+
+/** A document of several formats in the conversation: its formats in the order they came. */
+export type ChatDocumentGroup = { id: string; name: string; files: ChatFile[] };
+
+/**
+ * The documents of several formats in a conversation's loaded messages, by each of their files:
+ * the files the record says are one document (`ChatFile.document`) within one turn, in the order
+ * they came, each message its own when it has no turn. A bot hands each format over as a message
+ * of its own, so a document's formats are gathered across the turn's messages; the card sits at
+ * the first. A format on an earlier page not loaded yet joins once it loads. Pictures draw where
+ * they are and are never a format here; a document left with one file is that file.
+ */
+export function chatDocuments(
+  items: readonly TranscriptItem[],
+): ReadonlyMap<ChatFile, ChatDocumentGroup> {
+  const groups = new Map<string, ChatDocumentGroup>();
+  for (const item of items)
+    for (const file of item.files ?? []) {
+      const document = file.document;
+      if (!document) continue;
+      const key = `${item.runId ?? `message:${item.id}`}\0${document.id}`;
+      const group = groups.get(key);
+      if (group) group.files.push(file);
+      else groups.set(key, { id: document.id, name: document.name, files: [file] });
+    }
+  const byFile = new Map<ChatFile, ChatDocumentGroup>();
+  for (const group of groups.values())
+    if (group.files.length > 1) for (const file of group.files) byFile.set(file, group);
+  return byFile;
+}
+
+/**
+ * One delivery's files as the conversation draws them, given its documents (`chatDocuments`): a
+ * document's card where its first format is, nothing where its later formats are, and every other
+ * file as itself.
+ */
+export function placedParts(
+  files: readonly ChatFile[],
+  documents: ReadonlyMap<ChatFile, ChatDocumentGroup>,
+): DeliveryPart[] {
+  return files.flatMap((file): DeliveryPart[] => {
+    const group = documents.get(file);
+    if (!group) return [{ file }];
+    return group.files[0] === file
+      ? [{ document: { id: group.id, name: group.name }, files: group.files }]
+      : [];
+  });
 }

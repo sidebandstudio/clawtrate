@@ -21,8 +21,10 @@ import { WorkLinksContext, type WorkLinks } from "../src/work/links.tsx";
 import { noteRow, placeIn, placeOf, rowOf } from "../src/work/reader-steps.ts";
 import { NO_FILTER, type LibraryFilter } from "../src/work/library.ts";
 import {
+  chatDocuments,
   deliveryParts,
   entryName,
+  placedParts,
   isDocument,
   sentCut,
   sentEntries,
@@ -462,6 +464,65 @@ describe("a document the bot sent in several formats, as the record says", () =>
       // The file of no document keeps its own card, Save included.
       expect(markup.match(/data-testid="bot-file"/g)).toHaveLength(1);
       expect(markup).toContain('aria-label="Save crew-rota.docx"');
+    });
+
+    describe("across a turn's messages, as the engine hands each format over", () => {
+      // One message a format, as the engine keeps each `send_file`, in one turn.
+      const sent = (id: string, run: string | undefined, files: ChatFile[]): TranscriptItem => ({
+        ...item(id, NOW, files),
+        ...(run !== undefined && { runId: run }),
+      });
+      const drawn = (items: TranscriptItem[]) => {
+        const documents = chatDocuments(items);
+        return items.map((each) =>
+          placedParts(each.files ?? [], documents).map((part) =>
+            "document" in part
+              ? { document: part.document.name, formats: part.files.map((one) => one.name) }
+              : part.file.name,
+          ),
+        );
+      };
+
+      it("draws the card where the first format came, with every format; the later message draws none", () => {
+        expect(
+          drawn([sent("a", "t1", [pdf]), sent("b", "t1", [rota]), sent("c", "t1", [word])]),
+        ).toEqual([
+          [{ document: "Trail report", formats: ["trail-report.pdf", "trail-report.docx"] }],
+          ["crew-rota.docx"],
+          [],
+        ]);
+      });
+
+      it("never joins another turn's formats, nor another message's with no turn", () => {
+        expect(drawn([sent("a", "t1", [pdf]), sent("b", "t2", [word])])).toEqual([
+          ["trail-report.pdf"],
+          ["trail-report.docx"],
+        ]);
+        expect(drawn([sent("a", undefined, [pdf]), sent("b", undefined, [word])])).toEqual([
+          ["trail-report.pdf"],
+          ["trail-report.docx"],
+        ]);
+      });
+
+      it("shows the formats loaded; one on an earlier page joins once it loads, the card moving to it", () => {
+        const later = sent("b", "t1", [word]);
+        expect(drawn([later])).toEqual([["trail-report.docx"]]);
+        const third = file("trail-report.odt", "d4", { document: doc });
+        expect(drawn([later, sent("c", "t1", [third])])).toEqual([
+          [{ document: "Trail report", formats: ["trail-report.docx", "trail-report.odt"] }],
+          [],
+        ]);
+        expect(drawn([sent("a", "t1", [pdf]), later, sent("c", "t1", [third])])).toEqual([
+          [
+            {
+              document: "Trail report",
+              formats: ["trail-report.pdf", "trail-report.docx", "trail-report.odt"],
+            },
+          ],
+          [],
+          [],
+        ]);
+      });
     });
 
     it("with no Work pane to open them in, each format keeps its own card and Save", () => {

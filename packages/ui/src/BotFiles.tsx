@@ -15,8 +15,18 @@ import {
   MAX_CHAT_FILE_BYTES,
   type ChatFile,
   type ClawtrateBridge,
+  type Transcript,
 } from "@clawtrate/core";
-import { useContext, useEffect, useId, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useBridge } from "./bridge.tsx";
 import { HandedCode, HandedPage, isCodeFile, isPageFile } from "./HandedPreview.tsx";
 import { ChevronIcon, DownloadIcon, FileIcon } from "./icons.tsx";
@@ -29,7 +39,12 @@ import { FormatMark, formatWord, SentIcon } from "./work/format-mark.tsx";
 import { InteractivePage, interactivePage } from "./work/InteractivePage.tsx";
 import { WorkLinksContext } from "./work/links.tsx";
 import { noteRow } from "./work/reader-steps.ts";
-import { deliveryParts } from "./work/sent-in-chat.ts";
+import {
+  chatDocuments,
+  deliveryParts,
+  placedParts,
+  type ChatDocumentGroup,
+} from "./work/sent-in-chat.ts";
 import { isPdfName, SentPdfCover } from "./work/Thumb.tsx";
 import "./work/sent-in-chat.css";
 
@@ -339,6 +354,29 @@ function BotDocument({
   );
 }
 
+/**
+ * The documents of several formats in the conversation drawn now (`chatDocuments`), by each of their
+ * files: a document's card where its first format came. Without it, a message's own files alone.
+ */
+export const ChatDocumentsContext = createContext<ReadonlyMap<ChatFile, ChatDocumentGroup> | null>(
+  null,
+);
+
+/** The documents of several formats in a conversation's loaded messages, for its file cards. */
+export function ChatDocuments({
+  transcript,
+  children,
+}: {
+  transcript: Transcript | undefined;
+  children: ReactNode;
+}) {
+  const items = transcript?.items;
+  const documents = useMemo(() => chatDocuments(items ?? []), [items]);
+  return (
+    <ChatDocumentsContext.Provider value={documents}>{children}</ChatDocumentsContext.Provider>
+  );
+}
+
 /** Files of a bot's message, in the order it gave them. */
 export function BotFiles({
   taskKey,
@@ -352,8 +390,13 @@ export function BotFiles({
 }) {
   // Each format opens in the Work pane and is saved there: with no pane, each is its own card.
   const opens = useContext(WorkLinksContext)?.openArtifact !== undefined;
-  if (files.length === 0) return null;
-  const parts = opens ? deliveryParts(files) : files.map((file) => ({ file }));
+  const documents = useContext(ChatDocumentsContext);
+  const parts = !opens
+    ? files.map((file) => ({ file }))
+    : documents
+      ? placedParts(files, documents)
+      : deliveryParts(files);
+  if (parts.length === 0) return null;
   return (
     <div className="bot-files" data-testid="bot-files">
       {parts.map((part, index) =>
