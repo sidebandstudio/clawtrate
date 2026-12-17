@@ -5884,6 +5884,109 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: #3224: on iPhone, Quote in Select Text sends a bot's words with a comment, and the sent quote jumps back to them",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // The same word over several lines: a hold in the field's middle selects one of them, which
+      // only its place tells apart from the others.
+      const answer = Array.from({ length: 40 }, () => "ferns").join(" ");
+      const comment = "Which pot?";
+      const title = "Quote check";
+      onTestFinished(() => engineRemoveBots(url, credential, ["Bugloss"]));
+      const [bugloss] = await engineBots(url, credential, ["Bugloss"], ENGINE_READER);
+      await engineFile(url, credential, bugloss!, "memory/answer.md", answer);
+      await engineFile(url, credential, bugloss!, "memory/notes.md", "Noted.");
+      const key = await engineTask(url, credential, bugloss!, "Read me answer.md", title);
+      await until(
+        "Bugloss's reply",
+        async () =>
+          (await engineReactions(url, credential, key)).some((each) => each.role === "bot") || null,
+        120_000,
+      );
+      launch({ fresh: true, engine: true });
+      await steps("quote-open", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${bugloss}` }),
+        ...openBotTasks(bugloss!),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "task-line", text: lit(title) }, 60_000),
+        waitFor({ id: "composer-field" }, 120_000),
+        waitFor({ text: lit(answer) }, 60_000),
+      ]);
+      await steps("quote-select", [
+        { longPressOn: { text: lit(answer) } },
+        waitFor("Select Text", 10_000),
+        tap("Select Text"),
+        waitFor({ id: "select-text-field" }, 10_000),
+        notSee({ id: "select-quote" }),
+        { longPressOn: { id: "select-text-field" } },
+        waitFor({ id: "select-quote" }, 10_000),
+        see({ id: "select-copy" }),
+      ]);
+      await shoot("quote-selected");
+      await steps("quote-comment", [
+        tap({ id: "select-quote" }),
+        waitFor({ id: "quote-sheet" }, 10_000),
+        see({ id: "quote-excerpt", text: lit("Bugloss: ferns") }),
+        see({ id: "quote-add" }),
+        // The composer holds nothing else, so Send is offered.
+        see({ id: "quote-send" }),
+        tap({ id: "quote-comment" }),
+        { runFlow: { when: { visible: "Continue" }, commands: [tap("Continue")] } },
+        { inputText: comment },
+        see({ id: "quote-comment", text: lit(comment) }),
+      ]);
+      await shoot("quote-comment");
+      await steps("quote-send", [
+        tap({ id: "quote-send" }),
+        waitGone({ id: "quote-sheet" }, 30_000),
+        waitFor({ id: "quoted-passage" }, 60_000),
+        see({ id: "quoted-passage-comment", text: lit(comment) }),
+      ]);
+      const sent = await until("the quote on the engine", async () => {
+        const messages = await engineSent(url, credential, key);
+        return messages.length === 2 ? messages : null;
+      });
+      // One "ferns", by its own place, with nothing of the draft or the rest of the reply.
+      expect(sent[1]).toEqual({
+        text: "",
+        files: [],
+        links: [],
+        quotes: [
+          {
+            messageId: expect.any(String),
+            at: expect.any(Number),
+            text: "ferns",
+            comment,
+            cut: false,
+            from: "Bugloss",
+          },
+        ],
+      });
+      const at = sent[1]!.quotes![0]!.at;
+      expect(answer.slice(at, at + 5)).toBe("ferns");
+      expect(at).toBeGreaterThan(0);
+      await shoot("quote-sent");
+      await steps("quote-jump", [
+        tap({ id: "quoted-passage" }),
+        // Its row is marked while the passage is lit.
+        waitFor({ id: "turn-bot-quoted" }, 10_000),
+        see({ id: "quote-back" }),
+        notSee({ id: "quoted-passage-status" }),
+      ]);
+      await shoot("quote-jumped");
+      await steps("quote-back", [
+        tap({ id: "quote-back" }),
+        waitGone({ id: "quote-back" }, 10_000),
+      ]);
+    },
+  );
+
+  it(
     "on the engine: F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages as bubbles and the bot's words across the chat with its markdown and tables that scroll sideways, and opens the run's activity to show its action lines",
     // Ten minutes between its two messages, on a runner four times slower than here.
     { tags: ["engine"], timeout: 60 * 60_000 },
