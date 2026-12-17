@@ -1241,6 +1241,35 @@ describe("an Undo of a routine's pause, resume or delete, and only that", () => 
     expect(checkIn(e.record, id)).toMatchObject({ enabled: true, pausedReason: null });
   });
 
+  it("put back after its bot came back, one its bot's removal paused starts again", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + MINUTE });
+    // Paused by its bot's removal, then deleted; the bot comes back while it is deleted.
+    e.bot("remove");
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: false, pausedReason: "bot-removed" });
+    e.command("checkin.remove", { checkInId: id });
+    e.bot("restore");
+    e.clock.set(T0 + 2 * MINUTE);
+    expect(e.command("checkin.restore", { checkInId: id }).receipt.error).toBeNull();
+    expect(checkIn(e.record, id)).toMatchObject({
+      enabled: true,
+      pausedReason: null,
+      nextRunAt: T0 + MINUTE + HOUR,
+    });
+  });
+
+  it("put back while its bot is still removed, one its bot's removal paused starts with the bot", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + MINUTE });
+    e.bot("remove");
+    e.command("checkin.remove", { checkInId: id });
+    e.command("checkin.restore", { checkInId: id });
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: false, pausedReason: "bot-removed" });
+    e.clock.set(T0 + 2 * MINUTE);
+    e.bot("restore");
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: true, pausedReason: null });
+  });
+
   it("refuses to put back one the bot scheduled while the bot holds as many as it may", () => {
     const e = engine();
     const taskId = String(

@@ -410,7 +410,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
   /**
    * Puts back a routine the person deleted within the hour, with its runs, as it was. One that was
    * on runs next from now: what fell due while it was deleted is not run. One whose bot is removed
-   * comes back stopped, as that bot's others are, and starts again with them when the bot is back.
+   * comes back stopped, as that bot's others are, and starts again with them when the bot is back;
+   * one its bot's removal paused, whose bot came back meanwhile, starts again.
    * One the bot scheduled is refused while the bot already holds as many as it may. `ifChange`,
    * optional: the delete it undoes, which does nothing once superseded (put back and deleted
    * again). The id this put-back makes is the receipt's `made`.
@@ -430,14 +431,22 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
       };
     }
     const botRemoved = state.bot(checkIn.botId)?.status === "removed";
-    const next = checkIn.enabled && !botRemoved ? nextRun(checkIn.schedule, command.at) : null;
-    const fields: Payload = !checkIn.enabled
+    // One its bot's removal paused, whose bot came back while it was deleted, starts again as the
+    // bot's others did then.
+    const resumes = checkIn.pausedReason === "bot-removed" && !botRemoved;
+    const on = checkIn.enabled || resumes;
+    const next = on && !botRemoved ? nextRun(checkIn.schedule, command.at) : null;
+    const fields: Payload = !on
       ? {}
       : botRemoved
         ? { enabled: false, pausedReason: "bot-removed", nextRunAt: null }
-        : next === null
-          ? { enabled: false, nextRunAt: null }
-          : { nextRunAt: next };
+        : resumes
+          ? next === null
+            ? {}
+            : { enabled: true, pausedReason: null, nextRunAt: next }
+          : next === null
+            ? { enabled: false, nextRunAt: null }
+            : { nextRunAt: next };
     fields.changeId = newId();
     const source = checkIn.sourceId === null ? {} : { sourceId: checkIn.sourceId };
     return {
