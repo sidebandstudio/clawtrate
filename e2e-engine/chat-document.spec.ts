@@ -7,7 +7,16 @@
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { annotatedDocx } from "../packages/ui/test/docx-fixtures.ts";
-import { HANDED_OVER, handedList, madeByBot, MEADOW, openTask, twoPagePdf } from "./handed.ts";
+import {
+  HANDED_OVER,
+  handedList,
+  madeByBot,
+  MEADOW,
+  NOTE,
+  openTask,
+  twoPagePdf,
+} from "./handed.ts";
+import { SEND_THE_REST } from "../apps/desktop/src/engine/scripted-agents.ts";
 import { seedBot, seedTask } from "./seed.ts";
 
 const HOST = process.env.CLAWTRATE_E2E_URL!;
@@ -140,4 +149,39 @@ test("a document handed over as a PDF, a Word file and a picture: the picture dr
     await expect(cards(page).locator(".bot-document-name")).toHaveText("Loop guide");
     await expect(cards(page).locator(".file-format-word")).toHaveText(["PDF", "Word"]);
   }
+});
+
+test("a file opened before its document's other format came: Show in chat finds the card it joined", async ({
+  page,
+}) => {
+  await seeded(page, "Pellitory", "Trail report in two goes", {
+    "out/trail-report.pdf": twoPagePdf(),
+    "out/trail-report.md": Buffer.from(NOTE),
+  });
+  const field = page.getByTestId("composer-input");
+  await field.fill(
+    'Please hand over the document "Trail report" in two goes: out/trail-report.pdf out/trail-report.md',
+  );
+  await field.press("Enter");
+
+  // The PDF has come alone: its own card, which opens it in the reader.
+  await expect(transcript(page).getByText(SEND_THE_REST)).toBeVisible({ timeout: 30_000 });
+  await expect(cards(page)).toHaveCount(0);
+  await files(page)
+    .getByRole("button", { name: /^trail-report\.pdf, / })
+    .click();
+  const reader = page.getByTestId("artifact-reader");
+  await expect(reader.getByRole("heading", { name: "trail-report.pdf" })).toBeVisible();
+
+  // The other format comes: the PDF joins one card with it, the reader still open on the PDF.
+  await page.getByRole("radio", { name: /Send it/ }).click();
+  await expect(transcript(page).getByText(HANDED_OVER)).toBeVisible({ timeout: 30_000 });
+  await expect(cards(page)).toHaveCount(1);
+  await expect(files(page)).toHaveCount(0);
+  await expect(reader.getByRole("heading", { name: "trail-report.pdf" })).toBeVisible();
+
+  await reader.getByRole("button", { name: "Show in chat" }).click();
+  await expect(cards(page)).toBeFocused();
+  await expect(cards(page)).toBeInViewport();
+  await expect(page.getByTestId("chat-link-announcer")).toHaveText("Showing the file in the chat");
 });
