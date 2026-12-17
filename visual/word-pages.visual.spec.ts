@@ -1,8 +1,10 @@
 // A Word document previews as its pages: each page the file breaks to is a white sheet, in its
 // page's size and margins, scaled to the pane's width, in either theme; its paragraphs are set as
 // the file sets them. An essay (a centred title, double spacing, first-line indents, references
-// after a page break with hanging indents) and a survey (A4, then a landscape section). Find, the
-// outline, selection and copy work on the sheets, at the narrowest pane and as the pane is resized.
+// after a page break with hanging indents), a survey (A4, then a landscape section, at one scale),
+// and a four-page essay with no break of its own: with where Word last broke its pages, four
+// sheets, a paragraph split across two; without, one tall sheet. Find, the outline, selection and
+// copy work on the sheets, at the narrowest pane and as the pane is resized.
 // The scene is `artifact-word-pages` (apps/desktop/src/fixture/bot-files.ts); its documents are
 // made up and built in plain code (packages/ui/test/docx-fixtures.ts).
 import { test, type Page } from "@playwright/test";
@@ -11,6 +13,8 @@ import { contextFor, expect, keepWidth, openFixture, OTTO_DISK, settle, SIZES } 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const ESSAY = "fern-essay.docx";
 const SURVEY = "creek-survey.docx";
+const RAVINE = "ravine-essay.docx";
+const UNMARKED = "ravine-essay-unmarked.docx";
 
 const reader = (page: Page) => page.getByTestId("artifact-reader");
 const sheets = (page: Page) => reader(page).locator(".docx-sheet");
@@ -86,12 +90,47 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
+test.describe("word pages ravine dark 1440", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("the essay Word broke into four pages, at its first break, matches its baseline", async ({
+    page,
+  }) => {
+    await show(page, RAVINE);
+    await expect(reader(page).getByRole("group", { name: /^Page \d of 4$/ })).toHaveCount(4);
+    // The paragraph the page splits: its part after the new page has no first-line indent.
+    const after = reader(page)
+      .getByRole("group", { name: "Page 2 of 4" })
+      .locator("p")
+      .filter({ hasText: /^before the sun reached the slope/ });
+    await expect(after).toHaveCSS("text-indent", "0px");
+    await after.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    await settle(page);
+    await expect(page).toHaveScreenshot("word-pages-ravine-dark-1440.png");
+  });
+
+  test("the same essay with no marks of Word's, one tall sheet, at the same words, matches its baseline", async ({
+    page,
+  }) => {
+    await show(page, UNMARKED);
+    await expect(reader(page).getByRole("group", { name: "Page 1 of 1" })).toHaveCount(1);
+    await reader(page)
+      .locator(".docx-sheet p")
+      .filter({ hasText: /^We laid out twelve pairs/ })
+      .evaluate((element) => element.scrollIntoView({ block: "center" }));
+    await settle(page);
+    await expect(page).toHaveScreenshot("word-pages-ravine-unmarked-dark-1440.png");
+  });
+});
+
 test.describe("word pages dark narrow", () => {
   test.use(contextFor(WIDE, "dark"));
 
   for (const [name, record] of [
     [ESSAY, "essay"],
     [SURVEY, "survey"],
+    [RAVINE, "ravine"],
+    [UNMARKED, "ravine-unmarked"],
   ] as const)
     test(`the ${record} in the narrowest pane fits its sheets and matches its baseline`, async ({
       page,
@@ -186,6 +225,34 @@ test.describe("word pages behaviour", () => {
     await settle(page);
     const narrow = await match();
     expect(narrow).toMatchObject({ text: "Northfield", onSheet: true, inLine: true });
+  });
+
+  test("Find reads a paragraph a page splits as one: a match runs on from one sheet to the next", async ({
+    page,
+  }) => {
+    await show(page, RAVINE);
+    await reader(page).getByRole("button", { name: "Find in this file" }).click();
+    await expect(reader(page).locator(".reader-find input")).toBeFocused();
+    await page.keyboard.type("next morning, before the sun");
+    await expect(reader(page).locator(".reader-find")).toContainText("1 of 1");
+    // The match's lines lie on the first sheet and the second.
+    const onSheets = () =>
+      page.evaluate(() => {
+        const range = [...(CSS.highlights.get("clawtrate-reader-find-current") ?? [])][0] as
+          | Range
+          | undefined;
+        if (!range) return null;
+        const sheets = [...document.querySelectorAll(".docx-sheet")].map((sheet) =>
+          sheet.getBoundingClientRect(),
+        );
+        return [...range.getClientRects()]
+          .filter((rect) => rect.width > 0)
+          .map((rect) =>
+            sheets.findIndex((sheet) => rect.top >= sheet.top && rect.bottom <= sheet.bottom),
+          )
+          .filter((index, at, all) => all.indexOf(index) === at);
+      });
+    await expect.poll(onSheets).toEqual([0, 1]);
   });
 
   test("the outline lists the essay's headings and takes the reader to the references' page", async ({

@@ -37,6 +37,7 @@ import { rotaAnswer, rotaRows, tableAnswer, tableRows } from "./bot-tables.ts";
 import {
   essayDocx,
   layoutReportDocx,
+  longEssayDocx,
   reportDocx,
   reviewedDocx,
   siteNotesDocx,
@@ -81,7 +82,9 @@ import { chartPicture } from "./files.ts";
 // paragraph has no heading over it, under a long heading a table (#1370).
 // `artifact-word-pages` instead adds an answer with two Word documents set as their files set them,
 // drawn as their pages: an essay (a centred title, double spacing, first-line indents, references
-// after a page break with hanging indents) and a survey on A4 and then a landscape page.
+// after a page break with hanging indents), a survey on A4 and then a landscape page, and a
+// four-page essay with no break of its own, once with where Word last broke its pages and once
+// without.
 // `artifact-compare-long` instead adds two one-line logs at the comparison's bound (F-638).
 // `artifact-compare` instead adds answers with the same-named notes three times, a packing list
 // and a long camp log (`bot-compare.ts`), for "Compare with…" in the reader (F-638).
@@ -151,6 +154,8 @@ const WORD_BROKEN = "artifact_managed_media_d0c50a13-1b2c-4d3e-8f40-5a6b7c8d9e03
 const WORD_NOTES = "artifact_managed_media_d0c50a14-1b2c-4d3e-8f40-5a6b7c8d9e04";
 const WORD_ESSAY = "artifact_managed_media_d0c50a15-1b2c-4d3e-8f40-5a6b7c8d9e05";
 const WORD_SURVEY = "artifact_managed_media_d0c50a16-1b2c-4d3e-8f40-5a6b7c8d9e06";
+const WORD_RAVINE = "artifact_managed_media_d0c50a17-1b2c-4d3e-8f40-5a6b7c8d9e07";
+const WORD_RAVINE_UNMARKED = "artifact_managed_media_d0c50a18-1b2c-4d3e-8f40-5a6b7c8d9e08";
 const SHEET_BUDGET = "artifact_managed_media_5eed0a21-1b2c-4d3e-8f40-5a6b7c8d9e11";
 const SHEET_LOG = "artifact_managed_media_5eed0a22-1b2c-4d3e-8f40-5a6b7c8d9e12";
 const SHEET_BROKEN = "artifact_managed_media_5eed0a23-1b2c-4d3e-8f40-5a6b7c8d9e13";
@@ -417,6 +422,8 @@ const wordFile = (id: string) => {
     [WORD_NOTES]: siteNotesDocx(),
     [WORD_ESSAY]: essayDocx(),
     [WORD_SURVEY]: layoutReportDocx(),
+    [WORD_RAVINE]: longEssayDocx(true),
+    [WORD_RAVINE_UNMARKED]: longEssayDocx(false),
   };
   return wordFiles[id] ?? null;
 };
@@ -904,16 +911,23 @@ function wordPageRows(start: number) {
   return [
     {
       role: "user",
-      content: "Send the fern essay and the creek survey as Word documents.",
+      content: "Send the fern essay, the creek survey and both copies of the ravine essay.",
       timestamp: start + 120 * SECOND,
       __openclaw: { id: "row-7", seq: 7 },
     },
     {
       role: "assistant",
       content: [
-        { type: "text", text: "Here are both." },
+        { type: "text", text: "Here they are." },
         attachment(WORD_ESSAY, "fern-essay.docx", DOCX_TYPE, wordFile(WORD_ESSAY)!.length),
         attachment(WORD_SURVEY, "creek-survey.docx", DOCX_TYPE, wordFile(WORD_SURVEY)!.length),
+        attachment(WORD_RAVINE, "ravine-essay.docx", DOCX_TYPE, wordFile(WORD_RAVINE)!.length),
+        attachment(
+          WORD_RAVINE_UNMARKED,
+          "ravine-essay-unmarked.docx",
+          DOCX_TYPE,
+          wordFile(WORD_RAVINE_UNMARKED)!.length,
+        ),
       ],
       timestamp: start + 122 * SECOND,
       model: "scripted/dev-1",
