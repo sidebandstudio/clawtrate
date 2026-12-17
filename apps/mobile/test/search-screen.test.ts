@@ -59,15 +59,7 @@ vi.mock("react-native", async () => {
     findNodeHandle: (node: unknown) => (node ? 7 : null),
     AppState: motion.AppState,
     Easing: motion.Easing,
-    Animated: {
-      ...motion.Animated,
-      View: "Animated.View",
-      timing: (_value: unknown, config: { delay: number }) => ({
-        start: (done: (result: { finished: boolean }) => void) =>
-          native.fades.push({ delay: config.delay, end: () => done({ finished: true }) }),
-        stop: () => {},
-      }),
-    },
+    Animated: { ...motion.Animated, View: "Animated.View" },
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
@@ -75,6 +67,21 @@ vi.mock("react-native", async () => {
       sendAccessibilityEvent: () => {},
       addEventListener: () => ({ remove: () => {} }),
       isReduceMotionEnabled: async () => native.reduceMotion,
+    },
+  };
+});
+vi.mock("react-native-reanimated", async (load) => {
+  let ended: ((finished: boolean) => void) | undefined;
+  return {
+    ...(await load()),
+    withTiming: (to: number, _config?: object, done?: (finished: boolean) => void) => {
+      ended = done;
+      return to;
+    },
+    withDelay: (delay: number, animation: number) => {
+      const done = ended;
+      native.fades.push({ delay, end: () => done?.(true) });
+      return animation;
     },
   };
 });
