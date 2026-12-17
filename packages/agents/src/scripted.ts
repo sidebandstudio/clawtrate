@@ -27,7 +27,7 @@ import type {
 } from "./adapter.ts";
 import type { Clock } from "./clock.ts";
 import { forConversation, turnText } from "./context.ts";
-import { startedTaskOf, TOOL_SERVER_NAME } from "./engine-tools.ts";
+import { ENGINE_TICKET, startedTaskOf, TOOL_SERVER_NAME } from "./engine-tools.ts";
 import { OpenWork } from "./settle.ts";
 
 export type ScriptStep =
@@ -367,7 +367,9 @@ class ScriptedSession implements AgentSession {
     const calling = new AbortController();
     turn.calling = calling;
     try {
-      const result = await callTool(server, step.tool, input, calling.signal);
+      // The engine's ticket for this item, sent with this call alone: the engine marks the item.
+      const ticket = server.ticket?.(turn.id, step.id);
+      const result = await callTool(server, step.tool, input, calling.signal, ticket);
       if (result.isError) {
         this.#emitFor(turn, { ...item, status: "failed", detail: result.text });
       } else {
@@ -443,6 +445,7 @@ async function callTool(
   tool: string,
   input: Readonly<Record<string, unknown>>,
   signal: AbortSignal,
+  ticket?: string,
 ): Promise<ToolCallResult> {
   /** One message; `version`, the one `initialize` agreed, on each after it. */
   const post = async (
@@ -480,7 +483,15 @@ async function callTool(
     typeof opened?.protocolVersion === "string" ? opened.protocolVersion : MCP_VERSION;
   await post({ method: "notifications/initialized" }, version);
   const result = await post(
-    { id: 2, method: "tools/call", params: { name: tool, arguments: input } },
+    {
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: tool,
+        arguments: input,
+        ...(ticket === undefined ? {} : { _meta: { [ENGINE_TICKET]: ticket } }),
+      },
+    },
     version,
   );
   const content = Array.isArray(result?.content) ? (result.content as unknown[]) : [];

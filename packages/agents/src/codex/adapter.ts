@@ -40,6 +40,7 @@ import {
 } from "./launch.ts";
 import { illustrate } from "./illustrate.ts";
 import { readCodexAccount, startCodexDeviceSignIn } from "./account.ts";
+import { CODEX_ENGINE_RECEIPTS } from "./items.ts";
 import { CODEX_PERMISSION_MODES, permissionPolicy } from "./permissions.ts";
 import { Secrets } from "./scrub.ts";
 import { CodexSession } from "./session.ts";
@@ -56,6 +57,8 @@ export interface CodexAdapterOptions {
   readonly clock?: Clock;
   /** Starts the program a task's name is asked of; tests give a stand-in. */
   readonly startProgram?: StartProgram;
+  /** Gives back the engine's receipt on each done call of its tool; `CODEX_ENGINE_RECEIPTS` when not given. */
+  readonly engineReceipts?: boolean;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -76,7 +79,11 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   capabilities(): AgentCapabilities {
-    return CAPABILITIES;
+    return this.#receipts ? { ...CAPABILITIES, engineReceipts: true } : CAPABILITIES;
+  }
+
+  get #receipts(): boolean {
+    return this.#options.engineReceipts ?? CODEX_ENGINE_RECEIPTS;
   }
 
   /**
@@ -101,7 +108,7 @@ export class CodexAdapter implements AgentAdapter {
       // eslint-disable-next-line preserve-caught-error -- a cause would carry the text unhidden.
       throw new Error(`Codex could not be started: ${secrets.text(message)}`);
     }
-    const session = new CodexSession(process, input, this.#options.clock);
+    const session = new CodexSession(process, input, this.#options.clock, this.#receipts);
     await session.open(this.#options.version);
     return session;
   }
