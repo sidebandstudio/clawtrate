@@ -801,7 +801,11 @@ export function createAppearanceStore(host: AppearanceHost) {
       ...themeSettings(theme, "write"),
       ...(designed ? { designed } : {}),
     };
-    if ((source === "studio" || source === "adjust") && extendedFor(at.extendedChoice, kept.id)) {
+    // A drawing can arrive for the gallery after the person switches to Colors only.
+    const studioDrawing = source === "studio" && kept.art !== undefined;
+    const extendedDesign =
+      (source === "studio" || source === "adjust") && extendedFor(at.extendedChoice, kept.id);
+    if (studioDrawing || extendedDesign) {
       const problem = checkWallpaper(at, kept);
       if (problem) return problem;
     }

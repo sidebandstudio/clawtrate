@@ -228,6 +228,50 @@ it("Undo removes the first drawing, scene, style and layout from both stores", a
   expect(values.has("theme-settings")).toBe(false);
 });
 
+it("refuses a late drawing in Colors only and keeps the draft for a palette-only retry", async () => {
+  const { ask, checkScene, store, session, sent, open } = device();
+  const words = "An inlet at dusk";
+  const pending = ask(words, design);
+  store.chooseExtended(false);
+  checkScene.mockImplementation((_, mode) => (mode === "dark" ? DRAW_FAILURE : undefined));
+
+  await expect(pending).resolves.toEqual({ failure: DRAW_FAILURE });
+  expect(checkScene.mock.calls).toEqual([
+    [expect.objectContaining({ art: design.art }), "light"],
+    [expect.objectContaining({ art: design.art }), "dark"],
+  ]);
+  expect(session.get()).toMatchObject({ question: words, failure: DRAW_FAILURE, turns: [] });
+  expect(store.get().saved).toEqual([]);
+  expect(open().get().saved).toEqual([]);
+
+  await expect(ask(words, null)).resolves.toMatchObject({ saved: design.name });
+  expect(sent).toHaveLength(1);
+  expect(checkScene).toHaveBeenCalledTimes(2);
+  const reopened = open();
+  expect(reopened.get().extended).toBe(false);
+  expect(reopened.shownTheme().name).toBe("Clawtrate");
+  expect(reopened.get().saved).toMatchObject([
+    { name: design.name, dark: { canvas: palette.dark.background } },
+  ]);
+  expect(reopened.get().saved[0]).not.toHaveProperty("art");
+});
+
+it("checks a late drawing in both appearances before saving it beside the plain theme", async () => {
+  const { ask, checkScene, store, open } = device();
+  const pending = ask("An inlet at dusk", design);
+  store.chooseExtended(false);
+  await expect(pending).resolves.toMatchObject({ saved: design.name });
+  const reopened = open();
+  const saved = reopened.get().saved[0];
+  expect(saved?.art).toEqual(design.art);
+  expect(checkScene.mock.calls).toEqual([
+    [saved, "light"],
+    [saved, "dark"],
+  ]);
+  expect(reopened.shownTheme().name).toBe("Clawtrate");
+  expect(reopened.get().extended).toBe(false);
+});
+
 it("a failed drawing never reaches storage and retrying in Colors only keeps just its colours", async () => {
   const { store, sent, ask, checkScene, open } = device();
   checkScene.mockReturnValueOnce(DRAW_FAILURE);
