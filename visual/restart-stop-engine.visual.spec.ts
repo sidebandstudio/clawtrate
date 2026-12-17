@@ -138,7 +138,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(note.locator("p")).toHaveCount(1);
       await expect(note.locator("p b")).toHaveText("Otto stopped when Clawtrate restarted.");
       await expect(note.getByRole("button", { name: "Try again" })).toBeEnabled();
-      await expect(transcript.getByText(/engine restarted|no local Stop/)).toHaveCount(0);
+      // The line an earlier engine wrote beside it is left out.
+      await expect(transcript.getByText(RESTARTED_LINE)).toHaveCount(0);
+      await expect(transcript.getByText(/no local Stop/)).toHaveCount(0);
       const card = transcript.getByTestId("approval-card");
       await expect(card.locator(".tag")).toHaveText("Closed");
       await shoot(page, `restart-stop-dark-${size.name}.png`);
