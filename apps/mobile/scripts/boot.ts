@@ -21,6 +21,8 @@
 // `simctl install` once crashed in CoreSimulator before the install began, so that one crash runs
 // it once more.
 
+import { spawnSync } from "node:child_process";
+
 /**
  * How one `xcrun simctl` run ended. `error` is set when it did not run to its end: `ETIMEDOUT`
  * when its time limit stopped it. `signal` is set when a signal ended it.
@@ -35,6 +37,21 @@ export type SimctlResult = {
 
 /** Runs `xcrun simctl` with these arguments, killed outright once it has taken `limitMs`. */
 export type SimctlRun = (args: string[], limitMs: number) => SimctlResult;
+
+/**
+ * `simctl` within a limit, killed outright at it: a hung simctl may ignore SIGTERM, and spawnSync
+ * would wait.
+ */
+export const within =
+  (env: NodeJS.ProcessEnv): SimctlRun =>
+  (args, limitMs) =>
+    spawnSync("xcrun", ["simctl", ...args], {
+      env,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: limitMs,
+      killSignal: "SIGKILL",
+    });
 
 /**
  * How long one step may take. In 79 iPhone jobs on main's check.ts `simctl boot` took up to

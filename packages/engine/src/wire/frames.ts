@@ -625,6 +625,17 @@ export interface HandoffOutcome {
 /** A work item's started task and turn ids are at most this long; a client drops a longer one. */
 export const MAX_STARTED_TASK_ID_CHARS = 128;
 
+/**
+ * An engine call's tool name, as `WorkItem.engineTool` gives it: the engine's own name for one of
+ * its tools. A client drops one that is not.
+ */
+export const ENGINE_TOOL_NAME = /^[a-z][a-z_]{0,63}$/;
+/**
+ * `WorkItem.engineTitle` is at most this long: the engine cuts a longer one, and a client drops it.
+ * The app shortens a title for a row on its own.
+ */
+export const MAX_ENGINE_TITLE_CHARS = 500;
+
 export interface WorkItem {
   id: string;
   turnId: string;
@@ -662,6 +673,19 @@ export interface WorkItem {
    * once done, what it did. None on any other item, or one kept before the engine kept them.
    */
   changes?: TaskChange[];
+  /**
+   * On a call the engine's own tool handler took: that tool's name, such as `read_task`. Given only
+   * where the engine proved the call is this item; never on another server's tool of the same name,
+   * nor on an imported item, nor from an engine before it kept them (schema 52). An update that
+   * leaves it out leaves it as it was.
+   */
+  engineTool?: string;
+  /**
+   * With `engineTool`, once the call did what it was asked: the title of the record it acted on, as
+   * the record had it at the call (a task's name, a page's, a file's, a check-in's, a made bot's).
+   * Never one of the call's arguments. None on a failed call, or a tool without such a record.
+   */
+  engineTitle?: string;
 }
 
 /**
