@@ -16,7 +16,14 @@ import {
 } from "./bots/work.ts";
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
 import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
-import { startControlSocket, type ControlSocket } from "./control.ts";
+import {
+  startControlSocket,
+  type ControlEngine,
+  type ControlOptions,
+  type ControlSocket,
+} from "./control.ts";
+import { startWindowsControl } from "./control-windows.ts";
+import { checkWindowsPlaces } from "./home-windows.ts";
 import { prepareHome } from "./home.ts";
 import { createServer as createNetServer, type Server as NetServer } from "node:net";
 
@@ -63,6 +70,7 @@ import { Live } from "./turns/live.ts";
 import {
   createTunnel,
   tunnelHolds,
+  tunnelRecorded,
   TUNNEL_UNAVAILABLE_CALLERS,
   type Tunnel,
   type TunnelStarter,
@@ -136,7 +144,8 @@ export interface StartEngineOptions {
   setUp?: AgentSetUp;
   /**
    * Listens on `<home>/control.sock` as well, where the person at this computer may make a code,
-   * read the status and turn sharing off, as the owner. Only `serve` asks for it.
+   * read the status and turn sharing off, as the owner; on Windows, on a port of 127.0.0.1 named
+   * with its key in `<home>/control.json` (`control-windows.ts`). Only `serve` asks for it.
    */
   control?: { platform: NodeJS.Platform };
   /**
@@ -350,6 +359,16 @@ function closedFor(clock: TurnClock, ms: number, stop: AbortSignal | undefined):
 const reasonOf = (error: unknown): string =>
   (error instanceof Error ? error.message : String(error)).slice(0, 500);
 
+/** The control socket, or on Windows the control channel (`control-windows.ts`). */
+const startControl = (
+  home: string,
+  engine: ControlEngine,
+  { clock, platform }: ControlOptions,
+): Promise<ControlSocket> =>
+  platform === "win32"
+    ? startWindowsControl(home, engine, { clock })
+    : startControlSocket(home, engine, { clock, platform });
+
 /**
  * An engine that holds its record and stays closed (`record-switch.ts`): its control socket says
  * why to a status request, and refuses everything else; nothing else starts.
@@ -378,7 +397,7 @@ async function holdClosed(
         // Run by its own service: a restart of it, `service install`, tries again.
         service: options.runsOnItsOwn === true,
       };
-      control = await startControlSocket(
+      control = await startControl(
         home,
         { status: () => said },
         { clock, platform: options.control.platform },
@@ -537,7 +556,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         }
         if (options.control !== undefined) {
           const closed = { ok: false as const, reason: "settling", version, start };
-          closedControl = await startControlSocket(
+          closedControl = await startControl(
             folder,
             { status: () => ({ ...closed, schema: SCHEMA_VERSION }) },
             { clock, platform: options.control.platform },
@@ -582,9 +601,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       now: clock.now,
     });
     // The agents' tools, on the socket's listener; handed-over files and a person's are kept in
-    // one store in the home. A file a sweep can't remove is told to `log`, or with none on standard
-    // error, never thrown from the record's listener or an upload's end.
-    const files = createFileStore(folder, { log: log ?? fileNotRemovedToStderr });
+    // one store in the home. `serve`'s home on Windows is checked folder by folder, not each file
+    // in them: there the store and the task's copies refuse a link, a folder or a file with another
+    // name where a file of theirs should be, and read only the file they looked at. A file a sweep
+    // can't remove is told to `log`, or with none on standard error, never thrown from the record's
+    // listener or an upload's end.
+    const linksRefused = options.control?.platform === "win32";
+    const files = createFileStore(folder, { linksRefused, log: log ?? fileNotRemovedToStderr });
     tools = createToolEndpoint({
       record,
       botsRoot,
@@ -620,15 +643,20 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     if (fixedPort !== undefined && port !== undefined && !(await fixedPort.free(port))) {
       throw new PortTakenError(port);
     }
+    const recorded = tunnelRecorded(options.control);
+    /** Whether the start has done all it does: one that fails keeps the port kept before it. */
+    let started = false;
     /**
      * The port is kept while something points at it (a device session, an entry or a leftover of
      * the tunnel on record) and forgotten once nothing does.
      */
     const settlePort = (): void => {
       try {
-        if (server === undefined || record === undefined) return;
+        if (!started || server === undefined || record === undefined) return;
         const needed =
-          fixedPort !== undefined || record.deviceRows().all().length > 0 || tunnelHolds(folder);
+          fixedPort !== undefined ||
+          record.deviceRows().all().length > 0 ||
+          (recorded && tunnelHolds(folder));
         if (needed) record.rememberPort(server.port);
         else record.forgetPort();
       } catch {
@@ -642,6 +670,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         clock,
         keepPort: () => record!.rememberPort(server!.port),
         released: settlePort,
+        recorded,
       });
     }
     if (options.lan !== undefined) {
@@ -701,7 +730,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       throw fixed !== undefined && taken ? new PortTakenError(fixed) : error;
     });
     tunnel?.listening(server.port);
-    settlePort();
     // On the local network again when it was on, with the key and certificate kept: a taken port or
     // a missing certificate is said, and the engine serves on as it does without it.
     await lan?.start();
@@ -709,7 +737,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     if (options.control !== undefined) {
       const { port, owner } = server;
       const { platform } = options.control;
-      control = await startControlSocket(
+      control = await startControl(
         folder,
         { port, engineId: record.engineId, owner, start, running: () => running, version },
         { clock, platform },
@@ -741,7 +769,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       env: { ...env },
       situation,
       tools,
-      files: (taskFiles = createTaskFiles(folder, record, files)),
+      // A task's folders and copies an earlier engine left are judged by Windows PowerShell, where
+      // there is one to run.
+      files: (taskFiles = createTaskFiles(folder, record, files, {
+        linksRefused,
+        ...(linksRefused && process.platform === "win32" && { access: checkWindowsPlaces }),
+      })),
       replyFiles: createReplyFiles({
         record,
         botsRoot,
@@ -779,6 +812,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     scheduler.start();
     running = true;
     // No agent program is looked at until a client follows the shell.
+    started = true;
+    settlePort();
   } catch (error) {
     await shutDown();
     throw error;

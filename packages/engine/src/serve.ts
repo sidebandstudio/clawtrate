@@ -1,5 +1,6 @@
 // `clawtrate-engine serve`, `pair`, `status` and `sharing off`: the engine on a computer nobody
-// sits at. `serve` runs it in the foreground; the others reach it through its control socket.
+// sits at. `serve` runs it in the foreground; the others reach it through its control socket, or
+// on Windows its control channel, once its home has been checked (`home-windows.ts`).
 // `status` and `pair` take `--json`: one JSON object on standard output in place of the sentences.
 import { randomBytes } from "node:crypto";
 import { chmodSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
@@ -10,6 +11,8 @@ import { parseArgs } from "node:util";
 import type { AgentAdapter } from "@clawtrate/agents";
 import type { AgentSetUp } from "./agents/setup.ts";
 import { askControl, NoEngineError, type ControlAnswer, type ControlRequest } from "./control.ts";
+import { askWindowsControl } from "./control-windows.ts";
+import { checkWindowsHome } from "./home-windows.ts";
 import { hostName } from "./devices/devices.ts";
 import { Refusal } from "./refusal.ts";
 import { rootRefused, rotateServiceLog, SERVICE_ENV, type ServiceState } from "./service.ts";
@@ -189,10 +192,13 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     strict: true,
     allowPositionals: false,
   });
-  const home = homeOf(values.home, options.personHome);
+  const asked = homeOf(values.home, options.personHome);
   const port = parsePort(values.port);
+  // On Windows, the home is made private when missing, and refused when another account could
+  // open or replace it, before anything in it is read; from then on it is the full path checked.
+  const home = options.platform === "win32" ? (await checkWindowsHome(asked, "serve")).home : asked;
   // A settings file that can't be read or understood fails the start before anything else.
-  readKept(home);
+  const kept = readKept(home);
   rotateServiceLog(home, options.env[SERVICE_ENV] === "1");
   const { agents, env, setUp, importFrom, computer, pushUrl, makeSecret = runSecret } = options;
   // The port is the engine's to keep, in its record: the one given, else the last one, else the
@@ -226,27 +232,27 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     if (options.stop.aborted) return close();
     options.stop.addEventListener("abort", close, { once: true });
   });
-  const homeFlag = values.home === undefined ? "" : ` --home ${values.home}`;
+  const flag = homeFlag({ home, given: values.home, platform: options.platform });
+  // On Windows the engine has no tunnel of its own: with no host kept, a code needs the address
+  // one serves it at.
+  const pair = `clawtrate-engine pair${flag}`;
+  const letIn =
+    options.platform === "win32" && kept.host === undefined
+      ? `To let a device in, give the address a tunnel serves port ${engine.port} at, with: ${pair} --host <name>`
+      : `To let a device in, run: ${pair}`;
   options.stdout.write(
     engine.held !== undefined
       ? // Held closed: it listens nowhere, and no device can be let in.
-        `The engine in ${home} is not open to apps. To see why, run \`clawtrate-engine status${homeFlag}\`.\n`
+        `The engine in ${home} is not open to apps. To see why, run \`clawtrate-engine status${flag}\`.\n`
       : [
           `The engine is running in ${home}.`,
           `It listens on 127.0.0.1:${engine.port}.`,
-          `To let a device in, run: clawtrate-engine pair${homeFlag}`,
+          letIn,
           "",
         ].join("\n"),
   );
   return { engine, closed };
 }
-
-/** The line for a command that is not available on `platform`; undefined where it is. */
-export const personCommandUnavailable = (
-  command: string,
-  platform: NodeJS.Platform,
-): string | undefined =>
-  platform === "win32" ? `clawtrate-engine ${command} is not available on Windows yet.` : undefined;
 
 export interface ControlCommandOptions {
   /** The arguments after the command. */
@@ -298,33 +304,88 @@ const TUNNEL_REASONS: Readonly<Record<string, string>> = {
 const tunnelReason = (reason: unknown): string =>
   TUNNEL_REASONS[String(reason)] ?? TUNNEL_REASONS.failed!;
 
+/**
+ * On Windows, where the engine does not use Tailscale, the refusal of `tunnel on`, `tunnel off`
+ * and `pair --tailscale`: said before the home is checked or the engine asked, with nothing to run.
+ */
+const noTailscale = (platform: NodeJS.Platform): Refusal | undefined =>
+  platform === "win32" ? new Refusal(tunnelReason("not-supported"), "tunnel") : undefined;
+
 /** The tunnel as `status` shows it; undefined for an engine without one. */
 const tunnelOf = (status: Record<string, unknown>) =>
   (status.tunnel ?? undefined) as
     | { on: boolean; host?: string; command: string; leftover?: { command: string } }
     | undefined;
 
-const homeFlag = (given: string | undefined): string =>
-  given === undefined ? "" : ` --home ${given}`;
+/** The home a command reaches the engine in, as given and as used. */
+interface Where {
+  home: string;
+  given: string | undefined;
+  platform: NodeJS.Platform;
+  /** On Windows, the home checked is not there: no engine runs in it. */
+  missing?: boolean;
+}
+
+/**
+ * `--home`, in a command a person runs again; nothing for the default home. Elsewhere it is as
+ * given. On Windows it is the full path checked, which names the same home from any folder, quoted
+ * for PowerShell: in single quotes, with each mark PowerShell ends such a word at, the curly ones
+ * too, written twice.
+ */
+const homeFlag = ({ home, given, platform }: Where): string =>
+  given === undefined
+    ? ""
+    : platform === "win32"
+      ? ` --home '${home.replace(/['\u2018-\u201b]/g, "$&$&")}'`
+      : ` --home ${given}`;
+
+const noEngine = (where: Where, cause?: unknown) =>
+  new Refusal(
+    `No engine is running in ${where.home}; start one with: clawtrate-engine serve${homeFlag(where)}`,
+    "no-engine",
+    cause === undefined ? undefined : { cause },
+  );
+
+/**
+ * On Windows, the home checked once before a command reads anything in it: refused when another
+ * account could open its files or replace a folder on the way to them. Gives where the command
+ * reaches the engine from then on: on Windows the full path checked, marked missing when it is not
+ * there, since no engine runs in it.
+ */
+async function checkReach(where: Where): Promise<Where> {
+  if (where.platform !== "win32") return where;
+  const { home, found } = await checkWindowsHome(where.home, "reach");
+  return { ...where, home, ...(found === "missing" && { missing: true }) };
+}
+
+/** The engine's answer as it gives it, a refusal too; with no engine there, `NoEngineError`. */
+const answerOf = ({ home, platform }: Where, request: ControlRequest): Promise<ControlAnswer> =>
+  platform === "win32" ? askWindowsControl(home, request) : askControl(home, request, platform);
 
 async function ask(
-  { home, given, platform }: { home: string; given: string | undefined; platform: NodeJS.Platform },
+  where: Where,
   request: ControlRequest,
   refused: (reason: string) => Error | undefined = () => undefined,
 ): Promise<ControlAnswer & { ok: true }> {
-  let answer: ControlAnswer;
+  return okOf(await answerFrom(where, request), refused);
+}
+
+/** As `answerOf`, but with no engine there the `no-engine` refusal. */
+async function answerFrom(where: Where, request: ControlRequest): Promise<ControlAnswer> {
+  if (where.missing === true) throw noEngine(where);
   try {
-    answer = await askControl(home, request, platform);
+    return await answerOf(where, request);
   } catch (error) {
-    if (error instanceof NoEngineError) {
-      throw new Refusal(
-        `No engine is running in ${home}; start one with: clawtrate-engine serve${homeFlag(given)}`,
-        "no-engine",
-        { cause: error },
-      );
-    }
+    if (error instanceof NoEngineError) throw noEngine(where, error);
     throw error;
   }
+}
+
+/** The answer when it is `ok`; else the engine's refusal, as `refused` says it or plainly. */
+function okOf(
+  answer: ControlAnswer,
+  refused: (reason: string) => Error | undefined = () => undefined,
+): ControlAnswer & { ok: true } {
   if (!answer.ok && answer.reason === "busy") {
     throw new Refusal("The engine is busy; try again in a moment.", "busy");
   }
@@ -364,41 +425,46 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
     }
     return pairHere(home, values, options);
   }
+  const refused = values.tailscale === true ? noTailscale(platform) : undefined;
+  if (refused !== undefined) throw refused;
   let given: string | undefined;
   if (values.host !== undefined) {
     given = hostName(values.host);
     if (given === undefined)
       throw new Refusal("--host takes a name, with a port when it is not 443.", "usage");
   }
-  const status = await ask(
-    { home, given: values.home, platform: options.platform },
-    { request: "status" },
-  );
+  const where = await checkReach({ home, given: values.home, platform });
+  const status = await ask(where, { request: "status" });
   const port = status.port as number;
-  let host = given ?? (values.tailscale === true ? undefined : readKept(home).host);
+  let host = given ?? (values.tailscale === true ? undefined : readKept(where.home).host);
   if (values.tailscale === true) {
-    const on = await ask({ home, given: values.home, platform }, { request: "tunnel-on" });
+    const on = await ask(where, { request: "tunnel-on" });
     if (on.result !== "on") {
-      const again = await ask({ home, given: values.home, platform }, { request: "status" });
+      const again = await ask(where, { request: "status" });
       const command = tunnelOf(again)?.command;
       const byHand = command === undefined ? "" : ` To serve the engine by hand: ${command}`;
       throw new Refusal(`${tunnelReason(on.reason)}${byHand}`, "tunnel");
     }
     host = on.host as string;
   }
-  if (given !== undefined) keep(home, { host: given });
+  if (given !== undefined) keep(where.home, { host: given });
   // With no host, the engine gives the one its tunnel serves it at, and makes no code without one.
+  const pair = `clawtrate-engine pair${homeFlag(where)}`;
+  const orTailscale =
+    noTailscale(platform) === undefined
+      ? `; or let the engine add one on Tailscale, with: ${pair} --tailscale`
+      : "";
   const noAddress = (reason: string) =>
     reason === "no-address"
       ? new Refusal(
-          `This engine can only be reached from this computer. Give the address a tunnel serves port ${port} at, with: clawtrate-engine pair${homeFlag(values.home)} --host <name>; or let the engine add one on Tailscale, with: clawtrate-engine pair${homeFlag(values.home)} --tailscale`,
+          `This engine can only be reached from this computer. Give the address a tunnel serves port ${port} at, with: ${pair} --host <name>${orTailscale}`,
           "no-address",
         )
       : reason === "slow"
         ? new Refusal(`${tunnelReason(reason)} No code was made.`, "slow")
         : undefined;
   const answer = await ask(
-    { home, given: values.home, platform },
+    where,
     host === undefined ? { request: "code" } : { request: "code", host },
     noAddress,
   );
@@ -438,7 +504,7 @@ async function pairLan(
   values: { home?: string; json?: boolean },
   options: ControlCommandOptions,
 ): Promise<void> {
-  const where = { home, given: values.home, platform: options.platform };
+  const where = await checkReach({ home, given: values.home, platform: options.platform });
   const answer = await ask(
     where,
     { request: "code", lan: true },
@@ -456,7 +522,7 @@ async function pairHere(
   values: { home?: string; json?: boolean },
   options: ControlCommandOptions,
 ): Promise<void> {
-  const where = { home, given: values.home, platform: options.platform };
+  const where = await checkReach({ home, given: values.home, platform: options.platform });
   const answer = await ask(where, { request: "code", host: null });
   const code = answer.code as string;
   const expiresAt = new Date(answer.expiresAt as number);
@@ -485,44 +551,51 @@ export async function runStatus(
   const values = parseControlArgs(options.argv, false, true);
   const home = homeOf(values.home, options.personHome);
   const json = values.json === true;
-  // An engine not open to apps answers its status with why (`ClosedControl`), never `ok`.
-  const closed = await askControl(home, { request: "status" }, options.platform).catch(
-    () => undefined,
-  );
-  if (closed?.ok === false && (closed.reason === "settling" || closed.reason === "held")) {
-    options.stdout.write(
-      json ? `${JSON.stringify(closedStatus(home, closed))}\n` : closedLine(closed),
-    );
-    return 1;
-  }
+  let where: Where = { home, given: values.home, platform: options.platform };
   let status: ControlAnswer & { ok: true };
   try {
-    status = await ask(
-      { home, given: values.home, platform: options.platform },
-      { request: "status" },
-    );
+    where = await checkReach(where);
+    // One request: an engine not open to apps answers its status with why (`ClosedControl`),
+    // never `ok`, so a program that never answers is waited on once.
+    const said = await answerFrom(where, { request: "status" });
+    if (!said.ok && (said.reason === "settling" || said.reason === "held")) {
+      options.stdout.write(
+        json ? `${JSON.stringify(closedStatus(where.home, said))}\n` : closedLine(said),
+      );
+      return 1;
+    }
+    status = okOf(said);
   } catch (error) {
     if (!(error instanceof Refusal) || error.reason !== "no-engine") throw error;
     // No engine answers: its service may be installed and not loaded, as one an update from
     // before stopped and never started again. That is said, with what starts it.
-    const service = await options.serviceState?.(home).catch(() => undefined);
+    const service = await options.serviceState?.(where.home).catch(() => undefined);
     const down = service === "unloaded" || service === "stopped" ? service : undefined;
     if (json) {
       options.stdout.write(
-        `${JSON.stringify({ running: false, home, ...(down && { service: down }) })}\n`,
+        `${JSON.stringify({ running: false, home: where.home, ...(down && { service: down }) })}\n`,
       );
       return 1;
     }
     if (down === undefined) throw error;
-    const homeFlag = values.home === undefined ? "" : ` --home ${values.home}`;
     options.stdout.write(
-      `No engine is running in ${home}: its service is installed but ${down === "unloaded" ? "not loaded" : "stopped"}. To start it, run \`clawtrate-engine service install${homeFlag}\`.\n`,
+      `No engine is running in ${where.home}: its service is installed but ${down === "unloaded" ? "not loaded" : "stopped"}. To start it, run \`clawtrate-engine service install${homeFlag(where)}\`.\n`,
     );
     return 1;
   }
   if (json) {
     const { port, engineId, version, sharing, devices, tunnel, lan } = status;
-    const shown = { running: true, home, port, engineId, version, sharing, devices, tunnel, lan };
+    const shown = {
+      running: true,
+      home: where.home,
+      port,
+      engineId,
+      version,
+      sharing,
+      devices,
+      tunnel,
+      lan,
+    };
     options.stdout.write(`${JSON.stringify(shown)}\n`);
     return 0;
   }
@@ -578,9 +651,11 @@ function closedLine(said: ControlAnswer & { ok: false }): string {
 export async function runTunnelOn(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, false, true);
   const home = homeOf(values.home, options.personHome);
-  const where = { home, given: values.home, platform: options.platform };
   const unavailable = (reason: string) =>
     reason === TUNNEL_NOT_AVAILABLE.refused ? new Refusal(reason, "tunnel") : undefined;
+  const refused = noTailscale(options.platform);
+  if (refused !== undefined) throw refused;
+  const where = await checkReach({ home, given: values.home, platform: options.platform });
   const on = await ask(where, { request: "tunnel-on" }, unavailable);
   if (on.result !== "on") {
     const command = tunnelOf(await ask(where, { request: "status" }))?.command;
@@ -612,7 +687,9 @@ export async function runTunnelOn(options: ControlCommandOptions): Promise<void>
 export async function runTunnelOff(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, false);
   const home = homeOf(values.home, options.personHome);
-  const where = { home, given: values.home, platform: options.platform };
+  const refused = noTailscale(options.platform);
+  if (refused !== undefined) throw refused;
+  const where = await checkReach({ home, given: values.home, platform: options.platform });
   const off = await ask(where, { request: "tunnel-off" });
   const lines =
     off.result === "failed"
@@ -649,15 +726,15 @@ export async function runLanOn(options: ControlCommandOptions): Promise<void> {
   });
   const home = homeOf(values.home, options.personHome);
   const given = parsePort(values.port);
-  const where = { home, given: values.home, platform: options.platform };
   const request = { request: "lan-on" as const, ...(given === undefined ? {} : { port: given }) };
+  const where = await checkReach({ home, given: values.home, platform: options.platform });
   const on = await ask(where, request, (reason) => new Refusal(reason, "lan"));
   const port = Number(on.port);
   const first = Array.isArray(on.addresses) ? (on.addresses[0] as string | undefined) : undefined;
   options.stdout.write(
     first === undefined
       ? `The engine listens on the local network on port ${port}; this computer has no address there now.\n`
-      : `The engine listens on the local network at ${first}:${port}.\nTo let a device in, run: clawtrate-engine pair${homeFlag(values.home)}\n`,
+      : `The engine listens on the local network at ${first}:${port}.\nTo let a device in, run: clawtrate-engine pair${homeFlag(where)}\n`,
   );
 }
 
@@ -665,7 +742,7 @@ export async function runLanOn(options: ControlCommandOptions): Promise<void> {
 export async function runLanOff(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, false);
   const home = homeOf(values.home, options.personHome);
-  const where = { home, given: values.home, platform: options.platform };
+  const where = await checkReach({ home, given: values.home, platform: options.platform });
   await ask(where, { request: "lan-off" }, (reason) => new Refusal(reason, "lan"));
   options.stdout.write("The engine no longer listens on the local network.\n");
 }
@@ -674,6 +751,7 @@ export async function runLanOff(options: ControlCommandOptions): Promise<void> {
 export async function runSharingOff(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, false);
   const home = homeOf(values.home, options.personHome);
-  await ask({ home, given: values.home, platform: options.platform }, { request: "sharing-off" });
+  const where = await checkReach({ home, given: values.home, platform: options.platform });
+  await ask(where, { request: "sharing-off" });
   options.stdout.write("Sharing is off. Every device has to pair again.\n");
 }

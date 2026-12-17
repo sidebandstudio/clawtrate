@@ -2,6 +2,7 @@
 // port kept between starts. Tailscale is always a stand-in here, written from its documentation.
 import {
   lstatSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   statSync,
@@ -31,7 +32,13 @@ import {
   type TunnelStarter,
 } from "../src/index.ts";
 import { PORT_TAKEN_EXIT } from "../src/bin.ts";
-import { createTunnel, readTunnelRecord, TUNNEL_REQUEST_MS } from "../src/tunnel/tunnel.ts";
+import {
+  createTunnel,
+  readTunnelRecord,
+  tunnelHolds,
+  tunnelRecorded,
+  TUNNEL_REQUEST_MS,
+} from "../src/tunnel/tunnel.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 /** Printed by every answer of the stand-in: none of it may be found anywhere after. */
@@ -140,11 +147,18 @@ const BIN = fileURLToPath(new URL("../src/bin.ts", import.meta.url));
 const ENGINE_PORT = 47_123;
 const TARGET = `http://127.0.0.1:${ENGINE_PORT}`;
 
-function tunnelWith(state: Stand, home = tempDir("tunnel-")) {
+function tunnelWith(state: Stand, home = tempDir("tunnel-"), keepsRecord = true) {
   const clock = manualClock();
   const keepPort = vi.fn();
   const released = vi.fn();
-  const tunnel = createTunnel({ starter: state.starter, home, clock, keepPort, released });
+  const tunnel = createTunnel({
+    starter: state.starter,
+    home,
+    clock,
+    keepPort,
+    released,
+    recorded: keepsRecord,
+  });
   tunnel.listening(ENGINE_PORT);
   onTestFinished(() => tunnel.close());
   const call = async (kind: "tunnel.on" | "tunnel.off" | "tunnel.look") => {
@@ -855,6 +869,85 @@ describe("the kept port, once nothing needs it", () => {
     expect(await ask(first.me, "tunnel.off")).toEqual({ value: { result: "off", removed: true } });
     await first.engine.close();
     await startsElsewhere(first.home, first.engine.port);
+  });
+
+  it("is not kept by serve on Windows for a record in the home, which it never reads", async () => {
+    const home = join(tempDir("engine-"), "home");
+    mkdirSync(home);
+    leave(home, { httpsPort: 443, target: "http://127.0.0.1:47000", confirmed: true });
+    const windows = stand();
+    windows.starter.platform = "win32";
+    const served = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: new Map(),
+      env: {},
+      clock: manualClock(),
+      tunnel: windows.starter,
+      control: { platform: "win32" },
+    });
+    await served.close();
+    await startsElsewhere(home, served.port);
+  });
+
+  it("is kept by the app's engine on Windows for a record in the home, as on any system", async () => {
+    const home = join(tempDir("engine-"), "home");
+    mkdirSync(home);
+    leave(home, { httpsPort: 443, target: "http://127.0.0.1:47000", confirmed: true });
+    const windows = stand();
+    windows.starter.platform = "win32";
+    const first = await engineWith(windows, home);
+    await first.engine.close();
+    const holder = createServer();
+    await new Promise<void>((resolve) => holder.listen(first.engine.port, "127.0.0.1", resolve));
+    onTestFinished(() => void holder.close());
+    const started = startEngine({ home, ownerSecret: SECRET, agents: new Map(), env: {} });
+    await expect(started).rejects.toBeInstanceOf(PortTakenError);
+  });
+});
+
+describe("a record in the home of serve on Windows, where the engine does not use Tailscale", () => {
+  it("is never read: no leftover is shown, no port held and nothing written", async () => {
+    const home = tempDir("tunnel-");
+    leave(home, { httpsPort: 443, target: "http://127.0.0.1:47000", confirmed: true });
+    const left = readFileSync(join(home, TUNNEL_RECORD), "utf8");
+    expect(tunnelHolds(home)).toBe(true);
+    // The app's engine reads it on every system, Windows too: a leftover that holds its port.
+    expect(tunnelRecorded(undefined)).toBe(true);
+    for (const platform of ["darwin", "win32"] as const) {
+      const app = stand();
+      app.starter.platform = platform;
+      expect(tunnelWith(app, home).tunnel.shell()).toMatchObject({
+        leftover: { httpsPort: 443 },
+      });
+    }
+
+    expect(tunnelRecorded({ platform: "win32" })).toBe(false);
+    const state = stand();
+    state.starter.platform = "win32";
+    const { tunnel, call } = tunnelWith(state, home, false);
+    const command = `tailscale serve --bg --https=443 ${TARGET}`;
+    expect(tunnel.shell()).toEqual({
+      looking: true,
+      working: false,
+      available: false,
+      on: false,
+      command,
+    });
+    expect(await call("tunnel.on")).toEqual({ result: "failed", reason: "not-supported" });
+    expect(await call("tunnel.off")).toEqual({ result: "failed", reason: "not-supported" });
+    expect(await call("tunnel.look")).toEqual({
+      tunnel: {
+        looking: false,
+        working: false,
+        available: false,
+        reason: "not-supported",
+        on: false,
+        command,
+      },
+    });
+    expect(state.calls).toEqual([]);
+    expect(readFileSync(join(home, TUNNEL_RECORD), "utf8")).toBe(left);
   });
 });
 

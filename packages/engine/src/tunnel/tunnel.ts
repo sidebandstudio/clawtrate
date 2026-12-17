@@ -160,6 +160,11 @@ export interface TunnelOptions {
   keepPort(): void;
   /** What the engine holds on record has gone down: its port may no longer be needed. */
   released(): void;
+  /**
+   * Whether the engine keeps a record in its home: unless said, it does. `serve` on Windows keeps
+   * none (`tunnelRecorded`).
+   */
+  recorded?: boolean;
 }
 
 export interface Tunnel {
@@ -218,12 +223,20 @@ export function readTunnelRecord(path: string): Added[] {
   }
 }
 
+/**
+ * Whether an engine started with `control` keeps a record. `serve` on Windows adds no entry, so a
+ * record found in its home is not its own, and is never read: Node has no `O_NOFOLLOW` there, so a
+ * link at its path would be followed. The app's engine reads one there as on any system.
+ */
+export const tunnelRecorded = (control: { platform: NodeJS.Platform } | undefined): boolean =>
+  control?.platform !== "win32";
+
 /** Whether the engine in `home` holds an entry or a leftover on record. */
 export const tunnelHolds = (home: string): boolean =>
   readTunnelRecord(join(home, TUNNEL_RECORD)).length > 0;
 
 export function createTunnel(options: TunnelOptions): Tunnel {
-  const { starter, home, clock, keepPort, released } = options;
+  const { starter, home, clock, keepPort, released, recorded = true } = options;
   const platform = starter.platform ?? process.platform;
   const recordPath = join(home, TUNNEL_RECORD);
   const closing = new AbortController();
@@ -244,7 +257,7 @@ export function createTunnel(options: TunnelOptions): Tunnel {
   const target = (): string => `http://127.0.0.1:${port ?? 0}`;
   const ours = (added: Added): boolean =>
     (TUNNEL_PORTS as readonly number[]).includes(added.httpsPort) && added.target === target();
-  const read = (): Added[] => readTunnelRecord(recordPath);
+  const read = (): Added[] => (recorded ? readTunnelRecord(recordPath) : []);
   const ownRecord = (): Added | undefined => read().find(ours);
   const leftovers = (): Added[] => read().filter((added) => !ours(added));
 

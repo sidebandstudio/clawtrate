@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -35,9 +35,9 @@ import {
   MAX_CONTROL_CONNECTIONS,
   MAX_CONTROL_REQUEST_BYTES,
 } from "../src/control.ts";
+import { CONTROL_FILE, controlFileText } from "../src/control-windows.ts";
 import {
   defaultServeHome,
-  personCommandUnavailable,
   pairLink,
   runPair,
   runServe,
@@ -1961,16 +1961,51 @@ describe("--json", () => {
   });
 });
 
-describe("on Windows", () => {
-  it("says in one line that the commands are not available yet", () => {
-    expect(personCommandUnavailable("serve", "win32")).toBe(
-      "clawtrate-engine serve is not available on Windows yet.",
-    );
-    expect(personCommandUnavailable("pair", "win32")).toBe(
-      "clawtrate-engine pair is not available on Windows yet.",
-    );
-    expect(personCommandUnavailable("serve", "darwin")).toBeUndefined();
-    expect(personCommandUnavailable("pair", "linux")).toBeUndefined();
+describe("Tailscale on Windows", () => {
+  it("is refused in one plain line, before the home is checked or the engine is asked", async () => {
+    const { personHome, home } = homes();
+    mkdirSync(home);
+    // A program on the port the home's control file names: it would hear any request.
+    let heard = 0;
+    const listener = createServer((socket) => {
+      heard += 1;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => void listener.close());
+    const { port } = listener.address() as { port: number };
+    writeFileSync(join(home, CONTROL_FILE), controlFileText({ port, key: randomBytes(32) }));
+    const cases: [typeof runPair, string[]][] = [
+      [runTunnelOn, []],
+      [runTunnelOn, ["--json"]],
+      [runTunnelOff, []],
+      [runPair, ["--tailscale"]],
+      [runPair, ["--tailscale", "--json"]],
+    ];
+    for (const [run, argv] of cases) {
+      const out = output();
+      const ran = run({
+        argv: ["--home", home, ...argv],
+        personHome,
+        platform: "win32",
+        stdout: out.stream,
+      });
+      await expect(ran).rejects.toThrow(
+        new Refusal("The engine does not use Tailscale on this system.", "tunnel"),
+      );
+      expect(await ran.catch(refusalOf)).toBe("tunnel");
+      expect(out.text).toBe("");
+    }
+    // An argument the command can't take is still refused as such.
+    const both = runPair({
+      argv: ["--home", home, "--tailscale", "--host", HOST],
+      personHome,
+      platform: "win32",
+      stdout: output().stream,
+    });
+    expect(await both.catch(refusalOf)).toBe("usage");
+    expect(heard).toBe(0);
+    expect(readdirSync(home)).toEqual([CONTROL_FILE]);
   });
 });
 

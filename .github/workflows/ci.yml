@@ -435,6 +435,24 @@ jobs:
         run: pnpm exec vitest run apps/desktop/test/windows-secure-storage.test.ts
         env:
           CLAWTRATE_WINDOWS_SAFE_STORAGE_TESTS: "1"
+      # The whole files, one at a time, each case listed with its outcome, so one that is skipped
+      # shows as skipped. The built engine serves in homes it makes in temporary folders of the
+      # tests' own, with no agent's program on its PATH; the home check reads those folders' access
+      # lists in Windows PowerShell; the channel's clients and the programs on its old ports are the
+      # tests' own, on 127.0.0.1. No share is touched and Tailscale is never run.
+      - name: Check serve, its home's access lists and its control channel on Windows
+        run: pnpm exec vitest run ./packages/engine/test/built.test.ts ./packages/engine/test/serve-windows.test.ts ./packages/engine/test/control-windows.test.ts ./packages/engine/test/control-mode.test.ts ./packages/engine/test/home-windows.test.ts --maxWorkers=1 --reporter=verbose
+      # The handed-over files of an engine `serve` starts on Windows, in temporary folders of the
+      # test's own, with junctions to folders of its own: only those cases, as the file's others
+      # are written for macOS and Linux. A name that matches none skips all and passes, so the
+      # count is checked: all fifteen must run and pass.
+      - name: Check serve's handed-over files on Windows
+        run: |
+          pnpm exec vitest run ./packages/engine/test/files.test.ts -t "where links are refused|F-097 Stop during a file check|F-096 a steer gets its own turn" --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\serve-files.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\serve-files.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 15 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 15 cases for serve's files on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
       - run: pnpm test:desktop-updates
 
   # Unsigned Windows installer build, silent install, shortcut check, launch check, and silent

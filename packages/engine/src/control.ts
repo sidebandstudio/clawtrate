@@ -230,10 +230,20 @@ export function finishConnection(
   clock: ControlOptions["clock"],
   release: () => void,
 ): void {
+  finishWith(socket, `${JSON.stringify(answer)}\n`, clock, release);
+}
+
+/** `finishConnection` with the answer's line as it is written: on Windows it goes sealed. */
+export function finishWith(
+  socket: Finishing,
+  line: string,
+  clock: ControlOptions["clock"],
+  release: () => void,
+): void {
   socket.removeAllListeners("data");
   socket.on("data", () => {});
   socket.resume();
-  socket.end(`${JSON.stringify(answer)}\n`, () => {
+  socket.end(line, () => {
     release();
     const cancel = clock.after(CONTROL_DRAIN_MS, () => socket.destroy());
     socket.once("close", cancel);

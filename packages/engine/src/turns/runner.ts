@@ -843,8 +843,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
   };
 
+  // Stop is in the record before its interrupt reaches this worker.
+  const canHand = (turn: Running): boolean =>
+    !turn.ended &&
+    !turn.stopRequested &&
+    record.view((state) => {
+      const kept = state.turn(turn.id);
+      return kept?.status === "running" && !kept.stopRequested;
+    });
+
   /** The files the message carries, as the turn's agent is handed them. */
-  const given = (turn: Running, message: Message) =>
+  const given = async (turn: Running, message: Message) =>
     files === undefined || message.files.length === 0
       ? []
       : files.give(
@@ -1367,6 +1376,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         turn,
       ));
       if (turn.stopRequested) return finish(turn, "stopped");
+      const prepared = await given(turn, message);
       // Checked again once its session is open, before the program is given anything: the folder
       // on disk, and for a retry the folder it may run in. A changed one gives it nothing, and the
       // session opened on it is not kept.
@@ -1414,11 +1424,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         ? []
         : record.view((state) => state.lateReplies(task.id, message.ordinal));
       const replies = late.map((each) => each.id);
-      mustCommit(turn.taskId, `${turn.id}:handed`, "turn.hand", {
-        turnId: turn.id,
-        told,
-        ...(replies.length === 0 ? {} : { replies }),
-      });
       const links = turnLinks(message.links);
       // A command's turn gives the program its words first, so the next ordinary turn hands it
       // over. A conversation that goes on is given it only as a note: its agent gives it no history.
@@ -1440,6 +1445,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         lateHandoff,
         note?.context,
       ].filter((part) => part);
+      if (!canHand(turn)) return finish(turn, "stopped");
+      mustCommit(turn.taskId, `${turn.id}:handed`, "turn.hand", {
+        turnId: turn.id,
+        told,
+        ...(replies.length === 0 ? {} : { replies }),
+      });
       await held.session.startTurn({
         turnId: turn.id,
         text: ownCheckIn
@@ -1449,7 +1460,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             : message.fromBot
               ? fromBotText(from?.name, body)
               : body,
-        files: given(turn, message),
+        files: prepared,
         ...(links.length > 0 && { links }),
         ...(context.length === 0 ? {} : { context: context.join("\n\n") }),
         ...(history !== undefined && !owing && { history }),
@@ -1519,7 +1530,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             // A steer carries its message's files and links into the turn: both agents take them
             // mid-turn.
             const message = record.view((state) => state.message(messageId));
-            const steered = message === undefined ? [] : given(turn, message);
+            const steered = message === undefined ? [] : await given(turn, message);
+            // A turn that ended while its files were made ready takes no more words.
+            if (!canHand(turn)) throw new Error("The turn has ended.");
             const links = turnLinks(message?.links ?? []);
             const input = {
               text: guardMark(withQuotes(text, message?.quotes)),
