@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
 import { appearanceStore, useAppearance } from "./store.ts";
-import { sceneShown } from "./scene-notice.ts";
 import { hasScene, renderWallpaper } from "./scene.ts";
 
 export function Wallpaper() {
@@ -40,7 +39,6 @@ export function Wallpaper() {
       layer.dataset.contrast = picture.step;
       layer.style.setProperty("--scene-tint", picture.tint * 100 + "%");
       layer.replaceChildren(picture.canvas);
-      sceneShown(theme);
     }
     const observer = new IntersectionObserver((entries) => {
       // Closing Settings just after Undo can deliver both visibility changes at once.

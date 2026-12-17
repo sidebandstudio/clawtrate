@@ -37,6 +37,7 @@ function setup() {
 describe("Local theme commands", () => {
   it("restores an adjusted copy from chat without undoing a later mode choice", () => {
     const { store, answer } = setup();
+    store.chooseExtended(true);
     store.adjustTheme({ ...DEFAULT_LOOK, density: "airy" }, store.themeRevision());
     const copy = store.shownTheme();
     const back = answer("undo")!;
@@ -75,6 +76,7 @@ describe("Local theme commands", () => {
 
   it("cannot restore an adjusted version over a later edit or a missing original", () => {
     const { store, answer } = setup();
+    store.chooseExtended(true);
     const adjust = (density: "airy" | "compact") =>
       store.adjustTheme({ ...DEFAULT_LOOK, density }, store.themeRevision());
     adjust("airy");
@@ -197,19 +199,19 @@ describe("Local theme commands", () => {
   it("replays an Extended switch independently of earlier and later chat mode picks", () => {
     const { store, answer } = setup();
     const light = answer("light")!;
-    store.chooseExtended(false);
+    store.chooseExtended(true);
     light.undo!.run();
-    expect(store.get()).toMatchObject({ extended: false, mode: "dark" });
+    expect(store.get()).toMatchObject({ extended: true, mode: "dark" });
     const back = answer("undo")!;
     expect(back.reply).toBe("Undid the appearance change. Clawtrate is active.");
-    expect(store.get().extended).toBe(true);
+    expect(store.get().extended).toBe(false);
     const mode = answer("system")!;
     back.undo!.run();
-    expect(store.get()).toMatchObject({ extended: false, mode: "system" });
+    expect(store.get()).toMatchObject({ extended: true, mode: "system" });
     mode.undo!.run();
-    expect(store.get()).toMatchObject({ extended: false, mode: "dark" });
+    expect(store.get()).toMatchObject({ extended: true, mode: "dark" });
     store.undoPick();
-    expect(store.get().extended).toBe(true);
+    expect(store.get().extended).toBe(false);
   });
   it("keeps a mode reply reversible after another design takes over the header Undo", () => {
     const { host, theme, store, answer } = setup();

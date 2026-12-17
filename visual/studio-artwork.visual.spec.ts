@@ -1,6 +1,7 @@
 import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
+  enableExtended,
   escapeSettings,
   expect,
   openFixture,
@@ -9,6 +10,8 @@ import {
   SIZES,
 } from "./fixture.ts";
 import { themeInUse } from "./theme-helpers.ts";
+
+test.beforeEach(async ({ page }) => enableExtended(page));
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
