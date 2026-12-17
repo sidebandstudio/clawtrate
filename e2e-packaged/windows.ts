@@ -106,7 +106,8 @@ function readFailure(error: unknown): string {
 }
 
 export type OverlayRead = { at: string; ms: number } & (
-  { value: string | null } | { error: string }
+  | { value: string | null }
+  | { error: string }
 );
 
 const FOUND = "found:";

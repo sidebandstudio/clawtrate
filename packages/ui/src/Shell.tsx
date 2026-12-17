@@ -26,6 +26,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { StudioNotice } from "./appearance/designer/StudioNotice.tsx";
 import { useBridge, useCommand } from "./bridge.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { DOCK_FROM, ONE_PANE_BELOW, useElementWidth } from "./layout.ts";
@@ -85,7 +86,8 @@ import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
-import { BringBotsOver, BringNotice, type View as BringView } from "./import/BringBotsOver.tsx";
+import { BringBotsOver, type View as BringView } from "./import/BringBotsOver.tsx";
+import { BringNotice } from "./import/BringParts.tsx";
 import { setBringOverHandler } from "./import/door.ts";
 import {
   connectedEngine,
@@ -120,19 +122,22 @@ import { DuplicateBot } from "./bots/DuplicateBot.tsx";
 import { ExportBot } from "./bots/ExportBot.tsx";
 import { ImportBot } from "./bots/ImportBot.tsx";
 import "./bots/bots.css";
-import { RoutinesView, ROUTINES_HOME, type RoutinesNav } from "./routines/RoutinesView.tsx";
+import { RoutinesView } from "./routines/RoutinesView.tsx";
+import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
 import { shownStamp } from "./stamp.ts";
 import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
 import { listedThreads } from "./thread-links.ts";
-import { artifactBelongs, type ArtifactRequest } from "./work/ArtifactReader.tsx";
+import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
-import { SettingsSlotsContext, type SettingsSection } from "./Settings.tsx";
+import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { DeviceRequestPrompt, DevicesAsking } from "./DeviceApproval.tsx";
+import { EngineUpdatedNotice } from "./Updates.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { DialogsWait } from "./bots/Dialog.tsx";
 import { onQuotes } from "./quotes.ts";
 import { engineMachine } from "./format.ts";
+import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
 import { useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
@@ -353,6 +358,7 @@ export function Shell({
         const next = railFoldToggled(railWidth, railKept, railBefore);
         fold.prepare();
         keepRailWidth(next.kept, next.before);
+        haptic("align");
       },
       inert,
     };
@@ -1784,6 +1790,12 @@ export function Shell({
     () => ({ nav: settingsNav, pane: settingsPane, onPane: setSettingsShows }),
     [settingsNav, settingsPane],
   );
+  // On a phone the rail disappears while reading a chat or a Settings section.
+  const railHidden =
+    onePane && (settingsShown ? settingsShows === "section" : !cover && view === "detail");
+  const aboveComposer = railHidden && !settingsShown && !routines;
+  const noticeSlot = railHidden && !aboveComposer;
+  const studioNotice = <StudioNotice open={() => onOpenSettings("appearance")} />;
   // The rail of pictures has no room for the sections' names: Settings shows it at its own width.
   const settingsWide = settingsShown && railWidth === RAIL_PICTURES;
   // A chat or Routines opened while Settings is shown (from search, a link or a shortcut) is
@@ -1803,6 +1815,7 @@ export function Shell({
     <>
       <div
         className="shell"
+        data-notice-slot={noticeSlot || undefined}
         ref={shellRef}
         data-panel={panelOpen && !routines && !settingsShown ? "open" : "closed"}
         data-view={
@@ -1849,16 +1862,21 @@ export function Shell({
           // The engine lets a device in by its one-time code: no device waits for approval.
           unseen={!!cover}
           notice={
-            cover && onePane ? (
-              <div className="rail-cover">{cover}</div>
-            ) : (
-              !state.connection.engine && (
+            <>
+              {!railHidden && studioNotice}
+              {cover && onePane ? (
+                <div className="rail-cover">{cover}</div>
+              ) : state.connection.engine ? (
+                // Another engine's welcome puts away a notice of the one before.
+                <EngineUpdatedNotice key={state.connection.gatewayId} />
+              ) : (
                 <DevicesAsking onReview={() => onOpenSettings("gateway")} />
-              )
-            )
+              )}
+            </>
           }
           onOpenSettings={onOpenSettings}
           updating={updating}
+          engineRestarting={state.engineUpdate?.phase === "restarting"}
           settingsKeys={mac ? "⌘," : "Ctrl+,"}
           onNewBot={interactive ? openNewBot : null}
           onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
@@ -1888,6 +1906,7 @@ export function Shell({
           settingsSlot={settingsShown ? setSettingsNav : null}
           onCloseSettings={onCloseSettings}
         />
+        {noticeSlot && studioNotice}
         {/* Under the whole window the sidebar is covered and inert: so is its edge, by not being there.
             Settings shows the rail at its own width when it is only pictures: no edge then either. */}
         {railWidth !== null && !wideShown && !settingsWide && (
@@ -1940,6 +1959,7 @@ export function Shell({
                 <ThreadLinksContext.Provider value={threadLinks}>
                   <WorkLinksContext.Provider value={workLinks}>
                     <Conversation
+                      aboveComposer={aboveComposer && studioNotice}
                       confirmations={confirmations}
                       machine={lastVerified}
                       task={task}

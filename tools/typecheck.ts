@@ -1,16 +1,23 @@
-// Runs every workspace package's `tsc -p <config>` check and the root `tsconfig.json` in one
-// bounded parallel pool with incremental `.tsbuildinfo` files under `.cache/tsbuildinfo/`.
-// Reading each workspace package's `scripts.typecheck` keeps the list in lockstep with the
-// workspaces without duplicating which tsconfig files each package owns.
+// Runs every workspace package's tsconfig check and the root `tsconfig.json` in one bounded
+// parallel pool using TypeScript's native Go compiler (`tsgo`). Reading each workspace package's
+// `scripts.typecheck` keeps the list in lockstep with the workspaces without duplicating which
+// tsconfig files each package owns.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 
 const ROOT = join(import.meta.dirname, "..");
-const TSC = join(ROOT, "node_modules/typescript/bin/tsc");
-const CACHE_DIR = join(ROOT, ".cache", "tsbuildinfo");
-mkdirSync(CACHE_DIR, { recursive: true });
+const TSGO = join(ROOT, "node_modules/@typescript/native-preview/bin/tsgo");
+
+// Packages whose `tsconfig.test.json` uses identical compilerOptions and already includes every
+// file from `tsconfig.json`. Checking both runs the same program twice with no extra boundary.
+const SUPERSET_REDUNDANT = new Set([
+  "packages/agents/tsconfig.json",
+  "packages/engine/tsconfig.json",
+  "packages/import/tsconfig.json",
+  "packages/push-sender/tsconfig.json",
+]);
 
 // Heaviest configs first so the slowest typechecks never start at the tail of the worker pool.
 const PRIORITY: Record<string, number> = {
@@ -27,9 +34,9 @@ const PRIORITY: Record<string, number> = {
   "apps/mobile/tsconfig.json": 11,
 };
 
-function discoverConfigs(): string[] {
+function discoverConfigs(filters: string[]): string[] {
   const configs: string[] = ["tsconfig.json"];
-  for (const group of ["packages", "apps", "tools", "plugins"]) {
+  for (const group of ["packages", "apps", "tools"]) {
     const groupDir = join(ROOT, group);
     if (!existsSync(groupDir)) continue;
     for (const entry of readdirSync(groupDir, { withFileTypes: true })) {
@@ -41,12 +48,16 @@ function discoverConfigs(): string[] {
       };
       const script = pkg.scripts?.typecheck;
       if (!script) continue;
-      for (const match of script.matchAll(/\btsc\s+(?:-p|--project)\s+([^\s&;]+)/g)) {
-        configs.push(`${group}/${entry.name}/${match[1]!}`);
+      for (const match of script.matchAll(/\b(?:tsc|tsgo)\s+(?:-p|--project)\s+([^\s&;]+)/g)) {
+        const config = `${group}/${entry.name}/${match[1]!}`;
+        if (!SUPERSET_REDUNDANT.has(config)) configs.push(config);
       }
     }
   }
-  return [...new Set(configs)].sort((a, b) => {
+  const unique = [...new Set(configs)].filter(
+    (config) => filters.length === 0 || filters.some((filter) => config.includes(filter)),
+  );
+  return unique.sort((a, b) => {
     const pa = PRIORITY[a] ?? 100;
     const pb = PRIORITY[b] ?? 100;
     return pa !== pb ? pa - pb : a.localeCompare(b);
@@ -54,11 +65,8 @@ function discoverConfigs(): string[] {
 }
 
 function runConfig(config: string): Promise<{ config: string; code: number; output: string }> {
-  const slug = config.replace(/[/\\]/g, "__").replace(/\.json$/, "");
-  const buildInfo = join(CACHE_DIR, `${slug}.tsbuildinfo`);
-  const args = ["-p", config, "--incremental", "--tsBuildInfoFile", buildInfo];
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [TSC, ...args], {
+    const child = spawn(process.execPath, [TSGO, "-p", config, "--noEmit"], {
       cwd: ROOT,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -75,8 +83,9 @@ function runConfig(config: string): Promise<{ config: string; code: number; outp
   });
 }
 
-const configs = discoverConfigs();
-const workers = Math.min(8, Math.max(2, availableParallelism()));
+const configs = discoverConfigs(process.argv.slice(2));
+// tsgo itself is multi-threaded internally, so capping concurrent processes avoids thrashing cores.
+const workers = Math.min(4, Math.max(2, Math.ceil(availableParallelism() / 2)));
 let next = 0;
 let failed = false;
 

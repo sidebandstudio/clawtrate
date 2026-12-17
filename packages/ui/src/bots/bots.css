@@ -2538,6 +2538,65 @@ button.b-open > .icon {
   min-height: 56px;
 }
 
+/* The switch of bots.md's prototype: off is an outlined track, on the neutral
+   inverse fill. Never the accent. */
+.b-switch {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--text-faint);
+  cursor: pointer;
+}
+
+.b-switch::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+.b-switch[aria-checked="true"] {
+  background: var(--bg-inverse);
+  box-shadow: none;
+}
+
+.b-switch[aria-checked="true"]::after {
+  background: var(--text-inverse);
+  transform: translateX(16px);
+}
+
+.b-switch[aria-busy="true"] {
+  cursor: progress;
+}
+
+.b-switch:disabled {
+  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+  cursor: default;
+}
+
+.b-switch:disabled::after {
+  background: var(--border-strong);
+}
+
+.b-switch[aria-checked="true"]:disabled {
+  background: color-mix(in srgb, var(--bg-bubble) 70%, var(--text-faint));
+  box-shadow: none;
+}
+
+.b-switch[aria-checked="true"]:disabled::after {
+  background: var(--bg-bubble);
+}
+
 [data-input="touch"] .b-switch::before {
   content: "";
   position: absolute;
@@ -2997,6 +3056,22 @@ button.b-open > .icon {
   color: var(--warn);
 }
 
+.b-row[data-inactive="true"] .b-row-main > span,
+.b-notify[data-inactive="true"] .b-row-main > span,
+.b-pair[data-inactive="true"] .b-select:disabled {
+  color: var(--text-muted);
+}
+
+.b-select:disabled:hover {
+  background-color: var(--bg-bubble);
+}
+
+.quiet-hours-times[data-inactive="true"] .quiet-hours-time,
+.quiet-hours-times[data-inactive="true"] .input:disabled {
+  color: var(--text-faint);
+  cursor: default;
+}
+
 /* Fast mode's switch rows (FastModeSwitch.tsx): its name over one grey line, the switch beside. */
 .b-fast {
   margin-top: 8px;
@@ -3055,23 +3130,8 @@ button.b-open > .icon {
   }
 }
 
-/* A bot's instructions (bots.md section 25): each file in a mono field of its own, its text drawn
-   as text. A file shown, not edited (too long, or below admin), keeps its line breaks and scrolls
-   inside its block. */
-.instructions-file {
-  display: grid;
-  gap: 6px;
-  margin-top: 14px;
-}
-
-.instructions-file + .b-actions {
-  margin-top: var(--space-4);
-}
-
-.instructions-file > label.b-group {
-  display: block;
-}
-
+/* A bot's instructions as the gateway now has them, in the note of a file changed elsewhere
+   (bots.md section 25): mono, keeping its line breaks, scrolling inside its block. */
 .instructions-text {
   width: 100%;
   margin: 0;
@@ -3080,14 +3140,6 @@ button.b-open > .icon {
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-textarea.instructions-text {
-  height: auto;
-  min-height: 96px;
-  border-radius: var(--radius-md);
-  padding: 10px 12px;
-  resize: vertical;
 }
 
 pre.instructions-text {
@@ -3217,30 +3269,4 @@ pre.instructions-text {
   display: grid;
   justify-items: start;
   gap: var(--space-2);
-}
-
-.instructions-preview-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.instructions-preview-head .b-group {
-  margin: 0;
-}
-
-.instructions-preview {
-  min-width: 0;
-  max-height: 50dvh;
-  padding: 14px;
-  overflow: auto;
-  overflow-wrap: anywhere;
-  border-radius: var(--radius-md);
-  background: var(--bg-inset);
-  line-height: 1.55;
-}
-
-.instructions-preview .md > :is(h1, h2) {
-  font-size: var(--text-lg);
 }

@@ -13,6 +13,7 @@ import {
 } from "@clawtrate/core";
 import { TaskModel, taskModelRef } from "./TaskModel.tsx";
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -26,7 +27,7 @@ import { Avatar } from "./Avatar.tsx";
 import { EditPicture } from "./bots/EditPicture.tsx";
 import { HeroText } from "./bots/InPlace.tsx";
 import { TaskNotificationsRow } from "./bots/NotificationsRow.tsx";
-import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { useBridge, useClawtrateSelector } from "./bridge.tsx";
 import { botListStamp, editStamp, type ShownStamp } from "./stamp.ts";
 import { engineMachine, stampTime } from "./format.ts";
 import { BackIcon, CloseIcon, GearIcon } from "./icons.tsx";
@@ -34,7 +35,7 @@ import { taskIdentity, taskNotifyTarget } from "./notify.ts";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
 import { MacComputer } from "./work/MacComputer.tsx";
 import { ComputerTab } from "./work/ComputerTab.tsx";
-import type { ArtifactRequest } from "./work/ArtifactReader.tsx";
+import type { ArtifactRequest } from "./work/artifact-request.ts";
 import { FilesTab } from "./work/FilesTab.tsx";
 import { InstructionsTab } from "./work/InstructionsTab.tsx";
 import { useHasUnsaved } from "./bots/Instructions.tsx";
@@ -86,7 +87,7 @@ export function isWorkTab(value: string | null): value is WorkTab {
  * The bot's work beside the conversation: who, then four tabs. A drawer and
  * modal below the docking width, an ordinary part of the page above it.
  */
-export function WorkPanel({
+export const WorkPanel = memo(function WorkPanel({
   bot,
   task,
   transcript,
@@ -195,7 +196,7 @@ export function WorkPanel({
   // The name and the label (F-038, F-039): edited in place on a live admin connection of a host
   // that writes, and only on the bot list's own read of that connection (`botListStamp`). Below
   // admin, they are text with the reason behind an "i"; with no such read, text alone.
-  const { discovery } = useClawtrateState();
+  const discovery = useClawtrateSelector((s) => s.discovery);
   const notifyTarget = task ? taskNotifyTarget(task, discovery.tasksRead, connection) : null;
   const notifyScope = notifyTarget && taskIdentity(notifyTarget);
   if (announcement?.task && announcement.task !== notifyScope) setAnnouncement(null);
@@ -453,13 +454,12 @@ export function WorkPanel({
         )}
         {!onSettings && (
           <TabBar
-            tabs={WORK_TABS.filter((each) => !engine || mac || each.id !== "computer").map(
-              (each) =>
-                each.id === "computer" && active
-                  ? { ...each, mark: "Computer, in use" }
-                  : each.id === "instructions" && unsavedInstructions
-                    ? { ...each, mark: "Instructions, unsaved changes" }
-                    : each,
+            tabs={WORK_TABS.filter((each) => !engine || mac || each.id !== "computer").map((each) =>
+              each.id === "computer" && active
+                ? { ...each, mark: "Computer, in use" }
+                : each.id === "instructions" && unsavedInstructions
+                  ? { ...each, mark: "Instructions, unsaved changes" }
+                  : each,
             )}
             selected={tab}
             onSelect={onTab}
@@ -658,4 +658,4 @@ export function WorkPanel({
       </p>
     </aside>
   );
-}
+});

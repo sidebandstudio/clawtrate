@@ -670,7 +670,13 @@ export type SignInState = {
  * (`listed`), its first task, and the job New bot was given, in its instructions (`job`).
  */
 export type MissingStep =
-  "identity" | "job" | "preference" | "fallbacks" | "listed" | "task" | "account-model";
+  | "identity"
+  | "job"
+  | "preference"
+  | "fallbacks"
+  | "listed"
+  | "task"
+  | "account-model";
 
 export type BotCreationState = {
   name: string;
@@ -1284,13 +1290,6 @@ export function readCatalog(answer: unknown): CatalogModel[] {
   return modelRows(answer).slice(0, MAX_CATALOG_MODELS);
 }
 
-/** The levels advertised for this exact model, even when it falls beyond the picker's bound. */
-export function modelEfforts(answer: unknown, provider: string, id: string): string[] {
-  if (!Array.isArray(asRecord(answer)?.models)) throw new Error("The model list was unreadable.");
-  const model = modelRows(answer).find((row) => row.provider === provider && row.id === id);
-  return [...new Set(model?.levels)];
-}
-
 function availableModel(rows: CatalogModel[], provider: string, preferred: string | null) {
   const matching = rows.filter((row) => row.provider === provider && row.available);
   return matching.find((row) => row.id === preferred) ?? matching[0] ?? null;
@@ -1888,7 +1887,13 @@ export function providerNotListed(provider: string): string {
 
 /** The word a bot's account row carries, from what was read. */
 export type AccountWord =
-  "bound" | "locked" | "stale" | "no-account" | "gateway" | "default-model" | "waiting";
+  | "bound"
+  | "locked"
+  | "stale"
+  | "no-account"
+  | "gateway"
+  | "default-model"
+  | "waiting";
 
 export function accountWord(binding: BotBinding): AccountWord {
   if (binding.mode === "waiting") return "waiting";

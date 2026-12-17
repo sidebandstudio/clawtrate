@@ -6,7 +6,9 @@
 // 9 and 10); without it nothing that writes is offered.
 
 import { BRING_WORDS } from "../import/words.ts";
-import { GetHelpButton } from "../GetHelp.tsx";
+import { GetHelpButton } from "../help-context.tsx";
+import type { RoutinesMode, RoutinesNav } from "./nav.ts";
+export { ROUTINES_HOME, type RoutinesMode, type RoutinesNav } from "./nav.ts";
 import {
   listedBots,
   type Bot,
@@ -84,28 +86,12 @@ import {
   zoneOf,
 } from "./words.ts";
 import { atStart, machineName } from "../format.ts";
+import { haptic } from "../haptics.ts";
 import "./routines.css";
-
-/** Schedule is `list`, Calendar one of its three spans, and History `history`. */
-export type RoutinesMode = "list" | "day" | "3day" | "week" | "history";
-
-/** Where the view is: its mode and bot, and the routine and run open in it. */
-export type RoutinesNav = {
-  mode: RoutinesMode;
-  bot: string | null;
-  routine: string | null;
-  /**
-   * A run of the open routine: the one chosen on its page, or the one a row in
-   * the rail names by its start, until its read finds it and it is bound.
-   */
-  run: RoutineRun | { runAt: number } | null;
-};
 
 const isRun = (run: RoutinesNav["run"]): run is RoutineRun => run !== null && "jobId" in run;
 
 const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
-
-export const ROUTINES_HOME: RoutinesNav = { mode: "list", bot: null, routine: null, run: null };
 
 function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
@@ -1355,6 +1341,7 @@ export function RoutinesView({
           onClose={closeEditor}
           onSaved={(routine, created) => {
             setEditor(null);
+            haptic("confirm");
             announce(created ? "Routine created" : "Saved");
             if (created) onNav({ ...nav, routine: routine.id, run: null });
             else backToRow();
@@ -1381,6 +1368,7 @@ export function RoutinesView({
             // A reply that comes back once this view is gone (closed, covered, another machine)
             // is said, focused and followed nowhere.
             if (!mounted.current) return;
+            haptic("confirm");
             announce(`Deleted ${deleting.name}`);
             setDeleting(null);
             onNav({ ...nav, routine: null, run: null });

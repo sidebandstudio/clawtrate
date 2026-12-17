@@ -1,5 +1,6 @@
 import type { Bot, Run } from "@clawtrate/core";
 import { useEffect, useState } from "react";
+import { ClawtrateMark } from "./actions/ClawtrateMark.tsx";
 import { Presence } from "./Avatar.tsx";
 import { elapsed, statusLineName, type StatusLineView } from "./live.ts";
 
@@ -24,6 +25,12 @@ export function useNow(active: boolean): number {
  * state and the phrase. Under it, without commands shown, is what the bot is
  * thinking. A new phrase rises in; under reduced motion it is replaced at once. After the phrase,
  * the run's actions so far.
+ *
+ * While a recognized Clawtrate tool with no row of its own runs (`StatusLineView.tool`), the line is
+ * that tool's row: the Clawtrate mark in the bot's place, its baton moving above a ripple, a narrow
+ * light crossing the words every three seconds, and a pill with the run's actions, from the second,
+ * and its time. The motion is the running call's, so it ends with it; under reduced motion it is
+ * still. The bot stays named in the line's name, in the bot list and in the chat's header.
  */
 export function StatusLine({
   bot,
@@ -41,7 +48,42 @@ export function StatusLine({
   const shown = view.startedAt !== null ? elapsed(now - view.startedAt) : null;
   // A run that has sent nothing for a while says how long, after its phrase (F-642).
   const said = view.nothingNew ? { ...view, phrase: `${view.phrase} · ${view.nothingNew}` } : view;
-  const parts = (
+  const parts = view.tool ? (
+    <>
+      <ClawtrateMark live hidden />
+      <span className="status-words" key={view.phrase}>
+        <span className="status-phrase" data-testid="status-phrase">
+          {view.phrase}
+        </span>
+        {/* The light that crosses the words: a copy of them, seen only through a moving band. */}
+        <span className="status-sweep" aria-hidden="true">
+          <span>{view.phrase}</span>
+        </span>
+      </span>
+      {view.nothingNew && (
+        <span className="status-nothing-new" data-testid="status-nothing-new">
+          · {view.nothingNew}
+        </span>
+      )}
+      {(actions > 1 || shown) && (
+        <span className="status-meter">
+          {actions > 1 && (
+            <>
+              <span className="status-actions" data-testid="status-actions">
+                {actions} actions
+              </span>
+              {shown && <i aria-hidden="true" />}
+            </>
+          )}
+          {shown && (
+            <span className="status-elapsed" aria-hidden="true">
+              {shown}
+            </span>
+          )}
+        </span>
+      )}
+    </>
+  ) : (
     <>
       <Presence bot={bot} state={view.state} badge={view.badge} hidden />
       <span className="status-phrase" key={view.phrase} data-testid="status-phrase">
@@ -59,7 +101,7 @@ export function StatusLine({
       )}
       {shown && (
         <span className="status-elapsed" aria-hidden="true">
-          {shown}
+          {view.ownTool ? `· ${shown}` : shown}
         </span>
       )}
     </>
@@ -68,6 +110,7 @@ export function StatusLine({
     className: "status-line",
     "data-state": view.state,
     "data-tone": view.tone,
+    ...(view.tool ? { "data-tool": view.tool } : {}),
     "data-testid": "status-line",
     title: said.phrase,
   };

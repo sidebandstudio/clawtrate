@@ -90,7 +90,11 @@ export type HelpRead =
  * person disconnected in Settings (`disconnected`, #1738).
  */
 export type HelpRepair =
-  "restored" | "not-restored" | "other-gateway" | "unconfirmed" | "disconnected";
+  | "restored"
+  | "not-restored"
+  | "other-gateway"
+  | "unconfirmed"
+  | "disconnected";
 
 /** Get help's panel as the host publishes it (`ClawtrateState.help`). */
 export type HelpState = {

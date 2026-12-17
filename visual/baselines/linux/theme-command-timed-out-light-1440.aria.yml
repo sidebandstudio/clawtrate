@@ -1,0 +1,3 @@
+- group "You": /theme midnight blue with soft gold accents
+- group "Studio":
+  - alert: Studio stopped after one hour. Your prompt and theme are unchanged.

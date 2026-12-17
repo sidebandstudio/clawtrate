@@ -120,6 +120,7 @@ vi.mock("../src/screens/Home.tsx", () => ({
     selectedKey,
     onOpenBeside,
     onOpenBot,
+    onOpenChat,
     onNewBot,
     onSearch,
     onNewTask,
@@ -132,6 +133,7 @@ vi.mock("../src/screens/Home.tsx", () => ({
       besideChat,
       selectedKey,
       onOpenBeside,
+      onOpenChat,
       onNewBot,
       onSearch,
       onNew: () => onNewTask("spruce"),
@@ -527,6 +529,17 @@ it("F-708: typing a new task does not rebuild Home, and Back picks up its draft"
   expect(host(root, "Home")[0]!.props.work.recent[0].draft).toBe("Water roses");
   await act(async () => drafts.set(key, ""));
   expect(host(root, "Home")[0]!.props.work.recent[0].draft).toBeUndefined();
+});
+
+it("F-793: a chat opened under its bot on Home goes Back to Home, not to the bot's page", async () => {
+  const { root } = await engineHome();
+  await act(async () =>
+    host(root, "Home")[0]!.props.onOpenChat({ botId: bot.id, key: second.key }),
+  );
+  expect(host(root, "Chat")[0]!.props.name).toBe(second.key);
+  await goBack(swipeHandlers(root)[0]!);
+  expect(host(root, "BotTasks")).toHaveLength(0);
+  expect(host(root, "Chat")).toHaveLength(0);
 });
 
 it("F-627: the app retires a setup when the bot disappears and returns before React renders", async () => {

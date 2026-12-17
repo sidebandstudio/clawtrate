@@ -33,7 +33,7 @@ describe("the released apps checked against this engine", () => {
 
   it("run once in CI, which fails unless every connected case runs and passes", () => {
     const ci = read(".github/workflows/ci.yml");
-    const step = /- if: matrix\.shard == 1\n {8}run: \|\n((?: {10}.*\n)+)/.exec(ci)?.[1] ?? "";
+    const step = /- if: matrix\.shard == \d+\n {8}run: \|\n((?: {10}.*\n)+)/.exec(ci)?.[1] ?? "";
     expect(step).toContain(
       'bash packages/engine/test/older-clients-prepare.sh "$RUNNER_TEMP/older-clients"',
     );

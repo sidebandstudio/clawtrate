@@ -193,7 +193,12 @@ export interface ServerOwner {
 }
 
 export type OwnerCall =
-  "device.code.create" | "sharing.off" | "tunnel.on" | "tunnel.off" | "lan.on" | "lan.off";
+  | "device.code.create"
+  | "sharing.off"
+  | "tunnel.on"
+  | "tunnel.off"
+  | "lan.on"
+  | "lan.off";
 
 /** The call by which a connection says what its app understands, before a task is sent to it. */
 const UNDERSTANDS = "connection.understands";
@@ -377,9 +382,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * The shell; `full` for the owner and a device on the local network, which are told its port and
    * the computer's addresses there. Any other device is told only whether it is on.
    */
-  const shellFrame = (full: boolean, kinds: ReadonlySet<string>): ServerFrame => {
-    const shell = record.shell(clock.now(), tools?.computer !== undefined);
-    return shellForKinds(
+  const shellFrame = (
+    full: boolean,
+    kinds: ReadonlySet<string>,
+    shell = record.shell(clock.now(), tools?.computer !== undefined),
+  ): ServerFrame =>
+    shellForKinds(
       {
         t: "shell" as const,
         ...shell,
@@ -397,7 +405,6 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       },
       kinds,
     );
-  };
   const seesLan = (connection: Connection): boolean =>
     connection.deviceId === undefined || connection.lan;
   /** Which shell a connection is sent: what it sees of the network, and the kinds it reads. */
@@ -415,10 +422,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (followers.length === 0 || closing !== undefined) return;
       const texts = new Map<string, string>();
       try {
+        const shell = record.shell(clock.now(), tools?.computer !== undefined);
         for (const connection of followers) {
           const key = shellKey(connection);
           if (!texts.has(key))
-            texts.set(key, JSON.stringify(shellFrame(seesLan(connection), connection.kinds)));
+            texts.set(
+              key,
+              JSON.stringify(shellFrame(seesLan(connection), connection.kinds, shell)),
+            );
         }
       } catch {
         return; // The record was closed after the commit: there is nothing more to tell.
@@ -597,6 +608,37 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     };
   };
 
+  // One live.follow subscription per followed task, stringifying each streaming piece once across
+  // all connections watching that task.
+  const liveChannels = new Map<string, { followers: Set<Connection>; unfollow: () => void }>();
+  const subscribeLive = (connection: Connection, taskId: string): (() => void) => {
+    let channel = liveChannels.get(taskId);
+    if (channel === undefined) {
+      const followers = new Set<Connection>();
+      const unfollow = live!.follow(taskId, (piece) => {
+        let encoded: string | undefined;
+        for (const follower of [...followers]) {
+          // A slow socket never holds a turn up: the piece is dropped, the stored message follows.
+          if (bufferedAmount(follower.socket) > MAX_LIVE_BUFFERED_BYTES) continue;
+          encoded ??= JSON.stringify({ t: "task.live", ...piece } satisfies ServerFrame);
+          sendText(follower, encoded);
+        }
+      });
+      channel = { followers, unfollow };
+      liveChannels.set(taskId, channel);
+    }
+    channel.followers.add(connection);
+    return () => {
+      const current = liveChannels.get(taskId);
+      if (current === undefined) return;
+      current.followers.delete(connection);
+      if (current.followers.size === 0) {
+        liveChannels.delete(taskId);
+        current.unfollow();
+      }
+    };
+  };
+
   const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
     if (frame.stream === "shell") {
       connection.shell = true;
@@ -607,12 +649,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { taskId } = frame;
     connection.delivered = true;
     if (live !== undefined && !connection.live.has(taskId)) {
-      const unfollow = live.follow(taskId, (piece) => {
-        // A slow socket never holds a turn up: the piece is dropped, the stored message follows.
-        if (bufferedAmount(connection.socket) > MAX_LIVE_BUFFERED_BYTES) return;
-        send(connection, { t: "task.live", ...piece });
-      });
-      connection.live.set(taskId, unfollow);
+      connection.live.set(taskId, subscribeLive(connection, taskId));
     }
     // A client that holds nothing of the task gets its newest page; a long task is never sent whole.
     const limit = Math.min(frame.limit ?? FOLLOW_PAGE, FOLLOW_PAGE);
@@ -738,7 +775,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     deviceId: string | undefined,
     /** A new session's id and token, in the answer to a `pair` or a `join`. */
     session?:
-      { device: { id: string; token: string } } | { machine: { id: string; token: string } },
+      | { device: { id: string; token: string } }
+      | { machine: { id: string; token: string } },
   ): void => {
     raisePayloadLimit(connection.socket);
     connection.scopes = scopes;
@@ -751,6 +789,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     send(connection, {
       t: "welcome",
       replyQuotes: true,
+      pushKinds: true,
       ...welcomed,
       scopes: [...scopes],
       ...session,
@@ -794,8 +833,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const left = () =>
           new Set(
             record
-              .shell(clock.now(), false)
-              .bots.filter((bot) => !connection.kinds.has(bot.agent))
+              .view((state) => state.bots())
+              .filter((bot) => !connection.kinds.has(bot.agent))
               .map((bot) => bot.id),
           );
         // Each subscription's agent, by its id, looked up only when needed.
@@ -1085,7 +1124,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (moment === undefined) return;
       const now = clock.now();
       const allowed = targets.filter(({ choices }) =>
-        pushAllowed(choices, moment.botId, taskId, now),
+        pushAllowed(choices, moment.kind, moment.botId, taskId, now),
       );
       notifier.notify(allowed, { ...moment, engineId: record.engineId, taskId });
     } catch (error) {

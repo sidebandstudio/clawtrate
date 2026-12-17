@@ -1,18 +1,22 @@
-// `/theme` in a chat: the app's own command, never a message. Typed with a description at the very
-// start of the box, it asks the agent the theme designer's picker last used for a new theme and
-// saves and uses it as the designer does, through the designer's own session; nothing reaches the
-// bot and nothing is added to the task. Where that agent can't be asked now, the description moves
-// to the designer, unsent, which says why. Alone, it opens Settings › Appearance. Where the engine
-// can't ask a question (an older one) or on a gateway it is not special at all.
+// `/theme` in a chat: the app's own command. Typed with a description at the very
+// start of the box, it asks the agent the theme designer's picker last used, at the quality level
+// last chosen there for that model, for a new theme and saves and uses it as the designer does,
+// through the designer's own session; its exchange stays in this window, outside the engine task.
+// Where that agent can't be asked now, the description moves to the designer, unsent, which says
+// why. Alone, it opens Settings › Appearance. Where the engine can't ask a question (an older one)
+// or on a gateway it is not special at all.
 
 import type { AskableSubscriptions, ClawtrateBridge, MenuRow } from "@clawtrate/core";
 import { useCallback, useContext, useState, useSyncExternalStore } from "react";
 import { useBridge, useClawtrateState } from "../../bridge.tsx";
+import { appearanceStore } from "../store.ts";
+import { localThemeReply, savedUndo, themeChat, type ThemeExchange } from "./theme-chat.ts";
 import { OpenSettings } from "../../settings-close.ts";
 import {
   askableKey,
   askableOf,
   choiceOf,
+  forgetDroppedLevel,
   readAskableSubscriptions,
   remembered,
   rememberedName,
@@ -53,14 +57,9 @@ export function withThemeRow(rows: readonly MenuRow[]): MenuRow[] {
   return [THEME_ROW, ...rows.filter((row) => !ours(row))];
 }
 
-/** What a `/theme` sent from the box came to, for the box to show. */
 export type ThemeCommandEnd =
-  /**
-   * `line` is what to say in place of "Saved NAME" when storage didn't keep it; `undo` gives the
-   * store's line when the Undo is for this session only.
-   */
-  | { saved: { name: string; line?: string; undo(): string | undefined } }
-  | { failure: string }
+  | { answered: true }
+  | { failure: string; inChat?: boolean }
   | { opened: true }
   | { stopped: true };
 
@@ -106,16 +105,29 @@ export function useThemeCommand() {
   }, [bridge, connected, engine, key]);
 
   const run = useCallback(
-    async (words: string, listed: AskableSubscriptions): Promise<ThemeCommandEnd> => {
+    async (
+      words: string,
+      listed: AskableSubscriptions,
+      place?: Pick<ThemeExchange, "scope" | "after" | "text">,
+    ): Promise<ThemeCommandEnd> => {
       if (words === "") {
         openSettings?.("appearance");
         return { opened: true };
       }
       if (session.get().asking) return { failure: ASK_BUSY_LINE };
-      const kept = remembered();
       // An accounts refresh can overtake the lookup. Keep the words for the next attempt.
       if (key !== askableKey(bridge.getState())) return { stopped: true };
-      const choice = choiceOf(askableOf(accounts, listed), kept);
+      const begin = () => place && themeChat(bridge).begin(place.scope, place.after, place.text);
+      const reply = localThemeReply(words, appearanceStore(), session);
+      if (reply !== undefined) {
+        begin()?.(reply);
+        return { answered: true };
+      }
+      const askable = askableOf(accounts, listed);
+      forgetDroppedLevel(askable);
+      // The level last chosen in the designer for this model goes with it; none where none was.
+      const kept = remembered();
+      const choice = choiceOf(askable, kept);
       if (choice === null) return { failure: NO_AGENT_LINE };
       // The picker shows its fallback. Chat cannot silently send the words to another account:
       // they go to the designer's box on New, unsent, with a line saying to choose (naming the one
@@ -127,18 +139,23 @@ export function useThemeCommand() {
         return { opened: true };
       }
       // Always a new theme: refining happens in Appearance.
-      const end = await session.ask(designerHost, choice, { words, fresh: true });
+      const finish = begin();
+      const end = await session.ask(designerHost, choice, { words, fresh: true, fromChat: true });
       if ("kept" in end) {
-        const { turn } = end;
-        const undo = () => session.undoTurn(turn);
-        return {
-          saved: end.kept.session
-            ? { name: end.kept.name, line: replyFor(false, end.kept.name, true), undo }
-            : { name: end.kept.name, undo },
-        };
+        const { name } = end.kept;
+        finish?.({
+          reply: replyFor(false, name, end.kept.session) + " Find it in Settings → Appearance.",
+          saved: true,
+          undo: savedUndo(appearanceStore(), session, end.turn),
+        });
+        return { answered: true };
       }
-      if ("failure" in end) return { failure: end.failure };
-      if ("busy" in end) return { failure: ASK_BUSY_LINE };
+      if ("failure" in end || "busy" in end) {
+        const failure = "failure" in end ? end.failure : ASK_BUSY_LINE;
+        finish?.({ reply: failure, failed: true });
+        return finish ? { failure, inChat: true } : { failure };
+      }
+      finish?.({ reply: "Theme creation stopped." });
       return { stopped: true };
     },
     [accounts, bridge, key, openSettings, session],
@@ -147,7 +164,7 @@ export function useThemeCommand() {
   return {
     /** The last check found the command is the app's own here. */
     on: known === key,
-    asking: studio.asking,
+    asking: studio.fromChat === true,
     check,
     run,
     stop: session.stop,

@@ -8,7 +8,7 @@ name: engine-proofs
 
 on:
   pull_request:
-    branches: [clawtrate-engine-v2]
+    branches: [main]
     paths:
       - "packages/engine/src/agents/**"
       - "packages/engine/src/service.ts"

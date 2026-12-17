@@ -81,7 +81,8 @@ export const refuse = (message: string): never => {
 
 /** A tool can return its text with a started task or a private PNG preview. */
 export type ToolResult =
-  string | { readonly text: string; readonly startedTaskId?: string; readonly png?: string };
+  | string
+  | { readonly text: string; readonly startedTaskId?: string; readonly png?: string };
 
 export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
   readonly name: string;

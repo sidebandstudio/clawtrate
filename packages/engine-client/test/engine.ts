@@ -19,6 +19,7 @@ import {
   type Computer,
   type ComputerHost,
   type ImportFrom,
+  type StartEngineOptions,
   type TrashPlace,
 } from "@clawtrate/engine";
 import { onTestFinished } from "vitest";
@@ -72,7 +73,8 @@ export function manualClock(): EngineClock & { advance(ms: number): void; step(m
  * `agent` gives the scripted agent more of its options, `look` how its program is found, and
  * `computer` the computer the engine says it runs on. `agents`, `env` and `setUp` replace the one
  * scripted `codex`, the agents' environment and the engine's installs and sign-ins. A bot deleted
- * for good goes to `trash`, a test's own; without it, its folder is deleted.
+ * for good goes to `trash`, a test's own; without it, its folder is deleted. `update` stands in for
+ * the engine's own update program.
  */
 export async function engine(
   turns: (readonly ScriptStep[])[],
@@ -88,6 +90,7 @@ export async function engine(
     setUp?: AgentSetUp;
     importFrom?: ImportFrom;
     trash?: TrashPlace;
+    update?: StartEngineOptions["update"];
   } = {},
 ) {
   const home = options.home ?? join(tempDir("engine-client-"), "home");
@@ -106,6 +109,7 @@ export async function engine(
     ...(options.computerHost && { computerHost: options.computerHost }),
     ...(options.computer === undefined ? {} : { computer: options.computer }),
     ...(options.trash === undefined ? {} : { trash: options.trash }),
+    ...(options.update === undefined ? {} : { update: options.update }),
   });
   onTestFinished(() => started.close());
   return { ...started, home, agent, clock, address: `ws://127.0.0.1:${started.port}/ws` };

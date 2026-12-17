@@ -138,7 +138,8 @@ class Page {
       () => this.waiting.delete(id),
     );
     const evaluated = reply.result as
-      { result?: { value?: T }; exceptionDetails?: unknown } | undefined;
+      | { result?: { value?: T }; exceptionDetails?: unknown }
+      | undefined;
     if (reply.error || evaluated?.exceptionDetails)
       throw new Error(JSON.stringify(reply.error ?? evaluated?.exceptionDetails));
     return evaluated!.result!.value as T;

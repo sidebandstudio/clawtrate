@@ -300,7 +300,7 @@ test("on a phone the Files tab is the pane's sheet, and a file of the bot's fold
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Sainfoin\b/ })
+    .getByRole("button", { name: /^Sainfoin(,|$)/ })
     .click();
   await expect(page.getByTestId("composer-input")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -337,7 +337,7 @@ test("F-557 F-117: a picture you send shows on your message, opens larger, and i
     await on.goto(URL);
     await on
       .getByTestId("bot-list")
-      .getByRole("button", { name: /^Chicory\b/ })
+      .getByRole("button", { name: /^Chicory(,|$)/ })
       .click();
   };
   await seedBot(URL, "Chicory");

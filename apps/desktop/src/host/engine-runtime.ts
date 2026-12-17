@@ -8,7 +8,7 @@ import {
   type BridgePolicy,
   type BridgeSession,
 } from "@clawtrate/core";
-import { startEngine, type Engine } from "@clawtrate/engine";
+import type { Engine } from "@clawtrate/engine";
 import {
   createEngineClient,
   createEngineSession,
@@ -101,6 +101,7 @@ export async function startEngineRuntime(
     // The owner's secret lives only in this process: the engine and its client are both here.
     const ownerSecret = randomBytes(32).toString("base64url");
     const { home, agents, env, importFrom } = given as Exclude<typeof given, { port: number }>;
+    const { startEngine } = await import("@clawtrate/engine");
     engine = await startEngine({
       home,
       ownerSecret,

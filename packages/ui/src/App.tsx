@@ -6,11 +6,21 @@ import {
   TailscaleCheckProvider,
   WaitPressProvider,
 } from "./OtherComputer.tsx";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
 import { appearanceStore } from "./appearance/store.ts";
-import { readPreference } from "./preferences.ts";
+import { readPreference, writePreference } from "./preferences.ts";
+import { designerSession } from "./appearance/designer/session.ts";
+import { designerProgress } from "./appearance/designer/progress.ts";
 import { screenFor, setupHolds } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
@@ -21,7 +31,8 @@ import { Shell } from "./Shell.tsx";
 import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { OpenSettings } from "./settings-close.ts";
-import { GetHelp, HelpProvider } from "./GetHelp.tsx";
+import { GetHelp } from "./GetHelp.tsx";
+import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
@@ -88,8 +99,30 @@ export function App({
   onUnreadCount?: ((count: number) => void) | undefined;
 }) {
   const state = useClawtrateState();
-  const { desktopUpdates } = useBridge();
-  const updated = useDesktopUpdateSnapshot(desktopUpdates, state.connection, info);
+  const bridge = useBridge();
+  const { desktopUpdates } = bridge;
+  // Only the window going away can interrupt Studio. Remember that fact once at next launch,
+  // never the question, its pictures or any subscription details.
+  useEffect(() => {
+    const studio = designerSession(bridge);
+    const key = "studio-interrupted";
+    if (readPreference(key) === "yes") {
+      writePreference(key, null);
+      designerProgress(studio).stopped();
+    }
+    const closing = (event: PageTransitionEvent) => {
+      const { asking, fromChat } = studio.get();
+      if (!event.persisted && asking && !fromChat) writePreference(key, "yes");
+    };
+    window.addEventListener("pagehide", closing);
+    return () => window.removeEventListener("pagehide", closing);
+  }, [bridge]);
+  const updated = useDesktopUpdateSnapshot(
+    desktopUpdates,
+    state.connection,
+    info,
+    state.engineUpdate,
+  );
   const [openSection, setOpenSection] = useState<SettingsSection | null>(null);
   const [atOpenClaw, setAtOpenClaw] = useState(false);
   // With Providers: the subscription whose page it opens on.
@@ -209,7 +242,21 @@ export function App({
   const lost = status !== "connected";
   const unsentHere = useUnsentHere();
   const waitingMessages = restartWaitingMessages(state, unsentHere);
-  const openUpdates = () => openSettings("updates");
+  const openUpdates = useCallback(() => openSettings("updates"), [openSettings]);
+  const railTop = useMemo(
+    () => (
+      <>
+        <Brand reading={updated} />
+        <UpdateButton
+          reading={updated}
+          waitingMessages={waitingMessages}
+          onOpenUpdates={openUpdates}
+          round
+        />
+      </>
+    ),
+    [updated, waitingMessages, openUpdates],
+  );
   // Settings' "Message" after a bot is moved onto the person's plan opens its conversation (#1657).
   const botLink = useRef<((botId: string) => void) | null>(null);
   const openBot = useCallback((botId: string) => {
@@ -302,17 +349,7 @@ export function App({
                       : {})}
                     info={info}
                     onUnreadCount={onUnreadCount}
-                    railTop={
-                      <>
-                        <Brand reading={updated} />
-                        <UpdateButton
-                          reading={updated}
-                          waitingMessages={waitingMessages}
-                          onOpenUpdates={openUpdates}
-                          round
-                        />
-                      </>
-                    }
+                    railTop={railTop}
                     onOpenSettings={openSettings}
                     settings={settings || null}
                     onCloseSettings={closeSettings}

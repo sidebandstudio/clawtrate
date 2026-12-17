@@ -5,13 +5,11 @@ import { previewInChrome } from "./page-preview.ts";
 import { deliver } from "./send-file.ts";
 import { defineTool, refuse, type ToolContext } from "./tool.ts";
 
-type Runtime = { frame: string; worker: string; react: string; preview: string };
-declare const __CLAWTRATE_PAGE_RUNTIME__: Runtime;
-async function runtime(): Promise<Runtime> {
-  if (typeof __CLAWTRATE_PAGE_RUNTIME__ !== "undefined") return __CLAWTRATE_PAGE_RUNTIME__;
-  // Running the development engine straight from TypeScript.
-  const entry = "../../pages/build.ts";
-  return (await import(/* @vite-ignore */ entry)).pageRuntime();
+import type { PageRuntime } from "./page-runtime.ts";
+
+let cachedRuntime: Promise<PageRuntime> | undefined;
+function runtime(): Promise<PageRuntime> {
+  return (cachedRuntime ??= import("./page-runtime.ts").then((mod) => mod.loadPageRuntime()));
 }
 
 const limit = 256 * 1024;

@@ -8,30 +8,28 @@ Code and assets brought into this repository from other projects, and the notice
 
 Source: https://github.com/openclaw/openclaw, versions 2026.10.6, 2026.11.13 and 2026.12.2. Licence: MIT.
 
-| File in this repository                                            | Ported from                                                                                                                                                        |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `packages/core/src/desktop.ts`                                     | `src/gateway/desktop/rfb-view-only-filter.ts (v2026.10.6)`                                                                                                         |
-| `packages/core/src/computer-node.ts`                               | `src/plugins/computer-use-registration.ts, ComputerScreenActionExecutor.swift, ScreenSnapshotService.swift (v2026.10.6)`                                           |
-| `packages/core/test/task-actions.test.ts`                          | `dist/session-method-scopes-base-CuhU2F_D.mjs write-scope rules (v2026.10.6)`                                                                                      |
-| `apps/desktop/test/fixtures/install-cli-6ea542f/install_node.sh`   | `scripts/install-cli.sh (install_node, v2026.11.13)`                                                                                                               |
-| `apps/desktop/test/fixtures/install-cli-6ea542f/prepare_tmpdir.sh` | `scripts/install-cli.sh (prepare_tmpdir, v2026.11.13)`                                                                                                             |
-| `packages/import/src/home.ts`                                      | `src/gateway/agent-list.ts, src/agents/agent-roster.ts, src/agents/agent-scope-config.ts (the gateway's own agent: resolveGatewayAgentSelectionState, v2026.10.6)` |
-| `packages/import/src/agent-id.ts`                                  | `packages/normalization-core/src/agent-id.ts (normalizeAgentId, commit 82cdef4)`                                                                                   |
-| `packages/import/src/transcript-tree.ts`                           | `src/config/sessions/transcript-tree.ts (active branch selection, commit 82cdef4)`                                                                                 |
-| `packages/import/src/schedules.ts`                                 | `src/cron/schedule-identity.ts, src/cron/stagger.ts, src/cron/store/paths.ts (schedule kinds and the live store, commit 82cdef4)`                                  |
-| `packages/import/src/identity.ts`                                  | `src/agents/identity-file.ts (IDENTITY.md line parsing, commit 82cdef4)`                                                                                           |
-| `packages/import/src/cold-archive.ts`                              | `src/config/sessions/session-cold-storage-codec.ts, session-cold-storage-chunks.ts, paths.ts (cold archive layout, chunk list and record checks, commit 82cdef4)`  |
-| `packages/import/src/chats.ts`                                     | `src/config/sessions/session-cold-storage-records.ts (where restored archive events go, commit 82cdef4)`                                                           |
-| `packages/import/src/session-key.ts`                               | `src/routing/session-key.ts, packages/session-url-contract/src/session-key.ts, src/config/sessions/paths.ts (chat keys and session ids, commit 82cdef4)`           |
-| `packages/import/src/file-chats.ts`                                | `src/config/sessions/paths.ts, legacy-store-inspection.ts, transcript-file-names.ts (older chat files, commit 82cdef4)`                                            |
-| `packages/import/test/openclaw-tables.ts`                          | `src/state/openclaw-state-schema.sql, src/state/openclaw-agent-schema.sql (table definitions, commit 82cdef4)`                                                     |
-| `packages/import/src/hermes/homes.ts`                              | `extensions/migrate-hermes/source.ts (where a Hermes home is, HERMES_HOME and the Windows folder, commit 82cdef4)`                                                 |
-| `packages/import/src/hermes/home.ts`                               | `extensions/migrate-hermes/source.ts (which profile is active, commit 82cdef4)`                                                                                    |
-| `packages/engine/src/tools/computer.ts`                            | `extensions/cua-computer/src/actions.ts (v2026.12.2)`                                                                                                              |
-| `apps/desktop/src/main/computer/driver.ts`                         | `CuaDriverHostCoordinator.swift and extensions/cua-computer/src/mcp-driver-client.ts (v2026.12.2)`                                                                 |
-| `apps/desktop/src/main/computer/mac.ts`                            | `extensions/cua-computer/src/commands.ts and mcp-driver-client.ts (v2026.12.2)`                                                                                    |
-| `apps/desktop/packaging/mac/console.m`                             | `MacDesktopAvailabilityPlatform.swift (v2026.12.2)`                                                                                                                |
-| `apps/desktop/packaging/computer.ts`                               | `scripts/stage-cua-driver-macos.sh (v2026.12.2)`                                                                                                                   |
+| File in this repository                    | Ported from                                                                                                                                                        |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `packages/core/src/desktop.ts`             | `src/gateway/desktop/rfb-view-only-filter.ts (v2026.10.6)`                                                                                                         |
+| `packages/core/src/computer-node.ts`       | `src/plugins/computer-use-registration.ts, ComputerScreenActionExecutor.swift, ScreenSnapshotService.swift (v2026.10.6)`                                           |
+| `packages/core/test/task-actions.test.ts`  | `dist/session-method-scopes-base-CuhU2F_D.mjs write-scope rules (v2026.10.6)`                                                                                      |
+| `packages/import/src/home.ts`              | `src/gateway/agent-list.ts, src/agents/agent-roster.ts, src/agents/agent-scope-config.ts (the gateway's own agent: resolveGatewayAgentSelectionState, v2026.10.6)` |
+| `packages/import/src/agent-id.ts`          | `packages/normalization-core/src/agent-id.ts (normalizeAgentId, commit 82cdef4)`                                                                                   |
+| `packages/import/src/transcript-tree.ts`   | `src/config/sessions/transcript-tree.ts (active branch selection, commit 82cdef4)`                                                                                 |
+| `packages/import/src/schedules.ts`         | `src/cron/schedule-identity.ts, src/cron/stagger.ts, src/cron/store/paths.ts (schedule kinds and the live store, commit 82cdef4)`                                  |
+| `packages/import/src/identity.ts`          | `src/agents/identity-file.ts (IDENTITY.md line parsing, commit 82cdef4)`                                                                                           |
+| `packages/import/src/cold-archive.ts`      | `src/config/sessions/session-cold-storage-codec.ts, session-cold-storage-chunks.ts, paths.ts (cold archive layout, chunk list and record checks, commit 82cdef4)`  |
+| `packages/import/src/chats.ts`             | `src/config/sessions/session-cold-storage-records.ts (where restored archive events go, commit 82cdef4)`                                                           |
+| `packages/import/src/session-key.ts`       | `src/routing/session-key.ts, packages/session-url-contract/src/session-key.ts, src/config/sessions/paths.ts (chat keys and session ids, commit 82cdef4)`           |
+| `packages/import/src/file-chats.ts`        | `src/config/sessions/paths.ts, legacy-store-inspection.ts, transcript-file-names.ts (older chat files, commit 82cdef4)`                                            |
+| `packages/import/test/openclaw-tables.ts`  | `src/state/openclaw-state-schema.sql, src/state/openclaw-agent-schema.sql (table definitions, commit 82cdef4)`                                                     |
+| `packages/import/src/hermes/homes.ts`      | `extensions/migrate-hermes/source.ts (where a Hermes home is, HERMES_HOME and the Windows folder, commit 82cdef4)`                                                 |
+| `packages/import/src/hermes/home.ts`       | `extensions/migrate-hermes/source.ts (which profile is active, commit 82cdef4)`                                                                                    |
+| `packages/engine/src/tools/computer.ts`    | `extensions/cua-computer/src/actions.ts (v2026.12.2)`                                                                                                              |
+| `apps/desktop/src/main/computer/driver.ts` | `CuaDriverHostCoordinator.swift and extensions/cua-computer/src/mcp-driver-client.ts (v2026.12.2)`                                                                 |
+| `apps/desktop/src/main/computer/mac.ts`    | `extensions/cua-computer/src/commands.ts and mcp-driver-client.ts (v2026.12.2)`                                                                                    |
+| `apps/desktop/packaging/mac/console.m`     | `MacDesktopAvailabilityPlatform.swift (v2026.12.2)`                                                                                                                |
+| `apps/desktop/packaging/computer.ts`       | `scripts/stage-cua-driver-macos.sh (v2026.12.2)`                                                                                                                   |
 
 ```text
 MIT License
@@ -96,8 +94,6 @@ Source: https://github.com/pingdotgg/t3code, commits 18d1c4db and c6ee9f78, and 
 
 | File in this repository                                                                  | Ported from                                                                                                                                                                                                                                                                                                       |
 | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/relay-protocol/src/register-proof.ts`                                          | `packages/shared/src/dpop.ts, infra/relay/src/auth/DpopProofs.ts (commit 18d1c4db)`                                                                                                                                                                                                                               |
-| `packages/relay-protocol/test/register-proof.test.ts`                                    | `packages/shared/src/dpop.test.ts, infra/relay/src/auth/DpopProofs.verifyAndConsume.test.ts (commit 18d1c4db)`                                                                                                                                                                                                    |
 | `apps/desktop/src/engine/login-path.ts`                                                  | `packages/shared/src/shell.ts, apps/server/src/os-jank.ts (reading PATH from the login shell, commit c1c461d0)`                                                                                                                                                                                                   |
 | `packages/core/src/task-names.ts`                                                        | `ThreadTitleRegenerationService.ts, threadTitleContext.ts (Copyright 2025 T3 Tools Inc.)`                                                                                                                                                                                                                         |
 | `packages/core/src/thread-link.ts`                                                       | `packages/shared/src/threadLinks.ts (a task's title as a link's text, commit e82da03f)`                                                                                                                                                                                                                           |
@@ -236,16 +232,6 @@ Source: https://github.com/openai/codex, tag rust-v0.171.0. Licence: Apache-2.0.
 ```text
 packages/agents/src/codex/protocol holds TypeScript types that Codex generates for its app-server protocol, copied unchanged from codex-rs/app-server-protocol/schema/typescript at tag rust-v0.171.0, with a first line naming the tag. Codex's LICENSE (Apache License 2.0) and NOTICE are copied beside them. They are types only: nothing of them is in a built app.
 ```
-
-### Cacophony test vectors
-
-Source: https://github.com/haskell-cryptography/cacophony, commit 8ee9d41e. Licence: Unlicense.
-
-| File in this repository                                  | Ported from                               |
-| -------------------------------------------------------- | ----------------------------------------- |
-| `packages/relay-protocol/test/vectors/cacophony-ik.json` | `vectors/cacophony.txt (commit 8ee9d41e)` |
-
-packages/relay-protocol/test/vectors/cacophony-ik.json holds the Noise_IK_25519_ChaChaPoly_SHA256 vectors from vectors/cacophony.txt. Cacophony is released into the public domain under the Unlicense; no notice is required, and the source is named as a courtesy.
 
 ### Hermes Agent
 

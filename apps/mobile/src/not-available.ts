@@ -29,4 +29,5 @@ export const notAvailable = (thing: string, error: unknown, plural = false): str
 export const NOT_YET = {
   limits: notAvailableWords("Limits", true),
   taskFiles: notAvailableWords("This task's files", true),
+  pushKinds: notAvailableWords("Choosing by kind"),
 } as const;

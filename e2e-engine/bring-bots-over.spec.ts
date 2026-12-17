@@ -28,8 +28,16 @@ async function missingProgress(page: Page) {
     ws.onMessage((message) => server.send(message));
     server.onMessage((message) => {
       if (typeof message === "string") {
-        const frame = JSON.parse(message) as { state?: { engineImport?: { id: string } } };
+        const frame = JSON.parse(message) as {
+          state?: { engineImport?: { id: string } };
+          patch?: { set?: { engineImport?: { id: string } } };
+        };
         if (frame.state?.engineImport !== undefined) return;
+        // A patch keeps the rest of what changed, so only the import's progress is left out.
+        if (frame.patch?.set?.engineImport !== undefined) {
+          delete frame.patch.set.engineImport;
+          return ws.send(JSON.stringify(frame));
+        }
       }
       ws.send(message);
     });
@@ -109,8 +117,8 @@ async function bringsBoth(
     await expect(page.getByTestId("first-run")).toHaveCount(0);
 
     const rail = page.getByTestId("bot-list");
-    await expect(rail.getByRole("button", { name: /^Pebble\b/ })).toBeVisible();
-    await expect(rail.getByRole("button", { name: /^Scout\b/ })).toBeVisible();
+    await expect(rail.getByRole("button", { name: /^Pebble(,|$)/ })).toBeVisible();
+    await expect(rail.getByRole("button", { name: /^Scout(,|$)/ })).toBeVisible();
     const transcript = page.getByTestId("transcript");
     await expect(transcript.getByText("Standup at ten.")).toBeVisible();
     const line = transcript.getByTestId("fresh-start");

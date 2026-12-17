@@ -250,6 +250,7 @@ import type {
   DiscoveryState,
   EngineAgent,
   EngineImport,
+  EngineUpdateState,
   EngineLine,
   MessageReaction,
   PairingRequest,
@@ -1059,6 +1060,7 @@ const connection = object<ConnectionState>()({
   requestedScopes: list(MAX_SCOPES, NAME),
   canWrite: FLAG,
   replyQuotes: FLAG,
+  pushKinds: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canAdmin: FLAG,
@@ -2128,6 +2130,37 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     chats: object<EngineImport["chats"]>()({ done: NUMBER, total: NUMBER }),
     messages: object<EngineImport["messages"]>()({ done: NUMBER }),
   }),
+  engineUpdate: union<EngineUpdateState, "phase">("phase")({
+    checking: object<Extract<EngineUpdateState, { phase: "checking" }>>()({ phase: ENUM }),
+    available: object<Extract<EngineUpdateState, { phase: "available" }>>()({
+      phase: ENUM,
+      current: NAME,
+      newest: NAME,
+    }),
+    current: object<Extract<EngineUpdateState, { phase: "current" }>>()({
+      phase: ENUM,
+      current: NAME,
+      asked: FLAG,
+    }),
+    waiting: object<Extract<EngineUpdateState, { phase: "waiting" }>>()({ phase: ENUM }),
+    updating: object<Extract<EngineUpdateState, { phase: "updating" }>>()({ phase: ENUM }),
+    restarting: object<Extract<EngineUpdateState, { phase: "restarting" }>>()({ phase: ENUM }),
+    updated: object<Extract<EngineUpdateState, { phase: "updated" }>>()({
+      phase: ENUM,
+      from: NAME,
+      to: NAME,
+      atNextStart: FLAG,
+    }),
+    "rolled-back": object<Extract<EngineUpdateState, { phase: "rolled-back" }>>()({
+      phase: ENUM,
+      version: NAME,
+    }),
+    failed: object<Extract<EngineUpdateState, { phase: "failed" }>>()({
+      phase: ENUM,
+      reason: ENUM,
+      asked: FLAG,
+    }),
+  }),
   showChannelChats: FLAG,
   showOtherToolSessions: FLAG,
   showGatewayBot: FLAG,
@@ -2157,25 +2190,19 @@ export const STATE: Bound = flagged<ClawtrateState>()({
 });
 /** The listed-tasks pool, applied over the whole state. */
 const STATE_POOLS = { tasks: MAX_LISTED_TASKS };
+const STATE_ROOT: Bound = { kind: "list", max: 1, item: STATE, pools: STATE_POOLS };
 
 // Enforcing and the totals ------------------------------------------------------------
 
 /** Bring state written by the client within its bounds. Unchanged parts are not walked again. */
 export function enforceState(state: ClawtrateState): ClawtrateState {
-  return enforce({ kind: "list", max: 1, item: STATE, pools: STATE_POOLS }, [
-    state,
-  ])[0] as ClawtrateState;
+  return enforce(STATE_ROOT, [state])[0] as ClawtrateState;
 }
 
 /** The most JSON characters one task's transcript can take. */
 export const WORST_TASK_CHARS = worstCase(TRANSCRIPT);
 /** The most JSON characters the whole state can take: every followed task, the lists and the rest. */
-export const WORST_STATE_CHARS = worstCase({
-  kind: "list",
-  max: 1,
-  item: STATE,
-  pools: STATE_POOLS,
-});
+export const WORST_STATE_CHARS = worstCase(STATE_ROOT);
 /** The most one viewer's snapshot can take: the state with only that viewer's open tasks. */
 export function worstViewerChars(openTasks: number): number {
   return (

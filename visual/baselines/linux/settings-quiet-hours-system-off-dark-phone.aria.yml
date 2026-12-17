@@ -16,6 +16,10 @@
   - text: Stops a turn started on this device when it runs this long.
   - spinbutton "Turn time limit minutes": "50"
   - heading "Notifications" [level=4]
+  - text: Notifications on this Mac
+  - button "About Notifications on this Mac"
+  - text: System alerts for every bot and task.
+  - switch "Notifications on this Mac" [checked]
   - text: Quiet hours
   - button "About Quiet hours"
   - text: No notifications on this device between two times.

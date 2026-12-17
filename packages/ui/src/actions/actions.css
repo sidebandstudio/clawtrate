@@ -70,6 +70,7 @@
   color: var(--text);
 }
 
+.action-what > .clawtrate-mark,
 .action-what > .icon,
 .action-what > .glyph {
   flex: none;
@@ -82,6 +83,25 @@
   width: 12px;
   height: 12px;
   margin: 2px;
+}
+
+/* Clawtrate's mark on its own tool rows (ClawtrateMark.tsx): still, tinted toward the accent, its
+   baton a shade lighter. The live line draws it moving (conversation.css, "The tool row"). */
+.clawtrate-mark {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  color: color-mix(in srgb, var(--text-faint) 61%, var(--accent));
+}
+
+.clawtrate-mark > .claw {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.clawtrate-mark .baton {
+  fill: var(--text-muted);
 }
 
 .action-object {
@@ -266,6 +286,11 @@
 .step-node .icon {
   width: 15px;
   height: 15px;
+}
+
+.step-node > .clawtrate-mark {
+  width: 16px;
+  height: 16px;
 }
 
 .step-title {
@@ -602,6 +627,7 @@
     display: inline;
   }
 
+  .action-sentence .action-what > .clawtrate-mark,
   .action-sentence .action-what > .icon,
   .action-sentence .action-what > .glyph {
     display: inline-block;

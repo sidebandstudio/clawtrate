@@ -30,7 +30,7 @@ const transcript = (page: Page) => page.getByTestId("transcript");
 const said = (page: Page, words: string) => transcript(page).getByText(words, { exact: true });
 const userRows = (page: Page) => transcript(page).locator('.msg[data-role="user"]');
 const botRow = (page: Page, bot: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}\\b`) });
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}(,|$)`) });
 
 /** The bot's main conversation, opened from its row. */
 async function openMain(page: Page, bot: string, url = own.url): Promise<void> {
@@ -473,12 +473,7 @@ test("F-726: a bot asked for a new bot in another of its tasks makes none, and t
 }) => {
   await seedBot(own.url, "Chiffchaff");
   await openMain(page, "Chiffchaff");
-  // New task is the open bot's, at the head of its tasks.
-  await expect(page.getByTestId("new-task-row")).toHaveAttribute(
-    "title",
-    /^New task for Chiffchaff /,
-  );
-  await page.getByTestId("new-task-row").click();
+  await page.getByRole("button", { name: "New task with Chiffchaff", exact: true }).click();
   const current = page
     .getByRole("list", { name: "Chiffchaff's tasks" })
     .locator('[data-testid="task"][aria-current="true"]');
@@ -695,9 +690,7 @@ test("F-282: #666 #743 the agent's copy of a message has the engine's note ahead
   await expect(said(page, HELLO)).toHaveCount(2);
 
   // A task's first message, from New task and from Start as new task, has the note too.
-  // New task is the open bot's, at the head of its tasks.
-  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", /^New task for Twite /);
-  await page.getByTestId("new-task-row").click();
+  await page.getByRole("button", { name: "New task with Twite", exact: true }).click();
   await expect(
     page
       .getByRole("list", { name: "Twite's tasks" })

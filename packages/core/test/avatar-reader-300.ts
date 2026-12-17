@@ -273,7 +273,9 @@ function choiceText(chunk: PngChunk): string | null {
 
 /** What a PNG data URL from the gateway is: someone's own picture, a creature, or not a picture to show. */
 type PictureRead =
-  { kind: "plain" } | { kind: "creature"; choice: AvatarChoice } | { kind: "invalid" };
+  | { kind: "plain" }
+  | { kind: "creature"; choice: AvatarChoice }
+  | { kind: "invalid" };
 
 type ReadPng = { read: PictureRead; bytes: Uint8Array; chunks: PngChunk[] };
 

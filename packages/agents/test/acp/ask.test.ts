@@ -110,7 +110,7 @@ describe("F-777: a question of an agent that speaks ACP", () => {
   });
 
   it.each(["agent_thought_chunk", "agent_message_chunk"])(
-    "reports the first %s once and discards thinking",
+    "F-787: reports the first %s once and discards thinking",
     async (sessionUpdate) => {
       const { asking, acp } = adapter();
       const first = vi.fn();
@@ -136,7 +136,7 @@ describe("F-777: a question of an agent that speaks ACP", () => {
     },
   );
 
-  it("drops a partial answer when the program exits before ending the turn", async () => {
+  it("F-787: drops a partial answer when the program exits before ending the turn", async () => {
     const { asking, acp } = adapter();
     const asked = asking.askOnce!(input);
     await prompted(acp);
@@ -145,7 +145,7 @@ describe("F-777: a question of an agent that speaks ACP", () => {
     expect(await asked).toEqual({ failure: { kind: "incomplete" } });
   });
 
-  it("refuses a reply too large to keep", async () => {
+  it("F-787: refuses a reply too large to keep", async () => {
     const { asking, acp } = adapter();
     const asked = asking.askOnce!(input);
     const prompt = await prompted(acp);
@@ -154,7 +154,7 @@ describe("F-777: a question of an agent that speaks ACP", () => {
     expect(await asked).toEqual({ failure: { kind: "answer_too_long" } });
   });
 
-  it("stops the program even while it is opening the conversation", async () => {
+  it("F-787: stops the program even while it is opening the conversation", async () => {
     const { asking, acp } = adapter();
     acp.on("session/new", undefined);
     const stop = new AbortController();
@@ -240,7 +240,7 @@ describe("F-777: a question of an agent that speaks ACP", () => {
     await expect(asking.askOnce!(input)).resolves.toEqual({ failure: { kind: "not_signed_in" } });
   });
 
-  it("recognises the agent's own request limit only from the prompt response", async () => {
+  it("F-787: recognises the agent's own request limit only from the prompt response", async () => {
     const { asking, acp } = adapter();
     const asked = asking.askOnce!(input);
     const prompt = await prompted(acp);

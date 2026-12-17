@@ -351,7 +351,22 @@ export function claudeAskCall(
   executable: string,
   options: { readonly managedToolServers: boolean; readonly saveless: boolean },
 ): ProgramCall {
-  const stdin = askPrompt(input.prompt, input.schema);
+  const prompt = askPrompt(input.prompt, input.schema, input.images);
+  const stdin = input.images
+    ? JSON.stringify({
+        type: "user",
+        message: {
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            ...input.images.map((data) => ({
+              type: "image",
+              source: { type: "base64", media_type: "image/png", data },
+            })),
+          ],
+        },
+      }) + "\n"
+    : prompt;
   return claudePrintCall(input, executable, options, input.model, stdin);
 }
 
@@ -367,6 +382,7 @@ function claudePrintCall(
     command: executable,
     args: [
       "-p",
+      ...(question?.images ? ["--input-format", "stream-json"] : []),
       "--output-format",
       ...(question ? ["stream-json", "--verbose", "--include-partial-messages"] : ["json"]),
       "--model",

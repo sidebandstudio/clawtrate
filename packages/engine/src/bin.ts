@@ -4,13 +4,13 @@
 // when its standard input ends or it is asked to stop.
 // `clawtrate-engine serve`, `pair`, `status`, `sharing off`, `tunnel on|off` and `lan on|off`: the engine with no
 // app (`serve.ts`). `clawtrate-engine service install`, `uninstall` and `status`: `serve` kept
-// running (`service.ts`). `clawtrate-engine update [--back]`: a packaged engine brought to the newest
-// release, or back to the one before (`update.ts`). `clawtrate-engine work`: this computer as a
+// running (`service.ts`). `clawtrate-engine update [--back | --check]`: a packaged engine brought to
+// the newest release, back to the one before, or only told whether there is a newer one (`update.ts`). `clawtrate-engine work`: this computer as a
 // machine another engine's bots work on (`work.ts`). `clawtrate-engine --version` (or `version`): the
 // engine's version, the wire's protocol and the record's schema, with `--json` as one JSON object.
 import { createReadStream } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { isatty } from "node:tty";
 import { parseArgs } from "node:util";
@@ -32,7 +32,13 @@ import {
   runTunnelOff,
   runTunnelOn,
 } from "./serve.ts";
-import { runBounded, runService, type ServiceStarter } from "./service.ts";
+import {
+  runBounded,
+  runService,
+  serviceStateOf,
+  stableProgram,
+  type ServiceStarter,
+} from "./service.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
@@ -41,6 +47,7 @@ import { findOpenssl } from "./lan/key.ts";
 import type { LanSetUp } from "./lan/lan.ts";
 import { PORT_TAKEN_EXIT, PortTakenError, startEngine, type Engine } from "./start.ts";
 import { runUpdate, UPDATE_FEED } from "./update.ts";
+import { updateStarter, type StartUpdate } from "./update-calls.ts";
 import { runWorkCommand } from "./work.ts";
 import { UPDATE_KEYS } from "./update-keys.ts";
 import { DEFAULT_FEED, ENGINE_FEED, ENGINE_TEAM_ID, ENGINE_VERSION } from "./version.ts";
@@ -130,6 +137,8 @@ export interface RunEngineOptions {
   lan?: LanSetUp;
   /** The person's Trash, where a bot deleted for good goes; without it, its folder is deleted. */
   trash?: TrashPlace;
+  /** What starts the engine's own update outside its service (`update-calls.ts`). */
+  update?: StartUpdate;
 }
 
 export interface RunningEngine {
@@ -142,7 +151,7 @@ export interface RunningEngine {
 export async function runEngine(options: RunEngineOptions): Promise<RunningEngine> {
   const { home, secretFd } = parseEngineArgs(options.argv);
   const ownerSecret = await readSecret(secretFd);
-  const { agents, env, importFrom, stdin, computer, pushUrl, lan, trash } = options;
+  const { agents, env, importFrom, stdin, computer, pushUrl, lan, trash, update } = options;
   const engine = await startEngine({
     home,
     ownerSecret,
@@ -153,6 +162,7 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
     ...(pushUrl === undefined ? {} : { pushUrl }),
     ...(lan && { lan }),
     ...(trash && { trash }),
+    ...(update && { update }),
   });
   const { port, engineId } = engine;
   options.stdout.write(`${JSON.stringify({ port, engineId })}\n`);
@@ -196,6 +206,16 @@ const realLan = (platform: NodeJS.Platform): LanSetUp => ({
   platform,
 });
 
+/** The version folders of a packaged engine this program runs from, as `current` names it. */
+const ownProgramRoot = (): string | undefined =>
+  stableProgram(process.execPath, import.meta.filename).current
+    ? dirname(dirname(dirname(import.meta.filename)))
+    : undefined;
+
+/** This program's own `update`, run outside the engine's service by `engine.update`. */
+const ownUpdate = (): StartUpdate =>
+  updateStarter(process.execPath, import.meta.filename, process.platform);
+
 /** `serve`, `pair`, `status` or `sharing off`, run for the person at this computer. */
 async function personCommand(command: string, argv: readonly string[]): Promise<void> {
   const { platform } = process;
@@ -220,15 +240,28 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       personHome,
       platform,
       setUp: { start: spawnSetUpProgram, home: personHome },
+      update: ownUpdate(),
       stdout,
       stop: stop.signal,
+      ...(ownProgramRoot() === undefined ? {} : { programRoot: ownProgramRoot()! }),
       ...(process.geteuid === undefined ? {} : { euid: process.geteuid() }),
     }).catch(fail);
     await closed.catch(fail);
   } else if (command === "pair") {
     await runPair({ argv, personHome, platform, stdout }).catch(fail);
   } else if (command === "status") {
-    process.exit(await runStatus({ argv, personHome, platform, stdout }).catch(fail));
+    // When no engine answers, whether its service is installed and down, read only.
+    const serviceState = (home: string) =>
+      serviceStateOf(
+        {
+          platform,
+          unitFolder: unitFolderOf(platform, personHome),
+          uid: process.getuid?.() ?? -1,
+          starter: systemStarter,
+        },
+        home,
+      );
+    process.exit(await runStatus({ argv, personHome, platform, stdout, serviceState }).catch(fail));
   } else if (command === "tunnel" && argv[0] === "on") {
     await runTunnelOn({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
   } else if (command === "lan" && argv[0] === "on") {
@@ -286,11 +319,16 @@ async function serviceCommand(argv: readonly string[]): Promise<void> {
 }
 
 /**
- * `update [--back]`. The feed's address and its keys are the build's constants, and the fetch is
+ * `update [--back | --check]`. The feed's address and its keys are the build's constants, and the fetch is
  * Node's own: nothing in the arguments or the environment can name another.
  */
+/** What a signal ignored does: nothing. */
+const ignoreSignal = (): void => {};
+
 async function updateCommand(argv: readonly string[]): Promise<void> {
   const { platform, arch } = process;
+  // A terminal closed meanwhile makes each write to it fail: the update goes on, saying nothing.
+  process.stdout.on("error", () => {});
   await runUpdate({
     argv,
     platform,
@@ -299,6 +337,7 @@ async function updateCommand(argv: readonly string[]): Promise<void> {
     node: process.execPath,
     entry: import.meta.filename,
     version: ENGINE_VERSION,
+    schema: SCHEMA_VERSION,
     team: ENGINE_TEAM_ID,
     feed: UPDATE_FEED,
     keys: UPDATE_KEYS,
@@ -311,6 +350,13 @@ async function updateCommand(argv: readonly string[]): Promise<void> {
     },
     ask: (home) => askControl(home, { request: "status" }, platform),
     stdout: process.stdout,
+    // A closed terminal or Ctrl-C mid-switch is ignored until the switch has ended either way.
+    critical: (on) => {
+      for (const signal of ["SIGHUP", "SIGINT"] as const) {
+        if (on) process.on(signal, ignoreSignal);
+        else process.off(signal, ignoreSignal);
+      }
+    },
   }).catch(failFor(argv));
   process.exit(0);
 }
@@ -386,6 +432,7 @@ async function main(): Promise<void> {
     ...realEngineOptions(process.env),
     // As `serve` has it: the owner's app turns it on from its own socket.
     lan: realLan(process.platform),
+    update: ownUpdate(),
     stdin: process.stdin,
     stdout: process.stdout,
   }));

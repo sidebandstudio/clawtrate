@@ -63,6 +63,7 @@ import { loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
 import { OutcomeUnknownError } from "./errors.ts";
 import { createBotPictures, type PictureRead } from "./pictures.ts";
+import { createEngineUpdates, type EngineUpdates } from "./engine-update.ts";
 import { keepRoutines } from "./commands/routines.ts";
 import { createRequests, NOT_CONNECTED, type Committed, type Went } from "./requests.ts";
 import { decodeServerFrame, OPEN, type EngineSocket } from "./socket.ts";
@@ -238,6 +239,8 @@ export interface EngineClient extends HostClient {
    * that holds `manage`, while it is connected; what it returns stops that.
    */
   onBotPurged(listener: (purged: BotPurged) => void): () => void;
+  /** The engine's own update from the app, as `engineUpdate` in the state shows it. */
+  readonly engineUpdate: EngineUpdates;
 }
 
 /** Sent, in the chat or still on its way: never given back (`unansweredSend`). */
@@ -274,7 +277,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** Whether this client speaks for a device session, not the owner. */
   const device = !("credential" in options);
   const store = createStore<ClawtrateState>(initialState);
-  const hideOwn = (text: string) => withoutOwn(text, credential);
+  const makeHide = (secret: string | null) =>
+    secret ? (text: string) => withoutOwn(text, secret) : (text: string) => text;
+  let hideOwn = makeHide(credential);
   const hideOwnExcerpt = (text: string) => excerptWithoutOwn(text, credential);
   const shownPreview = (task: ShellTask) => {
     const preview = hideOwnExcerpt(task.preview);
@@ -364,6 +369,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         return { ...state, bots };
       }),
   );
+
+  const updates = createEngineUpdates({
+    store,
+    call: (kind, payload) => client.call(kind, payload),
+    clock,
+  });
 
   const setTranscript = (taskId: string, transcript: Transcript | undefined) =>
     update((state) => {
@@ -462,6 +473,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           pair = null;
           credential = frame.device.token;
           deviceId = frame.device.id;
+          hideOwn = makeHide(credential);
           options.onPaired({ ...frame.device });
         }
         ready = true;
@@ -485,6 +497,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // What waits goes again before anything sees the connection, so a request a listener of
         // the connected state makes is sent once, never again with it.
         requests.resend(send, frame.replyQuotes === true);
+        updates.welcomed(frame.startId, frame.version);
         // Connected, and in the same state each task followed behind until its follow on this
         // connection is answered: nothing reads it as in sync in between.
         update((state) => {
@@ -771,6 +784,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
 
   /** Another engine at the same address: nothing held of the old one stays, or is sent to it. */
   const forgetEngine = () => {
+    updates.forget();
     requests.forget();
     for (const wait of reaching) wait.fail(new OutcomeUnknownError());
     reaching.clear();
@@ -826,7 +840,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     async connect({ url, token, engineId: expected }: ConnectOptions) {
       if (reconnect) close();
       else drop();
-      if (token) credential = token;
+      if (token) {
+        credential = token;
+        hideOwn = makeHide(credential);
+      }
       const target = store.get().connection.target + 1;
       // A new address is another engine unless the host says it is the same one this client last
       // let in (its port changed): then what is held stays, until a welcome says otherwise.
@@ -883,6 +900,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       openSocket();
     },
     disconnect() {
+      updates.forget();
       close();
       verified = false;
       address = null;
@@ -1066,7 +1084,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (held?.messages[0]?.id === before) setRecord(taskId, withEarlier(held, page));
     },
     record: (taskId) => records.get(taskId),
-    hideOwn,
+    get hideOwn() {
+      return hideOwn;
+    },
     hideOwnExcerpt,
     bot: (botId) => bots.find((bot) => bot.id === botId),
     subscriptions: () => subscriptions,
@@ -1083,6 +1103,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       purgedListeners.add(listener);
       return () => purgedListeners.delete(listener);
     },
+    engineUpdate: updates,
   };
 
   /** Each followed task starts again as loading, as on another engine. */

@@ -8,7 +8,7 @@
 // the reason the Codex adapter keeps (packages/agents/test/codex/failed-tool.test.ts); a failed
 // make_bot outside Otto's main chat offers to open it (packages/core/src/main-conversation.ts).
 import { test, type Locator, type Page } from "@playwright/test";
-import type { ClawtrateState, StepRead, Transcript } from "../packages/core/src/index.ts";
+import type { ClawtrateState, Step, StepRead, Transcript } from "../packages/core/src/index.ts";
 import type { Message, RequestAction, Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
 import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts";
 import { withoutOwn, type TaskRecord } from "../packages/engine-client/src/fold/record.ts";
@@ -106,8 +106,15 @@ async function rawRead(held: TaskRecord): Promise<StepRead | null> {
 }
 
 /** Otto's disk task as the engine folds the record, with Raw answered as the engine client reads it. */
-async function onTurn(page: Page, held: TaskRecord, commands: "show" | "hide" = "show") {
-  await openFixture(page, `${OPEN}${commands === "show" ? "&commands=show" : ""}`);
+async function onTurn(
+  page: Page,
+  held: TaskRecord,
+  commands: "show" | "hide" = "show",
+  theme: "dark" | "light" = "dark",
+  given: Given = {},
+  extra = "",
+) {
+  await openFixture(page, `${OPEN}${commands === "show" ? "&commands=show" : ""}${extra}`, theme);
   await onEngine(page);
   const raw = await rawRead(held);
   await page.evaluate((raw) => {
@@ -117,12 +124,26 @@ async function onTurn(page: Page, held: TaskRecord, commands: "show" | "hide" = 
     fixture.invoke = async (command: unknown) =>
       (command as { type: string }).type === "readStepRaw" ? raw : invoke(command);
   }, raw);
-  await turnIs(page, held);
+  await turnIs(page, held, given);
 }
 
+/**
+ * What a step carries beyond the engine's record, by its call's id. The engine sends no arguments
+ * or result for a call of its own tools yet; a scene that needs them gives them here, as the
+ * engine field that will carry them would.
+ */
+type Given = Record<string, Pick<Step, "args"> | Pick<Step, "result">>;
+
 /** The task's transcript as the engine folds the record, the turn running or ended. */
-async function turnIs(page: Page, held: TaskRecord) {
-  const folded = transcriptOf(TASK, { ...held, task: { botId: "otto" } as TaskRecord["task"] }, AT);
+async function turnIs(page: Page, held: TaskRecord, given: Given = {}) {
+  const record = transcriptOf(TASK, { ...held, task: { botId: "otto" } as TaskRecord["task"] }, AT);
+  const folded = {
+    ...record,
+    runs: record.runs.map((run) => ({
+      ...run,
+      steps: run.steps.map((step) => ({ ...step, ...given[step.toolCallId ?? ""] })),
+    })),
+  };
   await page.evaluate(
     ({ task, folded }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
@@ -466,3 +487,367 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
   });
 }
+
+/** The first turn stopped during a read. Its next attempt is still running. */
+function ownCalls(): TaskRecord {
+  const held = record(false);
+  const first: Turn = {
+    ...held.turns[0]!,
+    status: "stopped",
+    canSteer: false,
+    endedAt: AT - 40_000,
+  };
+  const next = {
+    ...held.turns[0]!,
+    id: "turn-2",
+    messageId: "again",
+    createdAt: AT - 20_000,
+    startedAt: AT - 19_000,
+  };
+  const read: WorkItem = {
+    ...held.items[0]!,
+    id: "read",
+    kind: "tool_call",
+    title: "clawtrate: read_task",
+    detail: "The task has three messages.",
+  };
+  return {
+    ...held,
+    messages: [
+      { ...held.messages[0]!, text: "Check the notes from my other tasks." },
+      message({
+        id: "again",
+        role: "person",
+        text: "Try the last task again.",
+        ordinal: 2,
+        createdAt: next.createdAt,
+      }),
+    ],
+    turns: [first, next],
+    items: [
+      read,
+      { ...read, id: "future", title: "clawtrate: future_tool", ordinal: 2 },
+      { ...held.items[0]!, ordinal: 3 },
+      {
+        ...read,
+        id: "failed",
+        ordinal: 4,
+        title: "mcp__clawtrate__read_task",
+        status: "failed",
+        detail: "Task not found.",
+      },
+      { ...read, id: "stopped", ordinal: 5, status: "interrupted", detail: null },
+      {
+        ...read,
+        id: "running",
+        turnId: next.id,
+        title: "mcp__clawtrate__read_task",
+        status: "running",
+        detail: null,
+        startedAt: AT - 7_000,
+      },
+    ],
+  };
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  for (const theme of ["dark", "light"] as const) {
+    if (size.phone && theme === "light") continue;
+    test.describe(`Tool marks at ${size.name} in ${theme}`, () => {
+      test.use(contextFor(size, theme));
+      test("only the engine's tool rows carry the mark, in all four states", async ({ page }) => {
+        await onTurn(page, ownCalls(), "show", theme);
+        const summary = (id: string) => transcript(page).locator(`[data-call="${id}"] > summary`);
+        for (const [id, label] of [
+          ["read", "Read a task"],
+          ["future", "Used a tool"],
+          ["failed", "Failed to read a task"],
+          ["stopped", "Stopped reading a task"],
+          ["running", "Reading a task"],
+        ] as const) {
+          const row = summary(id);
+          await expect(row.getByRole("img", { name: "Clawtrate" })).toBeVisible();
+          await expect(row.locator(".action-object")).toHaveText(label);
+          await expect(row).toHaveAccessibleName(new RegExp(`^${label} · Clawtrate(,|$)`));
+        }
+        await expect(summary("failed")).toHaveText("Failed to read a task Task not found.");
+        await expect(summary("stopped")).toHaveText("Stopped reading a task");
+        await expect(summary("running").locator(".action-elapsed")).toHaveText("0:07");
+        const live = transcript(page).getByTestId("status-line");
+        // The running read is drawn as its tool row: its first action, so no count yet.
+        await expect(live).toHaveAttribute("data-tool", "clawtrate");
+        await expect(live.getByTestId("status-phrase")).toHaveText("Reading a task");
+        await expect(live.getByTestId("status-actions")).toHaveCount(0);
+        await expect(live.locator(".status-elapsed")).toHaveText("0:19");
+        const ordinary = summary("read-instructions");
+        await expect(ordinary.locator(".clawtrate-mark")).toHaveCount(0);
+        await expect(ordinary).toHaveAccessibleName("Ran cat AGENTS.md, done");
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(
+          `engine-action-card-tool-marks-${theme}-${size.name}.png`,
+        );
+        await summary("read").click();
+        await expect(transcript(page).getByRole("tabpanel")).toContainText(
+          "The task has three messages.",
+        );
+        await transcript(page).getByRole("tab", { name: "Raw" }).click();
+        await expect(transcript(page).getByRole("tabpanel")).toContainText("clawtrate: read_task");
+      });
+    });
+  }
+}
+
+/**
+ * A turn of the engine's own tools, still running: it read one of Otto's tasks, which its result
+ * names, and is rendering a page, which its arguments name. With `ended`, the render is done and a
+ * command runs after it; with `finished`, the turn is over.
+ */
+function titledTools(after: "rendering" | "ended" | "finished" = "rendering"): {
+  held: TaskRecord;
+  given: Given;
+} {
+  const held = record(after === "finished");
+  // A finished turn ended just now, half a second before the page's held clock, so its line fades.
+  const turn: Turn = {
+    ...held.turns[0]!,
+    startedAt: AT - 4_000,
+    ...(after === "finished" ? { endedAt: AT + 500 } : {}),
+  };
+  const read: WorkItem = {
+    ...held.items[0]!,
+    id: "read",
+    kind: "tool_call",
+    title: "mcp__clawtrate__read_task",
+    detail: null,
+    startedAt: AT - 3_500,
+  };
+  const render: WorkItem = {
+    ...read,
+    id: "render",
+    ordinal: 2,
+    title: "mcp__clawtrate__render_page",
+    status: after === "rendering" ? "running" : "completed",
+    startedAt: AT - 2_000,
+  };
+  const then: WorkItem = {
+    ...held.items[0]!,
+    id: "count-lines",
+    ordinal: 3,
+    title: "wc -l tides.csv",
+    status: after === "ended" ? "running" : "completed",
+    detail: null,
+    startedAt: AT - 500,
+  };
+  const result = JSON.stringify({ id: "t-7", title: "Harbour notes", messages: [] });
+  return {
+    held: {
+      ...held,
+      messages: [{ ...held.messages[0]!, text: "Put tonight's tide times on a page." }],
+      turns: [turn],
+      items: after === "rendering" ? [read, render] : [read, render, then],
+    },
+    given: {
+      read: { result: { text: result, totalChars: result.length } },
+      render: { args: { title: "Tide tables" } },
+    },
+  };
+}
+
+const statusLine = (page: Page) => transcript(page).getByTestId("status-line");
+
+for (const [size, theme] of [
+  [SIZES.find(({ name }) => name === "1440")!, "dark"],
+  [SIZES.find(({ name }) => name === "1440")!, "light"],
+  [SIZES.find(({ name }) => name === "phone")!, "dark"],
+] as const) {
+  test.describe(`A Clawtrate tool row at ${size.name} in ${theme}`, () => {
+    test.use(contextFor(size, theme));
+    test("the live line of a running Clawtrate tool is its row: the mark, the verb and title, the pill; a finished one keeps its title", async ({
+      page,
+    }) => {
+      const { held, given } = titledTools();
+      await onTurn(page, held, "show", theme, given);
+      const line = statusLine(page);
+      await expect(line).toHaveAttribute("data-tool", "clawtrate");
+      // The mark stands where the bot was; the bot stays named in the line and in the list.
+      await expect(line.locator(".clawtrate-mark[data-live]")).toBeVisible();
+      await expect(line.locator(".presence")).toHaveCount(0);
+      await expect(line.getByTestId("status-phrase")).toHaveText("Rendering “Tide tables”");
+      await expect(line).toHaveAccessibleName(
+        "Otto, working: Rendering “Tide tables”. Show the action.",
+      );
+      // The second action: the count joins the time in the pill.
+      await expect(line.locator(".status-meter")).toHaveText("2 actions0:04");
+      await expect(
+        page.getByRole("button", {
+          name: "Otto, Disk almost full on the media box. Show details.",
+        }),
+      ).toBeVisible();
+      if (!size.phone)
+        await expect(
+          page.getByTestId("bot-list").getByRole("button", { name: /^Otto, working/ }),
+        ).toBeVisible();
+      const summary = (id: string) => transcript(page).locator(`[data-call="${id}"] > summary`);
+      await expect(summary("read").locator(".action-object")).toHaveText(
+        "Read task “Harbour notes”",
+      );
+      await expect(summary("read").getByRole("img", { name: "Clawtrate" })).toBeVisible();
+      await expect(summary("render").locator(".action-object")).toHaveText(
+        "Rendering “Tide tables”",
+      );
+      // At phone width the pill goes under the words, at the words' start. Measured where the
+      // words have risen in: their rise is finished, not waited out.
+      await line.evaluate((element) => {
+        for (const animation of element.getAnimations({ subtree: true }))
+          if ((animation as CSSAnimation).animationName === "phrase-in") animation.finish();
+      });
+      const words = await line.getByTestId("status-phrase").boundingBox();
+      const pill = await line.locator(".status-meter").boundingBox();
+      if (size.phone) {
+        expect(pill!.y).toBeGreaterThanOrEqual(words!.y + words!.height);
+        expect(Math.abs(pill!.x - words!.x)).toBeLessThanOrEqual(1);
+      } else {
+        expect(Math.abs(pill!.y + pill!.height / 2 - (words!.y + words!.height / 2))).toBeLessThan(
+          2,
+        );
+      }
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-tool-row-${theme}-${size.name}.png`);
+    });
+  });
+}
+
+/** Each animation running inside the status line: its name and the properties it moves. */
+const motionIn = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('[data-testid="status-line"]')].flatMap((line) =>
+      line.getAnimations({ subtree: true }).map((animation) => ({
+        name: (animation as CSSAnimation).animationName,
+        moves: [
+          ...new Set(
+            (animation.effect as KeyframeEffect)
+              .getKeyframes()
+              .flatMap((frame) =>
+                Object.keys(frame).filter(
+                  (key) => !["offset", "computedOffset", "easing", "composite"].includes(key),
+                ),
+              ),
+          ),
+        ].sort(),
+      })),
+    ),
+  );
+
+const PRISM = [
+  "tool-breathe",
+  "tool-counter",
+  "tool-reflect",
+  "tool-ripple",
+  "tool-slide",
+  "tool-wave",
+];
+
+for (const rate of [6, 30]) {
+  test.describe(`The tool row's motion at ${rate}x CPU throttle`, () => {
+    test.use(
+      contextFor(
+        SIZES.find(({ name }) => name === "1440")!,
+        "dark",
+      ),
+    );
+
+    test("the baton, the ripple and the light run while the tool runs, by transform and opacity alone, and stop when it ends", async ({
+      page,
+    }) => {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      await page.clock.install({ time: NOW });
+      const { held, given } = titledTools();
+      await onTurn(page, held, "show", "dark", given);
+      await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
+      await expect(statusLine(page)).toHaveAttribute("data-tool", "clawtrate");
+      const running = await motionIn(page);
+      expect(
+        [...new Set(running.map(({ name }) => name))].filter((n) => n.startsWith("tool-")).sort(),
+      ).toEqual(PRISM);
+      for (const { name, moves } of running)
+        expect(
+          moves.every((move) => move === "transform" || move === "opacity"),
+          `${name} moves ${moves}`,
+        ).toBe(true);
+      // The render ends and a command runs: the bot is back at its desk, and nothing of the
+      // light is left.
+      const ended = titledTools("ended");
+      await turnIs(page, ended.held, ended.given);
+      await expect(statusLine(page)).not.toHaveAttribute("data-tool");
+      await expect(statusLine(page).locator(".presence")).toBeVisible();
+      await expect(statusLine(page).locator(".status-sweep")).toHaveCount(0);
+      expect((await motionIn(page)).filter(({ name }) => name.startsWith("tool-"))).toEqual([]);
+      // The turn ends: its line fades on the page's clock, held until the clock runs, in steps so
+      // its frames run, and then it is gone.
+      const finished = titledTools("finished");
+      await turnIs(page, finished.held, finished.given);
+      const lines = transcript(page).locator(".status-line");
+      await expect(lines).toHaveAttribute("data-leaving", "true");
+      for (let step = 0; step < 8; step += 1) await page.clock.runFor(50);
+      await expect(lines).toHaveCount(0);
+      expect(await motionIn(page)).toEqual([]);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    });
+
+    test("under reduced motion the row holds still: no light, ripple or breath, and nothing moves", async ({
+      page,
+    }) => {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      await page.clock.install({ time: NOW });
+      const { held, given } = titledTools();
+      await onTurn(page, held, "show", "dark", given, "&motion=reduce");
+      await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
+      const line = statusLine(page);
+      await expect(line).toHaveAttribute("data-tool", "clawtrate");
+      await expect(line.locator(".clawtrate-mark .claw")).toBeVisible();
+      await expect(line.locator(".status-sweep")).toBeHidden();
+      await expect(line.locator(".tide")).toBeHidden();
+      expect(await motionIn(page)).toEqual([]);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    });
+  });
+}
+
+test.describe("The bot's desk on consecutive actions", () => {
+  test.use(
+    contextFor(
+      SIZES.find(({ name }) => name === "1440")!,
+      "dark",
+    ),
+  );
+
+  for (const commands of ["hide", "show"] as const)
+    test(`with commands ${commands === "hide" ? "hidden" : "shown"}, the words change and the laptop stays open, never set down again`, async ({
+      page,
+    }) => {
+      const first = record(false);
+      const turn: Turn = { ...first.turns[0]!, startedAt: AT - 4_000 };
+      const one: WorkItem = { ...first.items[0]!, status: "running", detail: null };
+      await onTurn(page, { ...first, turns: [turn], items: [one] }, commands);
+      const line = statusLine(page);
+      const desk = line.locator('.presence [data-part="desk"]');
+      await expect(desk).toHaveCount(1);
+      await desk.evaluate((el) => ((el as HTMLElement & { seen?: true }).seen = true));
+      const two: WorkItem = { ...one, id: "list-notes", ordinal: 2, title: "ls notes" };
+      await turnIs(page, {
+        ...first,
+        turns: [turn],
+        items: [{ ...one, status: "completed" }, two],
+      });
+      await expect(line.getByTestId("status-phrase")).toHaveText(
+        commands === "hide" ? "Using the computer" : "Running commands",
+      );
+      await expect(line.getByTestId("status-actions")).toHaveText("· 2 actions");
+      // The same laptop: drawn once, so its set-down played once.
+      expect(await desk.evaluate((el) => (el as HTMLElement & { seen?: true }).seen)).toBe(true);
+    });
+});

@@ -69,7 +69,7 @@ async function newBot(page: Page, engine: AccountsEngine, name: string) {
 
 /** The bot's row in the rail. */
 const botRow = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
 
 /** The bot's folder under the engine's home. */
 const folderOf = (engine: AccountsEngine, botId: string) =>
