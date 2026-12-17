@@ -163,11 +163,28 @@ describe("wallpaper drawings", () => {
     for (const depth of LOOK.depth) {
       for (const finish of LOOK.finish) {
         const look = { ...DEFAULT_LOOK, depth, finish };
-        expect(preview.contrast(look, null)).toBe(checkPixelsOverTheme({ ...theme, look }, pixels));
-        expect(preview.contrast(look, "sides")).toBe(
+        expect(preview.contrast(look, null, false)).toBe(
+          checkPixelsOverTheme({ ...theme, look }, pixels),
+        );
+        expect(preview.contrast(look, "sides", false)).toBe(
           checkPixelsOverTheme({ ...theme, look, layout: DEFAULT_LAYOUT }, pixels),
         );
-        expect(preview.contrast(look, "full")).toBe(
+        for (const framing of ["sides", "full"] as const)
+          expect(preview.contrast(look, framing, true)).toBe(
+            checkPixelsOverTheme(
+              {
+                ...theme,
+                look,
+                layout: {
+                  ...DEFAULT_LAYOUT,
+                  frame: framing === "full" ? "full" : "wings",
+                  effect: "snow",
+                },
+              },
+              pixels,
+            ),
+          );
+        expect(preview.contrast(look, "full", false)).toBe(
           checkPixelsOverTheme(
             { ...theme, look, layout: { ...DEFAULT_LAYOUT, frame: "full" } },
             pixels,

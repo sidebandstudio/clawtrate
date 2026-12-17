@@ -8,6 +8,7 @@ import {
   changedLayout,
   DEFAULT_LAYOUT,
   framingOf,
+  adorned,
   INTERFACE_CHOICES,
   layoutNames,
   layoutValue,
@@ -65,6 +66,9 @@ it("names each tab's rows and values as a person reads them", () => {
   expect(names(SCENE_CHOICES)).toEqual([
     ["Framing", ["Sides", "Left", "Right", "Full"]],
     ["Composition", ["Close-up", "Wide"]],
+    ["Atmosphere", ["None", "Pollen", "Embers", "Stars", "Snow", "Petals", "Rain"]],
+    ["Motion", ["Off", "Gentle", "Lively"]],
+    ["Light", ["None", "Warm", "Aurora", "Glints"]],
   ]);
   expect(names(INTERFACE_CHOICES)).toEqual([
     ["Headings", ["Sans", "Serif", "Rounded", "Monospace"]],
@@ -285,5 +289,87 @@ describe("a drawn scene under any layout, Full included", () => {
       step: "original",
       tint: fills.pane.balanced,
     });
+  });
+});
+
+describe("light and weather over the scene", () => {
+  const full = { ...DEFAULT_LAYOUT, frame: "full" as const };
+  const black = new Uint8ClampedArray([0, 0, 0, 255]);
+
+  it("counts only weather or light as drawn over the picture", () => {
+    expect(adorned(DEFAULT_LAYOUT)).toBe(false);
+    expect(adorned({ ...DEFAULT_LAYOUT, effect: "rain" })).toBe(true);
+    expect(adorned({ ...DEFAULT_LAYOUT, aura: "glints" })).toBe(true);
+    expect(adorned({ ...DEFAULT_LAYOUT, motion: "lively" })).toBe(false);
+  });
+
+  it("bounds light and weather wherever they are drawn: in the sides, over Full, a narrow or an empty chat", () => {
+    for (const depth of ["quiet", "balanced", "vivid"] as const)
+      for (const step of ["original", "quiet"] as const) {
+        const look = { ...DEFAULT_LOOK, depth };
+        const s = artStrength(look, step);
+        const haze =
+          step === "quiet" || depth === "quiet" ? 0.095 : depth === "vivid" ? 0.36 : 0.23;
+        const over = (beneath: number) => 1 - (1 - beneath) * (1 - s);
+        const empty = 1 - (1 - 0.64 * s) * (1 - 0.85 * s);
+        const sides = [over(haze), over(0.31 * s), over(0.47 * s)];
+        const fullDraws = [over(0.74 * s), over(0.47 * s)];
+        expect(sceneCover(look, step, "sides", false, true)).toBeCloseTo(Math.max(...sides), 9);
+        expect(sceneCover(look, step, "full", false, true)).toBeCloseTo(Math.max(...fullDraws), 9);
+        for (const framing of ["sides", "full"] as const) {
+          expect(sceneCover(look, step, framing, true, true)).toBeCloseTo(
+            Math.max(sceneCover(look, step, framing, false, true), over(empty)),
+            9,
+          );
+          // Never less than the picture alone.
+          expect(sceneCover(look, step, framing, true, true)).toBeGreaterThanOrEqual(
+            sceneCover(look, step, framing, true, false),
+          );
+        }
+      }
+  });
+
+  it("refuses weather framed Full that reads at the picture's 0.74 but not where the weather is drawn", () => {
+    const colours = ["#000000", "#000000", "#000000", "#7a7a7a"] as const;
+    const brightest = "#fffdff"; // the brightest channels of the weather's colours
+    const reply = (cover: number) =>
+      mix(mix(brightest, "#000000", 1 - cover), "#000000", fills.bubble);
+    // At Full's 0.74 × 0.87 the reply reads; at the weather's own cover it does not.
+    expect(contrastOf("#7a7a7a", reply(0.74 * 0.87))).toBeGreaterThanOrEqual(4.5);
+    expect(contrastOf("#7a7a7a", reply(1 - (1 - 0.74 * 0.87) * 0.13))).toBeLessThan(4.5);
+    expect(wallpaperContrast(black, "dark", colours, DEFAULT_LOOK, "full", false)).toMatchObject({
+      step: "original",
+    });
+    expect(wallpaperContrast(black, "dark", colours, DEFAULT_LOOK, "full", true)).not.toMatchObject(
+      { step: "original" },
+    );
+  });
+
+  it("checks text against the weather's and the light's colours over a dark scene", () => {
+    const colours = [
+      "#000000",
+      "#000000",
+      "#000000",
+      "#797979",
+      "#ffffff",
+      "#ffffff",
+      "#00ff88",
+    ] as const;
+    expect(wallpaperContrast(black, "dark", colours, DEFAULT_LOOK, "sides", false)).toMatchObject({
+      step: "original",
+    });
+    expect(wallpaperContrast(black, "dark", colours, DEFAULT_LOOK, "sides", true)).toMatchObject({
+      step: "quiet",
+    });
+    expect(framingOf(full)).toBe("full");
+  });
+
+  it("checks a local picture against the weather's colours too", () => {
+    const theme = { ...THEMES[0]!, id: "custom-1234567890abcdef" };
+    const grey = Uint8ClampedArray.of(100, 100, 100, 255);
+    expect(checkPixelsOverTheme({ ...theme, layout: DEFAULT_LAYOUT }, grey)).toBe("original");
+    expect(
+      checkPixelsOverTheme({ ...theme, layout: { ...DEFAULT_LAYOUT, effect: "snow" } }, grey),
+    ).not.toBe("original");
   });
 });
