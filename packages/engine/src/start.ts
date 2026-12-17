@@ -40,6 +40,7 @@ import {
   IMPORT_UNAVAILABLE,
   importEffectHandlers,
   importReaders,
+  retireGatewayGuides,
   type ImportFrom,
 } from "./import/work.ts";
 import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan.ts";
@@ -738,6 +739,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const runWork = (): void => {
       const { record, namer, tools } = made;
       if (!checked) checkBots({ record, botsRoot, at: clock.now() });
+      retireGatewayGuides(record, botsRoot, clock.now());
       // A copy of the record an update kept, and a record it set aside, go at the date in its name:
       // looked for now, which catches one whose date came while the engine was off, and once a day.
       const lookForExpired = (): void => {

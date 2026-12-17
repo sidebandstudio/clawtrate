@@ -446,11 +446,16 @@ describe("sending (F-075, F-106, F-287)", () => {
       "Sent",
     ]);
     // Refused by the gateway: never Sent.
+    const accepted = gateway.handlers["chat.history"]!(null);
+    // A rejected request never appears in history if the client rereads after the refusal.
+    gateway.handlers["chat.history"] = () => accepted;
     native.announced = [];
     gateway.handlers["chat.send"] = () => {
       throw new GatewayError({ code: "INVALID_REQUEST", message: "Budget exhausted" });
     };
     await sendText(drawn, "Try this");
+    await settle(() => gateway.calls("chat.send").length === 2);
+    expect(gateway.handlers["chat.history"]!(null)).toEqual(accepted);
     await settle(() => transcript().outbox[0]?.status === "failed");
     // The run it would have started ended as the desktop says it (`lifecycleWords`).
     expect(native.announced).toEqual([
@@ -601,6 +606,14 @@ describe("Stop (F-097)", () => {
     const { client, gateway, transcript } = await openTask();
     const drawn = await draw(client);
     expect(all(drawn, "stop")).toHaveLength(0);
+    // The run goes on until the gateway says how it ended, and a history read meanwhile says so:
+    // one that said nothing runs would settle the Stop as stopped before the gateway's word.
+    let running = true;
+    gateway.handlers["chat.history"] = () => ({
+      messages: [],
+      hasMore: false,
+      sessionInfo: { hasActiveRun: running },
+    });
     await sendText(drawn, "Take your time");
     await settle(() => transcript().outbox[0]?.status === "sent");
     expect(buttons(drawn, "Stop Otto")).toHaveLength(1);
@@ -619,6 +632,7 @@ describe("Stop (F-097)", () => {
     expect(native.announced).toEqual(["Otto is working", "Sending", "Sent", "Stopping"]);
     await settle(() => gateway.calls("chat.abort").length === 1);
     const { runId } = gateway.calls("chat.abort")[0] as { runId: string };
+    running = false;
     gateway.emit("chat", { runId, sessionKey: KEY, seq: 2, state: "aborted", stopReason: "rpc" });
     await settle(() => transcript().runs.at(-1)?.state === "stopped");
     expect(all(drawn, "stopping")).toHaveLength(0);
@@ -631,6 +645,12 @@ describe("Stop (F-097)", () => {
   it("typed as Stop now during a run, it stops and is not sent as words", async () => {
     const { client, gateway, transcript } = await openTask();
     const drawn = await draw(client);
+    // The run goes on: a history read while it stops says so, as in the case above.
+    gateway.handlers["chat.history"] = () => ({
+      messages: [],
+      hasMore: false,
+      sessionInfo: { hasActiveRun: true },
+    });
     await sendText(drawn, "Take your time");
     await settle(() => transcript().outbox[0]?.status === "sent");
     await sendText(drawn, "Stop now");

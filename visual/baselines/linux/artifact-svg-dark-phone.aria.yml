@@ -110,9 +110,10 @@
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
-    - button "loop-map.svg":
-      - img "loop-map.svg"
-    - button "More"
-    - status
+    - region "loop-map.svg":
+      - button "loop-map.svg":
+        - img "loop-map.svg"
+      - button "More"
+      - status
   - status
 - status

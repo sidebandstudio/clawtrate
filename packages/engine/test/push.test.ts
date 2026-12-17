@@ -95,7 +95,7 @@ async function pairDevice(port: number, me: Peer, name = "Phone") {
   const peer = await connect(port);
   peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name } });
   const welcome = await peer.next();
-  expect(welcome).toMatchObject({ t: "welcome", pushKinds: true });
+  expect(welcome).toMatchObject({ t: "welcome", pushKinds: true, routineRestore: true });
   return { peer, id: (welcome as { device: { id: string } }).device.id };
 }
 

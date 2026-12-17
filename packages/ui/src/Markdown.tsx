@@ -1,10 +1,21 @@
 import { Component, lazy, memo, Suspense, useEffect, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
-import { parseThreadLink, MAX_MARKDOWN_NESTING } from "@clawtrate/core";
+import {
+  parseThreadLink,
+  MAX_COPY_BUILD_MS,
+  MAX_COPY_HTML_CHARS,
+  MAX_MARKDOWN_NESTING,
+} from "@clawtrate/core";
 import type { Root } from "mdast";
 import remarkGfm from "remark-gfm";
 import { ReplyCodeBlock } from "./work/CodeBlock.tsx";
-import { formOfSelection, plainOfSelection } from "./rich-copy.ts";
+import {
+  formOfSelection,
+  htmlParagraph,
+  htmlQuote,
+  MAX_RICH_COPY_CHARS,
+  plainOfSelection,
+} from "./rich-copy.ts";
 import { MERMAID_WORDS } from "./work/mermaid/words.ts";
 import { ThreadLinkChip } from "./ThreadLink.tsx";
 import {
@@ -231,11 +242,14 @@ const previewOf = (source: string) => <Markdown text={source} />;
 /**
  * A selection copied from rendered Markdown, wholly inside one: its plain text as the browser
  * would give it, and beside it the selected part's clean form (`rich-copy.ts`), never the page's
- * own markup with its colours, fonts and classes. Heard on the document, since the browser sends
- * a copy to the focused element, which needn't be the Markdown that is selected; so it does
- * nothing anywhere else: a selection reaching past the Markdown, Markdown not shown (a closed
- * pane's, a hidden view's), and any copy while a field has focus or is the copy's target, are
- * the browser's own.
+ * own markup with its colours, fonts and classes. A selection across a transcript's messages is
+ * the same, from each message's Markdown and each passage a sent message quoted that it reaches,
+ * one after another, and nothing of the lines between them: a run's line, the context line, a
+ * time, a quote's item. Heard on the document, since the browser sends a copy to the focused
+ * element, which needn't be the Markdown that is selected; so it does nothing anywhere else: a
+ * selection reaching past the Markdown outside a transcript, one that reaches no message, Markdown
+ * not shown (a closed pane's, a hidden view's), and any copy while a field has focus or is the
+ * copy's target, are the browser's own.
  */
 function copyClean(event: ClipboardEvent) {
   if (event.defaultPrevented || !event.clipboardData) return;
@@ -244,21 +258,93 @@ function copyClean(event: ClipboardEvent) {
   if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) return;
   const range = selection.getRangeAt(0);
   const at = range.commonAncestorContainer;
+  const holder = at instanceof Element ? at : at.parentElement;
   // This component's own Markdown: the Word and presentation readers draw with `.md` too.
-  const md = (at instanceof Element ? at : at.parentElement)?.closest("[data-markdown]");
-  if (!md || !md.checkVisibility()) return;
-  let plain: string;
-  let html: string | null;
+  const md = holder?.closest("[data-markdown]");
+  let copied: { plain: string; html: string | null } | null;
   try {
-    plain = plainOfSelection(selection);
-    html = formOfSelection(range, plain, md);
+    if (md) {
+      if (!md.checkVisibility()) return;
+      const plain = plainOfSelection(selection);
+      copied = { plain, html: formOfSelection(range, plain, md) };
+    } else {
+      const transcript = holder?.closest(".transcript");
+      copied = transcript?.checkVisibility() ? acrossMessages(selection, range, transcript) : null;
+    }
   } catch {
     // Anything here failing leaves the copy the browser's own.
     return;
   }
+  if (!copied) return;
   event.preventDefault();
-  event.clipboardData.setData("text/plain", plain);
-  if (html !== null) event.clipboardData.setData("text/html", html);
+  event.clipboardData.setData("text/plain", copied.plain);
+  if (copied.html !== null) event.clipboardData.setData("text/html", copied.html);
+}
+
+/**
+ * A message's own words in a transcript, drawn whole or in part, the passages a sent message
+ * quoted (`QuotedText`), which sit beside its bubble, and the start of a passage a message drawn in
+ * part was cut inside, drawn as text (`PersonText`).
+ */
+const MESSAGE_WORDS =
+  ".bubble > [data-markdown], .bubble > .cut-text > [data-markdown], .sent-quote-text, .bubble > .cut-text > .cut-quote";
+
+/**
+ * What a selection across a transcript gives from each message's words it reaches: each part's
+ * text as `copyClean` gives a selection inside one, a blank line between them, and their clean
+ * forms one after another, a quoted passage's as a quote of its text, or none when any part has
+ * none or building them all runs past `MAX_COPY_BUILD_MS`. Each part is selected for the moment it
+ * is read, as the browser's own text of a selection is only read from the page's selection, then
+ * the selection is put back as it was, its direction kept for a keyboard that goes on extending
+ * it. Null when it reaches none.
+ */
+function acrossMessages(selection: Selection, range: Range, transcript: Element) {
+  const parts = [...transcript.querySelectorAll(MESSAGE_WORDS)].filter(
+    (md) => range.intersectsNode(md) && md.checkVisibility(),
+  );
+  if (parts.length === 0) return null;
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+  const until = performance.now() + MAX_COPY_BUILD_MS;
+  const plains: string[] = [];
+  let html: string | null = "";
+  try {
+    for (const md of parts) {
+      const part = range.cloneRange();
+      if (!md.contains(range.startContainer)) part.setStart(md, 0);
+      if (!md.contains(range.endContainer)) part.setEnd(md, md.childNodes.length);
+      selection.removeAllRanges();
+      selection.addRange(part);
+      const plain = plainOfSelection(selection);
+      // A part the selection only touches at its edge holds nothing of it.
+      if (!plain) continue;
+      plains.push(plain);
+      if (html === null) continue;
+      const form =
+        performance.now() > until
+          ? null
+          : md.matches(".sent-quote-text")
+            ? htmlQuote(plain)
+            : md.matches(".cut-quote")
+              ? htmlParagraph(plain)
+              : formOfSelection(part, plain, md);
+      html = form === null ? null : html + form;
+    }
+  } finally {
+    selection.setBaseAndExtent(anchorNode!, anchorOffset, focusNode!, focusOffset);
+  }
+  if (plains.length === 0) return null;
+  const plain = plains.join("\n\n");
+  return {
+    plain,
+    // The last part's form gets its own budget, which can end past the whole copy's.
+    html:
+      html !== null &&
+      performance.now() <= until &&
+      html.length <= MAX_COPY_HTML_CHARS &&
+      plain.length <= MAX_RICH_COPY_CHARS
+        ? html
+        : null,
+  };
 }
 
 /** A field a person types in: its own copy is the browser's. */

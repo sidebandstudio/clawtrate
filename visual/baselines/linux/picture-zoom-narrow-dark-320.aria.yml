@@ -75,14 +75,15 @@
     - button "Previous file"
     - text: File 5 of 5
     - button "Next file" [disabled]
-    - group "cache-report.png":
-      - img "cache-report.png"
-      - group "Zoom":
-        - status: 18%
-        - button "Fit" [pressed]
-        - button "Actual size"
-        - button "Open larger"
-      - button "More"
+    - region "cache-report.png":
+      - group "cache-report.png":
+        - img "cache-report.png"
+        - group "Zoom":
+          - status: 18%
+          - button "Fit" [pressed]
+          - button "Actual size"
+          - button "Open larger"
+        - button "More"
   - status
 - status
 - dialog "cache-report.png":

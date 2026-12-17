@@ -10,6 +10,22 @@ import {
 } from "./schedule.ts";
 import { atStart } from "../format.ts";
 
+/** What a pause, a resume or a delete says in the view's notice, as Settle does, and its Undo. */
+export const ROUTINE_SAID = {
+  paused: (name: string) => `Paused “${name}”`,
+  resumed: (name: string) => `Resumed “${name}”`,
+  deleted: (name: string) => `Deleted “${name}”`,
+  /** Said once Undo has put it back, as the engine confirmed. */
+  putBack: (name: string) => `Put back “${name}”`,
+  /** Undo of a delete an engine turned out not to know: only on an unexpected answer. */
+  cantRestore: "This engine can't bring it back.",
+  /** Undo of a delete after it was purged, an hour on. */
+  gone: (name: string) => `Couldn't put back “${name}”: it's gone for good.`,
+} as const;
+
+/** The notice's way back. */
+export const UNDO = "Undo";
+
 export const ROUTINES_EMPTY = {
   title: "No routines yet",
   body: "A routine runs one of your bots on a schedule: a morning summary, a weekly check.",

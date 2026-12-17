@@ -62,6 +62,7 @@ import {
 } from "./artifact.ts";
 import type { ArtifactBody, Kind, Preview } from "./artifact.ts";
 import { collectBytes } from "./content.ts";
+import { backOf, useFocusAfterLoss } from "./open-focus.ts";
 import { useCopyForm } from "./copy-form.ts";
 import { parseOffThread, readMarkdownPhase } from "./markdown-preview.ts";
 import { downloadBytes } from "./download.ts";
@@ -349,6 +350,9 @@ export function ArtifactReader({
   const [actionNote, setActionNote] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  // A preview that goes while it has focus (a file that fails after it was drawn): focus to Back,
+  // or to the reader itself in the reading view, which has no head.
+  useFocusAfterLoss(bodyRef, () => backOf(headingRef.current) ?? (wide ? rootRef.current : null));
   const content = phase.status === "content" ? phase : null;
   // A Markdown file's clean form for Copy, built off the page's thread once it is open.
   const copyForm = useCopyForm(content?.body === "markdown" ? content.text : null);
@@ -769,6 +773,8 @@ export function ArtifactView({
 }) {
   const name = file.name;
   const factsId = `artifact-facts-${useId()}`;
+  /** The file's name in the head, which names its preview: "<name>, region". */
+  const nameId = `artifact-name-${useId()}`;
   const content = phase.status === "content" ? phase : null;
   // The head's width, so its actions fold into More as room runs out (`head-fold.ts`).
   const [headWidth, setHeadWidth] = useState<number | null>(null);
@@ -938,7 +944,7 @@ export function ArtifactView({
             >
               <BackIcon />
             </button>
-            <h3 tabIndex={-1} ref={headingRef} title={name}>
+            <h3 id={nameId} tabIndex={-1} ref={headingRef} title={name}>
               {name}
             </h3>
             <InfoTip id={factsId} about={name} describes={false} />
@@ -1022,7 +1028,9 @@ export function ArtifactView({
           ref={bodyRef}
           hidden={compare !== null}
           tabIndex={0}
-          aria-label={`${name}, ${hasViews(content) && view === "preview" ? "preview" : "content"}`}
+          role="region"
+          // Named by the file's name in the head; the reading view draws no head, so its own.
+          {...(reading ? { "aria-label": name } : { "aria-labelledby": nameId })}
         >
           <ArtifactBodyView
             phase={content}

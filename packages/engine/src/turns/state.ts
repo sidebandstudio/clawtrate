@@ -1,5 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
+import { TASK_ONLY } from "./task-result.ts";
 import type {
   AgentRequest,
   FailureKind,
@@ -194,6 +195,7 @@ type TurnView = Pick<
   | "turnsOfMessage"
   | "callCount"
   | "handoffsOf"
+  | "delegation"
   | "handoffTo"
   | "pendingHandoffsTo"
   | "handoffOf"
@@ -245,6 +247,32 @@ export function turnView(db: DatabaseSync): TurnView {
         .prepare("SELECT * FROM handoffs WHERE source_turn_id = ? ORDER BY rowid")
         .all(turnId)
         .map(toHandoff),
+    delegation(turnId) {
+      const row = db
+        .prepare(
+          `SELECT task_id, turn_id FROM handoffs WHERE source_turn_id = ?
+           AND tool = 'start_task' AND reply_back IN (1, ?) AND turn_id IS NOT NULL`,
+        )
+        .get(turnId, TASK_ONLY);
+      if (!row) return undefined;
+      const taskId = String(row.task_id);
+      // A recorded receipt wins. Otherwise only reuse a running call the engine proved
+      // was its own. Neither the program's title nor its arguments identify that call.
+      const calls = db
+        .prepare(
+          `SELECT id, started_task_id, status FROM items WHERE turn_id = ? AND
+         (started_task_id = ? OR (started_task_id IS NULL AND status = 'running' AND engine_tool = 'start_task'))`,
+        )
+        .all(turnId, taskId);
+      const missingItemId = calls.some(
+        (call) => call.started_task_id === taskId && call.status === "completed",
+      )
+        ? null
+        : calls.length === 1
+          ? String(calls[0]!.id)
+          : `handoff:${taskId}`;
+      return { taskId, firstTurnId: String(row.turn_id), missingItemId };
+    },
     handoffTo(turnId) {
       const row = db.prepare("SELECT * FROM handoffs WHERE turn_id = ?").get(turnId);
       return row === undefined ? undefined : toHandoff(row);

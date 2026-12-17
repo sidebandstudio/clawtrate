@@ -1186,6 +1186,9 @@ export function createFixtureBridge(
       accountParams,
     );
   if (options.taskModel) state = withTaskModels(state, options.taskModel);
+  // `delete=keep`: an engine that keeps a deleted routine to put back says so as it welcomes.
+  if (routineParams.remove === "keep")
+    state = { ...state, connection: { ...state.connection, routineRestore: true } };
   if (accountParams.openclaw)
     state = {
       ...state,

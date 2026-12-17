@@ -7,7 +7,8 @@
 // engine when another has a bot of the same ID; and nothing of it is asked of the engine.
 // Every name is invented.
 
-import { swipeRow } from "./row-gestures.ts";
+import { rowGesture, swipeRow } from "./row-gestures.ts";
+import { impactAsync, selectionAsync } from "expo-haptics";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +16,7 @@ import { bot } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createArrangements, type Arrangements } from "../src/arrangements.ts";
 import { BOT_ACTION_WORDS as W } from "../src/presentation/bot-actions.ts";
+import { SWIPE_ACTION_WIDTH } from "../src/presentation/swipe.ts";
 import { Home } from "../src/screens/Home.tsx";
 import { drawOver, engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
 import { sleep } from "./fixtures/waits.ts";
@@ -288,6 +290,57 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
     askedNothing(drawn);
   });
 
+  it("#3287: a swipe gives one light impact as it passes the point where it opens, or as a flick opens it", async () => {
+    const drawn = await home(await engineWithBots());
+    vi.mocked(impactAsync).mockClear();
+    const swipe = (dx: number, canceled = false) =>
+      swipeRow(drawn.renderer, "bot-otto", dx, canceled);
+    const halfway = -SWIPE_ACTION_WIDTH / 2;
+    // A finger on Otto's row that has gone past the slop; `to` moves it, `lift` lets go.
+    const finger = () => {
+      const gesture = rowGesture(drawn.renderer, "bot-otto");
+      const at = (dx: number) => ({
+        handlerTag: 1,
+        allTouches: [{ absoluteX: 300 + dx, absoluteY: 100 }],
+      });
+      gesture.onTouchesDown(at(0));
+      gesture.onTouchesMove(at(-20));
+      gesture.onActivate();
+      return {
+        to: (dx: number) => gesture.onUpdate({ absoluteX: 300 + dx }),
+        lift: (dx: number, velocityX = 0) =>
+          act(async () =>
+            gesture.onDeactivate({ absoluteX: 300 + dx, velocityX, canceled: false }),
+          ),
+      };
+    };
+    await swipe(halfway);
+    await swipe(-30, true);
+    expect(has(drawn, "swipe-hide-otto")).toBe(false);
+    expect(impactAsync).not.toHaveBeenCalled();
+
+    const held = finger();
+    held.to(halfway);
+    expect(impactAsync).not.toHaveBeenCalled();
+    held.to(halfway - 1);
+    expect(impactAsync).toHaveBeenCalledExactlyOnceWith("light");
+    held.to(-SWIPE_ACTION_WIDTH);
+    await held.lift(-SWIPE_ACTION_WIDTH);
+    expect(has(drawn, "swipe-hide-otto")).toBe(true);
+    await swipe(-60);
+    await swipe(60);
+    expect(has(drawn, "swipe-hide-otto")).toBe(false);
+    expect(impactAsync).toHaveBeenCalledTimes(1);
+
+    // A flick opens the row short of the point: its one impact comes as it lets go.
+    const flicked = finger();
+    flicked.to(-20);
+    expect(impactAsync).toHaveBeenCalledTimes(1);
+    await flicked.lift(-20, -1000);
+    expect(has(drawn, "swipe-hide-otto")).toBe(true);
+    expect(impactAsync).toHaveBeenCalledTimes(2);
+  });
+
   it("a swipe shows Hide alone, which hides the bot here", async () => {
     const drawn = await home(await engineWithBots());
     await swipeRow(drawn.renderer, "bot-otto");
@@ -357,6 +410,33 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
     await settle(() => (kept(drawn)?.sections.length ?? 0) === 1);
     expect(kept(drawn)?.sections).toEqual([{ name: "Planning", bots: ["otto"] }]);
     askedNothing(drawn);
+  });
+
+  it("#3287: dragging a bot gives an impact on lift and drop and one tick per slot change", async () => {
+    const drawn = await home(await engineWithBots());
+    await editOrder(drawn);
+    for (const [index, id] of ["otto", "pip"].entries()) {
+      const row = one(drawn, `order-handle-${id}`).parent!.parent!;
+      row.props.onLayout({ nativeEvent: { layout: { y: index * 60, height: 60 } } });
+    }
+    vi.mocked(impactAsync).mockClear();
+    vi.mocked(selectionAsync).mockClear();
+    const pan = rowGesture(drawn.renderer, "order-handle-otto");
+    pan.onBegin({ absoluteY: 100 });
+    expect(impactAsync).toHaveBeenCalledExactlyOnceWith("medium");
+    pan.onUpdate({ absoluteY: 130 });
+    expect(selectionAsync).not.toHaveBeenCalled();
+    pan.onUpdate({ absoluteY: 131 });
+    pan.onUpdate({ absoluteY: 145 });
+    expect(selectionAsync).toHaveBeenCalledTimes(1);
+    pan.onUpdate({ absoluteY: 110 });
+    expect(selectionAsync).toHaveBeenCalledTimes(2);
+    pan.onUpdate({ absoluteY: 150 });
+    await act(async () => pan.onFinalize({ absoluteY: 155, canceled: false }));
+    expect(selectionAsync).toHaveBeenCalledTimes(3);
+    expect(impactAsync).toHaveBeenCalledTimes(2);
+    expect(impactAsync).toHaveBeenLastCalledWith("light");
+    expect(one(drawn, "order-handle-otto").props.accessibilityValue.text).toBe("2 of 2");
   });
 
   it("F-417: Edit order says this device only, and Done keeps the order over a reload", async () => {

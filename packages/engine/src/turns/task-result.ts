@@ -1,0 +1,138 @@
+import type { MessageEvent } from "@clawtrate/agents";
+import type { Handoff, NewEvent, StateView, Turn } from "../types.ts";
+import { MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
+
+/** handoffs.reply_back: 0 independent, 1 return the reply, 2 late reply, 3 hand off and keep it there. */
+export const TASK_ONLY = 3;
+
+/** Select whole blocks of the last answer without guessing from the words of a message. */
+export class TaskAnswer {
+  readonly #parts: string[] = [];
+  readonly #final: string[] = [];
+  #responseId: string | undefined;
+
+  add(id: string, { phase, responseId, text }: MessageEvent): void {
+    if (phase === "commentary" || !text.trim()) return;
+    if (phase === "partial_answer") {
+      this.#parts.push(id);
+      return;
+    }
+    // Claude Code can split a single reply into several text blocks. Programs that do
+    // not group their replies give us just the last whole message.
+    if (!responseId || responseId !== this.#responseId) this.#final.length = 0;
+    this.#responseId = responseId;
+    this.#final.push(id);
+  }
+
+  get ids(): string[] {
+    return this.#final.length ? [...this.#parts, ...this.#final] : [];
+  }
+}
+
+/**
+ * The answer to a request handed to a task of the same bot. The first turn's successful
+ * end and delivery are one write. The result is a reply, never a new prompt for the bot.
+ */
+export function taskResult(
+  state: StateView,
+  handoff: Handoff,
+  turn: Turn,
+  newId: () => string,
+  answerIds: unknown,
+): NewEvent[] {
+  if (!handoff.replyBack || turn.stopRequested) return [];
+  const source = state.task(handoff.sourceTaskId);
+  const started = state.turn(handoff.sourceTurnId);
+  if (
+    !source ||
+    source.archivedAt !== null ||
+    source.botId !== handoff.botId ||
+    !started ||
+    started.taskId !== source.id ||
+    started.stopRequested ||
+    started.status === "stopped"
+  )
+    return [];
+
+  const answers = state
+    .messages(turn.taskId)
+    .filter((message) => message.turnId === turn.id && message.role === "bot");
+  const events: NewEvent[] = [];
+  let ordinal = state.lastOrdinal(source.id) + 1;
+  const returned = new Map<string, string>();
+  let room = MAX_TASK_FILE_BYTES - state.taskFileBytes(source.id);
+  let left = false;
+  for (const { file, text } of answers) {
+    if (file === null) continue;
+    if (file.size > room) {
+      left = true;
+      continue;
+    }
+    room -= file.size;
+    const id = newId();
+    const updates = file.updates && returned.get(file.updates);
+    returned.set(file.id, id);
+    events.push({
+      kind: "file.sent",
+      taskId: source.id,
+      payload: {
+        messageId: newId(),
+        turnId: null,
+        ordinal: ordinal++,
+        text,
+        file: {
+          id,
+          name: file.name,
+          type: file.type,
+          size: file.size,
+          ...(updates && { updates }),
+        },
+        fromTask: turn.taskId,
+        copiedFromTask: turn.taskId,
+        copies: [{ id, from: file.id }],
+      },
+    });
+  }
+  // Leave progress in the task. Retarget only links to its actual returned files, so they
+  // still work if the person later removes that task.
+  const words = answers.filter(
+    (answer) => !answer.file && answer.status === "whole" && answer.text.trim() !== "",
+  );
+  const ids = Array.isArray(answerIds) ? new Set(answerIds) : undefined;
+  const final = ids ? words.filter((answer) => ids.has(answer.id)) : words.slice(-1);
+  if (final.length > 0) {
+    const prefix = `clawtrate://file/${encodeURIComponent(state.engineId)}/`;
+    const here = prefix + encodeURIComponent(source.id) + "/";
+    const there = prefix + encodeURIComponent(turn.taskId) + "/";
+    const text = final
+      .map((part) => part.text)
+      .join("\n\n")
+      .replace(/clawtrate:\/\/file\/[\w%-]+\/[\w%-]+\/([\w%-]+)/g, (link, id: string) =>
+        link.startsWith(there) && returned.has(id) ? here + returned.get(id) : link,
+      );
+    events.push({
+      kind: "message.sent",
+      taskId: source.id,
+      payload: {
+        messageId: newId(),
+        role: "bot",
+        status: "whole",
+        ordinal: ordinal++,
+        text,
+        fromTask: turn.taskId,
+      },
+    });
+  }
+  if (left)
+    events.push({
+      kind: "message.sent",
+      taskId: source.id,
+      payload: {
+        messageId: newId(),
+        role: "system",
+        ordinal,
+        text: "This chat has no room for all the files. Open the task to see them all.",
+      },
+    });
+  return events;
+}

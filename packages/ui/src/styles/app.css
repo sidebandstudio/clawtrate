@@ -921,7 +921,7 @@ textarea {
   gap: 7px;
   min-width: 0;
   max-width: 480px;
-  height: 36px;
+  height: var(--title-pill-height);
   padding: 0 14px 0 7px;
   border: 0;
   border-radius: var(--radius-pill);
@@ -966,26 +966,41 @@ textarea {
 }
 
 /* One protected band at the top holds both floating controls: the title pill
-   and, under it, the status strip. Text scrolling up fades out before it
-   reaches the pill, and when the strip is showing it fades out before it
-   reaches the strip. The transcript itself never reflows. */
+   and, under it, the status strip. Text scrolling up is gone through the
+   pill's lower edge, so nothing reads beside or behind it and its shadow falls
+   on no message, and fades in under it; when the strip is showing it fades out
+   before it reaches the strip. The fade is a mask on the messages themselves,
+   so it works over any background, a scene included. The transcript itself
+   never reflows. */
 .transcript {
-  --clear: calc(var(--header-height) + 6px);
+  /* The pill sits in the middle of the header: its lower edge, and a little room. Text fades in
+     over the 32px under it, eased, so it reads as a fade even on a bright bubble; a message
+     brought into view lands where it is whole. */
+  --under-pill: calc((var(--header-height) + var(--title-pill-height)) / 2 + 2px);
+  --clear: calc(var(--under-pill) + 32px);
   position: relative;
   flex: 1;
   overflow-y: auto;
   /* The reader's place is held in code (useHoldPlace), so the browser's own
      scroll anchoring would correct the same reflow twice. */
   overflow-anchor: none;
-  /* A message brought into view lands below the header, not under it. */
+  /* A message brought into view lands below the band, where it is whole. */
   scroll-padding-top: var(--clear);
   scroll-padding-bottom: var(--space-8);
   -webkit-mask-image: linear-gradient(
     to bottom,
-    transparent calc(var(--clear) - 34px),
+    transparent var(--under-pill),
+    rgb(0 0 0 / 15%) calc(var(--under-pill) + 12px),
+    rgb(0 0 0 / 55%) calc(var(--under-pill) + 22px),
     #000 var(--clear)
   );
-  mask-image: linear-gradient(to bottom, transparent calc(var(--clear) - 34px), #000 var(--clear));
+  mask-image: linear-gradient(
+    to bottom,
+    transparent var(--under-pill),
+    rgb(0 0 0 / 15%) calc(var(--under-pill) + 12px),
+    rgb(0 0 0 / 55%) calc(var(--under-pill) + 22px),
+    #000 var(--clear)
+  );
 }
 
 /* The floor under a followed end (TranscriptView's pinAt): the scrollable
@@ -2694,6 +2709,7 @@ button.thread-link:hover {
   --avatar-row: 44px;
   --avatar-bot: 52px;
   --header-height: 60px;
+  --title-pill-height: 40px;
 }
 
 [data-input="touch"] .icon-button {
@@ -2717,7 +2733,6 @@ button.thread-link:hover {
 }
 
 [data-input="touch"] .title-pill {
-  height: 40px;
   font-size: var(--text-base);
 }
 

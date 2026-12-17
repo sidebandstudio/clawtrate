@@ -128,43 +128,45 @@
     - button "Previous file"
     - text: File 6 of 8
     - button "Next file"
-    - paragraph: Tracked changes are shown as accepted. This preview leaves out its comments, text boxes and charts.
-    - heading "Crew rota for June" [level=1]
-    - paragraph: Each crew works one Saturday. Bring gloves and water.
-    - paragraph: Meet at the lake car park at 07:30.
-    - table:
-      - rowgroup:
-        - row "Saturday Crew Work":
-          - columnheader "Saturday":
-            - paragraph:
-              - strong: Saturday
-          - columnheader "Crew":
-            - paragraph:
-              - strong: Crew
-          - columnheader "Work":
-            - paragraph:
-              - strong: Work
-        - row "7 June North Fern gully bridge":
-          - cell "7 June":
-            - paragraph: 7 June
-          - cell "North":
-            - paragraph: North
-          - cell "Fern gully bridge":
-            - paragraph: Fern gully bridge
-        - row "14 June South Ridge top sign":
-          - cell "14 June":
-            - paragraph: 14 June
-          - cell "South":
-            - paragraph: South
-          - cell "Ridge top sign":
-            - paragraph: Ridge top sign
-        - row "21 June North Old mill path":
-          - cell "21 June":
-            - paragraph: 21 June
-          - cell "North":
-            - paragraph: North
-          - cell "Old mill path":
-            - paragraph: Old mill path
-    - paragraph: Hours by crew are in the chart above.
+    - region "crew-rota.docx":
+      - paragraph: Tracked changes are shown as accepted. This preview leaves out its comments, text boxes and charts.
+      - group "Page 1 of 1":
+        - heading "Crew rota for June" [level=1]
+        - paragraph: Each crew works one Saturday. Bring gloves and water.
+        - paragraph: Meet at the lake car park at 07:30.
+        - table:
+          - rowgroup:
+            - row "Saturday Crew Work":
+              - columnheader "Saturday":
+                - paragraph:
+                  - strong: Saturday
+              - columnheader "Crew":
+                - paragraph:
+                  - strong: Crew
+              - columnheader "Work":
+                - paragraph:
+                  - strong: Work
+            - row "7 June North Fern gully bridge":
+              - cell "7 June":
+                - paragraph: 7 June
+              - cell "North":
+                - paragraph: North
+              - cell "Fern gully bridge":
+                - paragraph: Fern gully bridge
+            - row "14 June South Ridge top sign":
+              - cell "14 June":
+                - paragraph: 14 June
+              - cell "South":
+                - paragraph: South
+              - cell "Ridge top sign":
+                - paragraph: Ridge top sign
+            - row "21 June North Old mill path":
+              - cell "21 June":
+                - paragraph: 21 June
+              - cell "North":
+                - paragraph: North
+              - cell "Old mill path":
+                - paragraph: Old mill path
+        - paragraph: Hours by crew are in the chart above.
   - status
 - status

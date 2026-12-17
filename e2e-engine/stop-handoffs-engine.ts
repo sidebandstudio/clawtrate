@@ -97,7 +97,8 @@ export function handoffScript(text: string): ScriptStep[] {
         });
       }
       const task = /^start a task about (.+)$/.exec(words);
-      if (task !== null) return tool(`start-${index}`, "start_task", { message: task[1]! });
+      if (task !== null)
+        return tool(`start-${index}`, "start_task", { handoff: "background", message: task[1]! });
       if (words === "keep working") return pause("source");
       if (words === "keep working past a Stop") return pause("past");
       const reply = /^reply (.+)$/.exec(words);
