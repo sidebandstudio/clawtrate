@@ -5,6 +5,7 @@ import {
   type Bot,
   type GatewayStamp,
 } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import { useRef, useState } from "react";
 import { View } from "react-native";
 import { resolvedView, sendableDecisions } from "../../../../packages/ui/src/cards/model.ts";
@@ -80,6 +81,11 @@ export function ApprovalCard({
         expiresInDays: null,
         shownDigest: null,
       });
+      void Haptics.notificationAsync(
+        decision === "deny"
+          ? Haptics.NotificationFeedbackType.Warning
+          : Haptics.NotificationFeedbackType.Success,
+      ).catch(() => {});
     } catch (reason) {
       setError(refusalWords(reason, redact));
     } finally {

@@ -122,85 +122,86 @@
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
-    - textbox "Filter rows"
-    - tablist "See as":
-      - tab "Table"
-      - tab "Chart" [selected]
-    - status: 12 rows
-    - button "Copy table"
-    - radiogroup "Kind of chart":
-      - radio "Bars" [checked]
-      - radio "Line"
-    - text: By
-    - combobox "By category":
-      - option "leg" [selected]
-      - option "stop"
-      - option "km"
-      - option "climb_m"
-      - option "surface"
-      - option "note"
-      - option "Row number"
-    - group "Values drawn":
-      - button "km values" [pressed]: km
-      - button "climb_m values" [pressed]: climb_m
-    - group "Chart of km, climb_m by leg. Arrow keys go through the values."
-    - status
-    - 'table "trail-log.csv: km, climb_m by leg"':
-      - caption: "trail-log.csv: km, climb_m by leg"
-      - rowgroup:
-        - row "leg km climb_m":
-          - columnheader "leg"
-          - columnheader "km"
-          - columnheader "climb_m"
-      - rowgroup:
-        - row "L1 0 0":
-          - rowheader "L1"
-          - cell "0"
-          - cell "0"
-        - row "L2 3.1 120":
-          - rowheader "L2"
-          - cell "3.1"
-          - cell "120"
-        - row "L10 21.4 15":
-          - rowheader "L10"
-          - cell "21.4"
-          - cell "15"
-        - row "L3 6.0 410":
-          - rowheader "L3"
-          - cell "6.0"
-          - cell "410"
-        - row "L4 7.5 -35":
-          - rowheader "L4"
-          - cell "7.5"
-          - cell "-35"
-        - row "L5 8.2 160":
-          - rowheader "L5"
-          - cell "8.2"
-          - cell "160"
-        - row "L6 9.0 -120":
-          - rowheader "L6"
-          - cell "9.0"
-          - cell "-120"
-        - row "L7 13.8 -300":
-          - rowheader "L7"
-          - cell "13.8"
-          - cell "-300"
-        - row "L8 16.1 -40":
-          - rowheader "L8"
-          - cell "16.1"
-          - cell "-40"
-        - row "L9 18.0 30":
-          - rowheader "L9"
-          - cell "18.0"
-          - cell "30"
-        - row "L11 23.0 No value":
-          - rowheader "L11"
-          - cell "23.0"
-          - cell "No value"
-        - row "L12 24.2 10":
-          - rowheader "L12"
-          - cell "24.2"
-          - cell "10"
-    - status
+    - region "trail-log.csv":
+      - textbox "Filter rows"
+      - tablist "See as":
+        - tab "Table"
+        - tab "Chart" [selected]
+      - status: 12 rows
+      - button "Copy table"
+      - radiogroup "Kind of chart":
+        - radio "Bars" [checked]
+        - radio "Line"
+      - text: By
+      - combobox "By category":
+        - option "leg" [selected]
+        - option "stop"
+        - option "km"
+        - option "climb_m"
+        - option "surface"
+        - option "note"
+        - option "Row number"
+      - group "Values drawn":
+        - button "km values" [pressed]: km
+        - button "climb_m values" [pressed]: climb_m
+      - group "Chart of km, climb_m by leg. Arrow keys go through the values."
+      - status
+      - 'table "trail-log.csv: km, climb_m by leg"':
+        - caption: "trail-log.csv: km, climb_m by leg"
+        - rowgroup:
+          - row "leg km climb_m":
+            - columnheader "leg"
+            - columnheader "km"
+            - columnheader "climb_m"
+        - rowgroup:
+          - row "L1 0 0":
+            - rowheader "L1"
+            - cell "0"
+            - cell "0"
+          - row "L2 3.1 120":
+            - rowheader "L2"
+            - cell "3.1"
+            - cell "120"
+          - row "L10 21.4 15":
+            - rowheader "L10"
+            - cell "21.4"
+            - cell "15"
+          - row "L3 6.0 410":
+            - rowheader "L3"
+            - cell "6.0"
+            - cell "410"
+          - row "L4 7.5 -35":
+            - rowheader "L4"
+            - cell "7.5"
+            - cell "-35"
+          - row "L5 8.2 160":
+            - rowheader "L5"
+            - cell "8.2"
+            - cell "160"
+          - row "L6 9.0 -120":
+            - rowheader "L6"
+            - cell "9.0"
+            - cell "-120"
+          - row "L7 13.8 -300":
+            - rowheader "L7"
+            - cell "13.8"
+            - cell "-300"
+          - row "L8 16.1 -40":
+            - rowheader "L8"
+            - cell "16.1"
+            - cell "-40"
+          - row "L9 18.0 30":
+            - rowheader "L9"
+            - cell "18.0"
+            - cell "30"
+          - row "L11 23.0 No value":
+            - rowheader "L11"
+            - cell "23.0"
+            - cell "No value"
+          - row "L12 24.2 10":
+            - rowheader "L12"
+            - cell "24.2"
+            - cell "10"
+      - status
   - status
 - status

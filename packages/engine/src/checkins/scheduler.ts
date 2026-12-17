@@ -27,6 +27,10 @@ export interface CheckInScheduler {
 export const fireCommandId = (checkInId: string, slot: number): string =>
   `${REPORT_ID_PREFIX}checkin:${checkInId}:${slot}`;
 
+/** The id a purge is committed under, so it is decided once; its prefix is one no client may use. */
+export const purgeCommandId = (checkInId: string): string =>
+  `${REPORT_ID_PREFIX}checkin-purge:${checkInId}`;
+
 interface Due {
   id: string;
   nextRunAt: number;
@@ -63,6 +67,22 @@ export function createCheckInScheduler(options: {
         }
         const ran = fired.events.find((event) => event.kind === "checkin.ran");
         if ((ran?.payload.run as { status?: string } | undefined)?.status === "sent") sent += 1;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    // Routines the person deleted more than an hour ago go for good, with their runs.
+    const purgeable = record.readers()["checkins.purgeable"]?.({ now });
+    for (const id of purgeable !== undefined && "value" in purgeable
+      ? (purgeable.value as string[])
+      : []) {
+      try {
+        record.commit({
+          id: purgeCommandId(id),
+          kind: "checkin.purge",
+          payload: { checkInId: id },
+          at: now,
+        });
       } catch (error) {
         lastError = error;
       }

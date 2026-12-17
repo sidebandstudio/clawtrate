@@ -247,14 +247,6 @@ export function leftPageGone(page: LeftPage, state: ClawtrateState, open: string
   );
 }
 
-export function leftStack(stack: LeftPage[], action: LeftPage | "back" | "home"): LeftPage[] {
-  if (action === "home") return [];
-  if (action === "back") return stack.slice(0, -1);
-  // More stays available on the right. Choosing the same page again returns to it.
-  const index = stack.findIndex((page) => page.name === action.name);
-  return [...(index < 0 ? stack : stack.slice(0, index)), action];
-}
-
 export function panesFor(
   route: Route,
   split: boolean,

@@ -1,0 +1,375 @@
+// Framing a scene: the page marks for each layout choice, the names a person reads, and the
+// contrast check for side crops that show the picture at the wallpaper's strength.
+import { describe, expect, it, vi } from "vitest";
+import { artStrength, sceneCover } from "../src/appearance/art-contrast.ts";
+import { contrastOf, mix } from "../src/appearance/colour.ts";
+import { fills } from "../src/appearance/scene-cache.ts";
+import {
+  changedLayout,
+  DEFAULT_LAYOUT,
+  framingOf,
+  adorned,
+  INTERFACE_CHOICES,
+  layoutNames,
+  layoutValue,
+  pictureUrl,
+  SCENE_CHOICES,
+  styleLayout,
+} from "../src/appearance/layout.ts";
+import { wallpaperColours, wallpaperContrast } from "../src/appearance/scene.ts";
+import { savedThemesText } from "../src/appearance/theme-file.ts";
+import { DEFAULT_LOOK, LAYOUT, themeSettings } from "../src/appearance/theme-settings.ts";
+import { THEMES } from "../src/appearance/themes.ts";
+import { checkPixelsOverTheme } from "../src/appearance/wallpaper.ts";
+
+vi.mock("../src/appearance/wallpaper-storage.ts", async (original) => ({
+  ...(await original<object>()),
+}));
+
+function page() {
+  const style = new Map<string, string>();
+  const dataset: Record<string, string | undefined> = {};
+  const root = {
+    dataset,
+    style: {
+      setProperty: (name: string, value: string) => void style.set(name, value),
+      removeProperty: (name: string) => void style.delete(name),
+    },
+  };
+  return { root, dataset, style };
+}
+
+it("starts a new layout on both sides, close up, with nothing moving or decorated", () => {
+  expect(DEFAULT_LAYOUT).toEqual({
+    frame: "wings",
+    shot: "close",
+    effect: "none",
+    aura: "none",
+    motion: "slow",
+    emblem: "none",
+    heading: "sans",
+    trim: "quiet",
+    composer: "plain",
+    leftFocus: 16,
+    rightFocus: 84,
+    heightFocus: 40,
+  });
+  expect(themeSettings({ layout: DEFAULT_LAYOUT }, "write").layout).toEqual(DEFAULT_LAYOUT);
+});
+
+it("names each tab's rows and values as a person reads them", () => {
+  const names = (fields: readonly (keyof typeof LAYOUT)[]) =>
+    fields.map((field) => [
+      layoutNames[field],
+      LAYOUT[field].map((value) => layoutValue(field, value)),
+    ]);
+  expect(names(SCENE_CHOICES)).toEqual([
+    ["Framing", ["Sides", "Left", "Right", "Full"]],
+    ["Composition", ["Close-up", "Wide"]],
+    ["Atmosphere", ["None", "Pollen", "Embers", "Stars", "Snow", "Petals", "Rain"]],
+    ["Motion", ["Off", "Gentle", "Lively"]],
+    ["Light", ["None", "Warm", "Aurora", "Glints"]],
+  ]);
+  expect(names(INTERFACE_CHOICES)).toEqual([
+    ["Headings", ["Sans", "Serif", "Rounded", "Monospace"]],
+    ["Motif", ["None", "Flower", "Sun", "Crescent", "Leaf", "Compass", "Spark"]],
+    ["Edges", ["Quiet", "Etched", "Luminous"]],
+    ["Message box", ["Plain", "Glow", "Artwork"]],
+  ]);
+});
+
+it("counts any changed choice or crop, and only a change, as a new layout", () => {
+  expect(changedLayout(DEFAULT_LAYOUT, { ...DEFAULT_LAYOUT })).toBe(false);
+  for (const [field, values] of Object.entries(LAYOUT))
+    for (const value of values)
+      expect(changedLayout(DEFAULT_LAYOUT, { ...DEFAULT_LAYOUT, [field]: value })).toBe(
+        DEFAULT_LAYOUT[field as keyof typeof LAYOUT] !== value,
+      );
+  for (const key of ["leftFocus", "rightFocus", "heightFocus"] as const)
+    expect(changedLayout(DEFAULT_LAYOUT, { ...DEFAULT_LAYOUT, [key]: 50 })).toBe(true);
+});
+
+it("marks the page with every choice and crop, and clears every mark", () => {
+  const { root, dataset, style } = page();
+  styleLayout(root, { ...DEFAULT_LAYOUT, frame: "right", emblem: "compass", leftFocus: 50 });
+  expect(dataset).toEqual({
+    sceneFrame: "right",
+    sceneShot: "close",
+    sceneEffect: "none",
+    sceneAura: "none",
+    sceneMotion: "slow",
+    sceneEmblem: "compass",
+    sceneHeading: "sans",
+    sceneTrim: "quiet",
+    sceneComposer: "plain",
+  });
+  expect(Object.fromEntries([...style].filter(([key]) => key !== "--scene-emblem"))).toEqual({
+    "--scene-left": "50%",
+    "--scene-left-wide": "25%",
+    "--scene-right": "84%",
+    "--scene-right-wide": "97.44%",
+    "--scene-height": "40%",
+  });
+  const emblem = decodeURIComponent(style.get("--scene-emblem")!);
+  expect(emblem).toMatch(
+    /^url\("data:image\/svg\+xml,<svg [^"]*xmlns="http:\/\/www.w3.org\/2000\/svg"/,
+  );
+  expect(emblem).toContain('d="M21 12A9 9 0 1 1 3 12');
+  styleLayout(root, { ...DEFAULT_LAYOUT });
+  expect(style.has("--scene-emblem")).toBe(false);
+  styleLayout(root, null);
+  expect(dataset).toEqual({});
+  expect(style.size).toBe(0);
+});
+
+it("puts only a base64 PNG or JPEG into a CSS image", () => {
+  expect(pictureUrl("data:image/jpeg;base64,/9j/4AAQ==")).toBe(
+    'url("data:image/jpeg;base64,/9j/4AAQ==")',
+  );
+  for (const bad of [
+    undefined,
+    "",
+    "https://example.com/a.png",
+    "data:image/svg+xml;base64,PHN2Zz4=",
+    'data:image/png;base64,AAAA") , url("https://example.com/',
+    "data:image/png;base64,AA AA",
+  ])
+    expect(pictureUrl(bad)).toBeUndefined();
+});
+
+it("counts every crop the frame can overlap at each strength, behind the message box", () => {
+  const cover = (depth: "quiet" | "balanced" | "vivid", step = "original" as const) =>
+    sceneCover({ ...DEFAULT_LOOK, depth }, step, "sides", true);
+  // A wide side crop over its faint middle.
+  expect(cover("balanced")).toBeCloseTo(0.905061, 6);
+  expect(cover("vivid")).toBe(1);
+  // An empty chat at a wide shape: the picture at 0.85 × 0.45 over its blurred copy at 0.64 × 0.45,
+  // under either framing.
+  expect(cover("quiet")).toBeCloseTo(1 - (1 - 0.288) * (1 - 0.3825), 9);
+  expect(cover("quiet")).toBeCloseTo(0.56034, 5);
+  expect(sceneCover(DEFAULT_LOOK, "quiet", "full", true)).toBeCloseTo(0.56034, 5);
+  // Replies never sit over an empty chat: behind them a quiet picture is at most a wide side crop.
+  expect(sceneCover(DEFAULT_LOOK, "quiet", "sides", false)).toBeCloseTo(
+    1 - (1 - 0.31 * 0.45) * 0.55,
+    9,
+  );
+  // Full shows the picture once, at 0.74 of its strength: 0.6438 for Balanced.
+  expect(sceneCover(DEFAULT_LOOK, "original", "full", false)).toBeCloseTo(0.6438, 9);
+});
+
+it("a framed scene needs a quieter picture sooner than one under the wash", () => {
+  const pixels = new Uint8ClampedArray([255, 255, 255, 255]);
+  const colours = ["#000000", "#000000", "#000000", "#797979"] as const;
+  expect(wallpaperContrast(pixels, "dark", colours, DEFAULT_LOOK)).toMatchObject({
+    step: "original",
+  });
+  expect(wallpaperContrast(pixels, "dark", colours, DEFAULT_LOOK, "sides")).toMatchObject({
+    step: "quiet",
+    solid: false,
+  });
+});
+
+it("a local picture is checked at its framing's cover: side crops quieter, Full as drawn", () => {
+  const theme = { ...THEMES[0]!, id: "custom-1234567890abcdef" };
+  const grey = Uint8ClampedArray.of(200, 200, 200, 255);
+  expect(checkPixelsOverTheme(theme, grey)).toBe("original");
+  for (const frame of ["wings", "left", "right"] as const)
+    expect(checkPixelsOverTheme({ ...theme, layout: { ...DEFAULT_LAYOUT, frame } }, grey)).toBe(
+      "quiet",
+    );
+  // Full draws the picture once at 0.74 behind replies, as a cover picture does.
+  const full = { ...theme, layout: { ...DEFAULT_LAYOUT, frame: "full" as const } };
+  expect(checkPixelsOverTheme(full, grey)).toBe("original");
+});
+
+it("undoing the first layout removes it from storage but keeps one only a newer build reads", () => {
+  const theme = { ...THEMES[0]!, id: "copy", saved: true as const };
+  const undone = JSON.stringify([{ ...theme, layout: DEFAULT_LAYOUT }]);
+  expect(JSON.parse(savedThemesText([theme], undone)!)[0]).not.toHaveProperty("layout");
+  const newer = { ...DEFAULT_LAYOUT, tilt: 3 };
+  const kept = JSON.stringify([{ ...theme, layout: newer }]);
+  expect(JSON.parse(savedThemesText([theme], kept)!)[0].layout).toEqual(newer);
+});
+
+describe("a drawn scene under any layout, Full included", () => {
+  const grove = THEMES.find((theme) => theme.id === "grove")!;
+  const colours = wallpaperColours(grove, "dark");
+  const look = { ...DEFAULT_LOOK, finish: "glass", depth: "balanced" } as const;
+  const white = new Uint8ClampedArray([255, 255, 255, 255]);
+  const full = { ...DEFAULT_LAYOUT, frame: "full" as const };
+  // The lowest ratio of every ink on the pane, a reply and the message box over the white pixel,
+  // with the picture drawn at `cover` and nothing washing over it.
+  function drawn(cover: number) {
+    const [pane, bubble, composer, ...inks] = colours;
+    const art = mix("#ffffff", pane, 1 - cover);
+    const surfaces = [pane, mix(art, bubble, fills.bubble), mix(art, composer, fills.composer)];
+    return Math.min(...surfaces.flatMap((surface) => inks.map((ink) => contrastOf(ink, surface))));
+  }
+  const strength = (step: "original" | "quiet") => artStrength(look, step);
+
+  it("refuses Grove's original strength framed in full, which draws below 4.5:1, and steps down", () => {
+    // What Full draws in a conversation, and in an empty chat over its blurred copy.
+    expect(drawn(0.74 * strength("original"))).toBeLessThan(4.5);
+    expect(
+      drawn(1 - (1 - 0.64 * strength("original")) * (1 - 0.85 * strength("original"))),
+    ).toBeLessThan(4.5);
+    const check = wallpaperContrast(white, "dark", colours, look, framingOf(full));
+    expect(check).toMatchObject({ step: "quiet", solid: false });
+    expect((check as { ratio: number }).ratio).toBeGreaterThanOrEqual(4.5);
+    // And the quiet strength reads in every way Full can draw it.
+    const s = strength("quiet");
+    for (const cover of [0.74 * s, 0.85 * s, 1 - (1 - 0.64 * s) * (1 - 0.85 * s)])
+      expect(drawn(cover)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("bounds every way the frame draws the picture, the empty chat included", () => {
+    for (const depth of ["quiet", "balanced", "vivid"] as const)
+      for (const step of ["original", "quiet"] as const) {
+        const s = artStrength({ ...DEFAULT_LOOK, depth }, step);
+        // The faint middle behind the side crops, from the frame's stylesheet.
+        const haze =
+          step === "quiet" || depth === "quiet" ? 0.095 : depth === "vivid" ? 0.36 : 0.23;
+        // Everything a reply can sit over under each framing, the preview included.
+        const conversation = {
+          sides: [
+            1 - (1 - haze) * (1 - s), // a side crop over the faint middle
+            1 - (1 - 0.31 * s) * (1 - s), // a wide side crop
+            1 - (1 - Math.min(0.15, haze)) * (1 - s), // the preview's side crop
+            0.47 * s, // a narrow chat
+          ],
+          full: [
+            0.74 * s, // Full in a conversation, and in the preview
+            0.47 * s, // a narrow chat
+          ],
+        };
+        const empty = 1 - (1 - 0.64 * s) * (1 - 0.85 * s); // an empty chat over its blurred copy
+        for (const framing of ["sides", "full"] as const) {
+          const reply = sceneCover({ ...DEFAULT_LOOK, depth }, step, framing, false);
+          const box = sceneCover({ ...DEFAULT_LOOK, depth }, step, framing, true);
+          expect(reply).toBeCloseTo(Math.max(...conversation[framing]), 9);
+          expect(box).toBeCloseTo(Math.max(...conversation[framing], empty), 9);
+        }
+      }
+  });
+
+  it("an empty chat's picture is checked: Grove's original fails there and the bound refuses it", () => {
+    const s = strength("original");
+    expect(drawn(0.85 * s)).toBeLessThan(4.5);
+    expect(1 - sceneCover(look, "original", "full", true)).toBeLessThanOrEqual(1 - 0.85 * s);
+    expect(wallpaperContrast(white, "dark", colours, look, "full")).toMatchObject({
+      step: "quiet",
+    });
+  });
+
+  it("refuses white art on a black pane framed in full, which passes the wash at 4.575", () => {
+    const plain = ["#000000", "#121212", "#121212", "#828282"] as const;
+    const art = (cover: number) => mix("#ffffff", "#000000", 1 - cover);
+    const reply = mix(art(0.74 * strength("original")), "#121212", fills.bubble);
+    expect(contrastOf("#828282", reply)).toBeLessThan(4.5);
+    const washed = wallpaperContrast(white, "dark", plain, look, framingOf(undefined));
+    expect(washed).toMatchObject({ step: "original" });
+    expect((washed as { ratio: number }).ratio).toBeCloseTo(4.575, 3);
+    const framed = wallpaperContrast(white, "dark", plain, look, framingOf(full));
+    expect(framed).toMatchObject({ step: "quiet" });
+    expect((framed as { ratio: number }).ratio).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("charges replies only what a conversation shows: a Clawtrate copy over its moon stays quiet", () => {
+    const copy = { ...THEMES[0]!, id: "custom-0123456789abcdef", saved: true as const };
+    const moon = new Uint8ClampedArray([0xff, 0xf6, 0xd5, 255]);
+    const step = wallpaperContrast(moon, "dark", wallpaperColours(copy, "dark"), look, "sides");
+    expect(step).toMatchObject({ step: "quiet", solid: false });
+  });
+
+  it("with no layout the scene keeps the wash over it, as before", () => {
+    expect(framingOf(undefined)).toBeNull();
+    expect(framingOf(full)).toBe("full");
+    expect(framingOf(DEFAULT_LAYOUT)).toBe("sides");
+    expect(wallpaperContrast(white, "dark", colours, look, framingOf(undefined))).toMatchObject({
+      step: "original",
+      tint: fills.pane.balanced,
+    });
+  });
+});
+
+describe("light and weather over the scene", () => {
+  const full = { ...DEFAULT_LAYOUT, frame: "full" as const };
+  const black = new Uint8ClampedArray([0, 0, 0, 255]);
+
+  it("counts only weather or light as drawn over the picture", () => {
+    expect(adorned(DEFAULT_LAYOUT)).toBe(false);
+    expect(adorned({ ...DEFAULT_LAYOUT, effect: "rain" })).toBe(true);
+    expect(adorned({ ...DEFAULT_LAYOUT, aura: "glints" })).toBe(true);
+    expect(adorned({ ...DEFAULT_LAYOUT, motion: "lively" })).toBe(false);
+  });
+
+  it("bounds light and weather wherever they are drawn: in the sides, over Full, a narrow or an empty chat", () => {
+    for (const depth of ["quiet", "balanced", "vivid"] as const)
+      for (const step of ["original", "quiet"] as const) {
+        const look = { ...DEFAULT_LOOK, depth };
+        const s = artStrength(look, step);
+        const haze =
+          step === "quiet" || depth === "quiet" ? 0.095 : depth === "vivid" ? 0.36 : 0.23;
+        const over = (beneath: number) => 1 - (1 - beneath) * (1 - s);
+        const empty = 1 - (1 - 0.64 * s) * (1 - 0.85 * s);
+        const sides = [over(haze), over(0.31 * s), over(0.47 * s)];
+        const fullDraws = [over(0.74 * s), over(0.47 * s)];
+        expect(sceneCover(look, step, "sides", false, true)).toBeCloseTo(Math.max(...sides), 9);
+        expect(sceneCover(look, step, "full", false, true)).toBeCloseTo(Math.max(...fullDraws), 9);
+        for (const framing of ["sides", "full"] as const) {
+          expect(sceneCover(look, step, framing, true, true)).toBeCloseTo(
+            Math.max(sceneCover(look, step, framing, false, true), over(empty)),
+            9,
+          );
+          // Never less than the picture alone.
+          expect(sceneCover(look, step, framing, true, true)).toBeGreaterThanOrEqual(
+            sceneCover(look, step, framing, true, false),
+          );
+        }
+      }
+  });
+
+  it("refuses weather framed Full that reads at the picture's 0.74 but not where the weather is drawn", () => {
+    const colours = ["#000000", "#000000", "#000000", "#7a7a7a"] as const;
+    const brightest = "#fffdff"; // the brightest channels of the weather's colours
+    const reply = (cover: number) =>
+      mix(mix(brightest, "#000000", 1 - cover), "#000000", fills.bubble);
+    // At Full's 0.74 × 0.87 the reply reads; at the weather's own cover it does not.
+    expect(contrastOf("#7a7a7a", reply(0.74 * 0.87))).toBeGreaterThanOrEqual(4.5);
+    expect(contrastOf("#7a7a7a", reply(1 - (1 - 0.74 * 0.87) * 0.13))).toBeLessThan(4.5);
+    expect(wallpaperContrast(black, "dark", colours, DEFAULT_LOOK, "full", false)).toMatchObject({
+      step: "original",
+    });
+    expect(wallpaperContrast(black, "dark", colours, DEFAULT_LOOK, "full", true)).not.toMatchObject(
+      { step: "original" },
+    );
+  });
+
+  it("checks text against the weather's and the light's colours over a dark scene", () => {
+    const colours = [
+      "#000000",
+      "#000000",
+      "#000000",
+      "#797979",
+      "#ffffff",
+      "#ffffff",
+      "#00ff88",
+    ] as const;
+    expect(wallpaperContrast(black, "dark", colours, DEFAULT_LOOK, "sides", false)).toMatchObject({
+      step: "original",
+    });
+    expect(wallpaperContrast(black, "dark", colours, DEFAULT_LOOK, "sides", true)).toMatchObject({
+      step: "quiet",
+    });
+    expect(framingOf(full)).toBe("full");
+  });
+
+  it("checks a local picture against the weather's colours too", () => {
+    const theme = { ...THEMES[0]!, id: "custom-1234567890abcdef" };
+    const grey = Uint8ClampedArray.of(100, 100, 100, 255);
+    expect(checkPixelsOverTheme({ ...theme, layout: DEFAULT_LAYOUT }, grey)).toBe("original");
+    expect(
+      checkPixelsOverTheme({ ...theme, layout: { ...DEFAULT_LAYOUT, effect: "snow" } }, grey),
+    ).not.toBe("original");
+  });
+});

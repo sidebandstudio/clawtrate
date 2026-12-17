@@ -223,13 +223,16 @@ export const PUT_PROJECTORS: Record<string, Projector> = {
  */
 export function copyFiles(db: DatabaseSync, event: StoredEvent): void {
   const copies = Array.isArray(event.payload.copies) ? (event.payload.copies as FileCopy[]) : [];
+  // Only a handoff between two tasks of the same bot sets this, from its recorded binding.
+  const source =
+    typeof event.payload.copiedFromTask === "string" ? event.payload.copiedFromTask : event.taskId;
   for (const { id, from } of copies) {
     const made = db
       .prepare(
         `INSERT INTO files (id, task_id, message_id, name, type, size, hash, created_at)
-         SELECT ?, task_id, ?, name, type, size, hash, ? FROM files WHERE id = ? AND task_id = ?`,
+         SELECT ?, ?, ?, name, type, size, hash, ? FROM files WHERE id = ? AND task_id = ?`,
       )
-      .run(id, String(event.payload.messageId), event.occurredAt, from, event.taskId);
+      .run(id, event.taskId, String(event.payload.messageId), event.occurredAt, from, source);
     if (made.changes !== 1) throw new Error(`${event.kind} copies no file`);
   }
 }

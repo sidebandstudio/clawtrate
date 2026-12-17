@@ -140,9 +140,10 @@
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
-    - button "usage.svg":
-      - img "usage.svg"
-    - button "More"
-    - status
+    - region "usage.svg":
+      - button "usage.svg":
+        - img "usage.svg"
+      - button "More"
+      - status
   - status
 - status

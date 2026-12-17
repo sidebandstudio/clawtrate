@@ -69,6 +69,7 @@ import {
   scrollDuoUntilVisible,
   stopDuoTouch,
   tapDuo,
+  waitForDuoGone,
   waitForDuoLabels,
 } from "./duo-posture.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
@@ -799,7 +800,8 @@ describe("the iOS app", () => {
         for (const posture of postures) {
           if (canUnfold) await duoPosture(posture);
           const name = searchOnDuo ? `search-task-title-${posture}` : "search-task-title";
-          await steps(`${name}-visible`, [waitFor(task), still]);
+          if (posture === "folded") await steps(`${name}-visible`, [waitFor(task), still]);
+          else await waitForDuoLabels(new RegExp(`^Task ${lit(title)},`));
           await shoot(name);
         }
       } finally {
@@ -1009,9 +1011,7 @@ describe("the iOS app", () => {
         try {
           for (const posture of ["upright", "wide"] as const) {
             await duoPosture(posture);
-            // Maestro can clip the inner display's hierarchy to the outer display's bounds.
-            // The screenshots here come from the active display.
-            await steps(`chat-status-${posture}`, [waitFor({ id: "conversation-list" })]);
+            await waitForDuoLabels({ id: "conversation-list-toggle" }, { id: "status-strip-text" });
             await shoot(`duo-chat-strip-${posture}`);
           }
         } finally {
@@ -2867,7 +2867,7 @@ describe("the iOS app", () => {
         if (!duoTouchTool) return;
         const {
           entries: [title, close, card],
-        } = await waitForDuoLabels(/^Settings$/, /^Close$/, row);
+        } = await waitForDuoLabels(/^Settings$/, { id: "settings-close" }, row);
         expect(Math.abs(title!.frame.x - card!.frame.x)).toBeLessThanOrEqual(2);
         expect(
           Math.abs(close!.frame.x + close!.frame.width - card!.frame.x - card!.frame.width),
@@ -3342,7 +3342,10 @@ describe("the iOS app", () => {
           still,
         ]);
         await take("bot-tasks", new RegExp(`^${lit(title)}`), async () => {
-          const { entries } = await waitForDuoLabels(/^New task$/, /^Routines$/, /^Clary$/);
+          // The chat beside the list has its own "Clary" in its header.
+          const { entries } = await waitForDuoLabels(/^New task$/, /^Routines$/, {
+            id: "bot-name",
+          });
           const first = entries[0]!.frame;
           const second = entries[1]!.frame;
           const header = entries[2]!.frame;
@@ -4764,28 +4767,26 @@ describe("the iOS app", () => {
       if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
       const { otto } = await engineGarden();
       const toggle = { id: "conversation-list-toggle" };
-      const list = { id: "conversation-list" };
+      // Beside a chat, the list is Home.
+      const listed = { id: `bot-${otto}` };
+      const composer = { id: "composer-field" };
       await openEngineDuoChat(otto);
       try {
         for (const posture of ["upright", "wide"] as const) {
           await duoPosture(posture);
-          await steps(`engine-${posture}-with-list`, [waitFor(list), see(toggle)]);
-          const before = (await layout()).get("transcript")?.[0];
-          await steps(`engine-${posture}-hide-list`, [
-            tap(toggle),
-            waitGone(list),
-            see({ id: "title-pill", text: "Otto" }),
-          ]);
-          const expanded = (await layout()).get("transcript")?.[0];
-          expect(before).toBeDefined();
-          expect(expanded).toBeDefined();
-          expect(expanded!.x2 - expanded!.x1).toBeGreaterThan(before!.x2 - before!.x1);
+          const shown = await waitForDuoLabels(/^Hide list$/, listed, composer);
+          tapDuo(toggle);
+          const hidden = await waitForDuoLabels(/^Show list$/, /^Otto$/, composer);
+          await waitForDuoGone(listed);
+          expect(hidden.entries[2]!.frame.width).toBeGreaterThan(shown.entries[2]!.frame.width);
           await shoot(`engine-chat-${posture}-list-hidden`);
-          await steps(`engine-${posture}-restore-list`, [tap(toggle), waitFor(list)]);
+          tapDuo(toggle);
+          await waitForDuoLabels(/^Hide list$/, listed);
           await shoot(`engine-chat-${posture}-list-shown`);
         }
       } finally {
         await duoPosture("folded");
+        stopDuoTouch();
       }
     },
   );
@@ -4799,31 +4800,19 @@ describe("the iOS app", () => {
       await openEngineDuoChat(otto);
       try {
         await duoPosture("upright");
-        const otherTask = { id: `pane-task-${trip}` };
-        await steps("engine-switch-to-another-bots-task", [
-          waitFor({ id: "conversation-list" }),
-          {
-            repeat: {
-              times: 5,
-              while: { notVisible: otherTask },
-              commands: [{ swipe: { start: "20%,80%", end: "20%,38%", duration: 450 } }, still],
-            },
-          },
-          tap(otherTask),
-          waitFor({ id: "title-pill", text: "Pip" }),
-          see({ id: "task-line", text: "Weekend trip" }),
-        ]);
+        // Beside a chat, the list is Home, whose Recent holds Pip's task.
+        const otherTask = { id: `recent-${trip}` };
+        await waitForDuoLabels(otherTask);
+        tapDuo(otherTask);
+        await waitForDuoLabels(/^Pip$/, /^Weekend trip$/);
         await shoot("engine-chat-from-another-bot");
-        await steps("engine-search-beside-the-same-chat", [
-          tap({ id: "pane-search" }),
-          waitFor({ id: "search-field" }),
-          see({ id: "title-pill", text: "Pip" }),
-          tap({ id: "search-cancel" }),
-          waitFor({ id: "conversation-list" }),
-          see({ id: "title-pill", text: "Pip" }),
-        ]);
+        tapDuo({ id: "search-button" });
+        await waitForDuoLabels({ id: "search-field" }, /^Pip$/);
+        tapDuo({ id: "search-cancel" });
+        await waitForDuoLabels({ id: `bot-${otto}` }, /^Pip$/);
       } finally {
         await duoPosture("folded");
+        stopDuoTouch();
       }
     },
   );
@@ -4887,43 +4876,47 @@ describe("the iOS app", () => {
           see({ id: "back" }),
           see({ id: "chat-more" }),
         ]);
-        const check = async (posture: "folded" | "upright" | "wide") => {
-          const boxes = await layout();
-          for (const id of ["back", "chat-more", "title-pill", "chat-header", "transcript"]) {
-            expect(boxes.get(id), id).toHaveLength(1);
-          }
-          const [back] = boxes.get("back")!;
-          const [more] = boxes.get("chat-more")!;
-          const [pill] = boxes.get("title-pill")!;
-          const [header] = boxes.get("chat-header")!;
-          const [transcript] = boxes.get("transcript")!;
-          const center = (box: typeof header) => (box!.x1 + box!.x2) / 2;
-          expect(Math.abs(center(pill) - center(header))).toBeLessThanOrEqual(1);
-          expect(Math.abs(transcript!.y1 - header!.y1)).toBeLessThanOrEqual(1);
-          expect(boxes.has("conversation-tasks")).toBe(false);
-          if (posture === "upright") {
-            expect(center(back)).toBeLessThan(center(more));
-            expect(Math.abs(back!.y1 - more!.y1)).toBeLessThanOrEqual(1);
-          } else {
-            expect(Math.abs(center(back) - center(more))).toBeLessThanOrEqual(2);
-            expect(back!.y1).toBeLessThan(more!.y1);
-          }
-          await shoot(`engine-duo-chat-controls-${posture}`);
-        };
-        await check("folded");
+        // Folded, Back and More stand in the vertical bar, Back above.
+        const boxes = await layout();
+        for (const id of ["back", "chat-more", "title-pill", "chat-header", "transcript"]) {
+          expect(boxes.get(id), id).toHaveLength(1);
+        }
+        const [back] = boxes.get("back")!;
+        const [more] = boxes.get("chat-more")!;
+        const [pill] = boxes.get("title-pill")!;
+        const [header] = boxes.get("chat-header")!;
+        const [transcript] = boxes.get("transcript")!;
+        const center = (box: typeof header) => (box!.x1 + box!.x2) / 2;
+        expect(Math.abs(center(pill) - center(header))).toBeLessThanOrEqual(1);
+        expect(Math.abs(transcript!.y1 - header!.y1)).toBeLessThanOrEqual(1);
+        expect(boxes.has("conversation-tasks")).toBe(false);
+        expect(Math.abs(center(back) - center(more))).toBeLessThanOrEqual(2);
+        expect(back!.y1).toBeLessThan(more!.y1);
+        await shoot("engine-duo-chat-controls-folded");
         if (canUnfold) {
+          // Open, the list toggle stands in Back's place.
+          const middle = ({ frame }: { frame: { x: number; width: number } }) =>
+            frame.x + frame.width / 2;
           try {
-            for (const posture of ["upright", "wide"] as const) {
-              await duoPosture(posture);
-              await steps(`engine-duo-controls-${posture}`, [
-                waitFor({ id: "conversation-list" }),
-                waitFor({ id: "back" }),
-                waitFor({ id: "chat-more" }),
-              ]);
-              await check(posture);
-            }
+            await duoPosture("upright");
+            const {
+              entries: [toggle, menu, title],
+            } = await waitForDuoLabels(/^Hide list$/, { id: "chat-more" }, /^Otto$/);
+            expect(middle(toggle!)).toBeLessThan(middle(menu!));
+            expect(Math.abs(toggle!.frame.y - menu!.frame.y)).toBeLessThanOrEqual(1);
+            const between = (toggle!.frame.x + menu!.frame.x + menu!.frame.width) / 2;
+            expect(Math.abs(middle(title!) - between)).toBeLessThanOrEqual(2);
+            await shoot("engine-duo-chat-controls-upright");
+            await duoPosture("wide");
+            const {
+              entries: [barToggle, barMenu],
+            } = await waitForDuoLabels(/^Hide list$/, { id: "chat-more" });
+            expect(Math.abs(middle(barToggle!) - middle(barMenu!))).toBeLessThanOrEqual(2);
+            expect(barToggle!.frame.y).toBeLessThan(barMenu!.frame.y);
+            await shoot("engine-duo-chat-controls-wide");
           } finally {
             await duoPosture("folded");
+            stopDuoTouch();
           }
         }
         await steps("engine-duo-chat-controls-open-menu", [

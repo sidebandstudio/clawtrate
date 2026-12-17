@@ -112,6 +112,7 @@ export interface TurnAttempt {
 
 export interface StateView
   extends BotView, MakeView, CheckInView, ImportView, SubscriptionView, SettingsView {
+  readonly engineId: string;
   task(id: string): Task | undefined;
   /** The bot's main task, if it has one. */
   mainTask(botId: string): Task | undefined;
@@ -167,6 +168,10 @@ export interface StateView
   callCount(turnId: string): number;
   /** The tasks the turn's tools started, as each was bound when made, in the order made. */
   handoffsOf(turnId: string): Handoff[];
+  /** A whole job handed to a task, and which call still needs a receipt, if any. */
+  delegation(
+    turnId: string,
+  ): { taskId: string; firstTurnId: string; missingItemId: string | null } | undefined;
   /** The started task whose first turn this is, if a tool started one with it. */
   handoffTo(turnId: string): Handoff | undefined;
   /** The bot's started tasks whose first turn a Stop asked to stop and has not ended yet. */
@@ -234,7 +239,7 @@ export interface Handoff {
   botId: string;
   turnId: string | null;
   stop: HandoffStop | null;
-  /** Its first turn's reply goes back to the source task: the call that made it did not wait. */
+  /** Return the first turn's answer. A same-bot task delivers it without starting another turn. */
   replyBack: boolean;
   /**
    * Its first turn's reply goes back to the source task with no turn of its own: the call waited,

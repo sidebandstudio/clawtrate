@@ -960,6 +960,17 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 54,
+    // `removed_at`: a routine the person deleted, kept with its runs for an hour so Undo can put it
+    // back; then purged. Null on every routine that is not deleted. `change_id`: the id of its last
+    // pause, resume, delete or put-back, so an Undo undoes only the change it was made for; null
+    // until the first.
+    sql: `
+      ALTER TABLE check_ins ADD COLUMN removed_at INTEGER;
+      ALTER TABLE check_ins ADD COLUMN change_id TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
