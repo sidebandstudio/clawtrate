@@ -17,6 +17,7 @@ import {
 } from "@react-navigation/native";
 import {
   createNativeStackNavigator,
+  type NativeStackNavigationOptions,
   type NativeStackNavigationProp,
 } from "@react-navigation/native-stack";
 import { rowTime } from "../../../packages/ui/src/format.ts";
@@ -148,13 +149,20 @@ type StackParams = {
   settings: undefined;
   newBot: undefined;
   import: undefined;
+  deleteBot: { bot: Bot; name: string };
 };
 type StackRoute = { name: keyof StackParams; key?: string; params?: object | undefined };
 
 const Stack = createNativeStackNavigator<StackParams>();
 const NO_HEADER = { headerShown: false } as const;
-const FORM_SHEET = { presentation: "formSheet", sheetAllowedDetents: [1] } as const;
-const FULL_SCREEN = { presentation: "fullScreenModal", gestureEnabled: false } as const;
+const FORM_SHEET: NativeStackNavigationOptions = {
+  presentation: "formSheet",
+  sheetAllowedDetents: [1],
+};
+const FULL_SCREEN: NativeStackNavigationOptions = {
+  presentation: "fullScreenModal",
+  gestureEnabled: false,
+};
 
 /** The screens a route sits on, Home first, as Back walks them: for a screen opened from outside. */
 function stackOf(route: Route): StackRoute[] {
@@ -182,8 +190,8 @@ function below(routes: readonly { key: string }[], key: string): StackRoute | un
 
 /** A screen whose bot, task or machine is gone from the engine's lists. */
 function screenGone(route: StackRoute, state: ClawtrateState): boolean {
-  const params = route.params as Route | undefined;
-  if (!params?.name) return false;
+  if (!["bot", "task", "new", "profile", "routines"].includes(route.name)) return false;
+  const params = route.params as Route;
   if (params.name === "new") return !state.bots.some((bot) => bot.id === params.botId);
   const found = current(params, state);
   // A main chat opened before the engine listed its session follows its key.
@@ -259,9 +267,6 @@ function Screens({
   const [readProfile] = useState(createProfileReader);
   const [codeSource, setCodeSource] = useState<SetupCodeSource | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // Held here, not on the profile: the bot leaves the list at `bot.remove`, before its folder's
-  // purge answers, and the sheet has to stay to say how that went.
-  const [deleting, setDeleting] = useState<{ bot: Bot; name: string } | null>(null);
   const [, updateSetup] = useReducer((version: number) => version + 1, 0);
   const [setupAsks] = useState(() => createSetupAsks(() => client.store.get(), send, updateSetup));
   useEffect(() => {
@@ -653,7 +658,8 @@ function Screens({
     );
   };
   const screen = (render: (focused: boolean) => ReactNode, navigation: ScreenNavigation) => (
-    <VerticalBarScope active={navigation.isFocused() && !settingsInline}>
+    // A screen keeps its rail layout out of focus, so the one beneath a push or a swipe back doesn't reflow.
+    <VerticalBarScope active={!settingsInline} owns={navigation.isFocused()}>
       <StackBack navigation={navigation}>
         <View style={{ flex: 1, backgroundColor: theme.c.bg }}>
           {render(navigation.isFocused())}
@@ -661,15 +667,13 @@ function Screens({
       </StackBack>
     </VerticalBarScope>
   );
+  // The screen in front, for the task it visits; a sheet over it leaves it in front.
   const followShown = () => {
     const route = nav.getCurrentRoute();
-    setShown(
-      !route || route.name === "home" || route.name === "all" || route.name === "search"
-        ? route?.name === "all"
-          ? { name: "all" }
-          : HOME
-        : (route.params as Route),
-    );
+    if (route?.name === "all") setShown({ name: "all" });
+    else if (route?.name === "home" || route?.name === "search") setShown(HOME);
+    else if (route && ["bot", "task", "new", "profile", "routines"].includes(route.name))
+      setShown(route.params as Route);
   };
   const screens = (
     <View style={{ flex: 1, backgroundColor: theme.c.bg }}>
@@ -892,7 +896,9 @@ function Screens({
                       }
                       onUsage={() => push({ ...profile, page: "usage" })}
                       onFiles={() => push({ ...profile, page: "files" })}
-                      onDelete={(name) => setDeleting({ bot: profileBot, name })}
+                      onDelete={(name) =>
+                        nav.dispatch(StackActions.push("deleteBot", { bot: profileBot, name }))
+                      }
                       tasks={{
                         seen,
                         now,
@@ -998,17 +1004,29 @@ function Screens({
               )
             }
           </Stack.Screen>
+          {/* Its own screen, not the profile's: the bot leaves the list at `bot.remove`, before its
+              folder's purge answers, and the sheet has to stay to say how that went. */}
+          <Stack.Screen name="deleteBot" options={FORM_SHEET}>
+            {({ navigation, route }) =>
+              screen(
+                () => (
+                  <DeleteBotSheet
+                    key={route.params.bot.id}
+                    bot={route.params.bot}
+                    name={route.params.name}
+                    state={state}
+                    onClose={() => navigation.goBack()}
+                    onStack={{
+                      short: () => navigation.setOptions({ sheetAllowedDetents: "fitToContents" }),
+                    }}
+                  />
+                ),
+                navigation,
+              )
+            }
+          </Stack.Screen>
         </Stack.Navigator>
       </NavigationContainer>
-      {deleting && (
-        <DeleteBotSheet
-          key={deleting.bot.id}
-          bot={deleting.bot}
-          name={deleting.name}
-          state={state}
-          onClose={() => setDeleting(null)}
-        />
-      )}
       {!settingsOnStack && shown.name === "home" && (
         <Settings
           appearance={appearance}
