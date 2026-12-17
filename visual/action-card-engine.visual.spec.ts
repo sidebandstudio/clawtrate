@@ -896,6 +896,9 @@ for (const rate of [6, 30]) {
         "dark",
       ),
     );
+    // At 30x every frame, click and read takes thirty times as long: the time allowed is longer,
+    // never a wait for an animation, which each check holds at its end or steps by the page clock.
+    test.slow(rate === 30, "drawn at 30x CPU throttle");
 
     test("the baton, the ripple and the light run while the tool runs, by transform and opacity alone, and stop when it ends", async ({
       page,
