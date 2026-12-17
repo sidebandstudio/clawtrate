@@ -3,6 +3,7 @@
 // as a six-digit hex, and its name cleaned. No string from it ever reaches a style.
 
 import {
+  DEFAULT_LOOK,
   LAYOUT,
   LOOK,
   SCENES,
@@ -73,7 +74,7 @@ export const THEME_SCHEMA: Record<string, unknown> = {
  * What the agent is asked: the person's words as they wrote them, and when refining, the theme in
  * use now as data after them. The engine puts all of it between its own marks.
  */
-export function themeQuestion(words: string, refining?: DesignedTheme): string {
+export function themeQuestion(words: string, refining?: DesignedTheme, extended = false): string {
   const asked = words.trim();
   if (refining === undefined) return asked;
   const { name, light, dark, scene, look, layout, art } = refining;
@@ -82,7 +83,7 @@ export function themeQuestion(words: string, refining?: DesignedTheme): string {
     light,
     dark,
     scene,
-    style: look,
+    style: look ?? (extended ? DEFAULT_LOOK : undefined),
     layout,
     art: art && { top: art.top, bottom: art.bottom, layers: art.layers },
   };
@@ -369,5 +370,5 @@ export function readArtwork(answer: unknown, kind: ArtworkRequest) {
   // The same design fields are required, with the brief taking the drawing's place.
   const design = readExtendedTheme({ ...value, change: "ui" }, "ui");
   if (!design) return;
-  return { ...design, change, imageBrief: imageBrief.trim() };
+  return { ...design, change, imageBrief: imageBrief.trim() } as const;
 }

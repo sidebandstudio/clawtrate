@@ -433,7 +433,7 @@ export function createDesignerSession(
                 subscription: choice.subscription,
                 model: choice.model,
                 ...(choice.effort === undefined ? {} : { effort: choice.effort }),
-                prompt: themeQuestion(text, current),
+                prompt: themeQuestion(text, current, extended),
                 ...(images.length ? { images } : {}),
                 schema: artwork
                   ? artworkSchema(artwork.edit ? "revise" : "paint")

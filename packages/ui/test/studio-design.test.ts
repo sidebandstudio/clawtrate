@@ -7,6 +7,8 @@ import { storeHost } from "../src/appearance/designer/store-host.ts";
 import { createAppearanceStore } from "../src/appearance/store.ts";
 import { readThemeFile, themeFileText } from "../src/appearance/theme-file.ts";
 import { DRAW_FAILURE } from "../src/appearance/scene.ts";
+import { DEFAULT_LOOK } from "../src/appearance/theme-settings.ts";
+import * as wallpaper from "../src/appearance/wallpaper.ts";
 
 const palette = {
   name: "Inlet",
@@ -108,6 +110,111 @@ it("asks for a complete new design and checks the actual drawing on both sides b
   delete record[0].art;
   values.set("saved-themes", JSON.stringify(record));
   expect(open().shownTheme().art).toEqual(design.art);
+});
+
+it("sends the default interface style when refining Ocean and only the palettes in Colors only", async () => {
+  const { store, host, session, sent, ask } = device();
+  store.chooseTheme("ocean");
+  session.refine(host);
+  await ask("make the accent warmer", ui);
+  expect(JSON.parse(sent[0]!.prompt.split("\n").at(-1)!).style).toEqual(DEFAULT_LOOK);
+  store.chooseExtended(false);
+  await ask("make the sidebar cooler", palette);
+  expect(JSON.parse(sent[1]!.prompt.split("\n").at(-1)!)).not.toHaveProperty("style");
+});
+
+for (const saved of [true, false]) {
+  for (const split of [true, false]) {
+    it(`a drawing edit on a ${saved ? "saved" : "built-in"} theme updates ${split ? "only the side in use" : "both matching sides"}`, async () => {
+      const { store, open, session, host, ask } = device();
+      if (saved) await ask("an inlet", design);
+      else store.chooseTheme("grove");
+      if (split) store.chooseTheme("ocean", "light");
+      store.chooseMode("dark");
+      session.refine(host);
+      const before = store.get();
+      await expect(ask("edit the drawing only", redrawn)).resolves.toHaveProperty("kept");
+      const reopened = open();
+      const current = reopened.shownTheme();
+      expect(current.art?.layers).toEqual(redrawn.art.layers);
+      expect(current.saved).toBe(true);
+      expect(reopened.get()).toMatchObject({
+        mode: "dark",
+        dark: current.id,
+        light: split ? "ocean" : current.id,
+      });
+      session.undo();
+      expect(open().get()).toEqual(before);
+    });
+  }
+}
+
+for (const [extended, flip] of [
+  [false, false],
+  [false, true],
+  [true, true],
+] as const) {
+  it(`checks and saves the same wallpaper palettes across a late selection (Extended ${extended}, switch changed ${flip})`, async ({
+    onTestFinished,
+  }) => {
+    const { store, open, session, host, ask } = device();
+    if (!extended) store.chooseExtended(false);
+    const base = store.shownTheme();
+    const custom = { warning: "#997700", raised: "#242536" };
+    store.saveTheme({
+      ...base,
+      id: "",
+      name: "Inlet photo",
+      dark: { ...base.dark, ...custom },
+      wallpaper: "b".repeat(64),
+      wallpaperContrast: "original",
+    });
+    session.refine(host);
+    const checking = Promise.withResolvers<Awaited<ReturnType<typeof wallpaper.loadWallpaper>>>();
+    const load = vi.spyOn(wallpaper, "loadWallpaper").mockReturnValue(checking.promise);
+    onTestFinished(() => {
+      load.mockRestore();
+    });
+    const pending = ask(
+      "change only the accent color",
+      extended ? { ...palette, ...interfaceDesign } : palette,
+    );
+    if (flip) store.chooseExtended(!extended);
+    await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+    const checked = load.mock.calls[0]![1];
+    store.chooseTheme("ocean");
+    checking.resolve({ url: "", wallpaperContrast: "quiet" });
+    await expect(pending).resolves.toMatchObject({ saved: palette.name });
+    const reopened = open();
+    expect(reopened.shownTheme().id).toBe("ocean");
+    const saved = reopened.get().saved[0]!;
+    expect(saved).toMatchObject({
+      light: checked.light,
+      dark: checked.dark,
+      wallpaperContrast: "quiet",
+    });
+    if (extended) expect(saved.dark).toMatchObject(custom);
+    else expect(saved.dark.warning).not.toBe(custom.warning);
+  });
+}
+
+it("an interrupted Undo cannot recover the drawing it removed from the settings backup", async () => {
+  const { ask, host, session, open, values } = device();
+  host.keep(palette);
+  const original = open().shownTheme();
+  session.refine(host);
+  await ask("a golden inlet", design);
+  expect(open().shownTheme().art).toEqual(design.art);
+  const before = new Map(values);
+  const writes = vi.spyOn(values, "set");
+  session.undo();
+  const first = writes.mock.calls.find(([key]) => key === "saved-themes")!;
+  writes.mockRestore();
+  expect(open().shownTheme()).toEqual(original);
+  // Replay just the first list write, with the old backup still in place.
+  values.set("saved-themes", first[1]);
+  values.set("theme-settings", before.get("theme-settings")!);
+  expect(open().shownTheme()).toEqual(original);
 });
 
 it("an art critique keeps both palettes, layout, name and every unchanged brush and grain through reload and Undo", async () => {

@@ -19,6 +19,8 @@ export type ThemeColours = {
 
 /** A theme the designer read from an answer, or the one in use, for a question that refines it. */
 export type DesignedTheme = Pick<ThemeSettings, "scene" | "look" | "layout" | "art"> & {
+  /** Checked edit scope, kept with the answer while the selection can change. */
+  change?: "art" | "ui" | "both";
   artwork?: ThemeSettings;
   name: string;
   light: ThemeColours;

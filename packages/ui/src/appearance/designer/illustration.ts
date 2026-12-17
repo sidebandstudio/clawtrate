@@ -89,6 +89,7 @@ export async function illustrateTheme(
   if (!design || !host.prepareArtwork) return { refused: INVALID_LAYOUT };
   const { change, scene, look, layout, imageBrief } = design;
   const theme: DesignedTheme = {
+    change,
     name: current?.name ?? design.name,
     light: change === "art" && current ? current.light : design.light,
     dark: change === "art" && current ? current.dark : design.dark,

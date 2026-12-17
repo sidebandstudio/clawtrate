@@ -539,9 +539,12 @@ export function createAppearanceStore(host: AppearanceHost) {
     const light = firstFrame(tokensFor(at, "light"));
     const dark = firstFrame(tokensFor(at, "dark"));
     const plain = !Object.keys(light).length && !Object.keys(dark).length;
+    const previous = host.read("saved-themes");
+    const saved = savedThemesText(at.saved, previous);
+    const settings = settingsBackup(at.saved);
     const values: Array<[string, string | null]> = [
-      ["saved-themes", savedThemesText(at.saved, host.read("saved-themes"))],
-      ["theme-settings", settingsBackup(at.saved)],
+      ["saved-themes", saved],
+      ["theme-settings", settings],
       ["themes", both ? null : JSON.stringify({ light: at.light, dark: at.dark })],
       ["theme", at.mode],
       ["extended", at.extendedChoice === null ? null : at.extendedChoice ? "on" : "off"],
@@ -557,6 +560,15 @@ export function createAppearanceStore(host: AppearanceHost) {
       base = at;
       held = raw();
       return true;
+    }
+    // Until the backup is replaced, explicitly mask settings removed by Undo.
+    // Finish with the exact original record, without the temporary nulls.
+    if (saved !== previous && settings !== host.read("theme-settings")) {
+      const masked = savedThemesText(at.saved, previous, true);
+      if (masked !== saved) {
+        values[0] = ["saved-themes", masked];
+        values.splice(2, 0, ["saved-themes", saved]);
+      }
     }
     const mark = stamp();
     const stampText = JSON.stringify({ ...mark, p: applied } satisfies Written);
@@ -761,7 +773,7 @@ export function createAppearanceStore(host: AppearanceHost) {
    */
   function saveTheme(
     theme: Omit<Theme, "saved">,
-    show?: Mode | "gallery",
+    show?: Mode | "gallery" | "matching",
     source?: "studio" | "wallpaper" | "adjust" | "restore",
   ): KeptTheme | Refusal {
     // Whoever calls this, what is kept is colours read here and written out as `#rrggbb`.
@@ -813,6 +825,11 @@ export function createAppearanceStore(host: AppearanceHost) {
       editing >= 0 ? at.saved.map((each, i) => (i === editing ? kept : each)) : [kept, ...at.saved];
     // With no switch choice, the new wallpaper already enables its own scene.
     const enable = source === "wallpaper" && at.extendedChoice === false;
+    // An art edit follows only the sides that were using the edited theme.
+    const selection =
+      show === "matching" && at.light !== at.dark
+        ? { [shownMode(at)]: kept.id }
+        : { light: kept.id, dark: kept.id };
     if (show !== "gallery") reversalRevision++;
     const done =
       show === "gallery"
@@ -822,9 +839,8 @@ export function createAppearanceStore(host: AppearanceHost) {
               ...at,
               saved,
               extendedChoice: enable ? true : at.extendedChoice,
-              light: kept.id,
-              dark: kept.id,
-              mode: show && at.mode !== "system" ? show : at.mode,
+              ...selection,
+              mode: show && show !== "matching" && at.mode !== "system" ? show : at.mode,
             },
             source === "adjust"
               ? {

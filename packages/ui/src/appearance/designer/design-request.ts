@@ -43,8 +43,9 @@ export function applyDesign(
   reply: ExtendedTheme,
   current?: DesignedTheme,
 ): DesignedTheme | undefined {
-  const { name, light, dark, look, layout, scene } = reply;
-  if (reply.change === "ui") return current && { ...current, name, light, dark, look, layout };
+  const { change, name, light, dark, look, layout, scene } = reply;
+  if (reply.change === "ui")
+    return current && { ...current, change, name, light, dark, look, layout };
   let art = reply.art;
   if (current?.art) {
     const before = current.art;
@@ -56,6 +57,6 @@ export function applyDesign(
     if (same && reply.change === "art") return;
     art = same ? before : keepDetails(before, art);
   }
-  if (reply.change === "art" && current) return { ...current, name, art };
-  return { name, light, dark, scene, look, layout, art };
+  if (reply.change === "art" && current) return { ...current, change, name, art };
+  return { change, name, light, dark, scene, look, layout, art };
 }

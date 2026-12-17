@@ -12,7 +12,8 @@ import { loadWallpaper, saveWallpaper, photoFile } from "../wallpaper.ts";
 import { landscape } from "../landscape.ts";
 import { SELECTION_CHANGED } from "./session.ts";
 import { NAME_LIMIT } from "../theme-file.ts";
-import type { ThemeColours, ThemeDesignerHost } from "./host.ts";
+import type { Theme } from "../themes.ts";
+import type { DesignedTheme, ThemeColours, ThemeDesignerHost } from "./host.ts";
 
 // An Extended edit receives six roles. Preserve the other four, including
 // any custom colours from an imported theme, in the check and the save.
@@ -26,6 +27,16 @@ const paletteOf = (side: Mode, six: ThemeColours, existing?: Palette) =>
     text: six.text,
     second: six.secondary,
   });
+
+// Use the request that produced this answer, even if the switch changed while
+// the wallpaper was being checked. Colors only derives the other four roles.
+function palettesOf(theme: DesignedTheme, source?: Theme) {
+  const base = theme.change || theme.artwork ? source : undefined;
+  return {
+    light: paletteOf("light", theme.light, base?.light),
+    dark: paletteOf("dark", theme.dark, base?.dark),
+  };
+}
 
 // A newly generated picture replaces the drawing. Keep the previous settings
 // intact so Undo can restore the exact drawing.
@@ -97,8 +108,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
         {
           ...(source?.look ? { look: source.look } : {}),
           ...theme.artwork,
-          light: paletteOf("light", theme.light, source?.light),
-          dark: paletteOf("dark", theme.dark, source?.dark),
+          ...palettesOf(theme, source),
         },
         () => {
           if (!active()) throw new Error(SELECTION_CHANGED);
@@ -159,8 +169,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
           id: "",
           name: theme.name,
           designed: true,
-          light: paletteOf("light", theme.light, source?.light),
-          dark: paletteOf("dark", theme.dark, source?.dark),
+          ...palettesOf(theme, source),
           ...(pictureContrast ? { wallpaperContrast: pictureContrast } : {}),
         },
         "gallery",
@@ -171,15 +180,12 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
       return { target: kept.theme.id, name: kept.theme.name, session: !kept.kept };
     },
     checkRefinement(theme, current = of().shownTheme()) {
-      const store = of();
       if (!current.wallpaper) return;
-      const extended = store.get().extended;
       return loadWallpaper(current.wallpaper, {
         ...current,
         ...theme.artwork,
         ...(theme.look && { look: theme.look }),
-        light: paletteOf("light", theme.light, extended ? current.light : undefined),
-        dark: paletteOf("dark", theme.dark, extended ? current.dark : undefined),
+        ...palettesOf(theme, current),
       }).then(({ wallpaperContrast }) => wallpaperContrast);
     },
     designed: () => of().shownTheme().designed === true,
@@ -234,11 +240,10 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
     refine(theme, pictureContrast) {
       const store = of();
       const side = store.shownMode();
+      const show = theme.change === "art" ? "matching" : side;
       const inUse = store.shownTheme();
-      const extended = store.get().extended;
       const colours = {
-        light: paletteOf("light", theme.light, extended ? inUse.light : undefined),
-        dark: paletteOf("dark", theme.dark, extended ? inUse.dark : undefined),
+        ...palettesOf(theme, inUse),
         ...themeSettings(theme, "write"),
       };
       if (!inUse.saved) {
@@ -248,7 +253,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
           .trim()} copy`;
         const kept = store.saveTheme(
           { id: "", name: store.uniqueName(stem), ...colours, ...theme.artwork, designed: true },
-          side,
+          show,
           "studio",
         );
         if ("refused" in kept) return kept;
@@ -277,7 +282,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
           ...theme.artwork,
           ...(pictureContrast ? { wallpaperContrast: pictureContrast } : {}),
         },
-        side,
+        show,
         "studio",
       );
       if ("refused" in kept) return kept;
