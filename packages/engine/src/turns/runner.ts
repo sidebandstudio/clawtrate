@@ -381,13 +381,13 @@ const turnLinks = (links: readonly TaskLink[]): TurnLink[] =>
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** A turn that could not start, in the engine's own line for the person, which is kept as it is. */
 /** Whether a restart's attempt of `turn` may still go at `now`: still running, and within its limits. */
 function stillGoes(state: StateView, turn: Running, now: number): boolean {
   const kept = state.turn(turn.id);
   return kept?.status === "running" && mayGoAgain(state, kept, now);
 }
 
+/** A turn that could not start, in the engine's own line for the person, which is kept as it is. */
 class LineError extends Error {}
 
 /** A turn that did not start because its subscription's folder moved or changed. */
