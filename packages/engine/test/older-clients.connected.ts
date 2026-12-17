@@ -106,7 +106,7 @@ function release(tag: string, commit: string): string {
 type Look = {
   history: string[];
   outbox: string[];
-  runs: { id: string; state: string; anchor: string | null }[];
+  runs: { id: string; state: string; anchor: string | null; restarted: boolean }[];
 };
 
 /** The release's client, connected to the engine on `port`, following `taskId`. */
@@ -941,6 +941,71 @@ describe.each(DESIGNERS)(
         if (tries > 400) throw new Error(`Never back: ${JSON.stringify(got)}`);
         await new Promise((done) => setTimeout(done, 5));
       }
+    });
+  },
+);
+
+describe.each(ROWS)(
+  "$tag, through what a restart did to a turn",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("work a restart left unknown is an ordinary stop, never the restart's Try again; one whose message never went keeps it", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      // Its message given, an action open, when the engine restarted.
+      e.ok("message.send", { taskId, text: "Clear the cache" });
+      const given = e.turns(taskId)[0]!;
+      e.ok("turn.begin", { turnId: given.id, subscriptionId: "codex", folder: "f" });
+      e.ok("turn.hand", { turnId: given.id });
+      e.ok("turn.item", {
+        turnId: given.id,
+        itemId: "c1",
+        kind: "command",
+        status: "running",
+        title: "rm -r cache",
+      });
+      e.ok("turns.recover", {});
+      expect(e.turns(taskId)[0]).toMatchObject({
+        failureKind: "engine-restarted",
+        recovery: { outcome: "unknown", action: true },
+      });
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const stopped = await older.look((seen) =>
+        seen.runs.some((run) => run.id === given.id && run.state !== "running"),
+      );
+      expect(stopped.runs.find((run) => run.id === given.id)).toMatchObject({
+        state: "stopped",
+        restarted: false,
+      });
+      expect(once(stopped.history, given.messageId)).toBe(1);
+      expect(stopped.outbox).toEqual([]);
+
+      // A second message whose turn began and never had its input, past its time limit at the
+      // next restart: its message never went, so the restart's Try again is safe, as ever.
+      e.ok("message.send", { taskId, text: "And the logs" });
+      const unsent = e.turns(taskId).at(-1)!;
+      e.ok("turn.begin", { turnId: unsent.id, subscriptionId: "codex", folder: "f" });
+      e.record().commit({
+        id: randomUUID(),
+        kind: "turns.recover",
+        payload: {},
+        at: Date.now() + 365 * 24 * 60 * 60_000,
+      });
+      const kept = await older.look((seen) =>
+        seen.runs.some((run) => run.id === unsent.id && run.state === "stopped"),
+      );
+      expect(kept.runs.find((run) => run.id === unsent.id)).toMatchObject({ state: "stopped" });
+      expect(e.turns(taskId).at(-1)).toMatchObject({
+        failureKind: "engine-restarted",
+        recovery: { outcome: "not-resumed", reasons: ["time-limit"] },
+      });
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
   },
 );
