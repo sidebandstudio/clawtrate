@@ -16,6 +16,7 @@ import { HANDED_OVER } from "./handed.ts";
 import {
   HEDGE,
   LONG_REPLY,
+  REPORT,
   SAID,
   startScriptEngine,
   SWEEP,
@@ -1465,6 +1466,8 @@ test("F-566 F-587 F-565: a task a bot started with the engine's start_task is a 
   await expect(card).toHaveCount(1);
   await expect(card.locator(".messaged-verb")).toHaveText("Started a task");
   await expect(card.locator(".started-title")).toHaveText(HEDGE.title);
+  await expect(card.locator(".state")).toHaveText("Done");
+  await expect(said(page, HELLO)).toHaveCount(0);
   await card.getByRole("button", { name: `Open ${HEDGE.title}` }).click();
   await expect(
     page.getByRole("button", { name: `Scaup, ${HEDGE.title}. Show details.` }),
@@ -1508,13 +1511,59 @@ test("F-566 F-587 F-565: a task a bot started with the engine's start_task is a 
   await expect(page.locator(".task-line")).toHaveText("Garden plans");
 });
 
-// The engine's card has no brief line and no report (packages/core/src/started-task-card.ts:376
-// `brief: null`, :385 `reportedBack: null`), and the engine's start_task sends nothing back to the
-// task it was started from (packages/engine/src/tools/start-task.ts:21-33). So the gateway's
-// `started-task-brief`, "‹Bot› reported back." (`started-task-reported`), its one report and the
-// focus on "‹label› finished." have no engine form yet; the brief is checked where the engine draws
-// it, as the started task's first turn, and the card's own announcement of its state stands for
-// the report (packages/ui/src/cards/StartedTaskCard.tsx:57-62).
+test("F-587: a task owns the work and returns the full result and file to Main once, including after reload", async ({
+  page,
+}) => {
+  const bot = "Grebe";
+  const botId = await seedBot(own.url, bot);
+  own.write(botId, { "survey.txt": LONG_REPLY });
+  const main = async () => {
+    await page.goto(own.url);
+    await botRow(page, bot).click();
+    await tasksOf(page, bot).getByTestId("main-task").click();
+    await expect(field(page)).toBeVisible();
+  };
+  await main();
+  const from = own.turns.length;
+  const prompt = "Start a task for the survey and put the full report here.";
+  await send(page, prompt);
+  const card = transcript(page).getByTestId("started-task-card");
+  await expect(card.locator(".state")).toHaveText("Working");
+  await expect(said(page, REPORT.ack)).toHaveCount(1);
+  await expect(page.getByTestId("live-turn")).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      own.release();
+      return card.locator(".state").textContent();
+    })
+    .toBe("Done");
+  const whole = async () => {
+    await expect(card).toHaveCount(1);
+    await expect(said(page, REPORT.duplicate)).toHaveCount(0);
+    await expect(said(page, REPORT.progress)).toHaveCount(0);
+    const result = transcript(page)
+      .locator('.msg[data-role="assistant"] .bubble')
+      .filter({ hasText: "Line 001" });
+    await expect(result).toHaveText([LONG_REPLY]);
+    await expect(transcript(page).getByTestId("bot-file").locator(".bot-file-name")).toHaveText([
+      "survey.txt",
+    ]);
+  };
+  await whole();
+  await card.getByRole("button", { name: `Open ${REPORT.title}` }).click();
+  await expect(said(page, REPORT.progress)).toHaveCount(1);
+  await expect(transcript(page).getByTestId("task-brief")).toContainText(REPORT.brief);
+  await main();
+  await whole();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    transcript(page).getByRole("button", { name: "Save survey.txt" }).click(),
+  ]);
+  expect(readFileSync(await download.path(), "utf8")).toBe(LONG_REPLY);
+  expect(own.turns.slice(from).map((turn) => turn.text)).toEqual([prompt, REPORT.brief]);
+});
+
+// An independent background task reports its state through the card. Its answer stays there.
 test("F-587: a task a bot starts with the engine's start_task is a card where it was asked, works, reaches Done and says so, and opens that task, which ran the bot's brief to its end", async ({
   page,
 }) => {

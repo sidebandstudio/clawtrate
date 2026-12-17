@@ -276,7 +276,10 @@ describe("make_bot", () => {
     const other = String(e.commit("task.create", { botId: "ada" }).events[0]?.taskId);
     await e.say(other);
     expect(await e.call(other, "make_bot", ask)).toEqual(refused(NOT_MAIN));
-    const started = await e.call(other, "start_task", { message: "Make me a bot." });
+    const started = await e.call(other, "start_task", {
+      handoff: "background",
+      message: "Make me a bot.",
+    });
     const own = await e.runningTask(started.text);
     expect(await e.call(own, "make_bot", ask)).toEqual(refused(NOT_MAIN));
     await e.finish();

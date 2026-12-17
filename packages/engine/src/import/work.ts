@@ -14,6 +14,7 @@ import {
   readOpenClawHome,
   storeKey,
   summarize,
+  withoutGatewayGuides,
   whyCantReadHermesHome,
   whyCantReadOpenClawHome,
   type OpenClawBot,
@@ -399,7 +400,9 @@ export function importReaders(options: {
           return {
             botId,
             new: {
-              files: bot.files.filter((file) => copied[file.name] !== file.sha256).length,
+              files: bot.files.filter(
+                (file) => copied[file.name] !== (file.copySha256 ?? file.sha256),
+              ).length,
               skills: bot.skills.filter(
                 (skill) => copied[`skills/${skillName(skill)}`] === undefined,
               ).length,
@@ -450,6 +453,42 @@ export function importReaders(options: {
 export function checkImports(options: { record: EngineRecord; at?: number }): void {
   const { record, at = Date.now() } = options;
   record.commit({ id: `imports-check:${randomUUID()}`, kind: "import.check", payload: {}, at });
+}
+
+/**
+ * Earlier imports kept the gateway's generated instructions. Only the engine's tracked
+ * copies are eligible. A local edit outside the section stays a local edit on the next import.
+ */
+export function retireGatewayGuides(record: EngineRecord, botsRoot: string, at: number): void {
+  const name = "AGENTS.md";
+  const imports = record.view((state) =>
+    state.bots().flatMap((bot) => {
+      if (bot.status !== "ready" || !isOffered(bot.agent)) return [];
+      const hash = state.importedFiles(bot.id)[name];
+      return hash === undefined ? [] : [{ botId: bot.id, hash }];
+    }),
+  );
+  for (const { botId, hash } of imports) {
+    let copied: string;
+    try {
+      const here = readBotFileBytes(botsRoot, botId, name);
+      if (!here.bytes) continue;
+      const kept = withoutGatewayGuides(name, here.bytes);
+      if (kept === here.bytes) continue;
+      copied = writeBotFile(botsRoot, botId, name, kept, here.hash);
+      if (hashText(here.bytes) !== hash) continue;
+    } catch (error) {
+      // Missing, linked or changed since the read. Leave it for the next start.
+      if (error instanceof BotError) continue;
+      throw error;
+    }
+    record.commit({
+      id: `import-guides:${randomUUID()}`,
+      kind: "import.files",
+      at,
+      payload: { botId, files: { [name]: copied } },
+    });
+  }
 }
 
 type Read = Uint8Array | "missing" | "too-large" | "unreadable" | "not-plain";
@@ -673,8 +712,9 @@ export function importEffectHandlers(options: {
           const before = copied[file.name];
           // Bytes against bytes: the file here, as copied, and in the source.
           const bytesHere = here.bytes === null ? null : hashText(here.bytes);
-          if (bytesHere === file.sha256) {
-            if (before !== file.sha256) hashes[file.name] = file.sha256;
+          const expected = file.copySha256 ?? file.sha256;
+          if (bytesHere === expected) {
+            if (before !== expected) hashes[file.name] = expected;
             continue;
           }
           // Untouched: the empty file a new bot starts with, or the file as it was copied.
@@ -689,8 +729,9 @@ export function importEffectHandlers(options: {
             left(notRead("files", read));
             continue;
           }
+          const kept = withoutGatewayGuides(file.name, read);
           try {
-            writeBotFile(botsRoot, botId, file.name, read, here.hash);
+            writeBotFile(botsRoot, botId, file.name, kept, here.hash);
           } catch (error) {
             left(
               error instanceof BotError && error.code === "changed"
@@ -699,7 +740,7 @@ export function importEffectHandlers(options: {
             );
             continue;
           }
-          hashes[file.name] = hashText(read);
+          hashes[file.name] = hashText(kept);
           add(came, before === undefined ? "files" : "filesUpdated");
         }
         if (Object.keys(hashes).length > 0) {

@@ -126,17 +126,22 @@ export class EngineRecord {
     return transaction(this.#db, () => log.snapshot(this.#db, taskId, limit), "DEFERRED");
   }
 
-  /**
-   * What a bot reads of a task: the newest `limit` messages its agent's program was given, before
-   * the message `before` when named, and whether there are earlier ones. Undefined when `before`
-   * is not a message of the task.
-   */
   /** The task's opening, as `log.opening` reads it: the first message its agent was given. */
   openingMessage(taskId: string): Message | undefined {
     const db = this.#db;
     return transaction(db, () => log.opening(db, taskId), "DEFERRED");
   }
 
+  /** A single message under the same rules as a page, for continuing a long read. */
+  givenMessage(taskId: string, id: string): Message | undefined {
+    return transaction(this.#db, () => log.givenMessage(this.#db, taskId, id), "DEFERRED");
+  }
+
+  /**
+   * What a bot reads of a task: the newest `limit` messages its agent's program was given, before
+   * the message `before` when named, and whether there are earlier ones. Undefined when `before`
+   * is not a message of the task.
+   */
   givenMessages(
     taskId: string,
     limit: number,

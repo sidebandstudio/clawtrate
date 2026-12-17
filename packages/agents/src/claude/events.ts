@@ -76,7 +76,14 @@ export class Translator {
           this.#streamed.delete(id);
           this.#shown.delete(id);
           this.#secrets.endStream(id);
-          events.push({ type: "message", turnId, id, text: block.text, streaming: false });
+          events.push({
+            type: "message",
+            turnId,
+            id,
+            text: block.text,
+            streaming: false,
+            responseId: messageId,
+          });
         } else if (block.type === "thinking" || block.type === "redacted_thinking") {
           const detail = block.type === "thinking" ? block.thinking.trim() : "";
           const item = {
