@@ -70,5 +70,9 @@ export function legendListKeyboard() {
 }
 
 export function keyboardController() {
-  return { KeyboardProvider: "KeyboardProvider", KeyboardStickyView: "KeyboardStickyView" };
+  return {
+    KeyboardProvider: "KeyboardProvider",
+    KeyboardStickyView: "KeyboardStickyView",
+    KeyboardAvoidingView: "KeyboardAvoidingView",
+  };
 }
