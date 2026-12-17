@@ -42,14 +42,24 @@ import { manualClock, SECRET, serve } from "./socket.ts";
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const RESET = 50_000;
 
-/** Releases with the designer exercise questions. Earlier apps cover retries and agent kinds. */
-const PINNED = JSON.parse(
-  readFileSync(new URL("./older-releases.json", import.meta.url), "utf8"),
-) as { tag: string; commit: string; kindsOnly?: true; asks?: true; rowsOnly?: true }[];
+/**
+ * Releases with the designer exercise questions. Earlier apps cover retries and agent kinds. A
+ * client pinned by its commit alone is named, and stands where a release's tag would.
+ */
+const PINNED = (
+  JSON.parse(readFileSync(new URL("./older-releases.json", import.meta.url), "utf8")) as {
+    tag?: string;
+    name?: string;
+    commit: string;
+    kindsOnly?: true;
+    asks?: true;
+    rowsOnly?: true;
+  }[]
+).map(({ name, ...each }) => ({ ...each, tag: each.tag ?? name ?? each.commit }));
 const BEFORE_RETRIES = PINNED.filter((each) => !each.asks && !each.rowsOnly);
 const RELEASES = BEFORE_RETRIES.filter((each) => !each.kindsOnly);
 const DESIGNERS = PINNED.filter((each) => each.asks);
-/** The releases a task's rows are checked on: those that ask questions, and one checked for its rows alone. */
+/** The clients a task's rows are checked on: releases that ask questions, and those checked for rows alone. */
 const ROWS = PINNED.filter((each) => each.asks || each.rowsOnly);
 
 /**
@@ -884,7 +894,7 @@ describe.each(DESIGNERS)(
 );
 
 describe.each(ROWS)(
-  "the app released as $tag, showing a call the engine marked as its own",
+  "$tag, showing a call the engine marked as its own",
   { timeout: 120_000 },
   ({ tag, commit }) => {
     it("draws a marked call exactly as the same call unmarked, in a snapshot and live", async () => {
