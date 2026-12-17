@@ -82,17 +82,18 @@
       - button "Zoom in"
     - button "Save reviews-draft.pdf"
     - button "Close"
-    - navigation "Pages":
-      - text: Page
-      - textbox "Go to page": "1"
+    - region "reviews-draft.pdf":
+      - navigation "Pages":
+        - text: Page
+        - textbox "Go to page": "1"
+        - list:
+          - listitem:
+            - button "Page 1"
+          - listitem:
+            - button "Page 2"
       - list:
-        - listitem:
-          - button "Page 1"
-        - listitem:
-          - button "Page 2"
-    - list:
-      - listitem "Page 1 of 2": Lake loop review
-      - listitem "Page 2 of 2": Ridge path review
+        - listitem "Page 1 of 2": Lake loop review
+        - listitem "Page 2 of 2": Ridge path review
     - button "Attach files"
     - textbox "Ask Otto about this file"
     - text: Page 1

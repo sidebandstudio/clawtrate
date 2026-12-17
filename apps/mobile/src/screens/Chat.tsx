@@ -77,10 +77,17 @@ import {
 import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
+import Animated, {
+  cancelAnimation,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withTiming,
+} from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import {
   AccessibilityInfo,
   Alert,
-  Animated,
   findNodeHandle,
   Keyboard,
   Pressable,
@@ -427,7 +434,7 @@ function disclosureChange(at: Parameters<typeof useDisclosureChange>[0]): Disclo
  */
 function Ring({ reduce, done }: { reduce: boolean; done: () => void }) {
   const { c } = useTheme();
-  const [opacity] = useState(() => new Animated.Value(1));
+  const opacity = useSharedValue(1);
   // The chat draws again often while a reply streams: only Reduce Motion changing restarts the fade.
   const faded = useRef(done);
   useEffect(() => {
@@ -435,32 +442,35 @@ function Ring({ reduce, done }: { reduce: boolean; done: () => void }) {
   });
   useEffect(() => {
     if (reduce) return;
-    const fade = Animated.timing(opacity, {
-      toValue: 0,
-      delay: RING_MS,
-      duration: 200,
-      useNativeDriver: true,
-    });
-    fade.start(({ finished }) => {
-      if (finished) faded.current();
-    });
-    return () => fade.stop();
+    const end = () => faded.current();
+    opacity.set(
+      withDelay(
+        RING_MS,
+        withTiming(0, { duration: 200 }, (finished) => {
+          if (finished) scheduleOnRN(end);
+        }),
+      ),
+    );
+    return () => cancelAnimation(opacity);
   }, [reduce, opacity]);
+  const fading = useAnimatedStyle(() => ({ opacity: opacity.get() }));
   return (
     <Animated.View
       testID="message-ring"
       pointerEvents="none"
-      style={{
-        position: "absolute",
-        top: 0,
-        right: 0,
-        bottom: 0,
-        left: 0,
-        borderRadius: S["radius-lg"],
-        borderWidth: 2,
-        borderColor: c["accent-line"],
-        opacity,
-      }}
+      style={[
+        {
+          position: "absolute",
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+          borderRadius: S["radius-lg"],
+          borderWidth: 2,
+          borderColor: c["accent-line"],
+        },
+        fading,
+      ]}
     />
   );
 }
