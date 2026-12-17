@@ -60,6 +60,8 @@ export function taskResult(
   const events: NewEvent[] = [];
   let ordinal = state.lastOrdinal(source.id) + 1;
   const returned = new Map<string, string>();
+  // A document's formats returned together stay one document, under an id of the source task's own.
+  const documents = new Map<string, string>();
   let room = MAX_TASK_FILE_BYTES - state.taskFileBytes(source.id);
   let left = false;
   for (const { file, text } of answers) {
@@ -72,6 +74,11 @@ export function taskResult(
     const id = newId();
     const updates = file.updates && returned.get(file.updates);
     returned.set(file.id, id);
+    const document = file.document && {
+      id: documents.get(file.document.id) ?? newId(),
+      name: file.document.name,
+    };
+    if (file.document && document) documents.set(file.document.id, document.id);
     events.push({
       kind: "file.sent",
       taskId: source.id,
@@ -86,6 +93,7 @@ export function taskResult(
           type: file.type,
           size: file.size,
           ...(updates && { updates }),
+          ...(document && { document }),
         },
         fromTask: turn.taskId,
         copiedFromTask: turn.taskId,

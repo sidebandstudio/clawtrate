@@ -20,7 +20,7 @@ import type { Decider, NewEvent, Payload, Projector, Reader, StateView, Turn } f
 import { MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 import { shownName } from "../bots/index.ts";
 import { isClosedTo } from "../bots/bot.ts";
-import { servedType } from "./send-file.ts";
+import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
 import { copyFiles, type NamedFile } from "./put.ts";
 
 /**
@@ -463,7 +463,11 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     };
   },
 
-  /** A file the endpoint has stored, handed over in the task as a bot's message. */
+  /**
+   * A file the endpoint has stored, handed over in the task as a bot's message. A `document` name
+   * says the file is one format of that document: the files the same turn hands with the same
+   * name share one id, which is all a client groups them by.
+   */
   "file.send"(state, command, newId) {
     const { taskId, name, type, size, hash, caption, path, linked } = command.payload;
     const task = typeof taskId === "string" ? state.task(taskId) : undefined;
@@ -477,16 +481,28 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const pathHash = typeof path === "string" ? hashPath(task.id, path) : undefined;
     const previous =
       linked === true && pathHash !== undefined ? state.handedAtPath(task.id, pathHash) : undefined;
+    const turnId = state.runningTurn(task.id)?.id ?? null;
+    const named =
+      typeof command.payload.document === "string"
+        ? oneLine(command.payload.document).slice(0, MAX_DOCUMENT_NAME_CHARS)
+        : "";
+    // Only within one turn: a document sent again later is another delivery of it.
+    const same =
+      named === "" || turnId === null
+        ? undefined
+        : messages.find((each) => each.turnId === turnId && each.file?.document?.name === named)
+            ?.file?.document;
     const file = {
       id: newId(),
       name: String(name),
       type: String(type),
       size,
       ...(previous && { updates: previous }),
+      ...(named !== "" && { document: { id: same?.id ?? newId(), name: named } }),
     };
     const payload = {
       messageId: newId(),
-      turnId: state.runningTurn(task.id)?.id ?? null,
+      turnId,
       text: typeof caption === "string" ? caption : "",
       ordinal: (messages.at(-1)?.ordinal ?? 0) + 1,
       file,

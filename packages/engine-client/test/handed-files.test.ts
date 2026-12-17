@@ -30,9 +30,14 @@ const SVG = Buffer.from(
 
 /**
  * A task whose bot hands over `files` (paths in its folder) in its first turn, then finishes; with
- * `page`, a task opened holds only its newest `page` messages.
+ * `page`, a task opened holds only its newest `page` messages; `documents` names the document a
+ * path is a format of.
  */
-async function handedOver(files: Record<string, Buffer>, page?: number) {
+async function handedOver(
+  files: Record<string, Buffer>,
+  page?: number,
+  documents: Record<string, string> = {},
+) {
   let release = () => {};
   const waiting = new Promise<void>((resolve) => (release = resolve));
   const { address, agent } = await engine([[{ type: "pause", ms: 1 }]], {
@@ -71,7 +76,10 @@ async function handedOver(files: Record<string, Buffer>, page?: number) {
         jsonrpc: "2.0",
         id: 1,
         method: "tools/call",
-        params: { name: "send_file", arguments: { path } },
+        params: {
+          name: "send_file",
+          arguments: { path, ...(documents[path] && { document: documents[path] }) },
+        },
       }),
     });
     const { result } = (await answer.json()) as { result: { isError?: boolean } };
@@ -134,6 +142,18 @@ describe("a file a bot hands over, on the engine", () => {
     expect(read).toMatchObject({ status: "content", mimeType: "text/plain", bytes: TEXT.length });
     if (read.status !== "content") throw new Error("not read");
     expect(bytesOf(read.transfer)).toEqual(TEXT);
+  });
+
+  it("folds the document a bot named into each of its formats' files, and none into another", async () => {
+    const { me, key } = await handedOver(
+      { "report.pdf": Buffer.from("%PDF-1.4"), "report.md": TEXT, "rota.md": TEXT },
+      undefined,
+      { "report.pdf": "Trail report", "report.md": "Trail report" },
+    );
+    const [pdf, md, rota] = files(me, key);
+    expect(pdf!.document).toEqual({ id: expect.any(String), name: "Trail report" });
+    expect(md!.document).toEqual(pdf!.document);
+    expect(rota).not.toHaveProperty("document");
   });
 
   it("F-635: Sent in chat lists pictures and other files newest first, with SVG kept as text", async () => {

@@ -18,7 +18,19 @@ import { describe, expect, it } from "vitest";
 import { BotFiles, hostReadsSave } from "../src/BotFiles.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { noteRow, placeIn, placeOf, rowOf } from "../src/work/reader-steps.ts";
-import { sentCut, sentList, sentRowKey, type SentList } from "../src/work/sent-in-chat.ts";
+import { NO_FILTER, type LibraryFilter } from "../src/work/library.ts";
+import {
+  entryName,
+  isDocument,
+  sentCut,
+  sentEntries,
+  sentList,
+  sentRowKey,
+  shownSent,
+  type SentDocument,
+  type SentEntry,
+  type SentList,
+} from "../src/work/sent-in-chat.ts";
 import { SentInChat } from "../src/work/SentInChat.tsx";
 import { listedHere, type Read } from "../src/work/useSentInChat.ts";
 
@@ -234,5 +246,135 @@ describe("F-635: the Files tab lists what the bot handed over in this task", () 
     expect(first.file.name).toBe("chart.png");
     noteRow(first.file, "picture-r1");
     expect(rowOf(sentList(transcript([run]), null).rows[0]!.file)).toBe("picture-r1");
+  });
+});
+
+describe("a document the bot sent in several formats, as the record says", () => {
+  const doc = { id: "document-1", name: "Trail report" };
+  const pdf = file("trail-report.pdf", "d1", { mimeType: "application/pdf", document: doc });
+  const word = file("trail-report.docx", "d2", { mimeType: null, document: doc });
+  const alike = file("trail-report.md", "d3");
+  // One message per format, as the engine hands them: the PDF first.
+  const SENT = transcript([
+    item("a", NOW - 120_000, [pdf]),
+    item("b", NOW - 110_000, [word]),
+    item("c", NOW - 100_000, [alike]),
+  ]);
+  const entries = () => sentEntries(sentList(SENT, null).rows);
+  const shape = (all: SentEntry[]) =>
+    all.map((entry) =>
+      isDocument(entry)
+        ? { document: entry.name, formats: entry.shown.map((row) => row.file.name) }
+        : entry.file.name,
+    );
+
+  it("groups only the files whose record names one document, in the order sent, at the newest's place", () => {
+    expect(shape(entries())).toEqual([
+      "trail-report.md",
+      { document: "Trail report", formats: ["trail-report.pdf", "trail-report.docx"] },
+    ]);
+    const [, grouped] = entries();
+    expect((grouped as SentDocument).sentAt).toBe(NOW - 110_000);
+  });
+
+  it("groups nothing by a name: like names with no document, or a document named on one file alone, stay files", () => {
+    const alone = file("notes.pdf", "e1", { document: { id: "document-2", name: "Notes" } });
+    const plain = transcript([
+      item("a", NOW - 3, [file("report.pdf", "e2")]),
+      item("b", NOW - 2, [file("report.docx", "e3")]),
+      item("c", NOW - 1, [alone]),
+    ]);
+    expect(shape(sentEntries(sentList(plain, null).rows))).toEqual([
+      "notes.pdf",
+      "report.docx",
+      "report.pdf",
+    ]);
+  });
+
+  it("keeps a message's formats in their order when one message carries them", () => {
+    const one = transcript([
+      item(
+        "a",
+        NOW - 1,
+        [pdf, word, alike].map((each) => ({ ...each, messageId: "m" })),
+      ),
+    ]);
+    expect(shape(sentEntries(sentList(one, null).rows))).toEqual([
+      { document: "Trail report", formats: ["trail-report.pdf", "trail-report.docx"] },
+      "trail-report.md",
+    ]);
+  });
+
+  it("a kind filter keeps the document while a format matches, showing only those; search reads its name and each file's", () => {
+    const by = (kind: LibraryFilter["kind"], query = "") =>
+      shape(shownSent(entries(), { ...NO_FILTER, kind, query }));
+    expect(by("pdf")).toEqual([{ document: "Trail report", formats: ["trail-report.pdf"] }]);
+    expect(by("word")).toEqual([{ document: "Trail report", formats: ["trail-report.docx"] }]);
+    expect(by("markdown")).toEqual(["trail-report.md"]);
+    expect(by("all", "TRAIL REPORT")).toEqual([
+      { document: "Trail report", formats: ["trail-report.pdf", "trail-report.docx"] },
+    ]);
+    expect(by("all", "report.docx")).toEqual([
+      { document: "Trail report", formats: ["trail-report.docx"] },
+    ]);
+    expect(by("all", ".md")).toEqual(["trail-report.md"]);
+  });
+
+  it("orders by the document's name with the name order", () => {
+    const sorted = shownSent(entries(), { ...NO_FILTER, sort: "name" });
+    expect(sorted.map(entryName)).toEqual(["Trail report", "trail-report.md"]);
+  });
+
+  it("draws one row: the cover kept from the keyboard, the name, a chip per format and one pin", () => {
+    const list = sentList(SENT, null);
+    const markup = renderToStaticMarkup(
+      createElement(SentInChat, {
+        list,
+        rows: entries(),
+        now: NOW,
+        onOpen: () => {},
+        pinFor: (entry) => ({
+          key: isDocument(entry) ? "doc" : "file",
+          pinned: false,
+          onPin: () => {},
+        }),
+      }),
+    );
+    const row = markup.slice(markup.indexOf('data-document="document-1"'));
+    expect(row).toContain(
+      'class="file-jacket" tabindex="-1" aria-label="Preview trail-report.pdf"',
+    );
+    const order = [
+      ">Trail report</button>",
+      'aria-label="Open trail-report.pdf"',
+      'aria-label="Open trail-report.docx"',
+      'aria-label="Pin Trail report"',
+    ].map((part) => row.indexOf(part));
+    expect(order.every((at) => at > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(markup.match(/class="icon-button file-pin"/g)).toHaveLength(2);
+  });
+
+  it("folds a document sent before today to the row of its first format, with the document's pin", () => {
+    const old = transcript([
+      item("a", NOW - 3 * 86_400_000, [pdf]),
+      item("b", NOW - 3 * 86_400_000 + 1, [word]),
+    ]);
+    const list = sentList(old, null);
+    const markup = renderToStaticMarkup(
+      createElement(SentInChat, {
+        list,
+        rows: sentEntries(list.rows),
+        now: NOW,
+        onOpen: () => {},
+        grouped: true,
+        earlierOpen: true,
+        pinFor: () => ({ key: "doc", pinned: true, onPin: () => {} }),
+      }),
+    );
+    expect(markup).not.toContain("file-jacket");
+    expect(markup).toContain('aria-label="trail-report.pdf, sent');
+    expect(markup).not.toContain("trail-report.docx");
+    expect(markup).toContain('aria-label="Unpin Trail report"');
   });
 });

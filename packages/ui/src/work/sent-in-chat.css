@@ -2,3 +2,166 @@
 .file-sub[data-why] {
   white-space: normal;
 }
+
+/* A document sent in several formats: its cover, its name and time over a chip for each format,
+   and one pin at the foot. The cover is a page with two sheets behind it. */
+.file-item.file-document {
+  align-items: center;
+  gap: 16px;
+  padding: 10px 4px 10px 10px;
+}
+
+.file-item.file-document + .file-item.file-document {
+  margin-top: 2px;
+}
+
+.file-jacket {
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  width: 60px;
+  aspect-ratio: 280 / 352;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.file-jacket::before,
+.file-jacket::after {
+  content: "";
+  position: absolute;
+  inset: 2px 0 0;
+  z-index: -1;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text-faint) 70%, var(--bg-bubble));
+  transform: rotate(5deg);
+  transform-origin: 15% 90%;
+  transition: transform 190ms var(--ease-out);
+}
+
+.file-jacket::after {
+  background: color-mix(in srgb, var(--text-faint) 30%, var(--bg-bubble));
+  transform: rotate(2.5deg);
+}
+
+.file-jacket > .file-cover {
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--bg-bubble);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+}
+
+.file-jacket .file-thumb {
+  object-position: top;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .file-document:has(.file-jacket:hover, .file-document-name:hover) .file-jacket::before {
+    transform: rotate(9deg);
+  }
+
+  .file-document:has(.file-jacket:hover, .file-document-name:hover) .file-jacket::after {
+    transform: rotate(4.5deg);
+  }
+}
+
+.file-document-body {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.file-document-head,
+.file-document-foot,
+.file-formats {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.file-document-head {
+  gap: 8px;
+}
+
+/* The name is the row's first stop and opens its first format. */
+.file-item > .file-document-body .file-document-name {
+  display: block;
+  flex: 1;
+  width: auto;
+  min-height: 26px;
+  padding: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-strong);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.file-item > .file-document-body .file-document-name:hover {
+  background: transparent;
+}
+
+.file-document-head .file-time {
+  white-space: nowrap;
+}
+
+.file-document-foot {
+  justify-content: space-between;
+  margin: 0 -7px -4px;
+}
+
+.file-formats {
+  gap: 3px;
+}
+
+.file-format {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.file-format .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.file-format:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+/* The pin shows on the row's hover and focus, as every Library row's does. */
+.file-document:is(:hover, :focus-within) .file-pin {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file-jacket::before,
+  .file-jacket::after {
+    transition: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .file-format {
+    min-height: 41px;
+  }
+
+  .file-item > .file-document-body .file-document-name {
+    min-height: 32px;
+  }
+}

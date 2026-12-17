@@ -567,7 +567,15 @@ export type ChatFile = {
   sentAt?: number;
   /** The row that carried it (`__openclaw.id`), as for a picture. */
   messageId?: string;
+  /**
+   * The document this file is one format of, when the engine recorded that its bot sent it so:
+   * the files with the same `id` are one document. Never guessed from a name.
+   */
+  document?: ChatDocument;
 };
+
+/** A document a bot sent in several formats: its id in the task and the name the bot gave it. */
+export type ChatDocument = { id: string; name: string };
 
 /**
  * A file a person sent with their message, as the gateway's history names it

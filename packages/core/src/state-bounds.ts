@@ -266,6 +266,7 @@ import type {
   Transcript,
   TranscriptBlock,
   TranscriptItem,
+  ChatDocument,
   ChatFile,
   ChatPicture,
   NameLine,
@@ -859,6 +860,7 @@ const chatFile = object<ChatFile>()({
   sizeBytes: NUMBER,
   sentAt: NUMBER,
   messageId: ID,
+  document: object<ChatDocument>()({ id: ID, name: NAME }),
 });
 const sentAttachment = object<SentAttachment>()({
   fileName: text(MAX_FILE_NAME_CHARS),

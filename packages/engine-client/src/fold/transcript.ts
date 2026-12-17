@@ -87,6 +87,10 @@ function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> 
             sizeBytes: file.size,
             ...sent,
             ...(file.updates && { updates: file.updates }),
+            ...(typeof file.document?.id === "string" &&
+              typeof file.document.name === "string" && {
+                document: { id: file.document.id, name: file.document.name },
+              }),
           },
         ],
       };
