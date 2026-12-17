@@ -12,10 +12,7 @@ import type {
   RoutineRuns,
   RoutineSchedule,
 } from "../packages/core/src/index.ts";
-import {
-  fieldsOf,
-  MAX_ROUTINE_TEXT_CHARS,
-} from "../packages/core/src/index.ts";
+import { fieldsOf, MAX_ROUTINE_TEXT_CHARS } from "../packages/core/src/index.ts";
 import { schedule, seedBot, seedCommand, seedRoutine } from "./seed.ts";
 import { ownEngine } from "./own-engine.ts";
 
@@ -53,28 +50,18 @@ async function openPage(page: Page, name: string): Promise<void> {
 const readBack = (id: string) =>
   seedCommand<Routine | null>(url(), () => ({ type: "readRoutine", id }));
 const runsOf = (id: string) =>
-  seedCommand<RoutineRuns>(url(), () => ({
-    type: "readRoutineRuns",
-    id,
-    offset: 0,
-  }));
+  seedCommand<RoutineRuns>(url(), () => ({ type: "readRoutineRuns", id, offset: 0 }));
 /** Every routine of a bot named `name`, as the engine has them. */
 async function named(botId: string, name: string): Promise<Routine[]> {
-  const { routines } = await seedCommand<{ routines: Routine[] }>(
-    url(),
-    () => ({
-      type: "readBotRoutines",
-      botId,
-    }),
-  );
+  const { routines } = await seedCommand<{ routines: Routine[] }>(url(), () => ({
+    type: "readBotRoutines",
+    botId,
+  }));
   return routines.filter((each) => each.name === name);
 }
 
 /** Another viewer's change of a routine's fields, as its editor saves it. */
-async function change(
-  routine: Routine,
-  edit: Partial<ReturnType<typeof fieldsOf>>,
-) {
+async function change(routine: Routine, edit: Partial<ReturnType<typeof fieldsOf>>) {
   const original = fieldsOf(routine);
   const answer = await seedCommand<{ status: string }>(url(), (stamp) => ({
     type: "updateRoutine",
@@ -108,11 +95,7 @@ const UNANSWERED = { status: "unknown", error: "The engine didn't answer." };
 async function intercept(page: Page) {
   let reads = 0;
   let late: { type: string; land?: () => void } | null = null;
-  let held: {
-    type: string;
-    forward: boolean;
-    ready: (reply: Reply) => void;
-  } | null = null;
+  let held: { type: string; forward: boolean; ready: (reply: Reply) => void } | null = null;
   let omitted: string | null = null;
   let older = false;
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
@@ -120,10 +103,7 @@ async function intercept(page: Page) {
     let hold: { id: string; ready: (reply: Reply) => void } | null = null;
     const dropped = new Set<string>();
     ws.onMessage((message) => {
-      const request = JSON.parse(String(message)) as {
-        id: string;
-        command?: { type: string };
-      };
+      const request = JSON.parse(String(message)) as { id: string; command?: { type: string } };
       const type = request.command?.type;
       if (type === "readRoutineRuns") reads++;
       if (late && type === late.type) {
@@ -133,14 +113,7 @@ async function intercept(page: Page) {
           dropped.add(request.id);
           server.send(message);
         };
-        ws.send(
-          JSON.stringify({
-            type: "result",
-            id: request.id,
-            ok: true,
-            value: UNANSWERED,
-          }),
-        );
+        ws.send(JSON.stringify({ type: "result", id: request.id, ok: true, value: UNANSWERED }));
         return;
       }
       if (held && type === held.type) {
@@ -170,38 +143,23 @@ async function intercept(page: Page) {
       };
       // As an engine from before would show itself: no routine kept to put back, so Delete asks.
       if (older) {
-        const connection =
-          response.state?.connection ?? response.patch?.set?.connection;
+        const connection = response.state?.connection ?? response.patch?.set?.connection;
         if (connection) delete connection.routineRestore;
-        if (
-          response.type === "result" &&
-          response.value &&
-          typeof response.value === "object"
-        )
+        if (response.type === "result" && response.value && typeof response.value === "object")
           delete (response.value as { restorable?: true }).restorable;
         message = JSON.stringify(response);
       }
       // A full state, or a patch's new routines when the list changed since the last one sent.
-      const routines =
-        response.state?.routines ?? response.patch?.set?.routines;
+      const routines = response.state?.routines ?? response.patch?.set?.routines;
       if (routines && omitted !== null) {
         // The host's list, as one past its cap would be: this routine left out of it.
-        routines.routines = routines.routines.filter(
-          (routine) => routine.name !== omitted,
-        );
+        routines.routines = routines.routines.filter((routine) => routine.name !== omitted);
         routines.omitted = 1;
         return ws.send(JSON.stringify(response));
       }
-      if (
-        response.type === "result" &&
-        response.id &&
-        dropped.delete(response.id)
-      )
-        return;
+      if (response.type === "result" && response.id && dropped.delete(response.id)) return;
       if (hold && response.type === "result" && response.id === hold.id) {
-        hold.ready((value = response.value) =>
-          ws.send(JSON.stringify({ ...response, value })),
-        );
+        hold.ready((value = response.value) => ws.send(JSON.stringify({ ...response, value })));
         hold = null;
       } else ws.send(message);
     });
@@ -233,18 +191,12 @@ test("the engine's owner is offered every write from the start: no read tier, an
   page,
 }) => {
   const botId = await seedBot(url(), "Aspen");
-  const made = await seedRoutine(url(), {
-    botId,
-    name: "Aspen owner",
-    schedule: HOURLY,
-  });
+  const made = await seedRoutine(url(), { botId, name: "Aspen owner", schedule: HOURLY });
   await openRoutines(page);
   await expect(row(page, made.name).getByRole("switch")).toBeVisible();
   await expect(view(page).getByTestId("new-routine")).toBeVisible();
   await expect(view(page).getByTestId("admin-bar")).toHaveCount(0);
-  await expect(
-    view(page).getByRole("button", { name: "Request admin access" }),
-  ).toHaveCount(0);
+  await expect(view(page).getByRole("button", { name: "Request admin access" })).toHaveCount(0);
 });
 
 test("F-189 F-354: a routine made in the form is on the engine as written, and waits for its slot", async ({
@@ -257,23 +209,17 @@ test("F-189 F-354: a routine made in the form is on the engine as written, and w
   await view(page).getByTestId("new-routine").click();
   await editor(page).getByLabel("Bot").selectOption({ label: "Holly" });
   await editor(page).getByText("More", { exact: true }).click();
-  await expect(
-    editor(page).getByRole("combobox", { name: "Runs in" }),
-  ).toHaveValue("isolated");
+  await expect(editor(page).getByRole("combobox", { name: "Runs in" })).toHaveValue("isolated");
   await expect(editor(page)).toContainText("Creating it doesn't run it.");
   await editor(page).getByLabel("Bot").selectOption({ label: "Cedar" });
   await editor(page).getByLabel("Name").fill(name);
   await editor(page).getByLabel("Instruction").fill("Say hello");
-  await editor(page)
-    .getByLabel("Repeats")
-    .selectOption({ label: "Every few hours or minutes" });
+  await editor(page).getByLabel("Repeats").selectOption({ label: "Every few hours or minutes" });
   await editor(page).getByLabel("Every").fill("5");
   const before = Date.now();
   await save(page).click();
   await expect(view(page).getByRole("heading", { name })).toBeVisible();
-  await expect(view(page).getByTestId("no-runs")).toContainText(
-    "No runs yet. The first is due",
-  );
+  await expect(view(page).getByTestId("no-runs")).toContainText("No runs yet. The first is due");
   const [made] = await named(botId, name);
   expect(made).toMatchObject({
     botId,
@@ -294,38 +240,22 @@ test("F-196: a new routine for a bot whose routines run on London time is saved 
 }) => {
   // This device is in New York; the bot's routines run on London time.
   const botId = await seedBot(url(), "Hawthorn");
-  const london = schedule({
-    kind: "cron",
-    expr: "0 9 * * 1-5",
-    tz: "Europe/London",
-  });
+  const london = schedule({ kind: "cron", expr: "0 9 * * 1-5", tz: "Europe/London" });
   await seedRoutine(url(), { botId, name: "Hawthorn first", schedule: london });
-  await seedRoutine(url(), {
-    botId,
-    name: "Hawthorn second",
-    schedule: london,
-  });
+  await seedRoutine(url(), { botId, name: "Hawthorn second", schedule: london });
   const name = "Hawthorn made here";
   await openRoutines(page);
   await view(page).getByTestId("new-routine").click();
   await editor(page).getByLabel("Bot").selectOption({ label: "Hawthorn" });
-  await expect(editor(page).getByLabel("Time zone")).toHaveValue(
-    "Europe/London",
-  );
+  await expect(editor(page).getByLabel("Time zone")).toHaveValue("Europe/London");
   await editor(page).getByLabel("Name").fill(name);
   await editor(page).getByLabel("Instruction").fill("Say hello");
   await save(page).click();
   await expect(view(page).getByRole("heading", { name })).toBeVisible();
   const [made] = await named(botId, name);
-  expect(made?.schedule).toMatchObject({
-    kind: "cron",
-    expr: "0 8 * * 1-5",
-    tz: "Europe/London",
-  });
+  expect(made?.schedule).toMatchObject({ kind: "cron", expr: "0 8 * * 1-5", tz: "Europe/London" });
   await view(page).getByRole("button", { name: "Edit", exact: true }).click();
-  await expect(editor(page).getByLabel("Time zone")).toHaveValue(
-    "Europe/London",
-  );
+  await expect(editor(page).getByLabel("Time zone")).toHaveValue("Europe/London");
 });
 
 test("F-196: a cron expression typed in the form is saved in the zone chosen for it", async ({
@@ -342,20 +272,12 @@ test("F-196: a cron expression typed in the form is saved in the zone chosen for
   await editor(page).getByText("More", { exact: true }).click();
   await editor(page).getByLabel("Cron expression").fill("0 8 15 * *");
   await editor(page).getByLabel("Time zone").selectOption("Europe/Paris");
-  await expect(editor(page).getByLabel("Time zone")).toHaveValue(
-    "Europe/Paris",
-  );
-  await expect(editor(page).getByTestId("preview")).toContainText(
-    " at 8:00 AM",
-  );
+  await expect(editor(page).getByLabel("Time zone")).toHaveValue("Europe/Paris");
+  await expect(editor(page).getByTestId("preview")).toContainText(" at 8:00 AM");
   await save(page).click();
   await expect(view(page).getByRole("heading", { name })).toBeVisible();
   const [made] = await named(botId, name);
-  expect(made?.schedule).toMatchObject({
-    kind: "cron",
-    expr: "0 8 15 * *",
-    tz: "Europe/Paris",
-  });
+  expect(made?.schedule).toMatchObject({ kind: "cron", expr: "0 8 15 * *", tz: "Europe/Paris" });
 });
 
 test("F-189: a create whose answer never came is checked, and saving again never overwrites the one that landed late and was changed", async ({
@@ -373,9 +295,7 @@ test("F-189: a create whose answer never came is checked, and saving again never
   await save(page).click();
   const unknown = editor(page).getByTestId("editor-unknown");
   await unknown.getByRole("button", { name: "Check now" }).click();
-  await expect(unknown).toContainText(
-    "if the first save arrives too, there will be two",
-  );
+  await expect(unknown).toContainText("if the first save arrives too, there will be two");
   expect(await named(botId, name)).toEqual([]);
   // The first create arrives after all, and another viewer changes it.
   late.land();
@@ -388,10 +308,7 @@ test("F-189: a create whose answer never came is checked, and saving again never
   expect((await readBack(first!.id))?.text).toBe("Please wait");
   const both = await named(botId, name);
   expect(both).toHaveLength(2);
-  expect(both.map((each) => each.text).sort()).toEqual([
-    "Please wait",
-    "Say hello",
-  ]);
+  expect(both.map((each) => each.text).sort()).toEqual(["Please wait", "Say hello"]);
 });
 
 test("F-195: a schedule that never runs is refused before it is sent, and keeps what was typed", async ({
@@ -407,9 +324,7 @@ test("F-195: a schedule that never runs is refused before it is sent, and keeps 
   await editor(page).locator("summary", { hasText: "More" }).click();
   await editor(page).getByLabel("Cron expression").fill("0 0 30 2 *");
   await save(page).click();
-  await expect(editor(page)).toContainText(
-    "This never runs in the next eight years.",
-  );
+  await expect(editor(page)).toContainText("This never runs in the next eight years.");
   await expect(editor(page).getByTestId("editor-refused")).toHaveCount(0);
   await expect(editor(page).getByLabel("Name")).toHaveValue(name);
   expect(await named(botId, name)).toEqual([]);
@@ -427,9 +342,7 @@ test("F-195: the form keeps schedules five minutes apart", async ({ page }) => {
   await editor(page).locator("summary", { hasText: "More" }).click();
   await editor(page).getByLabel("Cron expression").fill("*/7 * * * *");
   await save(page).click();
-  await expect(editor(page)).toContainText(
-    "Routines run at least 5 minutes apart.",
-  );
+  await expect(editor(page)).toContainText("Routines run at least 5 minutes apart.");
   expect(await named(botId, name)).toEqual([]);
   await editor(page).getByRole("button", { name: "Cancel" }).click();
 });
@@ -438,9 +351,7 @@ test("F-189: a new name leaves a one-time schedule's time and the instruction as
   page,
 }) => {
   const botId = await seedBot(url(), "Tansy");
-  const at = new Date(Date.now() + 40 * 86_400_000)
-    .toISOString()
-    .replace(/\.\d+Z$/u, ".000Z");
+  const at = new Date(Date.now() + 40 * 86_400_000).toISOString().replace(/\.\d+Z$/u, ".000Z");
   const made = await seedRoutine(url(), {
     botId,
     name: "Tansy once",
@@ -451,9 +362,7 @@ test("F-189: a new name leaves a one-time schedule's time and the instruction as
   await view(page).getByRole("button", { name: "Edit", exact: true }).click();
   await editor(page).getByLabel("Name").fill("Tansy once renamed");
   await save(page).click();
-  await expect(
-    view(page).getByRole("heading", { name: "Tansy once renamed" }),
-  ).toBeVisible();
+  await expect(view(page).getByRole("heading", { name: "Tansy once renamed" })).toBeVisible();
   const after = await readBack(made.id);
   expect(after?.name).toBe("Tansy once renamed");
   expect(Date.parse(after!.schedule.at!)).toBe(Date.parse(at));
@@ -468,19 +377,13 @@ test("F-189: a new name leaves a routine's own time zone and next run as the eng
   const made = await seedRoutine(url(), {
     botId,
     name: "Yarrow in London",
-    schedule: schedule({
-      kind: "cron",
-      expr: "0 17 * * 1-5",
-      tz: "Europe/London",
-    }),
+    schedule: schedule({ kind: "cron", expr: "0 17 * * 1-5", tz: "Europe/London" }),
   });
   await openPage(page, made.name);
   await view(page).getByRole("button", { name: "Edit", exact: true }).click();
   await editor(page).getByLabel("Name").fill("Yarrow renamed");
   await save(page).click();
-  await expect(
-    view(page).getByRole("heading", { name: "Yarrow renamed" }),
-  ).toBeVisible();
+  await expect(view(page).getByRole("heading", { name: "Yarrow renamed" })).toBeVisible();
   const after = await readBack(made.id);
   expect(after?.name).toBe("Yarrow renamed");
   expect(after?.schedule).toMatchObject({
@@ -494,15 +397,9 @@ test("F-189: a new name leaves a routine's own time zone and next run as the eng
 // The engine's editor has no time zone of its own: a schedule is in this device's zone
 // (packages/ui/src/routines/Editor.tsx, `tzField` and "On the engine a schedule is always in this
 // device's zone").
-test("F-189: Once writes the chosen time in this device's zone as an instant", async ({
-  page,
-}) => {
+test("F-189: Once writes the chosen time in this device's zone as an instant", async ({ page }) => {
   const botId = await seedBot(url(), "Violet");
-  const made = await seedRoutine(url(), {
-    botId,
-    name: "Violet becomes once",
-    schedule: HOURLY,
-  });
+  const made = await seedRoutine(url(), { botId, name: "Violet becomes once", schedule: HOURLY });
   await openPage(page, made.name);
   await view(page).getByRole("button", { name: "Edit", exact: true }).click();
   await editor(page).getByLabel("Repeats").selectOption({ label: "Once" });
@@ -514,9 +411,7 @@ test("F-189: Once writes the chosen time in this device's zone as an instant", a
   await expect(view(page).getByTestId("routine-facts")).toContainText(
     "Once, Jan 1, 2035 at 9:00 AM",
   );
-  await expect(view(page).getByTestId("no-runs")).toContainText(
-    "Jan 1, 2035 9:00 AM",
-  );
+  await expect(view(page).getByTestId("no-runs")).toContainText("Jan 1, 2035 9:00 AM");
   expect((await readBack(made.id))?.schedule).toMatchObject({
     kind: "at",
     at: "2035-01-01T14:00:00.000Z",
@@ -527,23 +422,15 @@ test("F-189: another viewer's change while the editor is open is shown before sa
   page,
 }) => {
   const botId = await seedBot(url(), "Heath");
-  const made = await seedRoutine(url(), {
-    botId,
-    name: "Heath contested",
-    schedule: HOURLY,
-  });
+  const made = await seedRoutine(url(), { botId, name: "Heath contested", schedule: HOURLY });
   await openPage(page, made.name);
   await view(page).getByRole("button", { name: "Edit", exact: true }).click();
   await editor(page).getByLabel("Name").fill("Heath contested, mine");
   await change(made, { text: "Please wait, theirs" });
   const note = editor(page).getByTestId("editor-changed");
-  await expect(note).toContainText(
-    "This routine was changed elsewhere while you were editing.",
-  );
+  await expect(note).toContainText("This routine was changed elsewhere while you were editing.");
   await note.getByRole("button", { name: "Show the new version" }).click();
-  await expect(editor(page).getByLabel("Instruction")).toHaveValue(
-    "Please wait, theirs",
-  );
+  await expect(editor(page).getByLabel("Instruction")).toHaveValue("Please wait, theirs");
   await expect(editor(page).getByTestId("your-version")).toBeVisible();
   // Nothing was written while the note was up.
   expect((await readBack(made.id))?.name).toBe(made.name);
@@ -556,15 +443,9 @@ test("F-189: another viewer's change while the editor is open is shown before sa
   });
 });
 
-test("F-189: accepting a conflict saves only fields edited from the original", async ({
-  page,
-}) => {
+test("F-189: accepting a conflict saves only fields edited from the original", async ({ page }) => {
   const botId = await seedBot(url(), "Pine");
-  const made = await seedRoutine(url(), {
-    botId,
-    name: "Pine overwrite",
-    schedule: HOURLY,
-  });
+  const made = await seedRoutine(url(), { botId, name: "Pine overwrite", schedule: HOURLY });
   await openPage(page, made.name);
   await view(page).getByRole("button", { name: "Edit", exact: true }).click();
   await editor(page).getByLabel("Name").fill("Pine, my name");
@@ -583,11 +464,7 @@ test("F-189: checking an unanswered edit shows a conflict only when the write di
   const bridge = await intercept(page);
   const botId = await seedBot(url(), "Alder");
   for (const lands of [false, true]) {
-    const made = await seedRoutine(url(), {
-      botId,
-      name: `Alder ${lands}`,
-      schedule: HOURLY,
-    });
+    const made = await seedRoutine(url(), { botId, name: `Alder ${lands}`, schedule: HOURLY });
     const name = `Alder ${lands}, mine`;
     await openPage(page, made.name);
     await view(page).getByRole("button", { name: "Edit", exact: true }).click();
@@ -624,11 +501,7 @@ test("F-189: checking an unanswered edit that another viewer partly put back sho
 }) => {
   const bridge = await intercept(page);
   const botId = await seedBot(url(), "Fescue");
-  const made = await seedRoutine(url(), {
-    botId,
-    name: "Fescue put back",
-    schedule: HOURLY,
-  });
+  const made = await seedRoutine(url(), { botId, name: "Fescue put back", schedule: HOURLY });
   const name = "Fescue, my partly undone edit";
   await openPage(page, made.name);
   await view(page).getByRole("button", { name: "Edit", exact: true }).click();
@@ -674,11 +547,7 @@ test("F-189: a save in doubt with a long instruction is found as saved, after a 
   await expect(view(page).getByRole("heading", { name })).toBeVisible();
   expect((await named(botId, name))[0]?.text).toBe(long);
 
-  const made = await seedRoutine(url(), {
-    botId,
-    name: "Sedge long edit",
-    schedule: HOURLY,
-  });
+  const made = await seedRoutine(url(), { botId, name: "Sedge long edit", schedule: HOURLY });
   await openPage(page, made.name);
   await view(page).getByRole("button", { name: "Edit", exact: true }).click();
   await editor(page).getByLabel("Instruction").fill(long);
@@ -686,9 +555,7 @@ test("F-189: a save in doubt with a long instruction is found as saved, after a 
   await save(page).click();
   (await held)(UNANSWERED);
   await unknown.getByRole("button", { name: "Check now" }).click();
-  await expect(unknown).toContainText(
-    `${made.name} now reads as you typed it.`,
-  );
+  await expect(unknown).toContainText(`${made.name} now reads as you typed it.`);
   await expect(editor(page).getByTestId("editor-changed")).toHaveCount(0);
   await unknown.getByRole("button", { name: "Close" }).click();
   expect((await readBack(made.id))?.text).toBe(long);
@@ -705,9 +572,7 @@ test("F-189: an editor opened from one bot's read checks a routine the whole lis
   const made = await seedRoutine(url(), { botId, name, schedule: HOURLY });
   await expect(view(page).getByTestId("routines-omitted")).toBeVisible();
   await expect(row(page, name)).toHaveCount(0);
-  await view(page)
-    .getByRole("combobox", { name: "Bots" })
-    .selectOption({ label: "Ninebark" });
+  await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Ninebark" });
   await row(page, name).locator(".r-row-main").click();
   await page
     .getByTestId("routine-editor")
@@ -729,11 +594,7 @@ test("F-189: a save's late answer leaves a routine deleted meanwhile as a draft,
 }) => {
   const bridge = await intercept(page);
   const botId = await seedBot(url(), "Olivine");
-  const made = await seedRoutine(url(), {
-    botId,
-    name: "Olivine original",
-    schedule: HOURLY,
-  });
+  const made = await seedRoutine(url(), { botId, name: "Olivine original", schedule: HOURLY });
   const name = "Olivine kept draft";
   await openPage(page, made.name);
   await view(page).getByRole("button", { name: "Edit", exact: true }).click();
@@ -748,9 +609,7 @@ test("F-189: a save's late answer leaves a routine deleted meanwhile as a draft,
   reply();
   await expect(editor(page).getByTestId("editor-deleted")).toBeVisible();
   await expect(editor(page).getByLabel("Name")).toHaveValue(name);
-  const copy = editor(page).getByRole("button", {
-    name: "Save as a new routine",
-  });
+  const copy = editor(page).getByRole("button", { name: "Save as a new routine" });
   await expect(copy).toBeVisible();
   await copy.click();
   await expect(editor(page)).toHaveCount(0);
@@ -781,13 +640,8 @@ test("F-189: one that runs in one task, deleted while its editor is open, keeps 
   expect((await remove(made.id)).status).toBe("removed");
   await expect(editor(page).getByTestId("editor-deleted")).toBeVisible();
   await expect(editor(page).getByLabel("Name")).toHaveValue("Sorrelwood draft");
-  await expect(
-    editor(page).getByRole("button", { name: "Save as a new routine" }),
-  ).toHaveCount(0);
-  await editor(page)
-    .getByTestId("editor-deleted")
-    .getByRole("button", { name: "Close" })
-    .click();
+  await expect(editor(page).getByRole("button", { name: "Save as a new routine" })).toHaveCount(0);
+  await editor(page).getByTestId("editor-deleted").getByRole("button", { name: "Close" }).click();
   expect(await named(botId, "Sorrelwood draft")).toEqual([]);
 });
 
@@ -795,21 +649,12 @@ test("F-350: the switch pauses and resumes it on the engine, and the list says P
   page,
 }) => {
   const botId = await seedBot(url(), "Larkspur");
-  const made = await seedRoutine(url(), {
-    botId,
-    name: "Larkspur switch",
-    schedule: HOURLY,
-  });
+  const made = await seedRoutine(url(), { botId, name: "Larkspur switch", schedule: HOURLY });
   await openRoutines(page);
   await row(page, made.name).getByRole("switch").click();
-  await expect(
-    view(page).getByRole("region", { name: "Paused" }),
-  ).toContainText(made.name);
+  await expect(view(page).getByRole("region", { name: "Paused" })).toContainText(made.name);
   await expect(row(page, made.name)).toContainText("Larkspur · Every hour");
-  expect(await readBack(made.id)).toMatchObject({
-    enabled: false,
-    nextRunAt: null,
-  });
+  expect(await readBack(made.id)).toMatchObject({ enabled: false, nextRunAt: null });
   await row(page, made.name).locator(".r-row-main").click();
   await page
     .getByTestId("routine-editor")
@@ -819,9 +664,7 @@ test("F-350: the switch pauses and resumes it on the engine, and the list says P
     "Paused. It won't run until resumed.",
   );
   await view(page).getByRole("button", { name: "Resume" }).click();
-  await expect(view(page).getByTestId("routine-state")).toHaveText(
-    "Runs every hour.",
-  );
+  await expect(view(page).getByTestId("routine-state")).toHaveText("Runs every hour.");
   expect((await readBack(made.id))?.enabled).toBe(true);
 });
 
@@ -844,38 +687,19 @@ test("F-351: Run now runs it and reads Running while its turn goes on, and one w
   await expect(runs.first()).toContainText("Running");
   await view(page).getByRole("button", { name: "Run now" }).click();
   await expect(runs).toHaveCount(2);
-  await expect(runs.first()).toContainText(
-    "Skipped: Its last run has not finished.",
-  );
-  expect(
-    (await runsOf(made.id)).runs.map(({ status, turn }) => [
-      status,
-      turn ?? null,
-    ]),
-  ).toEqual([
+  await expect(runs.first()).toContainText("Skipped: Its last run has not finished.");
+  expect((await runsOf(made.id)).runs.map(({ status, turn }) => [status, turn ?? null])).toEqual([
     ["skipped", null],
     ["ok", "running"],
   ]);
   // A paused routine runs once and stays paused.
   await view(page).getByRole("button", { name: "Pause" }).click();
-  await expect(
-    view(page).getByRole("button", { name: "Run once now" }),
-  ).toBeVisible();
+  await expect(view(page).getByRole("button", { name: "Run once now" })).toBeVisible();
   // Its turn is stopped, so nothing is left running.
-  await page
-    .getByTestId("bot-list")
-    .getByTestId("bot")
-    .filter({ hasText: "Clematis" })
-    .click();
-  await page
-    .getByRole("list", { name: "Clematis's tasks" })
-    .getByTestId("task")
-    .first()
-    .click();
+  await page.getByTestId("bot-list").getByTestId("bot").filter({ hasText: "Clematis" }).click();
+  await page.getByRole("list", { name: "Clematis's tasks" }).getByTestId("task").first().click();
   await page.getByRole("button", { name: "Stop Clematis" }).click();
-  await expect
-    .poll(async () => (await runsOf(made.id)).runs.at(-1)?.turn)
-    .toBe("stopped");
+  await expect.poll(async () => (await runsOf(made.id)).runs.at(-1)?.turn).toBe("stopped");
 });
 
 for (const skip of [true, false]) {
@@ -899,9 +723,7 @@ for (const skip of [true, false]) {
     await expect(rows.last()).toContainText("Waiting for you");
     if (skip) {
       await now.click();
-      await expect(rows.first()).toContainText(
-        "Skipped: the last run is waiting for you.",
-      );
+      await expect(rows.first()).toContainText("Skipped: the last run is waiting for you.");
       await expect(rows.last()).toContainText("Waiting for you");
     }
     const reads = bridge.runReads();
@@ -916,21 +738,12 @@ for (const skip of [true, false]) {
         .getByRole("button", { name: "Runs and details" })
         .click();
     }
-    const source = skip
-      ? row(other, made.name)
-      : view(other).getByTestId("run-list");
+    const source = skip ? row(other, made.name) : view(other).getByTestId("run-list");
     await source.getByRole("button", { name: "Open chat" }).click();
-    await other
-      .getByTestId("question-card")
-      .getByRole("radio", { name: "North bed" })
-      .click();
-    await expect
-      .poll(async () => (await runsOf(made.id)).runs.at(-1)?.turn)
-      .toBe("done");
+    await other.getByTestId("question-card").getByRole("radio", { name: "North bed" }).click();
+    await expect.poll(async () => (await runsOf(made.id)).runs.at(-1)?.turn).toBe("done");
     await expect(rows.last()).toContainText("Done");
-    await expect(
-      view(page).getByRole("button", { name: "Open chat" }),
-    ).toHaveCount(0);
+    await expect(view(page).getByRole("button", { name: "Open chat" })).toHaveCount(0);
     expect(bridge.runReads()).toBe(reads + 1);
   });
 }
@@ -940,9 +753,7 @@ test("F-759 F-760: a routine made from a template, its schedule changed, run now
 }) => {
   const botId = await seedBot(url(), "Lupin");
   await openRoutines(page);
-  await view(page)
-    .getByRole("button", { name: "Use the Weekly review template" })
-    .click();
+  await view(page).getByRole("button", { name: "Use the Weekly review template" }).click();
   // The template fills the form; nothing is made until Create.
   await expect(editor(page).getByLabel("Name")).toHaveValue("Weekly review");
   await expect(editor(page).getByLabel("Repeats")).toHaveValue("weekly");
@@ -950,9 +761,7 @@ test("F-759 F-760: a routine made from a template, its schedule changed, run now
   await editor(page).getByLabel("Bot").selectOption({ label: "Lupin" });
   const name = "Lupin weekly review";
   await editor(page).getByLabel("Name").fill(name);
-  await editor(page)
-    .getByLabel("Repeats")
-    .selectOption({ label: "Choose days" });
+  await editor(page).getByLabel("Repeats").selectOption({ label: "Choose days" });
   await editor(page).getByRole("button", { name: "Monday" }).click();
   await expect(editor(page).getByTestId("preview")).toHaveText(
     /^Next run · (Mon|Fri) \w{3} \d{1,2} at 4:30 PM/u,
@@ -969,16 +778,12 @@ test("F-759 F-760: a routine made from a template, its schedule changed, run now
   await page.getByRole("menuitem", { name: /^Run now/ }).click();
   await expect.poll(async () => (await runsOf(made!.id)).runs.length).toBe(1);
   // History has the run, with the opening of the bot's reply, and opens it.
-  await view(page)
-    .getByRole("button", { name: "History", exact: true })
-    .click();
+  await view(page).getByRole("button", { name: "History", exact: true }).click();
   const ran = view(page).getByTestId("history-row").filter({ hasText: name });
   await expect(ran).toHaveCount(1);
   await expect(ran).toContainText("Lupin · Hello from the scripted bot.");
   await ran.click();
-  await expect(view(page).getByTestId("run-view")).toContainText(
-    "Hello from the scripted bot.",
-  );
+  await expect(view(page).getByTestId("run-view")).toContainText("Hello from the scripted bot.");
 });
 
 test("F-352: Delete removes it from the engine, and an unanswered delete checks both a routine still there and one already gone", async ({
@@ -988,11 +793,7 @@ test("F-352: Delete removes it from the engine, and an unanswered delete checks 
   // The confirmation is an older engine's: one that keeps deleted routines deletes at once.
   bridge.asOlderEngine();
   const botId = await seedBot(url(), "Foxglove");
-  const made = await seedRoutine(url(), {
-    botId,
-    name: "Foxglove delete",
-    schedule: HOURLY,
-  });
+  const made = await seedRoutine(url(), { botId, name: "Foxglove delete", schedule: HOURLY });
   await openPage(page, made.name);
   await view(page).getByRole("button", { name: "More" }).click();
   await page.getByRole("menuitem", { name: "Delete…" }).click();
@@ -1004,13 +805,9 @@ test("F-352: Delete removes it from the engine, and an unanswered delete checks 
   (await missed)(UNANSWERED);
   const check = dialog.getByRole("button", { name: "Check now" });
   await expect(check).toBeFocused();
-  await expect(
-    dialog.getByRole("button", { name: "Delete again" }),
-  ).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Delete again" })).toHaveCount(0);
   await check.click();
-  await expect(dialog).toContainText(
-    "still lists this routine. The delete may still arrive.",
-  );
+  await expect(dialog).toContainText("still lists this routine. The delete may still arrive.");
   expect((await readBack(made.id))?.id).toBe(made.id);
   const landed = bridge.holdCommand("removeRoutine", true);
   await dialog.getByRole("button", { name: "Delete again" }).click();
@@ -1018,9 +815,7 @@ test("F-352: Delete removes it from the engine, and an unanswered delete checks 
   await expect(check).toBeFocused();
   await check.click();
   await expect(dialog).toHaveCount(0);
-  await expect(
-    view(page).getByRole("heading", { name: "Routines" }),
-  ).toBeVisible();
+  await expect(view(page).getByRole("heading", { name: "Routines" })).toBeVisible();
   await expect(row(page, made.name)).toHaveCount(0);
   expect(await readBack(made.id)).toBeNull();
 });
@@ -1047,9 +842,7 @@ test("F-352: an unanswered delete can be closed without saying it was deleted", 
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
   // Nothing claimed it gone: the routine is still the engine's, and still shown.
-  await expect(
-    view(page).getByRole("heading", { name: made.name }),
-  ).toBeVisible();
+  await expect(view(page).getByRole("heading", { name: made.name })).toBeVisible();
   expect((await readBack(made.id))?.id).toBe(made.id);
 });
 
@@ -1057,11 +850,7 @@ test("F-192: a routine's menu edits, runs, copies and deletes it; its switch pau
   page,
 }) => {
   const botId = await seedBot(url(), "Hyssop");
-  const made = await seedRoutine(url(), {
-    botId,
-    name: "Hyssop menu",
-    schedule: HOURLY,
-  });
+  const made = await seedRoutine(url(), { botId, name: "Hyssop menu", schedule: HOURLY });
   await openRoutines(page);
   const main = row(page, made.name).locator(".r-row-main");
   await main.click({ button: "right" });
@@ -1073,9 +862,7 @@ test("F-192: a routine's menu edits, runs, copies and deletes it; its switch pau
   ]);
   await page.keyboard.press("Escape");
   await row(page, made.name).getByRole("switch").click();
-  await expect(
-    view(page).getByRole("region", { name: "Paused" }),
-  ).toContainText(made.name);
+  await expect(view(page).getByRole("region", { name: "Paused" })).toContainText(made.name);
   await expect.poll(async () => (await readBack(made.id))?.enabled).toBe(false);
   await main.focus();
   await page.keyboard.press("Shift+F10");
@@ -1092,9 +879,7 @@ test("F-192: a routine's menu edits, runs, copies and deletes it; its switch pau
     .getByRole("button", { name: `More for ${made.name}` })
     .click();
   await page.getByRole("menuitem", { name: "Duplicate" }).click();
-  await expect(editor(page).getByLabel("Name")).toHaveValue(
-    `${made.name} copy`,
-  );
+  await expect(editor(page).getByLabel("Name")).toHaveValue(`${made.name} copy`);
   expect(await named(botId, `${made.name} copy`)).toEqual([]);
   await editor(page).getByRole("button", { name: "Cancel" }).click();
   await main.focus();
@@ -1103,9 +888,7 @@ test("F-192: a routine's menu edits, runs, copies and deletes it; its switch pau
   await page.getByRole("menuitem", { name: "Delete routine" }).click();
   await expect(page.getByTestId("routine-delete")).toHaveCount(0);
   await expect(row(page, made.name)).toHaveCount(0);
-  await expect(view(page).getByTestId("rail-notice")).toContainText(
-    `Deleted “${made.name}”`,
-  );
+  await expect(view(page).getByTestId("rail-notice")).toContainText(`Deleted “${made.name}”`);
   expect(await readBack(made.id)).toBeNull();
 });
 
@@ -1113,8 +896,7 @@ test("F-196: a time-zone change asks again when an unlisted routine would be cha
   page,
 }) => {
   const botId = await seedBot(url(), "Juniperus");
-  const cron = (expr: string, tz: string) =>
-    schedule({ kind: "cron", expr, tz });
+  const cron = (expr: string, tz: string) => schedule({ kind: "cron", expr, tz });
   const one = await seedRoutine(url(), {
     botId,
     name: "Juniperus a",
@@ -1126,9 +908,7 @@ test("F-196: a time-zone change asks again when an unlisted routine would be cha
     schedule: cron("30 17 * * 1-5", "Europe/London"),
   });
   await openRoutines(page);
-  await view(page)
-    .getByRole("combobox", { name: "Bots" })
-    .selectOption({ label: "Juniperus" });
+  await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Juniperus" });
   const line = view(page).getByTestId("routines-zone");
   await expect(line).toContainText("Mixed:");
   await expect(line).toContainText("New York");
@@ -1176,9 +956,7 @@ test("F-196: an unanswered zone write is read back before reporting its outcome"
     schedule: schedule({ kind: "cron", expr: "0 9 * * *", tz: NY }),
   });
   await openRoutines(page);
-  await view(page)
-    .getByRole("combobox", { name: "Bots" })
-    .selectOption({ label: "Rushes" });
+  await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Rushes" });
   const line = view(page).getByTestId("routines-zone");
   await line.getByRole("button", { name: "Change…" }).click();
   const dialog = page.getByTestId("routines-zone-dialog");
@@ -1195,9 +973,7 @@ test("F-196: an unanswered zone write is read back before reporting its outcome"
   (await read)(undefined, "Read unavailable");
   const check = dialog.getByRole("button", { name: "Check now" });
   await expect(check).toBeFocused();
-  await expect(dialog).toContainText(
-    `Couldn't confirm the time zone of ${made.name}.`,
-  );
+  await expect(dialog).toContainText(`Couldn't confirm the time zone of ${made.name}.`);
   await expect(line).toContainText("Routines' time zone: checking needed");
   await expect(dialog.getByRole("button", { name: "Save" })).toHaveCount(0);
   const retry = bridge.holdCommand("readRoutine", true);
@@ -1226,24 +1002,15 @@ test("a delete from a routine's page that answers after the person went to Calen
   await view(page).getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
   const reply = await held;
-  await view(page)
-    .getByRole("button", { name: "Back to routines" })
-    .first()
-    .click();
-  await view(page)
-    .getByRole("button", { name: "Calendar", exact: true })
-    .click();
+  await view(page).getByRole("button", { name: "Back to routines" }).first().click();
+  await view(page).getByRole("button", { name: "Calendar", exact: true }).click();
   await expect(view(page)).toHaveAttribute("data-r", "calendar");
   reply();
-  await expect(view(page).getByTestId("rail-notice")).toContainText(
-    "Deleted “Lupine noon”",
-  );
+  await expect(view(page).getByTestId("rail-notice")).toContainText("Deleted “Lupine noon”");
   await expect(view(page)).toHaveAttribute("data-r", "calendar");
 });
 
-test("an Undo that fails while History is shown says why in the notice", async ({
-  page,
-}) => {
+test("an Undo that fails while History is shown says why in the notice", async ({ page }) => {
   const bridge = await intercept(page);
   const botId = await seedBot(url(), "Bryony");
   const made = await seedRoutine(url(), {
@@ -1255,9 +1022,7 @@ test("an Undo that fails while History is shown says why in the notice", async (
   await row(page, made.name).getByRole("switch").click();
   const notice = view(page).getByTestId("rail-notice");
   await expect(notice).toContainText("Paused “Bryony hour”");
-  await view(page)
-    .getByRole("button", { name: "History", exact: true })
-    .click();
+  await view(page).getByRole("button", { name: "History", exact: true }).click();
   const held = bridge.holdCommand("setRoutineEnabled", false);
   await notice.getByRole("button", { name: "Undo" }).click();
   (await held)({ status: "refused", error: "Can't switch now." });

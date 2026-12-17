@@ -340,8 +340,7 @@ export function DeleteRoutine({
         listedOn,
         stamp: await screenStamp(bridge, opened),
       });
-      if (result.status === "removed")
-        return onDeleted(result.restorable === true, result.change);
+      if (result.status === "removed") return onDeleted(result.restorable === true, result.change);
       if (result.status === "unknown") return setStatus("unknown");
       setError(result.status === "not-sent" ? notSentDelete(result.reason) : result.error);
       setStatus("idle");

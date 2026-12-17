@@ -121,7 +121,8 @@ describe("routines on the engine", () => {
         stamp: stamp(me.client),
       });
     const paused = await toggle(false);
-    if (paused.status !== "saved" || typeof paused.change !== "string") throw new Error("no change");
+    if (paused.status !== "saved" || typeof paused.change !== "string")
+      throw new Error("no change");
     expect(await undoOf(true, paused.change)).toMatchObject({
       status: "saved",
       routine: { enabled: true },
@@ -209,9 +210,9 @@ describe("routines on the engine", () => {
     if (made.status !== "saved") throw new Error("not made");
     const id = made.routine.id;
     const origin = () => ({ id, listedOn: listedOn(me), stamp: stamp(me.client) });
-    expect((await me.apply({ type: "setRoutineEnabled", ...origin(), enabled: false })).status).toBe(
-      "saved",
-    );
+    expect(
+      (await me.apply({ type: "setRoutineEnabled", ...origin(), enabled: false })).status,
+    ).toBe("saved");
     await until(me.client, (state) => state.routines.routines[0]?.enabled === false);
     const reload = () => me.apply({ type: "refreshRoutines" });
     await reload();
