@@ -1,6 +1,16 @@
 import { readFile } from "node:fs/promises";
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  enableExtended,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  settingsPage,
+  SIZES,
+} from "./fixture.ts";
+
+test.beforeEach(async ({ page }) => enableExtended(page));
 
 const scene = `scene=main&${OTTO_DISK}&panel=closed&access=admin&engine=on`;
 const adjust = (page: Page) => page.getByRole("button", { name: "Adjust", exact: true });

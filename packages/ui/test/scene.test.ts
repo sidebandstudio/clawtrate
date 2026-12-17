@@ -3,7 +3,6 @@ import { drawLandscape, landscape } from "../src/appearance/landscape.ts";
 import { SCENES } from "../src/appearance/theme-settings.ts";
 import { THEMES } from "../src/appearance/themes.ts";
 import { cachedBound, rememberBound, sceneKey } from "../src/appearance/scene-cache.ts";
-import { beginSceneNotices, takeSceneNotice } from "../src/appearance/scene-notice.ts";
 import {
   hasScene,
   checkScene,
@@ -98,65 +97,18 @@ it("explains how to recover when the scene cannot be drawn", () => {
   });
 });
 
-describe("the first scene on an existing install", () => {
-  afterEach(() => vi.unstubAllGlobals());
-  function device() {
-    const stored = new Map<string, string>();
-    vi.stubGlobal("localStorage", {
-      get length() {
-        return stored.size;
-      },
-      key: (index: number) => [...stored.keys()][index] ?? null,
-      getItem: (key: string) => stored.get(key) ?? null,
-      setItem: (key: string, value: string) => stored.set(key, value),
-    });
-    return stored;
-  }
-  it("keeps a new install quiet even if first run finishes on a later launch", () => {
-    const stored = device();
-    stored.set("other.preference", "on");
-    beginSceneNotices();
-    expect(stored.get("clawtrate.scene-notice")).toBe("done");
-    stored.set("clawtrate.bot", "otto");
-    stored.set("clawtrate.seen", "{}");
-    beginSceneNotices();
-    expect(takeSceneNotice()).toBe(false);
-  });
-  for (const [key, history] of [
-    ["panel", "never opened Appearance"],
-    ["theme", "used Appearance"],
-  ] as const) {
-    it(`shows one notice on an existing install that ${history}`, () => {
-      const stored = device();
-      stored.set("clawtrate." + key, key === "panel" ? "closed" : "dark");
-      beginSceneNotices();
-      expect(stored.get("clawtrate.scene-notice")).toBe("waiting");
-      beginSceneNotices();
-      expect(takeSceneNotice()).toBe(true);
-      beginSceneNotices();
-      expect(takeSceneNotice()).toBe(false);
-    });
-  }
-  it("leaves one offer for all windows, even after starting without a scene", () => {
-    const stored = device();
-    stored.set("clawtrate.drafts-per-engine-since", "1");
-    beginSceneNotices();
-    const plain = {
-      ...THEMES[0]!,
-      saved: true as const,
-      id: "custom-0123456789abcdef",
-      name: "Northern lights",
-    };
-    expect(hasScene(plain)).toBe(false);
-    expect(checkScene(plain, "dark")).toBeUndefined();
-    expect(hasScene({ ...plain, scene: "cape" })).toBe(true);
-    expect(hasScene({ ...plain, designed: true })).toBe(true);
-    expect(THEMES.every(hasScene)).toBe(true);
-    beginSceneNotices();
-    expect(takeSceneNotice()).toBe(true);
-    beginSceneNotices();
-    expect(takeSceneNotice()).toBe(false);
-  });
+it("keeps plain custom palettes plain and gives every gallery theme a scene", () => {
+  const plain = {
+    ...THEMES[0]!,
+    saved: true as const,
+    id: "custom-0123456789abcdef",
+    name: "Northern lights",
+  };
+  expect(hasScene(plain)).toBe(false);
+  expect(checkScene(plain, "dark")).toBeUndefined();
+  expect(hasScene({ ...plain, scene: "cape" })).toBe(true);
+  expect(hasScene({ ...plain, designed: true })).toBe(true);
+  expect(THEMES.every(hasScene)).toBe(true);
 });
 
 describe("a contrast check kept on the device", () => {
