@@ -6,6 +6,7 @@
 // when the swipe ends far enough. The actions are drawn only while they can be seen; VoiceOver has
 // the same choices as the row's actions (components/BotActions.tsx).
 
+import * as Haptics from "expo-haptics";
 import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import {
@@ -60,8 +61,10 @@ export function SwipeRow({
     setDragging(false);
     // Native velocity is in points per second. The swipe rule uses points per millisecond.
     const opened = canceled ? open : endsOpen(dx, velocity / 1000, open, width);
-    if (opened !== open) onOpenChange(opened);
-    else if (!reduce) x.set(withSpring(rest, { overshootClamping: true }));
+    if (opened !== open) {
+      onOpenChange(opened);
+      if (opened) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    } else if (!reduce) x.set(withSpring(rest, { overshootClamping: true }));
   };
   const pan = usePanGesture({
     manualActivation: true,

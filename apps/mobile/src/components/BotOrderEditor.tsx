@@ -1,4 +1,5 @@
 import type { Bot, SidebarOrderGroup } from "@clawtrate/core";
+import { impactAsync, ImpactFeedbackStyle, selectionAsync } from "expo-haptics";
 import { useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
@@ -152,13 +153,19 @@ function OrderRow({
     onBegin: ({ absoluteY }) => {
       start.set(absoluteY);
       drag.set({ id, dy: 0, target: id });
+      scheduleOnRN(impactAsync, ImpactFeedbackStyle.Medium);
     },
     onUpdate: ({ absoluteY }) => {
       const dy = absoluteY - start.value;
-      drag.set({ id, dy, target: ids[targetAt(dy)]! });
+      const target = ids[targetAt(dy)]!;
+      if (target !== drag.value?.target) scheduleOnRN(selectionAsync);
+      drag.set({ id, dy, target });
     },
     onFinalize: ({ absoluteY, canceled }) => {
-      if (!canceled) scheduleOnRN(move, targetAt(absoluteY - start.value));
+      if (!canceled) {
+        scheduleOnRN(move, targetAt(absoluteY - start.value));
+        scheduleOnRN(impactAsync, ImpactFeedbackStyle.Light);
+      }
       drag.set(null);
     },
   });
