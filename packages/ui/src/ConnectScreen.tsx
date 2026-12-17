@@ -1,4 +1,4 @@
-import { GetHelpButton } from "./GetHelp.tsx";
+import { GetHelpButton } from "./help-context.tsx";
 import { TROUBLESHOOTING_URL } from "./help-prompt.ts";
 import type {
   AvatarChoice,

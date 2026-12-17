@@ -200,7 +200,6 @@ function completionId(messages: ChatMessage[]): string {
  * (its flows' limits while held and after release, and a margin for each flow's start, its look at
  * an avatar, the run's own time with the wait for the gateway to report it, and one driver start), and 5 minutes more,
  * so the run's limit and the CLI's wait, 30 s after it, both come first.
- * apps/mobile/test/held-runs.test.ts checks that it covers every held run's `--timeout`.
  * A stream no check releases still ends when it runs out, and its run with it, as before.
  */
 export const STREAM_HOLD_LIMIT_MS = (3029 + 5 * 60) * 1000;

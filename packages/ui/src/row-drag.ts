@@ -5,6 +5,7 @@
 // top or foot it scrolls.
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
+import { haptic } from "./haptics.ts";
 import { endRowMoves, holdRowPlaces } from "./rail-motion.ts";
 
 export type DragGroup = "pinned" | "list";
@@ -57,6 +58,26 @@ export function edgeWords(name: string, first: boolean): string {
   return `${name} is already ${first ? "first" : "last"}`;
 }
 
+/**
+ * What one drag gives the trackpad: a lift as the row is taken up, a step at each place it comes
+ * over (once per place, however far the pointer moves within it), and a return as it is let go into
+ * a new place.
+ */
+export function dragFeel(from: number) {
+  let over = from;
+  haptic("lift");
+  return {
+    over(to: number) {
+      if (to === over) return;
+      over = to;
+      haptic("align");
+    },
+    settled() {
+      haptic("return");
+    },
+  };
+}
+
 /** A row's place in its group when the drag started, and how it is drawn now. */
 type Place = { row: HTMLElement; y: number; height: number; span: number; drawn: string };
 
@@ -75,6 +96,7 @@ type Pending = {
   places: Place[];
   from: number;
   to: number;
+  feel: ReturnType<typeof dragFeel> | null;
 };
 
 /** What ends the wait of a press Escape put back, from its own pointer only. */
@@ -174,6 +196,7 @@ export function useRowDrag(options: {
         places: [],
         from: -1,
         to: -1,
+        feel: null,
       };
       if (press.touch) press.timer = setTimeout(() => (press.held = true), TOUCH_HOLD_MS);
       pending.current = press;
@@ -227,6 +250,7 @@ export function useRowDrag(options: {
         root.setAttribute("data-sorting", "");
         latest.current.onStart();
         setDrag({ id, group });
+        press.feel = dragFeel(press.from);
         return true;
       };
 
@@ -239,6 +263,7 @@ export function useRowDrag(options: {
 
       /** The others make room: each stands where it will be if the row is let go over `to`. */
       const makeRoom = (to: number) => {
+        press.feel?.over(to);
         if (to === press.to) return;
         press.to = to;
         press.places.forEach((place, index) => {
@@ -330,7 +355,10 @@ export function useRowDrag(options: {
         end();
         if (!active) return;
         swallowClick(press.pointerId);
-        if (held && to !== from && to !== -1) latest.current.onDrop(id, group, to);
+        if (held && to !== from && to !== -1) {
+          latest.current.onDrop(id, group, to);
+          press.feel?.settled();
+        }
       };
       const cancel = (event: globalThis.PointerEvent) => {
         if (event.pointerId === press.pointerId) end();

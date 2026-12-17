@@ -738,9 +738,6 @@ export type AnsweredQuestion = {
  */
 export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro" | "copilot";
 
-/** Every agent kind the engine knows, offered or not yet: the same kinds. */
-export type KnownEngineAgentKind = EngineAgentKind;
-
 /**
  * An agent's program on the engine's computer, as the engine last looked at it: `looking` until a
  * look ends, `unchecked` when none finished, `unknown` when it is there and nothing says whether it
@@ -931,8 +928,14 @@ export const ASK_AGENT_PROMPT_MAX_CHARS = 32_000;
 /** The longest answer shape `askAgent` takes, as JSON. */
 export const ASK_AGENT_SCHEMA_MAX_CHARS = 16_000;
 
+/** One to four PNG previews. Leave room for the list and the image headers. */
+export const ASK_IMAGE_CHARS = 960 * 1024 - 512;
+export const ASK_IMAGE_COUNT = 4;
 export type LongWait = { firstReplyMs: number; totalMs: number };
-export type AskCapabilities = Record<string, { effort: true; long?: LongWait }>;
+export type AskCapabilities = Record<
+  string,
+  { effort: true; images?: true; illustration?: true; long?: LongWait }
+>;
 
 /** A bad entry is as good as absent for that agent alone. Check both the wire and the bridge. */
 export function readAskCapabilities(value: unknown): AskCapabilities | undefined {
@@ -944,11 +947,20 @@ export function readAskCapabilities(value: unknown): AskCapabilities | undefined
     if (!offer || typeof offer !== "object" || Array.isArray(offer) || offer.effort !== true)
       continue;
     const { long } = offer;
-    if (long === undefined) entries.push([agent, { effort: true }]);
+    const images =
+      offer.images === true
+        ? {
+            images: true as const,
+            ...(agent === "codex" && long !== undefined && offer.illustration === true
+              ? { illustration: true as const }
+              : {}),
+          }
+        : {};
+    if (long === undefined) entries.push([agent, { effort: true, ...images }]);
     else if (long && typeof long === "object" && !Array.isArray(long)) {
       const { firstReplyMs, totalMs } = long;
       if (valid(firstReplyMs) && valid(totalMs) && firstReplyMs <= totalMs)
-        entries.push([agent, { effort: true, long: { firstReplyMs, totalMs } }]);
+        entries.push([agent, { effort: true, ...images, long: { firstReplyMs, totalMs } }]);
     }
   }
   return entries.length ? Object.fromEntries(entries) : undefined;
@@ -985,6 +997,10 @@ export type AskEndKind =
   | "no-subscription"
   | "cannot-answer"
   | "home-changed"
+  | "image-access"
+  | "image-setup"
+  | "image-limit"
+  | "image-empty"
   | "question-too-long"
   | "bad-request";
 

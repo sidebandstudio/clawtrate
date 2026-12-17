@@ -5,7 +5,7 @@
 // that a page's text can be selected. Dark, at 1440 and phone
 // width. The guide is made up (apps/desktop/src/fixture/bot-guide.ts).
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, keepWidth, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -185,7 +185,7 @@ for (const size of [WIDE, PHONE]) {
     test("F-307: the head at the pane's narrowest holds its actions, the zoom and the page field under the pages, and matches its baseline", async ({
       page,
     }) => {
-      await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "392"));
+      await keepWidth(page, "readingWidth", "392");
       await openGuide(page);
       // The zoom and the page field stand in the bar under the pages, where they act: the head
       // has room for its own actions, and nothing goes to More.

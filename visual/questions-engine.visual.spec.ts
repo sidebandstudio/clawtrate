@@ -205,8 +205,9 @@ const IN_ORDER = [
   SAID.backups,
 ];
 
-/** Every bot message one way: its words on the conversation's background, with no bubble. */
-async function botMessagesPlain(page: Page) {
+/** Every bot message has the same surface, including the words on either side of a question. */
+async function botMessages(page: Page, extended = true) {
+  if (extended) await expect(page.locator(".chat-landscape canvas")).toBeVisible();
   const looks = await transcript(page)
     .locator('.msg[data-role="assistant"] .bubble')
     .evaluateAll((nodes) =>
@@ -216,7 +217,15 @@ async function botMessagesPlain(page: Page) {
       }),
     );
   expect(looks.length).toBeGreaterThanOrEqual(3);
-  expect(new Set(looks)).toEqual(new Set(["rgba(0, 0, 0, 0) 0px"]));
+  const glass = await page.evaluate(() => {
+    const probe = document.createElement("div");
+    probe.style.backgroundColor = "color-mix(in srgb, var(--bg-bubble) 94%, transparent)";
+    document.body.append(probe);
+    const fill = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return fill;
+  });
+  expect(new Set(looks)).toEqual(new Set([extended ? `${glass} 15px` : "rgba(0, 0, 0, 0) 0px"]));
 }
 
 const shoot = async (page: Page, name: string) => {
@@ -239,7 +248,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "pending",
       );
       await expect(transcript(page).locator(".msg-caption")).toHaveCount(0);
-      await botMessagesPlain(page);
+      await botMessages(page);
       await shoot(page, `engine-questions-asking-dark-${size.name}.png`);
     });
 
@@ -269,7 +278,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .toEqual([...IN_ORDER, `[quote] ${SECOND}`, ANSWERS.second, SAID.moved]);
       await expect(transcript(page).getByTestId("question-card")).toHaveCount(0);
       await expect(transcript(page).locator(".msg-caption")).toHaveCount(0);
-      await botMessagesPlain(page);
+      await botMessages(page);
       // One line, cut with an ellipsis where it doesn't fit; pressed, the whole question.
       const quote = transcript(page).getByTestId("question-quote").last();
       await expect(quote).toHaveAccessibleName(`Answer to: ${SECOND}`);
@@ -327,7 +336,18 @@ test.describe("A bot's questions on the engine at 1440, light", () => {
     await expect
       .poll(() => rows(page))
       .toEqual([...IN_ORDER, `[quote] ${SECOND}`, ANSWERS.second, SAID.moved]);
-    await botMessagesPlain(page);
+    await botMessages(page);
     await shoot(page, "engine-questions-answered-light-1440.png");
   });
+});
+
+test("Colors only keeps replies on the plain column on both sides of a question", async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem("clawtrate.extended", "off"));
+  await onScene(page, "answered", "dark");
+  await expect
+    .poll(() => rows(page))
+    .toEqual([...IN_ORDER, `[quote] ${SECOND}`, ANSWERS.second, SAID.moved]);
+  await botMessages(page, false);
 });

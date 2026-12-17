@@ -2,7 +2,7 @@
 // name, the Beta pill on a Beta build only, and the update button. In the
 // one-pane layout the rail's top band shows the same brand and button instead.
 
-import { useEffect, useId, useRef, useState, type CSSProperties, type JSX } from "react";
+import { memo, useEffect, useId, useRef, useState, type CSSProperties, type JSX } from "react";
 import logoUrl from "./assets/logo-mark.png";
 import { Confirm } from "./bots/Dialog.tsx";
 import { ClockIcon, DownloadIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
@@ -16,7 +16,7 @@ import "./styles/titlebar.css";
 type Reading = ReturnType<typeof useDesktopUpdateSnapshot>;
 
 /** The mark, the name and, only when the running copy is a Beta build, the Beta pill. */
-export function Brand({ reading }: { reading: Reading }) {
+export const Brand = memo(function Brand({ reading }: { reading: Reading }) {
   const beta = reading.snapshot?.runningTrack === "nightly";
   return (
     <div className="brand" data-testid="brand">
@@ -29,7 +29,7 @@ export function Brand({ reading }: { reading: Reading }) {
       )}
     </div>
   );
-}
+});
 
 const icons: Record<Exclude<UpdateEntry["icon"], "busy">, () => JSX.Element> = {
   download: () => <DownloadIcon />,
@@ -249,7 +249,7 @@ export function UpdateAnnouncer({ reading }: { reading: Reading }) {
 }
 
 /** The two-pane layout's title row. It drags the window everywhere but its button. */
-export function TitleBar({
+export const TitleBar = memo(function TitleBar({
   reading,
   waitingMessages,
   onOpenUpdates,
@@ -271,4 +271,4 @@ export function TitleBar({
       />
     </header>
   );
-}
+});

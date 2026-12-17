@@ -1,0 +1,310 @@
+// The live line of a recognized Clawtrate tool with no row of its own: drawn as its tool row, the
+// Clawtrate mark in the bot's place, the verb and the title its own recorded arguments or result
+// name, and a pill whose count starts at the second action. Every other call keeps its line: an
+// unknown tool, a command that names a product, a message to another bot, the computer. With
+// "Show commands" off a shell run says "Using the computer"; on, "Running commands". Every text
+// is invented.
+
+import {
+  emptyActivity,
+  newRun,
+  type Bot,
+  type Run,
+  type Step,
+  type Transcript,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { StatusLine } from "../src/StatusLine.tsx";
+import { clawtrateToolRow, engineToolOf, statusLineFor, type StatusLineView } from "../src/live.ts";
+
+const NOW = 1_800_000_000_000;
+
+function transcript(runs: Run[]): Transcript {
+  return {
+    ...emptyActivity,
+    linkedRuns: {},
+    interSession: [],
+    mcpTools: {},
+    sessionKey: "agent:otto:a",
+    status: "ready",
+    items: [],
+    error: null,
+    hasMore: false,
+    live: null,
+    loadedAt: NOW,
+    runs,
+  };
+}
+
+const run = (steps: Step[], change: Partial<Run> = {}): Run =>
+  newRun(
+    "run-1",
+    {
+      state: "running",
+      origin: "local",
+      bound: true,
+      reportedStartAt: NOW - 4_000,
+      steps,
+      ...change,
+    },
+    NOW - 4_000,
+  );
+
+function step(name: string, args: Record<string, unknown> = {}, change: Partial<Step> = {}): Step {
+  return {
+    id: `tool:${name}`,
+    kind: "tool",
+    title: name,
+    toolName: name,
+    toolCallId: name,
+    status: "running",
+    startedAt: NOW,
+    endedAt: null,
+    argsText: null,
+    output: null,
+    result: null,
+    error: null,
+    approvalId: null,
+    failureKind: null,
+    truncated: false,
+    replaceable: false,
+    correction: 0,
+    continuation: null,
+    raw: null,
+    rawSize: null,
+    args,
+    ...change,
+  };
+}
+
+const engine = { connected: true, interactive: true, engine: true };
+const viewOf = (steps: Step[], options: Partial<Parameters<typeof statusLineFor>[2]> = {}) => {
+  const active = run(steps);
+  return statusLineFor(active, transcript([active]), { ...engine, ...options });
+};
+
+const bot = { id: "otto", name: "Otto" } as Bot;
+const drawn = (view: StatusLineView, actions: number) =>
+  renderToStaticMarkup(createElement(StatusLine, { bot, view, onShow: null, actions }));
+
+describe("which calls the live line draws as a Clawtrate tool row", () => {
+  it("a recognized Clawtrate tool with no row of its own gets the row and the mark", () => {
+    for (const quiet of [true, false]) {
+      const view = viewOf([step("mcp__clawtrate__render_page", { title: "Tide tables" })], {
+        quiet,
+      });
+      expect(view).toMatchObject({
+        tool: "clawtrate",
+        phrase: "Rendering “Tide tables”",
+        state: "working",
+      });
+      const html = drawn(view, 1);
+      expect(html).toContain('class="clawtrate-mark"');
+      expect(html).toContain('data-tool="clawtrate"');
+      // The mark stands where the bot was; the bot stays named in the line's name.
+      expect(html).not.toContain('class="presence"');
+      expect(html).toContain('aria-label="Otto, working: Rendering “Tide tables”."');
+      // The light is a copy of the words that nothing reads out.
+      expect(html).toContain('<span class="status-sweep" aria-hidden="true">');
+    }
+  });
+
+  it.each([
+    ["an unknown tool of the engine's", step("clawtrate: future_tool"), "Using a tool"],
+    [
+      "a shell command that names a product",
+      step("exec", { command: "clawtrate render_page --title 'Tide tables'" }),
+      "Using the computer",
+    ],
+    [
+      "a message to another bot",
+      step("mcp__clawtrate__message_bot", { bot: "Pip" }),
+      "Messaging a bot",
+    ],
+    ["a computer action", step("clawtrate: computer", {}), "Using the computer"],
+    [
+      "a question",
+      step("clawtrate: ask_question", { question: "Which width?" }),
+      "Asking a question",
+    ],
+    ["a started task", step("clawtrate: start_task", { title: "Trip" }), "Starting a task"],
+    [
+      "another server's tool",
+      step("mcp__other__render_page", { title: "Tide tables" }),
+      "Using tools",
+    ],
+  ])(
+    "%s keeps its own line, with the bot at its desk, where a Clawtrate tool gets its row",
+    (_, each, phrase) => {
+      const view = viewOf([each], { quiet: true });
+      expect(view.tool).toBeUndefined();
+      expect(view.phrase).toBe(phrase);
+      const html = drawn(view, 1);
+      expect(html).toContain('class="presence"');
+      expect(html).not.toContain("clawtrate-mark");
+      // The same place, the same run, a page rendering instead: the row.
+      const tool = viewOf([{ ...each, toolName: "mcp__clawtrate__render_page", args: {} }], {
+        quiet: true,
+      });
+      expect(tool.tool).toBe("clawtrate");
+      expect(drawn(tool, 1)).toContain('class="clawtrate-mark"');
+    },
+  );
+
+  it("the same tool on a gateway connection keeps its own line", () => {
+    const render = [step("clawtrate: render_page", { title: "Tide tables" })];
+    expect(viewOf(render, { engine: false }).tool).toBeUndefined();
+    expect(viewOf(render).tool).toBe("clawtrate");
+  });
+
+  it("the mark follows the recorded tool alone, never words that name it", () => {
+    expect(engineToolOf({ name: "mcp__clawtrate__render_page" } as never)).toBe("render_page");
+    expect(engineToolOf({ name: "clawtrate: render_page" } as never)).toBe("render_page");
+    for (const name of [
+      "exec",
+      "I called mcp__clawtrate__render_page",
+      "mcp__clawtrate__other__render_page",
+      "mcp__clawtrate_extra__render_page",
+    ])
+      expect(engineToolOf({ name } as never), name).toBeNull();
+    // A reply that says it is rendering, while a command runs, is no tool row.
+    const view = viewOf([step("exec", { command: "ls" })], { quiet: true });
+    const said = { ...run([]), text: "Rendering “Tide tables”" };
+    expect(view.tool).toBeUndefined();
+    expect(statusLineFor(said, transcript([said]), engine).tool).toBeUndefined();
+  });
+});
+
+describe("a Clawtrate tool row's title", () => {
+  const row = (name: string, change: Partial<Step> = {}, args: Record<string, unknown> = {}) => {
+    const active = run([step(`mcp__clawtrate__${name}`, args, change)]);
+    const call = { ...active.steps[0]!, status: change.status ?? "running" };
+    return clawtrateToolRow(
+      {
+        id: name,
+        name: `mcp__clawtrate__${name}`,
+        args,
+        status: call.status === "running" ? "running" : "returned",
+        isError: call.status === "failed",
+        text: call.status === "running" ? null : (call.result?.text ?? ""),
+        details: null,
+        commandBearing: false,
+        startedAt: NOW,
+        endedAt: null,
+        fromHistory: false,
+      },
+      {},
+      true,
+    );
+  };
+
+  it("comes from the call's own arguments", () => {
+    expect(row("render_page", {}, { title: "Tide tables.html" })).toMatchObject({
+      running: "Rendering “Tide tables”",
+      done: "Rendered “Tide tables”",
+      title: "Tide tables",
+    });
+    expect(row("send_file", {}, { path: "out/ferry-times.pdf" })).toMatchObject({
+      running: "Sending “ferry-times.pdf”",
+      done: "Sent “ferry-times.pdf”",
+    });
+    expect(row("schedule_check_in", {}, { name: "Morning tide check" })?.running).toBe(
+      "Scheduling “Morning tide check”",
+    );
+    expect(row("make_bot", {}, { name: "Wren" })?.running).toBe("Creating “Wren”");
+  });
+
+  it("comes from a read task's result once it returned, never before", () => {
+    const result = JSON.stringify({ id: "t-1", title: "Harbour notes", status: "idle" });
+    expect(
+      row("read_task", { status: "done", result: { text: result, totalChars: result.length } }),
+    ).toMatchObject({ done: "Read task “Harbour notes”", title: "Harbour notes" });
+    expect(row("read_task")).toMatchObject({ running: "Reading a task", title: null });
+    // Words that are not the result's JSON name no title.
+    const words = "Read “Harbour notes”.";
+    expect(
+      row("read_task", { status: "done", result: { text: words, totalChars: words.length } })?.done,
+    ).toBe("Read a task");
+  });
+
+  it("is left out when the call gives none, keeping the verb and object", () => {
+    expect(row("render_page")).toMatchObject({
+      running: "Rendering an HTML page",
+      done: "Rendered an HTML page",
+      title: null,
+    });
+    // A page preview carries no title of its own; a blank or mistyped one is none.
+    expect(row("preview_page", {}, { title: "Tide tables" })?.running).toBe("Previewing a page");
+    expect(row("render_page", {}, { title: "   " })?.running).toBe("Rendering an HTML page");
+    expect(row("make_bot", {}, { name: 7 })?.running).toBe("Creating a bot");
+    expect(row("rename_bot", {}, { name: "Pip" })?.running).toBe("Renaming the bot");
+  });
+
+  it("is one line, cut at 60 characters", () => {
+    const long = `${"Harbour ".repeat(12)}\ntides`;
+    const title = row("render_page", {}, { title: long })!.title!;
+    expect(title).not.toContain("\n");
+    expect(title).toHaveLength(60);
+    expect(title.endsWith("…")).toBe(true);
+  });
+
+  it("is never read from the bot's reply", () => {
+    const active = {
+      ...run([step("mcp__clawtrate__render_page")]),
+      text: "Rendering “Tide tables” now.",
+    };
+    const view = statusLineFor(active, transcript([active]), engine);
+    expect(view).toMatchObject({ tool: "clawtrate", phrase: "Rendering an HTML page" });
+  });
+});
+
+describe("the count", () => {
+  const tool = viewOf([step("mcp__clawtrate__render_page", { title: "Tide tables" })]);
+  const desk = viewOf([step("exec", { command: "ls" })], { quiet: true });
+
+  it("appears on a tool row from the second action, in its pill with the time", () => {
+    const first = drawn(tool, 1);
+    expect(first).not.toContain("status-actions");
+    expect(first).toContain('<span class="status-meter">');
+    expect(first).toMatch(/<span class="status-elapsed" aria-hidden="true">\d+:\d\d<\/span>/);
+    const second = drawn(tool, 2);
+    expect(second).toContain(
+      '<span class="status-actions" data-testid="status-actions">2 actions</span>',
+    );
+    expect(second).toContain('<i aria-hidden="true"></i>');
+  });
+
+  it("appears on the bot's status line from the first, where a tool row has none yet", () => {
+    expect(drawn(desk, 1)).toContain(
+      '<span class="status-actions" data-testid="status-actions">· 1 action</span>',
+    );
+    expect(drawn(desk, 1)).not.toContain("status-meter");
+    expect(drawn(tool, 1)).not.toContain("status-actions");
+  });
+});
+
+describe("a shell run's words by the Show commands setting", () => {
+  const command = step("exec", { command: "/bin/zsh -lc 'du -sh /srv/media/*'" });
+
+  it("says Using the computer with commands hidden, Running commands with them shown", () => {
+    expect(viewOf([command], { quiet: true }).phrase).toBe("Using the computer");
+    expect(viewOf([command], { quiet: false })).toMatchObject({
+      phrase: "Running commands",
+      callId: "exec",
+    });
+  });
+
+  it("keeps each other call's own words with commands shown", () => {
+    expect(viewOf([step("read", { path: "a.log" })], { quiet: false }).phrase).toBe(
+      "Reading a.log",
+    );
+    expect(viewOf([command], { quiet: false }).phrase).toBe("Running commands");
+  });
+
+  it("keeps the command's own words where the client does not say whether commands are shown", () => {
+    expect(viewOf([command]).phrase).toBe("Running zsh");
+    expect(viewOf([command], { quiet: false }).phrase).toBe("Running commands");
+  });
+});

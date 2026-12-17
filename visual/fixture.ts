@@ -272,6 +272,18 @@ export function contextFor(size: Size, theme: Theme = "dark") {
   } as const;
 }
 
+/** A device with a saved width that has seen the first scene notice. Its floating
+ * Undo should not be part of a measurement or a record of the layout. */
+export async function keepWidth(page: Page, key: "readingWidth" | "railWidth", width: string) {
+  await page.addInitScript(
+    ({ key, width }) => {
+      localStorage.setItem("clawtrate.scene-notice", "done");
+      localStorage.setItem("clawtrate." + key, width);
+    },
+    { key, width },
+  );
+}
+
 /** Open the fixture on a scene, with the clock fixed and the fonts loaded. */
 export async function openFixture(page: Page, query: string, theme: Theme = "dark"): Promise<void> {
   await page.clock.setFixedTime(NOW);

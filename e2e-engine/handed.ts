@@ -7,7 +7,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { solidPng } from "../packages/core/test/sent-attachments-rows.ts";
-import type { BridgeServerMessage, HandedFileList } from "../packages/core/src/index.ts";
+import {
+  applyStatePatch,
+  type BridgeServerMessage,
+  type ClawtrateState,
+  type HandedFileList,
+} from "../packages/core/src/index.ts";
 import { botsRoot } from "./bot-folder.ts";
 
 import { HANDED_OVER } from "../apps/desktop/src/engine/scripted-agents.ts";
@@ -125,6 +130,7 @@ export function handedList(url: string, key: string): Promise<HandedFileList> {
   const { host, search } = new URL(url);
   const socket = new WebSocket(`ws://${host}/bridge${search}`);
   let stamp: { gatewayId: string | null; target: number } | null = null;
+  let latest: ClawtrateState | null = null;
   const send = (id: string, command: object) =>
     socket.send(JSON.stringify({ type: "command", id, command }));
   return new Promise<HandedFileList>((resolve, reject) => {
@@ -132,7 +138,13 @@ export function handedList(url: string, key: string): Promise<HandedFileList> {
       const message = JSON.parse(String(data)) as BridgeServerMessage;
       if (message.type !== "result") {
         // Sent once the host's client is on its engine, which a host just started may not be yet.
-        const { connection } = message.state;
+        if (message.type === "patch") {
+          if (latest === null) return;
+          latest = applyStatePatch(latest, message.patch);
+        } else {
+          latest = message.state;
+        }
+        const { connection } = latest;
         if (stamp !== null || connection.status !== "connected") return;
         stamp = { gatewayId: connection.gatewayId, target: connection.target };
         send("open", { type: "openSession", key, preview: true });

@@ -1,8 +1,14 @@
 // The engine's own update through the session against an engine with its in-app update switched
-// off (`IN_APP_UPDATE`), as this build has it: the calls go unanswered, as on an engine from before
-// them, and the update program it was given never starts.
-import { describe, expect, it } from "vitest";
+// off (`IN_APP_UPDATE`), as engines before it had it: the calls go unanswered, as on an engine from
+// before them, and the update program it was given never starts.
+import { describe, expect, it, vi } from "vitest";
 import { connected, engine, peer, until } from "./engine.ts";
+import type * as UpdateCalls from "../../engine/src/update-calls.ts";
+
+vi.mock("../../engine/src/update-calls.ts", async (actual) => ({
+  ...(await actual<typeof UpdateCalls>()),
+  IN_APP_UPDATE: false,
+}));
 
 describe("against an engine with the in-app update switched off", () => {
   it("reads a check and an update as an engine too old for them, starting nothing", async () => {

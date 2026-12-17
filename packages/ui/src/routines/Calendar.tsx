@@ -10,6 +10,7 @@ import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { Note } from "../bots/parts.tsx";
+import { haptic } from "../haptics.ts";
 import { BackIcon, ChevronIcon, PlusIcon } from "../icons.tsx";
 import { useKeyedRead } from "./read.ts";
 import {
@@ -225,7 +226,10 @@ export function Calendar({
     );
   const headId = useId();
 
-  const move = (by: number) => setCursor((current) => addDays(current, by));
+  const move = (by: number) => {
+    setCursor((current) => addDays(current, by));
+    haptic("align");
+  };
   // Left and Right: the row closest in time on the nearest earlier or later day that has one.
   const onKey = (event: KeyboardEvent) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -314,6 +318,7 @@ export function Calendar({
               onClick={() => {
                 setCursor(day);
                 onDays(1);
+                haptic("align");
               }}
             >
               <span>{DAY_NAMES[new Date(day).getDay()]!.slice(0, 3)}</span>
