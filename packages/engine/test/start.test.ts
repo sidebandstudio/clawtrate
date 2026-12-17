@@ -405,7 +405,7 @@ describe("starting the engine", () => {
     expect(asked[0]?.aborted).toBe(true);
   });
 
-  it("gives up on a session that never opens once its wait is over, and the next start stops its turn with its line", async () => {
+  it("gives up on a session that never opens once its wait is over; its input never went, so the next start runs it once", async () => {
     const home = newHome();
     const opening = reached(() => new Promise(() => {}));
     const { engine, clock } = await start(home, scripted([ASK], { open: opening.hook }).agents);
@@ -421,14 +421,16 @@ describe("starting the engine", () => {
     }
     await closing;
 
-    const again = (await start(home, scripted([]).agents)).engine;
+    const second = scripted([say("Back")]);
+    const again = (await start(home, second.agents)).engine;
     peer = await owner(again.port);
-    expect((await snapshot(peer, taskId)).turns).toMatchObject([
-      { status: "stopped", failureKind: "engine-restarted" },
-    ]);
+    const shown = await snapshotWhen(peer, taskId, (now) => now.turns[0]?.status === "finished");
+    expect(shown.turns).toMatchObject([{ status: "finished" }]);
+    expect(shown.messages.map((message) => message.role)).toEqual(["person", "bot"]);
+    expect(second.counts.started).toBe(1);
   });
 
-  it("closes a session that opens after the close began, at once, and never starts its turn", async () => {
+  it("closes a session that opens after the close began, at once, never starting its turn, which the next start runs once", async () => {
     const home = newHome();
     const gate = deferred();
     const opening = reached(() => gate.promise);
@@ -443,11 +445,13 @@ describe("starting the engine", () => {
     await closing;
     expect(late.counts).toEqual({ started: 0, closed: 1 });
 
-    const again = (await start(home, scripted([]).agents)).engine;
+    const second = scripted([say("Back")]);
+    const again = (await start(home, second.agents)).engine;
     peer = await owner(again.port);
-    expect((await snapshot(peer, taskId)).turns).toMatchObject([
-      { status: "stopped", failureKind: "engine-restarted" },
-    ]);
+    const shown = await snapshotWhen(peer, taskId, (now) => now.turns[0]?.status === "finished");
+    expect(shown.turns).toMatchObject([{ status: "finished" }]);
+    expect(shown.messages.map((message) => message.role)).toEqual(["person", "bot"]);
+    expect(second.counts.started).toBe(1);
   });
 
   it("closes a session that opens after its task was deleted, at once and only once, and never starts its turn", async () => {
