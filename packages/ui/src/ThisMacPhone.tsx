@@ -681,6 +681,15 @@ export function WifiOffer({
   const [unfolded, setUnfolded] = useState(false);
   const [text, setText] = useState("");
   const turning = screen.kind === "turning";
+  const wifiWords = turning
+    ? wifiOn
+      ? WIFI_WORDS.making
+      : WIFI_WORDS.turningOn
+    : screen.kind === "problem"
+      ? WIFI_WORDS.tryAgain
+      : wifiOn
+        ? WIFI_WORDS.makeCode
+        : WIFI_WORDS.turnOn;
   return (
     <div className="b-confirm other-sheet phone-sheet" data-screen={screen.kind}>
       <PhoneSheetHead onClose={onClose} />
@@ -701,19 +710,12 @@ export function WifiOffer({
               data-variant="primary"
               data-b-focus
               aria-disabled={busy || turning || undefined}
+              aria-label={tailscale ? `${wifiWords}, Wi-Fi` : undefined}
               onClick={() => {
                 if (!busy && !turning) onTurnOn();
               }}
             >
-              {turning
-                ? wifiOn
-                  ? WIFI_WORDS.making
-                  : WIFI_WORDS.turningOn
-                : screen.kind === "problem"
-                  ? WIFI_WORDS.tryAgain
-                  : wifiOn
-                    ? WIFI_WORDS.makeCode
-                    : WIFI_WORDS.turnOn}
+              {wifiWords}
             </button>
           </div>
         )}
@@ -811,6 +813,7 @@ function TailscaleRow({
         data-variant={first ? "primary" : undefined}
         data-b-focus={first || undefined}
         aria-disabled={waits || undefined}
+        aria-label={first ? undefined : `${label}, Tailscale`}
         onClick={() => {
           if (!waits) onPress();
         }}

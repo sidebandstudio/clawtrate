@@ -72,7 +72,7 @@ for (const size of WIDTHS)
           row.getByText("Your phone connects from anywhere when it uses Tailscale too."),
         ).toBeVisible();
         await expect(row.getByRole("button", { name: "About With Tailscale" })).toBeVisible();
-        await expect(row.getByRole("button", { name: "Turn on" })).toBeFocused();
+        await expect(row.getByRole("button", { name: "Turn on", exact: true })).toBeFocused();
         await picture(page, name("offer"));
       });
 
@@ -331,6 +331,25 @@ test.describe("#2112: With Tailscale by keyboard alone", () => {
         ).clawtrateFixture.sent.filter((each) => each.type.startsWith("phoneTailscale")).length,
     );
     expect(asked).toBe(0);
+  });
+
+  test("on This Mac, Tab reaches each Turn on by its own method", async ({ page }) => {
+    const shown = await sheet(page, "off", "dark", "off");
+    const wifi = shown.getByRole("button", { name: "Turn on, Wi-Fi", exact: true });
+    const tailscale = shown.getByRole("button", { name: "Turn on, Tailscale", exact: true });
+    await expect(wifi).toBeFocused();
+    await expect(wifi).toHaveText("Turn on");
+    await expect(tailscale).toHaveText("Turn on");
+    await page.keyboard.press("Tab");
+    await expect(shown.getByRole("button", { name: "About With Tailscale" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(tailscale).toBeFocused();
+    await hold(page);
+    await page.keyboard.press("Enter");
+    await expect(shown.getByRole("button", { name: "Turning on…, Tailscale" })).toBeFocused();
+    await expect(wifi).toHaveAttribute("aria-disabled", "true");
+    await release(page);
+    await expect(shown.getByTestId("phone-leads")).toHaveText(leads(MAC_NAME));
   });
 
   test("a second press while Turning on… asks nothing more", async ({ page }) => {
