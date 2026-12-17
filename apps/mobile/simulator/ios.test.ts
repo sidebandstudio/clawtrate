@@ -1516,7 +1516,6 @@ describe("the iOS app", () => {
           schedule: { kind: "every", ms: 15 * 60_000 },
         });
 
-        // Edit the routine's name from its detail screen.
         await steps("engine-routine-edit", [
           scrollTo({ id: "routine-edit" }, "UP"),
           tap({ id: "routine-edit" }),
@@ -1529,6 +1528,13 @@ describe("the iOS app", () => {
         await shoot(`engine-routine-edit-${form}`, "dark");
 
         await steps("engine-routine-edited", [
+          scrollTo({ id: "routine-when-every" }, "DOWN"),
+          tap({ id: "routine-when-weekdays" }),
+          still,
+          waitFor({ id: "routine-time-scale" }),
+          // A tap at the centre selects noon at any screen width.
+          tap({ id: "routine-time-scale" }),
+          waitFor({ id: "routine-time", text: "12:00" }),
           tap({ id: "routine-editor-save" }),
           waitGone({ id: "routine-editor" }, 30_000),
           waitFor({ id: "routines-title", text: lit(editedName) }, 60_000),
@@ -1543,7 +1549,10 @@ describe("the iOS app", () => {
           },
           30_000,
         );
-        expect(edited.name).toBe(editedName);
+        expect(edited).toMatchObject({
+          name: editedName,
+          schedule: { kind: "cron", expression: "0 12 * * 1-5" },
+        });
 
         // Delete the routine with confirmation.
         await steps("engine-routine-delete-sheet", [
