@@ -252,6 +252,58 @@ describe.each(RELEASES)(
       expect(reread.outbox).toEqual([ordinary]);
     });
 
+    it("a turn a restart puts back, its input never given: still one running run, its message once and never waiting, then finished as any", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId, text: "Plan it" });
+      const turn = e.turns(taskId)[0]!;
+      const on = { turnId: turn.id, subscriptionId: "codex", folder: "/work" };
+      // Begun, its session opening, when the engine stopped.
+      e.ok("turn.begin", on);
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await older.look((seen) =>
+        seen.runs.some((run) => run.id === turn.id && run.state === "running"),
+      );
+
+      // The engine restarted and put the turn back: the app reads it anew, running as before.
+      const record = e.reopen();
+      const recovered = e.ok("turns.recover", {});
+      expect(recovered.events.map((event) => event.kind)).toEqual(["turn.recovering"]);
+      const { port: again } = await serve(record);
+      const reread = await app(dir, again, taskId);
+      const running = await reread.look((seen) =>
+        seen.runs.some((run) => run.id === turn.id && run.state === "running"),
+      );
+      expect(once(running.history, turn.messageId)).toBe(1);
+      expect(running.outbox).toEqual([]);
+      expect(running.runs.map((run) => run.id)).toEqual([turn.id]);
+
+      // It goes again and finishes: an ordinary finished run, its message still once.
+      expect(e.ok("turn.resume", on).events.map((event) => event.kind)).toEqual(["turn.resumed"]);
+      e.ok("turn.hand", { turnId: turn.id });
+      e.ok("turn.message", {
+        turnId: turn.id,
+        messageId: randomUUID(),
+        text: "Planned.",
+        whole: true,
+      });
+      e.ok("turn.end", { turnId: turn.id, status: "finished" });
+      const finished = await reread.look((seen) =>
+        seen.runs.some((run) => run.id === turn.id && run.state !== "running"),
+      );
+      expect(finished.runs).toEqual([
+        expect.objectContaining({
+          id: turn.id,
+          state: expect.not.stringMatching(/stopped|failed/),
+        }),
+      ]);
+      expect(once(finished.history, turn.messageId)).toBe(1);
+      expect(finished.outbox).toEqual([]);
+      expect(reread.errors()).toBe("");
+    });
+
     it("a begun retry's run has its Stop, on that run alone; its failure's Try again is refused by the app before anything is sent", async () => {
       const dir = release(tag, commit);
       const e = engine();
