@@ -23,6 +23,10 @@
     - radio "System" [checked]
     - radio "Light"
     - radio "Dark"
+  - text: Drop a picture for a local wallpaper.
+  - button "Attach image": Add reference
+  - switch "Extended theme" [checked]
+  - text: Wallpaper, chat and sidebars
   - heading "Themes" [level=4]
   - button "Saved themes": 1 saved
   - button "Add theme"

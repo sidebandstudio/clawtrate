@@ -22,6 +22,7 @@ async function appearance(page: Page) {
   const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
   await expect(settings.locator("#b-section-title")).toHaveText("Appearance");
+  await expect(settings.getByRole("button", { name: "Attach image" })).toBeVisible();
   return settings;
 }
 

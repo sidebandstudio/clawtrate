@@ -34,6 +34,7 @@ export default defineConfig({
     // checkout reaches none. The engine is an entry of its own, beside the app's: it runs in a
     // utility process (src/engine/utility.ts).
     build: {
+      minify: true,
       externalizeDeps: {
         exclude: [
           "@clawtrate/core",
@@ -58,6 +59,7 @@ export default defineConfig({
   },
   preload: {
     build: {
+      minify: true,
       externalizeDeps: { exclude: ["@clawtrate/core"] },
       // A sandboxed preload must be CommonJS.
       rolldownOptions: { output: { format: "cjs", entryFileNames: "[name].cjs" } },
@@ -67,6 +69,10 @@ export default defineConfig({
     root: "src/renderer",
     define: await pageDefines(true),
     plugins: [react()],
-    build: { rolldownOptions: { input: "src/renderer/index.html" } },
+    build: {
+      minify: true,
+      cssMinify: true,
+      rolldownOptions: { input: "src/renderer/index.html" },
+    },
   },
 });

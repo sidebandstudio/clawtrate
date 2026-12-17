@@ -147,6 +147,8 @@ test("F-063: centred grey stamps separate blocks: before the first message and a
 test("F-064: your messages are right-aligned round bubbles in the accent, and the appearance choice turns them neutral", async ({
   page,
 }) => {
+  // The original column is still available with Colors only.
+  await page.addInitScript(() => localStorage.setItem("clawtrate.extended", "off"));
   await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
   const bubble = page.locator('.msg[data-role="user"] .bubble').last();
   const column = await rect(page.locator(".transcript-inner"));
@@ -190,6 +192,8 @@ test("F-064: your messages are right-aligned round bubbles in the accent, and th
 test("F-065: every message of the bot's is drawn one way, short notes and a structured answer alike, with no bubble on the column", async ({
   page,
 }) => {
+  // The original column is still available with Colors only.
+  await page.addInitScript(() => localStorage.setItem("clawtrate.extended", "off"));
   await openFixture(page, `scene=main&${PIP_WEEK}`, "light");
   await atTop(page);
   const column = await rect(page.locator(".transcript-inner"));

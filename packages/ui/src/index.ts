@@ -6,8 +6,10 @@ import "./styles/conversation.css";
 import "./styles/replies.css";
 import "./styles/other-computer.css";
 import "./styles/phone-sheet.css";
+import "./appearance/scene.css";
 
 export { App } from "./App.tsx";
+export { beginSceneNotices } from "./appearance/scene-notice.ts";
 export { appearanceStore } from "./appearance/store.ts";
 export { Presence } from "./Avatar.tsx";
 export { BridgeProvider } from "./bridge.tsx";

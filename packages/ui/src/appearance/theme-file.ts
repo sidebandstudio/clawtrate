@@ -1,10 +1,11 @@
 // A theme as a file, and a saved theme as this device keeps it. Everything that comes from outside
 // the app (a file a person picks, text they paste, storage read back at launch) passes through
-// here, and comes out only as colours this code wrote: `#rrggbb`, never a string from the input.
+// here. Only checked choices and colours in this code's own form reach the theme.
 // The page's policy lets images load from `https:`, so a custom property holding `url(…)` would
 // fetch from outside; nothing that isn't a plain colour ever reaches one.
 
 import { hexOf, oklch, paletteFrom, type Mode, type Palette } from "./colour.ts";
+import { themeSettings, type ThemeSettings } from "./theme-settings.ts";
 import { THEMES, DEFAULT_THEME_ID, type Theme } from "./themes.ts";
 
 /** A theme file's colour names, each with the palette role it sets, in the order a file lists them. */
@@ -25,8 +26,6 @@ export const FILE_COLOURS = [
 export const FILE_LIMIT = 256 * 1024;
 /** An object in a theme file with more entries than this isn't a theme. */
 const ENTRY_LIMIT = 256;
-/** At most this many saved themes are read back. */
-const SAVED_LIMIT = 200;
 export const NAME_LIMIT = 48;
 
 /** A saved theme's id: `custom-` and 16 hex digits. */
@@ -135,13 +134,13 @@ function readColours(entries: unknown, mode: Mode): Read {
 }
 
 export type ThemeFile =
-  | { ok: true; name: string; light: Palette; dark: Palette; extras: boolean }
+  | ({ ok: true; name: string; light: Palette; dark: Palette; extras: boolean } & ThemeSettings)
   | { ok: false; line: string };
 
 /**
  * A theme file's text, read as JSON alone: version 1, a name, light or dark, that appearance's
  * colours and, under `variants`, the other's. A file with one appearance gets the other made from
- * its accent on the app's own background. Anything else in the file is left out.
+ * its accent on the app's own background. Scene and interface choices belong to both.
  */
 export function readThemeFile(text: string): ThemeFile {
   if (new TextEncoder().encode(text).length > FILE_LIMIT)
@@ -177,7 +176,20 @@ export function readThemeFile(text: string): ThemeFile {
       extras: false,
     };
   }
-  const known = new Set(["version", "name", "appearance", "colors", "variants"]);
+  // A file cannot refer to a picture on this device.
+  const {
+    wallpaper: _local,
+    wallpaperContrast: _contrast,
+    ...settings
+  } = themeSettings(parsed, "read");
+  const known = new Set([
+    "version",
+    "name",
+    "appearance",
+    "colors",
+    "variants",
+    ...Object.keys(settings),
+  ]);
   const extras =
     main.extras ||
     second.extras ||
@@ -188,6 +200,7 @@ export function readThemeFile(text: string): ThemeFile {
     name: cleanName(parsed.name) || "Imported theme",
     [first]: main.palette,
     [other]: second.palette,
+    ...settings,
     extras,
   } as ThemeFile;
 }
@@ -198,12 +211,18 @@ const fileColours = (palette: Palette) =>
 /** A theme as a file: its name, the appearance shown, and every colour of each appearance. */
 export function themeFileText(theme: Theme, appearance: Mode): string {
   const other: Mode = appearance === "light" ? "dark" : "light";
+  const {
+    wallpaper: _local,
+    wallpaperContrast: _contrast,
+    ...settings
+  } = themeSettings(theme, "write");
   const file = {
     version: 1,
     name: theme.name,
     appearance,
     colors: fileColours(theme[appearance]),
     variants: { [other]: fileColours(theme[other]) },
+    ...settings,
   };
   return `${JSON.stringify(file, null, 2)}\n`;
 }
@@ -234,6 +253,7 @@ export function savedRecord(theme: Theme) {
     name: theme.name,
     light: fileColours(theme.light),
     dark: fileColours(theme.dark),
+    ...themeSettings(theme, "write"),
     ...(theme.designed ? { designed: true as const } : {}),
   };
 }
@@ -250,22 +270,62 @@ function keptPalette(entries: unknown): Palette | null {
   return palette as Palette;
 }
 
-/**
- * The saved themes kept on this device. Storage is read as untrusted: a record that isn't exactly
- * what `savedRecord` writes is left out, and the rest still load.
- */
-export function readSavedThemes(raw: string | null): Theme[] {
+function records(raw: string | null): Record<string, unknown>[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw ?? "[]");
   } catch {
     return [];
   }
-  if (!Array.isArray(parsed)) return [];
+  // Earlier builds could save more than the current limit. Never discard an accepted theme.
+  return Array.isArray(parsed) ? parsed.filter(isRecord) : [];
+}
+
+/**
+ * Older builds rewrite the entire list with just names and colours. Keep a copy of the settings
+ * by id so they survive that rewrite. It can never add a theme or override a setting in the list.
+ */
+export function settingsBackup(themes: readonly Theme[]): string | null {
+  const backup = [];
+  for (const theme of themes) {
+    const settings = themeSettings(theme, "write");
+    if (Object.keys(settings).length) backup.push({ id: theme.id, ...settings });
+  }
+  return backup.length ? JSON.stringify(backup) : null;
+}
+
+/** Only for this device. A newer build may know settings this one can't use or export. */
+export function savedThemesText(themes: readonly Theme[], previous: string | null): string | null {
+  if (!themes.length) return null;
+  const prior = new Map<string, Record<string, unknown>>();
+  for (const record of records(previous)) {
+    if (typeof record.id === "string" && !prior.has(record.id)) prior.set(record.id, record);
+  }
+  const saved = themes.map((theme) => {
+    const current = savedRecord(theme);
+    const old = prior.get(theme.id);
+    if (!old) return current;
+    // Only retain fields from storage, never from an import. The designer mark belongs to
+    // this build, including its absence. A newer look can have additional choices.
+    const { designed: _designed, ...other } = old;
+    const merged = { ...other, ...current };
+    if (current.look && isRecord(old.look)) merged.look = { ...old.look, ...current.look };
+    return merged;
+  });
+  try {
+    return JSON.stringify(saved);
+  } catch {
+    // An unreadable extension (for example, too deeply nested) cannot prevent saving colours.
+    return JSON.stringify(themes.map(savedRecord));
+  }
+}
+
+/** A bad palette invalidates the record. An unknown setting never does. */
+export function readSavedThemes(raw: string | null, backup: string | null = null): Theme[] {
+  const fallback = new Map(records(backup).map((record) => [record.id, record]));
   const themes: Theme[] = [];
   const ids = new Set<string>();
-  for (const record of parsed.slice(0, SAVED_LIMIT)) {
-    if (!isRecord(record)) continue;
+  for (const record of records(raw)) {
     const { id, name } = record;
     if (typeof id !== "string" || !SAVED_ID.test(id) || ids.has(id)) continue;
     if (typeof name !== "string" || !name || cleanName(name) !== name) continue;
@@ -279,6 +339,7 @@ export function readSavedThemes(raw: string | null): Theme[] {
       light,
       dark,
       saved: true,
+      ...themeSettings(fallback.has(id) ? { ...fallback.get(id), ...record } : record, "read"),
       ...(record.designed === true ? { designed: true as const } : {}),
     });
   }

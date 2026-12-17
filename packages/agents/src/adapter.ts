@@ -94,6 +94,8 @@ export interface NameTaskInput {
 
 /** One question asked of an agent's program outside any bot or task: `askOnce`'s input. */
 export interface AskOnceInput {
+  /** Ordered base64 PNG previews checked by the engine, without file names. */
+  readonly images?: readonly string[];
   /** What is asked, as the person or the app wrote it: given to the program as words to answer. */
   readonly prompt: string;
   /** A JSON schema the answer must fit: the program is told it, and the caller checks the answer. */
@@ -137,6 +139,8 @@ export interface AgentAdapter {
   readonly kind: string;
   /** Only programs that can report when a reply starts can use the long wait. */
   readonly reportsFirstOutput?: boolean;
+  /** This question call takes previews without enabling any tools. */
+  readonly acceptsAskImages?: boolean;
   capabilities(): AgentCapabilities;
   openSession(input: OpenSessionInput): Promise<AgentSession>;
   /**

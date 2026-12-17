@@ -92,6 +92,7 @@ const CAPABILITIES: AgentCapabilities = {
 export class ClaudeAdapter implements AgentAdapter {
   readonly kind = "claude";
   readonly reportsFirstOutput = true;
+  readonly acceptsAskImages = true;
   readonly #options: ClaudeAdapterOptions;
 
   constructor(options: ClaudeAdapterOptions = {}) {
@@ -260,10 +261,10 @@ export class ClaudeAdapter implements AgentAdapter {
 
   /**
    * One print-mode call of the `claude` a session would start, asked once more without
-   * `--no-session-persistence` when its version refuses that flag.
+   * `--no-session-persistence` when its version refuses that flag. Never save a picture.
    */
   async #print(
-    input: Pick<NameTaskInput, "env">,
+    input: Pick<NameTaskInput, "env"> & { images?: readonly string[] },
     signal: AbortSignal,
     call: (
       executable: string,
@@ -284,7 +285,11 @@ export class ClaudeAdapter implements AgentAdapter {
         saveless ? onStart : undefined,
       );
     const result = await run(true);
-    if (result.code !== 0 && result.stderr?.includes(NO_SESSION_PERSISTENCE_REFUSED) === true) {
+    if (
+      !input.images &&
+      result.code !== 0 &&
+      result.stderr?.includes(NO_SESSION_PERSISTENCE_REFUSED) === true
+    ) {
       return run(false);
     }
     return result;

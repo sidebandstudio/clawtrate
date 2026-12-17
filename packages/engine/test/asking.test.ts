@@ -1,6 +1,16 @@
 // One question asked of a subscription's agent outside any bot or task, through the engine, with a
 // scripted agent that answers as the test says.
-import { existsSync, readdirSync, realpathSync, rmdirSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  rmdirSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import * as files from "node:fs/promises";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   AcpAdapter,
@@ -16,12 +26,17 @@ import {
   type StartProgram,
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { CALL_SCOPES, createAsker, type EngineRecord } from "../src/index.ts";
+import { CALL_SCOPES, createAsker, startEngine, type EngineRecord } from "../src/index.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { ASK_END_KINDS, isOffered, offerUnreleased } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
-import { owner, serve } from "./socket.ts";
+import { owner, SECRET, serve } from "./socket.ts";
+
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof files>();
+  return { ...fs, rm: vi.fn(fs.rm) };
+});
 
 const ENV = { PATH: "/usr/bin" };
 const MODEL = "gpt-6.2-sol";
@@ -78,10 +93,13 @@ function held() {
 function engine(
   askOnce?: AskOnce,
   {
+    home = tempDir("question-home-"),
     signedIn = true,
     reportsFirstOutput = false,
     ...limits
   }: {
+    home?: string;
+    log?: (line: string) => void;
     reportsFirstOutput?: boolean;
     firstReplyMs?: number;
     longTotalMs?: number;
@@ -100,13 +118,7 @@ function engine(
     ["claude", claude],
   ]);
   looked(record, signedIn);
-  const asker = createAsker({
-    record,
-    agents,
-    env: ENV,
-    now: () => 10_000,
-    ...limits,
-  });
+  const asker = createAsker({ home, record, agents, env: ENV, now: () => 10_000, ...limits });
   onTestFinished(() => asker.close());
   /** A connection of its own: its signal aborts when it goes. */
   const connection = () => {
@@ -167,11 +179,15 @@ describe("a question asked of a subscription's agent", () => {
       ["claude", new ClaudeAdapter({})],
     ]);
     const list = async (options = {}) => {
-      const asker = createAsker({ record, agents, ...options });
+      const asker = createAsker({ home: tempDir("question-home-"), record, agents, ...options });
       onTestFinished(() => asker.close());
       return asker.callers["agent.ask.subscriptions"]!({}, new AbortController().signal);
     };
-    const both = { effort: true, long: { firstReplyMs: 600_000, totalMs: 3_600_000 } };
+    const both = {
+      images: true,
+      effort: true,
+      long: { firstReplyMs: 600_000, totalMs: 3_600_000 },
+    };
     expect(await list()).toMatchObject({ value: { asks: { codex: both, claude: both } } });
     agents.set(
       "claude",
@@ -181,7 +197,7 @@ describe("a question asked of a subscription's agent", () => {
       value: {
         subscriptions: expect.arrayContaining(["codex", "claude"]),
         asks: {
-          codex: { effort: true, long: { firstReplyMs: 60_000, totalMs: 120_000 } },
+          codex: { images: true, effort: true, long: { firstReplyMs: 60_000, totalMs: 120_000 } },
           claude: { effort: true },
         },
       },
@@ -211,6 +227,7 @@ describe("a question asked of a subscription's agent", () => {
         },
       });
       const asker = createAsker({
+        home: tempDir("question-home-"),
         record,
         agents: new Map([["codex", agent]]),
         now: () => 10_000,
@@ -279,7 +296,7 @@ describe("a question asked of a subscription's agent", () => {
       ],
       ["codex", new CodexAdapter({ startProgram, version: "1.0.0" })],
     ]);
-    const asker = createAsker({ record, agents, env: ENV });
+    const asker = createAsker({ home: tempDir("question-home-"), record, agents, env: ENV });
     onTestFinished(() => asker.close());
     const gone = new AbortController().signal;
     for (const subscription of agents.keys()) {
@@ -768,7 +785,13 @@ describe("a question asked of a subscription's agent", () => {
     const record = testRecord(recordPath(), { newId: randomUUID });
     looked(record, true);
     const agents = new Map(["codex", "copilot"].map((kind) => [kind, answering(kind)]));
-    const asker = createAsker({ record, agents, env: ENV, now: () => 10_000 });
+    const asker = createAsker({
+      home: tempDir("question-home-"),
+      record,
+      agents,
+      env: ENV,
+      now: () => 10_000,
+    });
     onTestFinished(() => asker.close());
     const gone = new AbortController().signal;
     expect(await asker.callers["agent.ask.subscriptions"]!({}, gone)).toEqual({
@@ -799,7 +822,13 @@ describe("a question asked of a subscription's agent", () => {
         (agent) => [agent.kind, new AcpAdapter({ agent, version: "1.2.3" })] as const,
       ),
     ]);
-    const asker = createAsker({ record, agents, env: ENV, now: () => 10_000 });
+    const asker = createAsker({
+      home: tempDir("question-home-"),
+      record,
+      agents,
+      env: ENV,
+      now: () => 10_000,
+    });
     onTestFinished(() => asker.close());
     const gone = new AbortController().signal;
     expect(await asker.callers["agent.ask.subscriptions"]!({}, gone)).toEqual({
@@ -1071,4 +1100,123 @@ describe("a question asked of a subscription's agent", () => {
       ]),
     );
   });
+});
+
+const png =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+it("refuses unsupported, oversized or malformed previews before asking and removes the question folder", async () => {
+  const question = held();
+  const { codex, connection } = engine(question.askOnce);
+  const { ask } = connection();
+  expect(await ask({ images: [png] })).toMatchObject({ kind: "unsupported" });
+  Object.assign(codex, { acceptsAskImages: true });
+  for (const images of [
+    null,
+    [],
+    [png, png, png, png, png],
+    [png.slice(0, -4)],
+    ["file:///image.png"],
+    [png.replace("42mNk", "42mNj")],
+    [png.repeat(3000), png, png, png],
+  ]) {
+    expect(await ask({ images })).toMatchObject({ kind: "bad-request" });
+  }
+  expect(question.asked).toHaveLength(0);
+  const asking = ask({ images: [png, png] });
+  await question.called();
+  const { input, answer } = question.asked[0]!;
+  expect(input.images).toEqual([png, png]);
+  answer({ answer: "Amber" });
+  expect(await asking).toEqual({ value: { answer: "Amber" } });
+  expect(existsSync(input.cwd)).toBe(false);
+});
+
+it("retries a failed preview removal without losing the answer", async () => {
+  const home = tempDir("questions-");
+  const question = held();
+  const { codex, connection } = engine(question.askOnce, { home });
+  Object.assign(codex, { acceptsAskImages: true });
+  const asking = connection().ask({ images: [png] });
+  await question.called();
+  const { input, answer } = question.asked[0]!;
+  writeFileSync(join(input.cwd, "preview-1.png"), Buffer.from(png, "base64"));
+  vi.mocked(files.rm).mockRejectedValueOnce(new Error("file is busy"));
+  answer({ answer: "Amber" });
+  expect(await asking).toEqual({ value: { answer: "Amber" } });
+  expect(existsSync(input.cwd)).toBe(false);
+});
+
+it("on restart removes only this engine's abandoned preview folders and leaves a live question alone", async () => {
+  const home = tempDir("questions-");
+  const question = held();
+  const { codex, connection } = engine(question.askOnce, { home });
+  Object.assign(codex, { acceptsAskImages: true });
+  const asking = connection().ask({ images: [png] });
+  await question.called();
+  const { input, answer } = question.asked[0]!;
+  const preview = join(input.cwd, "preview-1.png");
+  writeFileSync(preview, Buffer.from(png, "base64"));
+  const root = join(home, "question-previews");
+  const abandoned = join(root, "ask-" + randomUUID());
+  const unrelated = join(root, "unrelated");
+  const other = join(tempDir("other-engine-"), "question-previews", "ask-" + randomUUID());
+  for (const folder of [abandoned, unrelated, other]) {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "preview-1.png"), Buffer.from(png, "base64"));
+  }
+  const restarted = await startEngine({ home, ownerSecret: SECRET, agents: new Map(), env: ENV });
+  try {
+    expect(existsSync(abandoned)).toBe(false);
+    expect(readdirSync(root)).toContain("unrelated");
+    expect(existsSync(other)).toBe(true);
+    expect(existsSync(preview)).toBe(true);
+    expect(input.cwd).toMatch(/^.+[\\/]question-previews[\\/]ask-/);
+  } finally {
+    answer({ answer: "Amber" });
+    await asking;
+    await restarted.close();
+  }
+  expect(existsSync(input.cwd)).toBe(false);
+});
+
+it("keeps a failed removal for the next start even when logging fails", async () => {
+  const home = tempDir("questions-");
+  const log = vi.fn(() => {
+    throw new Error("log closed");
+  });
+  const question = held();
+  const { codex, connection } = engine(question.askOnce, { home, log });
+  Object.assign(codex, { acceptsAskImages: true });
+  const asking = connection().ask({ images: [png] });
+  await question.called();
+  const { input, answer } = question.asked[0]!;
+  const preview = join(input.cwd, "preview-1.png");
+  writeFileSync(preview, Buffer.from(png, "base64"));
+  vi.mocked(files.rm)
+    .mockRejectedValueOnce(new Error(preview))
+    .mockRejectedValueOnce(new Error(preview));
+  answer({ answer: "Amber" });
+  expect(await asking).toEqual({ value: { answer: "Amber" } });
+  expect(log).toHaveBeenCalledWith("A temporary question folder could not be removed.");
+  expect(existsSync(preview)).toBe(true);
+  const restarted = await startEngine({ home, ownerSecret: SECRET, agents: new Map(), env: ENV });
+  await restarted.close();
+  expect(existsSync(input.cwd)).toBe(false);
+});
+
+it("never opens or sweeps preview storage through a link", async () => {
+  const home = tempDir("questions-");
+  const outside = tempDir("elsewhere-");
+  const keep = join(outside, "ask-" + randomUUID());
+  mkdirSync(keep);
+  symlinkSync(outside, join(home, "question-previews"), "junction");
+  const restarted = await startEngine({ home, ownerSecret: SECRET, agents: new Map(), env: ENV });
+  await restarted.close();
+  expect(existsSync(keep)).toBe(true);
+  const askOnce = vi.fn(async () => ({ answer: "Amber" }));
+  const { codex, connection } = engine(askOnce, { home });
+  Object.assign(codex, { acceptsAskImages: true });
+  expect(await connection().ask({ images: [png] })).toMatchObject({ kind: "failed" });
+  expect(askOnce).not.toHaveBeenCalled();
 });

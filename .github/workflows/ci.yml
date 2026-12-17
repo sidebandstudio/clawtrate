@@ -108,7 +108,7 @@ jobs:
       - run: pnpm typecheck
 
   # Every unit test on every code change, split evenly across eight runners with no OpenClaw or
-  # browser install; shard 1 also runs the older-clients check.
+  # browser install; shard 7 also runs the older-clients check.
   test:
     needs: changes
     if: needs.changes.outputs.test == 'true'
@@ -132,15 +132,15 @@ jobs:
       # Released apps' own engine clients against this engine (older-clients.connected.ts), once,
       # here alone: each pinned commit's four packages read on their own (older-releases.json),
       # then every connected case must run and pass. A pin missing or of another commit fails.
-      - if: matrix.shard == 1
+      - if: matrix.shard == 7
         run: |
           bash packages/engine/test/older-clients-prepare.sh "$RUNNER_TEMP/older-clients"
           CLAWTRATE_OLDER_CLIENTS="$RUNNER_TEMP/older-clients" pnpm test:older-clients \
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/older-clients.json"
           node -e '
             const ran = require(process.argv[1]);
-            if (ran.numTotalTests !== 23 || ran.numPassedTests !== 23) {
-              console.error(`Expected 23 connected cases to pass; ${ran.numPassedTests} of ${ran.numTotalTests} did.`);
+            if (ran.numTotalTests !== 24 || ran.numPassedTests !== 24) {
+              console.error(`Expected 24 connected cases to pass; ${ran.numPassedTests} of ${ran.numTotalTests} did.`);
               process.exit(1);
             }
           ' "$RUNNER_TEMP/older-clients.json"
@@ -173,7 +173,7 @@ jobs:
           key: playwright-chromium-ubuntu24-${{ hashFiles('node_modules/.pnpm/@playwright+test@*/node_modules/@playwright/test/package.json') }}
       - if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: bash .github/scripts/install-browser.sh
-      - run: pnpm e2e:engine --shard=${{ matrix.shard }}/6
+      - run: node tools/e2e-engine-shard.ts ${{ matrix.shard }} 6
       # What a failed check saw: traces and error contexts, kept for a few days.
       - if: failure()
         uses: actions/upload-artifact@v7
@@ -478,6 +478,8 @@ jobs:
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
       # Unsigned: no signing variables are set.
       - run: pnpm package:win
+        env:
+          CLAWTRATE_PACKAGE_FAST: ${{ github.event_name == 'pull_request' && '1' || '' }}
       # For inspection only: unsigned, and never a release.
       - uses: actions/upload-artifact@v7
         with:

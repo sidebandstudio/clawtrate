@@ -10,7 +10,7 @@
 // engine's version, the wire's protocol and the record's schema, with `--json` as one JSON object.
 import { createReadStream } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { isatty } from "node:tty";
 import { parseArgs } from "node:util";
@@ -31,7 +31,13 @@ import {
   runTunnelOff,
   runTunnelOn,
 } from "./serve.ts";
-import { runBounded, runService, type ServiceStarter } from "./service.ts";
+import {
+  runBounded,
+  runService,
+  serviceStateOf,
+  stableProgram,
+  type ServiceStarter,
+} from "./service.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
@@ -199,6 +205,12 @@ const realLan = (platform: NodeJS.Platform): LanSetUp => ({
   platform,
 });
 
+/** The version folders of a packaged engine this program runs from, as `current` names it. */
+const ownProgramRoot = (): string | undefined =>
+  stableProgram(process.execPath, import.meta.filename).current
+    ? dirname(dirname(dirname(import.meta.filename)))
+    : undefined;
+
 /** This program's own `update`, run outside the engine's service by `engine.update`. */
 const ownUpdate = (): StartUpdate =>
   updateStarter(process.execPath, import.meta.filename, process.platform);
@@ -237,13 +249,25 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       update: ownUpdate(),
       stdout,
       stop: stop.signal,
+      ...(ownProgramRoot() === undefined ? {} : { programRoot: ownProgramRoot()! }),
       ...(process.geteuid === undefined ? {} : { euid: process.geteuid() }),
     }).catch(fail);
     await closed.catch(fail);
   } else if (command === "pair") {
     await runPair({ argv, personHome, platform, stdout }).catch(fail);
   } else if (command === "status") {
-    process.exit(await runStatus({ argv, personHome, platform, stdout }).catch(fail));
+    // When no engine answers, whether its service is installed and down, read only.
+    const serviceState = (home: string) =>
+      serviceStateOf(
+        {
+          platform,
+          unitFolder: unitFolderOf(platform, personHome),
+          uid: process.getuid?.() ?? -1,
+          starter: systemStarter,
+        },
+        home,
+      );
+    process.exit(await runStatus({ argv, personHome, platform, stdout, serviceState }).catch(fail));
   } else if (command === "tunnel" && argv[0] === "on") {
     await runTunnelOn({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
   } else if (command === "lan" && argv[0] === "on") {
@@ -304,8 +328,13 @@ async function serviceCommand(argv: readonly string[]): Promise<void> {
  * `update [--back | --check]`. The feed's address and its keys are the build's constants, and the fetch is
  * Node's own: nothing in the arguments or the environment can name another.
  */
+/** What a signal ignored does: nothing. */
+const ignoreSignal = (): void => {};
+
 async function updateCommand(argv: readonly string[]): Promise<void> {
   const { platform, arch } = process;
+  // A terminal closed meanwhile makes each write to it fail: the update goes on, saying nothing.
+  process.stdout.on("error", () => {});
   await runUpdate({
     argv,
     platform,
@@ -314,6 +343,7 @@ async function updateCommand(argv: readonly string[]): Promise<void> {
     node: process.execPath,
     entry: import.meta.filename,
     version: ENGINE_VERSION,
+    schema: SCHEMA_VERSION,
     team: ENGINE_TEAM_ID,
     feed: UPDATE_FEED,
     keys: UPDATE_KEYS,
@@ -326,6 +356,13 @@ async function updateCommand(argv: readonly string[]): Promise<void> {
     },
     ask: (home) => askControl(home, { request: "status" }, platform),
     stdout: process.stdout,
+    // A closed terminal or Ctrl-C mid-switch is ignored until the switch has ended either way.
+    critical: (on) => {
+      for (const signal of ["SIGHUP", "SIGINT"] as const) {
+        if (on) process.on(signal, ignoreSignal);
+        else process.off(signal, ignoreSignal);
+      }
+    },
   }).catch(failFor(argv));
   process.exit(0);
 }

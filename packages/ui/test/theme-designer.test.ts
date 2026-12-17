@@ -15,6 +15,7 @@ import { createElement, StrictMode, useSyncExternalStore } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { hapticsFrom, type HapticKind } from "../src/haptics.ts";
 import {
   createAppearanceStore,
   type AppearanceHost,
@@ -51,8 +52,9 @@ import {
   createDesignerSession,
   designerSession,
   NO_THEME,
-  SURPRISE_QUESTION,
+  INSPIRATION,
   TOO_LONG,
+  turnsFor,
   type DesignerClock,
   type DesignerSession,
 } from "../src/appearance/designer/session.ts";
@@ -62,6 +64,7 @@ import {
   costLine,
   DesignerCard,
   stopFromCard,
+  toggleExtended,
   ThemeDesigner,
   NO_AGENT_LINE,
   unavailableLine,
@@ -348,24 +351,32 @@ describe("F-775: the conversation", () => {
     expect(session.get().turns.at(-1)?.reply).toBe("Created and saved Ocean copy.");
   });
 
-  it("asks for a surprise: a new theme of the agent's choosing, the box left as it is", async () => {
+  it("asks for a different named theme with each press of Surprise me", async () => {
     const { bridge, sent, answer } = heldBridge();
     const { host, did } = fakeHost();
     const session = createDesignerSession(bridge);
-    session.type("half typed");
     const asking = session.surprise(host, CHOICE);
     expect(sent[0]).toMatchObject({
       type: "askAgent",
-      prompt: SURPRISE_QUESTION,
+      prompt: expect.stringContaining("called "),
       schema: THEME_SCHEMA,
     });
+    const first = INSPIRATION.find(
+      (words) => sent[0]?.type === "askAgent" && sent[0].prompt.includes(words),
+    );
+    expect(first).toBeDefined();
     answer({ answer: { ...MIDNIGHT, name: "Tidepool" } });
     await asking;
     expect(did).toEqual(["keep Tidepool"]);
     expect(session.get()).toMatchObject({
-      question: "half typed",
-      turns: [{ text: "Surprise me", reply: "Created and saved Tidepool." }],
+      question: "",
+      turns: [{ text: first, reply: "Created and saved Tidepool." }],
     });
+    const next = session.surprise(host, CHOICE);
+    expect(sent[1]).toMatchObject({ type: "askAgent", prompt: expect.stringContaining("called ") });
+    expect(sent[1]).not.toEqual(sent[0]);
+    session.stop();
+    await next;
   });
 
   it("starts over with New, and Undo puts back what was in use, one theme at a time", async () => {
@@ -377,7 +388,8 @@ describe("F-775: the conversation", () => {
     answer({ answer: MIDNIGHT });
     await first;
     session.startNew();
-    expect(session.get()).toMatchObject({ fresh: true, turns: [] });
+    expect(session.get().fresh).toBe(true);
+    expect(turnsFor(session.get(), MIDNIGHT.name)).toEqual([]);
     expect(session.refining()).toBe(false);
     session.type("a foggy morning");
     const second = session.ask(host, CHOICE);
@@ -389,6 +401,69 @@ describe("F-775: the conversation", () => {
     session.undo();
     expect(did).toEqual(["keep Midnight Gold", "keep Fog 2", "undo Fog 2", "undo Midnight Gold"]);
     expect(session.get().kept).toEqual([]);
+  });
+
+  it("confirms a theme new to the saved ones sent from the card, not one changed in place or one asked from a chat", async () => {
+    const felt: HapticKind[] = [];
+    const stop = hapticsFrom((kind) => felt.push(kind));
+    try {
+      const { bridge, answer } = heldBridge();
+      const { host } = fakeHost();
+      const session = createDesignerSession(bridge);
+      const progress = designerProgress(session);
+      session.type("midnight blue");
+      const made = askFromCard(session, progress, host, CHOICE);
+      answer({ answer: MIDNIGHT });
+      await made;
+      expect(felt).toEqual(["confirm"]);
+      // Refined in place: no new theme.
+      session.type("darker");
+      const refined = askFromCard(session, progress, host, CHOICE);
+      answer({ answer: MIDNIGHT });
+      await refined;
+      expect(felt).toEqual(["confirm"]);
+      // A built-in one refined is a copy, new to the saved ones.
+      const builtIn = fakeHost(undefined, { ...MIDNIGHT, name: "Ocean" }).host;
+      session.type("warmer");
+      const copied = askFromCard(session, progress, builtIn, CHOICE);
+      answer({ answer: MIDNIGHT });
+      await copied;
+      expect(felt).toEqual(["confirm", "confirm"]);
+      // `/theme` in a chat asks through the same session, and confirms nothing.
+      const chat = session.ask(host, CHOICE, { words: "a foggy morning", fresh: true });
+      answer({ answer: { ...MIDNIGHT, name: "Fog" } });
+      await chat;
+      expect(felt).toEqual(["confirm", "confirm"]);
+    } finally {
+      stop();
+    }
+  });
+
+  it("returns on the trackpad for each Undo on the card that puts a theme back, and not for a chat's", async () => {
+    const felt: HapticKind[] = [];
+    const stop = hapticsFrom((kind) => felt.push(kind));
+    try {
+      const { bridge, answer } = heldBridge();
+      const { host, did } = fakeHost();
+      const session = createDesignerSession(bridge);
+      for (const words of ["midnight blue", "a foggy morning", "deep sea"]) {
+        const asked = session.ask(host, CHOICE, { words, fresh: true });
+        answer({ answer: { ...MIDNIGHT, name: words } });
+        await asked;
+      }
+      // A chat's own Undo, for its turn.
+      session.undoTurn(session.get().kept.at(-1)!.turn);
+      expect(felt).toEqual([]);
+      session.undo();
+      session.undo();
+      expect(felt).toEqual(["return", "return"]);
+      // Nothing left to put back: nothing is felt.
+      session.undo();
+      expect(felt).toEqual(["return", "return"]);
+      expect(did.filter((each) => each.startsWith("undo"))).toHaveLength(3);
+    } finally {
+      stop();
+    }
   });
 
   it("shows the store's own line when it won't keep the theme, and applies nothing", async () => {
@@ -519,23 +594,24 @@ describe("F-775: the conversation", () => {
       "answer-too-long":
         "The reply was too large to open. Your theme is unchanged. Try a simpler scene.",
       "program-limit": "The model stopped before completing the request. Your theme is unchanged.",
-      "wrong-shape": generic,
+      "wrong-shape": "The theme data was missing or malformed. Your theme is unchanged.",
       "no-answer": generic,
-      failed: generic,
+      failed: "The model couldn’t create the theme. Try again or pick a different model.",
       "engine-busy": "The engine is busy with 3 other requests. Try again when one finishes.",
-      "effort-not-offered": "That model doesn't offer this quality level. Choose another level.",
+      "effort-not-offered":
+        "Studio couldn’t confirm the requested effort. Your theme is unchanged.",
       unsupported: "Update the engine to use this.",
-      busy: "A question is already being answered here. Wait for it, or stop it.",
+      busy: "The model is busy. Wait a moment and try again.",
       closing: "The engine is closing.",
       "signed-out": "Codex is signed out. Sign in under Providers.",
       "usage-limit": "Codex has reached its usage limit. Try again once it resets.",
-      "model-not-offered": "Codex doesn't offer that model.",
+      "model-not-offered": "That model isn’t available. Choose another model.",
       "no-models": "Codex has no models listed yet. Look again under Providers.",
       "no-subscription": "That subscription does not exist.",
       "cannot-answer": "Claude Code can't answer a question here yet.",
       "home-changed": "Work's folder has moved or changed. Confirm it under Providers.",
-      "question-too-long": "That question is too long.",
-      "bad-request": "Write a question to ask.",
+      "question-too-long": "Describe the theme in up to 1,000 characters.",
+      "bad-request": "The provider couldn’t process this theme. Try a shorter description.",
     };
     for (const kind of Object.keys(lines) as (keyof typeof lines)[]) {
       const asking = session.ask(host, chosen);
@@ -551,6 +627,11 @@ describe("F-775: the conversation", () => {
         "wrong-shape",
         "no-answer",
         "failed",
+        "effort-not-offered",
+        "busy",
+        "model-not-offered",
+        "question-too-long",
+        "bad-request",
       ].includes(kind);
       answer({ kind, refused: own ? "The question was stopped." : lines[kind] });
       expect(await asking).toEqual(
@@ -865,7 +946,7 @@ describe("F-775: the card", () => {
     const html = render(heldBridge().bridge, ["claude", "codex"]);
     expect(html).toContain('<h4 id="td-title">Studio</h4>');
     expect(html).toContain('aria-label="Describe a theme"');
-    expect(html).toContain("Describe a theme, like “midnight blue with soft gold accents”");
+    expect(html).toContain("Describe a color palette…");
     expect(html).toContain('aria-label="Choose theme model: Claude Code, Sonnet"');
     expect(html).toContain(COST_LINE);
     expect(html).toContain('aria-label="Apply and save theme"');
@@ -895,10 +976,10 @@ describe("F-775: the card", () => {
       expect(html).toContain('aria-label="Stop creating theme"');
       expect(html).toContain("readOnly");
       // The header carries the status; the line under the box keeps the plan line.
-      expect(html).toContain('<span role="status" aria-atomic="true">Designing colors</span>');
+      expect(html).toContain('<span role="status" aria-atomic="true">Designing theme</span>');
       expect(html).not.toContain("Designing…");
       expect(html).toContain(COST_LINE);
-      expect(html).not.toContain('alt="Clawtrate"');
+      expect(html).not.toContain('aria-label="Clawtrate"');
       expect(html).not.toContain('aria-label="Apply and save theme"');
       session.stop();
     },
@@ -916,11 +997,11 @@ describe("F-775: the card", () => {
     expect(html).toContain("Created and saved Midnight Gold.");
     expect(html).toContain("Undo");
     expect(html).toContain(">New<");
-    expect(html).toContain("Refine Midnight Gold…");
+    expect(html).toContain("Refine Midnight Gold colors…");
     session.startNew();
     html = render(held.bridge, ["claude"]);
     expect(html).toContain(">Refine<");
-    expect(html).toContain("Describe a new theme…");
+    expect(html).toContain("Describe a color palette…");
   });
 
   it("with a refused answer: its line, and what was typed kept", async () => {
@@ -1052,7 +1133,7 @@ describe("F-775: the card after a pick, and after the window opens again", () =>
     const again = realStore(new Map(first.storage));
     const host = storeHost(again.store);
     const html = render(heldBridge().bridge, ["claude"], host);
-    expect(html).toContain("Refine Midnight Gold…");
+    expect(html).toContain("Refine Midnight Gold colors…");
     expect(html).toContain(">New<");
     expect(createDesignerSession(heldBridge().bridge).refining(host)).toBe(true);
     // A theme of the same name that was imported, not made here: a new theme, as before.
@@ -1060,8 +1141,8 @@ describe("F-775: the card after a pick, and after the window opens again", () =>
     imported.store.keepDraft(MIDNIGHT);
     const plain = storeHost(realStore(new Map(imported.storage)).store);
     const other = render(heldBridge().bridge, ["claude"], plain);
-    expect(other).not.toContain("Refine Midnight Gold…");
-    expect(other).toContain("Describe a theme, like");
+    expect(other).not.toContain("Refine Midnight Gold colors…");
+    expect(other).toContain("Describe a color palette…");
   });
 });
 
@@ -1119,12 +1200,12 @@ describe("F-775: the theme designer's New and Refine drafts", () => {
     const painted = new Map(style);
     const inUse = store.shownTheme();
     session.startNew(host);
-    expect(session.get()).toMatchObject({ fresh: true, question: "", turns: [], failure: "" });
+    expect(session.get()).toMatchObject({ fresh: true, question: "", failure: "" });
     expect(storage).toEqual(stored);
     expect(style).toEqual(painted);
     expect(store.shownTheme()).toEqual(inUse);
     const html = card();
-    expect(html).toContain("Describe a new theme…");
+    expect(html).toContain("Describe a color palette…");
     expect(html).toContain(">Refine<");
     expect(html).not.toContain("a warmer sidebar");
     expect(html).not.toContain("Created and saved");
@@ -1139,7 +1220,7 @@ describe("F-775: the theme designer's New and Refine drafts", () => {
     session.refine(host);
     expect(session.get()).toMatchObject({ fresh: false, question: "a warmer sidebar" });
     expect(card()).toContain(">a warmer sidebar</textarea>");
-    expect(card()).toContain("Refine Midnight Gold…");
+    expect(card()).toContain("Refine Midnight Gold colors…");
     session.startNew(host);
     expect(session.get()).toMatchObject({ fresh: true, question: "a foggy morning" });
     expect(card()).toContain(">a foggy morning</textarea>");
@@ -1218,10 +1299,13 @@ describe("F-775: the theme designer's New and Refine drafts", () => {
     session.startNew(host);
     session.type("a foggy morning");
     const fresh = session.ask(host, CHOICE);
-    // Going back to Refine ends the question out, as New does.
+    // A stray navigation event cannot interrupt the question or swap the drafts.
     session.refine(host);
+    expect(session.get()).toMatchObject({ asking: true, question: "a foggy morning" });
+    session.stop();
     answer(stopped);
     await fresh;
+    session.refine(host);
     expect(sent.filter((command) => command.type === "stopAskingAgent")).toHaveLength(2);
     expect(session.get()).toMatchObject({ asking: false, question: "a warmer sidebar" });
     session.startNew(host);
@@ -1292,7 +1376,7 @@ describe("F-776: the line a /theme leaves when its subscription can't be asked",
     expect(html).not.toContain('role="alert"');
     expect(html).not.toContain("td-reply");
     expect(html).toContain(">midnight blue</textarea>");
-    expect(html).toContain("Describe a new theme…");
+    expect(html).toContain("Describe a color palette…");
     // The picker keeps its fallback, the first that can be asked.
     expect(html).toContain('aria-label="Choose theme model: Claude Code, Sonnet"');
   });
@@ -1309,7 +1393,8 @@ describe("F-776: the line a /theme leaves when its subscription can't be asked",
     const { host, session, card } = await designed();
     session.type("a warmer sidebar");
     session.bring(host, "a stormy sea", "Claude Code · Work");
-    expect(session.get()).toMatchObject({ fresh: true, question: "a stormy sea", turns: [] });
+    expect(session.get()).toMatchObject({ fresh: true, question: "a stormy sea" });
+    expect(card()).not.toContain("Inspect the generated palette");
     expect(card()).toContain(">Refine<");
     session.refine(host);
     expect(session.get().question).toBe("a warmer sidebar");
@@ -1324,7 +1409,13 @@ describe("F-776: the line a /theme leaves when its subscription can't be asked",
 
   const ends: [string, (session: DesignerSession, host: ThemeDesignerHost) => unknown][] = [
     ["a question sent", (session, host) => session.ask(host, CHOICE)],
-    ["Surprise me", (session, host) => session.surprise(host, CHOICE)],
+    [
+      "Surprise me with an empty box",
+      (session, host) => {
+        session.type("");
+        return session.surprise(host, CHOICE);
+      },
+    ],
     ["New pressed", (session, host) => session.startNew(host)],
   ];
   for (const [how, end] of ends)
@@ -1473,7 +1564,7 @@ describe("the theme designer's Quality scale", () => {
     expect(FIVE.map(levelLine)).toEqual([
       "Make a quick first pass.",
       "Balance speed and detail.",
-      "Check the colors and contrast.",
+      "Check the reference, colors and contrast.",
       "Compare designs and refine the details.",
       "Take extra time to review the whole design.",
     ]);
@@ -1488,15 +1579,18 @@ describe("the theme designer's Quality scale", () => {
     expect(levelName("toString")).toBe("ToString");
   });
 
-  it("shows the engine's refusal of a level as it comes, and keeps the words", async () => {
+  it("explains an unconfirmed quality level, and keeps the words", async () => {
     const { bridge, sent, answer } = heldBridge();
     const { host, did } = fakeHost();
     const session = createDesignerSession(bridge);
     session.type("midnight blue");
     const asking = session.ask(host, { ...CHOICE, effort: "max" });
     expect(sent.at(-1)).toMatchObject({ type: "askAgent", effort: "max" });
-    const line = "That model doesn't offer this quality level. Choose another level.";
-    answer({ kind: "effort-not-offered", refused: line });
+    const line = "Studio couldn’t confirm the requested effort. Your theme is unchanged.";
+    answer({
+      kind: "effort-not-offered",
+      refused: "That model doesn't offer this quality level. Choose another level.",
+    });
     expect(await asking).toEqual({ failure: line });
     expect(session.get()).toMatchObject({ failure: line, question: "midnight blue" });
     expect(did).toEqual([]);
@@ -1540,7 +1634,8 @@ describe("the theme designer's Quality scale", () => {
       slider,
       text,
       /** The level the scale stands at, by its value as a reader hears it. */
-      shown: () => slider()?.props["aria-valuetext"],
+      shown: () =>
+        (slider()?.props["aria-valuetext"] as string | undefined)?.replace(/ effort$/, ""),
       /** The line under the box. */
       under: () =>
         view.tree.root
@@ -1615,12 +1710,14 @@ describe("the theme designer's Quality scale", () => {
         "td-quality",
         "td-link td-surprise",
       ]);
-      // The ends are for a pointer: hidden from readers and out of the order of keys.
+      // The ends also name the quality they set.
       for (const end of [FASTER, MORE_DETAIL]) {
         const button = at.view.tree.root.findAll(
           (node) => node.type === "button" && node.props.children === end,
         )[0]!;
-        expect(button.props).toMatchObject({ tabIndex: -1, "aria-hidden": "true" });
+        expect(button.props["aria-label"]).toBe(
+          end + ", set quality to " + (end === FASTER ? "Low" : "Max"),
+        );
       }
       await at.press(MORE_DETAIL);
       expect(at.shown()).toBe("Max");
@@ -1834,7 +1931,7 @@ describe("the theme designer's header", () => {
   };
 
   it("says what each question makes for the whole wait", () => {
-    expect(statusOf("new")).toBe("Designing colors");
+    expect(statusOf("new")).toBe("Designing theme");
     expect(statusOf("refine")).toBe("Refining theme");
   });
 
@@ -1854,7 +1951,7 @@ describe("the theme designer's header", () => {
     expect(html).not.toContain("Current theme");
   });
 
-  it("reads Designing colors for a new theme and Refining theme for a refinement, with the time from the send", async () => {
+  it("reads Designing theme for a new theme and Refining theme for a refinement, with the time from the send", async () => {
     const held = heldBridge();
     const { host } = fakeHost();
     const time = clock();
@@ -1864,7 +1961,7 @@ describe("the theme designer's header", () => {
     session.type("midnight blue");
     const first = askFromCard(session, progress, host, CHOICE);
     let html = header(render(held.bridge, ["claude"], host));
-    expect(html).toContain('<span role="status" aria-atomic="true">Designing colors</span>');
+    expect(html).toContain('<span role="status" aria-atomic="true">Designing theme</span>');
     expect(html).toContain('<strong title="New theme">New theme</strong>');
     expect(html).toContain('<span role="timer" aria-live="off" class="td-duration">0:00</span>');
     expect(html).toContain('data-phase="waiting"');
@@ -1886,6 +1983,36 @@ describe("the theme designer's header", () => {
     await second;
   });
 
+  it("cancels a design before toggling Extended and gives one step for each successful switch", async () => {
+    const held = heldBridge();
+    const session = designerSession(held.bridge);
+    const events: string[] = [];
+    let on = true;
+    const host = {
+      ...fakeHost().host,
+      extended: () => on,
+      chooseExtended(next: boolean) {
+        events.push(session.get().asking ? "busy" : "idle");
+        on = next;
+        return undefined;
+      },
+    };
+    const stop = hapticsFrom((kind) => events.push(kind));
+    try {
+      session.type("a foggy morning");
+      const answer = askFromCard(session, designerProgress(session), host, CHOICE);
+      toggleExtended(session, host, false);
+      await answer;
+      toggleExtended(session, host, true);
+      expect(events).toEqual(["idle", "align", "idle", "align"]);
+      const refused = { ...host, chooseExtended: () => ({ line: "Unavailable" }) };
+      expect(toggleExtended(session, refused, false)).toBe("Unavailable");
+      expect(events).toHaveLength(4);
+    } finally {
+      stop();
+    }
+  });
+
   it("heads the card, above its title row", () => {
     const html = render(heldBridge().bridge, ["claude"]);
     expect(html.indexOf('class="td-header"')).toBeGreaterThan(-1);
@@ -1899,15 +2026,17 @@ describe("the theme designer's header", () => {
     session.type("a warmer sidebar");
     void askFromCard(session, progress, host, CHOICE);
     expect(card()).toMatch(
-      /<button type="button" class="td-link" title="Start a new theme" disabled="">/,
+      /<button type="button" class="td-link" title="Create a separate theme" aria-pressed="false" disabled="">/,
     );
     stopFromCard(session, progress);
-    expect(card()).toMatch(/<button type="button" class="td-link" title="Start a new theme">/);
+    expect(card()).toMatch(
+      /<button type="button" class="td-link" title="Create a separate theme" aria-pressed="false">/,
+    );
     session.startNew();
     session.type("a foggy morning");
     void askFromCard(session, progress, host, CHOICE);
     expect(card()).toMatch(
-      /<button type="button" class="td-link" title="Refine the current theme" disabled="">/,
+      /<button type="button" class="td-link" title="Update Midnight Gold" aria-pressed="false" disabled="">/,
     );
     stopFromCard(session, progress);
   });
@@ -1926,7 +2055,7 @@ describe("the theme designer's header", () => {
     session.type("midnight blue");
     void session.ask(host, CHOICE);
     const html = header(render(held.bridge, ["claude"], host));
-    expect(html).toContain("Designing colors");
+    expect(html).toContain("Designing theme");
     expect(html).not.toContain('role="timer"');
     session.stop();
   });
@@ -2019,6 +2148,67 @@ describe("the theme designer's header", () => {
     shown();
   });
 
+  async function revealing() {
+    const { store } = realStore();
+    const host = storeHost(store);
+    const held = heldBridge();
+    const session = designerSession(held.bridge);
+    const progress = designerProgress(session);
+    const hide = progress.show(host);
+    const top = () => header(render(held.bridge, ["claude"], host));
+    session.type("midnight blue");
+    const asking = askFromCard(session, progress, host, CHOICE);
+    held.answer({ answer: MIDNIGHT });
+    await asking;
+    expect(top()).toContain('data-phase="arrived"');
+    return { store, host, session, top, hide, answer: held.answer };
+  }
+
+  it("Undo ends the reveal on the restored theme", async () => {
+    const { session, top, hide } = await revealing();
+    session.undo();
+    expect(top()).toContain('data-phase="rest"');
+    expect(top()).toContain('<strong title="Clawtrate">Clawtrate</strong>');
+    expect(top()).not.toContain("td-swatches");
+    hide();
+  });
+
+  it("Undo ends a refinement's reveal even when its colours were unchanged", async () => {
+    const { session, host, top, hide, answer } = await revealing();
+    const before = host.mark();
+    session.type("keep these colours");
+    const asking = session.ask(host, CHOICE);
+    answer({ answer: MIDNIGHT });
+    await asking;
+    expect(host.mark()).toBe(before);
+    expect(top()).toContain('data-phase="arrived"');
+    session.undo();
+    expect(top()).toContain('data-phase="rest"');
+    hide();
+  });
+
+  it("New ends the reveal and Refine does not bring it back", async () => {
+    const { session, host, top, hide } = await revealing();
+    session.startNew(host);
+    expect(top()).toContain('data-phase="rest"');
+    expect(top()).toContain("New theme");
+    expect(top()).toContain("Start with a prompt.");
+    session.refine(host);
+    expect(top()).toContain("Midnight Gold");
+    expect(top()).not.toContain("td-swatches");
+    hide();
+  });
+
+  it("picking another theme ends the reveal even if the person switches straight back", async () => {
+    const { store, top, hide } = await revealing();
+    const id = store.shownTheme().id;
+    store.chooseTheme("ocean");
+    store.chooseTheme(id);
+    expect(top()).toContain('data-phase="rest"');
+    expect(top()).not.toContain("td-swatches");
+    hide();
+  });
+
   it("never reveals an answer that came while no card was shown", async () => {
     const held = heldBridge();
     const { host } = fakeHost();
@@ -2031,4 +2221,347 @@ describe("the theme designer's header", () => {
     expect(progress.get().arrived).toBeNull();
     expect(header(render(held.bridge, ["claude"], host))).toContain('data-phase="rest"');
   });
+});
+
+describe("Studio references", () => {
+  const choice = { ...CHOICE, recipient: "Claude Code" };
+  const references = [
+    { preview: "full", wire: "first" },
+    { preview: "second full", wire: "second" },
+  ];
+  it("Surprise me leaves a half typed question or an attached picture alone and asks nothing", async () => {
+    const { bridge, sent } = heldBridge();
+    const { host } = fakeHost();
+    const session = createDesignerSession(bridge);
+    session.type("half typed");
+    const before = session.get();
+    const attempt = session.surprise(host, choice);
+    expect(sent).toEqual([]);
+    expect(session.get()).toBe(before);
+    expect(session.get()).toMatchObject({ question: "half typed" });
+    await attempt;
+    session.type("");
+    session.attach(references.slice(0, 1));
+    const attached = session.get();
+    await session.surprise(host, choice);
+    expect(sent).toEqual([]);
+    expect(session.get()).toBe(attached);
+  });
+
+  for (const outcome of ["Stop", "refusal", "answer"]) {
+    it(`Surprise me preserves New's parked question and picture after ${outcome}`, async () => {
+      const { host, session, sent, answer } = await designed();
+      session.startNew(host);
+      session.type("a foggy morning");
+      const picture = references.slice(0, 1);
+      session.attach(picture);
+      session.refine(host);
+      expect(session.get()).toMatchObject({ question: "", references: [] });
+      const asking = session.surprise(host, choice);
+      expect(sent[1]).toMatchObject({
+        type: "askAgent",
+        prompt: expect.stringContaining("called "),
+      });
+      expect(sent[1]).not.toHaveProperty("images");
+      expect(JSON.stringify(sent[1])).not.toContain("a foggy morning");
+      if (outcome === "Stop") session.stop();
+      else answer(outcome === "answer" ? { answer: MIDNIGHT } : { refused: "Try again." });
+      await asking;
+      session.refine(host);
+      session.startNew(host);
+      expect(session.get()).toMatchObject({ question: "a foggy morning", references: picture });
+    });
+  }
+
+  it("Surprise me leaves Refine's parked words and picture tied to their original theme on Stop", async () => {
+    const { host, session, sent } = await designed();
+    session.type("a warmer sidebar");
+    session.attach(references);
+    session.startNew(host);
+    const asking = session.surprise(host, choice);
+    expect(sent[1]).not.toHaveProperty("images");
+    session.stop();
+    await asking;
+    session.refine(host);
+    expect(session.get()).toMatchObject({ question: "a warmer sidebar", references });
+  });
+
+  it("uses only an explicit image offer from the current agent, even with a remembered choice", () => {
+    const offered = askableOf(askableAccounts(), {
+      subscriptions: ["claude", "work", "codex"],
+      asks: { claude: { effort: true, images: true }, codex: { effort: true } },
+    });
+    expect(choiceOf(offered, CHOICE)?.recipient).toBe("Claude Code");
+    expect(offered.find((each) => each.subscription === "work")?.recipient).toBe("Claude Code");
+    const codex = offered.find((each) => each.subscription === "codex")!;
+    expect(
+      choiceOf(offered, { ...choice, subscription: "codex", model: codex.models[0]!.id }),
+    ).not.toHaveProperty("recipient");
+  });
+  it("sends only the fitted previews with the card, keeps drafts on refusal, and clears only on success", async () => {
+    const { bridge, sent, answer } = heldBridge();
+    const { host } = fakeHost();
+    const session = createDesignerSession(bridge);
+    session.attach(references);
+    expect(await session.ask(host, CHOICE)).toMatchObject({
+      failure: expect.stringContaining("can’t receive image references"),
+    });
+    expect(sent).toEqual([]);
+    const rejected = session.ask(host, choice);
+    expect(sent[0]).toMatchObject({
+      prompt: "Create a cohesive theme from these references. Match the color palette.",
+      images: ["first", "second"],
+    });
+    expect(session.get().sendingTo).toBe("Claude Code");
+    answer({ kind: "bad-request", refused: "Bad preview." });
+    expect(await rejected).toEqual({ failure: "Attach a PNG or JPEG under 12 MB and try again." });
+    expect(session.get().references).toEqual(references);
+    const chat = session.ask(host, choice, { words: "sunrise", fresh: true });
+    expect(sent[1]).not.toHaveProperty("images");
+    expect(session.get().sendingTo).toBeUndefined();
+    answer({ answer: MIDNIGHT });
+    await chat;
+    session.startNew(host);
+    expect(session.get().references).toEqual([]);
+    session.attach(references.slice(0, 1));
+    session.refine(host);
+    expect(session.get().references).toEqual(references);
+    session.startNew(host);
+    expect(session.get().references).toEqual(references.slice(0, 1));
+    session.refine(host);
+    const updating = session.ask(host, choice);
+    expect(sent.at(-1)).toMatchObject({
+      prompt: expect.stringContaining(
+        "Refine the current theme using these references. Match the color palette.",
+      ),
+    });
+    answer({ answer: MIDNIGHT });
+    await updating;
+    expect(session.get().references).toEqual([]);
+    expect(JSON.stringify(session.get().turns)).not.toContain("full");
+  });
+  it("retries a refused save locally only when the same previews are still attached", async () => {
+    const { bridge, sent, answer } = heldBridge();
+    const { host } = fakeHost("No space.");
+    const session = createDesignerSession(bridge);
+    session.attach(references);
+    const first = session.ask(host, choice);
+    answer({ answer: MIDNIGHT });
+    expect(await first).toEqual({ failure: "No space." });
+    expect(await session.ask(host, choice)).toEqual({ failure: "No space." });
+    expect(sent).toHaveLength(1);
+
+    session.attach([...references].reverse());
+    const reordered = session.ask(host, choice);
+    expect(sent[1]).toMatchObject({ images: ["second", "first"] });
+    answer({ answer: MIDNIGHT });
+    await reordered;
+  });
+  it("does not replace a stopped image draft or send it on a later text-only question", async () => {
+    const { bridge, sent, answer } = heldBridge();
+    const session = createDesignerSession(bridge);
+    const { host } = fakeHost();
+    session.attach(references.slice(0, 1));
+    const run = session.ask(host, choice);
+    expect(sent[0]).toMatchObject({
+      prompt: "Create a cohesive theme from this reference. Match the color palette.",
+      images: ["first"],
+    });
+    session.attach([]);
+    session.stop();
+    answer({ answer: MIDNIGHT });
+    expect(await run).toEqual({ stopped: true });
+    expect(session.get().references).toEqual(references.slice(0, 1));
+    session.attach([]);
+    session.type("a red sky");
+    const next = session.ask(host, CHOICE);
+    expect(sent.at(-1)).not.toHaveProperty("images");
+    answer({ answer: MIDNIGHT });
+    await next;
+  });
+});
+
+describe("Studio history and inspection", () => {
+  it("shows only this theme's successful turns, hides them on New and restores them on return until Undo", async () => {
+    const { store, host, session, answer, card, bridge } = await designed();
+    const original = store.shownTheme().id;
+    expect(card()).not.toContain("Conversation history");
+    session.type("warmer accents");
+    const ask = session.ask(host, CHOICE);
+    answer({ answer: MIDNIGHT });
+    await ask;
+    expect(card()).toContain("Conversation history");
+    expect(card()).not.toContain("midnight blue");
+    expect(render(bridge, [], host)).not.toContain("Conversation history");
+    session.startNew(host);
+    expect(card()).not.toContain("Conversation history");
+    session.refine(host);
+    expect(card()).toContain("Conversation history");
+    store.chooseTheme("ocean");
+    expect(card()).not.toContain("warmer accents");
+    expect(card()).not.toContain("Inspect the generated palette");
+    store.chooseTheme(original);
+    expect(card()).toContain("Conversation history");
+    session.undo();
+    expect(card()).not.toContain("Conversation history");
+    expect(card()).toContain("midnight blue");
+  });
+
+  it("keeps the requested model and effort and checked fields, never an answer's claims or pictures", async () => {
+    const { host, session, answer, card } = await designed();
+    expect(card()).not.toContain("sonnet ·");
+    const choice = { ...CHOICE, modelName: "Sonnet", effort: "xhigh", recipient: "Claude Code" };
+    session.type("a copper glow");
+    session.attach([{ preview: "private thumbnail", wire: "private preview" }]);
+    const ask = session.ask(host, choice);
+    answer({
+      answer: {
+        ...MIDNIGHT,
+        name: "Changed by answer",
+        outputTokens: 428,
+        scene: "alpine",
+        raw: "Unverified",
+      },
+    });
+    await ask;
+    const html = card();
+    expect(html).toContain("Inspect the generated palette");
+    expect(html).toContain("Sonnet · Extra high effort");
+    expect(html).toContain(
+      "Theme: Midnight Gold\nPrimary: #d4a84b\nSecondary: #7d93c7\nNight background: #101828\nDay background: #f7f3ea",
+    );
+    expect(html).toContain("Contrast checked in light and dark modes.");
+    expect(html).not.toMatch(
+      /Changed by answer|Unverified|output tokens|Scene:|wallpaper was kept|Illustration verified/i,
+    );
+    expect(JSON.stringify(session.get().turns)).not.toContain("private");
+  });
+
+  it("omits checks and effort the question cannot verify", async () => {
+    const { host, session, answer, card } = await designed();
+    delete host.checkContrast;
+    session.type("softer accents");
+    const ask = session.ask(host, CHOICE);
+    answer({ answer: MIDNIGHT });
+    await ask;
+    expect(card()).toContain("Inspect the generated palette");
+    expect(card()).toContain(">sonnet</span>");
+    expect(card()).not.toContain("Contrast checked in light and dark modes.");
+    expect(session.get().turns.at(-1)).not.toHaveProperty("effort");
+  });
+
+  it("copies an earlier prompt to New without sending or sharing a picture, then restores the refinement", async () => {
+    const { host, session, sent, card } = await designed();
+    const references = [{ preview: "thumb", wire: "first" }];
+    session.type("new directions");
+    session.attach(references);
+    session.reuse(host, session.get().turns[0]!);
+    expect(session.get()).toMatchObject({ question: "midnight blue", references: [], fresh: true });
+    expect(sent).toHaveLength(1);
+    expect(card()).not.toContain("Inspect the generated palette");
+    session.refine(host);
+    expect(session.get()).toMatchObject({ question: "new directions", references });
+  });
+
+  it("keeps at most sixteen turns and ignores reuse during a question or for a different selection", async () => {
+    const { host, store, session, answer } = await designed();
+    for (let index = 1; index <= 16; index++) {
+      session.type("revision " + index);
+      const asking = session.ask(host, CHOICE);
+      answer({ answer: MIDNIGHT });
+      await asking;
+    }
+    const turns = session.get().turns;
+    expect(turns).toHaveLength(16);
+    expect(turns[0]?.text).toBe("revision 1");
+    session.type("in progress");
+    const asking = session.ask(host, CHOICE);
+    session.reuse(host, turns[0]!);
+    expect(session.get()).toMatchObject({ asking: true, question: "in progress" });
+    session.stop();
+    await asking;
+    store.chooseTheme("ocean");
+    session.reuse(host, turns[0]!);
+    expect(session.get()).toMatchObject({ fresh: false, question: "in progress", turns });
+  });
+});
+
+describe("Undo a prompt copied over New", () => {
+  const notice = "Copied the prompt into New, replacing your draft.";
+  const pictures = [
+    { preview: "sky", wire: "one", wallpaper: "full sky" },
+    { preview: "trees", wire: "two" },
+  ];
+  async function copy(words: string, images = false) {
+    const context = await designed();
+    const { session, host } = context;
+    session.startNew(host);
+    session.type(words);
+    if (images) session.attach(pictures);
+    session.refine(host);
+    session.type("keep the sidebar");
+    session.reuse(host, session.get().turns[0]!);
+    return context;
+  }
+  it("opens an empty New without offering a second Undo", async () => {
+    const { session, card } = await copy("");
+    expect(card()).not.toContain(notice);
+    expect(session.get()).toMatchObject({ question: "midnight blue", fresh: true, replaced: null });
+    session.undoReuse();
+    expect(session.get().question).toBe("midnight blue");
+  });
+  for (const [kind, words, images] of [
+    ["words", "  a blue sky\n", false],
+    ["pictures", "", true],
+    ["words and pictures", "a blue sky", true],
+  ] as const) {
+    it("restores " + kind + " exactly without undoing the theme or losing Refine", async () => {
+      const { session, store, host, card, sent } = await copy(words, images);
+      const theme = store.shownTheme();
+      const kept = session.get().kept;
+      expect(card()).toContain(notice);
+      expect(card()).toContain('aria-label="Undo replacing your draft"');
+      expect(session.get()).toMatchObject({
+        question: "midnight blue",
+        references: [],
+        fresh: true,
+      });
+      session.refine(host);
+      expect(session.get().question).toBe("keep the sidebar");
+      expect(card()).not.toContain(notice);
+      session.type("edit only Refine");
+      session.startNew(host);
+      expect(card()).toContain(notice);
+      session.undoReuse();
+      expect(card()).not.toContain(notice);
+      expect(session.get()).toMatchObject({
+        question: words,
+        references: images ? pictures : [],
+        fresh: true,
+      });
+      expect(session.get().kept).toBe(kept);
+      expect(store.shownTheme()).toBe(theme);
+      expect(sent).toHaveLength(1);
+      session.refine(host);
+      expect(session.get().question).toBe("edit only Refine");
+    });
+  }
+  for (const edit of ["typing", "attaching a picture", "sending"] as const) {
+    it("retires the draft Undo on " + edit + " in New", async () => {
+      const { session, card, host } = await copy("old words", true);
+      expect(card()).toContain(notice);
+      if (edit === "typing") session.type("new words");
+      if (edit === "attaching a picture") session.attach(pictures.slice(0, 1));
+      if (edit === "sending") {
+        const sent = session.ask(host, CHOICE);
+        expect(card()).not.toContain(notice);
+        session.stop();
+        await sent;
+      }
+      const after = session.get();
+      expect(card()).not.toContain(notice);
+      session.undoReuse();
+      expect(session.get()).toBe(after);
+    });
+  }
 });

@@ -134,7 +134,9 @@ test.describe("sent pictures behaviour", () => {
     await expect(elsewhere.getByTestId("sent-picture")).toContainText(
       "receipt.jpg47 KBThis connection can't load the picture back from the gateway.",
     );
-    expect(await sent(page)).toEqual([
+    // Each read starts when its placeholder enters view. Wrapping can change their order.
+    const reads = await sent(page);
+    const expected = [
       {
         type: "readSentPicture",
         key: "agent:otto:disk-space",
@@ -153,7 +155,9 @@ test.describe("sent pictures behaviour", () => {
         messageKey: "elsewhere-1:user",
         index: 0,
       },
-    ]);
+    ];
+    expect(reads).toHaveLength(expected.length);
+    expect(reads).toEqual(expect.arrayContaining(expected));
     expect(media).toEqual([]);
   });
 

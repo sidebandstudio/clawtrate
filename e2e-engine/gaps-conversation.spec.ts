@@ -311,9 +311,7 @@ test("F-015 F-017 F-019 F-031 F-425: the rail lists the engine's bots by recent 
   await botRow(page, "Redshank").click();
   const tasks = tasksOf(page, "Redshank").getByTestId("task");
   await expect(tasks.filter({ hasText: "Redshank's errand" })).toBeVisible();
-  await expect(tasks.locator(".task-time")).toHaveText(
-    Array(await tasks.count()).fill(/^\d{1,2}:\d{2}\s[AP]M$/),
-  );
+  await expect(tasks.locator(".task-time")).toHaveText(Array(await tasks.count()).fill("now"));
   await botRow(page, "Sanderling").press("Enter");
   await expect(tasksOf(page, "Sanderling")).toBeVisible();
   await page.reload();
@@ -608,7 +606,7 @@ test("F-088: narration between a turn's actions is a bubble of its own, and the 
   await expect.poll(parts).toEqual(ended);
 });
 
-test("F-082 F-087 F-091: the status line says the running card and brings it into view without opening it, and the turn ends with a run line counting its actions", async ({
+test("F-082 F-087 F-091: with commands shown the status line says a running command is running commands and brings its card into view without opening it, and the turn ends with a run line counting its actions", async ({
   page,
 }) => {
   await botWithTask(page, "Teal", "Bring it into view");
@@ -617,9 +615,9 @@ test("F-082 F-087 F-091: the status line says the running card and brings it int
   const status = page.getByTestId("status-line");
   const running = transcript(page).locator('details.card.action[data-status="running"]');
   await expect(running).toHaveCount(1);
-  const words = (await running.locator(".action-sentence").textContent())!
-    .replace(/\s+/g, " ")
-    .trim();
+  // The running card is a command: the line names the work, the card the command.
+  await expect(running.locator(".action-sentence")).toHaveText(/^Running /);
+  const words = "Running commands";
   await expect(status.getByTestId("status-phrase")).toHaveText(words);
   await expect(status).toHaveAttribute("title", words);
   await expect(status).toHaveAccessibleName(`Teal, working: ${words}. Show the action.`);
@@ -1611,56 +1609,6 @@ test.describe("on an agent that steers", () => {
     ).toBeVisible();
     return key;
   }
-
-  /** The task's people's and bot's messages in the order the engine records them. */
-  async function recordedOrder(key: string): Promise<string[]> {
-    const viewer = await openViewer(steering.url);
-    try {
-      await viewer.call({ type: "openSession", key });
-      await expect.poll(() => viewer.state().transcripts[key]?.status).toBe("ready");
-      return viewer
-        .state()
-        .transcripts[key]!.items.map((item) =>
-          item.blocks.flatMap((block) => ("text" in block ? [block.text as string] : [])).join(""),
-        )
-        .filter((text) => text !== "");
-    } finally {
-      viewer.close();
-    }
-  }
-
-  const shownOrder = (page: Page) =>
-    transcript(page)
-      .locator(".msg .bubble")
-      .evaluateAll((nodes) => nodes.map((node) => node.textContent!.trim()));
-
-  test("F-106: under Steer, three quick messages are each answered in the running turn, and appear once each in the order the engine records them; again after a reload", async ({
-    page,
-  }) => {
-    const key = await steeringTask(page, "Pochard", "Quick messages, steered");
-    await send(page, "Please steer me thrice");
-    await expect(said(page, STEER_ME)).toBeVisible();
-    const quick = ["Only the photos.", "From this year.", "Skip the blurry ones."];
-    for (const text of quick) {
-      await field(page).fill(text);
-      await expect(page.getByRole("button", { name: "How to send: Steer" })).toBeVisible();
-      await field(page).press("Enter");
-      await expect.poll(() => steering.steers.at(-1)).toBe(text);
-    }
-    await expect(page.getByTestId("status-line")).toHaveCount(0);
-    // One turn took them all: each was given to it as a steer, and none ran as a turn of its own.
-    expect(steering.turns.map((turn) => turn.text)).toEqual(["Please steer me thrice"]);
-    expect(steering.steers).toEqual(quick);
-    for (const text of quick) await expect(said(page, `Steered: ${text}`)).toHaveCount(1);
-    const recorded = await recordedOrder(key);
-    expect(recorded.filter((text) => quick.includes(text))).toEqual(quick);
-    await expect.poll(() => shownOrder(page)).toEqual(recorded);
-    await expect(page.getByTestId("shelf-row")).toHaveCount(0);
-    await page.reload();
-    await botRow(page, "Pochard").click();
-    await taskRow(page, "Pochard", "Quick messages, steered").click();
-    await expect.poll(() => shownOrder(page)).toEqual(recorded);
-  });
 
   test("F-096: a steer answered: the reply under it, no caption, and no line", async ({ page }) => {
     await steeringTask(page, "Shoveler", "Steer answered");

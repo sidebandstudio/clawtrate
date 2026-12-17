@@ -748,10 +748,8 @@ test("F-426: a bot row shows the most urgent state of its tasks; opening a done-
   await expect(bot(page, "Pip")).toHaveAccessibleName(/^Pip, a run failed,/);
   // Opening the done-with-failures task clears it, and Otto's row shows working.
   await otto.click();
-  const backup = page
-    .getByRole("list", { name: "Otto's tasks" })
-    .getByTestId("task")
-    .filter({ hasText: "Weekly backup check" });
+  const tasks = page.getByRole("list", { name: "Otto's tasks" });
+  const backup = tasks.getByTestId("task").filter({ hasText: "Weekly backup check" });
   await expect(backup).toHaveAttribute("data-state", "done-with-failures");
   await expect(backup.locator(".glyph")).toHaveAttribute("data-state", "failed");
   await backup.click();
@@ -760,8 +758,8 @@ test("F-426: a bot row shows the most urgent state of its tasks; opening a done-
   await expect(otto.locator(".presence")).toHaveAttribute("data-state", "working");
   await expect(backup).not.toHaveAttribute("data-state");
   // Leaving it keeps it cleared.
-  await page.locator(".show-all").click();
-  await page.getByRole("list", { name: "Otto's tasks" }).getByText("Router firmware").click();
+  await tasks.getByRole("button", { name: /^Show \d+ more$/ }).click();
+  await tasks.getByText("Router firmware").click();
   await expect(otto).toHaveAccessibleName(/^Otto, working,/);
 });
 
