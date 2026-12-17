@@ -1440,7 +1440,7 @@ export function withOpenQuestions(transcript: Transcript, engine: boolean): Tran
 }
 
 /**
- * Why a restart didn't carry a run on, in Product's words, from the record's reasons alone:
+ * Why a restart didn't carry a run on, from the record's reasons alone:
  * "its model and folder changed while the engine was off", "its time limit passed while the engine
  * was off", "the engine restarted three times in five minutes", joined with "and". `withPrefix`
  * reads it as "Not resumed: …", for a run whose message never reached its agent; without, as a
@@ -1528,7 +1528,7 @@ export function restartNoteOf(run: Run, bot: string): RestartNote | undefined {
           ...(reason === undefined ? [] : [reason]),
         ],
         sendAgain: false,
-        review: recovery.review !== undefined,
+        review: recovery.target !== undefined,
       };
     }
   }

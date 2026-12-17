@@ -76,6 +76,18 @@ const ended = (recovery: TurnRecovery, status = "stopped") =>
     recovery,
   });
 const at = START + 10 * 60_000;
+const approvalAsked = () =>
+  event("request.changed", {
+    turnId: "u1",
+    requestId: "r1",
+    kind: "approval",
+    prompt: "Delete /srv/media/cache/thumbs?",
+    options: [
+      { id: "approved", label: "Allow" },
+      { id: "denied", label: "Decline" },
+    ],
+    status: "open",
+  });
 
 /** Each state, as the events that make it. */
 const SCENES: Record<string, () => StoredEvent[]> = {
@@ -144,7 +156,7 @@ const SCENES: Record<string, () => StoredEvent[]> = {
       ],
       status: "open",
     }),
-    ended({ generation: 1, outcome: "unknown", at, boundary: { message: 2 } }),
+    ended({ generation: 1, outcome: "unknown", at, boundary: { message: 2 }, approvals: ["r1"] }),
   ],
   resumed: () => [
     message(),
@@ -161,6 +173,125 @@ const SCENES: Record<string, () => StoredEvent[]> = {
       ordinal: 2,
     }),
     event("turn.ended", { turnId: "u1", status: "finished" }),
+  ],
+  // Two whole replies, then the restart: the second is where the work stood.
+  double: () => [
+    message(),
+    event("turn.began", { turnId: "u1", canSteer: false }),
+    event("bot.message", {
+      messageId: "u1/r1",
+      turnId: "u1",
+      text: "First part.",
+      status: "whole",
+      ordinal: 2,
+    }),
+    event("bot.message", {
+      messageId: "u1/r2",
+      turnId: "u1",
+      text: "Second part.",
+      status: "whole",
+      ordinal: 3,
+    }),
+    ended({ generation: 1, outcome: "unknown", at, boundary: { message: 3 } }),
+  ],
+  // An action done, then thinking, kept as a record from before thinking was left out of it.
+  thinking: () => [
+    message(),
+    event("turn.began", { turnId: "u1", canSteer: false }),
+    action("completed"),
+    event("item.changed", {
+      turnId: "u1",
+      itemId: "th2",
+      kind: "thinking",
+      status: "running",
+      title: "Considering",
+      ordinal: 2,
+    }),
+    ended({ generation: 1, outcome: "unknown", at, boundary: { item: 2 } }),
+  ],
+  // A run its agent took again that wrote two whole replies.
+  "resumed-two": () => [
+    message(),
+    event("turn.began", { turnId: "u1", canSteer: false }),
+    event("turn.recovery", { turnId: "u1", recovery: { generation: 2, outcome: "resumed", at } }),
+    event("bot.message", {
+      messageId: "u1~2/r1",
+      turnId: "u1",
+      text: "First part.",
+      status: "whole",
+      ordinal: 2,
+    }),
+    event("bot.message", {
+      messageId: "u1~2/r2",
+      turnId: "u1",
+      text: "Second part.",
+      status: "whole",
+      ordinal: 3,
+    }),
+    event("turn.ended", { turnId: "u1", status: "finished" }),
+  ],
+  // Two turns whose actions share the id c1: the restart stopped the second.
+  "same-id": () => [
+    message(),
+    event("turn.began", { turnId: "u1", canSteer: false }),
+    action("completed"),
+    event("turn.ended", { turnId: "u1", status: "finished" }),
+    event("message.sent", {
+      messageId: "m2",
+      role: "person",
+      text: "Only check the second task.",
+      ordinal: 2,
+      startsTurn: "u2",
+    }),
+    event("turn.began", { turnId: "u2", canSteer: false }),
+    event("item.changed", {
+      turnId: "u2",
+      itemId: "c1",
+      kind: "command",
+      status: "running",
+      title: "ls /srv/media",
+      ordinal: 1,
+    }),
+    event("turn.ended", {
+      turnId: "u2",
+      status: "stopped",
+      failureKind: "engine-restarted",
+      recovery: { generation: 1, outcome: "unknown", at, action: true, boundary: { item: 1 } },
+    }),
+  ],
+  // Five actions done, drawn folded together; the last is where the work stood.
+  grouped: () => [
+    message(),
+    event("turn.began", { turnId: "u1", canSteer: false }),
+    ...Array.from({ length: 5 }, (_, index) =>
+      event("item.changed", {
+        turnId: "u1",
+        itemId: `a${index}`,
+        kind: "command",
+        status: "completed",
+        title: `ls /srv/media/${index}`,
+        ordinal: index + 1,
+      }),
+    ),
+    ended({ generation: 1, outcome: "unknown", at, boundary: { item: 5 } }),
+  ],
+  // An approval asked after the run went again, closed by the person's Stop.
+  "approval-after-stop": () => [
+    message(),
+    event("turn.began", { turnId: "u1", canSteer: false }),
+    event("turn.recovery", { turnId: "u1", recovery: { generation: 2, outcome: "resumed", at } }),
+    approvalAsked(),
+    event("turn.stopping", { turnId: "u1" }),
+    event("turn.ended", { turnId: "u1", status: "stopped" }),
+  ],
+  // An approval its agent stopped waiting on before the restart.
+  "approval-before": () => [
+    message(),
+    event("turn.began", { turnId: "u1", canSteer: false }),
+    approvalAsked(),
+    event("request.closed", { turnId: "u1", requestId: "r1" }),
+    reply("All done."),
+    ended({ generation: 1, outcome: "unknown", at, boundary: { message: 2 } }),
   ],
 };
 
@@ -307,3 +438,80 @@ for (const { size, theme } of SHOTS) {
     });
   });
 }
+
+// Where Review work takes the person, and what each closed approval and resumed run says, checked
+// in the page with no record: the scenes above record how they look.
+test.describe("What a restart did to a run, in the page", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  /** Records each element brought into view, by its call or row and the run line it is in. */
+  const watchScrolls = (page: Page) =>
+    page.evaluate(() => {
+      const kept: [string | null, string | null, string | null, boolean][] = [];
+      (window as unknown as { scrolled: typeof kept }).scrolled = kept;
+      const original = Element.prototype.scrollIntoView;
+      Element.prototype.scrollIntoView = function (this: Element, ...args) {
+        kept.push([
+          this.getAttribute("data-call"),
+          this.getAttribute("data-item"),
+          this.closest(".run-line")?.getAttribute("data-run") ?? null,
+          this.checkVisibility(),
+        ]);
+        return original.apply(this, args);
+      };
+    });
+  const scrolled = (page: Page) =>
+    page.evaluate(() => (window as unknown as { scrolled: unknown[] }).scrolled);
+
+  for (const [scene, call, item, run] of [
+    ["unknown-action", "c1", null, null],
+    ["unknown-reply", null, "u1/r1", null],
+    ["approval", null, "u1/r1", null],
+    ["double", null, "u1/r2", null],
+    ["thinking", "c1", null, "u1"],
+    ["same-id", "c1", null, "u2"],
+    ["grouped", "a4", null, "u1"],
+  ] as const) {
+    test(`Review work reaches where the work stood, shown: ${scene}`, async ({ page }) => {
+      await onScene(page, scene, "dark");
+      await settle(page);
+      const transcript = page.getByTestId("transcript");
+      const review = transcript.getByRole("button", { name: "Review work" });
+      await expect(review).toHaveCount(1);
+      await watchScrolls(page);
+      await review.click();
+      await settle(page);
+      const reached = (await scrolled(page)) as [
+        string | null,
+        string | null,
+        string | null,
+        boolean,
+      ][];
+      expect(reached).toHaveLength(1);
+      const [reachedCall, reachedItem, reachedRun, shown] = reached[0]!;
+      expect([reachedCall, reachedItem, shown]).toEqual([call, item, true]);
+      if (run !== null) expect(reachedRun).toBe(run);
+    });
+  }
+
+  test("a run its agent took again with two replies says so once, before the first", async ({
+    page,
+  }) => {
+    await onScene(page, "resumed-two", "dark");
+    const transcript = page.getByTestId("transcript");
+    await expect(transcript.getByTestId("restart-note")).toHaveCount(1);
+    const text = await transcript.innerText();
+    expect(text.indexOf("picked up where it left off")).toBeGreaterThan(-1);
+    expect(text.indexOf("picked up where it left off")).toBeLessThan(text.indexOf("First part."));
+  });
+
+  for (const scene of ["approval-after-stop", "approval-before"]) {
+    test(`an approval the restart didn't close keeps its own words: ${scene}`, async ({ page }) => {
+      await onScene(page, scene, "dark");
+      const card = page.getByTestId("transcript").getByTestId("approval-card");
+      await expect(card).toHaveCount(1);
+      await card.locator("summary").first().click();
+      await expect(card).not.toContainText("Closed when the engine restarted.");
+    });
+  }
+});

@@ -9,7 +9,18 @@ import { EVENT_RETENTION_MS, type EngineRecord } from "../src/index.ts";
 import { MAX_RECOVERIES, RECOVERY_WINDOW_MS } from "../src/turns/recovery.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import type { Payload } from "../src/types.ts";
-import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
+import { fromSnapshot } from "../../engine-client/src/fold/record.ts";
+import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
+import { resolvedView } from "../../ui/src/cards/model.ts";
+import { viewTurns } from "../src/older-view.ts";
+import {
+  BEFORE_TURN_ATTEMPTS,
+  createTask,
+  recordPath,
+  sendMessage,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
 import { owner, serve, type Frame, type Peer } from "./socket.ts";
 
 const T0 = 1_000_000;
@@ -33,6 +44,20 @@ function begun(on: Payload = { subscriptionId: "codex", model: "m1", folder: "f1
 
 const turnOf = (record: EngineRecord, taskId: string) => record.snapshot(taskId).turns[0]!;
 const recover = (record: EngineRecord, at: number) => commit(record, "turns.recover", {}, at);
+/** A task's snapshot as the app folds it. */
+const folded = (
+  taskId: string,
+  source: ReturnType<EngineRecord["snapshot"]>,
+  at = T0 + 10 * MINUTE,
+) =>
+  transcriptOf(
+    taskId,
+    fromSnapshot({ ...source, t: "task.snapshot", taskId } as never),
+    at,
+    undefined,
+    [],
+    {},
+  );
 
 describe("a turn whose input never went, that a limit kept from going again", () => {
   it("names every setting that moved, in order: its model, account and folder", () => {
@@ -283,16 +308,175 @@ describe("a restart's end that is an ordinary stop", () => {
     expect(turn).not.toHaveProperty("recovery");
   });
 
-  it("for a turn an engine from before attempts began: the old restart stop, nothing kept", () => {
+  it("for running work an engine from before attempts left: its outcome is unknown, never sent again", () => {
     const { record, path, taskId, turnId } = begun();
     commit(record, "turn.hand", { turnId }, T0 + 1);
     const db = new DatabaseSync(path);
     db.prepare("DELETE FROM turn_attempts").run();
     db.close();
     recover(record, T0 + MINUTE);
-    const turn = turnOf(record, taskId);
-    expect(turn).toMatchObject({ status: "stopped", failureKind: "engine-restarted" });
-    expect(turn).not.toHaveProperty("recovery");
+    expect(turnOf(record, taskId)).toMatchObject({
+      status: "stopped",
+      failureKind: "engine-restarted",
+      recovery: { generation: 1, outcome: "unknown" },
+    });
+  });
+});
+
+describe("an engine from before attempts", () => {
+  it("left an action running: once upgraded, its outcome is unknown with the action to check, and no app offers it again", () => {
+    const { record, path, taskId, turnId } = begun();
+    commit(record, "turn.hand", { turnId }, T0 + 1);
+    commit(
+      record,
+      "turn.item",
+      { turnId, itemId: "c1", kind: "command", status: "running", title: "Copy file" },
+      T0 + 2,
+    );
+    record.close();
+    const db = new DatabaseSync(path);
+    db.exec(
+      `${BEFORE_TURN_ATTEMPTS} UPDATE meta SET value = '52' WHERE key IN ('schema_version', 'opened_for_schema');`,
+    );
+    db.close();
+    const next = testRecord(path);
+    recover(next, T0 + MINUTE);
+    const source = next.snapshot(taskId);
+    expect(source.turns[0]).toMatchObject({
+      status: "stopped",
+      recovery: { generation: 1, outcome: "unknown", action: true, boundary: { item: 1 } },
+    });
+    const runFor = (recovery: boolean) =>
+      folded(taskId, viewTurns(source, { retries: true, recovery }));
+    // This app: it couldn't continue, with the action to review; never Try again.
+    expect(runFor(true).runs[0]).toMatchObject({
+      restarted: true,
+      recovery: { outcome: "unknown", action: true, target: { kind: "step", id: "c1" } },
+    });
+    // A released app reads an ordinary stop, which offers nothing to send again.
+    const released = runFor(false).runs[0]!;
+    expect(released.restarted).toBeUndefined();
+    expect(released.recovery).toBeUndefined();
+  });
+
+  it("already ended by its restart: kept as it was, drawn as an earlier engine's restart stop", () => {
+    const { record, path, taskId, turnId } = begun();
+    commit(record, "turn.hand", { turnId }, T0 + 1);
+    recover(record, T0 + MINUTE);
+    record.close();
+    // Ended so before the upgrade: stopped by the restart, with nothing more kept.
+    const db = new DatabaseSync(path);
+    db.exec(
+      `UPDATE turns SET recovery_json = NULL; ${BEFORE_TURN_ATTEMPTS} UPDATE meta SET value = '52' WHERE key IN ('schema_version', 'opened_for_schema');`,
+    );
+    db.close();
+    const next = testRecord(path);
+    recover(next, T0 + 2 * MINUTE);
+    const source = next.snapshot(taskId);
+    expect(source.turns[0]).toMatchObject({ status: "stopped", failureKind: "engine-restarted" });
+    expect(source.turns[0]).not.toHaveProperty("recovery");
+    const run = folded(taskId, source).runs[0]!;
+    expect(run.restarted).toBe(true);
+    expect(run.recovery).toBeUndefined();
+  });
+});
+
+describe("from the record to the card", () => {
+  const request = (turnId: string) => ({
+    turnId,
+    requestId: "r1",
+    kind: "approval",
+    prompt: "Do the thing?",
+    options: [
+      { id: "approved", label: "Allow" },
+      { id: "denied", label: "Decline" },
+    ],
+  });
+  const sentenceOf = (record: EngineRecord, taskId: string, at: number) => {
+    const transcript = folded(taskId, record.snapshot(taskId), at);
+    return resolvedView(transcript.approvals[0]!, [], undefined, transcript.runs[0]).sentence;
+  };
+
+  it("an approval the restart closed says so", () => {
+    const { record, taskId, turnId } = begun();
+    commit(record, "turn.hand", { turnId }, T0 + 1);
+    commit(record, "turn.request", { ...request(turnId), status: "open" }, T0 + 2);
+    recover(record, T0 + MINUTE);
+    expect(turnOf(record, taskId).recovery).toMatchObject({ approvals: ["r1"] });
+    expect(sentenceOf(record, taskId, T0 + MINUTE)).toBe("Closed when the engine restarted.");
+  });
+
+  it("an approval its agent stopped waiting on before the restart keeps its own words", () => {
+    const { record, taskId, turnId } = begun();
+    commit(record, "turn.hand", { turnId }, T0 + 1);
+    commit(record, "turn.request", { ...request(turnId), status: "open" }, T0 + 2);
+    commit(record, "turn.request", { ...request(turnId), status: "dismissed" }, T0 + 3);
+    recover(record, T0 + MINUTE);
+    expect(turnOf(record, taskId).recovery).not.toHaveProperty("approvals");
+    expect(sentenceOf(record, taskId, T0 + MINUTE)).not.toBe("Closed when the engine restarted.");
+  });
+
+  it("an approval asked after the turn went again, closed by a person's Stop, keeps its own words", () => {
+    const { record, taskId, turnId } = begun();
+    recover(record, T0 + MINUTE);
+    commit(
+      record,
+      "turn.resume",
+      { turnId, subscriptionId: "codex", model: "m1", folder: "f1" },
+      T0 + MINUTE + 1,
+    );
+    commit(record, "turn.hand", { turnId }, T0 + MINUTE + 2);
+    commit(record, "turn.request", { ...request(turnId), status: "open" }, T0 + MINUTE + 3);
+    commit(record, "turn.stop", { turnId }, T0 + MINUTE + 4);
+    commit(record, "turn.end", { turnId, status: "stopped" }, T0 + MINUTE + 5);
+    expect(turnOf(record, taskId).recovery).toMatchObject({ outcome: "resumed" });
+    expect(sentenceOf(record, taskId, T0 + MINUTE + 5)).not.toBe(
+      "Closed when the engine restarted.",
+    );
+  });
+
+  it("two whole replies: Review work goes to the second", () => {
+    const { record, taskId, turnId } = begun();
+    commit(record, "turn.hand", { turnId }, T0 + 1);
+    for (const part of [1, 2])
+      commit(
+        record,
+        "turn.message",
+        { turnId, messageId: `${turnId}/r${part}`, text: `Part ${part}`, whole: true },
+        T0 + 1 + part,
+      );
+    recover(record, T0 + MINUTE);
+    expect(turnOf(record, taskId).recovery).toMatchObject({ boundary: { message: 3 } });
+    expect(folded(taskId, record.snapshot(taskId)).runs[0]!.recovery).toMatchObject({
+      target: { kind: "reply", id: `${turnId}/r2` },
+    });
+  });
+
+  it("an action done, then thinking: Review work goes to the action", () => {
+    const { record, taskId, turnId } = begun();
+    commit(record, "turn.hand", { turnId }, T0 + 1);
+    commit(
+      record,
+      "turn.item",
+      { turnId, itemId: "c1", kind: "command", status: "completed", title: "Check" },
+      T0 + 2,
+    );
+    commit(
+      record,
+      "turn.item",
+      { turnId, itemId: "t2", kind: "thinking", status: "running", title: "Consider" },
+      T0 + 3,
+    );
+    recover(record, T0 + MINUTE);
+    expect(turnOf(record, taskId).recovery).toEqual({
+      generation: 1,
+      outcome: "unknown",
+      at: T0 + MINUTE,
+      boundary: { item: 1 },
+    });
+    expect(folded(taskId, record.snapshot(taskId)).runs[0]!.recovery).toMatchObject({
+      target: { kind: "step", id: "c1" },
+    });
   });
 });
 

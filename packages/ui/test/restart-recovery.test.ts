@@ -138,7 +138,7 @@ describe("a run a restart found at work", () => {
 
   it("whose outcome is unknown: it couldn't continue, to check the last action, with Review work and no Try again", () => {
     const { renderer } = mount(
-      recovered({ outcome: "unknown", action: true, review: { step: "c1" } }),
+      recovered({ outcome: "unknown", action: true, target: { kind: "step", id: "c1" } }),
     );
     const note = renderer.root.findAllByProps({ "data-testid": "stop-note" })[0]!;
     expect(note.findAllByType("b").map(words)).toEqual([
@@ -153,7 +153,7 @@ describe("a run a restart found at work", () => {
 
   it("whose outcome is unknown with no action left open: no line about one; a reason reads as its own sentence", () => {
     const { renderer } = mount(
-      recovered({ outcome: "unknown", reasons: ["model"], review: { message: "u1/r1" } }),
+      recovered({ outcome: "unknown", reasons: ["model"], target: { kind: "reply", id: "u1/r1" } }),
     );
     expect(renderer.root.findAllByProps({ "data-testid": "restart-line" }).map(words)).toEqual([
       "Its model changed while the engine was off.",
@@ -170,12 +170,18 @@ describe("a run a restart found at work", () => {
     renderer.unmount();
   });
 
-  it("an approval it was waiting on: closed by the restart, in the one short sentence, whatever the outcome", () => {
-    const approval = { status: "closed", kind: "plugin", agentId: "otto" } as ApprovalCard;
+  it("an approval the restart closed: in the one short sentence, whatever the outcome; any other keeps its own words", () => {
+    const closed = { status: "closed", kind: "plugin", agentId: "otto", reason: null };
+    const byRestart = { ...closed, reason: "engine-restarted" } as ApprovalCard;
     for (const outcome of ["unknown", "waiting", "resumed", "not-resumed"] as const) {
+      const run = recovered({ outcome });
+      expect(resolvedView(byRestart, [OTTO as never], OTTO as never, run)).toMatchObject({
+        tag: "Closed",
+        sentence: "Closed when the engine restarted.",
+      });
       expect(
-        resolvedView(approval, [OTTO as never], OTTO as never, recovered({ outcome })),
-      ).toMatchObject({ tag: "Closed", sentence: "Closed when the engine restarted." });
+        resolvedView(closed as ApprovalCard, [OTTO as never], OTTO as never, run).sentence,
+      ).not.toBe("Closed when the engine restarted.");
     }
   });
 
@@ -200,7 +206,7 @@ describe("a run a restart found at work", () => {
 });
 
 describe("why a restart didn't carry a run on", () => {
-  it("is each reason in Product's words, joined with and, with or without its prefix", () => {
+  it("is each reason in its own words, joined with and, with or without its prefix", () => {
     expect(recoveryReasonLine(["account"], true)).toBe(
       "Not resumed: its account changed while the engine was off.",
     );

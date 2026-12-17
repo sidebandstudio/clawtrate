@@ -21,7 +21,7 @@ import type { AgentRequest, Message, Task, TaskFile, Turn, WorkItem } from "@cla
 import { RESTARTED_LINE } from "@clawtrate/engine/wire";
 import { answerWords, approvalCard, cardId, drawnAs, questionCard } from "./cards.ts";
 import type { TaskRecord } from "./record.ts";
-import { type Messaged, runOf } from "./runs.ts";
+import { closedByRestart, type Messaged, recoveryReplies, runOf } from "./runs.ts";
 
 /** The words a transcript has for a task the engine does not have. */
 export const NO_SUCH_TASK = "This task no longer exists.";
@@ -664,6 +664,8 @@ type StaticFold = {
   startedByTurn: (string | null)[][];
   messaged: (item: WorkItem) => Messaged | null;
   started: (item: WorkItem) => string | null;
+  /** Each turn's replies, its bot messages in order, for what a restart did to it. */
+  repliesByTurn: Map<string, { id: string; ordinal: number }[]>;
 };
 
 const staticFoldCache = new WeakMap<readonly Message[], StaticFold>();
@@ -733,6 +735,7 @@ function staticFoldOf(
   const repliedFrom = new Set<string>();
   const storedStreamingByTurn = new Map<string, Message>();
   const lastBotByTurn = new Map<string, { message: Message; index: number }>();
+  const repliesByTurn = new Map<string, { id: string; ordinal: number }[]>();
   const lastSteerByTurn = new Map<string, Message>();
   const messageFirstIndex = new Map<string, number>();
 
@@ -744,6 +747,9 @@ function staticFoldOf(
     if (message.turnId !== null) {
       if (message.role === "bot") {
         lastBotByTurn.set(message.turnId, { message, index: i });
+        const replies = repliesByTurn.get(message.turnId) ?? [];
+        replies.push({ id: message.id, ordinal: message.ordinal });
+        repliesByTurn.set(message.turnId, replies);
         if (message.status === "streaming") storedStreamingByTurn.set(message.turnId, message);
       }
       if (message.status === "steered") lastSteerByTurn.set(message.turnId, message);
@@ -807,18 +813,42 @@ function staticFoldOf(
     messagedByTurn.push(messagedList);
     startedByTurn.push(startedList);
     staticRuns.push(
-      foldTurn(turn, work, reqs, reply, messagedList, startedList, limit, gave, messaged, started),
+      recoveryReplies(
+        foldTurn(
+          turn,
+          work,
+          reqs,
+          reply,
+          messagedList,
+          startedList,
+          limit,
+          gave,
+          messaged,
+          started,
+        ),
+        turn,
+        repliesByTurn.get(turn.id) ?? [],
+      ),
     );
   }
 
   const botId = record.task?.botId ?? null;
   const questions: Transcript["questions"] = [];
   const approvals: Transcript["approvals"] = [];
+  const turnById = new Map(record.turns.map((turn) => [turn.id, turn]));
   for (let i = 0; i < record.requests.length; i += 1) {
     const req = record.requests[i]!;
     const kind = drawnAs(req);
     if (kind === "question") questions.push(questionCard(req));
-    else if (kind === "approval") approvals.push(approvalCard(req, botId));
+    else if (kind === "approval") {
+      const card = approvalCard(req, botId);
+      // One the engine's restart closed says so, and only that one (`closedByRestart`).
+      approvals.push(
+        closedByRestart(req, turnById.get(req.turnId))
+          ? { ...card, reason: "engine-restarted" }
+          : card,
+      );
+    }
   }
   const unkept = unkeptAnswers(record);
   const finalItems = unkept.length === 0 ? shown : inTime(shown, unkept);
@@ -847,6 +877,7 @@ function staticFoldOf(
     gaveBackByTurn,
     messagedByTurn,
     startedByTurn,
+    repliesByTurn,
     messaged,
     started,
   };
@@ -892,17 +923,21 @@ export function transcriptOf(
       const reqs = turnIndexes.requestsByTurn.get(turn.id) ?? EMPTY_REQUESTS;
       const reply = { ...livePiece, whole: false, first: false };
       const limit = turn.stopReason === "limit" ? turnLimitMinutes : undefined;
-      runs[i] = foldTurn(
+      runs[i] = recoveryReplies(
+        foldTurn(
+          turn,
+          work,
+          reqs,
+          reply,
+          sf.messagedByTurn[i]!,
+          sf.startedByTurn[i]!,
+          limit,
+          sf.gaveBackByTurn[i]!,
+          sf.messaged,
+          sf.started,
+        ),
         turn,
-        work,
-        reqs,
-        reply,
-        sf.messagedByTurn[i]!,
-        sf.startedByTurn[i]!,
-        limit,
-        sf.gaveBackByTurn[i]!,
-        sf.messaged,
-        sf.started,
+        sf.repliesByTurn.get(turn.id) ?? [],
       );
     }
   }

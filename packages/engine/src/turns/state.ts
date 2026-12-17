@@ -352,7 +352,9 @@ export function turnView(db: DatabaseSync): TurnView {
       ),
     turnOutput(turnId) {
       const item = db
-        .prepare("SELECT ordinal FROM items WHERE turn_id = ? ORDER BY ordinal DESC LIMIT 1")
+        .prepare(
+          "SELECT ordinal FROM items WHERE turn_id = ? AND kind <> 'thinking' ORDER BY ordinal DESC LIMIT 1",
+        )
         .get(turnId);
       const unfinished = db
         .prepare(

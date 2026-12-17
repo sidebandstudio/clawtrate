@@ -998,7 +998,10 @@ describe.each(ROWS)(
       const kept = await older.look((seen) =>
         seen.runs.some((run) => run.id === unsent.id && run.state === "stopped"),
       );
-      expect(kept.runs.find((run) => run.id === unsent.id)).toMatchObject({ state: "stopped" });
+      expect(kept.runs.find((run) => run.id === unsent.id)).toMatchObject({
+        state: "stopped",
+        restarted: true,
+      });
       expect(e.turns(taskId).at(-1)).toMatchObject({
         failureKind: "engine-restarted",
         recovery: { outcome: "not-resumed", reasons: ["time-limit"] },

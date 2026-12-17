@@ -586,7 +586,7 @@ const runRecovery = object<RunRecovery>()({
   outcome: ENUM,
   reasons: list(5, ENUM),
   action: FLAG,
-  review: object<NonNullable<RunRecovery["review"]>>()({ step: ID, message: ID }),
+  target: object<NonNullable<RunRecovery["target"]>>()({ kind: ENUM, id: ID }),
 });
 export const RUN: Bound = flagged<Run>()({
   id: ID,

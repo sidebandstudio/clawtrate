@@ -288,21 +288,37 @@ const nameOfBot =
     bots.find((each) => each.id === id)?.name;
 
 /**
- * Takes the person to where a run's work stood when the engine restarted: the action, opening the
- * run's line it is folded in, or else the reply; nothing when neither is drawn.
+ * Takes the person to where a run's work stood when the engine restarted (`target`), from its
+ * note's button (`from`): the action or the reply of this run, never another's with the same id,
+ * opening whatever folds it; nothing when it is not drawn. The run's own line holds it, or else the
+ * run's cards drawn by its note: the nearest before it, or after.
  */
-function reviewWork(review: { step?: string; message?: string }): void {
+function reviewWork(run: Run, from: HTMLElement): void {
+  const target = run.recovery?.target;
+  if (target === undefined) return;
+  const by = target.kind === "step" ? "data-call" : "data-item";
+  const drawn = [
+    ...document.querySelectorAll<HTMLElement>(`.transcript [${by}="${CSS.escape(target.id)}"]`),
+  ];
+  const lineOf = (element: HTMLElement) =>
+    element.closest<HTMLElement>(".run-line[data-run]")?.dataset.run;
+  const loose = drawn.filter((element) => lineOf(element) === undefined);
+  const before = (element: HTMLElement) =>
+    (element.compareDocumentPosition(from) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
   const found =
-    review.step !== undefined
-      ? document.querySelector<HTMLElement>(`.transcript [data-call="${CSS.escape(review.step)}"]`)
-      : review.message !== undefined
-        ? document.querySelector<HTMLElement>(
-            `.transcript [data-item="${CSS.escape(review.message)}"]`,
-          )
-        : null;
-  if (found === null) return;
-  const fold = found.closest<HTMLDetailsElement>("details.run-line");
-  if (fold) fold.open = true;
+    drawn.find((element) => lineOf(element) === run.id) ??
+    loose.filter(before).at(-1) ??
+    loose.find((element) => !before(element));
+  if (found === undefined) return;
+  const panel = found.closest<HTMLElement>(".status-panel[hidden]");
+  if (panel) {
+    document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(panel.id)}"]`)?.click();
+    panel.hidden = false;
+  }
+  // Every fold it is in, the run's line and a group of its actions alike.
+  for (let holder = found.parentElement; holder !== null; holder = holder.parentElement) {
+    if (holder instanceof HTMLDetailsElement && !holder.open) holder.open = true;
+  }
   found.scrollIntoView({ block: "center" });
   found.dataset.flash = "true";
   found.addEventListener("animationend", () => delete found.dataset.flash, { once: true });
@@ -483,13 +499,13 @@ function RunEndingCard({
               {line}
             </p>
           ))}
-          {restart?.review && run.recovery?.review && (
+          {restart?.review && (
             <p>
               <button
                 type="button"
                 className="button"
                 data-size="sm"
-                onClick={() => reviewWork(run.recovery!.review!)}
+                onClick={(event) => reviewWork(run, event.currentTarget)}
               >
                 Review work
               </button>

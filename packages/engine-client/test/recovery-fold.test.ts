@@ -129,7 +129,7 @@ describe("a run's recovery", () => {
     expect(runOf(live).recovery).toEqual({
       outcome: "unknown",
       action: true,
-      review: { step: "c1" },
+      target: { kind: "step", id: "c1" },
     });
     expect(runOf(reloaded(live)).recovery).toEqual(runOf(live).recovery);
   });
@@ -141,10 +141,170 @@ describe("a run's recovery", () => {
     const took = applyEvents(running, [
       event("turn.recovery", { turnId: "u1", recovery: resumed }),
     ]);
-    expect(runOf(took).recovery).toEqual({ outcome: "resumed" });
-    expect(runOf(reloaded(took)).recovery).toEqual({ outcome: "resumed" });
+    expect(runOf(took).recovery).toMatchObject({ outcome: "resumed" });
+    expect(runOf(reloaded(took)).recovery).toEqual(runOf(took).recovery);
     const ended = applyEvents(took, [event("turn.ended", { turnId: "u1", status: "finished" })]);
-    expect(runOf(ended).recovery).toEqual({ outcome: "resumed" });
+    expect(runOf(ended).recovery).toEqual(runOf(took).recovery);
+  });
+
+  it("says where the attempt its agent took begins: its first reply, live, on a reload and on an earlier page", () => {
+    sequence = 0;
+    const reply = (part: number) =>
+      event("bot.message", {
+        messageId: `u1~2/r${part}`,
+        turnId: "u1",
+        text: `Part ${part}.`,
+        status: "whole",
+        ordinal: part + 1,
+      });
+    const live = applyEvents(empty(), [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Go",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      event("turn.recovery", {
+        turnId: "u1",
+        recovery: { generation: 2, outcome: "resumed", at: AT },
+      }),
+      reply(1),
+      reply(2),
+    ]);
+    const first = { outcome: "resumed", target: { kind: "reply", id: "u1~2/r1" } };
+    expect(runOf(live).recovery).toEqual(first);
+    // While it still writes a third.
+    const writing = applyLive(live, {
+      taskId: TASK,
+      turnId: "u1",
+      messageId: "u1~2/r3",
+      text: "Part",
+    });
+    expect(runOf(writing).recovery).toEqual(first);
+    const ended = applyEvents(live, [event("turn.ended", { turnId: "u1", status: "finished" })]);
+    expect(runOf(ended).recovery).toEqual(first);
+    expect(runOf(reloaded(ended)).recovery).toEqual(first);
+    const joined = withEarlier({ ...empty(), sequence: ended.sequence }, {
+      messages: ended.messages,
+      turns: ended.turns,
+      items: ended.items,
+      requests: ended.requests,
+      earlier: false,
+    } as never);
+    expect(runOf(joined).recovery).toEqual(first);
+  });
+
+  it("takes Review work to the reply where the work stood, the second of two, and to an action, never thinking", () => {
+    sequence = 0;
+    const record = applyEvents(empty(), [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Go",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      event("bot.message", {
+        messageId: "u1/r1",
+        turnId: "u1",
+        text: "One.",
+        status: "whole",
+        ordinal: 2,
+      }),
+      event("bot.message", {
+        messageId: "u1/r2",
+        turnId: "u1",
+        text: "Two.",
+        status: "whole",
+        ordinal: 3,
+      }),
+      event("turn.ended", {
+        turnId: "u1",
+        status: "stopped",
+        failureKind: "engine-restarted",
+        recovery: { generation: 1, outcome: "unknown", at: AT, boundary: { message: 3 } },
+      }),
+    ]);
+    expect(runOf(record).recovery?.target).toEqual({ kind: "reply", id: "u1/r2" });
+    expect(runOf(reloaded(record)).recovery?.target).toEqual({ kind: "reply", id: "u1/r2" });
+    sequence = 0;
+    const thought = applyEvents(empty(), [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Go",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      event("item.changed", {
+        turnId: "u1",
+        itemId: "c1",
+        kind: "command",
+        status: "completed",
+        title: "ls",
+        ordinal: 1,
+      }),
+      event("item.changed", {
+        turnId: "u1",
+        itemId: "t2",
+        kind: "thinking",
+        status: "running",
+        title: "Hm",
+        ordinal: 2,
+      }),
+      event("turn.ended", {
+        turnId: "u1",
+        status: "stopped",
+        failureKind: "engine-restarted",
+        // As a record from before thinking was left out of where work stood keeps it.
+        recovery: { generation: 1, outcome: "unknown", at: AT, boundary: { item: 2 } },
+      }),
+    ]);
+    expect(runOf(thought).recovery?.target).toEqual({ kind: "step", id: "c1" });
+  });
+
+  it("marks only the approvals the restart closed", () => {
+    sequence = 0;
+    const approval = (requestId: string) =>
+      event("request.changed", {
+        turnId: "u1",
+        requestId,
+        kind: "approval",
+        prompt: "Do the thing?",
+        options: [
+          { id: "approved", label: "Allow" },
+          { id: "denied", label: "Decline" },
+        ],
+        status: "open",
+      });
+    const record = applyEvents(empty(), [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Go",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      approval("r1"),
+      event("request.closed", { turnId: "u1", requestId: "r1" }),
+      approval("r2"),
+      event("turn.ended", {
+        turnId: "u1",
+        status: "stopped",
+        failureKind: "engine-restarted",
+        recovery: { generation: 1, outcome: "unknown", at: AT, approvals: ["r2"] },
+      }),
+    ]);
+    const approvals = transcriptOf(TASK, record, AT, undefined, [], {}).approvals;
+    expect(approvals.map((card) => [card.id.endsWith("r1"), card.reason])).toEqual([
+      [true, null],
+      [false, "engine-restarted"],
+    ]);
   });
 
   it("holds on a turn joined from an earlier page", () => {
@@ -156,7 +316,10 @@ describe("a run's recovery", () => {
       requests: whole.requests,
       earlier: false,
     } as never);
-    expect(runOf(joined).recovery).toMatchObject({ outcome: "unknown", review: { step: "c1" } });
+    expect(runOf(joined).recovery).toMatchObject({
+      outcome: "unknown",
+      target: { kind: "step", id: "c1" },
+    });
   });
 
   it("is never read from words: a reply, or a person, writing a restart's sentence gives none", () => {

@@ -565,8 +565,12 @@ export type RunRecovery = {
   reasons?: RecoveryReason[];
   /** An action of it had started and had no result when the engine stopped. */
   action?: true;
-  /** Where its work stood, for Review work: the action by its call id, or else its reply's message. */
-  review?: { step?: string; message?: string };
+  /**
+   * The one place in the run its note is about, by the step's id among its `steps` or the reply's
+   * row: for `unknown`, where its work stood, which Review work takes the person to; for `resumed`,
+   * the first reply of the attempt its agent took, before which it says so.
+   */
+  target?: { kind: "step" | "reply"; id: string };
 };
 
 export type Run = {

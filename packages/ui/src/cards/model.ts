@@ -409,9 +409,9 @@ export function resolvedView(
       };
     case "closed":
     case "pending": {
-      // On the engine, an approval its run was waiting on when the engine restarted: closed, and
-      // it authorizes nothing.
-      if (run?.restarted || run?.recovery !== undefined) {
+      // On the engine, an approval the restart closed (`engine-restarted`): it authorizes nothing.
+      // A run an engine from before restart summaries stopped says it of each it left.
+      if (card.reason === "engine-restarted" || (run?.restarted && run.recovery === undefined)) {
         return {
           tag: "Closed",
           tone: null,
