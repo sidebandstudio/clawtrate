@@ -1,0 +1,430 @@
+// Adjust theme's Scene tab and the scene choices on its Interface tab: framing, composition,
+// the crop, headings, motif, edges and the message box, in the dialog's preview and in the chat.
+import { test, type Locator, type Page } from "@playwright/test";
+import {
+  contextFor,
+  enableExtended,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  escapeSettings,
+  settingsPage,
+  SIZES,
+  type Size,
+  type Theme,
+} from "./fixture.ts";
+
+test.beforeEach(async ({ page }) => enableExtended(page));
+
+const scene = `scene=main&${OTTO_DISK}&panel=closed&access=admin&engine=on&designer=on`;
+const adjust = (page: Page) => page.getByRole("button", { name: "Adjust", exact: true });
+const sheet = (page: Page) => page.getByRole("dialog", { name: "Adjust theme" });
+const group = (page: Page, name: string) => sheet(page).getByRole("group", { name, exact: true });
+const choose = (page: Page, row: string, value: string) =>
+  group(page, row).getByRole("button", { name: value, exact: true }).click();
+const press = (page: Page, name: string) =>
+  sheet(page).getByRole("button", { name, exact: true }).click();
+const saved = (page: Page) => page.evaluate(() => localStorage.getItem("clawtrate.saved-themes"));
+const html = (page: Page) => page.locator("html");
+const chat = (page: Page) => page.locator(".conversation");
+
+async function appearance(page: Page) {
+  await page.keyboard.press("ControlOrMeta+,");
+  await settingsPage(page).getByRole("button", { name: "Appearance", exact: true }).click();
+  await expect(adjust(page)).toBeVisible();
+}
+async function start(page: Page, theme: Theme = "dark") {
+  await openFixture(page, scene, theme);
+  await expect(chat(page).locator(".chat-landscape canvas")).toBeAttached();
+  await appearance(page);
+  await adjust(page).click();
+  await expect(sheet(page)).toBeVisible();
+}
+/** The dialog's entrance, run to its end rather than waited for. */
+async function opened(dialog: Locator) {
+  await dialog.evaluate((el) => {
+    for (const animation of el.getAnimations({ subtree: true })) animation.finish();
+  });
+  expect(await dialog.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
+}
+const rowNames = (page: Page) =>
+  sheet(page).locator(".ap-adjust-options .ap-adjust-row > span").allTextContents();
+
+test("a theme without a layout opens on Interface; Scene alone sets strength, frames the preview, and Cancel writes nothing", async ({
+  page,
+}) => {
+  await start(page);
+  const tabs = group(page, "Adjust");
+  await expect(tabs.getByRole("button")).toHaveText(["Scene", "Interface"]);
+  await expect(tabs.getByRole("button", { pressed: true })).toHaveText("Interface");
+  expect(await rowNames(page)).toEqual([
+    "Typeface",
+    "Bubbles",
+    "Spacing",
+    "Surface",
+    "Composer",
+    "Sidebar",
+  ]);
+  await press(page, "Scene");
+  await expect(tabs.getByRole("button", { pressed: true })).toHaveText("Scene");
+  expect(await rowNames(page)).toEqual(["Framing", "Composition", "Wallpaper"]);
+  await expect(group(page, "Framing").getByRole("button")).toHaveText([
+    "Sides",
+    "Left",
+    "Right",
+    "Full",
+  ]);
+  await expect(group(page, "Framing").getByRole("button", { pressed: true })).toHaveText("Sides");
+  await expect(group(page, "Composition").getByRole("button")).toHaveText(["Close-up", "Wide"]);
+  await expect(group(page, "Composition").getByRole("button", { pressed: true })).toHaveText(
+    "Close-up",
+  );
+  const sample = sheet(page).locator(".ap-sample");
+  await expect(sample).not.toHaveAttribute("data-stage");
+  await expect(sheet(page).getByRole("button", { name: "Done" })).toBeVisible();
+
+  await choose(page, "Framing", "Left");
+  await expect(sample).toHaveAttribute("data-stage", "");
+  await expect(sample.locator(".scene-frame")).toBeVisible();
+  await expect(sample).toContainText("Morning notes");
+  await expect(html(page)).toHaveAttribute("data-scene-frame", "left");
+  await expect(sheet(page).getByRole("button", { name: "Save copy" })).toBeVisible();
+
+  await sheet(page).getByText("Fine-tune the crop").click();
+  const sliders = sheet(page).getByRole("slider");
+  await expect(sliders).toHaveCount(3);
+  // Each value shows beside its slider, which already reads it out; the readout stays silent.
+  await expect(sheet(page).locator(".ap-adjust-crop output")).toHaveText(["16%", "84%", "40%"]);
+  await expect(sheet(page).getByRole("status")).toHaveCount(0);
+  for (const [name, value] of [
+    ["Left subject", "16"],
+    ["Right subject", "84"],
+    ["Vertical focus", "40"],
+  ] as const) {
+    const slider = sheet(page).getByRole("slider", { name });
+    await expect(slider).toHaveValue(value);
+    await expect(slider).toHaveAttribute("aria-valuetext", `${value}%`);
+  }
+  await choose(page, "Framing", "Full");
+  await expect(sliders).toHaveCount(1);
+  await expect(sliders).toHaveAccessibleName("Vertical focus");
+  await expect(html(page)).toHaveAttribute("data-scene-frame", "full");
+
+  await press(page, "Interface");
+  expect(await rowNames(page)).toEqual([
+    "Typeface",
+    "Bubbles",
+    "Spacing",
+    "Surface",
+    "Composer",
+    "Sidebar",
+    "Headings",
+    "Motif",
+    "Edges",
+    "Message box",
+  ]);
+  await press(page, "Cancel");
+  await expect(adjust(page)).toBeFocused();
+  await expect(html(page)).not.toHaveAttribute("data-scene-frame", /.*/);
+  expect(await saved(page)).toBeNull();
+});
+
+test("the crop follows each slider, Reset crop puts the starting crop back, and a crop alone is a change", async ({
+  page,
+}) => {
+  await start(page);
+  await press(page, "Scene");
+  await sheet(page).getByText("Fine-tune the crop").click();
+  const height = sheet(page).getByRole("slider", { name: "Vertical focus" });
+  await height.fill("70");
+  await expect(sheet(page).locator(".ap-adjust-crop output").last()).toHaveText("70%");
+  await expect(html(page)).toHaveCSS("--scene-height", "70%");
+  await sheet(page).getByRole("slider", { name: "Left subject" }).fill("50");
+  await expect(html(page)).toHaveCSS("--scene-left-wide", "25%");
+  await expect(sheet(page).locator(".ap-sample")).toHaveAttribute("data-stage", "");
+  await press(page, "Reset crop");
+  await expect(height).toHaveValue("40");
+  await expect(sheet(page).getByRole("slider", { name: "Left subject" })).toHaveValue("16");
+  // Back where it started, the theme has nothing new to save.
+  await expect(sheet(page).locator(".ap-sample")).not.toHaveAttribute("data-stage");
+  await expect(sheet(page).getByRole("button", { name: "Done" })).toBeVisible();
+  await height.fill("55");
+  await press(page, "Save copy");
+  await expect(sheet(page)).toHaveCount(0);
+  expect(JSON.parse((await saved(page))!)[0].layout).toMatchObject({
+    frame: "wings",
+    leftFocus: 16,
+    rightFocus: 84,
+    heightFocus: 55,
+  });
+});
+
+test("a saved layout frames the chat with the scene choices, survives reload, and Undo takes it away", async ({
+  page,
+}) => {
+  await start(page);
+  await press(page, "Scene");
+  await choose(page, "Framing", "Right");
+  await choose(page, "Composition", "Wide");
+  await press(page, "Interface");
+  await choose(page, "Headings", "Serif");
+  await sheet(page).getByRole("combobox", { name: "Motif" }).selectOption({ label: "Leaf" });
+  await choose(page, "Edges", "Etched");
+  await choose(page, "Message box", "Artwork");
+  const strong = sheet(page).locator(".ap-sample strong");
+  await expect(strong).toHaveCSS("font-family", /ui-serif/);
+  expect(await strong.evaluate((el) => getComputedStyle(el, "::before").maskImage)).toContain(
+    "data:image/svg+xml",
+  );
+  await press(page, "Save copy");
+  await expect(sheet(page)).toHaveCount(0);
+  expect(JSON.parse((await saved(page))!)[0].layout).toEqual({
+    frame: "right",
+    shot: "wide",
+    effect: "none",
+    aura: "none",
+    motion: "slow",
+    emblem: "leaf",
+    heading: "serif",
+    trim: "etched",
+    composer: "art",
+    leftFocus: 16,
+    rightFocus: 84,
+    heightFocus: 40,
+  });
+
+  await escapeSettings(page);
+  const frame = chat(page).locator(".chat-landscape > .scene-frame");
+  const check = async () => {
+    await expect(frame).toBeVisible();
+    await expect(chat(page).locator(".chat-landscape > canvas")).toBeHidden();
+    await expect(frame.locator(".scene-side")).toHaveCount(2);
+    // The wide crop draws light on water out along the water, more than the close-up does.
+    await expect(frame.locator(".scene-left .scene-ground")).toHaveCSS(
+      "filter",
+      /url\("#scene-water[^"]*-wide"\)/,
+    );
+    await expect(html(page)).toHaveAttribute("data-scene-frame", "right");
+    await expect(html(page)).toHaveAttribute("data-scene-shot", "wide");
+    expect(
+      await chat(page)
+        .locator(".composer-box")
+        .evaluate((el) => getComputedStyle(el, "::before").backgroundImage),
+    ).toContain('url("data:image/jpeg;base64,');
+    await expect(chat(page).locator('.msg[data-role="assistant"] .bubble').last()).toHaveCSS(
+      "box-shadow",
+      /0px 1px 0px 0px inset/,
+    );
+    await expect(chat(page).locator(".title-pill-name")).toHaveCSS("font-family", /ui-serif/);
+  };
+  await check();
+  await page.reload();
+  await check();
+
+  await appearance(page);
+  await adjust(page).click();
+  await expect(group(page, "Adjust").getByRole("button", { pressed: true })).toHaveText("Scene");
+  await expect(group(page, "Framing").getByRole("button", { pressed: true })).toHaveText("Right");
+  await press(page, "Interface");
+  expect(await rowNames(page)).not.toContain("Wallpaper");
+  await press(page, "Scene");
+  await choose(page, "Framing", "Full");
+  await press(page, "Save");
+  await expect(html(page)).toHaveAttribute("data-scene-frame", "full");
+  await page.getByTitle("Undo theme edit").click();
+  await expect(html(page)).toHaveAttribute("data-scene-frame", "right");
+  expect(JSON.parse((await saved(page))!)[0].layout.frame).toBe("right");
+});
+
+test("a message box approved as solid shows no artwork or glow, in the preview and the chat", async ({
+  page,
+}) => {
+  await start(page);
+  await press(page, "Scene");
+  await choose(page, "Framing", "Left");
+  await press(page, "Interface");
+  await choose(page, "Message box", "Artwork");
+  const before = (locator: Locator, pseudo = "::before") =>
+    locator.evaluate((el, which) => getComputedStyle(el, which).content, pseudo);
+  const sampleBox = sheet(page).locator(".ap-sample-box");
+  await expect(sheet(page).locator(".ap-sample")).not.toHaveAttribute("data-solid");
+  expect(await before(sampleBox)).toBe('""');
+  // The Solid surface is checked as a solid message box, so it stays one.
+  await choose(page, "Surface", "Solid");
+  await expect(sheet(page).locator(".ap-sample")).toHaveAttribute("data-solid");
+  expect(await before(sampleBox)).toBe("none");
+  await press(page, "Save copy");
+  await escapeSettings(page);
+  const box = chat(page).locator(".composer-box");
+  await expect(chat(page).locator(".chat-landscape > .scene-frame")).toBeVisible();
+  expect(await before(box)).toBe("none");
+  expect(await before(box, "::after")).toBe("none");
+  // Back on Glass the artwork shows, until a picture too bright for it makes the box opaque.
+  await appearance(page);
+  await adjust(page).click();
+  await press(page, "Interface");
+  await choose(page, "Surface", "Glass");
+  await press(page, "Save");
+  await escapeSettings(page);
+  await expect(chat(page).locator(".chat-landscape")).not.toHaveAttribute("data-solid");
+  expect(await before(box)).toBe('""');
+  await chat(page)
+    .locator(".chat-landscape")
+    .evaluate((layer) => layer.setAttribute("data-contrast", "opaque"));
+  expect(await before(box)).toBe("none");
+  expect(await before(box, "::after")).toBe("none");
+});
+
+test.describe("the column beside a framed scene", () => {
+  // A 900 px conversation beside the 280 px sidebar.
+  test.use(contextFor({ name: "1180", width: 1180, height: 800 }));
+  test("narrows for side crops and keeps the full 760 px under Full", async ({ page }) => {
+    await start(page);
+    await press(page, "Scene");
+    await choose(page, "Framing", "Left");
+    await press(page, "Save copy");
+    await escapeSettings(page);
+    const inner = chat(page).locator(".transcript-inner");
+    await expect(chat(page).locator(".chat-landscape > .scene-frame")).toBeVisible();
+    const measure = () =>
+      chat(page).evaluate((conversation) => ({
+        width: conversation.clientWidth,
+        max: parseFloat(
+          getComputedStyle(conversation.querySelector(".transcript-inner")!).maxWidth,
+        ),
+      }));
+    const left = await measure();
+    expect(left.width).toBe(900);
+    expect(left.max).toBeCloseTo(0.74 * left.width, 0);
+    await appearance(page);
+    await adjust(page).click();
+    await choose(page, "Framing", "Full");
+    await press(page, "Save");
+    await escapeSettings(page);
+    await expect(page.locator("html")).toHaveAttribute("data-scene-frame", "full");
+    await expect(inner).toHaveCSS("max-width", "760px");
+  });
+});
+
+test("the focused message box keeps its ring under Etched and Luminous edges", async ({ page }) => {
+  await start(page);
+  await press(page, "Scene");
+  await choose(page, "Framing", "Left");
+  await press(page, "Interface");
+  await choose(page, "Edges", "Luminous");
+  await press(page, "Save copy");
+  await escapeSettings(page);
+  const box = chat(page).locator(".composer-box");
+  await expect(box).toHaveCSS("box-shadow", /0px 2px 23px/);
+  await chat(page).locator(".composer-input").focus();
+  await expect(box).toHaveCSS("box-shadow", /0px 0px 0px 2px inset/);
+});
+
+const PHONE = SIZES.find((size) => size.name === "phone")!;
+
+/** The glow's own fade, run to its end rather than waited for. */
+const finishGlow = (page: Page) =>
+  page.evaluate(() => {
+    for (const animation of document.getAnimations()) {
+      const effect = animation.effect as KeyframeEffect | null;
+      if (effect?.pseudoElement === "::after" && effect.target?.classList.contains("composer-box"))
+        animation.finish();
+    }
+  });
+
+test.describe("the message box glow", () => {
+  test.use(contextFor(PHONE));
+  for (const rate of [6, 30])
+    test(`fades in on opacity alone at ${rate}x, and holds still under reduced motion`, async ({
+      page,
+    }) => {
+      await start(page);
+      await press(page, "Scene");
+      await choose(page, "Framing", "Left");
+      await press(page, "Interface");
+      await choose(page, "Message box", "Glow");
+      await expect(sheet(page).getByRole("button", { name: "Save copy" })).toBeInViewport();
+      expect(await sheet(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await press(page, "Save copy");
+      await escapeSettings(page);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      const input = chat(page).locator(".composer-input");
+      const glow = () =>
+        page.evaluate(() =>
+          document.getAnimations().flatMap((animation) => {
+            const effect = animation.effect as KeyframeEffect | null;
+            if (effect?.pseudoElement !== "::after") return [];
+            if (!effect.target?.classList.contains("composer-box")) return [];
+            const timing = effect.getComputedTiming();
+            return [
+              {
+                property: (animation as CSSTransition).transitionProperty,
+                duration: timing.duration,
+                frames: effect.getKeyframes().map((frame) => Object.keys(frame).sort()),
+              },
+            ];
+          }),
+        );
+      await input.focus();
+      expect(await glow()).toEqual([
+        {
+          property: "opacity",
+          duration: 400,
+          frames: [
+            ["composite", "computedOffset", "easing", "offset", "opacity"],
+            ["composite", "computedOffset", "easing", "offset", "opacity"],
+          ],
+        },
+      ]);
+      await finishGlow(page);
+      expect(
+        await chat(page)
+          .locator(".composer-box")
+          .evaluate((el) => getComputedStyle(el, "::after").opacity),
+      ).toBe("1");
+      await input.blur();
+      await finishGlow(page);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await input.focus();
+      expect(await glow()).toEqual([]);
+      expect(
+        await chat(page)
+          .locator(".composer-box")
+          .evaluate((el) => getComputedStyle(el, "::after").opacity),
+      ).toBe("1");
+    });
+});
+
+const RECORDS: [Size, Theme][] = [
+  [SIZES.find((size) => size.name === "1440")!, "dark"],
+  [SIZES.find((size) => size.name === "1440")!, "light"],
+  [PHONE, "dark"],
+];
+for (const [size, theme] of RECORDS)
+  test.describe(`Adjust's scene tabs at ${size.name}, ${theme}`, () => {
+    test.use(contextFor(size, theme));
+    test(`the Scene and Interface tabs with a framed preview, ${theme}`, async ({ page }) => {
+      await start(page, theme);
+      await press(page, "Scene");
+      await choose(page, "Framing", "Left");
+      await choose(page, "Composition", "Wide");
+      await sheet(page).getByText("Fine-tune the crop").click();
+      const dialog = sheet(page);
+      await expect(dialog.locator(".ap-sample .scene-frame")).toBeVisible();
+      await expect(dialog.getByRole("slider", { name: "Vertical focus" })).toBeVisible();
+      await opened(dialog);
+      await picture(dialog, `adjust-scene-${theme}-${size.name}.png`);
+      await press(page, "Interface");
+      await choose(page, "Edges", "Etched");
+      await expect(group(page, "Edges").getByRole("button", { pressed: true })).toHaveText(
+        "Etched",
+      );
+      await expect(dialog.getByRole("combobox", { name: "Motif" })).toBeVisible();
+      // Back to the top of the list, where the tab opens.
+      await dialog.locator(".ap-adjust-scroll").evaluate((el) => el.scrollTo({ top: 0 }));
+      await expect(group(page, "Typeface")).toBeInViewport();
+      await picture(dialog, `adjust-interface-${theme}-${size.name}.png`);
+    });
+  });

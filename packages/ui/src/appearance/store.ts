@@ -36,9 +36,11 @@ import {
   DEFAULT_LOOK,
   LOOK_FIELDS,
   themeSettings,
+  type Layout,
   type Look,
   type ThemeSettings,
 } from "./theme-settings.ts";
+import { styleLayout } from "./layout.ts";
 import { DEFAULT_THEME_ID, THEMES, type Theme } from "./themes.ts";
 import { checkScene, hasScene } from "./scene.ts";
 
@@ -329,7 +331,7 @@ export function createAppearanceStore(host: AppearanceHost) {
   let given: string | null = null;
   let stopSystem: (() => void) | null = null;
   /** A theme painted over the one in use while it is made; nothing of it is kept. */
-  let lookDraft: { look: Look; revision: number } | null = null;
+  let lookDraft: { look: Look; layout: Layout | undefined; revision: number } | null = null;
   let preview: { theme: Theme; side: Mode } | null = null;
   /**
    * The picks made in this window, oldest first, each undone in turn. Anything else that changes
@@ -468,17 +470,16 @@ export function createAppearanceStore(host: AppearanceHost) {
     return tokensFor(at, side)["--bg"] ?? DEFAULT_BACKGROUND[side];
   }
 
-  function paintLook(dataset: Record<string, string | undefined>, theme: Theme) {
-    const draft = lookDraft?.revision === themeRevision ? lookDraft.look : null;
-    const look =
-      read().extended && (draft || theme.wallpaper || hasScene(theme))
-        ? (draft ?? theme.look ?? DEFAULT_LOOK)
-        : null;
+  function paintLook(root: NonNullable<ReturnType<AppearanceHost["root"]>>, theme: Theme) {
+    const draft = lookDraft?.revision === themeRevision ? lookDraft : null;
+    const shown = read().extended && (draft || theme.wallpaper || hasScene(theme));
+    const look = shown ? (draft?.look ?? theme.look ?? DEFAULT_LOOK) : null;
     for (const field of LOOK_FIELDS) {
       const key = "look" + field[0]!.toUpperCase() + field.slice(1);
-      if (look) dataset[key] = look[field];
-      else delete dataset[key];
+      if (look) root.dataset[key] = look[field];
+      else delete root.dataset[key];
     }
+    styleLayout(root, shown ? ((draft ? draft.layout : theme.layout) ?? null) : null);
   }
 
   function paint() {
@@ -497,7 +498,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     root.dataset.theme = preview ? side : at.mode;
     root.dataset.palette = preview ? "preview" : theme.id;
     root.dataset.sidebarPictures = at.sidebarPictures;
-    paintLook(root.dataset, theme);
+    paintLook(root, theme);
     if (at.bubbles === "neutral") root.dataset.bubbles = "neutral";
     else delete root.dataset.bubbles;
     // A preview is not what the window opens on.
@@ -1145,15 +1146,16 @@ export function createAppearanceStore(host: AppearanceHost) {
     uniqueName,
     saveTheme,
     // A trial changes only the presentation, never the selection, Undo list or storage.
-    previewLook(look: Look | null, revision = themeRevision) {
-      lookDraft = look ? { look, revision } : null;
+    previewLook(look: Look | null, revision = themeRevision, layout?: Layout) {
+      lookDraft = look ? { look, layout, revision } : null;
       const root = host.root();
-      if (root) paintLook(root.dataset, themeOf(read(), shownMode()));
+      if (root) paintLook(root, themeOf(read(), shownMode()));
     },
     adjustTheme(
       look: Look,
       revision: number,
       wallpaperContrast?: ArtContrast,
+      layout?: Layout,
     ): KeptTheme | Refusal {
       follow(STAMP_KEY);
       if (themeRevision !== revision || !read().extended) return { refused: SELECTION_CHANGED };
@@ -1168,7 +1170,12 @@ export function createAppearanceStore(host: AppearanceHost) {
             scene: landscape(theme, side).scene,
           };
       return saveTheme(
-        { ...copy, look, ...(theme.wallpaper && wallpaperContrast ? { wallpaperContrast } : {}) },
+        {
+          ...copy,
+          look,
+          ...(layout ? { layout } : {}),
+          ...(theme.wallpaper && wallpaperContrast ? { wallpaperContrast } : {}),
+        },
         side,
         "adjust",
       );
