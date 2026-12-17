@@ -928,13 +928,14 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   { version: 51, sql: "ALTER TABLE messages ADD COLUMN quotes_json TEXT;" },
   {
-    version: 52,
+    version: 53,
     // Each attempt to start a turn's work, so a start finds after any restart whether the turn's
     // input never went to its agent, went, or was taken. `phase`: `queued` (put back by a restart,
     // not begun), `claimed` (begun, its input not yet given), `sending` (written, flushed, before
     // the input goes), `accepted` (the agent answered on it), `ended`. `recovered_at` is set on an
     // attempt a restart put back. The first attempt's `started_at` is when the turn's time limit
-    // counts from; `subscription_id`, `model` and `folder` are what it began on.
+    // counts from; `subscription_id`, `model` and `folder` (a digest of its path, never the path)
+    // are what it began on.
     sql: `
       CREATE TABLE turn_attempts (
         turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,

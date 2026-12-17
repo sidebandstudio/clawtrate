@@ -1277,12 +1277,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.model = choice.model;
     // The subscription is kept on the turn as it begins: what it reports, and how it ends, are
     // that subscription's, whatever the bot runs on later. So are its model and folder, which a
-    // restart's attempt must still be on.
+    // restart's attempt must still be on: the folder by a digest of its path, as no path goes in
+    // an event.
     const on = {
       turnId: turn.id,
       subscriptionId: subscription,
       ...(choice.model === undefined ? {} : { model: choice.model }),
-      folder: bot.folder,
+      folder: createHash("sha256").update(bot.folder).digest("hex").slice(0, 32),
     };
     const begun = resuming
       ? mustCommit(turn.taskId, `${turn.prefix}:${++turn.count}`, "turn.resume", on)

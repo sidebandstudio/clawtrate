@@ -4,7 +4,7 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
-/** Turns' attempts weren't kept before migration 52. Each earlier record builds on this one. */
+/** Turns' attempts weren't kept before migration 53. Each earlier record builds on this one. */
 export const BEFORE_TURN_ATTEMPTS = "DROP TABLE turn_attempts;";
 /** A record from the release before the last migration: undoes that migration alone. */
 export const BEFORE_LAST_MIGRATION = BEFORE_TURN_ATTEMPTS;
