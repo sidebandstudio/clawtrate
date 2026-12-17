@@ -8,6 +8,7 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./computer": "./src/computer.ts",
     "./wire": "./src/wire/frames.ts",
     "./version": "./src/version.ts"
   },

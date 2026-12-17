@@ -3,6 +3,7 @@
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
 import type { HelpSubject } from "./diagnostics-bot.ts";
+import type { StatePatch } from "./state-patch.ts";
 import type { LateChoice } from "./late-questions.ts";
 import { MAX_QUOTES, MAX_QUOTE_CHARS, type ReplyQuote } from "./quotes.ts";
 import { asRecord } from "./mapping.ts";
@@ -113,7 +114,12 @@ import {
   MAX_PHONE_CODE_ID_CHARS,
 } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
-import { ASK_AGENT_PROMPT_MAX_CHARS, ASK_AGENT_SCHEMA_MAX_CHARS } from "./types.ts";
+import {
+  ASK_AGENT_PROMPT_MAX_CHARS,
+  ASK_AGENT_SCHEMA_MAX_CHARS,
+  ASK_IMAGE_CHARS,
+  ASK_IMAGE_COUNT,
+} from "./types.ts";
 import type {
   AgentAskEnd,
   AskableSubscriptions,
@@ -674,7 +680,11 @@ export type BridgeCommand =
    */
   | {
       type: "askAgent";
+      /** A separate artwork request on a subscription offering ChatGPT plan generation. */
+      illustration?: true;
       wait?: "short" | "long";
+      /** PNG previews in the order shown, as base64 without a URL or file name. */
+      images?: string[];
       subscription: string;
       model: string;
       /** One of the levels the model lists; left out, the agent uses its own. */
@@ -1646,6 +1656,12 @@ export type HostInfo = {
 /** Where an install's OpenClaw gateway ran: this computer, or the host its saved address names. */
 export type GatewayBefore = { at: "here" } | { at: "host"; host: string };
 
+/**
+ * A moment the trackpad can be felt at, on a Mac: a step along a scale or a row passing a place
+ * (`align`), a row taken up (`lift`) or let go into its new place (`return`), and a choice confirmed.
+ */
+export type HapticKind = "align" | "lift" | "return" | "confirm";
+
 /** Renderer-side view of the bridge, implemented over IPC or a WebSocket. */
 export type ClawtrateBridge = {
   readonly desktopUpdates: DesktopUpdates;
@@ -1716,6 +1732,11 @@ export type ClawtrateBridge = {
    * the web preview and the iPhone app.
    */
   notifications?: DesktopNotifications;
+  /**
+   * Trackpad feedback for a moment, by its kind alone: the desktop host on a Mac, which gives it
+   * only to the window in front and never in quick succession. Absent everywhere else.
+   */
+  haptic?(kind: HapticKind): void;
 };
 
 /**
@@ -1751,10 +1772,18 @@ export const START_REF = /^[0-9a-f]{32}$/;
  */
 export const MAX_UNRESOLVED_STARTS = 3;
 
+/**
+ * The query parameter a viewer adds to its bridge socket's URL (`?patches=1`) to take each update
+ * after the hello as a `patch` against the last state it was sent. A viewer without it, as every
+ * release before patches, gets each update as a whole `state`, after a reconnect too.
+ */
+export const BRIDGE_PATCHES_PARAM = "patches";
+
 /** Messages a web host sends over its bridge socket. */
 export type BridgeServerMessage =
   | { type: "hello"; info: HostInfo; state: ClawtrateState }
   | { type: "state"; state: ClawtrateState }
+  | { type: "patch"; patch: StatePatch }
   | { type: "result"; id: string; ok: true; value?: unknown }
   /**
    * `taskId`: the one task the command named that its refusal is for (`refusedTaskId`); with it,
@@ -2807,7 +2836,30 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "updateEngine":
       return command.now === true ? { type: command.type, now: true } : { type: command.type };
     case "askAgent": {
-      const { schema, wait, effort } = command;
+      const { schema, wait, effort, images, illustration } = command;
+      if (
+        illustration !== undefined &&
+        (illustration !== true ||
+          schema !== undefined ||
+          wait !== "long" ||
+          typeof command.prompt !== "string" ||
+          command.prompt.length > 4800)
+      )
+        throw new Error("invalid illustration request");
+      if (images !== undefined) {
+        if (!Array.isArray(images) || !images.length || images.length > ASK_IMAGE_COUNT)
+          throw new Error("invalid image count");
+        const limit = Math.floor(ASK_IMAGE_CHARS / images.length);
+        for (const image of images) {
+          if (
+            typeof image !== "string" ||
+            image.length > limit ||
+            image.length % 4 ||
+            !/^iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/.test(image)
+          )
+            throw new Error("invalid image preview");
+        }
+      }
       if (wait !== undefined && wait !== "short" && wait !== "long")
         throw new Error("invalid wait");
       if (
@@ -2820,11 +2872,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         throw new Error("invalid shape");
       return {
         type: "askAgent",
+        ...(illustration ? { illustration: true as const } : {}),
         ...(wait === undefined ? {} : { wait }),
         subscription: id(command.subscription, "subscription"),
         model: id(command.model, "model"),
         ...(effort === undefined ? {} : { effort: id(effort, "effort") }),
         prompt: shortText(command.prompt, ASK_AGENT_PROMPT_MAX_CHARS, "question"),
+        ...(images === undefined ? {} : { images: [...images] }),
         ...(schema === undefined
           ? {}
           : { schema: JSON.parse(JSON.stringify(schema)) as Record<string, unknown> }),

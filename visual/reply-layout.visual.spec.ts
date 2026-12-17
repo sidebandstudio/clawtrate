@@ -175,6 +175,9 @@ test.describe("F-065: plain fenced blocks wrap only between words at phone width
     const measured = await block.locator("pre code").evaluate((code, command) => {
       const pre = code.parentElement!;
       const words = command.split(" ");
+      const copy = pre.parentElement!.querySelector("button")!;
+      const textRight =
+        pre.getBoundingClientRect().right - parseFloat(getComputedStyle(pre).paddingRight);
       // Walk text nodes and measure every non-space word's line tops.
       const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
       const runs: Array<{ node: Text; start: number; end: number }> = [];
@@ -208,6 +211,7 @@ test.describe("F-065: plain fenced blocks wrap only between words at phone width
       });
       return {
         full,
+        copyGap: copy.getBoundingClientRect().left - textRight,
         scrollWidth: pre.scrollWidth,
         clientWidth: pre.clientWidth,
         wordLines,
@@ -215,6 +219,7 @@ test.describe("F-065: plain fenced blocks wrap only between words at phone width
     }, COMMAND);
 
     expect(measured.full).toBe(COMMAND);
+    expect(measured.copyGap).toBeGreaterThanOrEqual(0);
     expect(measured.scrollWidth).toBeLessThanOrEqual(measured.clientWidth);
     for (const entry of measured.wordLines) {
       expect(entry, `word "${entry.word}" broke across lines`).toEqual({

@@ -71,8 +71,6 @@ export type SidebarState = {
   prefs: SidebarPrefs | null;
 };
 
-export const initialSidebar: SidebarState = { status: "unknown", prefs: null };
-
 /** Reorder just these visible bots in their existing group. Other groups keep their places. */
 export type SidebarOrderGroup = {
   /** Omitted for pinned bots, null for the main list, or the section name. */

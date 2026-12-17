@@ -18,6 +18,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
+import { haptic } from "../haptics.ts";
 import { ChevronIcon, ClockIcon, CloseIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { Note } from "../bots/parts.tsx";
@@ -754,15 +755,16 @@ export function Editor({
                 type="button"
                 aria-pressed={draft.days.includes(day)}
                 aria-label={DAY_NAMES[day]}
-                onClick={() =>
+                onClick={() => {
                   set({
                     days: weekly
                       ? [day]
                       : draft.days.includes(day)
                         ? draft.days.filter((each) => each !== day)
                         : [...draft.days, day],
-                  })
-                }
+                  });
+                  haptic("align");
+                }}
               >
                 {label.slice(0, 2)}
               </button>

@@ -221,7 +221,8 @@ function whoOf(record: EngineRecord, botId: string, message: Message): string {
     const name = record.view((state) => state.checkIn(id))?.name;
     return name === undefined ? "Your check-in" : `Your check-in "${name}"`;
   }
-  const bot = record.shell().bots.find((each) => each.id === message.fromBot);
+  const fromBot = message.fromBot;
+  const bot = record.view((state) => state.bot(fromBot));
   return bot === undefined ? "A bot since removed" : `The bot ${bot.name}`;
 }
 
@@ -343,7 +344,7 @@ export function briefHandoff(
   const fromTask = reply ? message.fromTask : task?.startedBy?.taskId;
   if (fromTask === undefined || task === undefined) return undefined;
   if (!reply && task.startedBy?.botId !== sender) return undefined;
-  const name = record.shell().bots.find((each) => each.id === sender)?.name;
+  const name = record.view((state) => state.bot(sender))?.name;
   const title = record.view((state) => state.task(fromTask))?.title ?? "";
   const intro = (reply ? replyIntro : briefIntro)(name, title, fromTask, input.readTask);
   const handoff = buildHandoff({
@@ -384,7 +385,7 @@ export function lateRepliesHandoff(
   record: EngineRecord,
   input: { replies: readonly Message[]; timeZone: string },
 ): string | undefined {
-  const { bots } = record.shell();
+  const bots = record.view((state) => state.bots());
   return buildHandoff({
     intro: LATE_REPLIES_INTRO,
     entries: input.replies.map((message) => ({

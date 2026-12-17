@@ -3782,21 +3782,6 @@ export function timedAppLog(
  */
 export const CONNECT_FAILED_WARNING = "[core] connection attempt failed: WebSocket error";
 
-/**
- * Fails unless `log`, a read of the app's log for a token, holds `warning`, which `cause` is
- * expected to have made the app write.
- */
-export function expectWarning(log: string, warning: string, cause: string): void {
-  const message = `[com.facebook.react.log:javascript] ${warning}`;
-  if (
-    log
-      .split("\n")
-      .some((line) => /^\S+ \S+\s+I\s+Clawtrate\[/.test(line) && line.endsWith(message))
-  )
-    return;
-  throw new Error(`The app log is missing the expected Info warning from ${cause}: "${warning}".`);
-}
-
 /** Check the whole log without putting its contents or the token in a failing test report. */
 export function expectNoLogTokens(log: string, ...tokens: string[]): void {
   if (tokens.some((token) => log.includes(token)))

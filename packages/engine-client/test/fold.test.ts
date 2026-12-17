@@ -15,6 +15,7 @@ import {
 } from "@clawtrate/core";
 import {
   MAX_MESSAGE_COMMAND_ID_CHARS,
+  MAX_ENGINE_TITLE_CHARS,
   MAX_STARTED_TASK_ID_CHARS,
   RESTARTED_LINE,
   type AgentRequest,
@@ -178,6 +179,55 @@ describe("the task record", () => {
       ["i2", undefined],
       ["i3", undefined],
       ["i4", undefined],
+    ]);
+  });
+
+  it("keeps the engine's own call and its title on an item as the engine said them, the first holding", () => {
+    const began = [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+    ];
+    const call = (itemId: string, status: string, more: Record<string, unknown> = {}) =>
+      event("item.changed", {
+        turnId: "u1",
+        itemId,
+        kind: "tool_call",
+        status,
+        title: "clawtrate: read_task",
+        ...more,
+      });
+    const record = applyEvents(empty, [
+      ...began,
+      // Marked while it runs, its title once done; a later change that says nothing keeps both.
+      call("i1", "running", { engineTool: "read_task" }),
+      call("i1", "completed", { engineTool: "read_task", engineTitle: "Harbour notes" }),
+      call("i1", "completed"),
+      // Another tool, or another title, for an item already marked: the first holds.
+      call("i1", "completed", { engineTool: "send_file", engineTitle: "Other" }),
+      // Not the engine's: nothing says so, whatever it is called.
+      call("i2", "completed"),
+      // A title with no tool, a tool that is no name of the engine's, a title too long.
+      call("i3", "completed", { engineTitle: "Harbour notes" }),
+      call("i4", "completed", { engineTool: "Read Task", engineTitle: "Harbour notes" }),
+      call("i5", "completed", {
+        engineTool: "read_task",
+        engineTitle: "x".repeat(MAX_ENGINE_TITLE_CHARS + 1),
+      }),
+    ]);
+    expect(
+      record.items.map(({ id, engineTool, engineTitle }) => [id, engineTool, engineTitle]),
+    ).toEqual([
+      ["i1", "read_task", "Harbour notes"],
+      ["i2", undefined, undefined],
+      ["i3", undefined, undefined],
+      ["i4", undefined, undefined],
+      ["i5", "read_task", undefined],
     ]);
   });
 

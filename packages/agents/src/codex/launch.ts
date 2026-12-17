@@ -274,7 +274,7 @@ export const CODEX_NO_TOOLS: readonly string[] = [
 /**
  * One `codex exec` that answers a question, as `codexNameCall` asks for a name, on the model the
  * person chose at the requested effort or its own default. Each tool is off (`CODEX_NO_TOOLS`)
- * on top of the read-only sandbox: it answers from the prompt alone.
+ * on top of the read-only sandbox: it answers from the prompt and any attached previews.
  */
 export function codexAskCall(
   input: AskOnceInput,
@@ -282,8 +282,79 @@ export function codexAskCall(
   codexPath?: string,
   host: LaunchHost = THIS_HOST,
 ): ProgramCall {
-  const args = codexExecArgs(toolServers, input, ["--json", ...CODEX_NO_TOOLS]);
-  return codexCall(args, input, askPrompt(input.prompt, input.schema), codexPath, host);
+  const args = codexExecArgs(toolServers, input, [
+    "--json",
+    ...CODEX_NO_TOOLS,
+    "-c",
+    "features.image_generation=false",
+    ...(input.images ?? []).flatMap((_, index) => ["--image", previewName(index)]),
+  ]);
+  return codexCall(
+    args,
+    input,
+    askPrompt(input.prompt, input.schema, input.images),
+    codexPath,
+    host,
+  );
+}
+
+/** Relative to the engine's private, temporary question folder. */
+export const previewName = (index: number) => "preview-" + (index + 1) + ".png";
+
+const NO_HOOKS = ["-c", "features.codex_hooks=false", "-c", "features.hooks=false"];
+
+/** Keep the same tool servers and plugins off on both kinds of question. */
+function noExtensions(toolServers: readonly string[]) {
+  const table = toolServers.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",");
+  return [
+    ...(toolServers.length === 0 ? [] : ["-c", `mcp_servers={${table}}`]),
+    ...NO_PLUGINS,
+    // A flag's key is split at each dot and its first "=".
+    ...toolServers
+      .filter((name) => !name.includes(".") && !name.includes("="))
+      .flatMap((name) => ["-c", `mcp_servers.${name}.enabled=false`]),
+  ];
+}
+
+export function imageEnvironment(env: Readonly<Record<string, string>>) {
+  // Only what the program needs to find its installation, subscription home and temp directory.
+  const keys = new Set([
+    "PATH",
+    "HOME",
+    "CODEX_HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "LANG",
+  ]);
+  return Object.fromEntries(
+    Object.keys(env)
+      .filter((name) => keys.has(name.toUpperCase()))
+      .map((name) => [name, env[name]!]),
+  );
+}
+
+export function imageLaunch(input: AskOnceInput, toolServers: string[], path?: string) {
+  return codexProgramLaunch(
+    path ?? "codex",
+    [
+      "app-server",
+      ...noExtensions(toolServers),
+      ...NO_HOOKS,
+      ...CODEX_NO_TOOLS,
+      "-c",
+      'model_provider="openai"',
+      "-c",
+      "features.image_generation=true",
+    ],
+    input,
+  );
 }
 
 /** `codex exec`'s arguments for one call, with `extra` settings ahead of the prompt's `-`. */
@@ -292,15 +363,9 @@ function codexExecArgs(
   { model, effort }: { model?: string; effort?: string },
   extra: readonly string[],
 ): string[] {
-  const table = toolServers.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",");
   return [
     "exec",
-    ...(toolServers.length === 0 ? [] : ["-c", `mcp_servers={${table}}`]),
-    ...NO_PLUGINS,
-    // A flag's key is split at each dot and its first "=".
-    ...toolServers
-      .filter((name) => !name.includes(".") && !name.includes("="))
-      .flatMap((name) => ["-c", `mcp_servers.${name}.enabled=false`]),
+    ...noExtensions(toolServers),
     "--ephemeral",
     "--skip-git-repo-check",
     "-s",
@@ -309,10 +374,7 @@ function codexExecArgs(
     ...(effort === undefined ? [] : ["-c", `model_reasoning_effort=${JSON.stringify(effort)}`]),
     "-c",
     `service_tier="${CODEX_STANDARD_TIER}"`,
-    "-c",
-    "features.codex_hooks=false",
-    "-c",
-    "features.hooks=false",
+    ...NO_HOOKS,
     ...extra,
     "-",
   ];

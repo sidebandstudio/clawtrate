@@ -66,6 +66,8 @@ export interface ClaudeAdapterOptions {
   readonly managedToolServersPath?: string;
   /** Times the look's wait for the models and a session's changes; tests give their own. */
   readonly clock?: Clock;
+  /** Gives each call of the engine's tool its ticket; `CLAUDE_ENGINE_TICKETS` when not given. */
+  readonly engineTickets?: boolean;
   /** The system the look's checks run on; tests give their own. */
   readonly platform?: NodeJS.Platform;
 }
@@ -92,6 +94,7 @@ const CAPABILITIES: AgentCapabilities = {
 export class ClaudeAdapter implements AgentAdapter {
   readonly kind = "claude";
   readonly reportsFirstOutput = true;
+  readonly acceptsAskImages = true;
   readonly #options: ClaudeAdapterOptions;
 
   constructor(options: ClaudeAdapterOptions = {}) {
@@ -109,7 +112,15 @@ export class ClaudeAdapter implements AgentAdapter {
     const log = this.#options.log ?? ((line: string) => console.warn(line));
     const newUuid = this.#options.newUuid ?? randomUUID;
     const clock = this.#options.clock ?? SYSTEM_CLOCK;
-    return new ClaudeSession(input, { executable, run, log, newUuid, clock });
+    const engineTickets = this.#options.engineTickets;
+    return new ClaudeSession(input, {
+      executable,
+      run,
+      log,
+      newUuid,
+      clock,
+      ...(engineTickets === undefined ? {} : { engineTickets }),
+    });
   }
 
   /**
@@ -260,10 +271,10 @@ export class ClaudeAdapter implements AgentAdapter {
 
   /**
    * One print-mode call of the `claude` a session would start, asked once more without
-   * `--no-session-persistence` when its version refuses that flag.
+   * `--no-session-persistence` when its version refuses that flag. Never save a picture.
    */
   async #print(
-    input: Pick<NameTaskInput, "env">,
+    input: Pick<NameTaskInput, "env"> & { images?: readonly string[] },
     signal: AbortSignal,
     call: (
       executable: string,
@@ -284,7 +295,11 @@ export class ClaudeAdapter implements AgentAdapter {
         saveless ? onStart : undefined,
       );
     const result = await run(true);
-    if (result.code !== 0 && result.stderr?.includes(NO_SESSION_PERSISTENCE_REFUSED) === true) {
+    if (
+      !input.images &&
+      result.code !== 0 &&
+      result.stderr?.includes(NO_SESSION_PERSISTENCE_REFUSED) === true
+    ) {
       return run(false);
     }
     return result;

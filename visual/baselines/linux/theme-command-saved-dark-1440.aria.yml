@@ -1,6 +1,4 @@
-- status: Saved Midnight Gold
-- 'button "Undo: saved Midnight Gold"': Undo
-- button "Dismiss"
-- button "Attach files"
-- textbox "Message Otto"
-- button "Send" [disabled]
+- group "You": /theme midnight blue with soft gold accents
+- group "Studio":
+  - status: Created and saved Midnight Gold. Find it in Settings → Appearance.
+  - button "Undo creating Midnight Gold": Undo

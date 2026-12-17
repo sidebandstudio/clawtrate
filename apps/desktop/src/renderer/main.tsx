@@ -1,10 +1,11 @@
-import { App, appearanceStore, BridgeProvider } from "@clawtrate/ui";
+import { App, beginSceneNotices, appearanceStore, BridgeProvider } from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createDesktopBridge } from "./bridge-desktop.ts";
 import { createWebBridge } from "./bridge-web.ts";
 
 async function boot() {
+  beginSceneNotices();
   const root = createRoot(document.getElementById("root")!);
   const api = window.clawtrateHost;
   document.documentElement.dataset.host = api ? "desktop" : "web";

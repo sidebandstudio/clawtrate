@@ -8,7 +8,6 @@ import {
   APP_LOG_TOTAL_MS,
   CONNECT_FAILED_WARNING,
   expectNoLogTokens,
-  expectWarning,
   keepAppWarnings,
   timedAppLog,
   type SimctlResult,
@@ -103,30 +102,6 @@ describe("the token checks' read of the app's log", () => {
         'process == "Clawtrate"',
       ],
     ]);
-  });
-
-  it("has core's warning about the address nothing answered, at Info, so F-001's proof passes", () => {
-    const log = tokenRead([DEFAULT, WARNING]).read();
-    expect(log).toContain(WARNING);
-    expect(() =>
-      expectWarning(log, CONNECT_FAILED_WARNING, "the address nothing answered"),
-    ).not.toThrow();
-  });
-
-  it("fails a read without the warning, saying what it couldn't see", () => {
-    const log = tokenRead([
-      DEFAULT,
-      record("Df", "javascript", CONNECT_FAILED_WARNING),
-      record("I ", "native", CONNECT_FAILED_WARNING),
-      record("I ", "javascript", `${CONNECT_FAILED_WARNING} with extra text`),
-    ]).read();
-    expect(() =>
-      expectWarning(log, CONNECT_FAILED_WARNING, "the address nothing answered"),
-    ).toThrow(
-      new Error(
-        `The app log is missing the expected Info warning from the address nothing answered: "${CONNECT_FAILED_WARNING}".`,
-      ),
-    );
   });
 
   it("fails the check when a token is only in a warning, at Info", () => {

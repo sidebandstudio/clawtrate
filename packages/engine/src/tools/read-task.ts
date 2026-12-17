@@ -66,7 +66,7 @@ export const readTask = defineTool({
     const read = context.record.givenMessages(id, READ_TASK_MESSAGES, before);
     if (read === undefined) return refuse(NOT_A_MARK);
     const { messages, earlier } = read;
-    const { bots } = context.record.shell();
+    const bots = context.record.view((state) => state.bots());
     const whose = (message: Message) => {
       if (message.fromBot === null) return { role: message.role };
       // A bot's own check-in, never the person's words.
@@ -96,6 +96,6 @@ export const readTask = defineTool({
       });
     let from = 0;
     while (from < shown.length && result(from).length > MAX_TOOL_RESULT_CHARS) from += 1;
-    return result(from);
+    return { text: result(from), title: task.title };
   },
 });

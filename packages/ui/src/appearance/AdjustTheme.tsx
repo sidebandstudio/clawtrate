@@ -1,0 +1,225 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
+import { useBridge } from "../bridge.tsx";
+import { haptic } from "../haptics.ts";
+import { CloseIcon, DownloadIcon } from "../icons.tsx";
+import {
+  canKeepLook,
+  changedLook,
+  exportWallpaper,
+  IMAGE_FAILURE,
+  interfaceNames,
+  interfaceValue,
+} from "./adjust.ts";
+import { appearanceStore, SESSION_LINE } from "./store.ts";
+import { DEFAULT_LOOK, LOOK, LOOK_FIELDS } from "./theme-settings.ts";
+import { artStrength } from "./art-contrast.ts";
+import { previewScene, renderWallpaper } from "./scene.ts";
+import { previewWallpaper } from "./wallpaper.ts";
+import "./adjust.css";
+
+export function AdjustTheme({ close }: { close: (line?: string) => void }) {
+  const store = appearanceStore();
+  const bridge = useBridge();
+  const title = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const sample = useRef<HTMLCanvasElement>(null);
+  const [{ theme, mode, revision }] = useState(() => {
+    const revision = store.themeRevision();
+    return { theme: store.shownTheme(), mode: store.shownMode(), revision };
+  });
+  const original = theme.look ?? DEFAULT_LOOK;
+  const [look, setLook] = useState(original);
+  const dirty = changedLook(original, look);
+  const [canKeep, setCanKeep] = useState(true);
+  const [error, setError] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [progress, setProgress] = useState(false);
+  const [picture, setPicture] = useState<
+    ReturnType<typeof renderWallpaper> | Awaited<ReturnType<typeof previewWallpaper>>
+  >();
+  useLayoutEffect(() => {
+    const node = dialog.current!;
+    node.showModal();
+    setCanKeep(canKeepLook());
+    return () => {
+      store.previewLook(null);
+      node.close();
+    };
+  }, [store]);
+  useLayoutEffect(() => store.previewLook(look, revision), [look, revision, store]);
+  useEffect(() => {
+    let active = true;
+    async function prepare() {
+      try {
+        const result = theme.wallpaper
+          ? await previewWallpaper(theme.wallpaper, theme)
+          : renderWallpaper(theme, mode);
+        if (!active) return;
+        if ("canvas" in result && sample.current) {
+          const canvas = sample.current;
+          const context = canvas.getContext("2d");
+          if (!context) throw Error();
+          canvas.width = result.canvas.width;
+          canvas.height = result.canvas.height;
+          context.drawImage(result.canvas, 0, 0);
+        }
+        setPicture(result);
+      } catch {
+        if (active) setPicture({ line: IMAGE_FAILURE });
+      }
+    }
+    void prepare();
+    return () => {
+      active = false;
+    };
+  }, [theme, mode]);
+  useEffect(() => {
+    if (!exporting) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setProgress(true));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [exporting]);
+  const image = picture && "canvas" in picture ? picture : null;
+  function trial() {
+    if (!image) return;
+    if ("bound" in image) return previewScene(image, theme, mode, look);
+    try {
+      const step = image.contrast(look);
+      return {
+        step,
+        line: undefined,
+        solid: step === "opaque" || look.finish === "solid",
+        tint: 0,
+      };
+    } catch (error) {
+      return { line: error instanceof Error ? error.message : IMAGE_FAILURE };
+    }
+  }
+  const check = trial();
+  const style = theme.wallpaper
+    ? { "--picture-strength": artStrength(look, check?.step ?? "opaque") }
+    : { "--scene-tint": (check?.tint ?? 1) * 100 + "%" };
+  const download = async () => {
+    setError("");
+    setExporting(true);
+    const problem = await exportWallpaper(bridge, theme.name, image?.canvas);
+    setProgress(false);
+    setExporting(false);
+    if (problem) setError(problem);
+  };
+  function save() {
+    if (!dirty) return close();
+    if (!check?.step) return;
+    const result = store.adjustTheme(look, revision, theme.wallpaper ? check.step : undefined);
+    if ("refused" in result) return setError(result.refused);
+    haptic("confirm");
+    close(result.kept ? undefined : SESSION_LINE);
+  }
+  const problem = error || check?.line || (picture && !image ? IMAGE_FAILURE : "");
+  return createPortal(
+    <dialog
+      className="ap-adjust"
+      aria-labelledby={title}
+      ref={dialog}
+      onCancel={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }}
+      onClick={(event) => {
+        if (event.target !== event.currentTarget) return;
+        const { left, top, right, bottom } = event.currentTarget.getBoundingClientRect();
+        if (
+          event.clientX < left ||
+          event.clientX > right ||
+          event.clientY < top ||
+          event.clientY > bottom
+        )
+          close();
+      }}
+    >
+      <header>
+        <h3 id={title}>Adjust theme</h3>
+        <button type="button" aria-label="Close without saving" onClick={() => close()}>
+          <CloseIcon />
+        </button>
+      </header>
+      <div className="ap-adjust-scroll">
+        <div
+          className="ap-sample"
+          role="img"
+          aria-label="Conversation preview"
+          data-solid={check?.solid || undefined}
+        >
+          <div
+            className={theme.wallpaper ? "conversation-wallpaper" : "chat-landscape"}
+            aria-hidden="true"
+            style={style as CSSProperties}
+          >
+            <canvas width="900" height="600" ref={sample} />
+          </div>
+          <div className="ap-sample-bot">
+            <i />
+            Marlow
+          </div>
+          <div className="ap-sample-reply">Ready for a first draft?</div>
+          <div className="ap-sample-sent">Let’s see it.</div>
+          <div className="ap-sample-box">
+            Message Marlow<span>↑</span>
+          </div>
+        </div>
+        <div className="ap-adjust-options">
+          {LOOK_FIELDS.map((field) => (
+            <div key={field} className="ap-adjust-row">
+              <span>{interfaceNames[field]}</span>
+              <div role="group" aria-label={interfaceNames[field]}>
+                {LOOK[field].map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={look[field] === value}
+                    onClick={() => {
+                      setLook({ ...look, [field]: value });
+                      haptic("align");
+                      setError("");
+                    }}
+                  >
+                    {interfaceValue(value)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      {problem && <p role="alert">{problem}</p>}
+      <footer>
+        <button
+          type="button"
+          aria-label="Export wallpaper as PNG"
+          title="Export wallpaper as PNG"
+          disabled={exporting || !image}
+          aria-busy={exporting}
+          onClick={() => void download()}
+        >
+          <DownloadIcon />
+          <span>{progress ? "Exporting…" : "Wallpaper"}</span>
+        </button>
+        <button type="button" onClick={() => close()}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="ap-adjust-save"
+          disabled={dirty && !check?.step}
+          onClick={save}
+        >
+          {!dirty ? "Done" : !canKeep ? "Apply" : theme.saved ? "Save" : "Save copy"}
+        </button>
+      </footer>
+    </dialog>,
+    document.body,
+  );
+}
