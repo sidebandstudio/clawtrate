@@ -131,6 +131,7 @@ import {
   removeQuote,
   takeQuotes,
   useQuotes,
+  type HeldQuote,
 } from "../../../../packages/ui/src/quotes.ts";
 import { ArrowUpIcon, CloseIcon } from "./icons.tsx";
 import { Button, secondaryLine, Txt } from "./ui.tsx";
@@ -355,6 +356,7 @@ export function Composer({
     files: readonly Chip[];
     chip: MenuRow | null;
     taskKeys: readonly string[];
+    quotes: readonly HeldQuote[];
     stopNow: boolean;
     as: SendAs;
   };
@@ -687,6 +689,7 @@ export function Composer({
         files: attach.chips,
         chip,
         taskKeys,
+        quotes,
         stopNow,
         as,
       });
@@ -941,6 +944,7 @@ export function Composer({
       released.files === attach.chips &&
       released.chip === chip &&
       released.taskKeys === taskKeys &&
+      released.quotes === quotes &&
       !skill.pendingChip &&
       attach.view.sendReason === null &&
       !sending.current &&

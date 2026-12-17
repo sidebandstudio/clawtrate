@@ -1540,7 +1540,8 @@ export function Chat({
     messageId: string;
     range: { start: number; end: number };
   } | null>(null);
-  const [quoteBack, setQuoteBack] = useState<number | null>(null);
+  // Back's place: a row and how far into it, so history loaded meanwhile above doesn't move it.
+  const [quoteBack, setQuoteBack] = useState<{ key: string; offset: number } | null>(null);
   useEffect(() => {
     if (!marked) return;
     const timer = setTimeout(() => setMarked(null), 2200);
@@ -1554,7 +1555,12 @@ export function Chat({
       return;
     }
     setQuoteStatus(null);
-    setQuoteBack(scrollY.current);
+    const top = scrollY.current + readingTop;
+    const row = laidOut().find((box) => box.y + box.height > top) ?? {
+      key: TRANSCRIPT_START,
+      y: 0,
+    };
+    setQuoteBack({ key: row.key, offset: scrollY.current - row.y });
     setMarked(found);
     target.current = { messageId: found.messageId, said: "Quoted passage" };
     bringTarget();
@@ -2406,7 +2412,8 @@ export function Chat({
               testID="quote-back"
               label={QUOTE_WORDS.back}
               onPress={() => {
-                scroller.current?.scrollTo({ y: quoteBack, animated: true });
+                const box = boxes.current.get(quoteBack.key);
+                scroller.current?.scrollTo({ y: (box?.y ?? 0) + quoteBack.offset, animated: true });
                 setQuoteBack(null);
               }}
             />

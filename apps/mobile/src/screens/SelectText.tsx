@@ -84,7 +84,8 @@ export function SelectText({
     quote && result && result.failure === undefined && selection
       ? passageAt(result.text, selection)
       : null;
-  if (quoting)
+  // Write access lost while the sheet is open: Select Text again, until it is back.
+  if (quoting && quote)
     return (
       <Modal
         supportedOrientations={SHEET_TURNS}
@@ -125,7 +126,7 @@ export function SelectText({
               <View
                 testID="quote-excerpt"
                 accessible
-                accessibilityLabel={`${quote!.bot}: ${quoting.passage.text}`}
+                accessibilityLabel={`${quote.bot}: ${quoting.passage.text}`}
                 style={{
                   borderLeftWidth: 2,
                   borderLeftColor: c["accent-line"],
@@ -133,7 +134,7 @@ export function SelectText({
                 }}
               >
                 <Txt size={S["text-sm"]} weight="medium" color="text-muted">
-                  {quote!.bot}
+                  {quote.bot}
                 </Txt>
                 <Txt size={S["text-sm"]} color="text-muted" numberOfLines={6}>
                   {quoting.passage.text}
@@ -177,7 +178,7 @@ export function SelectText({
                   style={{ minHeight: TOUCH.taskRow }}
                   onPress={() => {
                     if (canUse?.() === false) return;
-                    if (quote!.onAdd(quoting.passage, comment)) onClose();
+                    if (quote.onAdd(quoting.passage, comment)) onClose();
                     else setQuoteNote(QUOTE_WORDS.full);
                   }}
                 />
@@ -191,7 +192,7 @@ export function SelectText({
                       if (canUse?.() === false) return;
                       setQuoteSending(true);
                       setQuoteNote(null);
-                      void quote!.onSend(quoting.passage, comment).then((refused) => {
+                      void quote.onSend(quoting.passage, comment).then((refused) => {
                         setQuoteSending(false);
                         if (refused === null) onClose();
                         else setQuoteNote(refused);

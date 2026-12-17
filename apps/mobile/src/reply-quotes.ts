@@ -31,7 +31,8 @@ export const QUOTE_WORDS = {
 
 /** Where each character of `value` is in `source[start, end)`, or -1 where it can't be found. */
 function aligned(value: string, source: string, start: number, end: number): number[] {
-  if (source.slice(start, end) === value) return Array.from(value, (_, i) => start + i);
+  if (source.slice(start, end) === value)
+    return Array.from({ length: value.length }, (_, i) => start + i);
   // A block quote's "> ", an escape or a list's indent sits between the characters.
   const at: number[] = [];
   let next = start;
@@ -71,7 +72,13 @@ export function replyWords(markdown: string): { words: string; from: number[] } 
       case "tableCell":
       case "code":
         if (words && !words.endsWith("\n")) add("\n", [-1]);
-        if (node.type === "code") add(node.value, aligned(node.value, markdown, start, end));
+        if (node.type === "code") {
+          // A fence's own line, with its language, is not the code's.
+          const body = /[`~]/.test(markdown[start] ?? "")
+            ? markdown.indexOf("\n", start) + 1
+            : start;
+          add(node.value, aligned(node.value, markdown, body, end));
+        }
         break;
       case "break":
         add("\n", [-1]);

@@ -20,6 +20,7 @@ import {
   GATEWAY_CUT_NOTE,
   gatewayStamp,
   sameStamp,
+  unansweredSend,
   WHOLE_READ_TASK_CHANGED,
   type ConnectionState,
   type GatewayStamp,
@@ -503,6 +504,8 @@ export function useMessageActions({
           });
           return null;
         } catch (error) {
+          // Sent with no answer: it stays in the chat on its way, never offered to go twice.
+          if (unansweredSend(error)) return null;
           return refusalWords(error, redact);
         }
       },

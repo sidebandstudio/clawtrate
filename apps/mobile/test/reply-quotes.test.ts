@@ -83,6 +83,16 @@ describe("#3224: a selection in a reply's Markdown", () => {
     );
   });
 
+  it("keeps every character after an emoji, and finds code under its fence's language", () => {
+    const emoji = "😀 hello";
+    expect(passageAt(emoji, select(emoji, "hello"))).toMatchObject({ text: "hello" });
+    const fenced = "```python\npython thing\n```";
+    const start = fenced.indexOf("\n") + 1;
+    expect(passageAt(fenced, { start, end: start + "python".length })).toMatchObject({
+      text: "python",
+    });
+  });
+
   it("quotes nothing from marks or space alone", () => {
     expect(passageAt(REPLY, select(REPLY, "# "))).toBeNull();
     expect(passageAt(REPLY, select(REPLY, "(https://example.test/shed)"))).toBeNull();
@@ -127,14 +137,16 @@ describe("#3224: the composer's quotes", () => {
   });
 
   it("takes them for a send, and brings them back in front when it doesn't go", () => {
-    const taken = takeQuotes(place)!;
-    expect(quotesAt(place)).toEqual([]);
-    addQuote(place, quote("added meanwhile"));
+    const sending: QuotePlace = { gatewayId: "engine-a", taskKey: "task-c" };
+    addQuote(sending, quote("second"));
+    const taken = takeQuotes(sending)!;
+    expect(quotesAt(sending)).toEqual([]);
+    addQuote(sending, quote("added meanwhile"));
     taken.settle(false);
-    expect(quotesAt(place).map((each) => each.text)).toEqual(["second", "added meanwhile"]);
-    const sent = takeQuotes(place)!;
+    expect(quotesAt(sending).map((each) => each.text)).toEqual(["second", "added meanwhile"]);
+    const sent = takeQuotes(sending)!;
     sent.settle(true);
-    expect(quotesAt(place)).toEqual([]);
+    expect(quotesAt(sending)).toEqual([]);
   });
 
   it("holds five at most", () => {
