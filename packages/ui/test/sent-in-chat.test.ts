@@ -355,10 +355,11 @@ describe("a document the bot sent in several formats, as the record says", () =>
     expect(markup.match(/class="icon-button file-pin"/g)).toHaveLength(2);
   });
 
-  it("folds a document sent before today to the row of its first format, with the document's pin", () => {
+  it("draws a document sent before today compactly: its name, a chip per format and one pin, never one file alone", () => {
     const old = transcript([
       item("a", NOW - 3 * 86_400_000, [pdf]),
       item("b", NOW - 3 * 86_400_000 + 1, [word]),
+      item("c", NOW - 60_000, [alike]),
     ]);
     const list = sentList(old, null);
     const markup = renderToStaticMarkup(
@@ -373,8 +374,13 @@ describe("a document the bot sent in several formats, as the record says", () =>
       }),
     );
     expect(markup).not.toContain("file-jacket");
-    expect(markup).toContain('aria-label="trail-report.pdf, sent');
-    expect(markup).not.toContain("trail-report.docx");
-    expect(markup).toContain('aria-label="Unpin Trail report"');
+    expect(markup).toContain('data-compact="true"');
+    expect(markup).toContain(">Trail report</button>");
+    expect(markup).toContain('aria-label="Open trail-report.pdf"');
+    expect(markup).toContain('aria-label="Open trail-report.docx"');
+    expect(markup.match(/aria-label="Unpin Trail report"/g)).toHaveLength(1);
+    // The Word chip carries Word's mark, as the conversation's card does.
+    expect(markup).toContain('data-kind="word"');
+    expect(markup).toContain("1 earlier file");
   });
 });

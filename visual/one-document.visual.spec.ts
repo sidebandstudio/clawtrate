@@ -25,6 +25,7 @@ const ROTA = "artifact_managed_media_d0c0a003-1b2c-4d3e-8f40-5a6b7c8d9e43";
 
 const library = (page: Page) => page.locator("#work-tabpanel-files");
 const report = (page: Page) => library(page).locator('[data-document="document-trail-report"]');
+const guide = (page: Page) => library(page).locator('[data-document="document-ridge-guide"]');
 const pinned = (page: Page) => page.getByTestId("library-pinned");
 const chip = (page: Page, name: string) =>
   library(page).getByRole("button", { name: `Open ${name}`, exact: true });
@@ -77,7 +78,7 @@ for (const [size, theme] of [
     }) => {
       await open(page, theme);
       await expect(report(page).locator(".file-document-name")).toHaveText("Trail report");
-      await expect(report(page).locator(".file-format")).toHaveText(["PDF", "Word"]);
+      await expect(report(page).locator(".file-format-word")).toHaveText(["PDF", "Word"]);
       await expect(
         library(page).getByRole("list", { name: "Today" }).locator(":scope > li"),
       ).toHaveCount(2);
@@ -121,13 +122,19 @@ for (const size of [WIDE, PHONE]) {
     }) => {
       await open(page);
       await filterBy(page, "PDF");
-      await expect(report(page).locator(".file-format")).toHaveText(["PDF"]);
+      await expect(report(page).locator(".file-format-word")).toHaveText(["PDF"]);
+      // Saturday's guide too, by its name, with its PDF chip alone.
+      await expect(guide(page).locator(".file-document-name")).toHaveText("Ridge loop guide");
+      await expect(guide(page).locator(".file-format-word")).toHaveText(["PDF"]);
+      await expect(
+        library(page).getByRole("button", { name: /^ridge-guide\.pdf, sent/ }),
+      ).toHaveCount(0);
       await expect(library(page).getByRole("button", { name: /^crew-rota\.docx/ })).toHaveCount(0);
       await rest(page);
       await expect(page).toHaveScreenshot(`one-document-filter-pdf-dark-${size.name}.png`);
     });
 
-    test("an earlier document folds as the row of its first format; matches its baseline", async ({
+    test("an earlier document folds as one compact row of its name and chips; matches its baseline", async ({
       page,
     }) => {
       await open(page);
@@ -136,14 +143,16 @@ for (const size of [WIDE, PHONE]) {
       await expect(fold).toHaveText("7 earlier files");
       await fold.click();
       const earlier = page.getByTestId("sent-earlier");
-      await expect(earlier.getByRole("button", { name: /^ridge-guide\.pdf, sent/ })).toBeVisible();
-      await expect(earlier.getByRole("button", { name: /^ridge-guide\.docx/ })).toHaveCount(0);
+      await expect(guide(page)).toHaveAttribute("data-compact", "true");
       await expect(
-        earlier.getByRole("button", { name: "Pin Ridge loop guide", exact: true }),
+        guide(page).getByRole("button", { name: "Ridge loop guide", exact: true }),
       ).toBeVisible();
-      await earlier
-        .getByRole("button", { name: /^ridge-guide\.pdf, sent/ })
-        .scrollIntoViewIfNeeded();
+      await expect(guide(page).locator(".file-format-word")).toHaveText(["PDF", "Word"]);
+      await expect(guide(page).getByRole("button", { name: /^Pin / })).toHaveAccessibleName(
+        "Pin Ridge loop guide",
+      );
+      await expect(earlier.getByRole("button", { name: /^ridge-guide\./ })).toHaveCount(0);
+      await guide(page).scrollIntoViewIfNeeded();
       await rest(page);
       await expect(page).toHaveScreenshot(`one-document-earlier-dark-${size.name}.png`);
     });
@@ -152,6 +161,17 @@ for (const size of [WIDE, PHONE]) {
 
 test.describe("one document behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  test("an earlier document's Word copy opens from its chip", async ({ page }) => {
+    await open(page);
+    await library(page)
+      .getByRole("button", { name: /^\d+ earlier files?$/ })
+      .click();
+    await chip(page, "ridge-guide.docx").click();
+    await expect(page.getByTestId("artifact-reader")).toContainText("ridge-guide.docx");
+    await library(page).getByRole("button", { name: /^Back/ }).first().click();
+    await expect(chip(page, "ridge-guide.docx")).toBeFocused();
+  });
 
   test("the row's stops are the name, each chip, then the pin; the cover is none", async ({
     page,
@@ -200,9 +220,9 @@ test.describe("one document behaviour", () => {
     await open(page);
     const search = page.getByRole("searchbox", { name: "Search library" });
     await search.fill("trail report");
-    await expect(report(page).locator(".file-format")).toHaveText(["PDF", "Word"]);
+    await expect(report(page).locator(".file-format-word")).toHaveText(["PDF", "Word"]);
     await search.fill("report.docx");
-    await expect(report(page).locator(".file-format")).toHaveText(["Word"]);
+    await expect(report(page).locator(".file-format-word")).toHaveText(["Word"]);
     await search.fill("rota");
     await expect(report(page)).toHaveCount(0);
     await expect(library(page).getByRole("button", { name: /^crew-rota\.docx/ })).toBeVisible();
@@ -211,7 +231,7 @@ test.describe("one document behaviour", () => {
   test("the Word filter keeps the document with its Word chip and the rota", async ({ page }) => {
     await open(page);
     await filterBy(page, "Word");
-    await expect(report(page).locator(".file-format")).toHaveText(["Word"]);
+    await expect(report(page).locator(".file-format-word")).toHaveText(["Word"]);
     await expect(library(page).getByRole("button", { name: /^crew-rota\.docx/ })).toBeVisible();
   });
 

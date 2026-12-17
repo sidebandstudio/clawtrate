@@ -67,15 +67,12 @@ export function SentFileRow({
   hostReads,
   onOpen,
   pin,
-  pinName,
 }: {
   row: SentRow;
   now: number;
   hostReads: boolean;
   onOpen: (row: SentRow) => void;
   pin?: RowPin | undefined;
-  /** The name its pin says: a document's, when the row stands for a document folded. */
-  pinName?: string | undefined;
 }) {
   const { file, sentAt } = row;
   const time = rowTime(sentAt, now);
@@ -103,8 +100,22 @@ export function SentFileRow({
           {why ? <em>{why}</em> : size}
         </span>
       </button>
-      {pin && <PinButton name={pinName ?? file.name} pin={pin} />}
+      {pin && <PinButton name={file.name} pin={pin} />}
     </li>
+  );
+}
+
+/**
+ * A format's mark on its chip: Word's, as a Word file's card in the conversation draws it; the
+ * kind's icon for any other.
+ */
+function FormatMark({ file }: { file: SentRow["file"] }) {
+  if (kindOf(file.name, file.mimeType) !== "word") return <SentIcon file={file} />;
+  return (
+    <span className="bot-file-icon file-format-mark" data-kind="word" aria-hidden="true">
+      <FileIcon aria-hidden="true" />
+      <b>W</b>
+    </span>
   );
 }
 
@@ -120,7 +131,9 @@ function formatWord(file: SentRow["file"]): string {
 /**
  * A document the bot sent in several formats, as one row: its cover, its name and time, a chip for
  * each format shown, and one pin. The cover and the name open the first format; the cover is not a
- * stop of its own for the keyboard, as the name opens the same.
+ * stop of its own for the keyboard, as the name opens the same. `compact`, for a document sent
+ * before today or among a narrowed list, draws the first format's icon in a file row's tile in
+ * place of the cover, its chips where a file's size line goes.
  */
 export function SentDocumentRow({
   document,
@@ -128,26 +141,32 @@ export function SentDocumentRow({
   onOpen,
   pin,
   cover,
+  compact = false,
 }: {
   document: SentDocument;
   now: number;
   onOpen: (row: SentRow) => void;
   pin?: RowPin | undefined;
   /** The cover drawn from its first PDF, given the icon to show until then. */
-  cover: (icon: ReactNode) => ReactNode;
+  cover?: ((icon: ReactNode) => ReactNode) | undefined;
+  compact?: boolean;
 }) {
   const first = document.shown[0]!;
   const time = rowTime(document.sentAt, now);
   return (
-    <li className="file-item file-document" data-document={document.id}>
+    <li
+      className="file-item file-document"
+      data-document={document.id}
+      data-compact={compact || undefined}
+    >
       <button
         type="button"
-        className="file-jacket"
+        className={compact ? "file-icon file-document-icon" : "file-jacket"}
         tabIndex={-1}
         aria-label={`Preview ${first.file.name}`}
         onClick={() => onOpen(first)}
       >
-        {cover(<SentIcon file={first.file} />)}
+        {compact || !cover ? <SentIcon file={first.file} /> : cover(<SentIcon file={first.file} />)}
       </button>
       <div className="file-document-body">
         <div className="file-document-head">
@@ -174,8 +193,8 @@ export function SentDocumentRow({
                 title={[row.file.name, metaLine(row.file)].filter(Boolean).join(" · ")}
                 onClick={() => onOpen(row)}
               >
-                <SentIcon file={row.file} />
-                {formatWord(row.file)}
+                <FormatMark file={row.file} />
+                <span className="file-format-word">{formatWord(row.file)}</span>
               </button>
             ))}
           </div>
@@ -187,8 +206,8 @@ export function SentDocumentRow({
 }
 
 /**
- * One entry of the Library's list: a file as its row, a document sent today as its own row, and an
- * earlier document folded to the row of its first format, with the document's pin.
+ * One entry of the Library's list: a file as its row, a document sent today as its own row with
+ * its cover, and one sent before today as a compact row of its name and chips.
  */
 export function SentEntryRow({
   entry,
@@ -207,17 +226,6 @@ export function SentEntryRow({
 }) {
   if (!isDocument(entry))
     return <SentFileRow row={entry} now={now} hostReads={hostReads} onOpen={onOpen} pin={pin} />;
-  if (!sameDay(entry.sentAt, now))
-    return (
-      <SentFileRow
-        row={entry.shown[0]!}
-        now={now}
-        hostReads={hostReads}
-        onOpen={onOpen}
-        pin={pin}
-        pinName={entry.name}
-      />
-    );
   return (
     <SentDocumentRow
       document={entry}
@@ -225,6 +233,7 @@ export function SentEntryRow({
       onOpen={onOpen}
       pin={pin}
       cover={(icon) => cover(entry, icon)}
+      compact={!sameDay(entry.sentAt, now)}
     />
   );
 }
