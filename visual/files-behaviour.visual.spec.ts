@@ -142,6 +142,23 @@ test.describe("the Files tab", () => {
     );
   });
 
+  test("F-771: the Workspace row keeps focus when the task's list arrives", async ({ page }) => {
+    await page.addInitScript(() => {
+      (globalThis as { fileListsHeld?: boolean }).fileListsHeld = true;
+    });
+    await openFixture(page, `${FILES}&files=loaded`, "light");
+    const workspace = filesPanel(page).getByRole("button", {
+      name: "Otto's workspace, all files, by folder",
+    });
+    await expect(filesPanel(page).getByLabel("Loading files")).toBeVisible();
+    await workspace.focus();
+    await page.evaluate(() => {
+      (globalThis as { fileListsHeld?: boolean }).fileListsHeld = false;
+    });
+    await listed(page);
+    await expect(workspace).toBeFocused();
+  });
+
   test("F-771: Workspace is one row held at the Library's foot: the folder, its word and the chevron, named in full; the lists scroll above it", async ({
     page,
   }) => {
