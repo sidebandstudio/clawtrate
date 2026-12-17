@@ -91,6 +91,20 @@ it("F-646: enabling Reduce Motion stops a reply reaction and does not replay it"
   expect(face().animate).toBe(true);
 });
 
+it("a stopped reply reaction leaves the face an empty transform list", async () => {
+  await act(async () => {
+    renderer = create(createElement(ChatHeader, props));
+  });
+  await act(async () =>
+    renderer!.update(createElement(ChatHeader, { ...props, reply: "live:run-1" })),
+  );
+  const transform = () =>
+    renderer!.root.find((node) => String(node.type) === "AnimatedView").props.style.transform;
+  expect(transform()).toHaveLength(5);
+  await act(async () => native.listeners.forEach((listen) => listen(true)));
+  expect(transform()).toEqual([]);
+});
+
 it("the header tile draws its creature large on the centre line", async () => {
   await act(async () => {
     renderer = create(createElement(ChatHeader, props));

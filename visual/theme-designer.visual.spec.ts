@@ -406,7 +406,7 @@ for (const [size, theme] of [
       // The page clock stands still from here, so the reveal waits for the check.
       await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
       await ask(card, "midnight blue with soft gold accents");
-      await expect(top.getByRole("status")).toHaveText("Designing theme");
+      await expect(top.getByRole("status")).toHaveText("Designing colors");
       await expect(top.getByRole("timer")).toHaveText("0:00");
       await expect(top.locator("strong")).toHaveText("New theme");
       await expect(card.getByText("Designing…")).toHaveCount(0);
@@ -514,7 +514,7 @@ test.describe("theme designer header 1440 dark, under reduced motion at 6x CPU t
     const top = headerOf(card);
     await trackFrames(page);
     await ask(card, "midnight blue with soft gold accents");
-    await expect(top.getByRole("status")).toHaveText("Designing theme");
+    await expect(top.getByRole("status")).toHaveText("Designing colors");
     await expect(top.getByRole("timer")).toHaveText("0:00");
     await expect(top).toHaveAttribute("data-motion", "still");
     await expect(top.locator("canvas.td-moving")).toHaveCount(0);
@@ -563,7 +563,7 @@ test.describe("theme designer header 1440 dark, leaving Appearance", () => {
     await page.clock.setFixedTime(new Date(NOW.getTime() + 80_000));
     await settings.getByRole("button", { name: "Appearance", exact: true }).click();
     card = page.getByRole("region", { name: "Studio", exact: true });
-    await expect(headerOf(card).getByRole("status")).toHaveText("Designing theme");
+    await expect(headerOf(card).getByRole("status")).toHaveText("Designing colors");
     await expect(headerOf(card).getByRole("timer")).toHaveText("1:20");
 
     // Settings closed and opened again.

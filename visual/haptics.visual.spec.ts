@@ -4,7 +4,14 @@
 // returns once when let go there, and Escape puts it back with no return; ⌘B's fold is a step.
 // Reduced motion keeps every one of them: feedback moves nothing on screen. No picture is taken.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  enableExtended,
+  openFixture,
+  OTTO_DISK,
+  settingsPage,
+  SIZES,
+} from "./fixture.ts";
 import { onEngine } from "./routines-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -48,6 +55,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     test.use({ ...contextFor(WIDE, "dark"), reducedMotion });
 
     test("Adjust steps on every value press and confirms only a changed save", async ({ page }) => {
+      await enableExtended(page);
       await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`);
       await page.keyboard.press("ControlOrMeta+,");
       await settingsPage(page).getByRole("button", { name: "Appearance", exact: true }).click();
@@ -90,6 +98,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     });
 
     test("Extended gives one step in each direction after stopping a design", async ({ page }) => {
+      await enableExtended(page);
       await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`);
       await page.keyboard.press("ControlOrMeta+,");
       await settingsPage(page).getByRole("button", { name: "Appearance", exact: true }).click();
