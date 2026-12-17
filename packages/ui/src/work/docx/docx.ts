@@ -475,6 +475,13 @@ class Builder {
   readonly sectionPages = new Map<Block, number>();
   /** Nothing drawn yet since the document's start or its last new page. */
   private pageTop = true;
+  /** The new page a section ended in the body gives, while nothing has come after it. */
+  private topSection: Block | null = null;
+  /**
+   * A paragraph's own new page that came where only a section's had just begun, by the page it
+   * stands in for: one of the two is kept, as the section starts a page or runs on (`read`).
+   */
+  readonly standIns = new Map<Block, Block>();
   /** The pieces of a paragraph that start where Word last broke a page. */
   private readonly rendered = new Set<Inline[]>();
   /** The paragraph before, in the same body, cell or note: for contextual spacing. */
@@ -533,6 +540,7 @@ class Builder {
       out.push(block);
       list = null;
       this.pageTop = block.kind === "page";
+      this.topSection = null;
     };
     for (const node of elements(container)) {
       if (this.cut) break;
@@ -560,6 +568,7 @@ class Builder {
               }
               place(list.block, piece.level, item, piece.ordered);
               this.pageTop = false;
+              this.topSection = null;
             } else if (piece.kind === "empty") {
               // An empty paragraph is room in Word; it ends no list.
             } else if (this.block()) add(piece);
@@ -572,6 +581,7 @@ class Builder {
             if (this.block()) {
               add(page);
               this.sectionPages.set(page, this.sectPrs.length);
+              this.topSection = page;
             }
           }
           break;
@@ -752,48 +762,56 @@ class Builder {
     const before = direct
       ? isOn(direct)
       : (chain.find((style) => style.pageBefore !== null)?.pageBefore ?? false);
-    // Not again where a page has just begun.
+    // A page this paragraph starts: not again where a page has just begun. Where only a section's
+    // page has, it stands in for that one, which is left out if the section runs on.
     let top = this.pageTop;
-    if (before && this.blocks > 0 && !top) {
-      out.push({ kind: "page", section: this.sectPrs.length });
+    let section = this.topSection;
+    const startPage = (always: boolean) => {
+      const page: Block = { kind: "page", section: this.sectPrs.length };
+      if (always || !top) out.push(page);
+      else if (section) {
+        out.push(page);
+        this.standIns.set(page, section);
+      } else return;
       top = true;
-    }
+      section = null;
+    };
+    if (before && this.blocks > 0) startPage(false);
     const filled = pieces.map((content) =>
       content.some((each) => each.kind !== "text" || each.text.trim() !== ""),
     );
-    // An empty paragraph is a blank line, at the size its paragraph mark gives.
+    // An empty paragraph is a blank line, at the size its paragraph mark gives. Its look is the
+    // paragraph's own, so the next paragraph's contextual spacing still reaches it.
     if (pieces.length === 1 && !filled[0]) {
-      const blank: Look = { ...look };
-      setRun(blank, child(pPr, "w:rPr"), this.look.theme);
-      out.push({
-        kind: "paragraph",
-        content: [],
-        ...(Object.keys(blank).length ? { look: blank } : {}),
-      });
+      setRun(look, child(pPr, "w:rPr"), this.look.theme);
+      out.push({ kind: "paragraph", content: [], ...(Object.keys(look).length ? { look } : {}) });
       return out;
     }
+    // The first and last parts with words: the number and the paragraph's ends belong to them.
+    const first = filled.indexOf(true);
+    const last = filled.lastIndexOf(true);
     pieces.forEach((content, index) => {
-      // Where Word broke a page that has just begun (after a break, a section, a paragraph set to
-      // start one), no other page.
-      if (index > 0 && !(this.rendered.has(content) && top)) {
-        out.push({ kind: "page", section: this.sectPrs.length });
-        top = true;
-      }
+      // A page break always starts a page; where Word broke a page that has just begun (after a
+      // break, a section, a paragraph set to start one), no other.
+      if (index > 0) startPage(!this.rendered.has(content));
       if (!filled[index]) {
         out.push({ kind: "empty" });
         return;
       }
       top = false;
+      section = null;
       // A part of a paragraph a page splits: before the new page, after it, or both.
       const split = {
         ...set,
-        ...(filled.slice(index + 1).some(Boolean) ? { continues: true as const } : {}),
-        ...(filled.slice(0, index).some(Boolean) ? { continued: true as const } : {}),
+        ...(index < last ? { continues: true as const } : {}),
+        ...(index > first ? { continued: true as const } : {}),
       };
       if (heading !== null) {
         const level = Math.min(6, heading) as 1 | 2 | 3 | 4 | 5 | 6;
         const prefix: Inline[] =
-          label?.text && index === 0 ? [{ kind: "text", text: `${label.text} `, marks: {} }] : [];
+          label?.text && index === first
+            ? [{ kind: "text", text: `${label.text} `, marks: {} }]
+            : [];
         out.push({
           kind: "heading",
           level,
@@ -801,7 +819,7 @@ class Builder {
           ...(title ? { title: true as const } : {}),
           ...split,
         });
-      } else if (num && label && index === 0)
+      } else if (num && label && index === first)
         out.push({
           kind: "item",
           numId: num.id,
@@ -879,14 +897,19 @@ class Builder {
           const href = rel?.external ? safeHref(rel.target) : null;
           const inner: Inline[][] = [[]];
           this.inlines(each, marks, inner);
-          const content = inner.flat();
           // A comment opens from a button. Never put that control inside a link.
-          pieces[pieces.length - 1]!.push({
-            kind: "link",
-            href: content.some((piece) => piece.kind === "comment" || piece.kind === "link")
-              ? null
-              : href,
-            content,
+          const safe = !inner
+            .flat()
+            .some((piece) => piece.kind === "comment" || piece.kind === "link");
+          // A link a page splits is a link on each part, as its paragraph is.
+          inner.forEach((content, at) => {
+            if (at > 0) {
+              const next: Inline[] = [];
+              if (this.rendered.has(content)) this.rendered.add(next);
+              pieces.push(next);
+            }
+            if (content.length)
+              pieces[pieces.length - 1]!.push({ kind: "link", href: safe ? href : null, content });
           });
           break;
         }
@@ -1227,9 +1250,12 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
   builder.comments.finish();
   // The last section's settings are the body's own. A section that runs on gives no new page.
   const sectPrs = [...builder.sectPrs, child(body, "w:sectPr")];
+  const starts = (page: Block) => startsPage(sectPrs[builder.sectionPages.get(page) ?? -1]);
   const blocks = walked.filter((block) => {
-    const section = builder.sectionPages.get(block);
-    return section === undefined || startsPage(sectPrs[section]);
+    if (builder.sectionPages.has(block)) return starts(block);
+    // A paragraph's own page where a section's had begun: kept only if the section runs on.
+    const standsFor = builder.standIns.get(block);
+    return standsFor === undefined || !starts(standsFor);
   });
 
   // Notes, numbered in the order the text first refers to them. Each note part has relationships

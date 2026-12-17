@@ -11,6 +11,7 @@ import { DOCX_WORDS } from "../src/work/docx/words.ts";
 import {
   docxFiles,
   essayDocx,
+  item,
   layoutReportDocx,
   longEssayDocx,
   para,
@@ -603,5 +604,110 @@ describe("headers and footers named on the line of what the preview leaves out",
     const doc = await withParts("<w:p/>", para(run("   ")));
     expect(doc.left).toEqual([]);
     expect(DOCX_WORDS.left(doc.left)).toBeNull();
+  });
+});
+
+describe("review: page marks in lists, after sections and in links, and a blank line's spacing", () => {
+  it("keeps a numbered item's number on its first words when a mark starts the item", async () => {
+    const doc = await read(
+      item("one", 2) +
+        item("two", 2).replace("<w:r>", "<w:r><w:lastRenderedPageBreak/>") +
+        item("three", 2),
+    );
+    const lists = doc.blocks.filter((block) => block.kind === "list");
+    expect(
+      lists.flatMap((list) =>
+        list.items.map(
+          (each) =>
+            `${each.label} ${each.content.map((one) => (one.kind === "text" ? one.text : "")).join("")}`,
+        ),
+      ),
+    ).toEqual(["1. one", "2. two", "3. three"]);
+    expect(outline(doc).filter((line) => line.startsWith("page"))).toEqual(["page 0"]);
+  });
+
+  it("keeps a page-start paragraph's own break after a section that runs on, by its setting or Word's mark", async () => {
+    for (const two of [
+      para(run("two"), undefined, "<w:pageBreakBefore/>"),
+      `<w:p>${marked("two")}</w:p>`,
+    ]) {
+      const doc = await read(para(run("one"), undefined, sectPr(12240, 15840, 1440)) + two, {
+        section: sectPr(12240, 15840, 1440, "continuous"),
+      });
+      expect(outline(doc), two).toEqual(["one", "page 1", "two"]);
+      expect(sheetsOf(doc), two).toHaveLength(2);
+    }
+    // After a section that starts a page, still only that one page.
+    for (const two of [
+      para(run("two"), undefined, "<w:pageBreakBefore/>"),
+      `<w:p>${marked("two")}</w:p>`,
+    ]) {
+      const doc = await read(para(run("one"), undefined, sectPr(12240, 15840, 1440)) + two);
+      expect(outline(doc), two).toEqual(["one", "page 1", "two"]);
+    }
+  });
+
+  it("splits a link a page splits, with the link on each part", async () => {
+    const doc = await readDocx(
+      zip(
+        docxFiles({
+          body: para(
+            '<w:hyperlink r:id="rLink">' +
+              run("link before ") +
+              marked("and after") +
+              "</w:hyperlink>",
+          ),
+          rels: [
+            [
+              "rLink",
+              "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink",
+              "https://trails.example/ridge-loop",
+              true,
+            ],
+          ],
+        }),
+      ),
+    );
+    expect(doc.blocks).toEqual([
+      {
+        kind: "paragraph",
+        content: [
+          {
+            kind: "link",
+            href: "https://trails.example/ridge-loop",
+            content: [{ kind: "text", text: "link before ", marks: {} }],
+          },
+        ],
+        continues: true,
+      },
+      { kind: "page", section: 0 },
+      {
+        kind: "paragraph",
+        content: [
+          {
+            kind: "link",
+            href: "https://trails.example/ridge-loop",
+            content: [{ kind: "text", text: "and after", marks: {} }],
+          },
+        ],
+        continued: true,
+      },
+    ]);
+  });
+
+  it("drops a blank line's space toward neighbours of its style under contextual spacing, and keeps the line", async () => {
+    const doc = await read(
+      [
+        para(run("Above"), "Item"),
+        '<w:p><w:pPr><w:pStyle w:val="Item"/></w:pPr></w:p>',
+        para(run("Below"), "Item"),
+      ].join(""),
+      {
+        styles:
+          '<w:style w:type="paragraph" w:styleId="Item"><w:name w:val="Item"/><w:pPr><w:contextualSpacing/><w:spacing w:before="120" w:after="120"/></w:pPr></w:style>',
+      },
+    );
+    expect(doc.blocks.map((block) => block.kind)).toEqual(["paragraph", "paragraph", "paragraph"]);
+    expect(looks(doc)).toEqual([{ before: 6 }, {}, { after: 6 }]);
   });
 });
