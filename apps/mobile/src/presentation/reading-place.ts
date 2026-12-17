@@ -19,7 +19,12 @@ export function readingPlace(rows: readonly RowBox[], scrollY: number): ReadingP
   return row ? { key: row.key, into: scrollY - row.y, height: row.height } : null;
 }
 
-export type Rewrap = { view: number; content: number; place: ReadingPlace | null };
+export type Rewrap = {
+  view: number;
+  content: number;
+  place: ReadingPlace | null;
+  fallback?: boolean;
+};
 
 const sameWidth = (a: number, b: number) => Math.abs(a - b) < 0.5;
 
@@ -33,7 +38,12 @@ export function resized(
 ): Rewrap {
   if (!width || sameWidth(was[part], width)) return was;
   const start = was.view > 0 && sameWidth(was.view, was.content);
-  return { ...was, [part]: width, place: was.place ?? (start ? place : null) };
+  return {
+    ...was,
+    [part]: width,
+    fallback: false,
+    place: was.place ?? (start ? place : null),
+  };
 }
 
 // The content width alone can still describe the previous layout of the row.

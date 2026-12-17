@@ -752,6 +752,18 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
     expect(line().props.numberOfLines).toBe(1);
   });
 
+  it("#3273: an expanded question stays open when its answer row remounts", async () => {
+    const asking = await askedOnEngine();
+    const drawn = await asking.draw();
+    await press(option(drawn, "A"));
+    await settle(() => mine(drawn).length === 2);
+    await press(one(drawn, "question-quote"));
+    await act(async () => drawn.renderer.unmount());
+    const again = await asking.draw({ runtime: drawn.runtime });
+    await settle(() => all(again, "question-quote").length === 1);
+    expect(one(again, "question-quote").props.accessibilityState).toEqual({ expanded: true });
+  });
+
   it("F-113: once the turn ends, your answer stands under its question, after your message and before the bot's reply", async () => {
     const asking = await askedOnEngine();
     const drawn = await asking.draw();
@@ -1391,6 +1403,25 @@ describe("a task's files on iPhone, on the engine", () => {
       expect(transcript().props.maintainScrollAtEnd).toBe(true);
     },
   );
+
+  it("#3273: follows again when the whole reply received behind Task info fits on screen", async () => {
+    const { drawn } = await setup();
+    const transcript = () => one(drawn, "transcript");
+    await act(async () => {
+      transcript().props.onLayout(layout(0, 600));
+      transcript().props.onContentSizeChange(390, 700);
+    });
+    await open(drawn);
+    await act(async () => transcript().props.onContentSizeChange(390, 900));
+    await back(drawn, "chat");
+    await act(async () => transcript().props.onLayout(layout(0, 850)));
+    expect(transcript().props.maintainScrollAtEnd).toBe(false);
+    await act(async () => transcript().props.onLayout(layout(0, 900)));
+    expect(transcript().props.maintainScrollAtEnd).toBe(true);
+    expect(transcript().props.keyboardLiftBehavior).toBe("always");
+    await act(async () => transcript().props.onContentSizeChange(390, 1100));
+    expect(transcript().props.maintainScrollAtEnd).toBe(true);
+  });
 
   it("F-322 F-446: on an engine that lets this phone only read, opens task info, lists the files the task changed, and browses and sorts the bot's folders", async () => {
     native.window = { width: 350, height: 640, fontScale: 2, scale: 3 };

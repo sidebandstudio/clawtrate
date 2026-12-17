@@ -1287,6 +1287,29 @@ describe("F-665: the reader's place on iPhone when the note comes or goes", () =
     expect(chatShown.transcript().props.keyboardLiftBehavior).toBe("always");
   });
 
+  it.each([false, true])(
+    "#3273: corrects the fallback when the folded row measures unless the reader dragged (drag=%s)",
+    (drag) => {
+      const chatShown = onScreen();
+      chatShown.show(loaded);
+      chatShown.scroll(BODY_TOP + 5 * ROW + 46);
+      chatShown.resize(600);
+      chatShown.show(loaded, undefined, 600, false);
+      chatShown.frame();
+      chatShown.scroll(BODY_TOP + 5 * ROW + 46);
+      chatShown.scrollTo.mockClear();
+      if (drag) chatShown.drag();
+      chatShown.show(loaded, undefined, 600);
+      chatShown.show(loaded, undefined, 600);
+      if (drag) expect(chatShown.scrollTo).not.toHaveBeenCalled();
+      else
+        expect(chatShown.scrollTo).toHaveBeenCalledExactlyOnceWith({
+          y: BODY_TOP + 5 * ROW + 23,
+          animated: false,
+        });
+    },
+  );
+
   it("keeps the message being read where it was when the note goes after a retry", () => {
     const chatShown = onScreen();
     chatShown.show(failed);

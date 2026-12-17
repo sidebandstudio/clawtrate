@@ -567,7 +567,12 @@ function RowView({
       const quote = (
         <>
           {row.question !== undefined ? (
-            <QuestionQuote question={row.question} onToggle={toggled} />
+            <QuestionQuote
+              taskKey={taskKey}
+              rowKey={rowKey}
+              question={row.question}
+              onToggle={toggled}
+            />
           ) : (
             row.replyTo && <ReplyQuote reference={row.replyTo} env={actions} />
           )}
@@ -1089,10 +1094,17 @@ export function Chat({
   };
   const [infoReveal, setInfoReveal] = useState<BackReveal | null>(null);
   const obscured = covered || showingInfo;
+  const transcriptFits = contentHeight <= viewHeight - keyboardInset;
   const visible = useRef(!obscured);
   useLayoutEffect(() => {
     visible.current = !obscured;
-  }, [obscured]);
+    // Once the whole reply fits there's no hidden end to drag to.
+    if (!obscured && unseenAt !== null && transcriptFits) {
+      setUnseenAt(null);
+      following.current = openedEvent.current === null;
+      setAtEnd(true);
+    }
+  }, [obscured, unseenAt, transcriptFits]);
   useEffect(() => {
     if (ready && !obscured) onRead(task);
   }, [ready, task, onRead, obscured]);
@@ -1335,6 +1347,7 @@ export function Chat({
   const jump = useRef(0);
   const reached = useRef<string | null>(null);
   const cancelJump = () => {
+    rewrap.current.place = null;
     target.current = null;
     reached.current = null;
     jump.current += 1;
@@ -1394,26 +1407,36 @@ export function Chat({
     scrollY.current = y;
     return true;
   };
+  const measured = (at: Rewrap) => {
+    const box = at.place && boxes.current.get(at.place.key);
+    return box && rewrapped(at, box.width + 2 * S["space-4"]);
+  };
+  const finishResize = (at: Rewrap) => {
+    if (rewrap.current !== at || !at.place) return;
+    const saved = at.place;
+    if (measured(at)) at.place = null;
+    else if (at.fallback) return;
+    else at.fallback = true;
+    restore(saved);
+  };
   const resize = (part: "view" | "content", width: number) => {
     const at = resized(rewrap.current, part, width, following.current ? null : place.current);
     if (at === rewrap.current) return;
     rewrap.current = at;
-    const saved = at.place;
-    if (!saved || !rewrapped(at)) return;
-    const finish = () => {
-      if (rewrap.current !== at || !at.place) return;
-      at.place = null;
-      restore(saved);
-    };
+    if (!at.place || !rewrapped(at)) return;
     // The list places cells after measuring them. Give a late row one more frame,
     // then use its last measurement: a row outside the render window may never report.
-    const box = boxes.current.get(saved.key);
-    if (box && rewrapped(at, box.width + 2 * S["space-4"])) requestAnimationFrame(finish);
+    const finish = () => finishResize(at);
+    if (measured(at)) requestAnimationFrame(finish);
     else requestAnimationFrame(() => requestAnimationFrame(finish));
   };
   const measure = (key: string, event: LayoutChangeEvent) => {
     const { y, width, height } = event.nativeEvent.layout;
     boxes.current.set(key, { y, width, height });
+    // A fallback lets scrolling resume, but the old height only approximated the place.
+    const at = rewrap.current;
+    if (at.fallback && at.place?.key === key && measured(at))
+      requestAnimationFrame(() => finishResize(at));
     look();
     bringIntoView();
     bringTarget();
@@ -1463,7 +1486,10 @@ export function Chat({
   // question card waits its turn.
   useLayoutEffect(() => {
     target.current = at ?? arrive;
-    if (at || arrive) bringCard.current = false;
+    if (at || arrive) {
+      rewrap.current.place = null;
+      bringCard.current = false;
+    }
     bringTarget();
     // A jump still queued for this message goes once another is opened or the chat closes.
     return () => {
@@ -1507,6 +1533,7 @@ export function Chat({
       return;
     }
     setQuoteStatus(null);
+    rewrap.current.place = null;
     const top = scrollY.current + readingTop;
     const row = laidOut().find((box) => box.y + box.height > top) ?? {
       key: TRANSCRIPT_START,
@@ -1568,6 +1595,7 @@ export function Chat({
         const shift = above < 0 ? above : Math.max(0, below);
         const to = Math.max(0, scrollY.current + shift);
         if (to === scrollY.current) return;
+        rewrap.current.place = null;
         void scroller.current?.scrollToOffset({ offset: to, animated: true });
         scrollY.current = to;
       }),
@@ -1654,6 +1682,7 @@ export function Chat({
       setHolding(false);
     }
 
+    rewrap.current.place = null;
     void scroller.current?.scrollToOffset({ offset: y, animated: false });
     scrollY.current = y;
     setAtEnd(end);
@@ -2234,7 +2263,7 @@ export function Chat({
             ) : null
           }
           onScroll={({ nativeEvent }) => {
-            if (showingInfo || rewrap.current.place) return;
+            if (showingInfo || (rewrap.current.place && !rewrap.current.fallback)) return;
             actions.scrolled();
             const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
             // Before the view has its height, nothing says where the reader is.
@@ -2272,7 +2301,6 @@ export function Chat({
             resumeAt.current = undefined;
             // A message opened from Search that hasn't been brought in yet stays where it is.
             cancelJump();
-            rewrap.current.place = null;
             drags.current += 1;
             // With Reduce Motion the ring stays until the reader scrolls.
             if (reduce) setRinged(null);
@@ -2320,7 +2348,7 @@ export function Chat({
             const opened = openedEvent.current;
             requestAnimationFrame(() => {
               if (opened !== null) showOpenedEvent(opened);
-              if (rewrap.current.place) return;
+              if (rewrap.current.place && !rewrap.current.fallback) return;
               place.current = readingPlace(
                 laidOut(),
                 scrollY.current > 0 ? scrollY.current + readingTop : scrollY.current,
@@ -2334,19 +2362,15 @@ export function Chat({
           }}
         />
         {/* Beside the card the run waits on, the pill only says so again, over its choices (#3222). */}
-        {hasMessages &&
-          !atEnd &&
-          !cardOnScreen &&
-          contentHeight > viewHeight - keyboardInset &&
-          quoteBack === null && (
-            <JumpToLatest
-              phrase={running?.kind === "running" ? running.text : null}
-              onPress={toEnd}
-              compact={tightChat}
-              onHeight={setJumpHeight}
-              footGap={footGap}
-            />
-          )}
+        {hasMessages && !atEnd && !cardOnScreen && !transcriptFits && quoteBack === null && (
+          <JumpToLatest
+            phrase={running?.kind === "running" ? running.text : null}
+            onPress={toEnd}
+            compact={tightChat}
+            onHeight={setJumpHeight}
+            footGap={footGap}
+          />
+        )}
         {quoteBack !== null && (
           <KeyboardStickyView
             offset={{ opened: footGap }}
