@@ -63,7 +63,7 @@
       </BuildableProductRunnable>
       <CommandLineArguments>
          <CommandLineArgument
-            argument = "-paired"
+            argument = "-standInCore"
             isEnabled = "YES">
          </CommandLineArgument>
       </CommandLineArguments>

@@ -3,8 +3,9 @@ import SwiftUI
 
 @main
 struct ClawtrateApp: App {
-  // shortcut: the app runs on the stand-in until BridgeCore is wired in, the next step of #3251.
-  @State private var core = StandInCore(paired: CommandLine.arguments.contains("-paired"))
+  // shortcut: every launch runs on the stand-in until BridgeCore is wired in, the next step of
+  // #3251. Then `-standInCore`, which the scheme's Run and the checks pass, will choose it.
+  @State private var core = StandInCore(paired: !CommandLine.arguments.contains("-unpaired"))
 
   init() {
     Theme.registerFonts()

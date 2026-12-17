@@ -12,7 +12,7 @@ final class ClawtrateUITests: XCTestCase {
 
   private func launch(paired: Bool = true) -> XCUIApplication {
     let app = XCUIApplication()
-    if paired { app.launchArguments = ["-paired"] }
+    app.launchArguments = paired ? ["-standInCore"] : ["-standInCore", "-unpaired"]
     app.launch()
     return app
   }
