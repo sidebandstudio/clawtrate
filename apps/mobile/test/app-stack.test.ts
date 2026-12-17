@@ -496,6 +496,19 @@ describe("#3272: screens on the system's stack", () => {
     expect(host(root, "Chat").map((chat) => chat.props.name)).toEqual([mainKey]);
   });
 
+  it("goes Back to a just-created chat from a Messaged task's link to it, kept where it was", async () => {
+    const { root } = await shell();
+    await press(shown(root, "Home"), "onNew");
+    await act(async () => shown(root, "NewTask").props.onCreated(first.key));
+    const place = shown(root, "Chat").props.place;
+    await press(shown(root, "Chat"));
+    expect(shown(root, "Chat").props.name).toBe(second.key);
+    await press(shown(root, "Chat"), "onOpenFirst");
+    expect(shown(root, "Chat").props.name).toBe(first.key);
+    expect(shown(root, "Chat").props.place).toBe(place);
+    expect(host(root, "Chat").map((chat) => chat.props.name)).toEqual([mainKey, first.key]);
+  });
+
   it("drops a chat whose task the engine no longer lists, wherever it is on the stack", async () => {
     const renderer = await shell();
     const { root } = renderer;

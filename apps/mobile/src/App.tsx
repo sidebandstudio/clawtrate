@@ -850,7 +850,10 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
           arrive={arrive?.key === task.key ? arrive : null}
           onOpenTask={(target: OpenTarget) => {
             if (target.key === task.key) return;
-            if (under?.name === "task" && (under.params as TaskRoute).key === target.key)
+            if (
+              (under?.name === "task" || under?.name === "new") &&
+              (under.params as TaskRoute | NewRoute).key === target.key
+            )
               return goBack();
             const next = {
               ...conversationRoute(state, target, "message"),
