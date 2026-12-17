@@ -20,11 +20,7 @@ struct ConversationView: View {
   let task: TaskRow?
   let kept: Kept
   @State private var draft: String
-  /// The newest message is in view: a growing reply or the keyboard keeps it there. Otherwise both
-  /// leave what is being read where it is.
-  @State private var atEnd = true
   @FocusState private var focused: Bool
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   init(core: any Core, taskKey: String, task: TaskRow?, kept: Kept) {
     self.core = core
@@ -71,40 +67,14 @@ struct ConversationView: View {
     }
   }
 
-  // shortcut: a `scrollPosition` binding made the transcript land short of its end and go blank
-  // when the keyboard opened (iOS 26.5), so the place in a long task isn't kept when an iPhone Duo
-  // opens or folds; try it again on a later iOS.
   private func transcript(_ items: [ChatItem]) -> some View {
-    ScrollViewReader { proxy in
-      ScrollView {
-        LazyVStack(alignment: .leading, spacing: Theme.space4) {
-          ForEach(items) { item in
-            MessageView(item: item)
-              .onAppear {
-                guard let interval = kept.opening, item.id == items.last?.id else { return }
-                signposter.endInterval("Open task", interval)
-                kept.opening = nil
-              }
-          }
-        }
-        .padding(.horizontal, Theme.space4)
-        .padding(.vertical, Theme.space3)
-      }
-      // What you send is shown, even from far up the task.
-      .onChange(of: items.last?.id) {
-        guard let last = items.last, last.kind == .sent, !atEnd else { return }
-        withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(last.id, anchor: .bottom) }
-      }
+    Transcript(items: items) {
+      guard let interval = kept.opening else { return }
+      signposter.endInterval("Open task", interval)
+      kept.opening = nil
     }
-    .defaultScrollAnchor(.bottom)
-    .defaultScrollAnchor(atEnd ? .bottom : .top, for: .sizeChanges)
-    .scrollDismissesKeyboard(.interactively)
-    .onScrollGeometryChange(for: Bool.self) { geometry in
-      geometry.visibleRect.maxY - geometry.contentInsets.bottom >= geometry.contentSize.height - 32
-    } action: { _, isAtEnd in
-      atEnd = isAtEnd
-    }
-    .accessibilityIdentifier("transcript")
+    // Under the navigation bar's glass; it ends above the composer, which the keyboard lifts.
+    .ignoresSafeArea(.container, edges: .top)
   }
 
   private var composer: some View {
@@ -165,7 +135,7 @@ private struct RoundButton: View {
   }
 }
 
-private struct MessageView: View {
+struct MessageView: View {
   let item: ChatItem
 
   var body: some View {

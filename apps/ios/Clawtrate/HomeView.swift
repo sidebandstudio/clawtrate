@@ -30,10 +30,19 @@ struct HomeView: View {
     }
     .listStyle(.sidebar)
     .navigationTitle("Clawtrate")
-    .searchable(text: $query, prompt: "Search tasks")
+    // A field of its own in the bottom bar: the system's search goes to the top of a split's list.
     .toolbar {
-      DefaultToolbarItem(kind: .search, placement: .bottomBar)
-      ToolbarSpacer(.flexible, placement: .bottomBar)
+      ToolbarItem(placement: .bottomBar) {
+        HStack(spacing: Theme.space2) {
+          Image(systemName: "magnifyingglass").foregroundStyle(Theme.faint).accessibilityHidden(true)
+          TextField("Search tasks", text: $query)
+            .submitLabel(.search)
+            .autocorrectionDisabled()
+        }
+        .padding(.horizontal, Theme.space3)
+        .frame(maxWidth: .infinity, minHeight: Theme.tapMin)
+      }
+      ToolbarSpacer(.fixed, placement: .bottomBar)
       ToolbarItem(placement: .bottomBar) {
         Menu {
           ForEach(core.bots) { bot in

@@ -41,15 +41,22 @@ final class ClawtrateUITests: XCTestCase {
     app.descendants(matching: .any).matching(identifier: "composer").firstMatch
   }
 
-  private func lastMessage(_ app: XCUIApplication) -> XCUIElement {
-    app.scrollViews["transcript"].staticTexts[lastWords]
+  private func transcript(_ app: XCUIApplication) -> XCUIElement {
+    app.descendants(matching: .any).matching(identifier: "transcript").firstMatch
   }
 
-  /// On screen and above the composer, not under it.
+  private func lastMessage(_ app: XCUIApplication) -> XCUIElement {
+    transcript(app).staticTexts[lastWords]
+  }
+
+  /// On screen and above the composer, not under it, once a move such as the keyboard's has ended.
   private func assertInView(_ app: XCUIApplication, _ element: XCUIElement, _ what: String) {
     XCTAssert(element.waitForExistence(timeout: 5), "\(what) exists")
-    XCTAssert(element.isHittable, "\(what) is on screen")
-    XCTAssertLessThanOrEqual(element.frame.maxY, composer(app).frame.minY + 1, "\(what) is above the composer")
+    let settled = expectation(
+      for: NSPredicate { _, _ in
+        element.isHittable && element.frame.maxY <= self.composer(app).frame.minY + 1
+      }, evaluatedWith: nil)
+    wait(for: [settled], timeout: 3)
   }
 
   func testPairsWithACode() {
@@ -116,7 +123,7 @@ final class ClawtrateUITests: XCTestCase {
     field.typeText("Plan my week")
     app.buttons["Send"].tap()
     XCTAssert(app.buttons["Stop"].waitForExistence(timeout: 5), "Stop while the reply streams")
-    let reply = app.scrollViews["transcript"].staticTexts
+    let reply = transcript(app).staticTexts
       .matching(NSPredicate(format: "label BEGINSWITH 'Here is a plan'")).firstMatch
     XCTAssert(reply.waitForExistence(timeout: 5), "the reply's first words")
     let early = reply.label.count
@@ -131,14 +138,17 @@ final class ClawtrateUITests: XCTestCase {
     XCTAssertEqual(reply.label, stopped, "nothing arrives after Stop")
   }
 
-  func testSwipingDownClosesTheKeyboard() {
+  func testSwipingDownClosesTheKeyboard() throws {
+    try XCTSkipIf(
+      UIDevice.current.userInterfaceIdiom == .pad,
+      "A phone's gesture: an iPad Simulator types on the Mac's keyboard, with none on screen")
     let app = launch()
     let field = open(app, "Release notes")
     assertInView(app, lastMessage(app), "the last message")
     field.tap()
     XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the keyboard")
     assertInView(app, lastMessage(app), "the last message over the keyboard")
-    let transcript = app.scrollViews["transcript"]
+    let transcript = transcript(app)
     transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
       .press(
         forDuration: 0.05,
@@ -152,17 +162,18 @@ final class ClawtrateUITests: XCTestCase {
     try XCTSkipUnless(isSplit(app), "The split is for an open Duo or an iPad")
     _ = open(app, "Release notes")
     let task = element(app, "Plan the beta")
-    let transcript = app.scrollViews["transcript"]
-    XCTAssert(transcript.waitForExistence(timeout: 5))
+    // The conversation scrolls under a floating list, so its composer marks where it starts.
+    let conversation = composer(app).frame.minX
+    XCTAssert(lastMessage(app).waitForExistence(timeout: 5))
     XCTAssert(task.isHittable, "the list stays")
-    XCTAssertLessThanOrEqual(task.frame.maxX, transcript.frame.minX + 1, "the list is beside the conversation")
+    XCTAssertLessThanOrEqual(task.frame.maxX, conversation, "the list is beside the conversation")
     let window = app.windows.firstMatch.frame
     let newTask = app.buttons["New task"]
-    let search = app.searchFields.firstMatch.exists ? app.searchFields.firstMatch : app.buttons["Search"]
+    let search = app.textFields["Search tasks"]
     for (control, name) in [(newTask, "New task"), (search, "Search")] {
       XCTAssert(control.waitForExistence(timeout: 5), name)
       XCTAssertGreaterThan(control.frame.midY, window.minY + window.height * 0.8, "\(name) at the bottom")
-      XCTAssertLessThanOrEqual(control.frame.maxX, transcript.frame.minX + 1, "\(name) in the list's column")
+      XCTAssertLessThanOrEqual(control.frame.maxX, conversation, "\(name) in the list's column")
     }
   }
 }
