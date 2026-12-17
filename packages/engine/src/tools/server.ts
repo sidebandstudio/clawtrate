@@ -99,7 +99,7 @@ interface Grant {
   /** Each request in flight, by its abort. */
   readonly calls: Set<AbortController>;
   /** `start_task`'s count, for the turn that last used it. */
-  started: { turnId: string; count: number } | undefined;
+  started: { turnId: string; count: number; handedOff?: boolean } | undefined;
   /** The tickets made for this session's calls and not yet taken, each with its work item. */
   readonly tickets: Map<string, { turnId: string; itemId: string }>;
   /** With receipts on: each answered call's receipt not yet taken, with what the call was. */
@@ -296,6 +296,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         let title: string | undefined;
         let isError = false;
         try {
+          // Between acceptance and the program reporting the completed call, a parallel
+          // request on this session must not start the same work again.
+          if (grant.started?.handedOff) throw new ToolRefusal("This turn handed off its work.");
           const result: ToolResult = await tool.run(input as never, context);
           ({ text, startedTaskId, png, title } =
             typeof result === "string" ? { text: result } : result);

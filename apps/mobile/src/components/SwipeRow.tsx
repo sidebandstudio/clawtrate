@@ -6,6 +6,7 @@
 // when the swipe ends far enough. The actions are drawn only while they can be seen; VoiceOver has
 // the same choices as the row's actions (components/BotActions.tsx).
 
+import * as Haptics from "expo-haptics";
 import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import {
@@ -19,6 +20,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import {
   endsOpen,
   isSwipe,
+  pastHalf,
   SWIPE_ACTION_WIDTH,
   SWIPE_SLOP,
   swipeOffset,
@@ -26,6 +28,8 @@ import {
 import { S, useTheme } from "../theme/index.ts";
 import { useReduceMotion } from "./motion.ts";
 import { Txt } from "./ui.tsx";
+
+const impact = () => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
 
 export type SwipeAction = {
   testID: string;
@@ -52,16 +56,21 @@ export function SwipeRow({
   const rest = open ? -width : 0;
   const x = useSharedValue(rest);
   const start = useSharedValue({ x: 0, y: 0 });
+  // Whether this swipe of a closed row has passed the point where letting go opens it.
+  const passed = useSharedValue(false);
   const [dragging, setDragging] = useState(false);
   useEffect(() => {
     x.set(reduce ? rest : withSpring(rest, { overshootClamping: true }));
   }, [reduce, rest, x]);
-  const release = (dx: number, velocity: number, canceled: boolean) => {
+  const release = (dx: number, velocity: number, canceled: boolean, felt: boolean) => {
     setDragging(false);
     // Native velocity is in points per second. The swipe rule uses points per millisecond.
     const opened = canceled ? open : endsOpen(dx, velocity / 1000, open, width);
-    if (opened !== open) onOpenChange(opened);
-    else if (!reduce) x.set(withSpring(rest, { overshootClamping: true }));
+    if (opened !== open) {
+      onOpenChange(opened);
+      // A flick opens the row without passing the point, so its impact comes as it lets go.
+      if (opened && !felt) impact();
+    } else if (!reduce) x.set(withSpring(rest, { overshootClamping: true }));
   };
   const pan = usePanGesture({
     manualActivation: true,
@@ -78,12 +87,21 @@ export function SwipeRow({
       if (isSwipe(dx, dy)) GestureStateManager.activate(handlerTag);
       else if (Math.abs(dy) > SWIPE_SLOP) GestureStateManager.fail(handlerTag);
     },
-    onActivate: () => scheduleOnRN(setDragging, true),
+    onActivate: () => {
+      passed.set(false);
+      scheduleOnRN(setDragging, true);
+    },
     onUpdate: ({ absoluteX }) => {
-      if (!reduce) x.set(swipeOffset(absoluteX - start.value.x, open, width));
+      const dx = absoluteX - start.value.x;
+      if (!reduce) x.set(swipeOffset(dx, open, width));
+      const past = !open && pastHalf(dx, open, width);
+      if (past !== passed.value) {
+        passed.set(past);
+        if (past) scheduleOnRN(impact);
+      }
     },
     onDeactivate: ({ absoluteX, velocityX, canceled }) => {
-      scheduleOnRN(release, absoluteX - start.value.x, velocityX, canceled);
+      scheduleOnRN(release, absoluteX - start.value.x, velocityX, canceled, passed.value);
     },
   });
   const slide = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));

@@ -1,4 +1,5 @@
 import { avatarVariation, type AvatarChoice } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import { memo, useCallback, useRef, useState } from "react";
 import { RefreshControl, useWindowDimensions, View, type FlatList } from "react-native";
 import Animated, {
@@ -51,6 +52,7 @@ export function useHomeRefresh<T>(active: boolean) {
     if (pending.current) return;
     pending.current = true;
     setRefreshing(true);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     if (!still) {
       splash.set(0);
       splash.set(withTiming(1, { duration: 420, easing: Easing.inOut(Easing.ease) }));

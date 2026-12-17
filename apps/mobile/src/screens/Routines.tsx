@@ -9,6 +9,7 @@ import {
   type RoutineRunNow,
   type RoutineRuns,
 } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
@@ -454,7 +455,10 @@ function RoutineDetail({
       next,
       client.store.get,
       send,
-      (enabled, note) => setChange({ enabled, note, drawn }),
+      (value, note) => {
+        if (value !== null && value !== enabled) void Haptics.selectionAsync().catch(() => {});
+        setChange({ enabled: value, note, drawn });
+      },
       rereadBot,
       redact,
     ).finally(() => {

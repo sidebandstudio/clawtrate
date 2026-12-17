@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HOME, leftStack, panesFor, type Route } from "../src/navigation.ts";
+import { HOME, panesFor, type LeftPage, type Route } from "../src/navigation.ts";
 import {
   CHAT_MIN,
   LIST_MIN,
@@ -183,14 +183,10 @@ describe("what a route shows", () => {
   });
 
   it("F-553: the left stack changes independently of the chat and only appears when split", () => {
-    const all = leftStack([], { name: "all" });
-    const tasks = leftStack(all, { name: "bot", botId: "otto" });
+    const tasks: LeftPage[] = [{ name: "all" }, { name: "bot", botId: "otto" }];
     expect(panesFor(task, true, false, [])).toEqual({ list: "home", chat: "task" });
     expect(panesFor(task, true, false, tasks)).toEqual({ list: "bot", chat: "task" });
     expect(panesFor(task, false, false, tasks)).toEqual({ list: null, chat: "task" });
-    expect(leftStack(tasks, "back")).toEqual(all);
-    expect(leftStack(tasks, { name: "all" })).toEqual(all);
-    expect(leftStack(tasks, "home")).toEqual([]);
   });
 
   it("keeps the open task's chat when the window folds or unfolds, from the same route", () => {

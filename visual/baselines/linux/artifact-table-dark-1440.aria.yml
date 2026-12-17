@@ -155,49 +155,50 @@
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
-    - textbox "Filter rows"
-    - tablist "See as":
-      - tab "Table" [selected]
-      - tab "Chart"
-    - status: 5 rows
-    - button "Copy table"
-    - grid "loop-stops.csv":
-      - rowgroup:
-        - row "stop km climb_m note":
-          - columnheader "stop":
-            - button "stop"
-          - columnheader "km":
-            - button "km"
-          - columnheader "climb_m":
-            - button "climb_m"
-          - columnheader "note":
-            - button "note"
-      - rowgroup:
-        - row "Lake car park 0 0 Water, toilets":
-          - gridcell "Lake car park"
-          - gridcell "0"
-          - gridcell "0"
-          - gridcell "Water, toilets"
-        - row "Fern gully 3.1 120 Muddy after rain; boots advised":
-          - gridcell "Fern gully"
-          - gridcell "3.1"
-          - gridcell "120"
-          - gridcell "Muddy after rain; boots advised"
-        - row "Ridge top 6.0 410 Best view, \"windy\"":
-          - gridcell "Ridge top"
-          - gridcell "6.0"
-          - gridcell "410"
-          - gridcell "Best view, \"windy\""
-        - row "Old mill 9.2 90":
-          - gridcell "Old mill"
-          - gridcell "9.2"
-          - gridcell "90"
-          - gridcell
-        - row "Lake car park 12.4 20 Back where you started":
-          - gridcell "Lake car park"
-          - gridcell "12.4"
-          - gridcell "20"
-          - gridcell "Back where you started"
-    - status
+    - region "loop-stops.csv":
+      - textbox "Filter rows"
+      - tablist "See as":
+        - tab "Table" [selected]
+        - tab "Chart"
+      - status: 5 rows
+      - button "Copy table"
+      - grid "loop-stops.csv":
+        - rowgroup:
+          - row "stop km climb_m note":
+            - columnheader "stop":
+              - button "stop"
+            - columnheader "km":
+              - button "km"
+            - columnheader "climb_m":
+              - button "climb_m"
+            - columnheader "note":
+              - button "note"
+        - rowgroup:
+          - row "Lake car park 0 0 Water, toilets":
+            - gridcell "Lake car park"
+            - gridcell "0"
+            - gridcell "0"
+            - gridcell "Water, toilets"
+          - row "Fern gully 3.1 120 Muddy after rain; boots advised":
+            - gridcell "Fern gully"
+            - gridcell "3.1"
+            - gridcell "120"
+            - gridcell "Muddy after rain; boots advised"
+          - row "Ridge top 6.0 410 Best view, \"windy\"":
+            - gridcell "Ridge top"
+            - gridcell "6.0"
+            - gridcell "410"
+            - gridcell "Best view, \"windy\""
+          - row "Old mill 9.2 90":
+            - gridcell "Old mill"
+            - gridcell "9.2"
+            - gridcell "90"
+            - gridcell
+          - row "Lake car park 12.4 20 Back where you started":
+            - gridcell "Lake car park"
+            - gridcell "12.4"
+            - gridcell "20"
+            - gridcell "Back where you started"
+      - status
   - status
 - status

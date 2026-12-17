@@ -151,8 +151,9 @@ export type Found = { ranges: Range[]; more: boolean };
 /**
  * Every occurrence of `needle` in the text drawn under `root`, letter case ignored, up to `limit`.
  * The needle is plain text: nothing in it is a pattern. A match never runs from one block into the
- * next (one line of code into the next, a paragraph into a list), and never takes in a line number,
- * a button or text drawn only for a screen reader.
+ * next (one line of code into the next, a paragraph into a list), except from a Word paragraph's
+ * part before a new page into its part after it, and never takes in a line number, a button or
+ * text drawn only for a screen reader.
  */
 export function findMatches(root: Element, needle: string, limit = MAX_FIND_MATCHES): Found {
   const query = foldCase(needle);
@@ -205,7 +206,10 @@ export function findMatches(root: Element, needle: string, limit = MAX_FIND_MATC
     if (!(node instanceof Text)) continue;
     const block = blockOf(node, root, cache);
     if (block !== runBlock) {
-      search();
+      // A Word paragraph a page splits is one paragraph: its part after the new page goes on.
+      const goesOn =
+        block.hasAttribute("data-continued") && runBlock?.hasAttribute("data-continues");
+      if (!goesOn) search();
       runBlock = block;
     }
     run.nodes.push({ node, start: run.text.length });

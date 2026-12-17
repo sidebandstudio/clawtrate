@@ -84,9 +84,10 @@
     - button "Find in this file"
     - button "Save reviews-draft.pdf"
     - button "Close"
-    - list:
-      - listitem "Page 1 of 2": Lake loop review
-      - listitem "Page 2 of 2": Ridge path review
+    - region "reviews-draft.pdf":
+      - list:
+        - listitem "Page 1 of 2": Lake loop review
+        - listitem "Page 2 of 2": Ridge path review
     - contentinfo:
       - button "Attach files"
       - textbox "Ask Otto about this file"

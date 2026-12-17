@@ -3,7 +3,7 @@
 // words on the same page, the ended session's two buttons, and Forget's one confirm; then the rest.
 
 import { createElement, type ReactElement } from "react";
-import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initialState, type ClawtrateState, type ConnectionState } from "@clawtrate/core";
 import { BackIcon } from "../src/components/icons.tsx";
@@ -30,12 +30,6 @@ const dotted = (...parts: (string | number)[]) => parts.join(".");
 const sheets = vi.hoisted(() => ({
   shown: [] as { options: Record<string, unknown>; chosen: (index: number) => void }[],
 }));
-/** Who listens for the keyboard to move. */
-const keyboard = vi.hoisted(() => new Map<string, (event: object) => void>());
-/** The keyboard's frame when it is already up, as `Keyboard.metrics()` reads it. */
-const keyboardUp = vi.hoisted(() => ({ at: undefined as object | undefined }));
-/** Each move Animated is asked for: to where, over how long, on which curve. */
-const timings = vi.hoisted(() => [] as object[]);
 /** Each address the app asked the system to open. */
 const opened = vi.hoisted(() => [] as string[]);
 
@@ -44,15 +38,6 @@ vi.mock("react-native", async () => {
   const native = (await import("./swipe-back-native.ts")).swipeBackNative();
   return {
     ...native,
-    Animated: {
-      ...native.Animated,
-      timing: (...move: Parameters<typeof native.Animated.timing>) => {
-        timings.push(move[1]);
-        return native.Animated.timing(...move);
-      },
-    },
-    // A curve named by its points, so a check can tell the keyboard's from an even speed.
-    Easing: { ...native.Easing, bezier: (...points: number[]) => ({ bezier: points }) },
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
@@ -63,13 +48,6 @@ vi.mock("react-native", async () => {
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
     ),
-    Keyboard: {
-      addListener: (event: string, listener: (event: object) => void) => {
-        keyboard.set(event, listener);
-        return { remove: () => keyboard.delete(event) };
-      },
-      metrics: () => keyboardUp.at,
-    },
     Linking: { openURL: async (url: string) => void opened.push(url) },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
     ActionSheetIOS: {
@@ -93,6 +71,9 @@ vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: "SafeAreaView",
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/Creature.tsx", () => ({ Creature: "Creature" }));
 vi.mock("../src/host/index.ts", () => ({
@@ -257,7 +238,7 @@ describe("joining an engine, on screen", () => {
     expect(another.root.findAll((node) => node.props.testID === "get-mac")).toEqual([]);
   });
 
-  it("lifts the paste page's form with the keyboard, on the keyboard's own curve, and follows a frame change while it stays up (#2060, #2209)", async () => {
+  it("lifts the paste page's form with the keyboard, by how much the keyboard covers it (#2060, #2209, #2265)", async () => {
     const renderer = await draw(
       createElement(SetupCodeEntry, {
         source: "paste",
@@ -269,77 +250,7 @@ describe("joining an engine, on screen", () => {
     expect(
       padding.findAll((node) => node.props.testID === "setup-code-field").length,
     ).toBeGreaterThan(0);
-    const box = padding.children[0] as ReactTestInstance;
-    const bottom = () => box.props.style[1].paddingBottom;
-    await act(async () =>
-      box.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 844 } } }),
-    );
-    const up = { screenX: 0, screenY: 508, width: 390, height: 336 };
-    timings.length = 0;
-    await act(async () =>
-      keyboard.get("keyboardWillShow")!({
-        endCoordinates: up,
-        duration: 250,
-        easing: "keyboard",
-      }),
-    );
-    expect(bottom().value).toBe(336);
-    // A hardware keyboard leaves only the bar above it, with a frame change and no hide.
-    await act(async () =>
-      keyboard.get("keyboardWillChangeFrame")!({
-        endCoordinates: { ...up, screenY: 789, height: 55 },
-        duration: 250,
-        easing: "keyboard",
-      }),
-    );
-    expect(bottom().value).toBe(55);
-    await act(async () =>
-      keyboard.get("keyboardWillHide")!({
-        endCoordinates: { ...up, screenY: 844 },
-        duration: 250,
-        easing: "keyboard",
-      }),
-    );
-    expect(bottom().value).toBe(0);
-    const rising = { bezier: [0.3, 0.95, 0.3, 0.95] };
-    const falling = { bezier: [0.3, 0.55, 0.1, 1] };
-    expect(timings).toEqual(
-      [
-        [336, rising],
-        [55, falling],
-        [0, falling],
-      ].map(([toValue, easing]) => ({ toValue, duration: 250, easing, useNativeDriver: false })),
-    );
-  });
-
-  it("puts the paste page's form above a keyboard that was up before it opened, and follows the keyboard's frame changes (#2265)", async () => {
-    const up = { screenX: 0, screenY: 508, width: 390, height: 336 };
-    keyboardUp.at = up;
-    try {
-      const renderer = await draw(
-        createElement(SetupCodeEntry, {
-          source: "paste",
-          onBack: () => {},
-        }),
-        { setupCodes: engineCodes("paired"), engine: true },
-      );
-      const box = renderer.root.findByType(KeyboardPadding).children[0] as ReactTestInstance;
-      const bottom = () => box.props.style[1].paddingBottom;
-      await act(async () =>
-        box.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 844 } } }),
-      );
-      expect(bottom().value).toBe(336);
-      await act(async () =>
-        keyboard.get("keyboardWillChangeFrame")!({
-          endCoordinates: { ...up, screenY: 789, height: 55 },
-          duration: 250,
-          easing: "keyboard",
-        }),
-      );
-      expect(bottom().value).toBe(55);
-    } finally {
-      keyboardUp.at = undefined;
-    }
+    expect(padding.findByType("KeyboardAvoidingView" as never).props.behavior).toBe("padding");
   });
 
   it("offers no Advanced on the Welcome or the paste page", async () => {

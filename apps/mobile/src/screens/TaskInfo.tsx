@@ -252,7 +252,8 @@ function Trouble({
   preview = false,
 }: {
   text: string;
-  retry: () => void;
+  /** Null where the refusal says asking again won't help. */
+  retry: (() => void) | null;
   online: boolean;
   preview?: boolean;
 }) {
@@ -262,7 +263,7 @@ function Trouble({
   return (
     <View testID="task-files-error" style={{ gap: S["space-2"], alignItems: "flex-start" }}>
       <Txt>{text}</Txt>
-      <Button label="Try again" onPress={retry} disabled={!online} style={target} />
+      {retry && <Button label="Try again" onPress={retry} disabled={!online} style={target} />}
     </View>
   );
 }
@@ -666,7 +667,12 @@ function Reader({
           text={redact(
             `Couldn't open ${name}. ${failed ?? (imageFailed ? "This iPhone couldn't draw the picture." : "This file is missing.")}`,
           )}
-          retry={retry}
+          // A file it may not read, or one that is gone, stays so however often it is asked (F-320).
+          retry={
+            read.error === null && value?.status === "failed" && value.retryable === false
+              ? null
+              : retry
+          }
           online={online}
         />
       )}
@@ -715,6 +721,7 @@ export function TaskInfo({
   left,
   onPreviewChat,
   besideChat = false,
+  ownScreen = false,
   attachment,
 }: {
   state: ClawtrateState;
@@ -726,6 +733,8 @@ export function TaskInfo({
   onClose: () => void;
   left: number;
   besideChat?: boolean;
+  /** Its own screen on the stack, whose swipe from its first page is the system's. */
+  ownScreen?: boolean;
   attachment?: Attachment | undefined;
   onPreviewChat: ((reveal: BackReveal | null) => void) | undefined;
 }) {
@@ -1039,7 +1048,7 @@ export function TaskInfo({
       <SwipeBack
         page={pickingModel ? "model" : JSON.stringify([folder?.path, file?.source, fileKey])}
         left={left}
-        onBack={computerExpanded ? undefined : goBack}
+        onBack={computerExpanded || (ownScreen && start && !pickingModel) ? undefined : goBack}
         onPreview={start && !pickingModel ? onPreviewChat : undefined}
         preview={
           pickingModel
