@@ -49,6 +49,7 @@ vi.mock("react-native", async () => ({
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton", Top: "Top" }));
+vi.mock("../src/components/RoutineTime.tsx", () => ({ RoutineTime: "RoutineTime" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/StateMark.tsx", () => ({ StateMark: "StateMark" }));
 vi.mock("../src/components/TaskActions.tsx", () => ({ useTaskActions: () => ({}) }));
