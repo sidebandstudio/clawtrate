@@ -395,6 +395,86 @@ const summary = (list: Awaited<ReturnType<typeof moving>>) => ({
 });
 
 test.describe("light and weather", () => {
+  test("rain keeps its own quick period and follows both paces", async ({ page }) => {
+    await start(page);
+    await saveScene(page, [
+      ["Framing", "Full"],
+      ["Atmosphere", "Rain"],
+    ]);
+    await escapeSettings(page);
+    const frame = chat(page).locator(".scene-frame");
+    await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+    // With no light, the rain is all that moves.
+    const rain = async () => {
+      const list = await moving(page);
+      expect(new Set(list.map((each) => each.name))).toEqual(new Set(["scene-rain"]));
+      return list.map((each) => each.duration).sort((a, b) => a - b);
+    };
+    const gentle = await rain();
+    expect(gentle).toHaveLength(24);
+    expect(gentle[0]).toBe(1550);
+    await appearance(page);
+    await adjust(page).click();
+    await saveScene(page, [["Motion", "Lively"]], "Save");
+    await escapeSettings(page);
+    await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+    const lively = await rain();
+    expect(Math.max(...lively)).toBeLessThan(Math.min(...gentle));
+    // Half as long at Lively, to the millisecond each duration is rounded to.
+    lively.forEach((duration, i) =>
+      expect(Math.abs(duration - gentle[i]! / 2)).toBeLessThanOrEqual(1),
+    );
+  });
+
+  test("a batched visibility update keeps a visible frame moving", async ({ page }) => {
+    // Keep each observer's callback, so one batch of entries can be handed to it as a browser
+    // may: the frame moved off screen and back between two deliveries.
+    await page.addInitScript(() => {
+      const Original = window.IntersectionObserver;
+      const kept: { callback: IntersectionObserverCallback; targets: Element[] }[] = [];
+      Object.assign(window, { keptObservers: kept });
+      window.IntersectionObserver = class extends Original {
+        constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+          super(callback, options);
+          const record = { callback, targets: [] as Element[] };
+          kept.push(record);
+          const observe = this.observe.bind(this);
+          this.observe = (target: Element) => {
+            record.targets.push(target);
+            observe(target);
+          };
+        }
+      };
+    });
+    await start(page);
+    await saveScene(page, [
+      ["Framing", "Left"],
+      ["Atmosphere", "Snow"],
+      ["Light", "Warm"],
+    ]);
+    await escapeSettings(page);
+    const frame = chat(page).locator(".scene-frame");
+    await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+    expect(summary(await moving(page)).count).toBe(26);
+    await frame.evaluate((target) => {
+      const kept = (
+        window as unknown as {
+          keptObservers: { callback: IntersectionObserverCallback; targets: Element[] }[];
+        }
+      ).keptObservers.filter((each) => each.targets.includes(target));
+      for (const { callback } of kept)
+        callback(
+          [false, true].map(
+            (isIntersecting) =>
+              ({ isIntersecting, target }) as unknown as IntersectionObserverEntry,
+          ),
+          {} as IntersectionObserver,
+        );
+    });
+    await expect(frame).toHaveAttribute("data-moving", "");
+    expect(summary(await moving(page)).count).toBe(26);
+  });
+
   for (const rate of [6, 30])
     test(`move only on transform and opacity at the chosen pace, and Off holds them still, at ${rate}x`, async ({
       page,

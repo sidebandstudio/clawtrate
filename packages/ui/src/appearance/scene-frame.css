@@ -290,13 +290,15 @@
   }
 }
 
-/* Light and weather: the only parts that move, and only on transform and opacity. */
+/* Light and weather: the only parts that move, and only on transform and opacity. Motion sets a
+   pace that every period scales by, rain's own quicker one included. */
 :root[data-scene-frame] {
   --scene-glow: var(--accent);
-  --scene-speed: 8s;
+  --scene-pace: 1;
+  --scene-speed: calc(8s * var(--scene-pace));
 }
 :root[data-scene-motion="lively"] {
-  --scene-speed: 4s;
+  --scene-pace: 0.5;
 }
 .scene-light,
 .scene-weather {
@@ -393,7 +395,7 @@
 }
 [data-scene-effect="rain"] .scene-weather i {
   --flicker: scene-rain;
-  --scene-speed: 1.55s;
+  --scene-speed: calc(1.55s * var(--scene-pace));
   width: 1px;
   height: calc(6 * var(--size));
   border-radius: 0;

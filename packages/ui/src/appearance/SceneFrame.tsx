@@ -103,8 +103,9 @@ export const SceneFrame = memo(function SceneFrame({ picture }: { picture: strin
     if (!frame) return;
     let inside = false;
     const update = () => frame.toggleAttribute("data-moving", inside && !document.hidden);
-    const observer = new IntersectionObserver(([entry]) => {
-      inside = !!entry?.isIntersecting;
+    // A batch can hold several changes for the frame; the last is where it is now.
+    const observer = new IntersectionObserver((entries) => {
+      inside = !!entries.at(-1)?.isIntersecting;
       update();
     });
     observer.observe(frame);
