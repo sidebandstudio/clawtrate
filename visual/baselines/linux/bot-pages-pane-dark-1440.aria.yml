@@ -137,8 +137,9 @@
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
-    - paragraph:
-      - button "About this page"
-    - iframe
+    - region "ridge-loop.html":
+      - paragraph:
+        - button "About this page"
+      - iframe
   - status
 - status

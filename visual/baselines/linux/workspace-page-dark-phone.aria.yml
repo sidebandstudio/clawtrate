@@ -97,8 +97,9 @@
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
-    - paragraph:
-      - button "About this page"
-    - iframe
+    - region "status.html":
+      - paragraph:
+        - button "About this page"
+      - iframe
   - status
 - status

@@ -68,7 +68,24 @@ test("a theme without a layout opens on Interface; Scene alone sets strength, fr
   ]);
   await press(page, "Scene");
   await expect(tabs.getByRole("button", { pressed: true })).toHaveText("Scene");
-  expect(await rowNames(page)).toEqual(["Framing", "Composition", "Wallpaper"]);
+  expect(await rowNames(page)).toEqual([
+    "Framing",
+    "Composition",
+    "Atmosphere",
+    "Motion",
+    "Light",
+    "Wallpaper",
+  ]);
+  await expect(sheet(page).getByRole("combobox", { name: "Atmosphere" })).toHaveValue("none");
+  await expect(group(page, "Motion").getByRole("button")).toHaveText(["Off", "Gentle", "Lively"]);
+  await expect(group(page, "Motion").getByRole("button", { pressed: true })).toHaveText("Gentle");
+  await expect(group(page, "Light").getByRole("button")).toHaveText([
+    "None",
+    "Warm",
+    "Aurora",
+    "Glints",
+  ]);
+  await expect(group(page, "Light").getByRole("button", { pressed: true })).toHaveText("None");
   await expect(group(page, "Framing").getByRole("button")).toHaveText([
     "Sides",
     "Left",
@@ -333,6 +350,225 @@ const finishGlow = (page: Page) =>
     }
   });
 
+/** The scene is drawn and encoded once per theme; under heavy throttle that alone takes seconds. */
+const DRAWN = { timeout: 30_000 };
+/** Save a layout from Scene; `rows` are [row, value] presses, a value for a menu row by its label. */
+async function saveScene(page: Page, rows: [string, string][], save = "Save copy") {
+  await press(page, "Scene");
+  for (const [row, value] of rows)
+    if (row === "Atmosphere")
+      await sheet(page).getByRole("combobox", { name: row }).selectOption({ label: value });
+    else await choose(page, row, value);
+  await press(page, save);
+  await expect(sheet(page)).toHaveCount(0);
+}
+/** What the chat's frame animates: each animation's name, duration and keyframe properties. */
+const moving = (page: Page) =>
+  chat(page)
+    .locator(".scene-frame")
+    .evaluate((frame) =>
+      frame.getAnimations({ subtree: true }).map((animation) => {
+        const effect = animation.effect as KeyframeEffect;
+        const target = effect.target as HTMLElement;
+        return {
+          name: (animation as CSSAnimation).animationName,
+          part: target.className || target.parentElement!.className,
+          duration: Math.round(Number(effect.getComputedTiming().duration)),
+          properties: [
+            ...new Set(
+              effect
+                .getKeyframes()
+                .flatMap((frame) =>
+                  Object.keys(frame).filter(
+                    (key) => !["offset", "computedOffset", "easing", "composite"].includes(key),
+                  ),
+                ),
+            ),
+          ].sort(),
+        };
+      }),
+    );
+const summary = (list: Awaited<ReturnType<typeof moving>>) => ({
+  count: list.length,
+  names: [...new Set(list.map((each) => each.name))].sort(),
+  properties: [...new Set(list.flatMap((each) => each.properties))].sort(),
+});
+
+test.describe("light and weather", () => {
+  test("rain keeps its own quick period and follows both paces", async ({ page }) => {
+    await start(page);
+    await saveScene(page, [
+      ["Framing", "Full"],
+      ["Atmosphere", "Rain"],
+    ]);
+    await escapeSettings(page);
+    const frame = chat(page).locator(".scene-frame");
+    await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+    // With no light, the rain is all that moves.
+    const rain = async () => {
+      const list = await moving(page);
+      expect(new Set(list.map((each) => each.name))).toEqual(new Set(["scene-rain"]));
+      return list.map((each) => each.duration).sort((a, b) => a - b);
+    };
+    const gentle = await rain();
+    expect(gentle).toHaveLength(24);
+    expect(gentle[0]).toBe(1550);
+    await appearance(page);
+    await adjust(page).click();
+    await saveScene(page, [["Motion", "Lively"]], "Save");
+    await escapeSettings(page);
+    await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+    const lively = await rain();
+    expect(Math.max(...lively)).toBeLessThan(Math.min(...gentle));
+    // Half as long at Lively, to the millisecond each duration is rounded to.
+    lively.forEach((duration, i) =>
+      expect(Math.abs(duration - gentle[i]! / 2)).toBeLessThanOrEqual(1),
+    );
+  });
+
+  test("a batched visibility update keeps a visible frame moving", async ({ page }) => {
+    // Keep each observer's callback, so one batch of entries can be handed to it as a browser
+    // may: the frame moved off screen and back between two deliveries.
+    await page.addInitScript(() => {
+      const Original = window.IntersectionObserver;
+      const kept: { callback: IntersectionObserverCallback; targets: Element[] }[] = [];
+      Object.assign(window, { keptObservers: kept });
+      window.IntersectionObserver = class extends Original {
+        constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+          super(callback, options);
+          const record = { callback, targets: [] as Element[] };
+          kept.push(record);
+          const observe = this.observe.bind(this);
+          this.observe = (target: Element) => {
+            record.targets.push(target);
+            observe(target);
+          };
+        }
+      };
+    });
+    await start(page);
+    await saveScene(page, [
+      ["Framing", "Left"],
+      ["Atmosphere", "Snow"],
+      ["Light", "Warm"],
+    ]);
+    await escapeSettings(page);
+    const frame = chat(page).locator(".scene-frame");
+    await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+    expect(summary(await moving(page)).count).toBe(26);
+    await frame.evaluate((target) => {
+      const kept = (
+        window as unknown as {
+          keptObservers: { callback: IntersectionObserverCallback; targets: Element[] }[];
+        }
+      ).keptObservers.filter((each) => each.targets.includes(target));
+      for (const { callback } of kept)
+        callback(
+          [false, true].map(
+            (isIntersecting) =>
+              ({ isIntersecting, target }) as unknown as IntersectionObserverEntry,
+          ),
+          {} as IntersectionObserver,
+        );
+    });
+    await expect(frame).toHaveAttribute("data-moving", "");
+    expect(summary(await moving(page)).count).toBe(26);
+  });
+
+  for (const rate of [6, 30])
+    test(`move only on transform and opacity at the chosen pace, and Off holds them still, at ${rate}x`, async ({
+      page,
+    }) => {
+      // Drawing the scene itself takes many seconds at 30x.
+      if (rate === 30) test.slow();
+      await start(page);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      await saveScene(page, [
+        ["Framing", "Left"],
+        ["Atmosphere", "Snow"],
+        ["Light", "Warm"],
+      ]);
+      await escapeSettings(page);
+      const frame = chat(page).locator(".scene-frame");
+      await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+      await expect(frame.locator(".scene-weather i")).toHaveCount(24);
+      const gentle = await moving(page);
+      expect(summary(gentle)).toEqual({
+        count: 26,
+        names: ["scene-breathe", "scene-fall"],
+        properties: ["opacity", "transform"],
+      });
+      // Gentle is an eight-second breath; each flake keeps its own pace around it.
+      expect(
+        gentle.filter((each) => each.name === "scene-breathe").map((each) => each.duration),
+      ).toEqual([8000, 8000]);
+      const flakes = gentle
+        .filter((each) => each.name === "scene-fall")
+        .map((each) => each.duration);
+      expect(Math.min(...flakes)).toBe(8000);
+      expect(Math.max(...flakes)).toBe(14720);
+
+      await appearance(page);
+      await adjust(page).click();
+      await saveScene(page, [["Motion", "Lively"]], "Save");
+      await escapeSettings(page);
+      const lively = await moving(page);
+      expect(
+        lively.filter((each) => each.name === "scene-breathe").map((each) => each.duration),
+      ).toEqual([4000, 4000]);
+      await appearance(page);
+      await adjust(page).click();
+      await saveScene(page, [["Motion", "Off"]], "Save");
+      await escapeSettings(page);
+      await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+      expect(await moving(page)).toEqual([]);
+      await expect(frame.locator(".scene-left .scene-light")).toBeVisible();
+    });
+
+  for (const rate of [6, 30])
+    test(`pause off screen, in a hidden window and under Reduce Motion, at ${rate}x`, async ({
+      page,
+    }) => {
+      // Drawing the scene itself takes many seconds at 30x.
+      if (rate === 30) test.slow();
+      await start(page);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      await saveScene(page, [
+        ["Framing", "Right"],
+        ["Atmosphere", "Embers"],
+        ["Light", "Aurora"],
+      ]);
+      const frame = chat(page).locator(".scene-frame");
+      // Settings covers the chat: nothing of the frame moves while it is out of view.
+      await expect(chat(page).locator(".scene-frame[data-moving]")).toHaveCount(0);
+      await escapeSettings(page);
+      await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+      expect(summary(await moving(page)).count).toBe(26);
+
+      await page.evaluate(() => {
+        Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await expect(frame).not.toHaveAttribute("data-moving");
+      expect(await moving(page)).toEqual([]);
+      await page.evaluate(() => {
+        Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+      expect(summary(await moving(page)).count).toBe(26);
+
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+      expect(await moving(page)).toEqual([]);
+      await expect(frame.locator(".scene-right .scene-light")).toBeVisible();
+      await page.emulateMedia({ reducedMotion: "no-preference", contrast: "more" });
+      await expect(frame).toBeHidden();
+    });
+});
+
 test.describe("the message box glow", () => {
   test.use(contextFor(PHONE));
   for (const rate of [6, 30])
@@ -404,14 +640,25 @@ const RECORDS: [Size, Theme][] = [
 ];
 for (const [size, theme] of RECORDS)
   test.describe(`Adjust's scene tabs at ${size.name}, ${theme}`, () => {
-    test.use(contextFor(size, theme));
+    // Weather holds still, so nothing moves while a record is taken.
+    test.use({ ...contextFor(size, theme), reducedMotion: "reduce" });
     test(`the Scene and Interface tabs with a framed preview, ${theme}`, async ({ page }) => {
       await start(page, theme);
       await press(page, "Scene");
       await choose(page, "Framing", "Left");
       await choose(page, "Composition", "Wide");
+      await sheet(page)
+        .getByRole("combobox", { name: "Atmosphere" })
+        .selectOption({ label: "Snow" });
+      await choose(page, "Light", "Warm");
       await sheet(page).getByText("Fine-tune the crop").click();
       const dialog = sheet(page);
+      await expect(dialog.locator(".ap-sample .scene-weather i")).toHaveCount(24);
+      expect(
+        await dialog
+          .locator(".ap-sample .scene-frame")
+          .evaluate((el) => el.getAnimations({ subtree: true }).length),
+      ).toBe(0);
       await expect(dialog.locator(".ap-sample .scene-frame")).toBeVisible();
       await expect(dialog.getByRole("slider", { name: "Vertical focus" })).toBeVisible();
       await opened(dialog);
