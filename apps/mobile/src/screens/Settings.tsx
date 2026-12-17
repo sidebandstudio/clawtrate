@@ -83,6 +83,8 @@ import { Providers, PROVIDERS_TITLE } from "./Providers.tsx";
 import { EngineUpdateSheet } from "../components/EngineUpdateSheet.tsx";
 import {
   UPDATE_ENGINE,
+  updateAsked,
+  updateEnded,
   updateView,
   workingBots,
   type UpdatePress,
@@ -563,14 +565,8 @@ export function Settings({
   const update = state.engineUpdate;
   const phase = update?.phase;
   const manage = engine === true && !sample && connection.canAdmin;
-  // Whether an update was asked for: only that says why it failed, never a check alone.
-  const asked =
-    update?.phase === "failed" || update?.phase === "current"
-      ? update.asked === true
-      : phase !== undefined && phase !== "checking" && phase !== "available";
-  const result =
-    asked &&
-    (phase === "failed" || phase === "current" || phase === "updated" || phase === "rolled-back");
+  const asked = updateAsked(update);
+  const result = updateEnded(update);
   const machine = engine ? redact(phoneMachine(connection, engineSession)) : undefined;
   const updateWords =
     manage && machine !== undefined && update && (phase !== "failed" || asked)
@@ -596,14 +592,6 @@ export function Settings({
   const seen = () => {
     if (result) void send({ type: "dismissEngineUpdate" }).catch(() => {});
   };
-  // On the stack a swipe closes the sheet without `close`: the update's result is seen all the same.
-  useEffect(
-    () =>
-      onStack && result
-        ? () => void send({ type: "dismissEngineUpdate" }).catch(() => {})
-        : undefined,
-    [onStack, result, send],
-  );
   useEffect(() => {
     if (!visible || reduceMotion) {
       progress.setValue(1);

@@ -34,11 +34,13 @@ export async function navigationNativeStack() {
       router: unknown,
       options: object,
     ) => {
-      state: { index: number; routes: { key: string; name: string }[] };
+      state: { key: string; index: number; routes: { key: string; name: string }[] };
+      navigation: { dispatch: (action: object) => void };
       descriptors: Record<string, { options: object; render: () => ReactNode }>;
       NavigationContent: (props: { children: ReactNode }) => ReactNode;
     };
     StackRouter: unknown;
+    StackActions: { pop: () => object };
     createNavigatorFactory: (navigator: unknown) => unknown;
   };
   function Stack({
@@ -50,11 +52,14 @@ export async function navigationNativeStack() {
     screenOptions?: object;
     initialRouteName?: string;
   }) {
-    const { state, descriptors, NavigationContent } = core.useNavigationBuilder(core.StackRouter, {
-      children,
-      screenOptions,
-      initialRouteName,
-    });
+    const { state, navigation, descriptors, NavigationContent } = core.useNavigationBuilder(
+      core.StackRouter,
+      {
+        children,
+        screenOptions,
+        initialRouteName,
+      },
+    );
     return createElement(
       NavigationContent,
       null,
@@ -66,6 +71,13 @@ export async function navigationNativeStack() {
             name: route.name,
             front: index === state.index,
             options: descriptors[route.key]!.options,
+            // A sheet swiped down, as the native stack hands it on.
+            onDismissed: () =>
+              navigation.dispatch({
+                ...core.StackActions.pop(),
+                source: route.key,
+                target: state.key,
+              }),
           },
           descriptors[route.key]!.render(),
         ),

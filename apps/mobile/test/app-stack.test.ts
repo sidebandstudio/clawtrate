@@ -33,6 +33,7 @@ const native = vi.hoisted(() => ({
   appChanged: null as ((status: string) => void) | null,
   /** The runtime's cancel: true when the code page stays to say the code went. */
   cancelSetup: vi.fn(async (): Promise<boolean | void> => {}),
+  send: vi.fn(async (_command: object) => {}),
   /** The notification tap that launched the app, and the one listening for taps since. */
   launchTap: null as Tap | null,
   tapped: null as ((tap: Tap) => void) | null,
@@ -101,6 +102,7 @@ vi.mock("../src/runtime.ts", async () => ({
       }),
       setupCodes,
       taps,
+      send: native.send,
     });
   })(),
   useClawtrateState: () => client.store.get(),
@@ -373,6 +375,7 @@ afterEach(async () => {
   native.shape = null;
   client.store.set(initialState);
   native.cancelSetup.mockClear();
+  native.send.mockClear();
   native.launchTap = null;
 });
 
@@ -703,6 +706,26 @@ describe("F-207: a tapped notification", () => {
     await act(async () => native.tapped!(tap));
     expect(shown(root, "Chat").props.name).toBe(first.key);
     expect(shown(root, "Chat").props.place).not.toBe(place);
+  });
+
+  it("takes Settings away without putting an update's end away; swiping Settings down does", async () => {
+    const { root } = await engineHome();
+    await onEngine();
+    client.store.set({
+      ...client.store.get(),
+      engineUpdate: { phase: "rolled-back", version: "1.0.0" },
+    });
+    await press(shown(root, "Home"), "onSettings");
+    await act(async () => native.tapped!(tap));
+    expect(shown(root, "Chat").props.name).toBe(first.key);
+    expect(native.send).not.toHaveBeenCalled();
+    await back(root);
+    await back(root);
+    await back(root);
+    await press(shown(root, "Home"), "onSettings");
+    await press(front(root), "onDismissed");
+    expect(shown(root, "Home")).toBeDefined();
+    expect(native.send.mock.calls).toEqual([[{ type: "dismissEngineUpdate" }]]);
   });
 
   it("closes New bot without losing its draft", async () => {

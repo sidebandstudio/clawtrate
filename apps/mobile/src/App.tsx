@@ -72,6 +72,7 @@ import { ImportSheet } from "./components/BotCopy.tsx";
 import { DeleteBotSheet } from "./components/DeleteBotSheet.tsx";
 import { useFirstBot } from "./presentation/first-bot.ts";
 import { useNewBotDraft } from "./presentation/new-bot.ts";
+import { updateEnded } from "./presentation/engine-update.ts";
 import { NewTask } from "./screens/NewTask.tsx";
 import { Search, type SearchTarget } from "./screens/Search.tsx";
 import { createStatusAnnouncement, StatusAnnouncement, useTaskSync } from "./components/Strip.tsx";
@@ -1356,7 +1357,22 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                 );
               }}
             </Stack.Screen>
-            <Stack.Screen name="settings" options={FORM_SHEET}>
+            <Stack.Screen
+              name="settings"
+              options={FORM_SHEET}
+              // Swiped down, the sheet goes without its `close`, and an update's end it showed is
+              // seen all the same. Taken away by anything else, it is not.
+              listeners={({ route }) => ({
+                beforeRemove: ({ data: { action } }) => {
+                  if (
+                    action.type === "POP" &&
+                    action.source === route.key &&
+                    updateEnded(client.store.get().engineUpdate)
+                  )
+                    void send({ type: "dismissEngineUpdate" }).catch(() => {});
+                },
+              })}
+            >
               {({ navigation }) =>
                 screen(
                   () => (
