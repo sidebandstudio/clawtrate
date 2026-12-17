@@ -23,10 +23,25 @@ export const VerticalBarHost = createContext<{
 } | null>(null);
 
 const BarScope = createContext(true);
+// The bar is one native view: of the screens laid out around it, only one may fill it.
+const BarOwner = createContext(true);
 
-export function VerticalBarScope({ active, children }: { active: boolean; children: ReactNode }) {
+export function VerticalBarScope({
+  active,
+  owns = true,
+  children,
+}: {
+  active: boolean;
+  owns?: boolean;
+  children: ReactNode;
+}) {
   const parent = useContext(BarScope);
-  return <BarScope.Provider value={parent && active}>{children}</BarScope.Provider>;
+  const parentOwns = useContext(BarOwner);
+  return (
+    <BarScope.Provider value={parent && active}>
+      <BarOwner.Provider value={parentOwns && owns}>{children}</BarOwner.Provider>
+    </BarScope.Provider>
+  );
 }
 
 export function useVerticalBar(active = true): boolean {
@@ -48,7 +63,8 @@ export function VerticalBar({
   focusItem?: string | undefined;
 }) {
   const host = useContext(VerticalBarHost);
-  if (!host) return null;
+  const owns = useContext(BarOwner);
+  if (!host || !owns) return null;
   return (
     <host.BarView
       style={{ position: "absolute", width: 0, height: 0 }}

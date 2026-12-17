@@ -103,6 +103,23 @@ export const workingBots = ({ bots, tasksByBot }: Pick<ClawtrateState, "bots" | 
     )
     .map((bot) => bot.name);
 
+/** Whether an update was asked for: only that says why it failed, never a check alone. */
+export function updateAsked(update: EngineUpdateState | undefined) {
+  if (update?.phase === "failed" || update?.phase === "current") return update.asked === true;
+  return update !== undefined && update.phase !== "checking" && update.phase !== "available";
+}
+
+/** An update that was asked for and ended: Settings shows it until it is seen. */
+export function updateEnded(update: EngineUpdateState | undefined) {
+  return (
+    updateAsked(update) &&
+    (update!.phase === "failed" ||
+      update!.phase === "current" ||
+      update!.phase === "updated" ||
+      update!.phase === "rolled-back")
+  );
+}
+
 const named = ([first, second, ...rest]: string[]) =>
   second === undefined
     ? first
