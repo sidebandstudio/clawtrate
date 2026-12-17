@@ -331,6 +331,8 @@ type PhoneClient = Awaited<ReturnType<typeof phone>>["client"];
 const scroll = {
   scrollTo: vi.fn(),
   scrollToEnd: vi.fn(),
+  scrollToKey: vi.fn(),
+  setVisibleContentAnchorOffset: vi.fn<(change: (offset: number) => number) => void>(),
   measureInWindow: (done: (x: number, y: number, w: number, h: number) => void) =>
     done(0, 0, 390, 700),
 };
@@ -355,6 +357,7 @@ type Drawn = {
 async function draw(
   client: PhoneClient,
   setupAsk: ComponentProps<typeof Chat>["setupAsk"] = null,
+  places?: ComponentProps<typeof Chat>["places"],
 ): Promise<Drawn> {
   const store = new AttachmentStore({ newId: () => "file" });
   // The system's pickers: each gives what the test sets, once `wait` lets it, and each copy the
@@ -422,6 +425,8 @@ async function draw(
           },
           createElement(Chat, {
             setupAsk,
+            places,
+            resume: !!places,
             key: task.key,
             state,
             bot,
@@ -572,6 +577,57 @@ it.each([true, false])(
   },
 );
 
+it("Recent waits for its saved row to arrive before asking the list to reach it", async () => {
+  const { client } = await phone({ empty: true });
+  try {
+    const saved = { key: "user:u1:0", into: 12, height: 48 };
+    const drawn = await draw(client, null, new Map([[KEY, saved]]));
+    const transcript = () => one(drawn, "transcript");
+    scroll.scrollToKey.mockClear();
+    await act(async () => {
+      transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+      transcript().props.onContentSizeChange(390, 700);
+    });
+    expect(scroll.scrollToKey).not.toHaveBeenCalled();
+    await act(async () => client.transcript(KEY, (now) => ({ ...now, items: HISTORY })));
+    await act(async () => transcript().props.onContentSizeChange(390, 1500));
+    expect(scroll.scrollToKey).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ key: saved.key }),
+    );
+  } finally {
+    client.stop();
+  }
+});
+
+it("F-071: Jump to latest and following share the last 96 points above the keyboard", async () => {
+  const { client } = await phone();
+  try {
+    const drawn = await draw(client);
+    const transcript = () => one(drawn, "transcript");
+    const at = (y: number) =>
+      transcript().props.onScroll({
+        nativeEvent: {
+          contentOffset: { y },
+          contentInset: { bottom: 300 },
+          contentSize: { height: 900 },
+          layoutMeasurement: { height: 700 },
+        },
+      });
+    await act(async () => {
+      transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+      transcript().props.onContentSizeChange(390, 900);
+      at(403);
+    });
+    expect(transcript().props.keyboardLiftBehavior).toBe("whenAtEnd");
+    expect(transcript().props.maintainScrollAtEndThreshold).toBe(96 / 700);
+    expect(all(drawn, "jump-to-latest")).toHaveLength(1);
+    await act(async () => at(404));
+    expect(all(drawn, "jump-to-latest")).toHaveLength(0);
+  } finally {
+    client.stop();
+  }
+});
+
 it.each([true, false])(
   "F-646: an empty task shows its creature large, and a task with messages a compact header (empty=%s)",
   async (empty) => {
@@ -633,9 +689,12 @@ describe("#2284: a task with history before its latest page", () => {
         }));
         const drawn = await draw(client);
         const view = () => one(drawn, "transcript");
-        // The list holds the row in view, by its key, as the page lands above it and the reply
-        // grows below; the chat moves nothing of its own.
+        // The list moves the rows. Only the loading line needs a separate adjustment.
         expect(view().props.maintainVisibleContentPosition).toBe(true);
+        const header = (height: number) =>
+          one(drawn, "transcript-start").parent!.props.onLayout({
+            nativeEvent: { layout: { width: 390, height } },
+          });
         const keys = () =>
           (view().props.data as unknown[])
             .map(view().props.keyExtractor as (row: unknown) => string)
@@ -648,7 +707,9 @@ describe("#2284: a task with history before its latest page", () => {
         await act(async () => {
           view().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
           view().props.onContentSizeChange(390, 1540);
+          header(8);
         });
+        scroll.setVisibleContentAnchorOffset.mockClear();
         scroll.scrollTo.mockClear();
         scroll.scrollToEnd.mockClear();
         await act(async () => {
@@ -665,6 +726,7 @@ describe("#2284: a task with history before its latest page", () => {
         expect(sent("loadEarlier")).toHaveLength(1);
         expect(one(drawn, "earlier-loading").props.children).toBe("Loading earlier messages…");
         expect(all(drawn, "earlier-note")).toHaveLength(0);
+        header(44);
         const read = keys();
         await act(async () => {
           if (live)
@@ -679,6 +741,10 @@ describe("#2284: a task with history before its latest page", () => {
         await settle(() => words(client)[0] === "Pack the tent");
         expect(all(drawn, "earlier-loading")).toHaveLength(0);
         expect(client.state.transcripts[KEY]!.hasMore).toBe(false);
+        header(8);
+        expect(
+          scroll.setVisibleContentAnchorOffset.mock.calls.map(([change]) => change(100)),
+        ).toEqual(change === "a fling" || live ? [136, 64] : []);
         const now = keys();
         expect(now.slice(now.indexOf(read[0]!), now.indexOf(read[0]!) + read.length)).toEqual(read);
         await act(async () => view().props.onContentSizeChange(390, 1900));

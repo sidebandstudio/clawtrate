@@ -7,6 +7,8 @@
 import { createElement, Fragment, type ReactNode, type Ref } from "react";
 
 type Scroller = {
+  setVisibleContentAnchorOffset?: (change: (offset: number) => number) => void;
+  scrollToKey?: (target: { key: string }) => void;
   scrollTo?: (to: { y: number; animated?: boolean | undefined }) => void;
   scrollToEnd?: (options?: { animated?: boolean }) => void;
 };
@@ -37,8 +39,16 @@ export function legendListKeyboard() {
         scrollToOffset: ({ offset, animated }: { offset: number; animated?: boolean }) =>
           view?.scrollTo?.({ y: offset, animated }),
         scrollToEnd: (options?: { animated?: boolean }) => view?.scrollToEnd?.(options),
-        scrollToKey: () => {},
-        getState: () => ({ positionByKey: () => undefined }),
+        scrollToKey: (target: { key: string }) => view?.scrollToKey?.(target),
+        setVisibleContentAnchorOffset: (change: (offset: number) => number) =>
+          view?.setVisibleContentAnchorOffset?.(change),
+        getState: () => ({
+          positionByKey: () => undefined,
+          indexByKey: (key: string) => {
+            const index = data.findIndex((item, i) => keyExtractor(item, i) === key);
+            return index < 0 ? undefined : index;
+          },
+        }),
         getNativeScrollRef: () => view,
       };
       const attach = (node: Scroller | null) => {

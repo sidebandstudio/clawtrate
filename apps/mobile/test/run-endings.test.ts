@@ -913,13 +913,19 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
   });
 
   it("F-102: Dismiss folds the card to its line, which opens it again, VoiceOver going to each", async () => {
-    const drawn = await drawEngine(await failedOnEngine());
-    await press(one(drawn, "turn-error-dismiss"));
+    const made = await failedOnEngine();
+    const first = await drawEngine(made);
+    await press(one(first, "turn-error-raw-toggle"));
+    await press(one(first, "turn-error-dismiss"));
+    await act(async () => first.renderer.unmount());
+    const drawn = await drawEngine(made);
+    await act(() => until(() => made.t()?.status === "ready"));
     expect(all(drawn, "turn-error")).toHaveLength(0);
     expect(textOf(one(drawn, "turn-error-line"))).toBe("Otto couldn't finish this turn");
     await press(one(drawn, "turn-error-line"));
     expect(all(drawn, "turn-error")).toHaveLength(1);
     expect(all(drawn, "turn-error-line")).toHaveLength(0);
+    expect(all(drawn, "turn-error-raw")).toHaveLength(1);
     expect(native.focused).toEqual([1, 2]);
   });
 

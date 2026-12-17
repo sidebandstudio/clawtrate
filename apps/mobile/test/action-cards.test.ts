@@ -679,6 +679,8 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     await press(ran);
     expect(isOpen(ran)).toBe(false);
     expect(all(drawn, "action-body")).toHaveLength(0);
+    await press(ran);
+    expect(textOf(one(drawn, "action-result"))).toBe(shown);
   });
 
   it("F-293: an open command card shows its command once, whole, and no sentence over the output that answers it (#2428)", async () => {
@@ -1061,6 +1063,7 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     const drawn = await draw(client, both);
     const line = () => one(drawn, "thought-line");
     await press(line());
+    await press(one(drawn, "thought-raw-toggle"));
     await scrolled(drawn, 1500, 2400);
     await scrolled(drawn, 0, 2400);
     expect(textOf(one(drawn, "thought-text"))).toBe(text);
@@ -1070,6 +1073,7 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     expect(shownWords(drawn)).not.toContain(text);
     await drawn.update(both);
     expect(isOpen(line())).toBe(true);
+    expect(isOpen(one(drawn, "thought-raw-toggle"))).toBe(true);
     // A reconnect serves the task again.
     await act(async () => client.reconnect());
     expect(textOf(one(drawn, "thought-text"))).toBe(text);

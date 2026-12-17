@@ -1,6 +1,6 @@
-// Where the reader is in a chat, kept for when they come back to it: the row at the top of the
-// view and how far into it the view starts. The rows may have rewrapped or grown meanwhile, so the
-// view goes back to that row and that share of it. Pure, so the unit tests cover it.
+// Folding, unfolding or turning the phone rewraps the message being read. The list
+// keeps its row in place, but the same number of points into it now shows different
+// words. Keep the share already read, as when coming back to a task from Recent.
 
 /** A row of the chat as laid out: its key, its top and its height, in the scroll content's points. */
 export type RowBox = { key: string; y: number; height: number };
@@ -19,6 +19,20 @@ export function readingPlace(rows: readonly RowBox[], scrollY: number): ReadingP
   return row ? { key: row.key, into: scrollY - row.y, height: row.height } : null;
 }
 
+// Only the row's own layout tells us when it has rewrapped. The content and
+// viewport can report their new widths in either order. Later growth at that
+// width must leave the reader alone.
+export function rewrappedPlace(
+  place: ReadingPlace | null,
+  key: string,
+  from: number | undefined,
+  to: number,
+  following: boolean,
+): ReadingPlace | null {
+  if (following || place?.key !== key || !from || !to || Math.abs(from - to) < 0.5) return null;
+  return place;
+}
+
 /**
  * The scroll offset that shows a place again once the rows have moved: the
  * same share of its row when the view started inside it, the same distance
@@ -29,12 +43,13 @@ export function offsetFor(
   place: ReadingPlace,
   rows: readonly RowBox[],
   maxScroll: number,
+  coveredTop = 0,
 ): number | null {
   const row = rows.find((r) => r.key === place.key);
   if (!row) return null;
   const into =
-    place.into >= 0 && place.height > 0 ? (place.into / place.height) * row.height : place.into;
-  return Math.min(Math.max(0, maxScroll), Math.max(0, row.y + into));
+    place.into > 0 && place.height > 0 ? (place.into / place.height) * row.height : place.into;
+  return Math.min(Math.max(0, maxScroll), Math.max(0, row.y + into - coveredTop));
 }
 
 /**

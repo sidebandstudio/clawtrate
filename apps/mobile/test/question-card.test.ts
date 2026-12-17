@@ -1336,6 +1336,21 @@ describe("a task's files on iPhone, on the engine", () => {
       expect(scroll.scrollToEnd).not.toHaveBeenCalled();
       await back(drawn, "chat");
       expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+      const at = (y: number) =>
+        transcript().props.onScroll({
+          nativeEvent: {
+            contentOffset: { y },
+            contentSize: { height: 1200 },
+            layoutMeasurement: { height: 700 },
+          },
+        });
+      await act(async () => at(480));
+      expect(transcript().props.maintainScrollAtEnd).toBe(false);
+      await act(async () => {
+        transcript().props.onScrollBeginDrag();
+        at(500);
+      });
+      expect(transcript().props.maintainScrollAtEnd).toBe(true);
     },
   );
 

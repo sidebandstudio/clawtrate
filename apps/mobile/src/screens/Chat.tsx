@@ -66,6 +66,7 @@ import {
   offsetFor,
   readingPlace,
   revealOffset,
+  rewrappedPlace,
   type ReadingPlace,
   type RowBox,
 } from "../presentation/reading-place.ts";
@@ -950,15 +951,16 @@ export function Chat({
   const savedPlace = resume && !at && !arrive ? places?.get(task.key) : undefined;
   const resumeAt = useRef(savedPlace);
   const [startAtEnd] = useState(() => !savedPlace && !question && opensAtLatest(at, arrive));
-  // The reader is at the end, where the list keeps them as what comes in grows it
-  // (`maintainScrollAtEnd`).
+  // The list owns following, even during a jump: a scroll event can include a new
+  // reply before its size change (#1286). Only a reader's drag interrupts the jump.
   const following = useRef(startAtEnd);
   // A tap on the status line is bringing its card into view, to this place: until the scroll
   // settles there or the reader takes over, nothing it passes near the end follows the end.
   const openedEvent = useRef<OpenedEvent | null>(null);
   const [holding, setHolding] = useState(false);
+  // Re-enabling follow on return from Task info would take the reader past an unseen reply.
+  const [unseenAt, setUnseenAt] = useState<number | null>(null);
   // An event was closed: once the content shrinks, a reader left at the end follows it.
-
   const closedEvent = useRef(false);
   const [atEnd, setAtEnd] = useState(startAtEnd);
   const [contentHeight, setContentHeight] = useState(0);
@@ -978,9 +980,11 @@ export function Chat({
   const tightChat =
     duo && stacked(fontScale) && keyboardHeight > 0 && windowHeight - keyboardHeight < 480;
   // Where each row sits in its cell of the list, and the reader's place among the rows.
-  const boxes = useRef(new Map<string, { y: number; height: number }>());
-  const extent = useRef({ top: 0, width: 0, view: 0, content: 0 });
+  const boxes = useRef(new Map<string, { y: number; width: number; height: number }>());
+  const extent = useRef({ view: 0, content: 0 });
+  const visibleHeight = () => Math.max(0, extent.current.view - keyboardInset);
   const place = useRef<ReadingPlace | null>(null);
+  const rewrap = useRef<ReadingPlace | null>(null);
   const scrollY = useRef(0);
 
   // The page before what is shown, read as the reader nears the top, one read at a time. By itself,
@@ -1342,9 +1346,31 @@ export function Chat({
       const box = boxOf(key);
       return box ? [{ key, ...box }] : [];
     });
+  const restore = (saved: ReadingPlace) => {
+    const y = offsetFor(saved, laidOut(), extent.current.content - visibleHeight(), readingTop);
+    if (y === null) return false;
+    void scroller.current?.scrollToOffset({ offset: y, animated: false });
+    scrollY.current = y;
+    return true;
+  };
   const measure = (key: string, event: LayoutChangeEvent) => {
-    const { y, height } = event.nativeEvent.layout;
-    boxes.current.set(key, { y, height });
+    const { y, width, height } = event.nativeEvent.layout;
+    const previous = boxes.current.get(key);
+    boxes.current.set(key, { y, width, height });
+    // Unfolding can briefly give the chat the whole screen before the list beside
+    // it takes its share. Keep the original place through both widths and the
+    // list's second layout pass, even if the shorter content clamps the scroll.
+    const at = rewrappedPlace(place.current, key, previous?.width, width, following.current);
+    if (at && !rewrap.current) {
+      rewrap.current = at;
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (rewrap.current !== at) return;
+          rewrap.current = null;
+          restore(at);
+        }),
+      );
+    }
     look();
     bringIntoView();
     bringTarget();
@@ -1375,7 +1401,8 @@ export function Chat({
     requestAnimationFrame(() => {
       const box = boxOf(key);
       if (!visible.current || !box || drags.current !== dragged || jump.current !== ticket) return;
-      const { view, content } = extent.current;
+      const { content } = extent.current;
+      const view = visibleHeight();
       const y = revealOffset(box, {
         scrollY: scrollY.current,
         view,
@@ -1405,24 +1432,29 @@ export function Chat({
   // it says where it is, it is brought into view as it would have been.
   const reached = useRef<string | null>(null);
   const reach = (key: string) => {
-    if (reached.current === key || extent.current.view === 0) return;
+    const list = scroller.current;
+    // Recent can open before history arrives. A jump to an absent key times out in the list.
+    if (
+      reached.current === key ||
+      !extent.current.view ||
+      list?.getState().indexByKey(key) === undefined
+    )
+      return;
     reached.current = key;
-    void scroller.current?.scrollToKey({ key, animated: false, viewOffset: readingTop });
+    void list.scrollToKey({ key, animated: false, viewOffset: readingTop });
   };
   /** Once laid out, the card goes under the header band, as far as the content allows; then never again. */
   const bringIntoView = () => {
     const saved = resumeAt.current;
     if (saved && !boxes.current.has(saved.key) && saved.key !== TRANSCRIPT_START) reach(saved.key);
-    if (saved && extent.current.content && extent.current.view && boxes.current.has(saved.key)) {
-      const { view, content } = extent.current;
-      const top = offsetFor(saved, laidOut(), content - view + readingTop);
-      if (top !== null) {
-        resumeAt.current = undefined;
-        const y = Math.max(0, top - readingTop);
-        void scroller.current?.scrollToOffset({ offset: y, animated: false });
-        scrollY.current = y;
-      }
-    }
+    if (
+      saved &&
+      extent.current.content &&
+      extent.current.view &&
+      boxes.current.has(saved.key) &&
+      restore(saved)
+    )
+      resumeAt.current = undefined;
     const key = shownCard;
     if (!bringCard.current || key === null || extent.current.view === 0) return;
     if (!boxes.current.has(key)) return reach(key);
@@ -1431,7 +1463,8 @@ export function Chat({
     requestAnimationFrame(() => {
       const box = boxOf(key);
       if (!box || drags.current !== dragged) return;
-      const { view, content } = extent.current;
+      const { content } = extent.current;
+      const view = visibleHeight();
       const y = Math.max(0, Math.min(content - view, box.y - readingTop - S["space-2"]));
       void scroller.current?.scrollToOffset({ offset: y, animated: false });
       scrollY.current = y;
@@ -1474,7 +1507,7 @@ export function Chat({
   /** Mark the messages with files that are on screen now; a message once seen stays so. */
   const look = () => {
     if (obscured) return;
-    const { view } = extent.current;
+    const view = visibleHeight();
     if (view === 0) return;
     const line = runningRow && boxOf(rowKey(runningRow));
     setLineOnScreen(
@@ -1506,7 +1539,7 @@ export function Chat({
 
   useEffect(() => {
     if (!obscured) look();
-  }, [obscured]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [obscured, keyboardInset]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const eventDisclosureChanged = useDisclosureChange({
     openedEvent,
@@ -1519,7 +1552,8 @@ export function Chat({
     if (openedEvent.current !== opened || opened.positioned) return;
     opened.positioned = true;
     const box = boxOf(opened.key);
-    const { view, content } = extent.current;
+    const { content } = extent.current;
+    const view = visibleHeight();
     if (!box || opened.toggleY === null || view <= readingTop) return;
     const top = box.y + opened.toggleY;
     const bottom = box.y + box.height;
@@ -1531,7 +1565,7 @@ export function Chat({
       opened.following && fits
         ? Math.max(0, content - view)
         : Math.max(0, Math.min(maxY, Math.max(scrollY.current, bottom - view)));
-    const end = content - (y + view) < NEAR_END;
+    const end = content - (y + view) <= NEAR_END;
     if (fits && end) {
       openedEvent.current = null;
       setHolding(false);
@@ -1872,8 +1906,10 @@ export function Chat({
   }
 
   const toEnd = () => {
+    rewrap.current = null;
     resumeAt.current = undefined;
     places?.delete(task.key);
+    setUnseenAt(null);
     openedEvent.current = null;
     setHolding(false);
     void scroller.current?.scrollToEnd({ animated: true });
@@ -1966,7 +2002,14 @@ export function Chat({
         <ScrollView
           testID="chat-notice"
           keyboardShouldPersistTaps="handled"
-          onLayout={({ nativeEvent }) => setNoticeHeight(nativeEvent.layout.height)}
+          onLayout={({ nativeEvent }) => {
+            // The strip moves the keyboard wrapper. Its inner scroll view still reports y = 0.
+            const height = nativeEvent.layout.height;
+            const diff = height - noticeHeight;
+            setNoticeHeight(height);
+            if (diff && !showingInfo && !following.current && extent.current.view > 0)
+              scroller.current?.setVisibleContentAnchorOffset((offset) => offset + diff);
+          }}
           style={{
             flexGrow: 0,
             flexShrink: 0,
@@ -2031,14 +2074,17 @@ export function Chat({
           renderItem={({ item }) => drawnRows.get(rowKey(item))}
           // Each draw of the chat draws the rows again; a row kept from the last draw stays as it is.
           extraData={drawnRows}
-          // A row keeps what it holds, such as an open card's state: it is never handed another row.
+          // A mounted row never takes another row's state. Offscreen rows can still unmount.
           recycleItems={false}
           initialScrollAtEnd={startAtEnd}
-          // A reader at the end stays there as what comes in grows the chat; one who moved up stays
-          // where they are, as does one whose rows move above them, as a page loaded earlier does.
-          maintainScrollAtEnd={!showingInfo && !holding}
+          maintainScrollAtEnd={!showingInfo && !holding && unseenAt === null}
+          maintainScrollAtEndThreshold={viewHeight > 0 ? NEAR_END / viewHeight : 0}
+          // A page can push the old viewport offscreen and replace its first stamp. The list
+          // anchors by surviving keys, also when Raw or streaming output grows a row above
+          // the reader. Row order matters here: layout callbacks can arrive out of order.
           maintainVisibleContentPosition
           keyboardOffset={footGap}
+          keyboardLiftBehavior="whenAtEnd"
           // A drag down takes the keyboard with it; a tap on a message's button acts at once.
           keyboardDismissMode="interactive"
           keyboardShouldPersistTaps="handled"
@@ -2049,7 +2095,25 @@ export function Chat({
             paddingBottom: S["space-6"],
           }}
           ListHeaderComponent={
-            <View onLayout={({ nativeEvent }) => (headerSize.current = nativeEvent.layout.height)}>
+            <View
+              onLayout={({ nativeEvent }) => {
+                // On iOS the list anchors rows but skips its header. A refresh note or loading
+                // line can change in the same frame as a prepend: add both movements without
+                // an absolute scroll, which would stop a drag handing off to momentum.
+                const previous = headerSize.current;
+                const height = nativeEvent.layout.height;
+                headerSize.current = height;
+                if (
+                  previous &&
+                  height !== previous &&
+                  !following.current &&
+                  scrollY.current >= contentTop + previous
+                )
+                  scroller.current?.setVisibleContentAnchorOffset(
+                    (offset) => offset + height - previous,
+                  );
+              }}
+            >
               <View
                 testID={TRANSCRIPT_START}
                 collapsable={false}
@@ -2085,18 +2149,22 @@ export function Chat({
             ) : null
           }
           onScroll={({ nativeEvent }) => {
-            if (showingInfo) return;
+            if (showingInfo || rewrap.current) return;
             actions.scrolled();
             const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
             // Before the view has its height, nothing says where the reader is.
             if (layoutMeasurement.height === 0) return;
-            const left = contentSize.height - (contentOffset.y + layoutMeasurement.height);
+            const inset = nativeEvent.contentInset?.bottom ?? keyboardInset;
+            const left = contentSize.height + inset - (contentOffset.y + layoutMeasurement.height);
             const held = openedEvent.current;
             // Content that came in under a held event isn't followed, so the near-end
             // margin doesn't count there: the hold lasts until the reader is within a
             // point of the end. Otherwise leaving the margin ends the hold, though a
             // scroll event from before expansion can still report the old end.
-            const end = left < (held?.newBelow ? 1 : NEAR_END);
+            const end =
+              (unseenAt === null || drags.current > unseenAt) &&
+              (unseenAt !== null || held?.newBelow ? left < 1 : left <= NEAR_END);
+            if (end && unseenAt !== null) setUnseenAt(null);
             if (held?.newBelow ? end : !end && held?.positioned) {
               openedEvent.current = null;
               setHolding(false);
@@ -2112,40 +2180,22 @@ export function Chat({
             look();
           }}
           onScrollBeginDrag={() => {
+            // A drag takes over even if a jump to the end is still in flight.
             openedEvent.current = null;
             setHolding(false);
             bringCard.current = false;
             resumeAt.current = undefined;
             // A message opened from Search that hasn't been brought in yet stays where it is.
             target.current = null;
+            rewrap.current = null;
             drags.current += 1;
             // With Reduce Motion the ring stays until the reader scrolls.
             if (reduce) setRinged(null);
           }}
           onLayout={({ nativeEvent }) => {
-            const { y, width, height } = nativeEvent.layout;
-            const top = y + readingTop;
-            const { top: previousTop, width: was, view, content } = extent.current;
+            const { height } = nativeEvent.layout;
             setViewHeight(height);
-            // A strip or a compact header moves the reading area: the same words stay at the same
-            // place on screen. A new width rewraps the rows, and the list keeps the place itself.
-            if (
-              !showingInfo &&
-              !following.current &&
-              view > 0 &&
-              was === width &&
-              top !== previousTop
-            ) {
-              const to = Math.max(
-                0,
-                Math.min(content - height, scrollY.current + top - previousTop),
-              );
-              if (to !== scrollY.current) {
-                void scroller.current?.scrollToOffset({ offset: to, animated: false });
-                scrollY.current = to;
-              }
-            }
-            extent.current = { ...extent.current, top, width, view: height };
+            extent.current.view = height;
             look();
             bringIntoView();
             bringTarget();
@@ -2166,18 +2216,20 @@ export function Chat({
             if (
               closedEvent.current &&
               openedEvent.current === null &&
-              height - (scrollY.current + extent.current.view) < NEAR_END
+              unseenAt === null &&
+              height - (scrollY.current + visibleHeight()) <= NEAR_END
             ) {
               following.current = true;
               setAtEnd(true);
             }
             closedEvent.current = false;
-            if (showingInfo && grew && following.current) {
+            if (showingInfo && grew && height > visibleHeight()) {
+              setUnseenAt(drags.current);
               following.current = false;
               setAtEnd(false);
             }
-            // The rows moved without a scroll (a message grew): once they have
-            // reported, read the place again from where the view is.
+            // A reply can grow without scrolling. Once its rows report, remember the new
+            // share already read for the next fold or return from Recent.
             const opened = openedEvent.current;
             requestAnimationFrame(() => {
               if (opened !== null) showOpenedEvent(opened);
@@ -2188,12 +2240,12 @@ export function Chat({
             });
             bringIntoView();
             bringTarget();
-            // A chat too short to scroll far from its top asks with no scroll. A page loaded above
-            // moves the reader down with it, so it isn't read as the reader being at the top.
-            if (!showingInfo && height - extent.current.view < EARLIER_AT) askEarlier(true);
+            // Ask without a scroll when even the end is near the top. A prepend still
+            // reports the old offset until the list moves the reader with the page.
+            if (!showingInfo && height - visibleHeight() < EARLIER_AT) askEarlier(true);
           }}
         />
-        {hasMessages && !atEnd && contentHeight > viewHeight && (
+        {hasMessages && !atEnd && contentHeight > viewHeight - keyboardInset && (
           <JumpToLatest
             phrase={running?.kind === "running" ? running.text : null}
             onPress={toEnd}

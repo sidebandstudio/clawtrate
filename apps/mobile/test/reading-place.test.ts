@@ -12,6 +12,7 @@ import {
   offsetFor,
   readingPlace,
   revealOffset,
+  rewrappedPlace,
   type RowBox,
 } from "../src/presentation/reading-place.ts";
 
@@ -149,5 +150,41 @@ describe("a chat's reading place", () => {
         1000,
       ),
     ).toBeNull();
+  });
+});
+
+describe("F-555: a message rewraps under the reader", () => {
+  const place = readingPlace(NARROW, 310)!;
+
+  it("waits for the row being read, whichever of the content and viewport lays out first", () => {
+    expect(rewrappedPlace(place, "user:1", 350, 475, false)).toBeNull();
+    expect(rewrappedPlace(place, "bot:2", 350, 475, false)).toBe(place);
+  });
+
+  it("does not start at first layout, at the end or without a place", () => {
+    expect(rewrappedPlace(place, "bot:2", undefined, 475, false)).toBeNull();
+    expect(rewrappedPlace(place, "bot:2", 350, 475, true)).toBeNull();
+    expect(rewrappedPlace(null, "bot:2", 350, 475, false)).toBeNull();
+  });
+
+  it("returns to the original share after a temporary full-width layout clamped the scroll", () => {
+    const saved = rewrappedPlace(place, "bot:2", 350, 835, false)!;
+    expect(offsetFor(saved, [{ key: "bot:2", y: 150, height: 100 }], 120)).toBe(120);
+    expect(offsetFor(saved, WIDE, 500)).toBe(240);
+    expect(
+      offsetFor(rewrappedPlace(readingPlace(WIDE, 240), "bot:2", 475, 350, false)!, NARROW, 500),
+    ).toBe(310);
+  });
+
+  it("leaves later growth alone, then uses the new share on the next fold", () => {
+    expect(rewrappedPlace(place, "bot:2", 350, 350, false)).toBeNull();
+    const grown = readingPlace([{ key: "bot:2", y: 210, height: 600 }], 510);
+    expect(offsetFor(rewrappedPlace(grown, "bot:2", 350, 475, false)!, WIDE, 500)).toBe(290);
+  });
+
+  it("F-668: keeps the first readable line below the floating header", () => {
+    expect(offsetFor(place, WIDE, 500, 40)).toBe(200);
+    expect(offsetFor(place, WIDE, 100, 40)).toBe(100);
+    expect(offsetFor(place, WIDE, 500, 250)).toBe(0);
   });
 });
