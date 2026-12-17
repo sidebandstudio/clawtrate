@@ -103,7 +103,7 @@ test.describe("Studio Undo after a later save", () => {
     await dialog.getByRole("button", { name: "Save theme" }).click();
     await expect(dialog).toHaveCount(0);
     await expect(
-      settings.getByRole("button", { name: "Winter Sky Edited", exact: true }),
+      settings.getByRole("button", { name: "Use Winter Sky Edited", exact: true }),
     ).toHaveAttribute("aria-pressed", "true");
     await escapeSettings(page);
     await expect(undo).toHaveCount(0);

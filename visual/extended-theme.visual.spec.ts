@@ -25,7 +25,7 @@ test("Extended gives both sides room and uses a quieter scene before making repl
   );
   await expect(page.locator(".composer-box")).toHaveCSS("border-radius", "29px");
   await appearance(page);
-  await page.getByRole("button", { name: "Iris", exact: true }).click();
+  await page.getByRole("button", { name: "Use Iris", exact: true }).click();
   await page.keyboard.press("Escape");
   const layer = page.locator(".chat-landscape");
   await expect(layer).toHaveAttribute("data-contrast", "quiet");
@@ -279,7 +279,7 @@ test("a plain custom palette postpones the upgrade notice until a scene is visib
   await expect(page.locator(".chat-landscape")).toHaveCount(0);
   await expect(notice(page)).toHaveCount(0);
   await appearance(page);
-  await page.getByRole("button", { name: "Iris", exact: true }).click();
+  await page.getByRole("button", { name: "Use Iris", exact: true }).click();
   await page.keyboard.press("Escape");
   await expect(wallpaper(page)).toBeVisible();
   await expect(notice(page)).toContainText("Iris now shows its scene behind your chats.");
@@ -361,12 +361,12 @@ test("a newer theme in another window retires the wallpaper Undo in Studio", asy
   const other = await context.newPage();
   await openFixture(other, scene);
   await appearance(other);
-  await other.getByRole("button", { name: "Ocean", exact: true }).click();
+  await other.getByRole("button", { name: "Use Ocean", exact: true }).click();
   await page.bringToFront();
   await expect(page.locator("html")).toHaveAttribute("data-palette", "ocean");
   await expect(toggle(page)).toBeChecked();
   await expect(undo).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "My wallpaper", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use My wallpaper", exact: true })).toBeVisible();
   await other.close();
 });
 
@@ -445,7 +445,7 @@ test("Undo removes the local picture and shows the previous theme's scene again"
 }) => {
   await openFixture(page, scene + "&designer=on");
   await appearance(page);
-  await page.getByRole("button", { name: "Iris", exact: true }).click();
+  await page.getByRole("button", { name: "Use Iris", exact: true }).click();
   await installPicture(page);
   await page.keyboard.press("Escape");
   await expect(page.locator(".conversation-wallpaper img")).toBeVisible();
@@ -459,3 +459,19 @@ test("Undo removes the local picture and shows the previous theme's scene again"
   await expect(wallpaper(page)).toBeVisible();
   await expect(page.locator(".chat-landscape")).toHaveAttribute("data-contrast", "quiet");
 });
+
+for (const mode of ["light", "dark"] as const) {
+  test(`Sundown and Downtown keep a checked scene behind the chat in ${mode} mode`, async ({
+    page,
+  }) => {
+    await openFixture(page, scene, mode);
+    for (const name of ["Sundown", "Downtown"]) {
+      await appearance(page);
+      await page.getByRole("button", { name: `Use ${name}`, exact: true }).click();
+      await page.keyboard.press("Escape");
+      await expect(page.locator("html")).toHaveAttribute("data-palette", name.toLowerCase());
+      await expect(wallpaper(page)).toBeVisible();
+      await expect(page.locator(".chat-landscape")).toHaveAttribute("data-contrast", "original");
+    }
+  });
+}

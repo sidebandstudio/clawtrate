@@ -57,17 +57,21 @@ function undoReply(store: AppearanceStore, session: DesignerSession): Answer {
   let note: string | undefined;
   let action: string;
   if (pick) {
-    action = pick.kind === "theme" ? "theme switch" : "appearance change";
+    if (pick.kind === "adjust") action = pick.previous ? "theme edit" : "new theme";
+    else action = pick.kind === "theme" ? "theme switch" : "appearance change";
     const result = store.undoPick();
     if (typeof result !== "boolean") return { reply: result.refused, failed: true };
     note = line(result);
     undo = reversal(
       store,
       "Undo going back to " + store.shownTheme().name,
-      () =>
-        [pick.set.light, pick.set.dark].every(
+      () => {
+        if (pick.kind === "adjust")
+          return store.get().saved.find((t) => t.id === pick.theme.id) === pick.previous;
+        return [pick.set.light, pick.set.dark].every(
           (id) => !id || store.catalog().some((theme) => theme.id === id),
-        ),
+        );
+      },
       () => store.restorePick(pick),
     );
   } else if (saved) {

@@ -41,7 +41,9 @@ export type KeptTheme = {
 };
 
 /** A theme picked in the gallery or a mode chosen, which Undo puts back. */
-export type HostPick = { kind: "theme" | "mode" | "extended" };
+export type HostPick = { kind: "theme" | "mode" | "extended" | "adjust" };
+
+export const SELECTION_CHANGED = "The selection changed. I kept your latest theme.";
 
 export interface ThemeDesignerHost {
   /** The theme in use now, on the appearance shown, as six colours for each appearance. */

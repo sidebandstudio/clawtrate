@@ -224,16 +224,44 @@ export interface BotSkills {
   link(botId: string): readonly LeftSkill[];
 }
 
+/**
+ * A call of the engine's own tool, as its handler took it: the work item it is, its tool, and once
+ * it did what it was asked, the title of the record it acted on, as the record had it then.
+ */
+export interface EngineCall {
+  readonly turnId: string;
+  readonly itemId: string;
+  readonly tool: string;
+  readonly title?: string;
+}
+
+/** What the session's grant is told and keeps of its calls of the engine's tools. */
+export interface GrantCalls {
+  /** Told of each call its handler took with the ticket the adapter got for the call's item. */
+  engineCall?: (call: EngineCall) => void;
+  /** Each answer carries a receipt the adapter gives back with the done item (`redeem`). */
+  receipts?: boolean;
+}
+
 /** What the runner asks of the engine's tool endpoint. */
 export interface ToolGrants {
   /**
    * A new token for one agent session of the bot's task, with the endpoint's address; undefined
-   * when the endpoint has no address. `revoke` ends it.
+   * when the endpoint has no address. `revoke` ends it. `redeem` takes a receipt once: the call it
+   * was made for, when made in `turnId`.
    */
   grant(
     botId: string,
     taskId: string,
-  ): { toolServer: ToolServer; revoke(): void; card?: EngineToolCard } | undefined;
+    calls?: GrantCalls,
+  ):
+    | {
+        toolServer: ToolServer;
+        revoke(): void;
+        card?: EngineToolCard;
+        redeem?(turnId: string, receipt: string): Omit<EngineCall, "itemId"> | undefined;
+      }
+    | undefined;
   /** Gives a person's answer to a tool call waiting on that request; false when none waits. */
   answer(turnId: string, requestId: string, answer: RequestAnswer): boolean;
 }
@@ -455,6 +483,12 @@ interface Held {
   told?: Told | undefined;
   /** Ends the session's tool token. */
   revoke?: () => void;
+  /** Takes a receipt once: the call of the engine's tool it was made for. */
+  redeem?:
+    | ((turnId: string, receipt: string) => Omit<EngineCall, "itemId"> | undefined)
+    | undefined;
+  /** The session's own engine calls are this mark's: a call of another session is not taken. */
+  readonly calls: object;
   /** What its program was last told to run on. */
   choice: TurnChoice;
   /** Stands for its agent session's id in a report's id while the program has named none. */
@@ -490,6 +524,13 @@ interface Running {
   readonly written: Map<string, number>;
   /** The items whose call's input has been reported: it goes once, in the first report. */
   readonly inputs: Set<string>;
+  /**
+   * The calls of the engine's own tools its handler took this turn, by item: the tool, and the
+   * record's title once known. The first proof for an item holds; another tool's is not taken.
+   */
+  readonly engine: Map<string, { tool: string; title?: string }>;
+  /** Each tool call's last report this turn, without its input: a proof that comes after it adds to it. */
+  readonly reported: Map<string, Payload>;
   /** Messages stored whole: final, so later pieces for them are dropped. */
   readonly whole: Set<string>;
   /** The model it asked its agent for, once known: a refusal of it names it. */
@@ -523,8 +564,19 @@ function newRunning(id: string, taskId: string): Running {
     written: new Map(),
     whole: new Set(),
     inputs: new Set(),
+    engine: new Map(),
+    reported: new Map(),
   };
 }
+
+/** One turn keeps at most this many calls of the engine's tools as its own; past it, none more. */
+export const MAX_ENGINE_CALLS_A_TURN = 256;
+
+/** An item's report's fields that say it is a call of the engine's own tool, and its title. */
+const engineFields = (call: { tool: string; title?: string } | undefined): Payload =>
+  call === undefined
+    ? {}
+    : { engineTool: call.tool, ...(call.title === undefined ? {} : { engineTitle: call.title }) };
 
 /**
  * Runs each turn with the bot's agent, one open session a task, and commits what the agent reports
@@ -604,6 +656,34 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       : record.commit({ id: `${REPORT_ID_PREFIX}${id}`, kind, payload, at: clock.now() });
   const report = (turn: Running, kind: string, payload: Payload) =>
     commitAs(turn.taskId, `${turn.id}:${++turn.count}`, kind, { turnId: turn.id, ...payload });
+
+  /**
+   * A call of the engine's own tool, proved for an item of the turn: kept, the first tool and the
+   * first title holding, and an item already reported is reported again with it. `again` false:
+   * the caller reports the item itself.
+   */
+  const markEngine = (turn: Running, call: EngineCall, again = true): void => {
+    const known = turn.engine.get(call.itemId);
+    if (known !== undefined && known.tool !== call.tool) return;
+    if (known === undefined && turn.engine.size >= MAX_ENGINE_CALLS_A_TURN) return;
+    const title = known?.title ?? call.title;
+    if (known !== undefined && known.title === title) return;
+    const kept = { tool: call.tool, ...(title === undefined ? {} : { title }) };
+    turn.engine.set(call.itemId, kept);
+    const last = turn.reported.get(call.itemId);
+    if (!again || last === undefined) return;
+    const shown = { ...last, ...engineFields(kept) };
+    turn.reported.set(call.itemId, shown);
+    report(turn, "turn.item", shown);
+  };
+
+  /** A call the engine's handler took for the session granted `calls`, in its task's running turn. */
+  const engineCall = (taskId: string, calls: object, call: EngineCall): void => {
+    const turn = active.get(taskId);
+    if (turn === undefined || turn.ended || turn.id !== call.turnId) return;
+    if (turn.session?.calls !== calls) return;
+    markEngine(turn, call);
+  };
 
   /**
    * Tells the turn's task what a step on the bot's skills left as it was, each thing once: what was
@@ -995,15 +1075,25 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           changes === undefined
             ? {}
             : { changes: changes.slice(0, ITEM_CHANGES_MAX), changesTotal: changes.length };
-        report(turn, "turn.item", {
+        // A done call whose answer carried the engine's receipt is the engine's own, from now.
+        if (event.engineReceipt !== undefined && status !== "running") {
+          const call = held.redeem?.(turn.id, event.engineReceipt);
+          if (call !== undefined) markEngine(turn, { ...call, itemId }, false);
+        }
+        const shown: Payload = {
           itemId,
           kind,
           status,
           title,
           detail: detail ?? null,
-          ...inputOf(turn, itemId, files ? undefined : event.input),
           ...changed,
           ...(event.startedTaskId === undefined ? {} : { startedTaskId: event.startedTaskId }),
+          ...engineFields(turn.engine.get(itemId)),
+        };
+        if (kind === "tool_call") turn.reported.set(itemId, shown);
+        report(turn, "turn.item", {
+          ...shown,
+          ...inputOf(turn, itemId, files ? undefined : event.input),
         });
         return;
       }
@@ -1081,8 +1171,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const { permissions: _permissions, ...unmoded } = bot;
     const start = situation?.start(task, messages, ownPermissions ? unmoded : bot);
     const ownAndRules = [bot.instructions, bot.rules ?? ""].filter((part) => part !== "");
-    // The token is made here and lives only as long as this session.
-    const granted = tools?.grant(task.botId, task.id);
+    // The token is made here and lives only as long as this session. Its calls of the engine's
+    // tools are told to this session's turns alone.
+    const calls = {};
+    const granted = tools?.grant(task.botId, task.id, {
+      engineCall: (call) => engineCall(task.id, calls, call),
+      ...(adapter.capabilities().engineReceipts === true ? { receipts: true } : {}),
+    });
     const secrets = [...(bot.secrets ?? []), ...(granted ? [granted.toolServer.bearerToken] : [])];
     // What was said before this turn's message, for a conversation that turns out new. A resumed
     // one holds it already, and its agent gives the program none of it.
@@ -1146,6 +1241,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           sessionId,
           choice,
           unnamed: randomUUID(),
+          calls,
+          redeem: granted?.redeem,
         };
         if (granted !== undefined) kept.revoke = granted.revoke;
         // A resumed conversation keeps what it was told when it began: it is told everything again.

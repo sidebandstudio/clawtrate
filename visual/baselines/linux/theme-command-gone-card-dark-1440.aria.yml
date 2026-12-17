@@ -1,6 +1,7 @@
 - region "Studio":
   - strong: New theme
   - text: Start with a prompt or an image.
+  - button "Play animation"
   - heading "Studio" [level=4]
   - group "Theme action":
     - button "Refine"

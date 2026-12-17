@@ -19,12 +19,15 @@ import {
   settingsBackup,
   themeFileText,
 } from "../src/appearance/theme-file.ts";
+import { DEFAULT_LOOK, LOOK } from "../src/appearance/theme-settings.ts";
 import { THEMES } from "../src/appearance/themes.ts";
 import {
   BUNDLE_LIMIT,
   checkPixelsOverTheme,
   exportTheme,
   loadWallpaper,
+  previewPhoto,
+  previewWallpaper,
   RENDER_ERROR,
   saveWallpaper,
   unpackTheme,
@@ -149,6 +152,20 @@ describe("wallpaper drawings", () => {
     expect(checkPixelsOverTheme({ ...theme, look: { ...look, depth: "quiet" } }, pixel(255))).toBe(
       "original",
     );
+  });
+  it("checks all nine wallpaper previews against the same pixels as the saved look in one scan", async () => {
+    const pixels = pixel(255);
+    const { context } = drawing(pixels);
+    const reads = vi.spyOn(context, "getImageData");
+    const preview = await previewWallpaper(wallpaper, theme);
+    for (const depth of LOOK.depth) {
+      for (const finish of LOOK.finish) {
+        const look = { ...DEFAULT_LOOK, depth, finish };
+        expect(preview.contrast(look)).toBe(checkPixelsOverTheme({ ...theme, look }, pixels));
+      }
+    }
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(getPicture).toHaveBeenCalledTimes(1);
   });
   it("keeps the adjustment with the local picture and rechecks an import", async () => {
     drawing(pixel(255));
@@ -397,6 +414,19 @@ describe("local application", () => {
       expect(store.shownTheme().id).toBe(builtIn.id);
     }
   });
+  it("keeps the chosen picture when adjusting the interface and restores its earlier contrast on Undo", async () => {
+    drawing(pixel(255));
+    const { store, host } = device();
+    await host.wallpaper!(photo, () => true);
+    const before = store.shownTheme();
+    expect(before.wallpaperContrast).toBe("quiet");
+    const look = { ...DEFAULT_LOOK, finish: "solid", depth: "vivid" } as const;
+    const result = store.adjustTheme(look, store.themeRevision(), "original");
+    expect(result).toMatchObject({ kept: true });
+    expect(store.shownTheme()).toMatchObject({ wallpaper, look, wallpaperContrast: "original" });
+    expect(store.undoPick()).toBe(true);
+    expect(store.shownTheme()).toEqual(before);
+  });
   it("saves a refinement's new adjustment and puts the earlier one back on Undo", async () => {
     drawing(pixel(255));
     const { store, host } = device();
@@ -465,4 +495,27 @@ describe("local application", () => {
     });
     expect(JSON.stringify(session.get().turns)).not.toContain(wallpaper);
   });
+});
+
+it("checks local photos before previewing them, with a small gallery copy and the full artwork in Studio", async () => {
+  const { close, context } = drawing();
+  vi.mocked(createImageBitmap).mockResolvedValue({
+    width: 1800,
+    height: 900,
+    close,
+  } as unknown as ImageBitmap);
+  await expect(previewPhoto(wallpaper, true)).resolves.toBe(photo);
+  expect(context.drawImage.mock.calls[0]!.slice(1)).toEqual([0, 0, 256, 128]);
+  await expect(previewPhoto(wallpaper, false)).resolves.toBe(photo);
+  expect(context.drawImage).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalledTimes(2);
+  vi.mocked(createImageBitmap).mockResolvedValue({
+    width: 2201,
+    height: 1,
+    close,
+  } as unknown as ImageBitmap);
+  await expect(previewPhoto(wallpaper, false)).rejects.toThrow(UNREADABLE);
+  vi.mocked(getPicture).mockResolvedValue("bad");
+  await expect(previewPhoto(wallpaper, true)).rejects.toThrow(RENDER_ERROR);
+  await expect(previewPhoto(pictureId("bad"), false)).rejects.toThrow(UNREADABLE);
 });
