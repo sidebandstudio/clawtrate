@@ -1,6 +1,16 @@
 // One question asked of a subscription's agent outside any bot or task, through the engine, with a
 // scripted agent that answers as the test says.
-import { existsSync, readdirSync, realpathSync, rmdirSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  rmdirSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import * as files from "node:fs/promises";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   AcpAdapter,
@@ -11,19 +21,40 @@ import {
   OPENCODE,
   ScriptedAgent,
   type AgentAdapter,
+  type Illustration,
   type AskOnceAnswer,
   type AskOnceInput,
   type StartProgram,
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { CALL_SCOPES, createAsker, type EngineRecord } from "../src/index.ts";
+import { CALL_SCOPES, createAsker, startEngine, type EngineRecord } from "../src/index.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { ASK_END_KINDS, isOffered, offerUnreleased } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
-import { owner, serve } from "./socket.ts";
+import { owner, SECRET, serve } from "./socket.ts";
+import { PROGRAM } from "../../agents/test/windows-host.ts";
+
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof files>();
+  return { ...fs, rm: vi.fn(fs.rm) };
+});
 
 const ENV = { PATH: "/usr/bin" };
+
+/**
+ * `env`, with Codex's program as its call names it. On Windows, where the very program a question
+ * starts is looked for first, the PATH is one folder holding `codex.exe` (starting as a program
+ * does, `PROGRAM`), which nothing runs: the test's `startProgram` stands in for it.
+ */
+function codexOnPath(env: Readonly<Record<string, string>> = {}) {
+  if (process.platform !== "win32") return { env: { ...env }, codex: "codex" };
+  const folder = tempDir("question-codex-");
+  const codex = join(folder, "codex.exe");
+  writeFileSync(codex, PROGRAM);
+  return { env: { ...env, PATH: folder }, codex };
+}
+
 const MODEL = "gpt-6.2-sol";
 const MODELS = [
   { id: MODEL, name: "Sol", isDefault: true, efforts: ["low"] },
@@ -78,10 +109,13 @@ function held() {
 function engine(
   askOnce?: AskOnce,
   {
+    home = tempDir("question-home-"),
     signedIn = true,
     reportsFirstOutput = false,
     ...limits
   }: {
+    home?: string;
+    log?: (line: string) => void;
     reportsFirstOutput?: boolean;
     firstReplyMs?: number;
     longTotalMs?: number;
@@ -100,13 +134,7 @@ function engine(
     ["claude", claude],
   ]);
   looked(record, signedIn);
-  const asker = createAsker({
-    record,
-    agents,
-    env: ENV,
-    now: () => 10_000,
-    ...limits,
-  });
+  const asker = createAsker({ home, record, agents, env: ENV, now: () => 10_000, ...limits });
   onTestFinished(() => asker.close());
   /** A connection of its own: its signal aborts when it goes. */
   const connection = () => {
@@ -160,13 +188,99 @@ describe("a question asked of a subscription's agent", () => {
     refused: "That model doesn't offer this quality level. Choose another level.",
   };
 
-  it("passes the listed effort to each program and reports its own refusal", async () => {
+  it("F-787: states the long wait per agent, using the figures in force", async () => {
+    const record = testRecord(recordPath(), { newId: randomUUID });
+    const agents = new Map<string, AgentAdapter>([
+      ["codex", new CodexAdapter({ version: "1.0.0" })],
+      ["claude", new ClaudeAdapter({})],
+    ]);
+    const list = async (options = {}) => {
+      const asker = createAsker({ home: tempDir("question-home-"), record, agents, ...options });
+      onTestFinished(() => asker.close());
+      return asker.callers["agent.ask.subscriptions"]!({}, new AbortController().signal);
+    };
+    const both = {
+      images: true,
+      effort: true,
+      long: { firstReplyMs: 600_000, totalMs: 3_600_000 },
+    };
+    expect(await list()).toMatchObject({ value: { asks: { codex: both, claude: both } } });
+    agents.set(
+      "claude",
+      new ScriptedAgent({ turns: [], askOnce: async () => ({ answer: "Amber" }) }),
+    );
+    expect(await list({ firstReplyMs: 60_000, longTotalMs: 120_000 })).toEqual({
+      value: {
+        subscriptions: expect.arrayContaining(["codex", "claude"]),
+        asks: {
+          codex: {
+            images: true,
+            illustration: true,
+            effort: true,
+            long: { firstReplyMs: 60_000, totalMs: 120_000 },
+          },
+          claude: { effort: true },
+        },
+      },
+    });
+  });
+
+  it.each([true, false])(
+    "F-787: waits for the start of the turn before allowing a silent exec to continue (started=%s)",
+    async (starts) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      onTestFinished(() => void vi.useRealTimers());
+      const record = testRecord(recordPath(), { newId: randomUUID });
+      looked(record, true);
+      const launched = Promise.withResolvers<void>();
+      const stop = vi.fn();
+      const agent = new CodexAdapter({
+        version: "1.0.0",
+        startProgram(call) {
+          if (call.args.includes("list"))
+            return { ended: Promise.resolve({ code: 0, stdout: "[]" }), stop() {} };
+          queueMicrotask(() => {
+            call.onStdout!('{"type":"thread.started","thread_id":"t"}\n');
+            if (starts) call.onStdout!('{"type":"turn.started"}\n');
+            launched.resolve();
+          });
+          return { ended: new Promise<never>(() => {}), stop };
+        },
+      });
+      const asker = createAsker({
+        home: tempDir("question-home-"),
+        record,
+        agents: new Map([["codex", agent]]),
+        env: codexOnPath().env,
+        now: () => 10_000,
+        firstReplyMs: 5,
+        longTotalMs: 20,
+      });
+      onTestFinished(() => asker.close());
+      const pending = asker.callers["agent.ask"]!(
+        { subscription: "codex", model: MODEL, prompt: "Amber?", wait: "long" },
+        new AbortController().signal,
+      );
+      await launched.promise;
+      vi.advanceTimersByTime(6);
+      if (starts) {
+        expect(stop).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(14);
+      }
+      expect(await pending).toHaveProperty("kind", starts ? "timed-out" : "timed-out-first-reply");
+      expect(stop).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("F-787: passes the listed effort to each program and reports its own refusal", async () => {
     const record = testRecord(recordPath(), { newId: randomUUID });
     const calls: string[][] = [];
+    const codexCommands = new Set<string>();
     let refuse = false;
-    const startProgram: StartProgram = ({ args, onStdout }) => {
+    const startProgram: StartProgram = ({ command, args, onStdout }) => {
       calls.push([...args]);
       const claude = args.includes("-p");
+      if (!claude) codexCommands.add(command);
       const result = args.includes("list")
         ? { code: 0, stdout: "[]" }
         : refuse
@@ -206,7 +320,8 @@ describe("a question asked of a subscription's agent", () => {
       ],
       ["codex", new CodexAdapter({ startProgram, version: "1.0.0" })],
     ]);
-    const asker = createAsker({ record, agents, env: ENV });
+    const { env, codex } = codexOnPath(ENV);
+    const asker = createAsker({ home: tempDir("question-home-"), record, agents, env });
     onTestFinished(() => asker.close());
     const gone = new AbortController().signal;
     for (const subscription of agents.keys()) {
@@ -231,9 +346,11 @@ describe("a question asked of a subscription's agent", () => {
           : { kind: "failed", refused: "Codex gave no answer." },
       );
     }
+    // Its list and each question start the one program found.
+    expect([...codexCommands]).toEqual([codex]);
   });
 
-  it("checks the exact effort on the named model before asking, including its length", async () => {
+  it("F-787: checks the exact effort on the named model before asking, including its length", async () => {
     const inputs: AskOnceInput[] = [];
     const { record, connection } = engine(async (input) => {
       inputs.push(input);
@@ -258,7 +375,7 @@ describe("a question asked of a subscription's agent", () => {
     expect(inputs.map((input) => input.effort)).toEqual(["x", longest]);
   });
 
-  it("uses the subscription's own efforts once listed, even if the agent offers others", async () => {
+  it("F-787: uses the subscription's own efforts once listed, even if the agent offers others", async () => {
     const inputs: AskOnceInput[] = [];
     const { record, connection } = engine(async (input) => {
       inputs.push(input);
@@ -281,7 +398,7 @@ describe("a question asked of a subscription's agent", () => {
     expect(inputs.map((input) => input.effort)).toEqual(["low", "high"]);
   });
 
-  it("refuses unknown fields before asking and accepts the released payload with or without a shape", async () => {
+  it("F-787: refuses unknown fields before asking and accepts the released payload with or without a shape", async () => {
     const inputs: AskOnceInput[] = [];
     const { ask } = engine(async (input) => {
       inputs.push(input);
@@ -329,7 +446,7 @@ describe("a question asked of a subscription's agent", () => {
     expect(await asking).toEqual({ value: { answer: { accent: "#d08a2c", dark: true } } });
   });
 
-  it("refuses an answer that doesn't fit the shape, or isn't JSON at all", async () => {
+  it("F-787: refuses an answer that doesn't fit the shape, or isn't JSON at all", async () => {
     for (const answer of ['{"accent":3}', '{"accent":"#fff","glow":1}', "Amber, I think."]) {
       const { connection } = engine(async () => ({ answer }));
       expect(await connection().ask({ schema: THEME })).toEqual({
@@ -339,7 +456,7 @@ describe("a question asked of a subscription's agent", () => {
     }
   });
 
-  it("keeps each sentence for a decline, a partial answer, a program limit or a cut read", async () => {
+  it("F-787: keeps each sentence for a decline, a partial answer, a program limit or a cut read", async () => {
     const cases: [AskOnceAnswer, string, string][] = [
       [
         { failure: { kind: "declined", answerChars: 3 } },
@@ -384,7 +501,7 @@ describe("a question asked of a subscription's agent", () => {
     expect(marked()).toBeNull();
   });
 
-  it("uses bounded lower-case codes for questions", () => {
+  it("F-787: uses bounded lower-case codes for questions", () => {
     for (const kind of ASK_END_KINDS) expect(kind).toMatch(/^[a-z-]{1,40}$/);
   });
 
@@ -423,7 +540,7 @@ describe("a question asked of a subscription's agent", () => {
     expect(question.asked).toHaveLength(0);
   });
 
-  it("refuses an answer too long to keep, never cutting it", async () => {
+  it("F-787: refuses an answer too long to keep, never cutting it", async () => {
     const { connection } = engine(async () => ({ answer: "a".repeat(32_001) }));
     expect(await connection().ask()).toEqual({
       refused: "The answer was too long.",
@@ -431,7 +548,7 @@ describe("a question asked of a subscription's agent", () => {
     });
   });
 
-  it("is stopped before the call or while its folder is being made", async () => {
+  it("F-787: is stopped before the call or while its folder is being made", async () => {
     const question = held();
     const one = engine(question.askOnce).connection();
     const stopped = { refused: "The question was stopped.", kind: "stopped" };
@@ -443,7 +560,7 @@ describe("a question asked of a subscription's agent", () => {
     expect(question.asked).toHaveLength(0);
   });
 
-  it("is stopped by its connection, and the program's signal aborts", async () => {
+  it("F-787: is stopped by its connection, and the program's signal aborts", async () => {
     const question = held();
     const { connection } = engine(question.askOnce);
     const one = connection();
@@ -456,7 +573,7 @@ describe("a question asked of a subscription's agent", () => {
     expect(await one.stop()).toEqual({ value: { result: "none" } });
   });
 
-  it("is stopped when its connection goes", async () => {
+  it("F-787: is stopped when its connection goes", async () => {
     const question = held();
     const { connection } = engine(question.askOnce);
     const one = connection();
@@ -467,7 +584,7 @@ describe("a question asked of a subscription's agent", () => {
     expect(question.asked[0]!.input.signal?.aborted).toBe(true);
   });
 
-  describe("how long the engine waits", () => {
+  describe("F-787: how long the engine waits", () => {
     function clocks() {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       onTestFinished(() => void vi.useRealTimers());
@@ -584,7 +701,7 @@ describe("a question asked of a subscription's agent", () => {
     );
   });
 
-  it("refuses a second question on a connection while one runs; another connection may ask", async () => {
+  it("F-787: refuses a second question on a connection while one runs; another connection may ask", async () => {
     const question = held();
     const { connection } = engine(question.askOnce);
     const one = connection();
@@ -695,11 +812,17 @@ describe("a question asked of a subscription's agent", () => {
     const record = testRecord(recordPath(), { newId: randomUUID });
     looked(record, true);
     const agents = new Map(["codex", "copilot"].map((kind) => [kind, answering(kind)]));
-    const asker = createAsker({ record, agents, env: ENV, now: () => 10_000 });
+    const asker = createAsker({
+      home: tempDir("question-home-"),
+      record,
+      agents,
+      env: ENV,
+      now: () => 10_000,
+    });
     onTestFinished(() => asker.close());
     const gone = new AbortController().signal;
     expect(await asker.callers["agent.ask.subscriptions"]!({}, gone)).toEqual({
-      value: { subscriptions: ["codex"] },
+      value: { subscriptions: ["codex"], asks: { codex: { effort: true } } },
     });
     const refused = await asker.callers["agent.ask"]!(
       { subscription: "copilot", model: MODEL, prompt: "A warm theme?" },
@@ -726,11 +849,17 @@ describe("a question asked of a subscription's agent", () => {
         (agent) => [agent.kind, new AcpAdapter({ agent, version: "1.2.3" })] as const,
       ),
     ]);
-    const asker = createAsker({ record, agents, env: ENV, now: () => 10_000 });
+    const asker = createAsker({
+      home: tempDir("question-home-"),
+      record,
+      agents,
+      env: ENV,
+      now: () => 10_000,
+    });
     onTestFinished(() => asker.close());
     const gone = new AbortController().signal;
     expect(await asker.callers["agent.ask.subscriptions"]!({}, gone)).toEqual({
-      value: { subscriptions: ["codex"] },
+      value: { subscriptions: ["codex"], asks: { codex: { effort: true } } },
     });
     for (const subscription of ["opencode", "kiro", "copilot"]) {
       const answer = await asker.callers["agent.ask"]!(
@@ -747,10 +876,10 @@ describe("a question asked of a subscription's agent", () => {
         .connection()
         .subscriptions(),
     ).toEqual({
-      value: { subscriptions: ["codex"] },
+      value: { subscriptions: ["codex"], asks: { codex: { effort: true } } },
     });
     expect(await engine().connection().subscriptions()).toEqual({
-      value: { subscriptions: [] },
+      value: { subscriptions: [], asks: {} },
     });
   });
 
@@ -787,7 +916,7 @@ describe("a question asked of a subscription's agent", () => {
     expect(question.asked).toHaveLength(0);
   });
 
-  it("refuses with plain words when the program fails or gives nothing", async () => {
+  it("F-787: refuses with plain words when the program fails or gives nothing", async () => {
     const failing = engine(() => Promise.reject(new Error("Codex ended with code 1")));
     expect(await failing.connection().ask()).toEqual({
       refused: "Codex gave no answer.",
@@ -810,7 +939,7 @@ describe("a question asked of a subscription's agent", () => {
     });
   });
 
-  describe("the limit across connections", () => {
+  describe("F-787: the limit across connections", () => {
     const full = {
       kind: "engine-busy",
       refused: "The engine is busy with 3 other requests. Try again when one finishes.",
@@ -934,7 +1063,7 @@ describe("a question asked of a subscription's agent", () => {
     });
   });
 
-  it("uses the same socket again after stopping the third question and drops its late answer", async () => {
+  it("F-787: uses the same socket again after stopping the third question and drops its late answer", async () => {
     const question = held();
     const { record, asker } = engine(question.askOnce, { reportsFirstOutput: true });
     const server = await serve(record, { callers: asker.callers });
@@ -998,4 +1127,192 @@ describe("a question asked of a subscription's agent", () => {
       ]),
     );
   });
+});
+
+const png =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+it("refuses unsupported, oversized or malformed previews before asking and removes the question folder", async () => {
+  const question = held();
+  const { codex, connection } = engine(question.askOnce);
+  const { ask } = connection();
+  expect(await ask({ images: [png] })).toMatchObject({ kind: "unsupported" });
+  Object.assign(codex, { acceptsAskImages: true });
+  for (const images of [
+    null,
+    [],
+    [png, png, png, png, png],
+    [png.slice(0, -4)],
+    ["file:///image.png"],
+    [png.replace("42mNk", "42mNj")],
+    [png.repeat(3000), png, png, png],
+  ]) {
+    expect(await ask({ images })).toMatchObject({ kind: "bad-request" });
+  }
+  expect(question.asked).toHaveLength(0);
+  const asking = ask({ images: [png, png] });
+  await question.called();
+  const { input, answer } = question.asked[0]!;
+  expect(input.images).toEqual([png, png]);
+  answer({ answer: "Amber" });
+  expect(await asking).toEqual({ value: { answer: "Amber" } });
+  expect(existsSync(input.cwd)).toBe(false);
+});
+
+it("retries a failed preview removal without losing the answer", async () => {
+  const home = tempDir("questions-");
+  const question = held();
+  const { codex, connection } = engine(question.askOnce, { home });
+  Object.assign(codex, { acceptsAskImages: true });
+  const asking = connection().ask({ images: [png] });
+  await question.called();
+  const { input, answer } = question.asked[0]!;
+  writeFileSync(join(input.cwd, "preview-1.png"), Buffer.from(png, "base64"));
+  vi.mocked(files.rm).mockRejectedValueOnce(new Error("file is busy"));
+  answer({ answer: "Amber" });
+  expect(await asking).toEqual({ value: { answer: "Amber" } });
+  expect(existsSync(input.cwd)).toBe(false);
+});
+
+it("on restart removes only this engine's abandoned preview folders and leaves a live question alone", async () => {
+  const home = tempDir("questions-");
+  const question = held();
+  const { codex, connection } = engine(question.askOnce, { home });
+  Object.assign(codex, { acceptsAskImages: true });
+  const asking = connection().ask({ images: [png] });
+  await question.called();
+  const { input, answer } = question.asked[0]!;
+  const preview = join(input.cwd, "preview-1.png");
+  writeFileSync(preview, Buffer.from(png, "base64"));
+  const root = join(home, "question-previews");
+  const abandoned = join(root, "ask-" + randomUUID());
+  const unrelated = join(root, "unrelated");
+  const other = join(tempDir("other-engine-"), "question-previews", "ask-" + randomUUID());
+  for (const folder of [abandoned, unrelated, other]) {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "preview-1.png"), Buffer.from(png, "base64"));
+  }
+  const restarted = await startEngine({ home, ownerSecret: SECRET, agents: new Map(), env: ENV });
+  try {
+    expect(existsSync(abandoned)).toBe(false);
+    expect(readdirSync(root)).toContain("unrelated");
+    expect(existsSync(other)).toBe(true);
+    expect(existsSync(preview)).toBe(true);
+    expect(input.cwd).toMatch(/^.+[\\/]question-previews[\\/]ask-/);
+  } finally {
+    answer({ answer: "Amber" });
+    await asking;
+    await restarted.close();
+  }
+  expect(existsSync(input.cwd)).toBe(false);
+});
+
+it("keeps a failed removal for the next start even when logging fails", async () => {
+  const home = tempDir("questions-");
+  const log = vi.fn(() => {
+    throw new Error("log closed");
+  });
+  const question = held();
+  const { codex, connection } = engine(question.askOnce, { home, log });
+  Object.assign(codex, { acceptsAskImages: true });
+  const asking = connection().ask({ images: [png] });
+  await question.called();
+  const { input, answer } = question.asked[0]!;
+  const preview = join(input.cwd, "preview-1.png");
+  writeFileSync(preview, Buffer.from(png, "base64"));
+  vi.mocked(files.rm)
+    .mockRejectedValueOnce(new Error(preview))
+    .mockRejectedValueOnce(new Error(preview));
+  answer({ answer: "Amber" });
+  expect(await asking).toEqual({ value: { answer: "Amber" } });
+  expect(log).toHaveBeenCalledWith("A temporary question folder could not be removed.");
+  expect(existsSync(preview)).toBe(true);
+  const restarted = await startEngine({ home, ownerSecret: SECRET, agents: new Map(), env: ENV });
+  await restarted.close();
+  expect(existsSync(input.cwd)).toBe(false);
+});
+
+it("never opens or sweeps preview storage through a link", async () => {
+  const home = tempDir("questions-");
+  const outside = tempDir("elsewhere-");
+  const keep = join(outside, "ask-" + randomUUID());
+  mkdirSync(keep);
+  symlinkSync(outside, join(home, "question-previews"), "junction");
+  const restarted = await startEngine({ home, ownerSecret: SECRET, agents: new Map(), env: ENV });
+  await restarted.close();
+  expect(existsSync(keep)).toBe(true);
+  const askOnce = vi.fn(async () => ({ answer: "Amber" }));
+  const { codex, connection } = engine(askOnce, { home });
+  Object.assign(codex, { acceptsAskImages: true });
+  expect(await connection().ask({ images: [png] })).toMatchObject({ kind: "failed" });
+  expect(askOnce).not.toHaveBeenCalled();
+});
+
+it("keeps a separate illustration request out of ordinary answers, even on failure or Stop", async () => {
+  const ordinary = vi.fn(async () => ({ answer: "no" }));
+  const { codex, connection } = engine(ordinary, { reportsFirstOutput: true });
+  const me = connection();
+  const req = { illustration: true, wait: "long" };
+  expect(await me.ask(req)).toMatchObject({ kind: "unsupported" });
+  const photo = "data:image/jpeg;base64,/9j/AA==";
+  const illustrate = vi.fn(async (): Promise<Illustration> => ({
+    photo,
+  }));
+  Object.assign(codex, { acceptsAskImages: true, illustrate });
+  expect(await me.subscriptions()).toMatchObject({
+    value: { asks: { codex: { illustration: true } } },
+  });
+  for (const bad of [
+    { illustration: 1 },
+    { wait: "short" },
+    { schema: THEME },
+    { prompt: "x".repeat(4801) },
+  ])
+    expect(await me.ask({ ...req, ...bad })).toMatchObject({ kind: "bad-request" });
+  expect(illustrate).not.toHaveBeenCalled();
+  expect(await me.ask(req)).toEqual({
+    value: { answer: { route: "chatgpt", model: "gpt-image", photo } },
+  });
+  illustrate.mockResolvedValueOnce({ kind: "image-limit" });
+  expect(await me.ask(req)).toMatchObject({ kind: "image-limit" });
+  illustrate.mockResolvedValueOnce({ photo: "https://example.invalid" });
+  expect(await me.ask(req)).toMatchObject({ kind: "image-empty" });
+  illustrate.mockResolvedValueOnce({ photo: photo + "a".repeat(3 * 1024 * 1024) });
+  expect(await me.ask(req)).toMatchObject({ kind: "image-empty" });
+  const waiting = Promise.withResolvers<void>();
+  illustrate.mockImplementationOnce(() => {
+    waiting.resolve();
+    return new Promise(() => {});
+  });
+  const response = me.ask(req);
+  await waiting.promise;
+  await me.stop();
+  expect(await response).toMatchObject({ kind: "stopped" });
+  expect(ordinary).not.toHaveBeenCalled();
+});
+
+it("keeps the image check in the local log and the one setup refusal on the wire", async () => {
+  const log = vi.fn();
+  const { codex, connection } = engine(async () => ({ answer: "unused" }), {
+    reportsFirstOutput: true,
+    log,
+  });
+  Object.assign(codex, {
+    acceptsAskImages: true,
+    async illustrate(input: AskOnceInput) {
+      input.onIllustrationIssue?.("thread/start model, model missing");
+      return { kind: "image-setup" };
+    },
+  });
+  const ask = () => connection().ask({ illustration: true, wait: "long" });
+  const refusal = {
+    kind: "image-setup",
+    refused: "Studio couldn’t verify the ChatGPT connection for images. Your theme is unchanged.",
+  };
+  expect(await ask()).toEqual(refusal);
+  expect(log.mock.calls).toEqual([["Studio illustration: thread/start model, model missing"]]);
+  log.mockImplementation(() => {
+    throw Error("offline");
+  });
+  expect(await ask()).toEqual(refusal);
 });

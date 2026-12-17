@@ -556,14 +556,6 @@ export class ThisMac {
 }
 
 /**
- * The one read for "a bot is using this computer through Clawtrate right now": the node stops
- * with the app, so a screen that says bots keep working while Clawtrate updates leaves that out.
- */
-export function thisComputerInUse(state: { computer?: { thisMac: ThisMacPane } }): boolean {
-  return state.computer?.thisMac.status === "working";
-}
-
-/**
  * The task a use of this computer belongs to (`ThisMacContext.tiedTask`): the task its call named,
  * when the app follows it; or else the one task whose running run's latest `computer` call
  * answered since this use began the gateway's tool sent to this node, as that call's result names

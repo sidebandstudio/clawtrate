@@ -311,11 +311,12 @@ test("F-193: a routine's latest run and the bot's tasks share the sidebar cap in
   await botRow(page, "Woad").click();
   // Its main conversation is one of the rows, as Main.
   const tasks = tasksOf(page, "Woad").locator('[data-testid="task"], [data-testid="main-task"]');
-  await expect(tasks).toHaveCount(6);
+  await expect(tasks).toHaveCount(4);
   await expect(tasks.filter({ hasText: made.name })).toHaveCount(0);
   await runNow(made.id);
-  await expect(tasks.first()).toContainText(made.name);
-  await expect(tasks).toHaveCount(6);
+  await expect(tasks.first()).toHaveAccessibleName("Main");
+  await expect(tasks.nth(1)).toContainText(made.name);
+  await expect(tasks).toHaveCount(4);
 });
 
 test("F-190 F-193: a run opens its conversation as the run sent it, from the routine's page and from the rail", async ({

@@ -17,7 +17,7 @@ async function sentWithChip(page: Page, bot: string, title: string): Promise<voi
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
     .click();
   await field(page).fill(`@${title.split(" ")[0]}`);
   await page.getByRole("option", { name: new RegExp(title) }).click();
@@ -54,7 +54,7 @@ const hitArea = (page: Page, name: string) =>
 test("Unlink on a sent chip says it is no longer linked, and focus stays on the chip", async ({
   page,
 }) => {
-  await sentWithChip(page, "Quince", "Pea rows");
+  await sentWithChip(page, "Anise", "Pea rows");
   const chip = sentChip(page, "Pea rows");
   // The ✕ is the chip's own, at its end, and its press is at least 24 by 24.
   await expect(chip.getByRole("button", { name: "Unlink Pea rows" })).toBeVisible();
@@ -81,7 +81,7 @@ test("Unlink on a sent chip says it is no longer linked, and focus stays on the 
 
 test("a refused Unlink is said in the task's notices, and the chip stays", async ({ page }) => {
   // The host's answer to the press, refused in the engine's words.
-  await page.routeWebSocket(/\/bridge$/, (ws) => {
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((message) => {
       const frame = JSON.parse(String(message)) as { id?: string; command?: { type?: string } };
@@ -91,7 +91,7 @@ test("a refused Unlink is said in the task's notices, and the chip stays", async
     });
     server.onMessage((message) => ws.send(message));
   });
-  await sentWithChip(page, "Sorrel", "Leek bed");
+  await sentWithChip(page, "Cardamom", "Leek bed");
   await page.getByRole("button", { name: "Unlink Leek bed" }).click();
   const notice = page.locator(".composer").getByRole("alert");
   await expect(notice).toContainText("Couldn't unlink this thread.");

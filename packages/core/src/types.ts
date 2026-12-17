@@ -129,6 +129,8 @@ export type ConnectionState = {
   /** True while the connection holds `operator.write`, so sending and stopping work. */
   canWrite: boolean;
   replyQuotes?: boolean;
+  /** The engine's `device.push.set` takes `offKinds` (its welcome's `pushKinds`). */
+  pushKinds?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */
@@ -736,9 +738,6 @@ export type AnsweredQuestion = {
  */
 export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro" | "copilot";
 
-/** Every agent kind the engine knows, offered or not yet: the same kinds. */
-export type KnownEngineAgentKind = EngineAgentKind;
-
 /**
  * An agent's program on the engine's computer, as the engine last looked at it: `looking` until a
  * look ends, `unchecked` when none finished, `unknown` when it is there and nothing says whether it
@@ -796,6 +795,56 @@ export type EngineImport = {
   chats: { done: number; total: number };
   messages: { done: number };
 };
+
+/**
+ * Why the engine's update was not made: one of the words of the engine's `update` (docs/engine-v2.md,
+ * "Brought up to date"); `not-supported`, its computer can't run an update outside the engine's
+ * service; `not-available`, an engine from before updates from the app; `not-allowed`, a connection
+ * without `manage`; `not-connected`, the press never reached the engine; `not-running`, the engine
+ * did not come back after the restart its update made.
+ */
+export type EngineUpdateFailure =
+  | "not-packaged"
+  | "no-feed"
+  | "bad-signature"
+  | "bad-feed"
+  | "no-file"
+  | "not-newer"
+  | "bad-download"
+  | "bad-package"
+  | "busy"
+  | "root"
+  | "not-supported"
+  | "not-available"
+  | "not-allowed"
+  | "not-connected"
+  | "not-running"
+  | "failed";
+
+/**
+ * The engine's own update from the app (`engine.update`), kept by the engine's client across the
+ * restart the update makes; absent until a check or an update, and once dismissed.
+ * - `checking`: the check is out; `available` or `current` is its answer.
+ * - `waiting`: the person chose to update once the bots finish: it goes once no task is running,
+ *   queued or waiting on the person.
+ * - `updating`: the update is out. `restarting`: the connection dropped while it was, as the engine's
+ *   restart drops it; the apps show "Engine restarting…" in place of their lost connection.
+ * - `updated`: the engine came back on a newer version. With `atNextStart` it was not restarted, as
+ *   no service runs it, and runs `to` once it next starts. `rolled-back`: it came back on `version`,
+ *   the one it ran, as the new one did not come up.
+ * - `failed`: the update was not made, for `reason`.
+ * `current` and `failed` with `asked` answer an update the person asked for, not a check.
+ */
+export type EngineUpdateState =
+  | { phase: "checking" }
+  | { phase: "available"; current: string; newest: string }
+  | { phase: "current"; current: string; asked?: true }
+  | { phase: "waiting" }
+  | { phase: "updating" }
+  | { phase: "restarting" }
+  | { phase: "updated"; from: string; to: string; atNextStart?: true }
+  | { phase: "rolled-back"; version: string }
+  | { phase: "failed"; reason: EngineUpdateFailure; asked?: true };
 
 /**
  * A home of another product the engine found on its computer (`import.homes`), `name` its folder's;
@@ -881,10 +930,49 @@ export const ASK_AGENT_PROMPT_MAX_CHARS = 32_000;
 /** The longest answer shape `askAgent` takes, as JSON. */
 export const ASK_AGENT_SCHEMA_MAX_CHARS = 16_000;
 
+/** One to four PNG previews. Leave room for the list and the image headers. */
+export const ASK_IMAGE_CHARS = 960 * 1024 - 512;
+export const ASK_IMAGE_COUNT = 4;
+export type LongWait = { firstReplyMs: number; totalMs: number };
+export type AskCapabilities = Record<
+  string,
+  { effort: true; images?: true; illustration?: true; long?: LongWait }
+>;
+
+/** A bad entry is as good as absent for that agent alone. Check both the wire and the bridge. */
+export function readAskCapabilities(value: unknown): AskCapabilities | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const valid = (ms: unknown): ms is number =>
+    typeof ms === "number" && Number.isInteger(ms) && ms >= 60_000 && ms <= 7_200_000;
+  const entries: [string, AskCapabilities[string]][] = [];
+  for (const [agent, offer] of Object.entries(value)) {
+    if (!offer || typeof offer !== "object" || Array.isArray(offer) || offer.effort !== true)
+      continue;
+    const { long } = offer;
+    const images =
+      offer.images === true
+        ? {
+            images: true as const,
+            ...(agent === "codex" && long !== undefined && offer.illustration === true
+              ? { illustration: true as const }
+              : {}),
+          }
+        : {};
+    if (long === undefined) entries.push([agent, { effort: true, ...images }]);
+    else if (long && typeof long === "object" && !Array.isArray(long)) {
+      const { firstReplyMs, totalMs } = long;
+      if (valid(firstReplyMs) && valid(totalMs) && firstReplyMs <= totalMs)
+        entries.push([agent, { effort: true, ...images, long: { firstReplyMs, totalMs } }]);
+    }
+  }
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
 /** The subscriptions that can answer questions, with any lists specific to them from the shell. */
 export type AskableSubscriptions = {
   subscriptions: string[];
   ownModels?: Record<string, CatalogModel[]>;
+  asks?: AskCapabilities;
 };
 
 /** A reason the engine can give alongside its sentence when a question has no answer. */
@@ -911,6 +999,10 @@ export type AskEndKind =
   | "no-subscription"
   | "cannot-answer"
   | "home-changed"
+  | "image-access"
+  | "image-setup"
+  | "image-limit"
+  | "image-empty"
   | "question-too-long"
   | "bad-request";
 
@@ -919,7 +1011,9 @@ export type AskEndKind =
  * that fits it), which is data to show or check and never an instruction; or the engine's plain
  * words for why there is none.
  */
-export type AgentAskEnd = { answer: unknown } | { refused: string; kind?: AskEndKind };
+export type AgentAskEnd =
+  | { answer: unknown }
+  | { refused: string; kind?: AskEndKind | "connection-lost" };
 
 /**
  * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's
@@ -1142,6 +1236,8 @@ export type ClawtrateState = {
   engineAgents?: EngineAgent[];
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
+  /** On the engine, its own update from the app (`EngineUpdateState`). */
+  engineUpdate?: EngineUpdateState;
   /**
    * "Show external channel chats": whether `tasksByBot` lists chats that came in
    * through Discord, Telegram and other channels. Off by default, kept by the host.

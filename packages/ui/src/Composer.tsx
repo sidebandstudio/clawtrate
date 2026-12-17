@@ -102,6 +102,7 @@ import {
 } from "./work/reading-ask.ts";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
 import { draggedThread } from "./thread-links.ts";
+import { chatScope } from "./appearance/designer/theme-chat.ts";
 import {
   THEME_ROW,
   themeCommandOf,
@@ -550,13 +551,6 @@ export function Composer({
   const [menuRows, setMenuRows] = useState<MenuState | null>(null);
   // `/theme`: the app's own command where the engine can ask a question, and the theme it saved.
   const themeCommand = useThemeCommand();
-  const [themeSaved, setThemeSaved] = useState<{
-    name: string;
-    line?: string;
-    undo(): string | undefined;
-  } | null>(null);
-  // What the store said of a `/theme` Undo that lasts for this session: a quiet row, not an error.
-  const [themeLine, setThemeLine] = useState<string | null>(null);
   // Whether it is the app's here is read only once the box needs to know.
   const { check: checkTheme } = themeCommand;
   const wantsTheme = picker?.trigger === "/" || text.startsWith("/the");
@@ -792,13 +786,13 @@ export function Composer({
       if (theme && themeSubscriptions !== null) {
         // One question at a time: the box holds its words until it ends.
         if (themeCommand.asking) return;
-        setThemeSaved(null);
-        setThemeLine(null);
-        const end = await themeCommand.run(theme.words, themeSubscriptions);
-        if ("saved" in end) setThemeSaved(end.saved);
-        if ("saved" in end || "opened" in end) setText("");
-        // A failure keeps the words in the box.
-        else if ("failure" in end) onNotice({ title: end.failure, reason: null });
+        const end = await themeCommand.run(theme.words, themeSubscriptions, {
+          scope: chatScope(gateway, taskKey),
+          after: transcript?.items.at(-1)?.id ?? null,
+          text,
+        });
+        if ("answered" in end || "opened" in end) setText("");
+        else if ("failure" in end && !end.inChat) onNotice({ title: end.failure, reason: null });
         focusRef.current?.focus();
         return;
       }
@@ -1051,6 +1045,8 @@ export function Composer({
     },
     [
       themeCommand,
+      gateway,
+      transcript,
       focusRef,
       reading,
       ready,
@@ -1642,10 +1638,19 @@ export function Composer({
   const onDragLeave = (event: DragEvent<HTMLDivElement>) => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setThreadOver(false);
   };
+  // A drag cancelled over the composer ends with no leave here: the highlight ends with the drag.
+  useEffect(() => {
+    if (!threadOver) return;
+    const end = () => setThreadOver(false);
+    window.addEventListener("dragend", end);
+    return () => window.removeEventListener("dragend", end);
+  }, [threadOver]);
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
     setThreadOver(false);
     if (carriesThread(event)) {
       event.preventDefault();
+      // The person goes on typing where the task went.
+      focusRef.current?.focus();
       void addTask(event.dataTransfer.getData(THREAD_DRAG_TYPE)).then((title) => {
         if (title) onAnnounce(`${title} added`);
       });
@@ -1789,59 +1794,6 @@ export function Composer({
           aria-label="Dismiss"
           title="Dismiss"
           onClick={() => act(() => setAttached(null))}
-        >
-          <CloseIcon />
-        </button>
-      </div>,
-    );
-  }
-  if (themeSaved) {
-    rows.push(
-      <div className="shelf-row" key="theme-saved" data-testid="theme-saved">
-        <span className="shelf-text" role="status">
-          {themeSaved.line ?? `Saved ${themeSaved.name}`}
-        </span>
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          aria-label={`Undo: saved ${themeSaved.name}`}
-          onClick={() =>
-            act(() => {
-              const line = themeSaved.undo();
-              setThemeSaved(null);
-              if (line !== undefined) setThemeLine(line);
-            })
-          }
-        >
-          Undo
-        </button>
-        <button
-          type="button"
-          className="icon-button"
-          data-variant="quiet"
-          aria-label="Dismiss"
-          title="Dismiss"
-          onClick={() => act(() => setThemeSaved(null))}
-        >
-          <CloseIcon />
-        </button>
-      </div>,
-    );
-  }
-  if (themeLine) {
-    rows.push(
-      <div className="shelf-row" key="theme-line" data-testid="theme-line">
-        <span className="shelf-text" role="status">
-          {themeLine}
-        </span>
-        <button
-          type="button"
-          className="icon-button"
-          data-variant="quiet"
-          aria-label="Dismiss"
-          title="Dismiss"
-          onClick={() => act(() => setThemeLine(null))}
         >
           <CloseIcon />
         </button>

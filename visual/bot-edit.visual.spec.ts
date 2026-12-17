@@ -491,6 +491,7 @@ test.describe("bot edit 1440 dark: sidebar renames that land late", () => {
     page,
   }) => {
     await openFixture(page, RAIL, "dark");
+    await page.locator(".show-all").click();
     await renameInRow(page, "Otto");
     await field(page).fill("Otto Prime");
     await field(page).press("Enter");

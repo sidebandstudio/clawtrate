@@ -68,7 +68,7 @@ test("F-772: Instructions edits AGENTS.md, saves it to the bot's folder, and a f
   await page.goto(HOST);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Pennyroyal\b/ })
+    .getByRole("button", { name: /^Pennyroyal(,|$)/ })
     .click();
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");

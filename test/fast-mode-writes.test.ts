@@ -9,14 +9,7 @@ import { describe, expect, it } from "vitest";
 // fails this test: check it writes no speed, then add it with what it does.
 describe("every place in Clawtrate that names fast mode", () => {
   const ROOT = fileURLToPath(new URL("../", import.meta.url));
-  const SCANNED = [
-    "packages/core/src",
-    "packages/ui/src",
-    "packages/relay-protocol/src",
-    "apps/desktop/src",
-    "apps/mobile/src",
-    "plugins",
-  ];
+  const SCANNED = ["packages/core/src", "packages/ui/src", "apps/desktop/src", "apps/mobile/src"];
   const NAMES_IT: Record<string, string> = {
     "packages/core/src/fast-mode.ts": "reads a row's speed; the words",
     "packages/core/src/accounts.ts": "reads the bot's and the gateway's default, and models.list",

@@ -1,13 +1,13 @@
-// Parity rows for the bots list: pinned tiles, the primary bot, what a row
+// Parity rows for the bots list: pinned rows, the primary bot, what a row
 // shows, a working bot, hidden bots, the sort order and the manual order.
 import { expect, test, type Page } from "@playwright/test";
 import { contextFor, openFixture, OTTO_DISK, picture, settle, showList, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 
-/** A bot's row or tile in the rail, by the start of its accessible name. */
+/** A bot's row in the rail, by the start of its accessible name. */
 const bot = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 
 const rect = async (page: Page, locator: ReturnType<Page["locator"]>) =>
   (await locator.boundingBox())!;
@@ -39,7 +39,7 @@ const tokenBackground = (page: Page, token: string) =>
 
 /** The bots in the list below the pins, in the order shown. */
 const listOrder = (page: Page) =>
-  page.locator(".rail-roster > .bot-group > .bot .bot-name").allTextContents();
+  page.locator(".rail-roster > .bot-group > .bot-head > .bot .bot-name").allTextContents();
 
 async function menuItem(page: Page, name: string, item: string) {
   await bot(page, name).click({ button: "right" });
@@ -48,51 +48,39 @@ async function menuItem(page: Page, name: string, item: string) {
 
 test.use(contextFor(WIDE, "light"));
 
-test("F-013: pinned bots are large tiles, three per row, the name centred and truncated, the open one filled", async ({
-  page,
-}) => {
+test("F-013: pinned bots are full rows above Bots and keep their order", async ({ page }) => {
   await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
   // "Pin" in a bot's menu moves it into the pinned area.
   for (const name of ["Juniper", "Otto", "Pip", "Quartermaster"]) await menuItem(page, name, "Pin");
-  const grid = page.getByRole("list", { name: "Pinned bots" });
-  const tiles = grid.locator(".pin");
-  await expect(tiles).toHaveCount(4);
-  const boxes = await Promise.all([0, 1, 2, 3].map((i) => rect(page, tiles.nth(i))));
-  // Three to a row: the first three share a row, the fourth starts the next.
-  expect(new Set(boxes.slice(0, 3).map((b) => Math.round(b.y))).size).toBe(1);
-  expect(boxes[3]!.y).toBeGreaterThan(boxes[0]!.y + boxes[0]!.height - 1);
-  expect(Math.abs(boxes[3]!.x - boxes[0]!.x)).toBeLessThan(1);
+  const pins = page.getByRole("list", { name: "Pinned bots" });
+  const rows = pins.getByTestId("bot");
+  await expect(rows).toHaveCount(4);
+  await expect(page.locator(".rail-head h2")).toHaveText(["Pinned", "Bots"]);
+  const boxes = await pins
+    .locator(".bot-head")
+    .evaluateAll((heads) => heads.map((head) => head.getBoundingClientRect()));
   const rail = await rect(page, page.locator(".bot-list"));
-  expect(boxes[0]!.width * 3).toBeGreaterThan(rail.width - 30);
-  for (let i = 0; i < 4; i += 1) {
-    const tile = tiles.nth(i);
-    const avatar = await rect(page, tile.locator(".presence"));
-    expect(avatar.width).toBe(56);
-    const name = await rect(page, tile.locator(".pin-name"));
-    const box = boxes[i]!;
-    expect(name.y).toBeGreaterThan(avatar.y + avatar.height - 1);
-    expect(Math.abs(name.x + name.width / 2 - (box.x + box.width / 2))).toBeLessThanOrEqual(1);
-    expect(Math.abs(avatar.x + avatar.width / 2 - (box.x + box.width / 2))).toBeLessThanOrEqual(1);
+  for (const [i, box] of boxes.entries()) {
+    expect(box.width).toBeGreaterThan(rail.width - 30);
+    if (i) expect(box.top).toBeGreaterThanOrEqual(boxes[i - 1]!.bottom);
   }
-  const long = tiles.nth(3).locator(".pin-name > span").first();
+  const long = rows.nth(3).locator(".bot-name");
   await expect(long).toHaveText("Quartermaster of the Family Calendar and Errands");
   expect(await style(long, "text-overflow")).toBe("ellipsis");
   expect(await long.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-  // The open bot's tile has the lighter rounded fill; the others have none.
-  await expect(tiles.nth(1)).toHaveAttribute("aria-current", "true");
-  expect(await style(tiles.nth(1), "background-color")).not.toBe("rgba(0, 0, 0, 0)");
-  expect(await style(tiles.nth(1), "border-radius")).toBe("18px");
-  expect(await style(tiles.nth(2), "background-color")).toBe("rgba(0, 0, 0, 0)");
-  await tiles.nth(2).click();
-  await expect(tiles.nth(2)).toHaveAttribute("aria-current", "true");
-  expect(await style(tiles.nth(1), "background-color")).toBe("rgba(0, 0, 0, 0)");
+  await expect(rows.nth(1)).toHaveAttribute("aria-current", "true");
+  await rows.nth(2).click();
+  await expect(rows.nth(2)).toHaveAttribute("aria-current", "true");
+  await expect(pins.getByRole("list", { name: "Pip's tasks" })).toBeVisible();
   // "Unpin" moves it back to the list; the pins keep their order after a restart.
   await menuItem(page, "Otto", "Unpin");
-  await expect(tiles).toHaveCount(3);
+  await expect(rows).toHaveCount(3);
   await page.reload();
-  await expect(
-    page.getByRole("list", { name: "Pinned bots" }).locator(".pin-name > span:first-child"),
-  ).toHaveText(["Juniper", "Pip", "Quartermaster of the Family Calendar and Errands"]);
+  await expect(page.getByRole("list", { name: "Pinned bots" }).locator(".bot-name")).toHaveText([
+    "Juniper",
+    "Pip",
+    "Quartermaster of the Family Calendar and Errands",
+  ]);
 });
 
 test("F-015: the primary bot's avatar carries a small round badge with a star at its lower right", async ({
@@ -143,11 +131,11 @@ test("F-015: the primary bot's avatar carries a small round badge with a star at
     );
   };
   await check();
-  // The same on a pinned tile.
+  // The same on a pinned row.
   await menuItem(page, "main", "Pin");
-  await expect(page.locator(".pin").filter({ has: page.getByTestId("primary-star") })).toHaveCount(
-    1,
-  );
+  await expect(
+    page.locator(".pinned-bots .bot").filter({ has: page.getByTestId("primary-star") }),
+  ).toHaveCount(1);
   await check();
 });
 
@@ -156,7 +144,7 @@ test("F-015: the primary bot's avatar carries a small round badge with a star at
  * Every state the row shows is a mark on the picture or the dot, never words.
  */
 async function rowIsPictureAndName(page: Page, picture: number, height: number) {
-  const rows = page.locator(".rail-roster > .bot-group > .bot");
+  const rows = page.locator(".rail-roster > .bot-group > .bot-head > .bot");
   const count = await rows.count();
   expect(count).toBeGreaterThan(0);
   for (let i = 0; i < count; i += 1) {
@@ -177,12 +165,12 @@ async function rowIsPictureAndName(page: Page, picture: number, height: number) 
   }
 }
 
-test("F-017: a bot's row is its picture, 36 px, and its name, 46 px tall, with no preview and no time", async ({
+test("F-017: a bot's row is its picture, 32 px, and its name, 40 px tall, with no preview and no time", async ({
   page,
 }) => {
   await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
-  await expect(page.locator(".rail-roster > .bot-group > .bot")).toHaveCount(5);
-  await rowIsPictureAndName(page, 36, 46);
+  await expect(page.locator(".rail-roster > .bot-group > .bot-head > .bot")).toHaveCount(5);
+  await rowIsPictureAndName(page, 32, 40);
   // A long name gives way with an ellipsis rather than wrapping.
   const long = bot(page, "Quartermaster").locator(".bot-name");
   expect(await style(long, "white-space")).toBe("nowrap");
@@ -195,7 +183,7 @@ test("F-017 F-021 F-022 F-426: with no words on the row, each state is still sho
 }) => {
   await openFixture(page, "scene=task-states&bot=pip", "light");
   await settle(page);
-  await rowIsPictureAndName(page, 36, 46);
+  await rowIsPictureAndName(page, 32, 40);
   const marks: Record<string, [string, string | null]> = {
     // Bot: the picture's state, and the badge on it.
     Juniper: ["waiting", "waiting"],
@@ -245,13 +233,13 @@ test.describe("at phone width", () => {
     ),
   );
 
-  test("F-017: a bot's row is its picture, 36 px, and its name, 52 px tall, with no preview and no time", async ({
+  test("F-017: a bot's row is its picture, 32 px, and its name, 52 px tall, with no preview and no time", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
     await showList(page);
-    await expect(page.locator(".rail-roster > .bot-group > .bot")).toHaveCount(5);
-    await rowIsPictureAndName(page, 36, 52);
+    await expect(page.locator(".rail-roster > .bot-group > .bot-head > .bot")).toHaveCount(5);
+    await rowIsPictureAndName(page, 32, 52);
   });
 });
 
@@ -493,6 +481,14 @@ test("F-027: Hide from sidebar moves a bot into a collapsible Hidden bots sectio
   );
   expect(sent.filter((type) => type !== "openSession" && type !== "closeSession")).toEqual([]);
 
+  // Closing the section leaves just the active task under its toggle.
+  await toggle.click();
+  const active = page.getByRole("list", { name: "Otto's tasks" });
+  await expect(active.locator(".task")).toHaveCount(1);
+  await expect(active.getByTestId("task")).toHaveAttribute("aria-current", "true");
+  await active.getByTestId("task").press("ArrowLeft");
+  await expect(toggle).toBeFocused();
+
   // Hidden bots stay hidden after a restart.
   await page.reload();
   await expect(page.getByRole("button", { name: /^Hidden bots/ })).toHaveText(/Hidden bots\s*2/);
@@ -532,7 +528,7 @@ test("F-031: a sort control offers Recent activity, the default, Name and Your o
   await expect(sort).toHaveAccessibleName("Sort bots: Name");
   await expect(sort).toBeFocused();
   await expect(listOrder(page)).resolves.toEqual(["Juniper", "Marlow", "Otto", "Pip"]);
-  await expect(page.locator(".pin .pin-name > span").first()).toHaveText(/^Quartermaster/);
+  await expect(page.locator(".pinned-bots .bot-name").first()).toHaveText(/^Quartermaster/);
   await page.reload();
   await expect(page.getByRole("button", { name: /^Sort bots/ })).toHaveAccessibleName(
     "Sort bots: Name",
@@ -600,7 +596,7 @@ test("F-013 F-027 F-266: after a menu action moves a bot, keyboard focus is on t
   await openFixture(page, `scene=main&${OTTO_DISK}&sort=manual`, "light");
   await settle(page);
   const row = (id: string) => page.locator(`.bot-list .bot[data-bot="${id}"]`);
-  const tile = (id: string) => page.locator(`.bot-list .pin[data-bot="${id}"]`);
+  const tile = (id: string) => page.locator(`.pinned-bots .bot[data-bot="${id}"]`);
   // Open the bot's menu from the keyboard and choose an item with Enter.
   const choose = async (target: ReturnType<Page["locator"]>, item: string) => {
     await target.focus();
@@ -652,7 +648,7 @@ test("F-013 F-027 F-266: pins, hidden bots and the manual order belong to the ga
 }) => {
   await openFixture(page, `scene=main&${OTTO_DISK}&pins=otto&hidden=marlow`, "light");
   await settle(page);
-  const pins = page.locator(".pin-grid .pin");
+  const pins = page.locator(".pinned-bots .bot");
   const hidden = page.locator(".hidden-list .bot, .hidden-toggle");
   await expect(pins).toHaveCount(1);
   await expect(page.locator(".hidden-toggle")).toBeVisible();
@@ -691,15 +687,15 @@ test("F-013 F-027 F-266: pins, hidden bots and the manual order belong to the ga
   await expect(bot(page, "Marlow")).toBeVisible();
   // Pinning there keeps to that gateway.
   await menuItem(page, "Pip", "Pin");
-  await expect(page.locator('.pin-grid .pin[data-bot="pip"]')).toBeVisible();
+  await expect(page.locator('.pinned-bots .bot[data-bot="pip"]')).toBeVisible();
   // Back on the first gateway: its own pin and hidden bot, and not the other's pin.
   await switchTo(first.gatewayId, first.gatewayUrl);
   await expect(pins).toHaveCount(1);
-  await expect(page.locator('.pin-grid .pin[data-bot="otto"]')).toBeVisible();
+  await expect(page.locator('.pinned-bots .bot[data-bot="otto"]')).toBeVisible();
   await expect(page.locator(".hidden-toggle")).toBeVisible();
   // The same gateway at another address is still the same gateway.
   await switchTo(first.gatewayId, "ws://127.0.0.1:38789");
-  await expect(page.locator('.pin-grid .pin[data-bot="otto"]')).toBeVisible();
+  await expect(page.locator('.pinned-bots .bot[data-bot="otto"]')).toBeVisible();
 });
 
 test("F-013 F-027 F-266: old saved state that names no gateway is ignored: the gateway opens with no pins, nothing hidden and the default order", async ({
@@ -714,7 +710,7 @@ test("F-013 F-027 F-266: old saved state that names no gateway is ignored: the g
   await page.addInitScript((value) => localStorage.setItem("clawtrate.roster", value), before);
   await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
   await settle(page);
-  await expect(page.locator(".pin-grid")).toHaveCount(0);
+  await expect(page.locator(".pinned-bots")).toHaveCount(0);
   await expect(page.locator(".hidden-toggle")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Sort bots/ })).toHaveAccessibleName(
     /^Sort bots: Recent activity/,
@@ -752,10 +748,8 @@ test("F-426: a bot row shows the most urgent state of its tasks; opening a done-
   await expect(bot(page, "Pip")).toHaveAccessibleName(/^Pip, a run failed,/);
   // Opening the done-with-failures task clears it, and Otto's row shows working.
   await otto.click();
-  const backup = page
-    .getByRole("list", { name: "Otto's tasks" })
-    .getByTestId("task")
-    .filter({ hasText: "Weekly backup check" });
+  const tasks = page.getByRole("list", { name: "Otto's tasks" });
+  const backup = tasks.getByTestId("task").filter({ hasText: "Weekly backup check" });
   await expect(backup).toHaveAttribute("data-state", "done-with-failures");
   await expect(backup.locator(".glyph")).toHaveAttribute("data-state", "failed");
   await backup.click();
@@ -764,7 +758,8 @@ test("F-426: a bot row shows the most urgent state of its tasks; opening a done-
   await expect(otto.locator(".presence")).toHaveAttribute("data-state", "working");
   await expect(backup).not.toHaveAttribute("data-state");
   // Leaving it keeps it cleared.
-  await page.getByRole("list", { name: "Otto's tasks" }).getByText("Router firmware").click();
+  await tasks.getByRole("button", { name: /^Show \d+ more$/ }).click();
+  await tasks.getByText("Router firmware").click();
   await expect(otto).toHaveAccessibleName(/^Otto, working,/);
 });
 
@@ -783,6 +778,7 @@ test("F-023: the shell gives the host the number of unread tasks for the dock ba
   // Opening one reads it; it stays read after it is left.
   await page.getByRole("list", { name: "Otto's tasks" }).getByText("Weekly backup check").click();
   await expect.poll(badge).toBe(2);
+  await page.locator(".show-all").click();
   await page.getByRole("list", { name: "Otto's tasks" }).getByText("Router firmware").click();
   await expect.poll(badge).toBe(2);
   // New activity in a read task makes it unread again.

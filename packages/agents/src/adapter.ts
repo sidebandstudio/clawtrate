@@ -92,8 +92,17 @@ export interface NameTaskInput {
   readonly models?: readonly Pick<AgentModel, "id" | "isDefault" | "efforts">[];
 }
 
+/** Only an inline picture from the program. Paths, tool text and model messages are never answers. */
+export type Illustration =
+  | { photo: string }
+  | { kind: "image-access" | "image-setup" | "image-limit" | "image-empty" | "signed-out" };
+
 /** One question asked of an agent's program outside any bot or task: `askOnce`'s input. */
 export interface AskOnceInput {
+  /** Local diagnostics for an illustration only. Fixed check and field names, never program text. */
+  readonly onIllustrationIssue?: (line: string) => void;
+  /** Ordered base64 PNG previews checked by the engine, without file names. */
+  readonly images?: readonly string[];
   /** What is asked, as the person or the app wrote it: given to the program as words to answer. */
   readonly prompt: string;
   /** A JSON schema the answer must fit: the program is told it, and the caller checks the answer. */
@@ -135,8 +144,10 @@ export type AskOnceAnswer =
 
 export interface AgentAdapter {
   readonly kind: string;
-  /** Only questions whose program reports model output can use the long wait. */
+  /** Only programs that can report when a reply starts can use the long wait. */
   readonly reportsFirstOutput?: boolean;
+  /** This question call takes previews without enabling any tools. */
+  readonly acceptsAskImages?: boolean;
   capabilities(): AgentCapabilities;
   openSession(input: OpenSessionInput): Promise<AgentSession>;
   /**
@@ -154,6 +165,8 @@ export interface AgentAdapter {
    * otherwise, and the error never carries the environment or what the program printed.
    */
   askOnce?(input: AskOnceInput): Promise<AskOnceAnswer>;
+  /** A distinct opt-in call. The program must confirm a ChatGPT plan before seeing the brief. */
+  illustrate?(input: AskOnceInput): Promise<Illustration>;
   /**
    * Whether the agent's program is on this computer, found as a session finds it, and signed in,
    * on `home` when one is given. Never rejects: a check that fails or is stopped could not look
@@ -389,7 +402,12 @@ export interface MessageEvent {
 }
 
 export type WorkItemKind =
-  "command" | "file_change" | "search" | "tool_call" | "thinking" | "other";
+  | "command"
+  | "file_change"
+  | "search"
+  | "tool_call"
+  | "thinking"
+  | "other";
 /** `interrupted`: the turn ended while the item was still running. */
 export type WorkItemStatus = "running" | "completed" | "failed" | "interrupted";
 

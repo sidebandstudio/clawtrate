@@ -13,6 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { connect as connectSocket, createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -66,6 +67,9 @@ import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { SERVICE_ENV } from "../src/service.ts";
 import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
 import { ENGINE_VERSION } from "../src/version.ts";
+import { DatabaseSync } from "node:sqlite";
+import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
+import { BEFORE_QUOTES } from "./helpers.ts";
 
 /** The run's owner's secret, looked for afterwards in the home and the output. */
 const RUN_SECRET = "serve-run-secret-7c41-2b9e-4d80-a6f3-1e5d";
@@ -154,7 +158,10 @@ function output() {
 
 /** A person's home and an engine's home inside a folder this test owns. */
 function homes() {
-  const root = tempDir("serve-");
+  // macOS's default TMPDIR under /var/folders/ is ~49 bytes; adding the Vitest run folder,
+  // test prefix and `.clawtrate-engine/control.sock` exceeds the 104-byte AF_UNIX path limit.
+  const parent = process.platform === "darwin" && tmpdir().length > 20 ? "/tmp" : undefined;
+  const root = tempDir("serve-", parent);
   const personHome = join(root, "person");
   mkdirSync(personHome);
   return { personHome, home: join(root, "home") };
@@ -586,6 +593,9 @@ describe("the control socket", () => {
       devices: 0,
       tunnel: null,
       lan: null,
+      // This start's own id, its start finished: what `update` waits for.
+      start: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      running: true,
     });
     const made = await askControl(home, { request: "code", host: HOST }, process.platform);
     expect(made).toMatchObject({
@@ -1961,5 +1971,73 @@ describe("on Windows", () => {
     );
     expect(personCommandUnavailable("serve", "darwin")).toBeUndefined();
     expect(personCommandUnavailable("pair", "linux")).toBeUndefined();
+  });
+});
+
+describe("serve on an engine that holds its record closed", () => {
+  it("says it is not open to apps and how to see why, never that it listens or how to pair", async () => {
+    const { personHome, home } = homes();
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    const record = join(home, "record.sqlite");
+    writeFileSync(record, "", { mode: 0o600 });
+    openDatabase(record).close();
+    const db = new DatabaseSync(record);
+    db.exec(
+      `${BEFORE_QUOTES} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
+    );
+    db.close();
+    // Its port held by another program: each start migrates, fails there, and puts the record back.
+    const port = await freePort();
+    const holder = createServer();
+    await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
+    onTestFinished(() => new Promise<void>((resolve) => holder.close(() => resolve())));
+    for (let failure = 1; failure <= 3; failure += 1) {
+      await expect(serveIn(personHome, ["--home", home, "--port", String(port)])).rejects.toThrow(
+        PortTakenError,
+      );
+    }
+    const held = await serveIn(personHome, ["--home", home, "--port", String(port)]);
+    expect(held.engine.held).toEqual({ why: "failing" });
+    expect(held.out.text).toBe(
+      `The engine in ${home} is not open to apps. To see why, run \`clawtrate-engine status --home ${home}\`.\n`,
+    );
+  });
+});
+
+describe("status with no engine answering", () => {
+  it("says when the engine's service is installed but not loaded or stopped, and what starts it", async () => {
+    const { personHome, home } = homes();
+    for (const [service, words] of [
+      ["unloaded", "not loaded"],
+      ["stopped", "stopped"],
+    ] as const) {
+      const out = output();
+      const asked = {
+        argv: ["--home", home],
+        personHome,
+        platform: process.platform,
+        stdout: out.stream,
+        serviceState: () => Promise.resolve(service),
+      };
+      expect(await runStatus(asked)).toBe(1);
+      expect(out.text).toBe(
+        `No engine is running in ${home}: its service is installed but ${words}. To start it, run \`clawtrate-engine service install --home ${home}\`.\n`,
+      );
+      const json = output();
+      expect(
+        await runStatus({ ...asked, argv: [...asked.argv, "--json"], stdout: json.stream }),
+      ).toBe(1);
+      expect(JSON.parse(json.text)).toEqual({ running: false, home, service });
+    }
+    // With no service of its own, or one running, as before: the refusal that says how to serve.
+    await expect(
+      runStatus({
+        argv: ["--home", home],
+        personHome,
+        platform: process.platform,
+        stdout: output().stream,
+        serviceState: () => Promise.resolve(undefined),
+      }),
+    ).rejects.toMatchObject({ reason: "no-engine" });
   });
 });

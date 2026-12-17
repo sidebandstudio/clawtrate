@@ -134,10 +134,10 @@ for (const size of [WIDE, PHONE]) {
       await showList(page);
       await page
         .getByTestId("bot-list")
-        .getByRole("button", { name: /^Otto\b/ })
+        .getByRole("button", { name: /^Otto(,|$)/ })
         .click();
       await showList(page);
-      const marlow = page.getByTestId("bot-list").getByRole("button", { name: /^Marlow\b/ });
+      const marlow = page.getByTestId("bot-list").getByRole("button", { name: /^Marlow(,|$)/ });
       await marlow.click();
       // One pane: the first press shows Marlow's tasks, the second opens it.
       if (size === PHONE) await marlow.click();

@@ -59,7 +59,8 @@ import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
 import { Button, Choice, PageTitle, RoundButton, secondaryLine, SHEET_TURNS, Txt } from "./ui.tsx";
 
 export type RoutineEditorTarget =
-  { mode: "new"; botId: string } | { mode: "edit"; routine: Routine };
+  | { mode: "new"; botId: string }
+  | { mode: "edit"; routine: Routine };
 
 const ANSWER_MS = 30_000;
 const MAX_SHOWN_ZONES = 40;

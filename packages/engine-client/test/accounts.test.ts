@@ -226,7 +226,7 @@ describe("accounts' words on the engine", () => {
   });
 });
 
-it("refreshes accounts when only a named subscription's model list changes", () => {
+it("F-775: refreshes accounts when only a named subscription's model list changes", () => {
   const shell = (modelsAt: number) =>
     shellOf(
       [subscription("codex", { id: "work", isDefault: false, modelsListed: true, modelsAt })],

@@ -14,7 +14,15 @@ import {
   type InstructionFile,
   type UsagePeriod,
 } from "@clawtrate/core";
-import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentRef,
+  type ReactNode,
+} from "react";
 import { AccessibilityInfo, Pressable, RefreshControl, ScrollView, View } from "react-native";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
 import {
@@ -55,6 +63,7 @@ import {
 } from "../profile-read.ts";
 import { agentNameOf, agentSkillWords } from "../engine-profile.ts";
 import { useRuntime } from "../runtime.ts";
+import type { Push } from "../push.ts";
 import { useMachine } from "../machine.ts";
 import { notConnected } from "../presentation/gateway-state.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
@@ -102,6 +111,23 @@ function AskFirst({ bot, name, shown }: { bot: Bot; name: string; shown: ShownSt
       disabled={!shown || pending !== null}
       failure={failure}
       onSwitch={change}
+    />
+  );
+}
+
+/** Whether this bot's notifications reach this iPhone, once iOS lets them. */
+function BotNotifications({ botId, push }: { botId: string; push: Push }) {
+  const permission = useSyncExternalStore(push.permission.subscribe, push.permission.get);
+  const { off } = useSyncExternalStore(push.choices.subscribe, push.choices.get);
+  if (permission !== "granted") return null;
+  return (
+    <FastModeRow
+      id="bot-notifications"
+      label="Notifications"
+      line="On this iPhone."
+      on={!off.includes(botId)}
+      disabled={false}
+      onSwitch={(on) => push.setBot(botId, on)}
     />
   );
 }
@@ -704,6 +730,7 @@ export function BotProfile({
                   />
                 )}
                 {engine && <AskFirst key={bot.id} bot={bot} name={name} shown={identityStamp} />}
+                {runtime.push && <BotNotifications botId={bot.id} push={runtime.push} />}
               </View>
               {at === null ? (
                 <Txt color="text-muted">{notConnected(machine)}</Txt>

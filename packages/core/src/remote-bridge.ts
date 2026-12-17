@@ -19,10 +19,24 @@ import {
 import { utf8Length } from "./encoding.ts";
 import type { WebSocketLike } from "./host.ts";
 import { instructionsTooLong } from "./instructions.ts";
-import type { ClawtrateState } from "./types.ts";
+import { applyStatePatch } from "./state-patch.ts";
+import { ASK_IMAGE_CHARS, type ClawtrateState } from "./types.ts";
 
 /** The largest frame a renderer may send over the bridge socket, in UTF-8 bytes. The host enforces the same. */
 export const MAX_BRIDGE_FRAME_BYTES = 64 * 1024;
+
+/** Only preview bytes may exceed the ordinary command budget. */
+export const MAX_IMAGE_FRAME_BYTES = MAX_BRIDGE_FRAME_BYTES + ASK_IMAGE_CHARS;
+export function bridgeFrameLimit(command: BridgeCommand): number {
+  if (command.type !== "askAgent" || !command.images) return MAX_BRIDGE_FRAME_BYTES;
+  return (
+    MAX_BRIDGE_FRAME_BYTES +
+    Math.min(
+      ASK_IMAGE_CHARS,
+      command.images.reduce((n, image) => n + image.length, 0),
+    )
+  );
+}
 
 export class BridgeFrameTooLargeError extends Error {
   readonly bytes: number;
@@ -55,7 +69,10 @@ export class HostReplyLost extends Error {
 export function encodeBridgeFrame(message: BridgeClientMessage): string {
   const text = JSON.stringify(message);
   const bytes = utf8Length(text);
-  if (bytes > MAX_BRIDGE_FRAME_BYTES)
+  if (
+    bytes >
+    (message.type === "command" ? bridgeFrameLimit(message.command) : MAX_BRIDGE_FRAME_BYTES)
+  )
     throw new BridgeFrameTooLargeError(
       bytes,
       message.type === "command" ? message.command.type : undefined,
@@ -151,6 +168,8 @@ export function createRemoteBridge(options: RemoteBridgeOptions): Promise<Clawtr
           if (first) resolveBridge(bridge(message.info));
         } else if (message.type === "state") {
           emit(message.state);
+        } else if (message.type === "patch") {
+          if (state) emit(applyStatePatch(state, message.patch));
         } else {
           const waiter = pending.get(message.id);
           pending.delete(message.id);

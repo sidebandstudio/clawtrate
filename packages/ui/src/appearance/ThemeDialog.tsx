@@ -4,15 +4,17 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { Dialog } from "../bots/Dialog.tsx";
+import { haptic } from "../haptics.ts";
 import { CheckIcon, CloseIcon, EditIcon, UploadIcon } from "../icons.tsx";
 import { paletteFrom, type Mode, type Palette } from "./colour.ts";
 import { previewStyle } from "./preview.ts";
 import { appearanceStore, coloursOf, NAME_LINE, SESSION_LINE, type ThemeColours } from "./store.ts";
-import { cleanName, colourOf, FILE_LIMIT, NAME_LIMIT, THEME_FILE_LINES } from "./theme-file.ts";
+import { BUNDLE_LIMIT, unpackTheme, loadWallpaper, RENDER_ERROR } from "./wallpaper.ts";
+import { cleanName, colourOf, NAME_LIMIT } from "./theme-file.ts";
 import type { Theme } from "./themes.ts";
 
 /** What the dialog reports as it closes; `session` when storage didn't keep it. */
-export type DialogNotice = { text: string; session?: true };
+export type DialogNotice = { text: string; session?: true; refused?: true };
 
 const SESSION_NOTICE: DialogNotice = { text: SESSION_LINE, session: true };
 
@@ -104,13 +106,19 @@ export function ThemeDialog({
     setPalettes((was) => ({ ...was, [side]: withColour(side, was[side], key, colour) }));
   };
 
-  const save = () => {
+  const pending = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => () => pending.current?.abort(), []);
+  const save = async (job: AbortController) => {
     if (tab === "import") {
-      if (new TextEncoder().encode(json).length > FILE_LIMIT)
-        return setError(THEME_FILE_LINES.tooLarge);
-      const done = store.importTheme(json);
-      if (!done.ok) return setError(done.line);
-      return onClose(done.kept ? { text: done.line } : SESSION_NOTICE);
+      const bundle = await unpackTheme(json);
+      if (job.signal.aborted) return;
+      const done = store.importTheme(bundle.text, bundle.picture);
+      if (!done.ok)
+        return done.full ? onClose({ text: done.line, refused: true }) : setError(done.line);
+      onClose(done.kept ? { text: done.line } : SESSION_NOTICE);
+      haptic("confirm");
+      return;
     }
     const clean = cleanName(name);
     if (!clean || clean !== name.trim()) {
@@ -118,17 +126,47 @@ export function ThemeDialog({
       nameField.current?.focus();
       return;
     }
-    const kept = store.saveTheme({ ...draft(), name: clean }, side);
+    const next = draft();
+    if (editing?.wallpaper) {
+      const revision = store.themeRevision();
+      const { wallpaperContrast } = await loadWallpaper(editing.wallpaper, {
+        ...editing,
+        ...palettes,
+      });
+      next.wallpaper = editing.wallpaper;
+      next.wallpaperContrast = wallpaperContrast;
+      if (job.signal.aborted) return;
+      if (revision !== store.themeRevision())
+        return setError("The selection changed. I kept your latest theme.");
+    }
+    const kept = store.saveTheme({ ...next, name: clean }, side);
+    if ("refused" in kept) return setError(kept.refused);
     onClose(kept.kept ? { text: `Saved ${kept.theme.name}` } : SESSION_NOTICE);
+    haptic("confirm");
   };
 
   const readFile = async (file: File) => {
-    if (file.size > FILE_LIMIT) return setError(THEME_FILE_LINES.tooLarge);
+    if (file.size > BUNDLE_LIMIT) throw new Error("Choose a readable JSON file under 1.2 MB.");
     try {
       setJson(await file.text());
       setError("");
     } catch {
-      setError(THEME_FILE_LINES.notTheme);
+      throw new Error("Choose a readable JSON file under 1.2 MB.");
+    }
+  };
+
+  const run = async (action: (job: AbortController) => Promise<void>) => {
+    if (pending.current) return;
+    const job = new AbortController();
+    pending.current = job;
+    setBusy(true);
+    try {
+      await action(job);
+    } catch (error) {
+      if (!job.signal.aborted) setError(error instanceof Error ? error.message : RENDER_ERROR);
+    } finally {
+      pending.current = null;
+      if (!job.signal.aborted) setBusy(false);
     }
   };
 
@@ -144,7 +182,7 @@ export function ThemeDialog({
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          save();
+          void run(save);
         }}
       >
         <header className="ap-dialog-head">
@@ -164,6 +202,7 @@ export function ThemeDialog({
           <div className="ap-segments ap-tabs" role="group" aria-label="Add theme using">
             <button
               type="button"
+              disabled={busy}
               aria-pressed={tab === "custom"}
               onClick={() => {
                 setTab("custom");
@@ -175,6 +214,7 @@ export function ThemeDialog({
             </button>
             <button
               type="button"
+              disabled={busy}
               aria-pressed={tab === "import"}
               onClick={() => {
                 setTab("import");
@@ -188,16 +228,20 @@ export function ThemeDialog({
         )}
         {tab === "import" ? (
           <div className="ap-import">
-            <p>Import a Clawtrate theme. Only its colors and name are used.</p>
+            <p>
+              Exported Studio themes include their wallpaper. Other compatible themes import their
+              name and colors.
+            </p>
             <label className="ap-file">
               <UploadIcon />
               Choose a JSON file
               <input
+                disabled={busy}
                 type="file"
                 accept=".json,application/json"
                 onChange={(event) => {
                   const file = event.currentTarget.files?.[0];
-                  if (file) void readFile(file);
+                  if (file) void run(() => readFile(file));
                 }}
               />
             </label>
@@ -205,6 +249,7 @@ export function ThemeDialog({
               aria-label="Theme JSON"
               placeholder="Or paste your theme JSON here"
               spellCheck={false}
+              readOnly={busy}
               value={json}
               onChange={(event) => {
                 setJson(event.target.value);
@@ -280,7 +325,7 @@ export function ThemeDialog({
           <button type="button" className="button" data-variant="quiet" onClick={() => onClose()}>
             Cancel
           </button>
-          <button type="submit" className="button" data-variant="primary">
+          <button disabled={busy} type="submit" className="button" data-variant="primary">
             {tab === "import" ? "Import and apply" : "Save theme"}
           </button>
         </footer>

@@ -18,29 +18,6 @@ import {
 } from "./state-bounds.ts";
 
 /**
- * What holding a code means, said in the host's dialog before it is made and again under it: the
- * whole of what the gateway grants anyone who presents a limited code (OpenClaw 2026.10.6 and
- * 2026.11.12), not only what Clawtrate's phone asks for. A device that says it is OpenClaw's own
- * phone app is let in by the code alone, as a node and an operator with read, write, approvals,
- * questions and Talk's secrets.
- */
-export const PHONE_CODE_HOLDING =
-  "Anyone who has this code in the next 10 minutes can connect as one of your devices without your approval, read your bots, tasks and conversations, send messages and stop runs, approve what a bot asks to run, answer its questions and read your voice settings with their keys. Show it only to your own phone.";
-
-/** The host's dialog before a code is made, for the gateway it names. */
-export function phoneCodeConfirmation(gateway: string): {
-  message: string;
-  detail: string;
-  confirm: string;
-} {
-  return {
-    message: `Make a code to connect a phone to ${gateway}?`,
-    detail: PHONE_CODE_HOLDING,
-    confirm: "Make Code",
-  };
-}
-
-/**
  * Why a phone code's command did nothing, as a kind and never as words: `ended`, the connection it
  * was stamped on is gone; `gone`, the page that asked has gone, reloaded or been replaced;
  * `elsewhere`, it wasn't asked by the app's own page; `failed`, anything else (the gateway's or the

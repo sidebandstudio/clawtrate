@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { IN_APP_UPDATE } from "../update-calls.ts";
 import type { Scope } from "./protocol.ts";
 
 /**
@@ -155,6 +156,14 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // alone, as for the tunnel, never a paired device away from it.
   "lan.on": "owner",
   "lan.off": "owner",
+  // The engine's own update from its signed feed, which names nothing else: a paired app, a phone
+  // among them, may ask for it, as it may install an agent's program. Only the update itself runs
+  // anything, and it stops the bots' running turns only when asked to (`now`). Only while the
+  // switch is on: a kind with no scope gets the answer of one never heard of, whoever asks.
+  ...(IN_APP_UPDATE && {
+    "engine.update.check": "manage",
+    "engine.update": "manage",
+  }),
 };
 
 /** What following a stream needs. */

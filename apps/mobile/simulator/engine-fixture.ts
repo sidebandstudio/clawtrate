@@ -27,6 +27,7 @@ import {
   type EngineSocket,
 } from "../../../packages/engine-client/src/index.ts";
 import { startEngine } from "../../../packages/engine/src/index.ts";
+import type { StartUpdate } from "../../../packages/engine/src/update-calls.ts";
 import { pairLink } from "../../../packages/engine/src/serve.ts";
 import {
   ATTACH_NOTE,
@@ -882,6 +883,52 @@ export async function serveEngine() {
       computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
     });
     served = { url: `ws://127.0.0.1:${engine.port}/ws`, credential };
+    return {
+      url: `ws://127.0.0.1:${engine.port}/ws`,
+      credential,
+      close: async () => {
+        await engine.close();
+        rmSync(home, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    rmSync(home, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** The engine version the stand-in update program says its feed offers (`serveBehindEngine`). */
+export const ENGINE_NEWEST = "99.0.0";
+
+/**
+ * Stands in for `clawtrate-engine update --json` outside the engine's service: its feed offers
+ * `ENGINE_NEWEST`, and it refuses the update itself as on an engine not installed from a release,
+ * which this one isn't.
+ */
+const behindUpdate: StartUpdate = async (args) =>
+  JSON.stringify(
+    args.includes("--check")
+      ? { available: ENGINE_NEWEST, current: "0.1.0" }
+      : { refused: "not-packaged" },
+  );
+
+/**
+ * An engine of a check's own, started where the check runs, whose update program is the stand-in
+ * `behindUpdate`, so Settings offers an update. The engine the other checks share has none, as
+ * one run from source has none, and so offers nothing.
+ */
+export async function serveBehindEngine() {
+  const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-behind-"));
+  const credential = randomBytes(32).toString("base64url");
+  try {
+    const engine = await startEngine({
+      home: join(home, "engine"),
+      ownerSecret: credential,
+      agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
+      env: {},
+      computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
+      update: behindUpdate,
+    });
     return {
       url: `ws://127.0.0.1:${engine.port}/ws`,
       credential,

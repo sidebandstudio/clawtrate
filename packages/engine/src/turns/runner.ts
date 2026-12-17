@@ -1300,7 +1300,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (note !== undefined) turn.told = note.told;
       // A message another bot's agent sent says whose it is, even once that bot is gone; a run of
       // a check-in the bot scheduled is its own words from before.
-      const from = record.shell().bots.find((each) => each.id === message.fromBot);
+      const from =
+        message.fromBot === null
+          ? undefined
+          : record.view((state) => state.bot(message.fromBot as string));
       const body = guardMark(withQuotes(message.text, message.quotes));
       const ownCheckIn = message.checkInId !== null && message.fromBot === task.botId;
       const checkIn = ownCheckIn

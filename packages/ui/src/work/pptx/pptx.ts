@@ -55,7 +55,13 @@ export type Shape =
   | (Place & { kind: "table"; rows: string[][]; size: number; color: string });
 export type Slide = { shapes: Shape[]; background: string; notes: string[] };
 export type PptxLeft =
-  "animations" | "charts" | "diagrams" | "media" | "objects" | "fonts" | "macros";
+  | "animations"
+  | "charts"
+  | "diagrams"
+  | "media"
+  | "objects"
+  | "fonts"
+  | "macros";
 export type Deck = {
   /** The slide's width over its height. */
   aspect: number;

@@ -22,8 +22,17 @@
 //   &search=on, &src=…, &routinepage=3 …            search (search.ts)
 //   &delshared=1, &delresult=partial …              Delete bot… (bot-delete.ts)
 //   &copyresult=attention, &copykept=1 …            Duplicate <Bot> (bot-copy.ts)
+//   &engineupdate=ready, &engineupdate=restarting …  the engine's own update (engine-update.ts)
 
-import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
+import type { HapticKind } from "@clawtrate/core";
+import {
+  App,
+  beginSceneNotices,
+  BridgeProvider,
+  requestUsagePage,
+  rosterKey,
+  rosterScope,
+} from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AvatarSheet } from "./avatars.tsx";
@@ -43,6 +52,7 @@ import { botCopyParams } from "./bot-copy.ts";
 import { botDeleteParams } from "./bot-delete.ts";
 import { searchParams } from "./search.ts";
 import { fixtureNotifications } from "./notifications.ts";
+import { engineUpdateScene, isEngineUpdateScene } from "./engine-update.ts";
 import { withThemeDesigner } from "./theme-designer.ts";
 
 const params = new URLSearchParams(location.search);
@@ -92,6 +102,7 @@ function seedPreferences() {
   }
 }
 
+beginSceneNotices();
 seedPreferences();
 document.documentElement.dataset.host = "web";
 // The Mac app's hidden title bar, at the zoom `zoom` names: the viewport stands for the window's
@@ -129,7 +140,8 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
 });
 if (params.has("hold")) bridge.hold();
 // The theme designer's subscriptions and answers (`designer=on`): no other scene has them.
-const designer = params.get("designer") === "on" ? withThemeDesigner(bridge) : null;
+const designer =
+  params.get("designer") === "on" ? withThemeDesigner(bridge, params.get("illustration")) : null;
 // A Beta build numbered with three numbers runs that number, as its host says.
 if (params.get("buildTrack") === "nightly" && params.get("short") === "1")
   bridge.info = { ...bridge.info, version: FIXTURE_SHORT_BETA, runningTrack: "nightly" };
@@ -147,6 +159,9 @@ const notifications = fixtureNotifications(params.get("notify"), () => {
     : null;
 });
 if (notifications) bridge.notifications = notifications;
+// Trackpad feedback, asked for as a Mac's host is: each moment is kept, in order, for checks.
+const haptics: HapticKind[] = [];
+bridge.haptic = (kind) => void haptics.push(kind);
 // "Show sessions from other tools" on, for checks of what it lists (F-563, F-193).
 if (params.get("others") === "show")
   bridge.setState((state) => ({ ...state, showOtherToolSessions: true }));
@@ -169,6 +184,10 @@ if (startTasks === "yes" || startTasks === "no" || startTasks === "noreason")
       ]),
     ),
   }));
+// The engine's own update (F-790): Devbox's engine behind the app, at the step `engineupdate=` names.
+const engineScene = params.get("engineupdate");
+if (isEngineUpdateScene(engineScene))
+  bridge.setState((state) => engineUpdateScene(engineScene, state));
 // Otto's Usage page in the Work pane's Settings tab, with the budget form open for `budget=invalid`.
 if (params.get("uview") === "usage")
   requestUsagePage(params.get("bot") ?? OPEN_BOT, params.get("budget") === "invalid");
@@ -178,6 +197,7 @@ Object.assign(window, {
   clawtrateDesigner: designer,
   releaseRoutineReads,
   clawtrateNotifications: notifications,
+  clawtrateHaptics: haptics,
 });
 
 // The sheet has no app around it to apply the theme from the address.

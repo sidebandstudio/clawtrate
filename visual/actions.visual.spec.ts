@@ -773,16 +773,16 @@ test.describe("action cards", () => {
     await expect(live.locator(".action-state")).toHaveText("2.0s");
   });
 
-  test("F-082 F-087: the status line says the running card's words, its tooltip is the whole phrase, and it brings that card into view and focuses its line without opening it", async ({
+  test("F-082 F-087: with commands shown a running shell command's status line says Running commands, its tooltip is the whole phrase, and it brings that card into view and focuses its line without opening it", async ({
     page,
   }) => {
     await open(page, "actions-running");
     const status = page.getByTestId("status-line");
     const running = cards(page).last();
     await expect(line(running)).toHaveAccessibleName(/^Running du -sh \/srv\/media\/\*, running$/);
-    await expect(status.getByTestId("status-phrase")).toHaveText("Running du");
-    await expect(status).toHaveAttribute("title", "Running du");
-    await expect(status).toHaveAccessibleName("Otto, working: Running du. Show the action.");
+    await expect(status.getByTestId("status-phrase")).toHaveText("Running commands");
+    await expect(status).toHaveAttribute("title", "Running commands");
+    await expect(status).toHaveAccessibleName("Otto, working: Running commands. Show the action.");
     await transcript(page).evaluate((element) => (element.scrollTop = 0));
     await status.click();
     await expect(line(running)).toBeFocused();

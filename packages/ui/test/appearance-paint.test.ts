@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { SHARED_COLOR_TOKENS } from "../../../apps/mobile/src/theme/tokens.ts";
 import { contrastOf, mix } from "../src/appearance/colour.ts";
 import { themeTokens } from "../src/appearance/paint.ts";
+import { wallpaperColours } from "../src/appearance/scene.ts";
 import { DEFAULT_BACKGROUND } from "../src/appearance/store.ts";
 import { DEFAULT_THEME_ID, THEMES } from "../src/appearance/themes.ts";
 
@@ -81,4 +82,22 @@ describe("a theme's colours", () => {
     for (let i = 1; i <= 8; i += 1)
       expect(contrastOf(t[`--chart-${i}`]!, bg)).toBeGreaterThanOrEqual(3);
   });
+});
+
+it("checks the default wallpaper against the colours actually painted by the stylesheet", () => {
+  const theme = THEMES.find((each) => each.id === DEFAULT_THEME_ID)!;
+  for (const mode of ["light", "dark"] as const) {
+    const t = mode === "dark" ? DARK : LIGHT;
+    expect(wallpaperColours(theme, mode)).toEqual([
+      t["--bg-pane"],
+      t["--bg-bubble"],
+      t["--bg-raised"],
+      t["--text"],
+      t["--text-muted"],
+      t["--text-faint"],
+      t["--accent"],
+      t["--warn"],
+      t["--danger"],
+    ]);
+  }
 });

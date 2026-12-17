@@ -78,7 +78,7 @@ test("F-059: the task's header shows context use as tokens used out of the windo
   // Marlow's gateway reports none: the header has no context line, and says nothing in its place.
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Marlow\b/ })
+    .getByRole("button", { name: /^Marlow(,|$)/ })
     .click();
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(page.getByTestId("task-context")).toHaveCount(0);
@@ -147,6 +147,8 @@ test("F-063: centred grey stamps separate blocks: before the first message and a
 test("F-064: your messages are right-aligned round bubbles in the accent, and the appearance choice turns them neutral", async ({
   page,
 }) => {
+  // The original column is still available with Colors only.
+  await page.addInitScript(() => localStorage.setItem("clawtrate.extended", "off"));
   await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
   const bubble = page.locator('.msg[data-role="user"] .bubble').last();
   const column = await rect(page.locator(".transcript-inner"));
@@ -190,6 +192,8 @@ test("F-064: your messages are right-aligned round bubbles in the accent, and th
 test("F-065: every message of the bot's is drawn one way, short notes and a structured answer alike, with no bubble on the column", async ({
   page,
 }) => {
+  // The original column is still available with Colors only.
+  await page.addInitScript(() => localStorage.setItem("clawtrate.extended", "off"));
   await openFixture(page, `scene=main&${PIP_WEEK}`, "light");
   await atTop(page);
   const column = await rect(page.locator(".transcript-inner"));
@@ -220,7 +224,7 @@ test("F-065: every message of the bot's is drawn one way, short notes and a stru
   // A short table uses the same column and keeps its surrounding words at the same width.
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Otto\b/ })
+    .getByRole("button", { name: /^Otto(,|$)/ })
     .click();
   await page.getByRole("list", { name: "Otto's tasks" }).getByText("Disk almost full").click();
   const disk = page

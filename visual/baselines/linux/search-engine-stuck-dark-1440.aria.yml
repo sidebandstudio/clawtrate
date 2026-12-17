@@ -6,44 +6,47 @@
   - list:
     - listitem:
       - heading "Bots" [level=2]
+      - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
     - listitem:
       - list "Bot list":
         - listitem:
+          - button "Otto's chats" [expanded]
           - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+            - listitem:
+              - button "Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+            - listitem:
+              - button "Show 11 more"
         - listitem:
+          - button "Juniper's chats"
           - button "Juniper, 3 tasks, unread, research": Juniper research
         - listitem:
+          - button "Marlow's chats"
           - button "Marlow, editing": Marlow editing
         - listitem:
+          - button "Pip's chats"
           - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
         - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
         - listitem:
+          - button "Fern's chats"
           - button "Fern, planning": Fern planning
         - listitem:
+          - button "Heath's chats"
           - button "Heath, planning": Heath planning
         - listitem:
+          - button "Ivy's chats"
           - button "Ivy, planning": Ivy planning
     - listitem:
       - button "Show all 8 bots": All 8 bots
-    - listitem:
-      - heading "Tasks" [level=2]
-      - list "Otto's tasks":
-        - listitem:
-          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
-        - listitem:
-          - button "Disk almost full on the media box"
-        - listitem:
-          - button "Weekly backup check, unread": Weekly backup check
-        - listitem:
-          - button "Certificate renewal warning"
-        - listitem:
-          - button "Router firmware"
-        - listitem:
-          - button "Printer offline again"
-        - listitem:
-          - button "Show all 15"
   - status
   - button "Routines"
   - button "This Mac, running."
@@ -145,7 +148,7 @@
   - listbox "Results":
     - group "Messages · 1":
       - paragraph: Messages · 1
-      - 'option "Message in Plan the week, from Pip, Nov 16: Reading Thursday''s notes now. The table is next." [selected]': Plan the week · Pip · 3:08 PM Reading Thursday's notes now. The table is next.
+      - 'option "Message in Plan the week, from Pip, Nov 16: Reading Thursday''s notes now. The table is next." [selected]': Plan the week · Pip · 2h Reading Thursday's notes now. The table is next.
     - group "Files":
       - paragraph: Files
       - text: "Juniper: this Mac didn't answer in 8 seconds. Marlow's files weren't searched. Clawtrate was waiting for another folder. Otto's files weren't searched. Clawtrate was waiting for another folder. Pip's files weren't searched. Clawtrate was waiting for another folder. Quartermaster of the Family Calendar and Errands's files weren't searched. Clawtrate was waiting for another folder. Fern's files weren't searched. Clawtrate was waiting for another folder. Heath's files weren't searched. Clawtrate was waiting for another folder. Ivy's files weren't searched. Clawtrate was waiting for another folder."

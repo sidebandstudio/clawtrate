@@ -2,7 +2,7 @@
 // name, the Beta pill on a Beta build only, and the update button. In the
 // one-pane layout the rail's top band shows the same brand and button instead.
 
-import { useEffect, useId, useRef, useState, type CSSProperties, type JSX } from "react";
+import { memo, useEffect, useId, useRef, useState, type CSSProperties, type JSX } from "react";
 import logoUrl from "./assets/logo-mark.png";
 import { Confirm } from "./bots/Dialog.tsx";
 import { ClockIcon, DownloadIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
@@ -16,7 +16,7 @@ import "./styles/titlebar.css";
 type Reading = ReturnType<typeof useDesktopUpdateSnapshot>;
 
 /** The mark, the name and, only when the running copy is a Beta build, the Beta pill. */
-export function Brand({ reading }: { reading: Reading }) {
+export const Brand = memo(function Brand({ reading }: { reading: Reading }) {
   const beta = reading.snapshot?.runningTrack === "nightly";
   return (
     <div className="brand" data-testid="brand">
@@ -29,7 +29,7 @@ export function Brand({ reading }: { reading: Reading }) {
       )}
     </div>
   );
-}
+});
 
 const icons: Record<Exclude<UpdateEntry["icon"], "busy">, () => JSX.Element> = {
   download: () => <DownloadIcon />,
@@ -114,15 +114,16 @@ function UpdatePanel({
           </div>
         </>
       )}
-      <EngineUpdate engine={reading.engine} />
+      <EngineUpdate engine={reading.engine} quiet={app} />
     </div>
   );
 }
 
 /**
  * The update button, while the update has something to say. "Update available" and "Restart
- * to Update" open the panel, as does "Engine update". Restarting can't be pressed. Every other state
- * opens Updates. Restart asks first only while something unsent would be lost: a message, a file or a passage.
+ * to Update" open the panel, as does "Engine update". Restarting and "Updating engine…" can't be
+ * pressed. Every other state opens Updates. Restart asks first only while something unsent would
+ * be lost: a message, a file or a passage.
  */
 export function UpdateButton({
   reading,
@@ -139,7 +140,12 @@ export function UpdateButton({
   const button = useRef<HTMLButtonElement>(null);
   const panel = `update-panel${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
   const [confirmId, setConfirmId] = useState<string | null>(null);
-  const entry = updateEntry(reading.snapshot, reading.pending, !!reading.engine);
+  const entry = updateEntry(
+    reading.snapshot,
+    reading.pending,
+    !!reading.engine,
+    reading.engineUpdating,
+  );
   const s = reading.snapshot;
   const capability = s && restartCapability(s);
   const confirming = !!capability && capability.offerId === confirmId;
@@ -222,7 +228,12 @@ export function UpdateButton({
  * button is shown. Progress is left to Settings → Updates.
  */
 export function UpdateAnnouncer({ reading }: { reading: Reading }) {
-  const entry = updateEntry(reading.snapshot, reading.pending, !!reading.engine);
+  const entry = updateEntry(
+    reading.snapshot,
+    reading.pending,
+    !!reading.engine,
+    reading.engineUpdating,
+  );
   const state = entry?.state ?? null;
   const [said, setSaid] = useState<{ state: string | null; text: string }>({
     state,
@@ -238,7 +249,7 @@ export function UpdateAnnouncer({ reading }: { reading: Reading }) {
 }
 
 /** The two-pane layout's title row. It drags the window everywhere but its button. */
-export function TitleBar({
+export const TitleBar = memo(function TitleBar({
   reading,
   waitingMessages,
   onOpenUpdates,
@@ -260,4 +271,4 @@ export function TitleBar({
       />
     </header>
   );
-}
+});

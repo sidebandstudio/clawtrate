@@ -405,7 +405,7 @@ html:has(.viewer[open]) {
 }
 .cloud-copy {
   padding: clamp(54px, 6vw, 130px) var(--edge) clamp(54px, 6vw, 130px)
-    max(var(--edge), (100vw - var(--measure))/2);
+    max(var(--edge), (100vw - var(--measure)) / 2);
 }
 .cloud-copy p {
   max-width: 28em;

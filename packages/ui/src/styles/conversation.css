@@ -308,6 +308,318 @@ div.status-line:hover {
   animation: fold-out var(--dur-base) var(--ease-out) both;
 }
 
+/* The tool row: the live line while a Clawtrate tool with no row of its own runs (StatusLine.tsx).
+   The mark stands where the bot was, its baton conducting above a small ripple, and a narrow light
+   crosses the words every three seconds. Transform and opacity only; still under reduced motion. */
+.status-line[data-tool] {
+  --tool-core: var(--accent-line);
+  --tool-light: light-dark(color-mix(in srgb, var(--accent) 55%, var(--text)), var(--accent));
+  --tool-mix: light-dark(
+    color-mix(in srgb, var(--chart-1) 40%, var(--text)),
+    color-mix(in srgb, var(--chart-1) 75%, var(--text))
+  );
+  --tool-wash: color-mix(in srgb, var(--accent-line) 15%, transparent);
+  gap: 8px;
+  padding-right: 6px;
+}
+
+.status-line[data-tool] > .clawtrate-mark {
+  flex: none;
+  width: 26px;
+  height: 24px;
+  margin-top: -1px;
+  color: var(--tool-core);
+  isolation: isolate;
+}
+
+.status-line[data-tool] > .clawtrate-mark > .claw {
+  position: absolute;
+  top: 1px;
+  left: 2px;
+  width: 21px;
+  height: 21px;
+}
+
+.status-line[data-tool] > .clawtrate-mark .baton {
+  fill: var(--text);
+  transform-origin: 65px 79px;
+  animation: tool-wave 3s cubic-bezier(0.46, 0, 0.39, 1) infinite;
+}
+
+/* A soft light behind the mark that breathes with the baton. */
+.status-line[data-tool] > .clawtrate-mark::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: calc(50% - 28px);
+  top: calc(50% - 22.5px);
+  width: 56px;
+  height: 45px;
+  pointer-events: none;
+  background: radial-gradient(ellipse, var(--tool-wash) 0, transparent 69%);
+  animation: tool-breathe 3s ease-in-out infinite;
+}
+
+.status-line[data-tool] > .clawtrate-mark > .tide {
+  position: absolute;
+  left: 3px;
+  bottom: -2px;
+  width: 19px;
+  height: 4px;
+  overflow: hidden;
+  opacity: 0.8;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 18%, #000 83%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 18%, #000 83%, transparent 100%);
+}
+
+.status-line[data-tool] > .clawtrate-mark > .tide path {
+  animation: tool-ripple 2.7s linear infinite;
+}
+
+.status-words {
+  position: relative;
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  padding-bottom: 3px;
+  margin-bottom: -3px;
+  font-size: 14.5px;
+  font-weight: 470;
+  letter-spacing: -0.12px;
+  isolation: isolate;
+  animation: phrase-in var(--dur-base) var(--ease-out) both;
+}
+
+.status-line[data-tool] .status-words > .status-phrase {
+  display: block;
+  font-size: inherit;
+  background: none;
+  color: color-mix(in srgb, var(--text-muted) 65%, var(--tool-light));
+  -webkit-text-fill-color: currentColor;
+  animation: none;
+}
+
+/* The light: a copy of the words in the light's colours, seen through a band that moves across
+   while the copy moves back, so the letters stay put and only the band travels. */
+.status-sweep {
+  position: absolute;
+  inset: 0 0 3px;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-mask-image: linear-gradient(
+    103deg,
+    transparent 5%,
+    #0008 29%,
+    #000 45%,
+    #000 58%,
+    transparent 94%
+  );
+  mask-image: linear-gradient(
+    103deg,
+    transparent 5%,
+    #0008 29%,
+    #000 45%,
+    #000 58%,
+    transparent 94%
+  );
+  animation: tool-slide 3s cubic-bezier(0.4, 0.12, 0.32, 1) infinite;
+}
+
+.status-sweep > span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: transparent;
+  background-image: linear-gradient(
+    100deg,
+    var(--tool-light) 0%,
+    var(--tool-core) 24%,
+    var(--text) 47%,
+    var(--tool-mix) 77%,
+    var(--tool-light) 97%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: tool-counter 3s cubic-bezier(0.4, 0.12, 0.32, 1) infinite;
+}
+
+/* Its short reflection under the words, following the light. */
+.status-words::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 4px;
+  pointer-events: none;
+  opacity: 0;
+  background:
+    radial-gradient(
+      ellipse 27% 19% at 49% 51%,
+      var(--text) 0%,
+      var(--tool-light) 15%,
+      var(--tool-core) 44%,
+      transparent 94%
+    ),
+    radial-gradient(ellipse 27% 49%, var(--tool-wash), transparent 96%);
+  animation:
+    tool-slide 3s cubic-bezier(0.4, 0.12, 0.32, 1) infinite,
+    tool-reflect 3s ease-in-out infinite;
+}
+
+/* The run's actions, from the second, and its time, in one quiet pill. */
+.status-meter {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  height: 25px;
+  margin-left: 6px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--tool-core) 5%, var(--bg-hover));
+  color: var(--text-muted);
+}
+
+.status-meter > .status-actions,
+.status-meter > .status-elapsed {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+}
+
+/* Pointed at, the row keeps no fill of its own; its pill lights instead. */
+.status-line[data-tool]:hover {
+  background: transparent;
+}
+
+button.status-line[data-tool]:hover > .status-meter {
+  background: var(--bg-selected);
+  color: var(--text);
+}
+
+.status-meter > i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--tool-core);
+  opacity: 0.9;
+}
+
+/* A narrow column: the pill goes under the words once it carries the count. */
+@container cards (max-width: 392px) {
+  .status-line[data-tool]:has(.status-actions) {
+    display: grid;
+    grid-template-columns: 26px minmax(0, 1fr);
+    gap: 5px 7px;
+  }
+
+  .status-line[data-tool] .status-words {
+    font-size: var(--text-md);
+  }
+
+  .status-line[data-tool]:has(.status-actions) > .status-meter {
+    grid-column: 2;
+    justify-self: start;
+    gap: 5px;
+    margin: 0;
+    padding: 0 8px;
+  }
+
+  .status-line[data-tool] .status-meter > :is(.status-actions, .status-elapsed) {
+    font-size: var(--text-xs);
+  }
+}
+
+@keyframes tool-wave {
+  0%,
+  100% {
+    transform: rotate(-7deg);
+  }
+  46% {
+    transform: rotate(10deg);
+  }
+  78% {
+    transform: rotate(-9deg);
+  }
+}
+
+@keyframes tool-ripple {
+  from {
+    transform: translateX(-12px);
+  }
+  to {
+    transform: translateX(12px);
+  }
+}
+
+@keyframes tool-breathe {
+  0%,
+  100% {
+    transform: scale(0.83);
+    opacity: 0.55;
+  }
+  40% {
+    transform: scale(1.14);
+    opacity: 0.97;
+  }
+}
+
+@keyframes tool-slide {
+  from {
+    transform: translateX(-80%);
+  }
+  to {
+    transform: translateX(80%);
+  }
+}
+
+@keyframes tool-counter {
+  from {
+    transform: translateX(80%);
+  }
+  to {
+    transform: translateX(-80%);
+  }
+}
+
+@keyframes tool-reflect {
+  0%,
+  7%,
+  88%,
+  100% {
+    opacity: 0;
+  }
+  33% {
+    opacity: 0.9;
+  }
+  62% {
+    opacity: 0.68;
+  }
+}
+
+/* Reduced motion: the mark and the words hold still, with no light, ripple or reflection. The
+   shell's own rule already stops every animation (app.css). */
+@media (prefers-reduced-motion: reduce) {
+  .status-line[data-tool] > .clawtrate-mark::before,
+  .status-line[data-tool] > .clawtrate-mark > .tide,
+  .status-sweep,
+  .status-words::after {
+    display: none;
+  }
+}
+
+[data-motion="reduce"] .status-line[data-tool] > .clawtrate-mark::before,
+[data-motion="reduce"] .status-line[data-tool] > .clawtrate-mark > .tide,
+[data-motion="reduce"] .status-sweep,
+[data-motion="reduce"] .status-words::after {
+  display: none;
+}
+
 /* Streaming text and captions ---------------------------------------------- */
 
 /* Whole replies (`whole-reply.ts`): while a reply is written, three dots in its place; when it is
