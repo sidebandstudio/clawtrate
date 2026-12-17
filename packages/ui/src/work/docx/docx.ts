@@ -13,7 +13,9 @@
 // How it is laid out, as bounded numbers and named choices only: each paragraph's alignment, line
 // spacing, indents, space before and after, size and family of type (`Look`), each run's own size
 // and family, and each section's page size and margins (`PageLayout`). A font's name is read only
-// to choose serif, sans or mono (`familyOf`); no font is ever loaded from the file.
+// to choose serif, sans or mono (`familyOf`); no font is ever loaded from the file. Where Word last
+// broke the body's pages (`w:lastRenderedPageBreak`), a page starts too; a paragraph a page splits
+// is two blocks, `continues` and `continued`. Nothing is measured.
 
 import {
   MAX_DOCX_BLOCKS,
@@ -62,6 +64,12 @@ export type Look = {
   family?: Family;
 };
 
+/**
+ * A paragraph's look, and where a page splits it: `continues` on the part before a new page,
+ * `continued` on the part after one. Only what is so is here.
+ */
+export type Split = { look?: Look; continues?: true; continued?: true };
+
 /** A section's page: its size and margins, in points. */
 export type PageLayout = {
   width: number;
@@ -81,15 +89,16 @@ export type Inline =
   | { kind: "picture"; picture: number; alt: string; width: number | null }
   | { kind: "note"; number: number };
 
-export type ListItem = { label: string; content: Inline[]; lists: ListBlock[]; look?: Look };
+export type ListItem = { label: string; content: Inline[]; lists: ListBlock[] } & Split;
 export type ListBlock = { kind: "list"; ordered: boolean; items: ListItem[] };
 export type Cell = { span: number; blocks: Block[] };
 export type Row = { header: boolean; cells: Cell[] };
 
 export type Block =
   /** `title` for the document's Title style. */
-  | { kind: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; content: Inline[]; title?: true; look?: Look }
-  | { kind: "paragraph"; content: Inline[]; look?: Look }
+  | ({ kind: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; content: Inline[]; title?: true } & Split)
+  /** An empty `content`: an empty paragraph, drawn as one blank line. */
+  | ({ kind: "paragraph"; content: Inline[] } & Split)
   | ListBlock
   | { kind: "table"; rows: Row[] }
   /** A new page; what follows it is on a page of `sections[section]`. */
@@ -98,6 +107,8 @@ export type Block =
 /** What a document has that the preview doesn't show, each named once over the text. */
 export type Left =
   | "changes"
+  | "headers"
+  | "footers"
   | "comments"
   | "some-comments"
   | "text-boxes"
@@ -464,6 +475,10 @@ class Builder {
   readonly sectionPages = new Map<Block, number>();
   /** Nothing drawn yet since the document's start or its last new page. */
   private pageTop = true;
+  /** The pieces of a paragraph that start where Word last broke a page. */
+  private readonly rendered = new Set<Inline[]>();
+  /** The paragraph before, in the same body, cell or note: for contextual spacing. */
+  private previous: { style: string; look: Look; contextual: boolean } | null = null;
 
   private part: string;
   private rels: Map<string, Rel>;
@@ -492,6 +507,7 @@ class Builder {
   readPart(part: string, rels: Map<string, Rel>) {
     this.part = part;
     this.rels = rels;
+    this.previous = null;
   }
 
   /** Room for one more block; the one whose text met a bound still shows its first part. */
@@ -534,6 +550,8 @@ class Builder {
                 content: piece.content,
                 lists: [],
                 ...(piece.look ? { look: piece.look } : {}),
+                // Only an item's first part is an item: it may run on to the next page.
+                ...(piece.continues ? { continues: true as const } : {}),
               };
               if (!list || list.numId !== piece.numId) {
                 const block: ListBlock = { kind: "list", ordered: piece.ordered, items: [] };
@@ -596,10 +614,13 @@ class Builder {
     // A table's cells are not the body: a section never ends in one.
     const inBody = this.inBody;
     this.inBody = false;
+    // A cell's paragraphs are neighbours of each other only.
+    this.previous = null;
     try {
       return this.rows(node, depth);
     } finally {
       this.inBody = inBody;
+      this.previous = null;
     }
   }
 
@@ -633,6 +654,7 @@ class Builder {
         const merge = child(pr, "w:vMerge");
         // A cell merged into the one above it shows nothing of its own.
         const continued = merge !== undefined && merge.attrs["w:val"] !== "restart";
+        this.previous = null;
         cells.push({ span, blocks: continued ? [] : this.blocksOf(tc, depth) });
       }
       rows.push({ header, cells });
@@ -657,15 +679,14 @@ class Builder {
   private paragraph(p: XmlNode): Array<
     | Block
     | { kind: "empty" }
-    | {
+    | ({
         kind: "item";
         numId: string;
         level: number;
         label: string;
         ordered: boolean;
         content: Inline[];
-        look?: Look;
-      }
+      } & Split)
   > {
     const pPr = child(p, "w:pPr");
     const styleId = child(pPr, "w:pStyle")?.attrs["w:val"];
@@ -681,6 +702,19 @@ class Builder {
       setRun(look, style.rPr, this.look.theme);
     }
     setParagraph(look, pPr);
+    // Contextual spacing: no space between it and a neighbour of its own style, on its side.
+    const toggle =
+      child(pPr, "w:contextualSpacing") ??
+      looks.map((style) => child(style.pPr, "w:contextualSpacing")).find(Boolean) ??
+      child(this.look.pPr, "w:contextualSpacing");
+    const contextual = isOn(toggle);
+    const style = styleId ?? this.look.style ?? "";
+    const previous = this.previous;
+    if (previous?.style === style) {
+      if (previous.contextual) delete previous.look.after;
+      if (contextual) delete look.before;
+    }
+    this.previous = { style, look, contextual };
     const set = Object.keys(look).length ? { look } : {};
     let heading: number | null = null;
     let title = false;
@@ -719,15 +753,44 @@ class Builder {
       ? isOn(direct)
       : (chain.find((style) => style.pageBefore !== null)?.pageBefore ?? false);
     // Not again where a page has just begun.
-    if (before && this.blocks > 0 && !this.pageTop)
+    let top = this.pageTop;
+    if (before && this.blocks > 0 && !top) {
       out.push({ kind: "page", section: this.sectPrs.length });
+      top = true;
+    }
+    const filled = pieces.map((content) =>
+      content.some((each) => each.kind !== "text" || each.text.trim() !== ""),
+    );
+    // An empty paragraph is a blank line, at the size its paragraph mark gives.
+    if (pieces.length === 1 && !filled[0]) {
+      const blank: Look = { ...look };
+      setRun(blank, child(pPr, "w:rPr"), this.look.theme);
+      out.push({
+        kind: "paragraph",
+        content: [],
+        ...(Object.keys(blank).length ? { look: blank } : {}),
+      });
+      return out;
+    }
     pieces.forEach((content, index) => {
-      if (index > 0) out.push({ kind: "page", section: this.sectPrs.length });
-      const has = content.some((each) => each.kind !== "text" || each.text.trim() !== "");
-      if (!has) {
+      if (index > 0) {
+        // Where Word broke a page that has just begun (after a break, a section, a paragraph set to
+        // start one), no other page.
+        if (this.rendered.has(content) && top) return;
+        out.push({ kind: "page", section: this.sectPrs.length });
+        top = true;
+      }
+      if (!filled[index]) {
         out.push({ kind: "empty" });
         return;
       }
+      top = false;
+      // A part of a paragraph a page splits: before the new page, after it, or both.
+      const split = {
+        ...set,
+        ...(filled.slice(index + 1).some(Boolean) ? { continues: true as const } : {}),
+        ...(filled.slice(0, index).some(Boolean) ? { continued: true as const } : {}),
+      };
       if (heading !== null) {
         const level = Math.min(6, heading) as 1 | 2 | 3 | 4 | 5 | 6;
         const prefix: Inline[] =
@@ -737,7 +800,7 @@ class Builder {
           level,
           content: [...prefix, ...content],
           ...(title ? { title: true as const } : {}),
-          ...set,
+          ...split,
         });
       } else if (num && label && index === 0)
         out.push({
@@ -747,9 +810,9 @@ class Builder {
           label: label.text,
           ordered: label.ordered,
           content,
-          ...set,
+          ...split,
         });
-      else out.push({ kind: "paragraph", content, ...set });
+      else out.push({ kind: "paragraph", content, ...split });
     });
     return out;
   }
@@ -908,6 +971,14 @@ class Builder {
           break;
         case "w:noBreakHyphen":
           this.text("‑", marks, pieces);
+          break;
+        // Where Word last broke the page: a new page in the body's own text, nowhere else.
+        case "w:lastRenderedPageBreak":
+          if (this.inBody) {
+            const next: Inline[] = [];
+            this.rendered.add(next);
+            pieces.push(next);
+          }
           break;
         case "w:br":
           if (each.attrs["w:type"] === "page") pieces.push([]);
@@ -1206,6 +1277,23 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
     pictures.push(picture);
   }
 
+  // Headers and footers aren't drawn: named when one the sections use shows anything.
+  for (const [kind, reference] of [
+    ["headers", "w:headerReference"],
+    ["footers", "w:footerReference"],
+  ] as const) {
+    const targets = new Set(
+      sectPrs.flatMap((sectPr) =>
+        sectPr ? elements(sectPr, reference).map((each) => rels.get(each.attrs["r:id"] ?? "")) : [],
+      ),
+    );
+    for (const rel of targets) {
+      if (!rel || rel.external || builder.left.has(kind)) continue;
+      const root = await partOf(zip, resolveTarget(part, rel.target)).catch(() => null);
+      if (root && shows(root)) builder.left.add(kind);
+    }
+  }
+
   const comments = builder.comments;
   if (comments.wanted) {
     // A missing, invalid or oversized optional part must not hide the document itself.
@@ -1228,6 +1316,19 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
   };
 }
 
+/** What a header or footer draws when it has any: words, a picture, a field (a page number). */
+const SHOWS = new Set(["w:drawing", "w:pict", "w:object", "w:fldSimple", "w:fldChar", "w:sym"]);
+
+/** Whether a header's or footer's part draws anything at all. */
+function shows(node: XmlNode): boolean {
+  for (const each of elements(node)) {
+    if (SHOWS.has(each.name)) return true;
+    if (each.name === "w:t" && textOf(each).trim() !== "") return true;
+    if (shows(each)) return true;
+  }
+  return false;
+}
+
 /** The families of a theme's heading (major) and body (minor) fonts, from its Latin typefaces. */
 function themeFamilies(theme: XmlNode | null): ThemeFamilies {
   const scheme = child(child(theme ?? undefined, "a:themeElements"), "a:fontScheme");
@@ -1242,6 +1343,8 @@ const emptyNode: XmlNode = { name: "", attrs: {}, children: [] };
 
 const LEFT_ORDER: Left[] = [
   "changes",
+  "headers",
+  "footers",
   "comments",
   "some-comments",
   "text-boxes",

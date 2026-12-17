@@ -17,7 +17,16 @@ import { OpenablePicture } from "../../PictureViewer.tsx";
 import { CloseIcon } from "../../icons.tsx";
 import { bytesAddress } from "../artifact.ts";
 import type { Comment } from "./comments.ts";
-import type { Block, DocxDocument, Inline, ListBlock, Look, Marks, PageLayout } from "./docx.ts";
+import type {
+  Block,
+  DocxDocument,
+  Inline,
+  ListBlock,
+  Look,
+  Marks,
+  PageLayout,
+  Split,
+} from "./docx.ts";
 import { DOCX_WORDS } from "./words.ts";
 import "./docx.css";
 
@@ -27,8 +36,16 @@ const pt = (n: number) => `calc(${Math.round(n * 100) / 100} * var(--docx-pt))`;
 /** A single line's height as a multiple of the size: about Word's for its usual faces. */
 const SINGLE = 1.15;
 
-/** A paragraph's look as its style; nothing where the file sets nothing. */
-function lookStyle(look: Look | undefined, indents = true): CSSProperties | undefined {
+/**
+ * A paragraph's look as its style; nothing where the file sets nothing. A part a page splits off
+ * keeps what belongs to the paragraph's ends to the end it has: the space before and the first
+ * line's indent to its first part, the space after to its last, and a justified line to the end
+ * of a part that runs on.
+ */
+function lookStyle(
+  { look, continues, continued }: Split,
+  indents = true,
+): CSSProperties | undefined {
   if (!look) return undefined;
   const style: CSSProperties = {};
   if (look.align) style.textAlign = look.align;
@@ -43,12 +60,13 @@ function lookStyle(look: Look | undefined, indents = true): CSSProperties | unde
           : `max(${SINGLE}em, ${pt(value)})`;
   }
   // Word adds the space after one paragraph to the space before the next: padding, not margins.
-  if (look.before) style.paddingBlockStart = pt(look.before);
-  if (look.after) style.paddingBlockEnd = pt(look.after);
+  if (look.before && !continued) style.paddingBlockStart = pt(look.before);
+  if (look.after && !continues) style.paddingBlockEnd = pt(look.after);
+  if (look.align === "justify" && continues) style.textAlignLast = "justify";
   if (indents) {
     if (look.start) style.marginInlineStart = pt(look.start);
     if (look.end) style.marginInlineEnd = pt(look.end);
-    if (look.first) style.textIndent = pt(look.first);
+    if (look.first && !continued) style.textIndent = pt(look.first);
   }
   return style;
 }
@@ -150,11 +168,11 @@ function Passage({
   className,
   content,
   pictures,
-  look,
+  split = {},
 }: TextProps & {
   tag: "p" | "span" | (typeof HEADINGS)[number];
   className?: string | undefined;
-  look?: Look | undefined;
+  split?: Split;
 }) {
   const [opened, setOpened] = useState<{
     content: Inline[];
@@ -177,8 +195,13 @@ function Passage({
   return (
     <>
       <Tag
-        className={[className, familyClass(look?.family)].filter(Boolean).join(" ") || undefined}
-        style={lookStyle(look, Tag !== "span")}
+        className={
+          [className, familyClass(split.look?.family)].filter(Boolean).join(" ") || undefined
+        }
+        style={lookStyle(split, Tag !== "span")}
+        // Find reads the two parts of a split paragraph as one (`reader-find.ts`).
+        data-continues={split.continues ? "" : undefined}
+        data-continued={split.continued ? "" : undefined}
       >
         <Inlines content={content} pictures={pictures} selection={{ current, toggle, id }} />
       </Tag>
@@ -228,7 +251,7 @@ function List({ list, pictures }: { list: ListBlock; pictures: Array<string | nu
             className="docx-item"
             content={item.content}
             pictures={pictures}
-            look={item.look}
+            split={item}
           />
           {item.lists.map((sub, at) => (
             <List key={at} list={sub} pictures={pictures} />
@@ -254,11 +277,18 @@ function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string 
             className={block.title ? "docx-title" : undefined}
             content={block.content}
             pictures={pictures}
-            look={block.look}
+            split={block}
           />
         );
       }
       case "paragraph":
+        // An empty paragraph: one blank line at its size and spacing, nothing to read or find.
+        if (block.content.length === 0)
+          return (
+            <p key={index} className="docx-p" aria-hidden="true" style={lookStyle(block)}>
+              <br />
+            </p>
+          );
         return (
           <Passage
             tag="p"
@@ -266,7 +296,7 @@ function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string 
             className="docx-p"
             content={block.content}
             pictures={pictures}
-            look={block.look}
+            split={block}
           />
         );
       case "list":

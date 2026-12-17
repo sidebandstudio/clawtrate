@@ -4,6 +4,8 @@
 import type { Left } from "./docx.ts";
 
 const LEFT_OUT: Partial<Record<Left, string>> = {
+  headers: "headers",
+  footers: "footers",
   comments: "comments",
   "text-boxes": "text boxes",
   shapes: "drawn shapes",

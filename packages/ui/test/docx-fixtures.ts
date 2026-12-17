@@ -455,8 +455,9 @@ export const stylesWith = (defaults: string, styles: string) =>
  * each paragraph's first line indented half an inch; a centred title and the lines under it; then,
  * after a page break, its references, each hanging half an inch. US Letter, inch margins.
  */
-export function essayDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
-  const styles = stylesWith(
+/** An essay's styles: Times New Roman at 12 points, double spaced, first lines indented. */
+const essayStyles = () =>
+  stylesWith(
     '<w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="24"/></w:rPr></w:rPrDefault>' +
       '<w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="480" w:lineRule="auto"/></w:pPr></w:pPrDefault>',
     '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:ind w:firstLine="720"/></w:pPr></w:style>' +
@@ -464,6 +465,9 @@ export function essayDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
       '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:jc w:val="center"/><w:ind w:firstLine="0"/></w:pPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Bibliography"><w:name w:val="Bibliography"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="720" w:hanging="720"/></w:pPr></w:style>',
   );
+
+export function essayDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
+  const styles = essayStyles();
   const centred = '<w:jc w:val="center"/><w:ind w:firstLine="0"/>';
   const body = [
     para(run("Shade and Spores: How Ferns Hold the Forest Floor"), "Title"),
@@ -589,5 +593,78 @@ export function layoutReportDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
       extra: [{ name: "word/theme/theme1.xml", data: THEME }],
       deflate,
     }),
+  );
+}
+
+/**
+ * A four-page essay with no break of its own: double spaced, first lines indented, its paragraphs
+ * running from page to page. With `marks`, it carries where Word last broke each page, as a file
+ * Word saved does: inside the third paragraph, at the sixth's start, and inside the eighth.
+ * Without, as a file a program wrote: one run of text with nowhere to break.
+ */
+export function longEssayDocx(marks: boolean, deflate?: (bytes: Uint8Array) => Uint8Array) {
+  const mark = marks ? "<w:lastRenderedPageBreak/>" : "";
+  /** A run that starts on a new page, where Word last broke one. */
+  const after = (text: string) => `<w:r>${mark}<w:t xml:space="preserve">${text}</w:t></w:r>`;
+  const centred = '<w:jc w:val="center"/><w:ind w:firstLine="0"/>';
+  const body = [
+    para(run("What the Ravine Keeps: Water, Soil and Ferns over Three Seasons"), "Title"),
+    para(run("Mara Quill"), undefined, centred),
+    para(run("Field Ecology 204: Forest Understory"), undefined, centred),
+    para(run("November 20, 2026"), undefined, centred),
+    para(
+      run(
+        "The ravine behind the field station is a narrow fold in the hill, steep on its north side and gentle on its south, with a stream that runs in spring and dries to a string of pools by August. For three seasons our class has counted what grows on its floor, weighed what falls onto it and measured how quickly it gives water back to the air. This essay sets out what those counts show about one group of plants that most visitors walk past without a glance: the ferns that cover the shaded slope from the stream bank to the first outcrop of rock.",
+      ),
+    ),
+    para(
+      run(
+        "Ferns are old plants. They spread by spores rather than seeds, they grow from creeping stems that run just under the leaf litter, and they keep a closed canopy of fronds from late May until the first hard frost. Each of those habits matters to the ground beneath them. A creeping stem binds the top few centimetres of soil; a closed canopy breaks the force of rain before it lands; and a frond that dies back in autumn adds its weight to the litter at the very moment the trees above are dropping theirs.",
+      ),
+    ),
+    para(
+      run(
+        "We laid out twelve pairs of plots, each pair a fern plot and an open plot no more than four metres apart, so that slope, light and soil were as close to the same as the site allowed. In each plot we set a rain gauge, a soil moisture probe at ten centimetres and a litter tray. We read the gauges and probes after every storm and emptied the trays on the first day of each month. Where a storm came at night, the first reading was taken at seven the next morning, ",
+      ) +
+        after(
+          "before the sun reached the slope, so that no plot was read after it had begun to dry. Over the three seasons this gave us one hundred and four storm readings for every plot and thirty monthly weights of litter, enough to compare the pairs plot by plot rather than only on average.",
+        ),
+    ),
+    para(
+      run(
+        "The first result is the simplest. After a storm of more than ten millimetres, the soil under ferns stayed above field capacity for a day and a half longer than the soil in the open plots beside them. The difference was largest in July, when the open plots dried within a single afternoon, and smallest in April, before the fronds had opened. It held on every one of the twelve pairs, though by very different margins, from a few hours on the lower slope to almost three days near the outcrop.",
+      ),
+    ),
+    para(
+      run(
+        "Part of that difference is shade. A fern canopy cuts the light reaching the litter by about two thirds, and with less light the litter stays cooler and loses less water to the air. But shade alone does not explain the pattern, because three of our open plots sit under a gap in the trees that is just as shaded at midday as the fern plots beside them, and those three dried almost as quickly as the sunlit ones. Something else under the ferns was holding the water.",
+      ),
+    ),
+    para(
+      after(
+        "That something, the litter trays suggest, is the ferns' own dead fronds. Fern plots collected nearly twice the weight of litter that open plots did between September and November, and the extra weight was almost all fern. Unlike the broad leaves of the maples overhead, which lie flat and shed water, dead fronds settle into a loose, springy mat that holds rain in its folds and lets it seep down slowly. Where we lifted the mat in October, the soil beneath it was dark and wet to the touch even after a dry week.",
+      ),
+    ),
+    para(
+      run(
+        "The second result concerns the soil itself. Each spring we measured how much of the top layer moved downslope over the winter, using painted stones set in a line across every plot. On the open plots, a third of the stones had moved by more than a hand's width by April; under the ferns, only one stone in twenty had moved at all. The creeping stems seem to act as a net, and the litter above them as a blanket that keeps the frost from lifting the surface and letting it slide.",
+      ),
+    ),
+    para(
+      run(
+        "The third result is the one we did not expect. In the second summer a long dry spell killed back the ferns on the upper third of the slope, and for the rest of that season those plots behaved like open ground: they dried quickly after rain, collected little litter in the autumn and lost stones over the following winter. What surprised us was how long the change lasted. Even in the third season, after the ferns had begun to return, ",
+      ) +
+        after(
+          "the upper plots held water for barely half as long as the lower ones. A fern layer, it seems, takes years to build its mat of litter and stems, and far less time to lose it.",
+        ),
+    ),
+    para(
+      run(
+        "Taken together, the counts suggest that the ferns on the ravine floor do quiet structural work. They slow the water, keep the soil in place and feed the litter that keeps both going. None of this is visible from the path, and none of it would show in a survey that counted only the trees. But when the ferns go, the ground beneath them changes quickly and recovers slowly, and that is worth knowing for anyone who manages a shaded slope through a run of dry summers.",
+      ),
+    ),
+  ].join("");
+  return zip(
+    docxFiles({ body, styles: essayStyles(), section: sectPr(12240, 15840, 1440), deflate }),
   );
 }
