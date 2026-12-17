@@ -32,6 +32,8 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { BotProfile, ProfileUsage } from "./screens/BotProfile.tsx";
 import { TaskInfo } from "./screens/TaskInfo.tsx";
@@ -1275,6 +1277,8 @@ function Screens({
   return <TaskVisit.Provider value={engine ? visit : null}>{screens}</TaskVisit.Provider>;
 }
 
+const ROOT: ViewStyle = { flex: 1 };
+
 export function App() {
   // A sheet takes its motion as it appears: Reduce Motion is known by then.
   useEffect(keepSheetMotion, []);
@@ -1298,18 +1302,22 @@ export function App() {
   return (
     <RuntimeContext.Provider value={sample ?? runtime}>
       <ThemeContext.Provider value={theme}>
-        <SafeAreaProvider>
-          <StatusBar barStyle={theme.scheme === "dark" ? "light-content" : "dark-content"} />
-          <WindowShapeProvider>
-            <StatusAnnouncement.Provider value={announcement}>
-              <Screens
-                key={sample ? "sample" : runtime.generation}
-                appearance={appearance}
-                openSample={openSample}
-              />
-            </StatusAnnouncement.Provider>
-          </WindowShapeProvider>
-        </SafeAreaProvider>
+        <GestureHandlerRootView style={ROOT}>
+          <KeyboardProvider>
+            <SafeAreaProvider>
+              <StatusBar barStyle={theme.scheme === "dark" ? "light-content" : "dark-content"} />
+              <WindowShapeProvider>
+                <StatusAnnouncement.Provider value={announcement}>
+                  <Screens
+                    key={sample ? "sample" : runtime.generation}
+                    appearance={appearance}
+                    openSample={openSample}
+                  />
+                </StatusAnnouncement.Provider>
+              </WindowShapeProvider>
+            </SafeAreaProvider>
+          </KeyboardProvider>
+        </GestureHandlerRootView>
       </ThemeContext.Provider>
     </RuntimeContext.Provider>
   );
