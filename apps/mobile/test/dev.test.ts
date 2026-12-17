@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { findDevice, nativeKey, parseDevice } from "../scripts/dev.ts";
 
-describe("pnpm mobile:dev", () => {
+describe("#3270: pnpm mobile:dev", () => {
   it("takes the device it is given, and refuses none", () => {
     expect(parseDevice(["--device", "iPhone Duo"])).toBe("iPhone Duo");
     expect(parseDevice(["--device=ABC-123"])).toBe("ABC-123");
