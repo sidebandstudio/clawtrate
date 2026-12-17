@@ -596,8 +596,7 @@ export function verifyApp(
  * is the one its build reads (docs/decisions.md, "Moving betas to three numbers").
  */
 export function requireCompiledFeed(app: string): void {
-  const main = mainBundle(app);
-  if (!main.includes(JSON.stringify(BETA_FEED_URL)) || main.includes(LEGACY_BETA_FEED_URL))
+  if (!readsBetaFeedAlone(mainBundle(app)))
     stop(`${app} is not built to read ${BETA_FEED_URL} alone.`);
 }
 
@@ -606,8 +605,36 @@ export function requireCompiledFeed(app: string): void {
  * the build fixes for src/main/engine-package.ts, as one string literal.
  */
 export function requireCompiledPackage(app: string, pkg: EnginePackage): void {
-  if (!mainBundle(app).includes(JSON.stringify(JSON.stringify(pkg))))
+  if (!carriesPackage(mainBundle(app), pkg))
     stop(`${app} is not built with this release's engine package.`);
+}
+
+/** Whether a main bundle's text holds the Beta feed address as a whole literal, and no legacy one. */
+export function readsBetaFeedAlone(main: string): boolean {
+  return holdsLiteral(main, BETA_FEED_URL) && !main.includes(LEGACY_BETA_FEED_URL);
+}
+
+/** Whether a main bundle's text holds exactly `pkg`'s JSON text as one whole literal. */
+export function carriesPackage(main: string, pkg: EnginePackage): boolean {
+  return holdsLiteral(main, JSON.stringify(pkg));
+}
+
+/**
+ * Whether `text` holds `value` as one static string literal, delimiters included, in any spelling
+ * a bundler emits: double quotes, single quotes, or a template literal with nothing interpolated.
+ * Read as text only; nothing in the bundle is run.
+ */
+function holdsLiteral(text: string, value: string): boolean {
+  const escaped = (quote: string) =>
+    value
+      .replace(/\\/g, "\\\\")
+      .replace(/\n/g, "\\n")
+      .replace(/\r/g, "\\r")
+      .replaceAll(quote, `\\${quote}`);
+  const template = escaped("`").replace(/\$\{/g, "\\${");
+  return [JSON.stringify(value), `'${escaped("'")}'`, `\`${template}\``].some((literal) =>
+    text.includes(literal),
+  );
 }
 
 /** The app's main bundle from its app.asar. */
