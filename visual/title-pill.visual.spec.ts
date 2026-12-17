@@ -152,4 +152,30 @@ for (const size of [
       expect(under.shadowTo).toBeLessThan(under.wholeFrom);
     });
   });
+
+  test.describe(`the title pill's height, ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("the pill is as tall in the chat as over a file read in the whole window", async ({
+      page,
+    }) => {
+      const tall = size.phone ? 40 : 36;
+      const height = (pill: ReturnType<Page["locator"]>) =>
+        pill.evaluate((element) => element.getBoundingClientRect().height);
+      await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`, "dark");
+      expect(await height(page.locator(".conversation-header .title-pill"))).toBe(tall);
+      // The same pill in the reading view's bar, outside the chat.
+      await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=write`, "dark");
+      const row = page
+        .getByTestId("bot-file")
+        .filter({ has: page.getByText("disk_sizes.py", { exact: true }) })
+        .locator(".bot-file-open");
+      await row.scrollIntoViewIfNeeded();
+      await row.click();
+      await expect(page.getByTestId("artifact-reader")).toHaveAttribute("data-state", "content");
+      await page.getByTestId("artifact-wide").click();
+      await expect(page.getByTestId("reading-bar")).toBeVisible();
+      expect(await height(page.getByTestId("reading-pill"))).toBe(tall);
+    });
+  });
 }

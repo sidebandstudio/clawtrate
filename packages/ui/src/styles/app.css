@@ -871,8 +871,6 @@ textarea {
 /* Conversation ---------------------------------------------------------- */
 
 .conversation {
-  /* The title pill's height: the transcript's fade starts under its lower edge. */
-  --title-pill-height: 36px;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -2703,6 +2701,7 @@ button.thread-link:hover {
   --avatar-row: 44px;
   --avatar-bot: 52px;
   --header-height: 60px;
+  --title-pill-height: 40px;
 }
 
 [data-input="touch"] .icon-button {
@@ -2727,10 +2726,6 @@ button.thread-link:hover {
 
 [data-input="touch"] .title-pill {
   font-size: var(--text-base);
-}
-
-[data-input="touch"] .conversation {
-  --title-pill-height: 40px;
 }
 
 [data-input="touch"] .bubble {
