@@ -297,14 +297,28 @@ describe("a run's recovery", () => {
         turnId: "u1",
         status: "stopped",
         failureKind: "engine-restarted",
-        recovery: { generation: 1, outcome: "unknown", at: AT, approvals: ["r2"] },
+        recovery: { generation: 1, outcome: "unknown", at: AT },
       }),
     ]);
-    const approvals = transcriptOf(TASK, record, AT, undefined, [], {}).approvals;
-    expect(approvals.map((card) => [card.id.endsWith("r1"), card.reason])).toEqual([
-      [true, null],
-      [false, "engine-restarted"],
+    const reasons = (held: TaskRecord) =>
+      transcriptOf(TASK, held, AT, undefined, [], {}).approvals.map((card) => card.reason);
+    expect(reasons(record)).toEqual([null, "engine-restarted"]);
+    expect(reasons(reloaded(record))).toEqual([null, "engine-restarted"]);
+    // Closed by a person's Stop: ordinary.
+    sequence = 0;
+    const stopped = applyEvents(empty(), [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Go",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      approval("r1"),
+      event("turn.ended", { turnId: "u1", status: "stopped" }),
     ]);
+    expect(reasons(stopped)).toEqual([null]);
   });
 
   it("holds on a turn joined from an earlier page", () => {

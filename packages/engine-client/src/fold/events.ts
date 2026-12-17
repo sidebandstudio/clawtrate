@@ -475,7 +475,12 @@ export const PROJECT: Record<string, Projector> = {
         ended.requests,
         (request) =>
           request.turnId === turnId && request.status === "open" && request.kind === "approval",
-        (request) => ({ ...request, status: "closed" }),
+        // As the engine marks it: an approval its restart closed says so.
+        (request) => ({
+          ...request,
+          status: "closed",
+          ...(payload.failureKind === "engine-restarted" ? { closedByRestart: true as const } : {}),
+        }),
       ),
       messages: change(
         ended.messages,

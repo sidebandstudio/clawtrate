@@ -5,7 +5,8 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
 /** What a restart did to a turn wasn't kept before migration 55. Each earlier record builds on this one. */
-export const BEFORE_RECOVERY = "ALTER TABLE turns DROP COLUMN recovery_json;";
+export const BEFORE_RECOVERY =
+  "ALTER TABLE turns DROP COLUMN recovery_json; ALTER TABLE requests DROP COLUMN closed_by_restart;";
 /** A record from the release before the last migration: undoes that migration alone. */
 export const BEFORE_LAST_MIGRATION = BEFORE_RECOVERY;
 /** Deleted routines weren't kept for Undo, nor routines' changes marked, before migration 54. */

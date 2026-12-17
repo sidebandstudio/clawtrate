@@ -402,8 +402,28 @@ describe("from the record to the card", () => {
     commit(record, "turn.hand", { turnId }, T0 + 1);
     commit(record, "turn.request", { ...request(turnId), status: "open" }, T0 + 2);
     recover(record, T0 + MINUTE);
-    expect(turnOf(record, taskId).recovery).toMatchObject({ approvals: ["r1"] });
+    expect(record.snapshot(taskId).requests[0]).toMatchObject({ closedByRestart: true });
     expect(sentenceOf(record, taskId, T0 + MINUTE)).toBe("Closed when the engine restarted.");
+  });
+
+  it("every approval the restart closed says so, however many were open", () => {
+    const { record, taskId, turnId } = begun();
+    commit(record, "turn.hand", { turnId }, T0 + 1);
+    for (let i = 1; i <= 17; i += 1)
+      commit(
+        record,
+        "turn.request",
+        { ...request(turnId), requestId: `req${i}`, status: "open" },
+        T0 + 1 + i,
+      );
+    recover(record, T0 + MINUTE);
+    const transcript = folded(taskId, record.snapshot(taskId), T0 + MINUTE);
+    expect(transcript.approvals).toHaveLength(17);
+    expect(
+      transcript.approvals.map(
+        (card) => resolvedView(card, [], undefined, transcript.runs[0]).sentence,
+      ),
+    ).toEqual(Array.from({ length: 17 }, () => "Closed when the engine restarted."));
   });
 
   it("an approval its agent stopped waiting on before the restart keeps its own words", () => {
@@ -412,7 +432,7 @@ describe("from the record to the card", () => {
     commit(record, "turn.request", { ...request(turnId), status: "open" }, T0 + 2);
     commit(record, "turn.request", { ...request(turnId), status: "dismissed" }, T0 + 3);
     recover(record, T0 + MINUTE);
-    expect(turnOf(record, taskId).recovery).not.toHaveProperty("approvals");
+    expect(record.snapshot(taskId).requests[0]).not.toHaveProperty("closedByRestart");
     expect(sentenceOf(record, taskId, T0 + MINUTE)).not.toBe("Closed when the engine restarted.");
   });
 
@@ -430,6 +450,7 @@ describe("from the record to the card", () => {
     commit(record, "turn.stop", { turnId }, T0 + MINUTE + 4);
     commit(record, "turn.end", { turnId, status: "stopped" }, T0 + MINUTE + 5);
     expect(turnOf(record, taskId).recovery).toMatchObject({ outcome: "resumed" });
+    expect(record.snapshot(taskId).requests[0]).not.toHaveProperty("closedByRestart");
     expect(sentenceOf(record, taskId, T0 + MINUTE + 5)).not.toBe(
       "Closed when the engine restarted.",
     );

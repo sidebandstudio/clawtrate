@@ -192,6 +192,7 @@ export const toRequest = (row: Row): AgentRequest => ({
     ? {}
     : { action: JSON.parse(String(row.action_json)) as RequestAction }),
   ...(row.answered_at == null ? {} : { answeredAt: Number(row.answered_at) }),
+  ...(row.closed_by_restart === 1 ? { closedByRestart: true as const } : {}),
 });
 
 export const turnsOf = (db: DatabaseSync, taskId: string): Turn[] =>
@@ -663,10 +664,11 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       `UPDATE items SET status = 'interrupted', ended_at = ?
        WHERE turn_id = ? AND status = 'running'`,
     ).run(event.occurredAt, turnId);
+    // An approval the engine's restart closed says so on its own row, every one of them.
     db.prepare(
-      `UPDATE requests SET status = 'closed'
+      `UPDATE requests SET status = 'closed', closed_by_restart = ?
        WHERE turn_id = ? AND status = 'open' AND kind = 'approval'`,
-    ).run(turnId);
+    ).run(event.payload.failureKind === "engine-restarted" ? 1 : null, turnId);
     db.prepare(
       "UPDATE messages SET status = 'whole' WHERE turn_id = ? AND role = 'bot' AND status = 'streaming'",
     ).run(turnId);

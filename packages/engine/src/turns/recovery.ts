@@ -5,7 +5,7 @@
 // again. What says which is its attempt's phase (`turn_attempts`), never whether its message was
 // handed over: that mark is also set by a steer, and a turn's items and requests count for it too.
 import type { StateView, Turn } from "../types.ts";
-import { MAX_RESTART_APPROVALS, type RecoveryReason, type TurnRecovery } from "../wire/frames.ts";
+import type { RecoveryReason, TurnRecovery } from "../wire/frames.ts";
 
 /** Restarts that put the same turn back with nothing to show between them, at most, in... */
 export const MAX_RECOVERIES = 3;
@@ -150,19 +150,15 @@ export function restartSummary(
   const attempt = state.attempt(turn.id);
   if (attempt === undefined && turn.status !== "running") return undefined;
   const why = [...(reasons ?? restartReasons(state, turn, at))];
-  const open = state.openRequests(turn.taskId).filter((request) => request.turnId === turn.id);
-  // The approvals it was waiting on: the restart closes them (`turn.ended`), and only them.
-  const approvals = open
-    .filter((request) => request.kind === "approval")
-    .map((request) => request.id)
-    .slice(0, MAX_RESTART_APPROVALS);
   const common = {
     generation: attempt?.generation ?? 1,
     at,
     ...(why.length > 0 && { reasons: why }),
-    ...(approvals.length > 0 && { approvals }),
   };
-  if (open.some((request) => request.kind === "question")) return { ...common, outcome: "waiting" };
+  const asking = state
+    .openRequests(turn.taskId)
+    .some((request) => request.turnId === turn.id && request.kind === "question");
+  if (asking) return { ...common, outcome: "waiting" };
   if (attempt?.phase === "claimed" || attempt?.phase === "queued") {
     return { ...common, outcome: "not-resumed" };
   }

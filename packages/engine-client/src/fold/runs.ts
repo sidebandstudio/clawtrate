@@ -232,13 +232,6 @@ export function recoveryReplies(
   return at((replies.find((each) => each.ordinal === boundary.message) ?? replies.at(-1)!).id);
 }
 
-/** Whether the engine's restart closed the request: one its turn's recovery names. */
-export function closedByRestart(request: AgentRequest, turn: Turn | undefined): boolean {
-  return (
-    turn !== undefined && (recoveryOf(turn.recovery)?.approvals?.includes(request.id) ?? false)
-  );
-}
-
 /**
  * One turn as a run: `text` is its reply, "" when none; `whole` once the engine holds it whole.
  * `first`: no message the conversation draws stands between the turn's own message and its reply,

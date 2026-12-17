@@ -21,7 +21,7 @@ import type { AgentRequest, Message, Task, TaskFile, Turn, WorkItem } from "@cla
 import { RESTARTED_LINE } from "@clawtrate/engine/wire";
 import { answerWords, approvalCard, cardId, drawnAs, questionCard } from "./cards.ts";
 import type { TaskRecord } from "./record.ts";
-import { closedByRestart, type Messaged, recoveryReplies, runOf } from "./runs.ts";
+import { type Messaged, recoveryReplies, runOf } from "./runs.ts";
 
 /** The words a transcript has for a task the engine does not have. */
 export const NO_SUCH_TASK = "This task no longer exists.";
@@ -835,7 +835,6 @@ function staticFoldOf(
   const botId = record.task?.botId ?? null;
   const questions: Transcript["questions"] = [];
   const approvals: Transcript["approvals"] = [];
-  const turnById = new Map(record.turns.map((turn) => [turn.id, turn]));
   for (let i = 0; i < record.requests.length; i += 1) {
     const req = record.requests[i]!;
     const kind = drawnAs(req);
@@ -843,11 +842,7 @@ function staticFoldOf(
     else if (kind === "approval") {
       const card = approvalCard(req, botId);
       // One the engine's restart closed says so, and only that one (`closedByRestart`).
-      approvals.push(
-        closedByRestart(req, turnById.get(req.turnId))
-          ? { ...card, reason: "engine-restarted" }
-          : card,
-      );
+      approvals.push(req.closedByRestart ? { ...card, reason: "engine-restarted" } : card);
     }
   }
   const unkept = unkeptAnswers(record);

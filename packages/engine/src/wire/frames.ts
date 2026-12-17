@@ -552,12 +552,7 @@ export interface TurnRecovery {
    * else the last of its replies, by the message's `ordinal` in the task. Not there for none.
    */
   boundary?: { item: number } | { message: number };
-  /** The approvals it was waiting on, which the restart closed, by request id; none for none. */
-  approvals?: string[];
 }
-
-/** Approvals a recovery summary names, at most. */
-export const MAX_RESTART_APPROVALS = 16;
 
 /**
  * A recovery summary read from anywhere (the record, an event, a frame): only its known shape, each
@@ -565,10 +560,7 @@ export const MAX_RESTART_APPROVALS = 16;
  */
 export function recoveryOf(value: unknown): TurnRecovery | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-  const { generation, outcome, at, reasons, action, boundary, approvals } = value as Record<
-    string,
-    unknown
-  >;
+  const { generation, outcome, at, reasons, action, boundary } = value as Record<string, unknown>;
   if (!Number.isSafeInteger(generation) || (generation as number) < 1) return undefined;
   if (!RECOVERY_OUTCOMES.includes(outcome as RecoveryOutcome)) return undefined;
   if (typeof at !== "number" || !Number.isFinite(at)) return undefined;
@@ -581,9 +573,6 @@ export function recoveryOf(value: unknown): TurnRecovery | undefined {
     if (Number.isSafeInteger(message)) return { message: message as number };
     return undefined;
   })();
-  const closed = Array.isArray(approvals)
-    ? [...new Set(approvals.filter((id): id is string => typeof id === "string" && id !== ""))]
-    : [];
   return {
     generation: generation as number,
     outcome: outcome as RecoveryOutcome,
@@ -591,7 +580,6 @@ export function recoveryOf(value: unknown): TurnRecovery | undefined {
     ...(kept.length > 0 && { reasons: kept }),
     ...(action === true && { action: true as const }),
     ...(where !== undefined && { boundary: where }),
-    ...(closed.length > 0 && { approvals: closed.slice(0, MAX_RESTART_APPROVALS) }),
   };
 }
 
@@ -810,6 +798,8 @@ export interface AgentRequest {
   action?: RequestAction;
   /** When the person answered it. None before that, and on one answered before the engine kept it. */
   answeredAt?: number;
+  /** An approval open when the engine restarted, which the restart closed. */
+  closedByRestart?: true;
 }
 
 /**

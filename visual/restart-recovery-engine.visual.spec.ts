@@ -156,7 +156,7 @@ const SCENES: Record<string, () => StoredEvent[]> = {
       ],
       status: "open",
     }),
-    ended({ generation: 1, outcome: "unknown", at, boundary: { message: 2 }, approvals: ["r1"] }),
+    ended({ generation: 1, outcome: "unknown", at, boundary: { message: 2 } }),
   ],
   resumed: () => [
     message(),
