@@ -25,20 +25,26 @@ export function openedFocus(root: OpenedRoot): HTMLElement | null | undefined {
   return root.querySelector<HTMLElement>(BACK);
 }
 
+/** Where an open left focus, and whether the person has pressed anything since. */
+export interface OpenedFocus {
+  /** What had focus as the file opened (a row in the chat, Search's result). */
+  readonly atOpen: Element | null;
+  /** The Files pane, which holds focus while the file loads. */
+  readonly holder: Element;
+  /** The Work pane, which hands focus to its own Close as it opens as a drawer. */
+  readonly pane: { contains(node: Node | null): boolean } | null;
+  /** A key or a pointer was pressed after the open: focus is where the person put it. */
+  readonly pressed: boolean;
+}
+
 /**
- * Whether focus may still be moved for an open: nothing has it, it is still on what had it when the
- * file was opened (a row in the chat, Search's result), or it is in the Work pane (`pane`), which
- * puts it on its own controls as it opens as a drawer. A person who moved it elsewhere keeps it.
+ * Whether focus may still be moved for an open: nothing has it, or it is still where the open left
+ * it (on what had it as the file opened, or on the Files pane holding it). Before the person presses
+ * anything, focus the Work pane handed to its own controls moves too. After, focus the person put
+ * anywhere else, in the Work pane included, stays there.
  */
-export function mayMoveFocus(
-  active: Element | null,
-  atOpen: Element | null,
-  pane: { contains(node: Node | null): boolean } | null = null,
-): boolean {
-  return (
-    active === null ||
-    active.tagName === "BODY" ||
-    active === atOpen ||
-    (pane !== null && pane.contains(active))
-  );
+export function mayMoveFocus(active: Element | null, opened: OpenedFocus): boolean {
+  if (active === null || active.tagName === "BODY") return true;
+  if (active === opened.atOpen || active === opened.holder) return true;
+  return !opened.pressed && opened.pane !== null && opened.pane.contains(active);
 }

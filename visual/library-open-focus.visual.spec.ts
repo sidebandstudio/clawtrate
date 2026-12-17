@@ -50,6 +50,91 @@ test.describe("opening a file in the Library", () => {
     await expect(row(page, "disk-2026-11-16.md")).toBeFocused();
   });
 
+  /** Opens the file by key with its read held, and the Files pane holding focus while it waits. */
+  async function openHeld(page: Page) {
+    await openFixture(page, `${FILES}&files=loaded`);
+    await listed(page);
+    await page.evaluate(() => ((globalThis as { fileReadsHeld?: boolean }).fileReadsHeld = true));
+    await row(page, "disk-2026-11-16.md").focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("file-reader").locator('[aria-busy="true"]')).toBeVisible();
+    await expect(page.getByTestId("files")).toBeFocused();
+  }
+  const release = (page: Page) =>
+    page.evaluate(() => ((globalThis as { fileReadsHeld?: boolean }).fileReadsHeld = false));
+
+  test("a file held loading, with no key pressed: the preview takes focus once it is drawn", async ({
+    page,
+  }) => {
+    await openHeld(page);
+    await release(page);
+    await expect(preview(page)).toBeFocused();
+  });
+
+  test("a file held loading, with Tab pressed to Back: Back keeps focus once the preview is drawn", async ({
+    page,
+  }) => {
+    await openHeld(page);
+    await page.keyboard.press("Tab");
+    const back = page.getByRole("button", { name: "Back to this task's files" });
+    await expect(back).toBeFocused();
+    await release(page);
+    await expect(preview(page)).toBeVisible();
+    await expect(page.getByTestId("file-reader").locator('[aria-busy="true"]')).toHaveCount(0);
+    await expect(back).toBeFocused();
+  });
+
+  test("a file held loading, with Shift+Tab pressed to the Library tab: the tab keeps focus once the preview is drawn", async ({
+    page,
+  }) => {
+    await openHeld(page);
+    await page.keyboard.press("Shift+Tab");
+    const tab = page.getByRole("tab", { name: "Library" });
+    await expect(tab).toBeFocused();
+    await release(page);
+    await expect(preview(page)).toBeVisible();
+    await expect(page.getByTestId("file-reader").locator('[aria-busy="true"]')).toHaveCount(0);
+    await expect(tab).toBeFocused();
+  });
+
+  /** Whether the focused preview shows the keyboard ring. */
+  const ringShown = (page: Page) =>
+    preview(page).evaluate((node) => node.matches(":focus-visible"));
+
+  test("a keyboard open shows the preview's ring", async ({ page }) => {
+    await openFixture(page, `${FILES}&files=loaded`);
+    await listed(page);
+    await row(page, "disk-2026-11-16.md").focus();
+    await page.keyboard.press("Enter");
+    await expect(preview(page)).toBeFocused();
+    expect(await ringShown(page)).toBe(true);
+  });
+
+  test("a click after Enter and Escape on the same row opens with no ring", async ({ page }) => {
+    await openFixture(page, `${FILES}&files=loaded`);
+    await listed(page);
+    await row(page, "disk-2026-11-16.md").focus();
+    await page.keyboard.press("Enter");
+    await expect(preview(page)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(row(page, "disk-2026-11-16.md")).toBeFocused();
+    await row(page, "disk-2026-11-16.md").click();
+    await expect(preview(page)).toBeFocused();
+    expect(await ringShown(page)).toBe(false);
+  });
+
+  test("a click after Shift+Tab and Tab back to the row opens with no ring", async ({ page }) => {
+    await openFixture(page, `${FILES}&files=loaded`);
+    await listed(page);
+    await row(page, "disk-2026-11-16.md").focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(row(page, "disk-2026-11-16.md")).toBeFocused();
+    await row(page, "disk-2026-11-16.md").click();
+    await expect(preview(page)).toBeFocused();
+    expect(await ringShown(page)).toBe(false);
+  });
+
   test("from the list by key: the preview has focus, and Escape goes back to the row", async ({
     page,
   }) => {

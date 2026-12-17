@@ -236,10 +236,29 @@ export function FilesTab({
    * Where focus goes once the level shows: a folder's heading, an opened file's preview (with what
    * had focus as it opened), or a row Back returns to.
    */
-  const focusNext = useRef<"heading" | { preview: Element | null } | { row: string } | null>(null);
-  /** What a file opens over: its preview gets focus, never its name. */
+  const focusNext = useRef<
+    "heading" | { preview: Element | null; byKey: boolean } | { row: string } | null
+  >(null);
+  /**
+   * Whether the last press anywhere in the window was a key: an open it starts shows the preview's
+   * ring, one a pointer starts shows none, whatever the browser kept from an earlier key.
+   */
+  const lastByKey = useRef(false);
+  useEffect(() => {
+    const key = () => (lastByKey.current = true);
+    const pointer = () => (lastByKey.current = false);
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("pointerdown", pointer, true);
+    return () => {
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("pointerdown", pointer, true);
+    };
+  }, []);
+  /** An opened file's preview gets focus, never its name; with the ring only after a key. */
+  const previewTarget = () => ({ preview: document.activeElement, byKey: lastByKey.current });
+  /** What a level opens over: a folder's heading, or a file's preview. */
   const openedTarget = (next: Level) =>
-    next.kind === "folder" ? ("heading" as const) : { preview: document.activeElement };
+    next.kind === "folder" ? ("heading" as const) : previewTarget();
 
   // Remember the place for the task, and the open file for the conversation's links.
   useEffect(() => {
@@ -286,7 +305,7 @@ export function FilesTab({
     if (!request || handled.current === request.nonce || applied.has(request)) return;
     handled.current = request.nonce;
     applied.add(request);
-    focusNext.current = { preview: document.activeElement };
+    focusNext.current = previewTarget();
     setStack([
       { kind: "task" },
       {
@@ -318,7 +337,7 @@ export function FilesTab({
       return;
     handledArtifact.current = artifactRequest.nonce;
     applied.add(artifactRequest);
-    focusNext.current = { preview: document.activeElement };
+    focusNext.current = previewTarget();
     setStack([
       { kind: "task" },
       {
@@ -417,22 +436,34 @@ export function FilesTab({
     const target = focusNext.current;
     const root = rootRef.current;
     if (!root || !target || target === "heading" || !("preview" in target)) return;
-    // The Work pane the Files tab is in; Files itself where it stands alone.
-    const pane = root.closest('[data-testid="work-panel"]') ?? root;
+    // Where the open leaves focus, and whether the person presses anything while it loads: from
+    // then on, focus they put anywhere but the Files pane stays where they put it.
+    const opened = {
+      atOpen: target.preview,
+      holder: root,
+      pane: root.closest('[data-testid="work-panel"]') ?? root,
+      pressed: false,
+    };
+    const press = () => (opened.pressed = true);
+    window.addEventListener("keydown", press, true);
+    window.addEventListener("pointerdown", press, true);
     const release = () => {
+      window.removeEventListener("keydown", press, true);
+      window.removeEventListener("pointerdown", press, true);
       if (root.getAttribute("tabindex") === "-1") root.removeAttribute("tabindex");
     };
     const settle = () => {
       const to = openedFocus(root);
       if (to === undefined) return false;
       focusNext.current = null;
-      if (to && mayMoveFocus(document.activeElement, target.preview, pane))
-        to.focus({ preventScroll: true });
+      // The ring as the open was started: a pointer's open shows none, a key's shows it.
+      if (to && mayMoveFocus(document.activeElement, opened))
+        to.focus({ preventScroll: true, focusVisible: target.byKey });
       release();
       return true;
     };
     if (settle()) return;
-    if (mayMoveFocus(document.activeElement, target.preview, pane)) {
+    if (mayMoveFocus(document.activeElement, opened)) {
       root.tabIndex = -1;
       root.focus({ preventScroll: true });
     }

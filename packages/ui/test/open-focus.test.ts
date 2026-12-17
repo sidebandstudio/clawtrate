@@ -40,22 +40,32 @@ describe("an opened file's focus", () => {
 
 describe("moving focus for an open", () => {
   const opener = element("BUTTON");
+  const holder = element("DIV");
+  const close = element("BUTTON");
+  const back = element("BUTTON");
+  const pane = { contains: (node: Node | null) => [close, back].includes(node as never) };
+  const opened = (pressed: boolean) => ({ atOpen: opener, holder, pane, pressed });
 
-  it("moves it when nothing has it, or it is still where it was as the file opened", () => {
-    expect(mayMoveFocus(null, opener)).toBe(true);
-    expect(mayMoveFocus(element("BODY"), opener)).toBe(true);
-    expect(mayMoveFocus(opener, opener)).toBe(true);
+  it("moves it when nothing has it, or it is still where the open left it, pressed or not", () => {
+    for (const pressed of [false, true]) {
+      expect(mayMoveFocus(null, opened(pressed))).toBe(true);
+      expect(mayMoveFocus(element("BODY"), opened(pressed))).toBe(true);
+      expect(mayMoveFocus(opener, opened(pressed))).toBe(true);
+      expect(mayMoveFocus(holder, opened(pressed))).toBe(true);
+    }
   });
 
-  it("moves it from the Work pane's own controls, which the pane focuses as it opens", () => {
-    const close = element("BUTTON");
-    const pane = { contains: (node: Node | null) => node === (close as unknown as Node) };
-    expect(mayMoveFocus(close, opener, pane)).toBe(true);
-    expect(mayMoveFocus(element("INPUT"), opener, pane)).toBe(false);
+  it("moves it from the Work pane's own Close, which the pane hands it to as it opens, before any press", () => {
+    expect(mayMoveFocus(close, opened(false))).toBe(true);
   });
 
-  it("leaves it where a person moved it meanwhile", () => {
-    expect(mayMoveFocus(element("INPUT"), opener)).toBe(false);
-    expect(mayMoveFocus(element("BUTTON"), null)).toBe(false);
+  it("leaves it where the person put it after a press, in the Work pane too", () => {
+    expect(mayMoveFocus(back, opened(true))).toBe(false);
+    expect(mayMoveFocus(close, opened(true))).toBe(false);
+  });
+
+  it("leaves it anywhere outside the Work pane, pressed or not", () => {
+    expect(mayMoveFocus(element("INPUT"), opened(false))).toBe(false);
+    expect(mayMoveFocus(element("INPUT"), { ...opened(false), pane: null })).toBe(false);
   });
 });
