@@ -597,8 +597,10 @@ export async function runStatus(
       return 1;
     }
     if (down === undefined) throw error;
+    // On Windows the service is a task, which is turned off rather than not loaded.
+    const unloaded = where.platform === "win32" ? "turned off" : "not loaded";
     options.stdout.write(
-      `No engine is running in ${where.home}: its service is installed but ${down === "unloaded" ? "not loaded" : "stopped"}. To start it, run \`clawtrate-engine service install${homeFlag(where)}\`.\n`,
+      `No engine is running in ${where.home}: its service is installed but ${down === "unloaded" ? unloaded : "stopped"}. To start it, run \`clawtrate-engine service install${homeFlag(where)}\`.\n`,
     );
     return 1;
   }

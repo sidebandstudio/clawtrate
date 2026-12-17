@@ -652,13 +652,21 @@ export function stableProgram(
 
 /**
  * How the service of ours that runs `home` is, as its system says, read only; undefined when no
- * unit of ours runs that home, or on a system with no service.
+ * unit of ours runs that home, or on a system with no service. On Windows the service is our task
+ * in `tasks`, looked at without holding or changing it.
  */
 export async function serviceStateOf(
-  options: Pick<ServiceOptions, "platform" | "unitFolder" | "uid" | "starter">,
+  options: Pick<ServiceOptions, "platform" | "unitFolder" | "uid" | "starter" | "tasks">,
   home: string,
 ): Promise<ServiceState | undefined> {
   const { platform, unitFolder, uid, starter } = options;
+  if (platform === "win32") {
+    if (options.tasks === undefined) return undefined;
+    const { found } = await options.tasks.look();
+    const runs = found.kind === "ours" && found.actions === 1 ? taskHome(found.program) : undefined;
+    if (runs === undefined || !samePath(win32.resolve(runs), win32.resolve(home))) return undefined;
+    return taskState(found);
+  }
   if (platform !== "darwin" && platform !== "linux") return undefined;
   const system = platform === "darwin" ? macSystem(unitFolder, uid) : linuxSystem(unitFolder);
   let found: Found;

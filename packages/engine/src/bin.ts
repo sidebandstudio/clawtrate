@@ -267,6 +267,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
           unitFolder: unitFolderOf(platform, personHome),
           uid: process.getuid?.() ?? -1,
           starter: systemStarter,
+          ...(platform === "win32" && { tasks: windowsTasks() }),
         },
         home,
       );

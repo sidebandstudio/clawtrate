@@ -19,7 +19,7 @@ import {
 import type * as NodeFs from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { createServer } from "node:net";
-import { basename, join, parse } from "node:path";
+import { basename, join, parse, win32 } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Writable } from "node:stream";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
@@ -62,6 +62,15 @@ import {
   runLanOn,
   type ControlCommandOptions,
 } from "../src/serve.ts";
+import { serviceStateOf } from "../src/service.ts";
+import {
+  LAUNCHER_FILE,
+  launcherArgs,
+  TASK_PREFIX,
+  WINDOWS_KEPT,
+  type TaskFound,
+  type WindowsTasks,
+} from "../src/service-windows.ts";
 import { PortTakenError, startEngine } from "../src/start.ts";
 import { TUNNEL_RECORD, type TunnelStarter } from "../src/tunnel/tunnel.ts";
 import { FILES_NOT_READY } from "../src/turns/files.ts";
@@ -822,12 +831,21 @@ describe.runIf(process.platform === "win32")("serve on Windows", () => {
     onTestFinished(() => void engine.close());
     const { port } = engine.address() as { port: number };
     writeFileSync(join(home, CONTROL_FILE), controlFileText({ port, key }));
+    // Its service is looked at only once no engine answers.
+    const looked: string[] = [];
+    const serviceState = async (at: string) => void looked.push(at);
     const status = async (given: object | undefined, ...argv: string[]) => {
       answer = given;
       requests.length = 0;
-      const said = command(runStatus, personHome, ["--home", home, ...argv]);
+      looked.length = 0;
+      const said = command((options) => runStatus({ ...options, serviceState }), personHome, [
+        "--home",
+        home,
+        ...argv,
+      ]);
       await said.catch(() => {});
       expect(requests).toEqual(['{"request":"status"}']);
+      expect(looked).toEqual(given === undefined ? [home] : []);
       return said;
     };
 
@@ -872,6 +890,106 @@ describe.runIf(process.platform === "win32")("serve on Windows", () => {
       returned: 1,
       text: `${JSON.stringify({ running: false, home })}\n`,
     });
+  });
+
+  it("says when no engine answers and its service's task is turned off or not running, with what starts it", async () => {
+    const { root, personHome } = homes();
+    const home = join(root, "it's home");
+    mkdirSync(home);
+    homeCheck.gives = () => ({ home, found: "ready" });
+    onTestFinished(() => {
+      homeCheck.gives = undefined;
+      homeCheck.asked.length = 0;
+    });
+    // Task Scheduler with the task `service install` writes for a home, as it gives it back. Only
+    // looks are answered: status changes no task.
+    const refuse = () => Promise.reject(new Error("status changes no task"));
+    let looks = 0;
+    let found: TaskFound | Error = { kind: "none" };
+    const tasks: WindowsTasks = {
+      look: async () => {
+        looks += 1;
+        if (found instanceof Error) throw found;
+        return { me: "S-1-5-21-1-2-3-1001", name: `${TASK_PREFIX}S-1-5-21-1-2-3-1001`, found };
+      },
+      put: refuse,
+      start: refuse,
+      restart: refuse,
+      remove: refuse,
+      hold: refuse,
+    };
+    const ours = (state: number, enabled: boolean, serves = home): TaskFound => ({
+      kind: "ours",
+      state,
+      enabled,
+      result: 0,
+      program: [
+        win32.join(serves, LAUNCHER_FILE),
+        ...launcherArgs({
+          program: "C:\\node\\node.exe",
+          args: ["C:\\engine\\bin.mjs", "serve", "--home", serves],
+          kept: WINDOWS_KEPT,
+          values: {},
+        }),
+      ],
+      folder: personHome,
+      actions: 1,
+    });
+    const serviceState = (at: string) =>
+      serviceStateOf(
+        { platform: "win32", unitFolder: join(root, "no units"), uid: -1, starter: refuse, tasks },
+        at,
+      );
+    const status = (...argv: string[]) =>
+      command((options) => runStatus({ ...options, serviceState }), personHome, [
+        "--home",
+        home,
+        ...argv,
+      ]);
+    const quoted = `'${home.replace("'", "''")}'`;
+    for (const [state, enabled, service, words] of [
+      [1, false, "unloaded", "turned off"],
+      [3, true, "stopped", "stopped"],
+    ] as const) {
+      found = ours(state, enabled);
+      const said = await status();
+      expect(said).toEqual({
+        returned: 1,
+        text: `No engine is running in ${home}: its service is installed but ${words}. To start it, run \`clawtrate-engine service install --home ${quoted}\`.\n`,
+      });
+      expect(wordsOf(/`(.*)`/.exec(said.text)![1]!)).toEqual([
+        "clawtrate-engine",
+        "service",
+        "install",
+        "--home",
+        home,
+      ]);
+      expect(await status("--json")).toEqual({
+        returned: 1,
+        text: `${JSON.stringify({ running: false, home, service })}\n`,
+      });
+    }
+    // Running with no engine answering yet, not said, no task, another's, one for another home, or
+    // Task Scheduler not answering: the refusal that says how to serve, as with no service.
+    const noEngine = `No engine is running in ${home}; start one with: clawtrate-engine serve --home ${quoted}`;
+    for (const each of [
+      ours(4, true),
+      ours(0, true),
+      { kind: "none" },
+      { kind: "other", what: "denied" },
+      ours(3, true, join(root, "another")),
+      new Error("Task Scheduler did not answer as the engine expected."),
+    ] satisfies (TaskFound | Error)[]) {
+      found = each;
+      await expect(status()).rejects.toThrow(noEngine);
+      expect(await status("--json")).toEqual({
+        returned: 1,
+        text: `${JSON.stringify({ running: false, home })}\n`,
+      });
+    }
+    // One look a command, and only because no engine answered.
+    expect(looks).toBe(16);
+    expect(existsSync(join(home, CONTROL_FILE))).toBe(false);
   });
 
   it("refuses a home reached through a junction, and a command never makes a home", async () => {

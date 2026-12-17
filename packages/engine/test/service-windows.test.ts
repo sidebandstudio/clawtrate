@@ -43,6 +43,7 @@ import {
   runService,
   SERVICE_ENV,
   SERVICE_LOG,
+  serviceStateOf,
   windowsLaunchers,
   type ServiceOptions,
 } from "../src/service.ts";
@@ -988,6 +989,79 @@ describe.runIf(process.platform === "win32")(
     });
   },
 );
+
+describe("the service's state on Windows, as status asks for it when no engine answers", () => {
+  it("is our task's for the home it runs, read without changing it: off, not running, running or not said", async () => {
+    const s = stand();
+    // Anything but a look fails: status changes nothing.
+    const refuse = () => Promise.reject(new Error("status changes no task"));
+    const tasks: WindowsTasks = {
+      look: s.tasks.look,
+      put: refuse,
+      start: refuse,
+      restart: refuse,
+      remove: refuse,
+      hold: refuse,
+    };
+    const asked = {
+      platform: "win32" as const,
+      unitFolder: join(s.base, "no units on Windows"),
+      uid: -1,
+      starter: refuse,
+      tasks,
+    };
+    const stateOf = (home = s.home) => serviceStateOf(asked, home);
+    expect(await stateOf()).toBeUndefined();
+    // The task install writes for the home.
+    const xmlFor = (launcher: string) =>
+      taskXml(MARKER, { program: launcher, args: launcherArgs(wantedSpec(s)), folder: s.person });
+    s.task = { xml: xmlFor(s.launcher()), enabled: true, running: false, result: 0 };
+    expect(await stateOf()).toBe("stopped");
+    s.task.running = true;
+    expect(await stateOf()).toBe("running");
+    Object.assign(s.task, { running: false, enabled: false });
+    expect(await stateOf()).toBe("unloaded");
+    // The same home in another case, or with a separator at its end, which Windows takes alike.
+    expect(await stateOf(`${s.home.toUpperCase()}\\`)).toBe("unloaded");
+    // Another home, or a task of ours whose launcher is not in the home it serves: no service of it.
+    expect(await stateOf(join(s.base, "another home"))).toBeUndefined();
+    s.task.xml = xmlFor(s.launcher(s.base));
+    expect(await stateOf()).toBeUndefined();
+    s.task.xml = xmlFor(s.launcher());
+    // A task Task Scheduler gives with more than one action, or a state it did not say.
+    const given = (change: Partial<Extract<TaskFound, { kind: "ours" }>>) =>
+      serviceStateOf(
+        {
+          ...asked,
+          tasks: {
+            ...tasks,
+            look: async () => ({
+              me: ME,
+              name: NAME,
+              found: { ...s.found(), ...change } as TaskFound,
+            }),
+          },
+        },
+        s.home,
+      );
+    expect(await given({ actions: 2 })).toBeUndefined();
+    expect(await given({ state: 0, enabled: true })).toBe("unknown");
+    // A task this user can't read, or one not ours, at the name.
+    for (const other of ["denied", "not-ours"] as const) {
+      s.other = other;
+      expect(await stateOf()).toBeUndefined();
+    }
+    s.other = undefined;
+    // No Task Scheduler given: nothing to say. Task Scheduler not answering: the look's failure.
+    const { platform, unitFolder, uid, starter } = asked;
+    expect(await serviceStateOf({ platform, unitFolder, uid, starter }, s.home)).toBeUndefined();
+    const silent = new Error("Task Scheduler did not answer as the engine expected.");
+    await expect(
+      serviceStateOf({ ...asked, tasks: { ...tasks, look: () => Promise.reject(silent) } }, s.home),
+    ).rejects.toBe(silent);
+    expect(new Set(s.calls)).toEqual(new Set(["look"]));
+  });
+});
 
 describe.runIf(process.platform === "win32")("Task Scheduler's own check", () => {
   it("takes the definition for paths with spaces and other alphabets, registering nothing", async () => {
