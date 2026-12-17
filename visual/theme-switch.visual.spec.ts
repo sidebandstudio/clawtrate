@@ -54,6 +54,22 @@ const animationOf = (page: Page, selector: string) =>
     .first()
     .evaluate((element) => getComputedStyle(element).animationName);
 
+/**
+ * The header's picture layers: the print that draws it, and the sky a wide photo spreads behind
+ * the print (a stand-in, as no gallery theme has a wide photo).
+ */
+const pictureFade = (page: Page) =>
+  page.locator(".td-header").evaluate((header) => {
+    const sky = document.createElement("img");
+    sky.className = "td-wide-sky";
+    header.prepend(sky);
+    const fades = [header.querySelector(":scope > .ap-print")!, sky].map(
+      (layer) => getComputedStyle(layer).animationName,
+    );
+    sky.remove();
+    return fades;
+  });
+
 async function appearance(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
@@ -95,7 +111,7 @@ test.describe("the theme switch", () => {
       // First paint at launch, and opening Appearance, switch nothing.
       expect(await counts(page)).toEqual({ seen: 0, cleared: 0 });
       expect(await colourFade(page, ".rail")).toBe("0s");
-      expect(await animationOf(page, ".td-header > .ap-print")).toBe("none");
+      expect(await pictureFade(page)).toEqual(["none", "none"]);
 
       await use(page, "Downtown").click();
       await expect(use(page, "Downtown")).toHaveAttribute("aria-pressed", "true");
@@ -103,14 +119,19 @@ test.describe("the theme switch", () => {
       expect(await switching(page)).toBe(true);
       for (const surface of [".rail", ".settings-pane", ".ap-choose", ".b-nav-item"])
         expect(await colourFade(page, surface), surface).toBe("0.16s");
-      expect(await animationOf(page, ".td-header > .ap-print")).toBe("td-print-in");
+      // The picture rises from faint with the title: the print that draws Downtown, and a sky.
+      await expect(page.locator(".td-header > canvas.ap-print")).toHaveAttribute(
+        "data-scene",
+        "city",
+      );
+      expect(await pictureFade(page)).toEqual(["td-print-in", "td-print-in"]);
       expect(await animationOf(page, ".td-header-words strong")).toBe("td-print-in");
       expect(await animationOf(page, ".ap-tick")).toBe("ap-mark-in");
 
       await settle(page);
       expect(await counts(page)).toEqual({ seen: 1, cleared: 1 });
       expect(await colourFade(page, ".rail")).toBe("0s");
-      expect(await animationOf(page, ".td-header > .ap-print")).toBe("none");
+      expect(await pictureFade(page)).toEqual(["none", "none"]);
 
       // A mode is a switch too.
       await page
@@ -204,7 +225,7 @@ test.describe("the theme switch", () => {
       await expect(page.locator(".td-header strong")).toHaveText("Downtown");
       expect(await switching(page)).toBe(false);
       expect(await colourFade(page, ".rail")).toBe("0s");
-      expect(await animationOf(page, ".td-header > .ap-print")).toBe("none");
+      expect(await pictureFade(page)).toEqual(["none", "none"]);
       expect(await animationOf(page, ".td-header-words strong")).toBe("none");
       expect(await animationOf(page, ".ap-tick")).toBe("none");
       await page.clock.runFor(STEP * 20);

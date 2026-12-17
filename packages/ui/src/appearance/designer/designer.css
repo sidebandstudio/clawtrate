@@ -215,8 +215,9 @@
   .td-art-controls button:active {
     transform: scale(0.962);
   }
-  /* The header's print and title come in with a theme or mode switch, not when it opens. */
-  :root.ts-switching .td-header > .ap-print,
+  /* The header's picture (its print, and a wide photo's sky behind it) and title come in with a
+     theme or mode switch, not when it opens. */
+  :root.ts-switching .td-header > :is(.ap-print, .td-wide-sky),
   :root.ts-switching .td-header-words strong {
     animation: td-print-in 0.175s ease-out;
   }
