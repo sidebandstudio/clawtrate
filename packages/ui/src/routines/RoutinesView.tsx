@@ -883,17 +883,21 @@ export function RoutinesView({
     notices.tell({
       tone: "info",
       text: ROUTINE_SAID.deleted(routine.name),
-      action: { label: UNDO, onSelect: () => void restore(routine) },
+      action: { label: UNDO, onSelect: () => void restore(routine, result.change) },
     });
     if (nav.routine === routine.id) onNav({ ...nav, routine: null, run: null });
   };
-  /** Undo of a delete: the engine puts it back as it was, with its runs, within the hour. */
-  const restore = async (routine: Routine) => {
+  /**
+   * Undo of a delete: the engine puts it back as it was, with its runs, within the hour, unless it
+   * was put back and deleted again since (`ifChange`, the delete this Undo is for).
+   */
+  const restore = async (routine: Routine, ifChange?: string) => {
     let note: string | null;
     try {
       const result = await bridge.invoke({
         type: "restoreRoutine",
         id: routine.id,
+        ...(ifChange === undefined ? {} : { ifChange }),
         listedOn: store.listedOn,
         stamp: await screenStamp(bridge, shownStamp(state.connection)),
       });
@@ -1437,7 +1441,7 @@ export function RoutinesView({
           listedOn={store.listedOn}
           shown={shownStamp(state.connection)}
           onCancel={() => setDeleting(null)}
-          onDeleted={(restorable) => {
+          onDeleted={(restorable, change) => {
             // A reply that comes back once this view is gone (closed, covered, another machine)
             // is said, focused and followed nowhere.
             if (!mounted.current) return;
@@ -1448,7 +1452,7 @@ export function RoutinesView({
               notices.tell({
                 tone: "info",
                 text: ROUTINE_SAID.deleted(gone.name),
-                action: { label: UNDO, onSelect: () => void restore(gone) },
+                action: { label: UNDO, onSelect: () => void restore(gone, change) },
               });
             else announce(`Deleted ${gone.name}`);
             setDeleting(null);

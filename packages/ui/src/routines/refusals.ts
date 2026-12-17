@@ -72,6 +72,8 @@ export function restoreNote(name: string, result: RoutineRestore): string | null
       return ROUTINE_SAID.cantRestore;
     case "gone":
       return ROUTINE_SAID.gone(name);
+    case "conflict":
+      return `Couldn't put back “${name}”: it changed meanwhile.`;
     case "unknown":
       return `Not confirmed. ${result.error}`;
     case "refused":

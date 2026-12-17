@@ -101,6 +101,8 @@ export function useRoutineActions(
       routine: Routine,
       enabled: boolean,
       undoing = false,
+      /** An Undo's: the change it undoes, so it does nothing once another has superseded it. */
+      ifChange?: string | null,
     ): Promise<void> {
       putPending(routine.id, enabled);
       if (!undoing) haptic("align");
@@ -115,6 +117,7 @@ export function useRoutineActions(
           ...(undoing && !enabled && routine.pausedReason === "imported"
             ? { pausedReason: "imported" as const }
             : {}),
+          ...(ifChange === undefined ? {} : { ifChange }),
           listedOn,
           stamp: await screenStamp(bridge, { gatewayId, target, connectedAt }),
         });
@@ -129,7 +132,8 @@ export function useRoutineActions(
             text: enabled ? ROUTINE_SAID.resumed(routine.name) : ROUTINE_SAID.paused(routine.name),
             action: {
               label: UNDO,
-              onSelect: () => void setRoutineEnabled({ ...routine, enabled }, !enabled, true),
+              onSelect: () =>
+                void setRoutineEnabled({ ...routine, enabled }, !enabled, true, result.change),
             },
           });
       } catch (error) {
@@ -301,8 +305,11 @@ export function DeleteRoutine({
   /** Where that list was drawn: the confirmation keeps the one it opened with. */
   shown: ShownStamp;
   onCancel: () => void;
-  /** `restorable`: the engine keeps it for an hour, so Undo can put it back. */
-  onDeleted: (restorable: boolean) => void;
+  /**
+   * `restorable`: the engine keeps it for an hour, so Undo can put it back; `change`, the id of the
+   * delete, which that Undo names.
+   */
+  onDeleted: (restorable: boolean, change?: string) => void;
 }) {
   const bridge = useBridge();
   // The machine the routine is on.
@@ -329,7 +336,8 @@ export function DeleteRoutine({
         listedOn,
         stamp: await screenStamp(bridge, opened),
       });
-      if (result.status === "removed") return onDeleted(result.restorable === true);
+      if (result.status === "removed")
+        return onDeleted(result.restorable === true, result.change);
       if (result.status === "unknown") return setStatus("unknown");
       setError(result.status === "not-sent" ? notSentDelete(result.reason) : result.error);
       setStatus("idle");

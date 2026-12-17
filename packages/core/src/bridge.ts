@@ -643,13 +643,27 @@ export type BridgeCommand =
        * its bot as it was. Any other pause is the person's.
        */
       pausedReason?: "imported";
+      /**
+       * An Undo's: the pause or resume it undoes (`RoutineWrite.change`). The engine does nothing
+       * once that change is superseded; null, for one that changed nothing, sends nothing.
+       */
+      ifChange?: string | null;
       listedOn: number;
       stamp: GatewayStamp;
     }
   | { type: "runRoutineNow"; id: string; listedOn: number; stamp: GatewayStamp }
   | { type: "removeRoutine"; id: string; listedOn: number; stamp: GatewayStamp }
-  /** Undo of a delete: puts back a routine the engine still keeps (`RoutineRemove.restorable`). */
-  | { type: "restoreRoutine"; id: string; listedOn: number; stamp: GatewayStamp }
+  /**
+   * Undo of a delete: puts back a routine the engine still keeps (`RoutineRemove.restorable`).
+   * `ifChange`: the delete it undoes (`RoutineRemove.change`); nothing is done once superseded.
+   */
+  | {
+      type: "restoreRoutine";
+      id: string;
+      ifChange?: string;
+      listedOn: number;
+      stamp: GatewayStamp;
+    }
   // Provider accounts (bots.md sections 3 to 11). Writes need admin.
   /**
    * Read the accounts, sign-ins, bindings and catalogue again. `named`, from Providers only: on the
@@ -2739,12 +2753,26 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         id: id(command.id, "routine id"),
         enabled: flag(command.enabled),
         ...(command.pausedReason === "imported" ? { pausedReason: "imported" as const } : {}),
+        ...(command.ifChange === null
+          ? { ifChange: null }
+          : command.ifChange === undefined
+            ? {}
+            : { ifChange: id(command.ifChange, "routine change") }),
+        listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "restoreRoutine":
+      return {
+        type: command.type,
+        id: id(command.id, "routine id"),
+        ...(command.ifChange === undefined
+          ? {}
+          : { ifChange: id(command.ifChange, "routine change") }),
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "runRoutineNow":
     case "removeRoutine":
-    case "restoreRoutine":
       return {
         type: command.type,
         id: id(command.id, "routine id"),

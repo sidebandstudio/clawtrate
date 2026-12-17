@@ -19,6 +19,7 @@ import {
   type RoutineHistoryRun,
   type RoutineRun,
   type RoutineSchedule,
+  type RoutineWrite,
 } from "@clawtrate/core";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
@@ -346,6 +347,10 @@ export const keepRoutines = (client: EngineClient): (() => void) =>
 /** The engine's refusal of a restore once the routine is no longer kept. */
 const NOT_KEPT = "That routine can't be put back.";
 
+/** An Undo that did nothing, since its change was superseded: as the routine reads now. */
+const changedSince = (back: RoutineWrite): RoutineWrite =>
+  back.status === "saved" ? { status: "conflict", current: back.routine } : back;
+
 type NotSent = { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" };
 
 /** Why a write is not sent: not connected, another engine or list than the screen's, or access. */
@@ -625,16 +630,25 @@ export const ROUTINE_COMMANDS = {
   async setRoutineEnabled(command, { client }) {
     const held = notSent(client, command.stamp, "canAdmin", command.listedOn);
     if (held !== null) return held;
+    // An Undo of a pause or resume that changed nothing does nothing.
+    if (command.ifChange === null) return changedSince(await readBack(client, command.id));
+    let made: string[];
     try {
       const kind = command.enabled ? "checkin.enable" : "checkin.disable";
       // Undo of a resume puts back one that came over with its bot as it was.
       const reason =
         !command.enabled && command.pausedReason === "imported" ? { pausedReason: "imported" } : {};
-      await client.command(kind, { checkInId: command.id, ...reason });
+      // An Undo names the change it undoes; the engine does nothing once that is superseded.
+      const undoing = command.ifChange === undefined ? {} : { ifChange: command.ifChange };
+      ({ made } = await client.command(kind, { checkInId: command.id, ...reason, ...undoing }));
     } catch (error) {
       return failed(error);
     }
-    return readBack(client, command.id);
+    const back = await readBack(client, command.id);
+    if (command.ifChange !== undefined && made.length === 0) return changedSince(back);
+    // The engine that keeps deleted routines marks each change, for an Undo of it.
+    if (back.status !== "saved" || client.state.connection.routineRestore !== true) return back;
+    return { ...back, change: made[0] ?? null };
   },
   async runRoutineNow(command, { client }) {
     const held = notSent(client, command.stamp, "canWrite", command.listedOn);
@@ -650,8 +664,9 @@ export const ROUTINE_COMMANDS = {
   async removeRoutine(command, { client }) {
     const held = notSent(client, command.stamp, "canAdmin", command.listedOn);
     if (held !== null) return held;
+    let made: string[];
     try {
-      await client.command("checkin.remove", { checkInId: command.id });
+      ({ made } = await client.command("checkin.remove", { checkInId: command.id }));
       client.store.update((state) => ({
         ...state,
         routines: {
@@ -662,9 +677,11 @@ export const ROUTINE_COMMANDS = {
         },
       }));
       // Kept for Undo only by an engine that said so as it welcomed this connection.
-      return client.state.connection.routineRestore === true
+      if (client.state.connection.routineRestore !== true) return { status: "removed" };
+      const change = made[0];
+      return change === undefined
         ? { status: "removed", restorable: true }
-        : { status: "removed" };
+        : { status: "removed", restorable: true, change };
     } catch (error) {
       return failed(error);
     }
@@ -673,8 +690,10 @@ export const ROUTINE_COMMANDS = {
   async restoreRoutine(command, { client }) {
     const held = notSent(client, command.stamp, "canAdmin", command.listedOn);
     if (held !== null) return held;
+    let made: string[];
     try {
-      await client.command("checkin.restore", { checkInId: command.id });
+      const undoing = command.ifChange === undefined ? {} : { ifChange: command.ifChange };
+      ({ made } = await client.command("checkin.restore", { checkInId: command.id, ...undoing }));
     } catch (error) {
       if (error instanceof EngineRefusal && error.reason === "unknown command")
         return { status: "unsupported" };
@@ -682,6 +701,8 @@ export const ROUTINE_COMMANDS = {
       return failed(error);
     }
     await refresh(client).catch(() => undefined);
+    // Put back and deleted again since: not this Undo's delete, so nothing was done.
+    if (command.ifChange !== undefined && made.length === 0) return { status: "conflict" };
     return { status: "restored" };
   },
 } satisfies Handlers;

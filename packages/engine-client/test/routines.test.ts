@@ -110,6 +110,36 @@ describe("routines on the engine", () => {
     expect(listed(me)[0]).toMatchObject({ enabled: false, nextRunAt: null });
     expect(await toggle(true)).toMatchObject({ status: "saved", routine: { enabled: true } });
 
+    // A pause names its change, and its Undo, naming it, puts it back.
+    const undoOf = (enabled: boolean, ifChange: string | null) =>
+      me.apply({
+        type: "setRoutineEnabled",
+        id,
+        enabled,
+        ifChange,
+        listedOn: listedOn(me),
+        stamp: stamp(me.client),
+      });
+    const paused = await toggle(false);
+    if (paused.status !== "saved" || typeof paused.change !== "string") throw new Error("no change");
+    expect(await undoOf(true, paused.change)).toMatchObject({
+      status: "saved",
+      routine: { enabled: true },
+    });
+    // Once another change came after it, its Undo does nothing, and says the routine changed.
+    const again = await toggle(false);
+    if (again.status !== "saved" || typeof again.change !== "string") throw new Error("no change");
+    await toggle(true);
+    await toggle(false);
+    expect(await undoOf(true, again.change)).toMatchObject({
+      status: "conflict",
+      current: { enabled: false },
+    });
+    // A switch that changed nothing names no change, and its Undo sends nothing.
+    expect(await toggle(false)).toMatchObject({ status: "saved", change: null });
+    expect(await undoOf(true, null)).toMatchObject({ status: "conflict" });
+    expect(await toggle(true)).toMatchObject({ status: "saved", routine: { enabled: true } });
+
     const ran = await me.apply({
       type: "runRoutineNow",
       id,
@@ -144,7 +174,7 @@ describe("routines on the engine", () => {
     });
     // Kept for an hour, so Undo can put it back: the engine said so as it welcomed this connection.
     expect(me.client.state.connection.routineRestore).toBe(true);
-    expect(removed).toEqual({ status: "removed", restorable: true });
+    expect(removed).toEqual({ status: "removed", restorable: true, change: expect.any(String) });
     expect(listed(me)).toEqual([]);
     expect(await me.apply({ type: "readRoutine", id })).toBeNull();
 
@@ -156,6 +186,13 @@ describe("routines on the engine", () => {
     expect((await me.apply({ type: "readRoutineRuns", id, offset: 0 })).runs).toHaveLength(1);
     // Nothing more to put back: it is no longer deleted.
     expect(await me.apply({ ...restore, listedOn: listedOn(me) })).toEqual({ status: "gone" });
+    // Deleted again: the first delete's Undo can't put back this one.
+    if (removed.status !== "removed" || removed.change === undefined) throw new Error("no change");
+    await me.apply({ type: "removeRoutine", id, listedOn: listedOn(me), stamp: stamp(me.client) });
+    expect(
+      await me.apply({ ...restore, ifChange: removed.change, listedOn: listedOn(me) }),
+    ).toEqual({ status: "conflict" });
+    expect(await me.apply({ type: "readRoutine", id })).toBeNull();
   });
 
   it("shows a routine brought over as paused, and turns it on", async () => {

@@ -597,7 +597,12 @@ export type RoutineRevision = RoutineFields & { updatedAt: number | null };
 
 /** How a write ended. Only `saved` says the gateway shows the change. */
 export type RoutineWrite =
-  | { status: "saved"; routine: Routine }
+  /**
+   * `change`, from a pause or resume on an engine that marks a routine's changes (its welcome's
+   * `routineRestore`): the id of this change, which its Undo names (`setRoutineEnabled.ifChange`),
+   * or null when it changed nothing. Absent elsewhere: a gateway, or an engine from before.
+   */
+  | { status: "saved"; routine: Routine; change?: string | null }
   /**
    * Nothing was sent: this connection has no admin access, no connection, no
    * confirmed gateway identity yet, or the viewer that asked has gone away.
@@ -661,7 +666,12 @@ export type RoutineRemove =
    * `restorable`: the engine keeps it for an hour, so Undo can put it back (`restoreRoutine`).
    * Absent where it is gone at once: a gateway, or an engine from before it kept them.
    */
-  | { status: "removed"; restorable?: true }
+  | {
+      status: "removed";
+      restorable?: true;
+      /** With `restorable`: the id of this delete, which its Undo names (`restoreRoutine.ifChange`). */
+      change?: string;
+    }
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
   | { status: "refused"; error: string }
   | { status: "unknown"; error: string };
@@ -673,6 +683,8 @@ export type RoutineRestore =
   | { status: "gone" }
   /** A gateway, or an engine that doesn't know the command: nothing can be put back here. */
   | { status: "unsupported" }
+  /** Changed since the delete it undoes (put back and deleted again): nothing was done. */
+  | { status: "conflict" }
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
   | { status: "refused"; error: string }
   | { status: "unknown"; error: string };
