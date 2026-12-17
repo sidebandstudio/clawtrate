@@ -61,18 +61,18 @@
 }
 
 /* A pause, a resume or a delete said with Undo (RoutinesView.tsx), first in the body's column. It
-   stays in view at the top while the list scrolls, its tint laid over the pane so nothing shows
-   through it. */
-.r-body > .rail-notice {
+   stays in view at the top of the scroll area while the list scrolls, on an opaque band from that
+   top edge to the same gap under it as at rest, so no row shows above, beside or under it. */
+.r-notice-band {
   position: sticky;
-  top: 8px;
+  top: 0;
   z-index: 2;
-  margin: 0 0 8px;
-  background: linear-gradient(var(--danger-soft), var(--danger-soft)) var(--bg-pane);
+  padding: 8px 0;
+  background: var(--bg-pane);
 }
 
-.r-body > .rail-notice[data-tone="info"] {
-  background: linear-gradient(var(--bg-hover), var(--bg-hover)) var(--bg-pane);
+.r-notice-band > .rail-notice {
+  margin: 0;
 }
 
 /* View switch */

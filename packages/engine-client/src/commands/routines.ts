@@ -661,12 +661,10 @@ export const ROUTINE_COMMANDS = {
           removed: { id: command.id, ranOnce: false, runAt: null },
         },
       }));
-      // Kept for Undo only by an engine that says so: one from before refuses the read.
-      const kept = await client.read("checkin.removed", { checkInId: command.id }).then(
-        () => true,
-        () => false,
-      );
-      return kept ? { status: "removed", restorable: true } : { status: "removed" };
+      // Kept for Undo only by an engine that said so as it welcomed this connection.
+      return client.state.connection.routineRestore === true
+        ? { status: "removed", restorable: true }
+        : { status: "removed" };
     } catch (error) {
       return failed(error);
     }

@@ -29,6 +29,14 @@ import { haptic } from "../haptics.ts";
 import type { RailNotice } from "../RailActions.tsx";
 import { ROUTINE_SAID, UNDO } from "./words.ts";
 
+/**
+ * Whether Delete goes at once, said with Undo: only on an engine that said, as it welcomed this
+ * connection, that it keeps a deleted routine to put back. Anywhere else Delete asks first.
+ */
+export function deletesAtOnce(connection: Pick<ConnectionState, "routineRestore">): boolean {
+  return connection.routineRestore === true;
+}
+
 export function canAdmin(connection: ConnectionState, info: HostInfo): boolean {
   return connection.status === "connected" && connection.canAdmin && !info.readOnly;
 }
@@ -207,6 +215,8 @@ export function routineEntries(
     page?: () => void;
     edit: () => void;
     remove: () => void;
+    /** Delete goes at once, with Undo after: no "…", since nothing asks first. */
+    removesNow?: boolean;
   },
   close: () => void,
   only?: Array<"pause" | "run" | "edit" | "delete">,
@@ -252,7 +262,7 @@ export function routineEntries(
   if (want("delete"))
     entries.push({
       kind: "item",
-      label: "Delete…",
+      label: open.removesNow ? "Delete" : "Delete…",
       tone: "danger",
       onSelect: () => {
         close();

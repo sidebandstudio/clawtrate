@@ -131,6 +131,11 @@ export type ConnectionState = {
   replyQuotes?: boolean;
   /** The engine's `device.push.set` takes `offKinds` (its welcome's `pushKinds`). */
   pushKinds?: boolean;
+  /**
+   * The engine keeps a deleted routine to put back (its welcome's `routineRestore`): Delete goes at
+   * once with Undo. False on a gateway and on an engine from before: Delete asks first.
+   */
+  routineRestore?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */

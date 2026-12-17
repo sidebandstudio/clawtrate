@@ -15,7 +15,12 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { hapticsFrom, type HapticKind } from "../src/haptics.ts";
 import type { RailNotice } from "../src/RailActions.tsx";
-import { useRoutineActions, type RoutineActions } from "../src/routines/Actions.tsx";
+import {
+  deletesAtOnce,
+  routineEntries,
+  useRoutineActions,
+  type RoutineActions,
+} from "../src/routines/Actions.tsx";
 import { restoreNote } from "../src/routines/refusals.ts";
 import { ROUTINE_SAID, UNDO } from "../src/routines/words.ts";
 
@@ -144,5 +149,27 @@ describe("a delete's Undo that didn't put it back", () => {
   it("the notice's words follow Settle's, with curly quotes", () => {
     expect(ROUTINE_SAID.deleted("Tide check")).toBe("Deleted “Tide check”");
     expect(ROUTINE_SAID.putBack("Tide check")).toBe("Put back “Tide check”");
+  });
+});
+
+describe("Delete, by what the engine said it keeps", () => {
+  const entries = (removesNow: boolean) =>
+    routineEntries(
+      tides,
+      { pending: {}, notes: {}, runs: {} } as unknown as RoutineActions,
+      { edit: () => {}, remove: () => {}, removesNow },
+      () => {},
+      ["delete"],
+    ).map((entry) => (entry.kind === "item" ? entry.label : entry.kind));
+
+  it("goes at once, with no confirmation, only on an engine that keeps a deleted routine", () => {
+    expect(deletesAtOnce({ routineRestore: true })).toBe(true);
+    expect(entries(true)).toEqual(["Delete"]);
+  });
+
+  it("asks first on an engine from before and on a gateway, as it always did", () => {
+    expect(deletesAtOnce({ routineRestore: false })).toBe(false);
+    expect(deletesAtOnce({})).toBe(false);
+    expect(entries(false)).toEqual(["Delete…"]);
   });
 });

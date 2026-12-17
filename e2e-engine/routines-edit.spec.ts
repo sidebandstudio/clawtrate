@@ -97,6 +97,7 @@ async function intercept(page: Page) {
   let late: { type: string; land?: () => void } | null = null;
   let held: { type: string; forward: boolean; ready: (reply: Reply) => void } | null = null;
   let omitted: string | null = null;
+  let older = false;
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
     const server = ws.connectToServer();
     let hold: { id: string; ready: (reply: Reply) => void } | null = null;
@@ -140,6 +141,14 @@ async function intercept(page: Page) {
         state?: ClawtrateState;
         patch?: { set?: Partial<ClawtrateState> };
       };
+      // As an engine from before would show itself: no routine kept to put back, so Delete asks.
+      if (older) {
+        const connection = response.state?.connection ?? response.patch?.set?.connection;
+        if (connection) delete connection.routineRestore;
+        if (response.type === "result" && response.value && typeof response.value === "object")
+          delete (response.value as { restorable?: true }).restorable;
+        message = JSON.stringify(response);
+      }
       // A full state, or a patch's new routines when the list changed since the last one sent.
       const routines = response.state?.routines ?? response.patch?.set?.routines;
       if (routines && omitted !== null) {
@@ -165,6 +174,10 @@ async function intercept(page: Page) {
     /** The host's list leaves out the routine `name` from now on, or none again with null. */
     omit(name: string | null) {
       omitted = name;
+    },
+    /** The engine shows itself as one from before it kept deleted routines: Delete asks first. */
+    asOlderEngine() {
+      older = true;
     },
     holdCommand(type: string, forward: boolean): Promise<Reply> {
       const ready = Promise.withResolvers<Reply>();
@@ -777,6 +790,8 @@ test("F-352: Delete removes it from the engine, and an unanswered delete checks 
   page,
 }) => {
   const bridge = await intercept(page);
+  // The confirmation is an older engine's: one that keeps deleted routines deletes at once.
+  bridge.asOlderEngine();
   const botId = await seedBot(url(), "Foxglove");
   const made = await seedRoutine(url(), { botId, name: "Foxglove delete", schedule: HOURLY });
   await openPage(page, made.name);
@@ -809,6 +824,7 @@ test("F-352: an unanswered delete can be closed without saying it was deleted", 
   page,
 }) => {
   const bridge = await intercept(page);
+  bridge.asOlderEngine();
   const botId = await seedBot(url(), "Gorse");
   const made = await seedRoutine(url(), {
     botId,
@@ -868,12 +884,11 @@ test("F-192: a routine's menu edits, runs, copies and deletes it; its switch pau
   await editor(page).getByRole("button", { name: "Cancel" }).click();
   await main.focus();
   await page.keyboard.press("Shift+F10");
+  // This engine keeps a deleted routine to put back: it goes at once, said with Undo.
   await page.getByRole("menuitem", { name: "Delete routine" }).click();
-  await page
-    .getByTestId("routine-delete")
-    .getByRole("button", { name: "Delete", exact: true })
-    .click();
+  await expect(page.getByTestId("routine-delete")).toHaveCount(0);
   await expect(row(page, made.name)).toHaveCount(0);
+  await expect(view(page).getByTestId("rail-notice")).toContainText(`Deleted “${made.name}”`);
   expect(await readBack(made.id)).toBeNull();
 });
 

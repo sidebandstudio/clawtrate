@@ -142,7 +142,8 @@ describe("routines on the engine", () => {
       listedOn: listedOn(me),
       stamp: stamp(me.client),
     });
-    // Kept for an hour, so Undo can put it back.
+    // Kept for an hour, so Undo can put it back: the engine said so as it welcomed this connection.
+    expect(me.client.state.connection.routineRestore).toBe(true);
     expect(removed).toEqual({ status: "removed", restorable: true });
     expect(listed(me)).toEqual([]);
     expect(await me.apply({ type: "readRoutine", id })).toBeNull();

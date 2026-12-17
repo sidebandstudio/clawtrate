@@ -790,6 +790,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       t: "welcome",
       replyQuotes: true,
       pushKinds: true,
+      routineRestore: true,
       ...welcomed,
       scopes: [...scopes],
       ...session,

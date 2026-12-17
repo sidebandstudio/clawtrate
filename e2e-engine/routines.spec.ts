@@ -262,13 +262,11 @@ test("a pause and a delete are said with Undo, and Undo puts each back: the dele
   await notice.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByTestId("b-announcer")).toHaveText("Put back “Burnet log”");
   await expect.poll(async () => (await readBack(made.id))?.enabled).toBe(true);
-  // Deleted from its row's menu: the engine keeps it, so Undo is offered and puts it back.
+  // Deleted from its row's menu at once, with no confirmation: the engine keeps it, so Undo is
+  // offered and puts it back.
   await row(page, made.name).locator(".r-row-main").click({ button: "right" });
   await page.getByRole("menu").getByRole("menuitem", { name: "Delete routine" }).click();
-  await page
-    .getByTestId("routine-delete")
-    .getByRole("button", { name: "Delete", exact: true })
-    .click();
+  await expect(page.getByTestId("routine-delete")).toHaveCount(0);
   await expect(row(page, made.name)).toHaveCount(0);
   expect(await readBack(made.id)).toBeNull();
   await expect(notice).toContainText("Deleted “Burnet log”");

@@ -16,6 +16,7 @@ import {
   type HostInfo,
   type Routine,
   type RoutineRun,
+  type RoutineRemove,
   type RoutineRuns,
   type Task,
   MAX_SHOWN_RUNS,
@@ -36,6 +37,7 @@ import { GrantedBar, useAnnouncer, useGranted } from "../bots/parts.tsx";
 import {
   canAdmin,
   DeleteRoutine,
+  deletesAtOnce,
   routineEntries,
   RunNoteLine,
   useRoutineActions,
@@ -90,7 +92,7 @@ import {
 import { atStart, machineName } from "../format.ts";
 import { haptic } from "../haptics.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
-import { restoreNote } from "./refusals.ts";
+import { notSentDelete, restoreNote } from "./refusals.ts";
 import "./routines.css";
 
 const isRun = (run: RoutinesNav["run"]): run is RoutineRun => run !== null && "jobId" in run;
@@ -852,6 +854,39 @@ export function RoutinesView({
     shownStamp(state.connection),
     notices.tell,
   );
+  /** A delete with no confirmation, on an engine that keeps the routine for Undo. */
+  const removeNow = async (routine: Routine) => {
+    let result: RoutineRemove;
+    try {
+      result = await bridge.invoke({
+        type: "removeRoutine",
+        id: routine.id,
+        listedOn: store.listedOn,
+        stamp: await screenStamp(bridge, shownStamp(state.connection)),
+      });
+    } catch (failure) {
+      const why = failure instanceof Error ? failure.message : String(failure);
+      return notices.tell({ tone: "danger", text: `Couldn't delete “${routine.name}”: ${why}` });
+    }
+    if (!mounted.current) return;
+    if (result.status !== "removed")
+      return notices.tell({
+        tone: "danger",
+        text:
+          result.status === "unknown"
+            ? `Not confirmed. ${result.error}`
+            : result.status === "not-sent"
+              ? notSentDelete(result.reason)
+              : `Couldn't delete “${routine.name}”: ${result.error}`,
+      });
+    haptic("confirm");
+    notices.tell({
+      tone: "info",
+      text: ROUTINE_SAID.deleted(routine.name),
+      action: { label: UNDO, onSelect: () => void restore(routine) },
+    });
+    if (nav.routine === routine.id) onNav({ ...nav, routine: null, run: null });
+  };
   /** Undo of a delete: the engine puts it back as it was, with its runs, within the hour. */
   const restore = async (routine: Routine) => {
     let note: string | null;
@@ -888,7 +923,13 @@ export function RoutinesView({
     trigger?: HTMLElement;
   } | null>(null);
   const edit = (target: EditorTarget) => admin && setEditor(target);
-  const remove = (routine: Routine) => admin && setDeleting(routine);
+  // On an engine that keeps a deleted routine to put back, Delete goes at once and says so with
+  // Undo; anywhere else it asks first, since nothing can bring it back.
+  const remove = (routine: Routine) => {
+    if (!admin) return;
+    if (deletesAtOnce(state.connection)) void removeNow(routine);
+    else setDeleting(routine);
+  };
   // A row pressed opens the editor; as it closes, focus goes back to that row, wherever its
   // routine is listed now (a new time moves it to another day).
   const pressed = useRef<string | null>(null);
@@ -1101,11 +1142,16 @@ export function RoutinesView({
             narrow={narrow}
             onEdit={() => edit({ mode: "edit", routine: live })}
             onDelete={() => remove(live)}
+            removesNow={deletesAtOnce(state.connection)}
           />
         )}
       </header>
       <div className="r-body">
-        {notices.notice && <RailNoticeLine notice={notices.notice} dismiss={notices.dismiss} />}
+        {notices.notice && (
+          <div className="r-notice-band" data-testid="routine-notice-band">
+            <RailNoticeLine notice={notices.notice} dismiss={notices.dismiss} />
+          </div>
+        )}
         {deleted && (
           <Note tone="warn" testId="routine-deleted">
             <p role="status">
@@ -1421,12 +1467,15 @@ function PageActions({
   narrow,
   onEdit,
   onDelete,
+  removesNow,
 }: {
   routine: Routine;
   actions: RoutineActions;
   narrow: boolean;
   onEdit: () => void;
   onDelete: () => void;
+  /** Delete goes at once, with Undo after (`ConnectionState.routineRestore`). */
+  removesNow: boolean;
 }) {
   const [more, setMore] = useState<HTMLElement | null>(null);
   const starting = actions.runs[routine.id]?.status === "starting";
@@ -1480,7 +1529,7 @@ function PageActions({
           entries={routineEntries(
             routine,
             actions,
-            { edit: onEdit, remove: onDelete },
+            { edit: onEdit, remove: onDelete, removesNow },
             () => setMore(null),
             narrow ? ["pause", "edit", "delete"] : ["delete"],
           )}

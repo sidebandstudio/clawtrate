@@ -466,14 +466,10 @@ test.describe("trackpad feedback at each other moment", () => {
     await expect(announcer).toHaveText("Put back “Morning digest”");
     expect(await felt(page)).toEqual(["align", "return"]);
 
-    // Deleted, then put back by Undo: one return, after the delete's confirm.
+    // Deleted at once, then put back by Undo: one return, after the delete's confirm.
     await forget(page);
     await row("Plan the week").locator(".r-row-main").click({ button: "right" });
     await page.getByRole("menu").getByRole("menuitem", { name: "Delete routine" }).click();
-    await page
-      .getByTestId("routine-delete")
-      .getByRole("button", { name: "Delete", exact: true })
-      .click();
     await expect(notice).toContainText("Deleted “Plan the week”");
     await notice.getByRole("button", { name: "Undo" }).click();
     await expect(announcer).toHaveText("Put back “Plan the week”");
@@ -484,10 +480,6 @@ test.describe("trackpad feedback at each other moment", () => {
     await forget(page);
     await row("Plan the week").locator(".r-row-main").click({ button: "right" });
     await page.getByRole("menu").getByRole("menuitem", { name: "Delete routine" }).click();
-    await page
-      .getByTestId("routine-delete")
-      .getByRole("button", { name: "Delete", exact: true })
-      .click();
     await notice.getByRole("button", { name: "Undo" }).click();
     await expect(notice).toHaveText(/Couldn't put back “Plan the week”: it's gone for good\./);
     expect(await felt(page)).toEqual(["confirm"]);
