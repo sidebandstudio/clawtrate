@@ -475,7 +475,9 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
   // A tapped notification waits for the engine's welcome and its task list (`tappedRoute`).
   const [tap, setTap] = useState(() => taps?.launched() ?? null);
   useEffect(() => taps?.listen(setTap), [taps]);
-  const tappedTo = tap && ready && nav.isReady() ? tappedRoute(tap, state) : null;
+  // Delete Bot stays over a tap to say how the delete went: the tap lands once it closes.
+  const tappedTo =
+    tap && ready && nav.isReady() && stackName !== "deleteBot" ? tappedRoute(tap, state) : null;
   useEffect(() => {
     if (!tappedTo) return;
     setTap(null);

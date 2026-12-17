@@ -728,6 +728,20 @@ describe("F-207: a tapped notification", () => {
     expect(native.send.mock.calls).toEqual([[{ type: "dismissEngineUpdate" }]]);
   });
 
+  it("waits behind Delete Bot, which stays to say how the delete went, then opens its task", async () => {
+    const renderer = await engineHome();
+    const { root } = renderer;
+    await onEngine();
+    await act(async () => renderer.update(createElement(App, {})));
+    await press(shown(root, "Home"), "onProfile");
+    await act(async () => shown(root, "BotProfile").props.onDelete("Spruce"));
+    const sheet = shown(root, "DeleteBotSheet");
+    await act(async () => native.tapped!(tap));
+    expect(shown(root, "DeleteBotSheet")).toBe(sheet);
+    await act(async () => sheet.props.onClose());
+    expect(shown(root, "Chat").props.name).toBe(first.key);
+  });
+
   it("closes New bot without losing its draft", async () => {
     const { root } = await shell();
     await onEngine();
