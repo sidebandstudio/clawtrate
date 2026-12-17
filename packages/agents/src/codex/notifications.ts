@@ -39,6 +39,8 @@ export function notificationEffect(
     readonly hide: (text: string) => string;
     /** The engine's tool server's name, when the session has it. */
     readonly engineServer?: string | undefined;
+    /** Gives back the engine's receipt on each done call of its tool. */
+    readonly receipts?: boolean;
   },
 ): NotificationEffect | null {
   if (method === "account/rateLimits/updated") {
@@ -81,7 +83,9 @@ export function notificationEffect(
       if (item.type === "fileChange") turn.changes.set(item.id, changedPaths(item.changes));
       if (!ours(turnId)) return null;
       const completed = method === "item/completed";
-      return { events: itemEvents(turn, item, completed, at.hide, at.engineServer) };
+      return {
+        events: itemEvents(turn, item, completed, at.hide, at.engineServer, at.receipts === true),
+      };
     }
     case "item/agentMessage/delta": {
       const { itemId, turnId, delta } = params as AgentMessageDeltaNotification;
@@ -107,6 +111,7 @@ function itemEvents(
   completed: boolean,
   hide: (text: string) => string,
   engineServer: string | undefined,
+  receipts: boolean,
 ): AgentEvent[] {
   if (item.type === "agentMessage") {
     const text = completed ? item.text : (turn.messages.get(item.id) ?? item.text);
@@ -114,7 +119,7 @@ function itemEvents(
     else turn.messages.set(item.id, text);
     return [{ type: "message", turnId: turn.id, id: item.id, text, streaming: !completed }];
   }
-  const view = workItem(item, completed, hide, engineServer);
+  const view = workItem(item, completed, hide, engineServer, receipts);
   return view ? [{ type: "work_item", turnId: turn.id, id: item.id, ...view }] : [];
 }
 
