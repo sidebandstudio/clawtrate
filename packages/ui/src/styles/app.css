@@ -4387,6 +4387,11 @@ button.settings-card-open:hover {
   overflow-wrap: normal;
 }
 
+/* The plain chat leaves room for the 40px Copy target and its 5px inset. */
+:root[data-input="touch"]:not([data-look-font]) .md .reply-code[data-plain] > pre {
+  padding-right: 45px;
+}
+
 .reply-code-head {
   display: flex;
   user-select: none;
