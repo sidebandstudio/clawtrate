@@ -41,6 +41,7 @@ export const SAID = {
   draftAfter: "Want it shorter?",
   draftText: "Fair. Mine sits on two open projects and says so in the readme.",
   planned: "I wrote the plan.",
+  readThenPlanned: "I read this task, then wrote the plan.",
   revised: "I revised the plan.",
 } as const;
 
@@ -111,6 +112,16 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
         changes: [{ path: "notes/scratch.md", kind: "made" }],
       }),
       { type: "say", pieces: [SAID.narrationLast] },
+    ];
+  // A Clawtrate tool, then a file change: the run's steps fold under its line once it ends.
+  if (/\bread this task, then write the plan\b/i.test(text))
+    return [
+      { type: "tool", id: "read-own", tool: "read_task", input: {} },
+      work("noted", "file_change", PLAN, {
+        status: "completed",
+        changes: [{ path: PLAN, kind: "made" }],
+      }),
+      { type: "say", pieces: [SAID.readThenPlanned] },
     ];
   // Each holds its run open after its change, until the check calls `release`.
   if (/\bwrite the plan\b/i.test(text))

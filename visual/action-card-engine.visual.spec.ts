@@ -442,7 +442,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await onTurn(page, refused(error));
         const card = transcript(page).locator("details.card.action");
         await card.locator(":scope > summary").click();
-        await expect(card).toContainText("Failed");
+        await expect(card).toContainText("Couldn't create a bot");
         await expect(card.getByRole("tabpanel")).toContainText(
           error ?? "No result was recorded for this action.",
         );
@@ -558,27 +558,28 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       test("only the engine's tool rows carry the mark, in all four states", async ({ page }) => {
         await onTurn(page, ownCalls(), "show", theme);
         const summary = (id: string) => transcript(page).locator(`[data-call="${id}"] > summary`);
+        // The stopped turn called a Clawtrate tool: its actions are folded under its line.
+        await transcript(page).locator("details.run-line[data-fold] > summary").click();
         for (const [id, label] of [
           ["read", "Read a task"],
           ["future", "Used a tool"],
-          ["failed", "Failed to read a task"],
+          ["failed", "Couldn't read a task"],
           ["stopped", "Stopped reading a task"],
-          ["running", "Reading a task"],
         ] as const) {
           const row = summary(id);
           await expect(row.getByRole("img", { name: "Clawtrate" })).toBeVisible();
           await expect(row.locator(".action-object")).toHaveText(label);
           await expect(row).toHaveAccessibleName(new RegExp(`^${label} · Clawtrate(,|$)`));
         }
-        await expect(summary("failed")).toHaveText("Failed to read a task Task not found.");
+        await expect(summary("failed")).toHaveText("Couldn't read a task Task not found.");
         await expect(summary("stopped")).toHaveText("Stopped reading a task");
-        await expect(summary("running").locator(".action-elapsed")).toHaveText("0:07");
         const live = transcript(page).getByTestId("status-line");
         // The running read is drawn as its tool row: its first action, so no count yet.
         await expect(live).toHaveAttribute("data-tool", "clawtrate");
         await expect(live.getByTestId("status-phrase")).toHaveText("Reading a task");
         await expect(live.getByTestId("status-actions")).toHaveCount(0);
         await expect(live.locator(".status-elapsed")).toHaveText("0:19");
+        await expect(live.locator(".clawtrate-mark[data-live]")).toBeVisible();
         const ordinary = summary("read-instructions");
         await expect(ordinary.locator(".clawtrate-mark")).toHaveCount(0);
         await expect(ordinary).toHaveAccessibleName("Ran cat AGENTS.md, done");
@@ -593,26 +594,36 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         );
         await transcript(page).getByRole("tab", { name: "Raw" }).click();
         await expect(transcript(page).getByRole("tabpanel")).toContainText("clawtrate: read_task");
+        // The running read is the live row's: opened, it is the action the row is on.
+        await live.click();
+        await expect(summary("running")).toHaveAccessibleName("A task. Still running.");
       });
     });
   }
 }
 
 /**
- * A turn of the engine's own tools, still running: it read one of Otto's tasks, which its result
- * names, and is rendering a page, which its arguments name. With `ended`, the render is done and a
- * command runs after it; with `finished`, the turn is over.
+ * A turn of the engine's own tools. `rendering`: it read one of Otto's tasks, which its result
+ * names, and is rendering a page, which its arguments name. `ended`: the render is done and a
+ * command runs after it. `finished`: the read and the render done, the turn over. `single`, and
+ * `single-running`: the render alone, over or still going. `failed`: the turn failed on the render
+ * after the read. A turn that is over ended just now, half a second before the page's held clock,
+ * so its line fades.
  */
-function titledTools(after: "rendering" | "ended" | "finished" = "rendering"): {
-  held: TaskRecord;
-  given: Given;
-} {
-  const held = record(after === "finished");
-  // A finished turn ended just now, half a second before the page's held clock, so its line fades.
+type Scene = "rendering" | "ended" | "finished" | "single" | "single-running" | "failed";
+const FAILED_RENDER = "The page didn't load: a script on it threw an error.";
+const REPLIED_TIDES = "The tide tables are on the page, high and low water for tonight.";
+
+function titledTools(after: Scene = "rendering"): { held: TaskRecord; given: Given } {
+  const over = after === "finished" || after === "single" || after === "failed";
+  const held = record(over);
   const turn: Turn = {
     ...held.turns[0]!,
     startedAt: AT - 4_000,
-    ...(after === "finished" ? { endedAt: AT + 500 } : {}),
+    ...(over ? { endedAt: AT + 500 } : {}),
+    ...(after === "failed"
+      ? { status: "failed", failureKind: "other", failureMessage: FAILED_RENDER }
+      : {}),
   };
   const read: WorkItem = {
     ...held.items[0]!,
@@ -627,7 +638,13 @@ function titledTools(after: "rendering" | "ended" | "finished" = "rendering"): {
     id: "render",
     ordinal: 2,
     title: "mcp__clawtrate__render_page",
-    status: after === "rendering" ? "running" : "completed",
+    status:
+      after === "rendering" || after === "single-running"
+        ? "running"
+        : after === "failed"
+          ? "failed"
+          : "completed",
+    ...(after === "failed" ? { detail: FAILED_RENDER } : {}),
     startedAt: AT - 2_000,
   };
   const then: WorkItem = {
@@ -635,17 +652,29 @@ function titledTools(after: "rendering" | "ended" | "finished" = "rendering"): {
     id: "count-lines",
     ordinal: 3,
     title: "wc -l tides.csv",
-    status: after === "ended" ? "running" : "completed",
+    status: "running",
     detail: null,
     startedAt: AT - 500,
   };
+  const items =
+    after === "ended"
+      ? [read, render, then]
+      : after === "single" || after === "single-running"
+        ? [{ ...render, ordinal: 1 }]
+        : [read, render];
   const result = JSON.stringify({ id: "t-7", title: "Harbour notes", messages: [] });
   return {
     held: {
       ...held,
-      messages: [{ ...held.messages[0]!, text: "Put tonight's tide times on a page." }],
+      messages: [
+        { ...held.messages[0]!, text: "Put tonight's tide times on a page." },
+        // A turn that finished replied, after its actions.
+        ...(after === "finished" || after === "single"
+          ? [{ ...held.messages[1]!, text: REPLIED_TIDES, callsBefore: items.length }]
+          : []),
+      ],
       turns: [turn],
-      items: after === "rendering" ? [read, render] : [read, render, then],
+      items,
     },
     given: {
       read: { result: { text: result, totalChars: result.length } },
@@ -656,6 +685,17 @@ function titledTools(after: "rendering" | "ended" | "finished" = "rendering"): {
 
 const statusLine = (page: Page) => transcript(page).getByTestId("status-line");
 
+/** The cards drawn in the conversation itself, outside a live row's panel or a run's fold. */
+const cardsInView = (page: Page) =>
+  transcript(page).locator("details.card.action").filter({ visible: true });
+
+/** A picture of the scene as it now stands, the pointer at rest. */
+async function shot(page: Page, name: string) {
+  await page.mouse.move(0, 0);
+  await settle(page);
+  await expect(page).toHaveScreenshot(name);
+}
+
 for (const [size, theme] of [
   [SIZES.find(({ name }) => name === "1440")!, "dark"],
   [SIZES.find(({ name }) => name === "1440")!, "light"],
@@ -663,41 +703,32 @@ for (const [size, theme] of [
 ] as const) {
   test.describe(`A Clawtrate tool row at ${size.name} in ${theme}`, () => {
     test.use(contextFor(size, theme));
-    test("the live line of a running Clawtrate tool is its row: the mark, the verb and title, the pill; a finished one keeps its title", async ({
+
+    test("while a Clawtrate tool runs its live row stands alone, and opens in place to the action it is on and the earlier ones", async ({
       page,
     }) => {
       const { held, given } = titledTools();
       await onTurn(page, held, "show", theme, given);
       const line = statusLine(page);
       await expect(line).toHaveAttribute("data-tool", "clawtrate");
-      // The mark stands where the bot was; the bot stays named in the line and in the list.
+      // The mark stands where the bot was; the bot stays named in the line and in the header.
       await expect(line.locator(".clawtrate-mark[data-live]")).toBeVisible();
-      await expect(line.locator(".presence")).toHaveCount(0);
       await expect(line.getByTestId("status-phrase")).toHaveText("Rendering “Tide tables”");
-      await expect(line).toHaveAccessibleName(
-        "Otto, working: Rendering “Tide tables”. Show the action.",
-      );
-      // The second action: the count joins the time in the pill.
-      await expect(line.locator(".status-meter")).toHaveText("2 actions0:04");
+      await expect(line).toHaveAccessibleName("Otto, working: Rendering “Tide tables”.");
       await expect(
         page.getByRole("button", {
           name: "Otto, Disk almost full on the media box. Show details.",
         }),
       ).toBeVisible();
-      if (!size.phone)
-        await expect(
-          page.getByTestId("bot-list").getByRole("button", { name: /^Otto, working/ }),
-        ).toBeVisible();
-      const summary = (id: string) => transcript(page).locator(`[data-call="${id}"] > summary`);
-      await expect(summary("read").locator(".action-object")).toHaveText(
-        "Read task “Harbour notes”",
-      );
-      await expect(summary("read").getByRole("img", { name: "Clawtrate" })).toBeVisible();
-      await expect(summary("render").locator(".action-object")).toHaveText(
-        "Rendering “Tide tables”",
-      );
-      // At phone width the pill goes under the words, at the words' start. Measured where the
-      // words have risen in: their rise is finished, not waited out.
+      // The second action: the count joins the time in the pill, which ends in the chevron.
+      await expect(line.locator(".status-meter")).toHaveText("2 actions0:04");
+      await expect(line.locator(".status-meter .status-chevron")).toBeVisible();
+      // Its actions are under it, not drawn again above it, with commands shown.
+      await expect(cardsInView(page)).toHaveCount(0);
+      await expect(line).toHaveAttribute("aria-expanded", "false");
+      const panel = transcript(page).getByTestId("status-panel");
+      await expect(panel).toBeHidden();
+      // Measured where the words have risen in: their rise is finished, not waited out.
       await line.evaluate((element) => {
         for (const animation of element.getAnimations({ subtree: true }))
           if ((animation as CSSAnimation).animationName === "phrase-in") animation.finish();
@@ -708,13 +739,121 @@ for (const [size, theme] of [
         expect(pill!.y).toBeGreaterThanOrEqual(words!.y + words!.height);
         expect(Math.abs(pill!.x - words!.x)).toBeLessThanOrEqual(1);
       } else {
-        expect(Math.abs(pill!.y + pill!.height / 2 - (words!.y + words!.height / 2))).toBeLessThan(
-          2,
-        );
+        expect(
+          Math.abs(pill!.y + pill!.height / 2 - (words!.y + words!.height / 2)),
+          JSON.stringify({ pill, words }),
+        ).toBeLessThan(2);
       }
-      await page.mouse.move(0, 0);
-      await settle(page);
-      await expect(page).toHaveScreenshot(`engine-tool-row-${theme}-${size.name}.png`);
+      await shot(page, `engine-tool-row-running-${theme}-${size.name}.png`);
+
+      // Opened: the action it is on in two lines, then the earlier action, each its own press.
+      await line.click();
+      await expect(line).toHaveAttribute("aria-expanded", "true");
+      await expect(panel).toBeVisible();
+      const now = panel.locator("details.action-now");
+      await expect(now.locator(":scope > summary")).toHaveAccessibleName(
+        "Tide tables. Still running.",
+      );
+      await expect(now.locator(".action-now-name")).toHaveText("Tide tables");
+      const read = panel.locator('details.card.action[data-call="read"]');
+      await expect(read.locator(":scope > summary")).toHaveAccessibleName(
+        /^Read task “Harbour notes” · Clawtrate, /,
+      );
+      await expect(read).not.toHaveAttribute("open", "");
+      await shot(page, `engine-tool-row-opened-${theme}-${size.name}.png`);
+      // One press further, the action's full body.
+      await now.locator(":scope > summary").click();
+      await expect(now).toHaveAttribute("open", "");
+      await expect(now.locator(".action-body")).toBeVisible();
+      // A later command keeps the earlier actions under the current row: no card comes back.
+      const later = titledTools("ended");
+      await turnIs(page, later.held, later.given);
+      await expect(line).not.toHaveAttribute("data-tool");
+      await expect(line.getByTestId("status-phrase")).toHaveText("Running commands");
+      await expect(line).toHaveAttribute("aria-expanded", "true");
+      await expect(line.locator(".status-chevron")).toBeVisible();
+      // Every card drawn is in the panel, open: the two earlier actions, none above the row.
+      await expect(cardsInView(page)).toHaveCount(2);
+      await expect(panel.locator("details.card.action")).toHaveCount(2);
+      await expect(panel.locator("details.action-now > summary")).toHaveAccessibleName(
+        "Running wc -l tides.csv. Still running.",
+      );
+    });
+
+    test("when the run ends its actions fold to one line, the count and the time in a pill with the chevron, opening to the list", async ({
+      page,
+    }) => {
+      const { held, given } = titledTools("finished");
+      await onTurn(page, held, "show", theme, given);
+      await expect(transcript(page).getByText(REPLIED_TIDES)).toBeVisible();
+      const fold = transcript(page).locator("details.run-line[data-fold]");
+      await expect(fold).toHaveCount(1);
+      // One line for the run: the fold takes the run line's place.
+      await expect(transcript(page).getByTestId("run-line")).toHaveCount(1);
+      const summary = fold.locator(":scope > summary");
+      await expect(summary).toHaveAccessibleName("2 actions · 0:04");
+      await expect(summary).toHaveText("2 actions0:04");
+      await expect(cardsInView(page)).toHaveCount(0);
+      await shot(page, `engine-tool-row-folded-${theme}-${size.name}.png`);
+      await summary.click();
+      await expect(fold).toHaveAttribute("open", "");
+      const cards = fold.locator("details.card.action");
+      await expect(cards).toHaveCount(2);
+      await expect(cards.nth(0).locator(":scope > summary")).toHaveAccessibleName(
+        /^Read task “Harbour notes” · Clawtrate, /,
+      );
+      await expect(cards.nth(1).locator(":scope > summary")).toHaveAccessibleName(
+        /^Rendered “Tide tables” · Clawtrate, /,
+      );
+      // Each folded action keeps its own press.
+      await cards.nth(1).locator(":scope > summary").click();
+      await expect(cards.nth(1)).toHaveAttribute("open", "");
+      await expect(cards.nth(0)).not.toHaveAttribute("open", "");
+    });
+
+    test("with a single action there is no count: running, the time and the chevron; folded, its finished row", async ({
+      page,
+    }) => {
+      const running = titledTools("single-running");
+      await onTurn(page, running.held, "show", theme, running.given);
+      const line = statusLine(page);
+      await expect(line.locator(".status-meter")).toHaveText("0:04");
+      await expect(line.locator(".status-meter .status-chevron")).toBeVisible();
+      await expect(line.getByTestId("status-actions")).toHaveCount(0);
+      await shot(page, `engine-tool-row-single-running-${theme}-${size.name}.png`);
+      const ended = titledTools("single");
+      await turnIs(page, ended.held, ended.given);
+      // Folded, its one action is its finished row: the mark and its words, then the time.
+      const summary = transcript(page).locator("details.run-line[data-fold] > summary");
+      await expect(summary).toHaveAccessibleName("Rendered “Tide tables” · Clawtrate · 0:04");
+      await expect(summary).toHaveText("Rendered “Tide tables”0:04");
+      await expect(summary.locator(".clawtrate-mark")).toBeVisible();
+      await expect(cardsInView(page)).toHaveCount(0);
+      await shot(page, `engine-tool-row-single-${theme}-${size.name}.png`);
+    });
+
+    test("a run that ends on a failed call keeps that call in view with its error and Try again; the rest fold", async ({
+      page,
+    }) => {
+      const { held, given } = titledTools("failed");
+      await onTurn(page, held, "show", theme, given);
+      const failed = cardsInView(page);
+      await expect(failed).toHaveCount(1);
+      await expect(failed).toHaveAttribute("data-call", "render");
+      await expect(failed.locator(":scope > summary")).toContainText(
+        "Couldn't render an HTML page",
+      );
+      await expect(failed.locator(":scope > summary")).toContainText(FAILED_RENDER);
+      await expect(transcript(page).getByRole("button", { name: "Try again" })).toBeVisible();
+      const summary = transcript(page).locator("details.run-line[data-fold] > summary");
+      await expect(summary).toHaveAccessibleName("2 actions · 0:04 · 1 failed");
+      await shot(page, `engine-tool-row-failed-${theme}-${size.name}.png`);
+      await summary.click();
+      await expect(
+        transcript(page).locator(
+          'details.run-line[data-fold] details.card.action[data-call="read"]',
+        ),
+      ).toBeVisible();
     });
   });
 }
@@ -757,6 +896,9 @@ for (const rate of [6, 30]) {
         "dark",
       ),
     );
+    // At 30x every frame, click and read takes thirty times as long: the time allowed is longer,
+    // never a wait for an animation, which each check holds at its end or steps by the page clock.
+    test.slow(rate === 30, "drawn at 30x CPU throttle");
 
     test("the baton, the ripple and the light run while the tool runs, by transform and opacity alone, and stop when it ends", async ({
       page,
@@ -814,8 +956,98 @@ for (const rate of [6, 30]) {
       expect(await motionIn(page)).toEqual([]);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
     });
+
+    test("the live row and the fold open and close by their chevron, which turns, and a panel that rises in, by transform and opacity alone", async ({
+      page,
+    }) => {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      await page.clock.install({ time: NOW });
+      const { held, given } = titledTools();
+      await onTurn(page, held, "show", "dark", given);
+      await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
+      const line = statusLine(page);
+      const chevron = line.locator(".status-chevron");
+      const panel = transcript(page).getByTestId("status-panel");
+      // What may move: the chevron turns by transform alone; the panel rises in by transform and
+      // opacity alone.
+      expect(await chevron.evaluate((el) => getComputedStyle(el).transitionProperty)).toBe(
+        "transform",
+      );
+      expect(await turned(chevron)).toBe("down");
+      // Opened: the state is the control's and the panel's, then the motion is held at its end.
+      await line.click();
+      await expect(line).toHaveAttribute("aria-expanded", "true");
+      await expect(panel).toBeVisible();
+      expect(await moves(panel)).toEqual([{ name: "panel-in", moves: ["opacity", "transform"] }]);
+      await settleMotion(line);
+      await settleMotion(panel);
+      expect(await turned(chevron)).toBe("up");
+      expect(await panel.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+      // Closed: hidden at once, the chevron turned back.
+      await line.click();
+      await expect(line).toHaveAttribute("aria-expanded", "false");
+      await expect(panel).toBeHidden();
+      await settleMotion(line);
+      expect(await turned(chevron)).toBe("down");
+      // The run ends: its fold opens and closes the same way.
+      const finished = titledTools("finished");
+      await turnIs(page, finished.held, finished.given);
+      for (let step = 0; step < 8; step += 1) await page.clock.runFor(50);
+      const fold = transcript(page).locator("details.run-line[data-fold]");
+      const foldChevron = fold.locator(":scope > summary .chevron");
+      expect(await foldChevron.evaluate((el) => getComputedStyle(el).transitionProperty)).toBe(
+        "transform",
+      );
+      expect(await turned(foldChevron)).toBe("down");
+      await fold.locator(":scope > summary").click();
+      await expect(fold).toHaveAttribute("open", "");
+      await expect(fold.locator("details.card.action").first()).toBeVisible();
+      await settleMotion(fold);
+      expect(await turned(foldChevron)).toBe("up");
+      await fold.locator(":scope > summary").click();
+      await expect(fold).not.toHaveAttribute("open", "");
+      await expect(fold.locator("details.card.action").first()).toBeHidden();
+      await settleMotion(fold);
+      expect(await turned(foldChevron)).toBe("down");
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    });
   });
 }
+
+/** Finish every finite animation and transition inside, so its end state can be read, held. */
+const settleMotion = (target: Locator) =>
+  target.evaluate((element) => {
+    for (const animation of element.getAnimations({ subtree: true }))
+      if (Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Infinity))
+        animation.finish();
+  });
+
+/** Which way a chevron points, by its turn: drawn pointing right, so a quarter turn points down. */
+const turned = (target: Locator) =>
+  target.evaluate((element) => {
+    const matrix = new DOMMatrix(getComputedStyle(element).transform);
+    return matrix.b > 0.99 ? "down" : matrix.b < -0.99 ? "up" : `turned ${matrix.toString()}`;
+  });
+
+/** The animations on an element itself: their names and the properties their keyframes move. */
+const moves = (target: Locator) =>
+  target.evaluate((element) =>
+    element.getAnimations().map((animation) => ({
+      name: (animation as CSSAnimation).animationName,
+      moves: [
+        ...new Set(
+          (animation.effect as KeyframeEffect)
+            .getKeyframes()
+            .flatMap((frame) =>
+              Object.keys(frame).filter(
+                (key) => !["offset", "computedOffset", "easing", "composite"].includes(key),
+              ),
+            ),
+        ),
+      ].sort(),
+    })),
+  );
 
 test.describe("The bot's desk on consecutive actions", () => {
   test.use(
