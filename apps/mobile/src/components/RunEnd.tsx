@@ -18,6 +18,7 @@ import {
   type GatewayStamp,
   type RunRawRead,
 } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, Pressable, View } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
@@ -245,11 +246,13 @@ export function TurnError({
     pressing.current = true;
     setRefused(null);
     setRetrying(true);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     void (send(command) as Promise<unknown>)
       .catch((error: unknown) => {
         if (!mounted.current) return;
         const words = W.notSentAgain(refusalWords(error, redact));
         setRefused(words);
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
         AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
       })
       .finally(() => {

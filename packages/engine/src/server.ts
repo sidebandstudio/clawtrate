@@ -790,6 +790,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       t: "welcome",
       replyQuotes: true,
       pushKinds: true,
+      routineRestore: true,
       ...welcomed,
       scopes: [...scopes],
       ...session,
@@ -1072,6 +1073,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { taskId } = event;
     const arrived =
       (event.kind === "bot.message" && event.payload.status === "whole") ||
+      (typeof event.payload.fromTask === "string" &&
+        (event.kind === "file.sent" ||
+          (event.kind === "message.sent" && event.payload.role === "bot"))) ||
       (event.kind === "request.changed" && event.payload.status === "open");
     if (!arrived || taskId === null) return;
     if ([...connections].some((connection) => connection.tasks.has(taskId))) return;

@@ -246,7 +246,16 @@ export function taskHandoff(
   const read = record.givenMessages(taskId, HANDOFF_READ_MESSAGES, input.before);
   if (task === undefined || read === undefined) return undefined;
   const brought = read.messages.findLastIndex((message) => message.line?.kind === "fresh-start");
-  const messages = read.messages.slice(brought + 1);
+  // A returned result the agent has yet to see goes in its own note, even if this program
+  // can resume the conversation. A fresh one should not be given it twice.
+  const messages = record.view((state) =>
+    read.messages
+      .slice(brought + 1)
+      .filter(
+        (message) =>
+          message.fromTask === undefined || message.role !== "bot" || state.given(message.id),
+      ),
+  );
   const entryOf = (message: Message): HandoffEntry => ({
     id: message.id,
     who: whoOf(record, task.botId, message),
@@ -386,14 +395,17 @@ export function lateRepliesHandoff(
   input: { replies: readonly Message[]; timeZone: string },
 ): string | undefined {
   const bots = record.view((state) => state.bots());
+  const own = input.replies.some((message) => message.role === "bot");
   return buildHandoff({
-    intro: LATE_REPLIES_INTRO,
+    intro: own
+      ? "These results have already been delivered in this chat. Use them as context for the person's next message. Use read_task with the task_id for the full result if needed."
+      : LATE_REPLIES_INTRO,
     entries: input.replies.map((message) => ({
       id: message.id,
-      who: `${botWho(bots.find((each) => each.id === message.fromBot)?.name)}, from task_id ${message.fromTask ?? ""}`,
+      who: `${message.role === "bot" ? "Your task" : botWho(bots.find((each) => each.id === message.fromBot)?.name)}, from task_id ${message.fromTask ?? ""}`,
       text: message.text,
       at: message.createdAt,
-      files: [],
+      files: message.file === null ? [] : [message.file.name],
     })),
     earlier: false,
     files: [],

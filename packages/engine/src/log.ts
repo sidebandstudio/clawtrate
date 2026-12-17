@@ -62,6 +62,16 @@ export function eventsAfter(
 
 type Page = Pick<Snapshot, "messages" | "turns" | "items" | "requests" | "earlier">;
 
+/** The same visibility rule for a page and the continuation of a single message. */
+const GIVEN = "AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)";
+
+export function givenMessage(db: DatabaseSync, taskId: string, id: string): Message | undefined {
+  const row = db
+    .prepare(`SELECT * FROM messages WHERE task_id = ? AND id = ? ${GIVEN}`)
+    .get(taskId, id);
+  return row === undefined ? undefined : toMessages(db, [row])[0];
+}
+
 /**
  * The newest `limit` messages of the task before the message at ordinal `before` (or the newest of
  * all), oldest first, with the turns they belong to and those turns' items and requests. With
@@ -77,7 +87,7 @@ export function opening(db: DatabaseSync, taskId: string): Message | undefined {
   const row = db
     .prepare(
       `SELECT * FROM messages WHERE task_id = ? AND role <> 'system'
-         AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)
+         ${GIVEN}
          AND ordinal > COALESCE((SELECT max(ordinal) FROM messages WHERE task_id = ?
            AND json_extract(line_json, '$.kind') = 'fresh-start'), -9007199254740991)
        ORDER BY ordinal LIMIT 1`,
@@ -94,7 +104,7 @@ export function page(
   const { limit, before = Number.MAX_SAFE_INTEGER, atWork = false, given = false } = options;
   // With `given`, only what a bot's agent program was given: no message of a person's (sent here,
   // not imported) that has no handover mark.
-  const ungiven = given ? "AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)" : "";
+  const ungiven = given ? GIVEN : "";
   const rows = db
     .prepare(
       `SELECT * FROM messages WHERE task_id = ? AND ordinal < ? ${ungiven}

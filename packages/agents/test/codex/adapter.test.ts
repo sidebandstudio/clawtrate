@@ -39,6 +39,7 @@ describe("the Codex adapter", () => {
     expect(play.events.of("message").at(-1)).toMatchObject({
       text: "fixture simple ok",
       streaming: false,
+      phase: "final_answer",
     });
     await play.events.until(closed);
     play.player.finish();

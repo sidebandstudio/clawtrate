@@ -20,6 +20,7 @@ function innerDisplayUI() {
       display?: { id: number };
       entries: Array<{
         label: string;
+        uniqueId?: string;
         frame: { x: number; y: number; width: number; height: number };
       }>;
     };
@@ -34,16 +35,25 @@ export function tapDuo(selector: { id: string } | { label: string }) {
   duoTouch("tap", ...target, "--wait-timeout", "20", "--post-delay", "0.35");
 }
 
-export async function waitForDuoLabels(...patterns: RegExp[]) {
+/** An element on the inner display, by its accessibility label or its test id. */
+export type DuoTarget = RegExp | { id: string };
+const isTarget = (target: DuoTarget, entry: { label: string; uniqueId?: string }) =>
+  target instanceof RegExp ? target.test(entry.label) : entry.uniqueId === target.id;
+
+export async function waitForDuoLabels(...targets: DuoTarget[]) {
   return until("the labels on the Duo's inner display", async () => {
     const { screen, entries } = innerDisplayUI();
-    const found = patterns.map((pattern) => entries.find(({ label }) => pattern.test(label)));
+    const found = targets.map((target) => entries.find((entry) => isTarget(target, entry)));
     return found.every((entry) => entry !== undefined) ? { screen, entries: found } : null;
   });
 }
 
-export function hasDuoLabel(pattern: RegExp) {
-  return innerDisplayUI().entries.some(({ label }) => pattern.test(label));
+export function hasDuoLabel(target: DuoTarget) {
+  return innerDisplayUI().entries.some((entry) => isTarget(target, entry));
+}
+
+export async function waitForDuoGone(target: DuoTarget) {
+  await until("an element to leave the Duo's inner display", async () => !hasDuoLabel(target));
 }
 
 /** The external tool is supplied by the owner of this local Simulator. */
@@ -109,5 +119,7 @@ export function scrollDuoUntilVisible(text: string, direction: "UP" | "DOWN") {
 
 export function stopDuoTouch() {
   if (duoTouchTool)
-    execFileSync(duoTouchTool, ["daemon", "stop", "--device", env.device], { timeout: 10_000 });
+    execFileSync(duoTouchTool, ["daemon", "stop", "--device", env.device], {
+      timeout: 10_000,
+    });
 }

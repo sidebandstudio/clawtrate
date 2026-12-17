@@ -122,31 +122,32 @@
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
-    - textbox "Filter rows": glacier
-    - tablist "See as":
-      - tab "Table" [selected]
-      - tab "Chart"
-    - status: 0 of 12 rows
-    - button "Copy table"
-    - grid "trail-log.csv":
-      - rowgroup:
-        - row "leg stop km climb_m surface note":
-          - columnheader "leg":
-            - button "leg"
-          - columnheader "stop":
-            - button "stop"
-          - columnheader "km":
-            - button "km"
-          - columnheader "climb_m":
-            - button "climb_m"
-          - columnheader "surface":
-            - button "surface"
-          - columnheader "note":
-            - button "note"
-      - rowgroup
-    - paragraph:
-      - text: No rows match
-      - button "Clear filter"
-    - status
+    - region "trail-log.csv":
+      - textbox "Filter rows": glacier
+      - tablist "See as":
+        - tab "Table" [selected]
+        - tab "Chart"
+      - status: 0 of 12 rows
+      - button "Copy table"
+      - grid "trail-log.csv":
+        - rowgroup:
+          - row "leg stop km climb_m surface note":
+            - columnheader "leg":
+              - button "leg"
+            - columnheader "stop":
+              - button "stop"
+            - columnheader "km":
+              - button "km"
+            - columnheader "climb_m":
+              - button "climb_m"
+            - columnheader "surface":
+              - button "surface"
+            - columnheader "note":
+              - button "note"
+        - rowgroup
+      - paragraph:
+        - text: No rows match
+        - button "Clear filter"
+      - status
   - status
 - status

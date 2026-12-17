@@ -52,19 +52,39 @@ export function useScenePicture(source: HTMLCanvasElement | string | undefined) 
   return shown && shown.source === source ? shown.url : undefined;
 }
 
+// Twelve small pieces of weather per side, each with its own place, size, delay, pace and drift.
+const PARTICLES = Array.from(
+  { length: 12 },
+  (_, n) =>
+    ({
+      "--sx": 8 + ((n * 37) % 83) + "%",
+      "--sy": 4 + ((n * 67) % 91) + "%",
+      "--size": 1.7 + ((n * 23) % 8) * 0.34 + "px",
+      "--delay": -n * 0.91 + "s",
+      "--rate": 1 + ((n * 13) % 9) * 0.105,
+      "--drift": ((n * 23) % 40) - 16 + "px",
+    }) as CSSProperties,
+);
+
 function Side({ side }: { side: "left" | "right" }) {
   return (
     <div className={"scene-side scene-" + side}>
       <i className="scene-portrait" />
       <i className="scene-ground" />
+      <i className="scene-light" />
+      <div className="scene-weather">
+        {PARTICLES.map((style, i) => (
+          <i key={i} style={style} />
+        ))}
+      </div>
     </div>
   );
 }
 
 /**
  * One still picture, cropped twice: a subject on each side of the chat, the quiet middle of the
- * same picture faintly behind them. It never takes a click or a scroll. The chat around it gets
- * the picture too, for a message box that shows the artwork.
+ * same picture faintly behind them. Only the small light and weather layers move. It never takes a
+ * click or a scroll. The chat around it gets the picture too, for a message box that shows it.
  */
 export const SceneFrame = memo(function SceneFrame({ picture }: { picture: string | undefined }) {
   const url = pictureUrl(picture);
@@ -76,6 +96,24 @@ export const SceneFrame = memo(function SceneFrame({ picture }: { picture: strin
     if (!holder || !url) return;
     holder.style.setProperty("--scene-picture", url);
     return () => void holder.style.removeProperty("--scene-picture");
+  }, [url]);
+  // Weather and light move only while the frame is on screen in a visible window.
+  useEffect(() => {
+    const frame = ref.current;
+    if (!frame) return;
+    let inside = false;
+    const update = () => frame.toggleAttribute("data-moving", inside && !document.hidden);
+    // A batch can hold several changes for the frame; the last is where it is now.
+    const observer = new IntersectionObserver((entries) => {
+      inside = !!entries.at(-1)?.isIntersecting;
+      update();
+    });
+    observer.observe(frame);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", update);
+    };
   }, [url]);
   if (!url) return null;
   return (

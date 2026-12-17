@@ -20,6 +20,7 @@ import {
   type GatewayStamp,
   type Transcript,
 } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo, AppState } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
@@ -179,12 +180,21 @@ export function useShelf(chat: {
       return note(messageId, TASK_ACTION_WORDS.connectionChanged);
     note(messageId, null);
     busy.current.add(messageId);
+    const resend = command === "retryMessage" || command === "sendQueuedNow";
     void (
       command === "takeBackMessage"
         ? edit(messageId)
         : send({ type: command, key: now.taskKey, messageId })
     )
-      .catch((error: unknown) => note(messageId, refusalWords(error, redact)))
+      .then(() => {
+        if (resend && mounted.current)
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      })
+      .catch((error: unknown) => {
+        note(messageId, refusalWords(error, redact));
+        if (resend && mounted.current)
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+      })
       .finally(() => busy.current.delete(messageId));
   };
 

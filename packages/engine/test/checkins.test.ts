@@ -993,14 +993,379 @@ describe("check-ins a bot made, and cron's fields", () => {
     const again = engine(path);
     expect(checkIn(again.record, id)).toMatchObject({ name: "Morning", nextRunAt: T0 + HOUR });
     expect(runs(again.record, id).map((run) => run.status)).toEqual(["sent"]);
-    // Its runs still name it: removing it takes them too.
+    // Its runs still name it: removing it takes them too, once it is purged an hour later.
     again.record.commit({
       id: "remove-again",
       kind: "checkin.remove",
       payload: { checkInId: id },
       at: T0,
     });
+    again.clock.set(T0 + HOUR);
+    again.scheduler.tick();
     expect(runs(again.record, id)).toEqual([]);
+  });
+});
+
+describe("a deleted routine, kept for an hour so Undo can put it back", () => {
+  it("is gone from every list and never runs, and comes back as it was, with its runs", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 - HOUR });
+    e.command("checkin.run", { checkInId: id });
+    expect(e.command("checkin.remove", { checkInId: id }).receipt.error).toBeNull();
+    expect(list(e.record).map((each) => each.id)).toEqual([]);
+    expect(checkIn(e.record, id)).toBeUndefined();
+    expect(page(e.record, "checkins.runs", {})).toMatchObject({ runs: [] });
+    // Kept, and said to be, until an hour after it was deleted.
+    expect(read(e.record, "checkin.removed", { checkInId: id })).toEqual({
+      value: { removedAt: T0, purgedAt: T0 + HOUR },
+    });
+    // Nothing runs, and nothing else can be done to it.
+    e.clock.set(T0 + 2 * MINUTE + HOUR / 2);
+    expect(e.scheduler.tick()).toBe(0);
+    for (const kind of ["checkin.update", "checkin.enable", "checkin.run", "checkin.remove"])
+      expect(e.command(kind, { checkInId: id }).receipt.error, kind).toBe(
+        "That routine does not exist.",
+      );
+    // Put back: listed again, its run kept, its next run from now.
+    expect(e.command("checkin.restore", { checkInId: id }).receipt.error).toBeNull();
+    expect(checkIn(e.record, id)).toMatchObject({
+      name: "Morning",
+      enabled: true,
+      nextRunAt: T0 + HOUR,
+    });
+    expect(runs(e.record, id).map((run) => run.status)).toEqual(["sent"]);
+    expect(list(e.record).map((each) => each.id)).toEqual([id]);
+    expect(read(e.record, "checkin.removed", { checkInId: id })).toEqual({
+      refused: "That routine can't be put back.",
+    });
+  });
+
+  it("put back while paused stays paused, for the reason it had", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    e.command("checkin.disable", { checkInId: id });
+    e.command("checkin.remove", { checkInId: id });
+    e.command("checkin.restore", { checkInId: id });
+    expect(checkIn(e.record, id)).toMatchObject({
+      enabled: false,
+      pausedReason: "person",
+      nextRunAt: null,
+    });
+  });
+
+  it("is purged with its runs an hour after it was deleted, and can't be put back then", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 - HOUR });
+    e.command("checkin.run", { checkInId: id });
+    e.command("checkin.remove", { checkInId: id });
+    e.clock.set(T0 + HOUR - 1);
+    e.scheduler.tick();
+    expect(read(e.record, "checkin.removed", { checkInId: id })).toMatchObject({ value: {} });
+    e.clock.set(T0 + HOUR);
+    e.scheduler.tick();
+    expect(read(e.record, "checkin.removed", { checkInId: id })).toEqual({
+      refused: "That routine can't be put back.",
+    });
+    expect(e.command("checkin.restore", { checkInId: id }).receipt.error).toBe(
+      "That routine can't be put back.",
+    );
+    expect(runs(e.record, id)).toEqual([]);
+    // A routine never deleted is never purged.
+    const kept = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    e.clock.set(T0 + 3 * HOUR);
+    e.scheduler.tick();
+    expect(checkIn(e.record, kept)).toMatchObject({ name: "Morning" });
+  });
+
+  it("an imported one put back is no longer one the person removed, so its source stays its own", () => {
+    const e = engine();
+    const made = e.record.commit({
+      id: "effect:import-1",
+      kind: "checkin.create",
+      payload: {
+        botId: "bot-1",
+        name: "Morning",
+        text: "Plan the day.",
+        schedule: { kind: "every", ms: HOUR, anchor: T0 },
+        source: "openclaw:morning",
+      },
+      at: T0,
+    });
+    const id = (made.events[0]?.payload.checkIn as CheckIn).id;
+    e.command("checkin.remove", { checkInId: id });
+    const view = () => e.record.view((state) => state.checkInSourceRemoved("openclaw:morning"));
+    expect(view()).toBe(true);
+    e.command("checkin.restore", { checkInId: id });
+    expect(view()).toBe(false);
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: false, pausedReason: "imported" });
+  });
+
+  it("a pause Undo puts back keeps an imported one's reason; any other pause is the person's", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    e.command("checkin.disable", { checkInId: id, pausedReason: "imported" });
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: false, pausedReason: "imported" });
+    e.command("checkin.enable", { checkInId: id });
+    e.command("checkin.disable", { checkInId: id, pausedReason: "bot-removed" });
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: false, pausedReason: "person" });
+  });
+});
+
+describe("an Undo of a routine's pause, resume or delete, and only that", () => {
+  /** The id a pause, resume, delete or put-back made, which its Undo names. */
+  const made = (result: ReturnType<Engine["command"]>) => {
+    expect(result.receipt.error).toBeNull();
+    expect(result.receipt.made).toHaveLength(1);
+    return result.receipt.made[0]!;
+  };
+
+  it("undoes its own pause, and does nothing once another window resumed and paused it again", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    // Its own pause, undone at once: on again.
+    const pause = made(e.command("checkin.disable", { checkInId: id }));
+    made(e.command("checkin.enable", { checkInId: id, ifChange: pause }));
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: true });
+    // Paused here, then resumed and paused again in another window: the same state come back is
+    // that window's pause, which this Undo leaves alone.
+    const mine = made(e.command("checkin.disable", { checkInId: id }));
+    made(e.command("checkin.enable", { checkInId: id }));
+    made(e.command("checkin.disable", { checkInId: id }));
+    const undo = e.command("checkin.enable", { checkInId: id, ifChange: mine });
+    expect(undo.receipt.error).toBeNull();
+    expect(undo.receipt.made).toEqual([]);
+    expect(undo.events).toEqual([]);
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: false, pausedReason: "person" });
+  });
+
+  it("undoes its own resume, and does nothing once another window paused and resumed it", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    made(e.command("checkin.disable", { checkInId: id }));
+    const mine = made(e.command("checkin.enable", { checkInId: id }));
+    made(e.command("checkin.disable", { checkInId: id }));
+    made(e.command("checkin.enable", { checkInId: id }));
+    expect(e.command("checkin.disable", { checkInId: id, ifChange: mine }).events).toEqual([]);
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: true });
+    // One that names a change no write made does nothing either.
+    expect(e.command("checkin.disable", { checkInId: id, ifChange: "" }).events).toEqual([]);
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: true });
+  });
+
+  it("does nothing once another window edited the paused routine, so it never starts words not approved", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    const mine = made(e.command("checkin.disable", { checkInId: id }));
+    expect(
+      e.command("checkin.update", { checkInId: id, name: "New words", text: "Use the new list." })
+        .receipt.error,
+    ).toBeNull();
+    const undo = e.command("checkin.enable", { checkInId: id, ifChange: mine });
+    expect(undo.receipt.error).toBeNull();
+    expect(undo.events).toEqual([]);
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: false, text: "Use the new list." });
+  });
+
+  it("undoes its own delete, and can't put back another window's delete after it was put back", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    const mine = made(e.command("checkin.remove", { checkInId: id }));
+    e.clock.set(T0 + 200);
+    made(e.command("checkin.restore", { checkInId: id }));
+    e.clock.set(T0 + 500);
+    const theirs = made(e.command("checkin.remove", { checkInId: id }));
+    e.clock.set(T0 + 1000);
+    const undo = e.command("checkin.restore", { checkInId: id, ifChange: mine });
+    expect(undo.receipt.error).toBeNull();
+    expect(undo.events).toEqual([]);
+    expect(checkIn(e.record, id)).toBeUndefined();
+    // That window's own Undo still puts it back.
+    made(e.command("checkin.restore", { checkInId: id, ifChange: theirs }));
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: true });
+  });
+
+  it("puts back its own delete when nothing changed it since", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    const mine = made(e.command("checkin.remove", { checkInId: id }));
+    made(e.command("checkin.restore", { checkInId: id, ifChange: mine }));
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: true });
+  });
+
+  it("hides a deleted routine's own runs until it is put back, sent ones and pages too", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    e.command("checkin.run", { checkInId: id });
+    const [run] = runs(e.record, id);
+    expect(run).toBeDefined();
+    e.command("checkin.remove", { checkInId: id });
+    expect(runs(e.record, id)).toEqual([]);
+    expect(page(e.record, "checkin.runs", { checkInId: id, sentOnly: true })).toEqual({
+      runs: [],
+      next: null,
+    });
+    expect(
+      read(e.record, "checkin.runs", {
+        checkInId: id,
+        after: { at: run!.firedAt, id: run!.id },
+      }),
+    ).toEqual({ refused: "That run is not in the routine." });
+    e.command("checkin.restore", { checkInId: id });
+    expect(runs(e.record, id)).toHaveLength(1);
+  });
+
+  it("refuses a put-back past its hour before the scheduler has purged it, and after a restart", () => {
+    const path = recordPath();
+    const e = engine(path);
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    e.command("checkin.remove", { checkInId: id });
+    e.clock.set(T0 + HOUR + 1000);
+    expect(e.command("checkin.restore", { checkInId: id }).receipt.error).toBe(
+      "That routine can't be put back.",
+    );
+    // Opened again on the same record, with no tick between: still refused.
+    e.record.close();
+    const again = engine(path);
+    const restore = again.record.commit({
+      id: "person-after-restart",
+      kind: "checkin.restore",
+      payload: { checkInId: id },
+      at: T0 + HOUR + 2000,
+    });
+    expect(restore.receipt.error).toBe("That routine can't be put back.");
+  });
+
+  it("puts back one whose bot was removed stopped, and starts it again with the bot", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + MINUTE });
+    e.command("checkin.remove", { checkInId: id });
+    e.bot("remove");
+    expect(e.command("checkin.restore", { checkInId: id }).receipt.error).toBeNull();
+    expect(checkIn(e.record, id)).toMatchObject({
+      enabled: false,
+      pausedReason: "bot-removed",
+      nextRunAt: null,
+    });
+    e.clock.set(T0 + MINUTE);
+    e.scheduler.tick();
+    expect(runs(e.record, id)).toEqual([]);
+    // Back with its bot, on again from now.
+    e.clock.set(T0 + 2 * MINUTE);
+    e.bot("restore");
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: true, pausedReason: null });
+  });
+
+  it("put back after its bot came back, one its bot's removal paused starts again", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + MINUTE });
+    // Paused by its bot's removal, then deleted; the bot comes back while it is deleted.
+    e.bot("remove");
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: false, pausedReason: "bot-removed" });
+    e.command("checkin.remove", { checkInId: id });
+    e.bot("restore");
+    e.clock.set(T0 + 2 * MINUTE);
+    expect(e.command("checkin.restore", { checkInId: id }).receipt.error).toBeNull();
+    expect(checkIn(e.record, id)).toMatchObject({
+      enabled: true,
+      pausedReason: null,
+      nextRunAt: T0 + MINUTE + HOUR,
+    });
+  });
+
+  it("put back while its bot is still removed, one its bot's removal paused starts with the bot", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + MINUTE });
+    e.bot("remove");
+    e.command("checkin.remove", { checkInId: id });
+    e.command("checkin.restore", { checkInId: id });
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: false, pausedReason: "bot-removed" });
+    e.clock.set(T0 + 2 * MINUTE);
+    e.bot("restore");
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: true, pausedReason: null });
+  });
+
+  describe("a routine and its bot, deleted and put back in any order", () => {
+    type Step = "delete" | "remove bot" | "restore routine" | "restore bot";
+    const orders: Step[][] = [
+      ["delete", "remove bot", "restore routine", "restore bot"],
+      ["delete", "remove bot", "restore bot", "restore routine"],
+      ["remove bot", "delete", "restore routine", "restore bot"],
+      ["remove bot", "delete", "restore bot", "restore routine"],
+    ];
+    const run = (e: Engine, id: string, steps: Step[]) => {
+      for (const step of steps) {
+        e.clock.set(e.clock.now() + MINUTE);
+        if (step === "delete") e.command("checkin.remove", { checkInId: id });
+        else if (step === "restore routine") {
+          expect(e.command("checkin.restore", { checkInId: id }).receipt.error).toBeNull();
+          // Back with its bot still removed: shown paused, nothing due and nothing run.
+          if (steps.indexOf("restore bot") > steps.indexOf("restore routine")) {
+            expect(checkIn(e.record, id)?.nextRunAt).toBeNull();
+            e.clock.set(e.clock.now() + 2 * HOUR);
+            expect(e.scheduler.tick()).toBe(0);
+            expect(runs(e.record, id)).toEqual([]);
+          }
+        } else e.bot(step === "remove bot" ? "remove" : "restore");
+      }
+    };
+
+    for (const steps of orders)
+      it(`one the person had on runs again once both are back: ${steps.join(", ")}`, () => {
+        const e = engine();
+        const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + MINUTE });
+        run(e, id, steps);
+        const back = checkIn(e.record, id);
+        expect(back).toMatchObject({ enabled: true, pausedReason: null });
+        expect(back?.nextRunAt).toBeGreaterThan(e.clock.now());
+      });
+
+    for (const steps of orders)
+      it(`one the person paused keeps their pause: ${steps.join(", ")}`, () => {
+        const e = engine();
+        const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + MINUTE });
+        e.command("checkin.disable", { checkInId: id });
+        run(e, id, steps);
+        expect(checkIn(e.record, id)).toMatchObject({
+          enabled: false,
+          pausedReason: "person",
+          nextRunAt: null,
+        });
+      });
+  });
+
+  it("refuses to put back one the bot scheduled while the bot holds as many as it may", () => {
+    const e = engine();
+    const taskId = String(
+      e.command("task.create", { botId: "bot-1", title: "Plan" }).events[0]?.taskId,
+    );
+    let tools = 0;
+    const schedule = () =>
+      e.record.commit({
+        id: `effect:tool:${++tools}`,
+        kind: "checkin.schedule",
+        payload: {
+          botId: "bot-1",
+          taskId,
+          text: "Look again.",
+          schedule: { kind: "every", ms: HOUR },
+          target: "one-task",
+        },
+        at: e.clock.now(),
+      });
+    for (let each = 0; each < 10; each += 1) expect(schedule().receipt.error).toBeNull();
+    expect(schedule().receipt.error).not.toBeNull();
+    const id = list(e.record)[0]!.id;
+    e.command("checkin.remove", { checkInId: id });
+    expect(schedule().receipt.error).toBeNull();
+    const undo = e.command("checkin.restore", { checkInId: id });
+    expect(undo.receipt.error).toBe("Bot has already set up 10 routines, the most it can.");
+    const mine = list(e.record).filter((each) => each.madeBy === "bot");
+    expect(mine).toHaveLength(10);
+    expect(mine.every((each) => each.enabled)).toBe(true);
+    expect(mine.map((each) => each.id)).not.toContain(id);
+    // Once one of the ten goes, it can be put back.
+    e.command("checkin.remove", { checkInId: mine[0]!.id });
+    expect(e.command("checkin.restore", { checkInId: id }).receipt.error).toBeNull();
   });
 });
 
