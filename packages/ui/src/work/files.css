@@ -353,10 +353,13 @@
   margin: 0 0 4px;
 }
 
+/* The name's box reaches 6px past its words each side, and a margin as wide pulls it back, so the
+   words stay where they are and its focus ring has room around them. */
 .files-head h3 {
   flex: 1;
   min-width: 0;
-  margin: 0;
+  margin: 0 -6px;
+  padding: 0 6px;
   overflow: hidden;
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
@@ -382,6 +385,12 @@
   box-shadow:
     0 0 0 2px var(--bg),
     0 0 0 4px var(--ring, var(--accent-line));
+}
+
+/* Back stays over the name's widened box, so all of it takes the press. */
+.files-head > .icon-button:first-child {
+  position: relative;
+  z-index: 1;
 }
 
 .files-head .icon-button[data-variant="quiet"] {
@@ -1252,7 +1261,7 @@
 }
 
 .artifact-reader .files-head h3 {
-  margin-right: 2px;
+  margin-right: -4px;
 }
 
 /* The head's "More": the actions the room doesn't hold (#1370, head-fold.ts). */
@@ -1276,7 +1285,8 @@
 
 /* The name keeps a readable width however little room the head has (head-fold.ts NAME_MIN). */
 .artifact-reader .files-head h3 {
-  min-width: 120px;
+  /* 120px of words (NAME_MIN), past the 6px each side its ring has. */
+  min-width: calc(120px + 12px);
 }
 
 /* A PDF's viewer (#1370): one scroll of the pages, filling the pane's height, with the page you

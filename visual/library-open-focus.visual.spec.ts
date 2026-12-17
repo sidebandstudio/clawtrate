@@ -33,7 +33,13 @@ test.describe("opening a file in the Library", () => {
     await openFixture(page, `${FILES}&files=loaded`);
     await openRow(page, "disk-2026-11-16.md");
     await expect(preview(page)).toBeFocused();
-    await expect(preview(page)).toHaveAccessibleName("disk-2026-11-16.md, preview");
+    // A region named by the file's name in the head.
+    await expect(preview(page)).toHaveRole("region");
+    await expect(preview(page)).toHaveAccessibleName("disk-2026-11-16.md");
+    const heading = filesPanel(page).getByRole("heading", { name: "disk-2026-11-16.md" });
+    expect(await preview(page).getAttribute("aria-labelledby")).toBe(
+      await heading.getAttribute("id"),
+    );
     const name = filesPanel(page).getByRole("heading", { name: "disk-2026-11-16.md" });
     await expect(name).not.toBeFocused();
     const drawn = await ring(preview(page));
@@ -73,6 +79,14 @@ test.describe("opening a file in the Library", () => {
     await expect(handed).toHaveAttribute("data-state", "content");
     await expect(handed.locator(".reader-body")).toBeFocused();
     await expect(handed.getByRole("heading", { name: "disk-report.md" })).not.toBeFocused();
+    // Its head is tight (2px between Back and the name): Back still takes a press on its edge.
+    const back = handed.locator(".files-head > .icon-button").first();
+    const edge = (await back.boundingBox())!;
+    const over = await page.evaluate(
+      ([x, y]) => document.elementFromPoint(x!, y!)?.closest(".files-head > .icon-button") !== null,
+      [edge.x + edge.width - 1, edge.y + edge.height / 2],
+    );
+    expect(over).toBe(true);
   });
 
   test("from a step's Open in the Work pane: the preview has focus, never the file's name", async ({
@@ -135,5 +149,33 @@ test.describe("opening a file in the Library", () => {
       return shadow;
     });
     expect(drawn.shadow).toBe(field);
+    // Room around the words, the words where they were, and the whole ring inside the head.
+    const room = await name.evaluate((node) => {
+      const style = getComputedStyle(node);
+      const head = node.parentElement!.getBoundingClientRect();
+      const box = node.getBoundingClientRect();
+      const back = node.parentElement!.querySelector(".icon-button")!.getBoundingClientRect();
+      return {
+        padding: style.paddingLeft,
+        margin: style.marginLeft,
+        ringLeft: box.left - 4,
+        ringRight: box.right + 4,
+        headLeft: head.left,
+        headRight: head.right,
+        backRight: back.right,
+      };
+    });
+    expect(room).toMatchObject({ padding: "6px", margin: "-6px" });
+    expect(room.ringLeft).toBeGreaterThanOrEqual(room.headLeft);
+    expect(room.ringRight).toBeLessThanOrEqual(room.headRight);
+    expect(room.ringLeft).toBeGreaterThan(room.backRight - 6);
+    // Back keeps every press, its edge beside the name included.
+    const back = filesPanel(page).locator(".files-head > .icon-button").first();
+    const edge = (await back.boundingBox())!;
+    const hit = await page.evaluate(
+      ([x, y]) => document.elementFromPoint(x!, y!)?.closest(".icon-button") !== null,
+      [edge.x + edge.width - 1, edge.y + edge.height / 2],
+    );
+    expect(hit).toBe(true);
   });
 });

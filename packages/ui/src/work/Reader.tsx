@@ -18,7 +18,7 @@ import {
   type TaskFileList,
   type Transcript,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { selectContents } from "../clipboard.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { clockTime, machineName, stampTime } from "../format.ts";
@@ -127,6 +127,8 @@ export function Reader({
   const engine = bridge.getState().connection.engine === true;
   const listed = list?.files.find((file) => file.path === source.path);
   const name = source.name ?? (engine ? listed?.name : undefined) ?? nameOf(source.path);
+  /** The file's name in the head, which names its preview: "<name>, region". */
+  const nameId = `reader-name-${useId()}`;
   // On the engine a changed file outside the bot's folder is never read.
   const outside = engine && source.kind === "task" && source.folder === null;
   const [shown, setShown] = useState<Shown | null>(null);
@@ -415,7 +417,7 @@ export function Reader({
         >
           <BackIcon />
         </button>
-        <h3 tabIndex={-1} ref={headingRef} title={name}>
+        <h3 id={nameId} tabIndex={-1} ref={headingRef} title={name}>
           {name}
         </h3>
         {pdfControls.includes("page") && <span className="pdf-where-slot" ref={setSlot} />}
@@ -547,7 +549,13 @@ export function Reader({
         </div>
       )}
       {pdfShown && (
-        <div className="reader-body" ref={bodyRef} tabIndex={0} aria-label={`${name}, content`}>
+        <div
+          className="reader-body"
+          ref={bodyRef}
+          tabIndex={0}
+          role="region"
+          aria-labelledby={nameId}
+        >
           {/* Keyed by its content: a new version of the file, read while it is open, is a new viewer
               that keeps its place for that version, as a file opened afresh does. */}
           <ArtifactBodyView
@@ -566,7 +574,8 @@ export function Reader({
           className="reader-body"
           ref={bodyRef}
           tabIndex={0}
-          aria-label={`${name}, ${current === "changes" ? "changes" : current === "preview" ? "preview" : "content"}`}
+          role="region"
+          aria-labelledby={nameId}
         >
           {current === "changes" && source.kind === "task" ? (
             <ChangesView

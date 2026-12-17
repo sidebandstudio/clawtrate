@@ -129,32 +129,33 @@
     - button "Previous file"
     - text: File 5 of 8
     - button "Next file"
-    - group "Page 1 of 2":
-      - 'heading "Shade and Spores: How Ferns Hold the Forest Floor" [level=1]'
-      - paragraph: Mara Quill
-      - paragraph: "Field Ecology 204: Forest Understory"
-      - paragraph: Professor D. Okafor
-      - paragraph: October 14, 2026
-      - paragraph: "On the north slope of the ravine, where the canopy closes by late May, ferns are often the only green below knee height. They are easy to pass over as filler, yet the ground they cover behaves differently from the bare ground beside it: it holds water longer after rain, it loses less soil in a storm, and it shelters seedlings that would otherwise dry out within a week."
-      - paragraph:
-        - text: This essay argues that ferns do quiet structural work in a shaded forest. Drawing on three seasons of plot counts and on published studies of understory cover, it shows how a fern layer slows runoff, how its litter feeds the soil, and why its loss after a dry summer is
-        - emphasis: felt
-        - text: far more widely than the ferns themselves.
-      - paragraph: The plots were laid out in pairs, one inside a stand of ferns and one on open ground a few metres away, so that slope, light and soil were as close to the same as the site allowed.
-    - group "Page 2 of 2":
-      - heading "References" [level=1]:
-        - strong: References
-      - paragraph:
-        - text: Brennan, L., & Sato, K. (2021). Understory cover and soil moisture after summer storms in temperate ravines.
-        - emphasis: Journal of Forest Floor Studies, 14
-        - text: (3), 211–229.
-      - paragraph:
-        - text: Hollis, M. (2019).
-        - emphasis: "Shade and spores: A field guide to woodland ferns"
-        - text: (2nd ed.). Northfield Press.
-      - paragraph:
-        - text: Okafor, D., Lind, P., & Varga, E. (2024). Litter fall and nutrient return under fern canopies over three growing seasons.
-        - emphasis: Ecology of the Understory, 9
-        - text: ", 45–63."
+    - region "fern-essay.docx":
+      - group "Page 1 of 2":
+        - 'heading "Shade and Spores: How Ferns Hold the Forest Floor" [level=1]'
+        - paragraph: Mara Quill
+        - paragraph: "Field Ecology 204: Forest Understory"
+        - paragraph: Professor D. Okafor
+        - paragraph: October 14, 2026
+        - paragraph: "On the north slope of the ravine, where the canopy closes by late May, ferns are often the only green below knee height. They are easy to pass over as filler, yet the ground they cover behaves differently from the bare ground beside it: it holds water longer after rain, it loses less soil in a storm, and it shelters seedlings that would otherwise dry out within a week."
+        - paragraph:
+          - text: This essay argues that ferns do quiet structural work in a shaded forest. Drawing on three seasons of plot counts and on published studies of understory cover, it shows how a fern layer slows runoff, how its litter feeds the soil, and why its loss after a dry summer is
+          - emphasis: felt
+          - text: far more widely than the ferns themselves.
+        - paragraph: The plots were laid out in pairs, one inside a stand of ferns and one on open ground a few metres away, so that slope, light and soil were as close to the same as the site allowed.
+      - group "Page 2 of 2":
+        - heading "References" [level=1]:
+          - strong: References
+        - paragraph:
+          - text: Brennan, L., & Sato, K. (2021). Understory cover and soil moisture after summer storms in temperate ravines.
+          - emphasis: Journal of Forest Floor Studies, 14
+          - text: (3), 211–229.
+        - paragraph:
+          - text: Hollis, M. (2019).
+          - emphasis: "Shade and spores: A field guide to woodland ferns"
+          - text: (2nd ed.). Northfield Press.
+        - paragraph:
+          - text: Okafor, D., Lind, P., & Varga, E. (2024). Litter fall and nutrient return under fern canopies over three growing seasons.
+          - emphasis: Ecology of the Understory, 9
+          - text: ", 45–63."
   - status
 - status

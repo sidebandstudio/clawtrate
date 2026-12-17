@@ -769,6 +769,8 @@ export function ArtifactView({
 }) {
   const name = file.name;
   const factsId = `artifact-facts-${useId()}`;
+  /** The file's name in the head, which names its preview: "<name>, region". */
+  const nameId = `artifact-name-${useId()}`;
   const content = phase.status === "content" ? phase : null;
   // The head's width, so its actions fold into More as room runs out (`head-fold.ts`).
   const [headWidth, setHeadWidth] = useState<number | null>(null);
@@ -938,7 +940,7 @@ export function ArtifactView({
             >
               <BackIcon />
             </button>
-            <h3 tabIndex={-1} ref={headingRef} title={name}>
+            <h3 id={nameId} tabIndex={-1} ref={headingRef} title={name}>
               {name}
             </h3>
             <InfoTip id={factsId} about={name} describes={false} />
@@ -1022,7 +1024,9 @@ export function ArtifactView({
           ref={bodyRef}
           hidden={compare !== null}
           tabIndex={0}
-          aria-label={`${name}, ${hasViews(content) && view === "preview" ? "preview" : "content"}`}
+          role="region"
+          // Named by the file's name in the head; the reading view draws no head, so its own.
+          {...(reading ? { "aria-label": name } : { "aria-labelledby": nameId })}
         >
           <ArtifactBodyView
             phase={content}
