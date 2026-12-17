@@ -26,7 +26,8 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { askControl, type ControlAnswer } from "../src/control.ts";
+import { askControl, type ControlAnswer, type ControlRequest } from "../src/control.ts";
+import { askWindowsControl } from "../src/control-windows.ts";
 import { HomeInUseError } from "../src/home.ts";
 import {
   isOwnCopy,
@@ -144,16 +145,61 @@ const heldTo = (port: number) => ({
   fixedPort: { fallback: port, free: () => Promise.resolve(true) },
 });
 
-const status = (home: string): Promise<ControlAnswer> =>
-  askControl(home, { request: "status" }, platform).catch(() => ({ ok: false, reason: "none" }));
+/** Asks the home's control channel: `control.json` on Windows, the control socket elsewhere. */
+const ask = (home: string, request: ControlRequest): Promise<ControlAnswer> =>
+  platform === "win32" ? askWindowsControl(home, request) : askControl(home, request, platform);
 
-/** Asks the home's control socket until its status has `reason`, which comes after IO, not time. */
+const status = (home: string): Promise<ControlAnswer> =>
+  ask(home, { request: "status" }).catch(() => ({ ok: false, reason: "none" }));
+
+/**
+ * Asks the home's control channel until its status has `reason`, which comes after IO, not time.
+ * It stops asking once the test has ended, so one that timed out leaves nothing asking.
+ */
 async function until(home: string, reason: string): Promise<ControlAnswer> {
-  for (;;) {
-    const said = await status(home);
+  let ended = false;
+  onTestFinished(() => void (ended = true));
+  let said: ControlAnswer = { ok: false, reason: "none" };
+  while (!ended) {
+    said = await status(home);
     if (!said.ok && said.reason === reason) return said;
     await new Promise((resolve) => setImmediate(resolve));
   }
+  throw new Error(`The engine never said ${reason}; it last said ${JSON.stringify(said)}.`);
+}
+
+/**
+ * A clock of the test's, and a wait until a start is waiting out its closed time on it. On Windows
+ * the channel answers once Windows PowerShell has put the control file in place, which can be
+ * before the start goes on to wait on the clock, and a clock moved on before then leaves the start
+ * waiting past the test. A connection's deadline on the channel is as long; its request cancels it.
+ */
+function closedClock() {
+  const clock = manualClock();
+  const { after } = clock;
+  const pending = new Set<object>();
+  clock.after = (ms, fn) => {
+    if (ms !== CLOSED_MS) return after(ms, fn);
+    const wait = {};
+    pending.add(wait);
+    const cancel = after(ms, () => {
+      pending.delete(wait);
+      fn();
+    });
+    return () => {
+      pending.delete(wait);
+      cancel();
+    };
+  };
+  const waiting = async (): Promise<void> => {
+    let ended = false;
+    onTestFinished(() => void (ended = true));
+    while (pending.size === 0) {
+      if (ended) throw new Error("The start never began to wait out its closed time.");
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  return { clock, waiting };
 }
 
 /** Whether a connection to `port` is ended by the other side with nothing said. */
@@ -172,6 +218,11 @@ async function killedAt(home: string, mode: "settling" | "marked"): Promise<void
     stdio: ["ignore", "pipe", "inherit"],
   });
   const ended = new Promise((resolve) => child.once("exit", resolve));
+  // A test that ends first, failed or timed out, ends the child too, which would stay ten minutes.
+  onTestFinished(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    return ended.then(() => {});
+  });
   if (mode === "marked") {
     await new Promise<void>((resolve) => {
       let said = "";
@@ -200,7 +251,7 @@ function backAt(home: string, options: StartOpen): "restored" {
 describe("a start that migrates", () => {
   it("stays closed with only its status answered, and opens five seconds on with the mark", async () => {
     const { home, record } = oldHome();
-    const clock = manualClock();
+    const { clock, waiting } = closedClock();
     const port = await freePort();
     let opened = false;
     const starting = startEngine(options(home, { clock, port })).then((engine) => {
@@ -214,6 +265,7 @@ describe("a start that migrates", () => {
       version: "2.0.0",
       schema: SCHEMA_VERSION,
     });
+    await waiting();
     // Nothing but its status: no code is made, sharing and the tunnel are left alone.
     for (const request of [
       { request: "code", host: null },
@@ -221,7 +273,7 @@ describe("a start that migrates", () => {
       { request: "tunnel-on" },
       { request: "lan-on" },
     ] as const) {
-      expect(await askControl(home, request, platform)).toEqual({ ok: false, reason: "starting" });
+      expect(await ask(home, request)).toEqual({ ok: false, reason: "starting" });
     }
     // Its port is bound, and every app is turned away.
     expect(await refused(port)).toBe(true);
@@ -276,7 +328,7 @@ describe("a start that migrates", () => {
       reads: SCHEMA_VERSION,
       detail: expect.stringContaining(`${port}`),
     });
-    expect(await askControl(home, { request: "code", host: null }, platform)).toEqual({
+    expect(await ask(home, { request: "code", host: null })).toEqual({
       ok: false,
       reason: "starting",
     });
@@ -312,9 +364,10 @@ describe("a start that migrates", () => {
     expect(rowsAt(record)).toEqual(before);
     // Its service restarting it, as `service install` does, tries again: the port free now, it
     // migrates, stays closed, and opens.
-    const clock = manualClock();
+    const { clock, waiting } = closedClock();
     const again = startEngine(options(home, { clock, ...heldTo(port), runsOnItsOwn: true }));
     await until(home, "settling");
+    await waiting();
     expect((await status(home)).reason).toBe("settling");
     out.length = 0;
     expect(await runStatus(asked)).toBe(1);
@@ -380,9 +433,10 @@ describe("a port only suggested", () => {
     const port = await freePort();
     await new Promise<void>((resolve) => taken.listen(port, "127.0.0.1", resolve));
     onTestFinished(() => new Promise<void>((resolve) => taken.close(() => resolve())));
-    const clock = manualClock();
+    const { clock, waiting } = closedClock();
     const starting = startEngine(options(home, { clock, port }));
     await until(home, "settling");
+    await waiting();
     expect(readAttempt(home)?.failures).toBe(1);
     clock.advance(CLOSED_MS);
     const engine = await starting;
@@ -413,9 +467,10 @@ describe("a start killed before it opened", () => {
     const { home, record } = oldHome();
     await killedAt(home, "settling");
     const first = readAttempt(home)!;
-    const clock = manualClock();
+    const { clock, waiting } = closedClock();
     const starting = startEngine(options(home, { clock }));
     await until(home, "settling");
+    await waiting();
     expect(readAttempt(home)).toEqual({ ...first, failures: 2 });
     clock.advance(CLOSED_MS);
     const engine = await starting;
