@@ -308,6 +308,17 @@ export function savedThemesText(themes: readonly Theme[], previous: string | nul
     // Only retain fields from storage, never from an import. The designer mark belongs to
     // this build, including its absence. A newer look can have additional choices.
     const { designed: _designed, ...other } = old;
+    // Undo can remove artwork settings that were absent before a refinement.
+    // Preserve fields this build cannot read, but don't revive the ones it removed.
+    const known = themeSettings(old, "read");
+    for (const key of Object.keys(known)) {
+      if (!Object.hasOwn(current, key)) delete other[key];
+    }
+    if (known.look && !current.look && isRecord(old.look)) {
+      const extra = { ...old.look };
+      for (const key of Object.keys(known.look)) delete extra[key];
+      if (Object.keys(extra).length) other.look = extra;
+    }
     const merged = { ...other, ...current };
     if (current.look && isRecord(old.look)) merged.look = { ...old.look, ...current.look };
     return merged;

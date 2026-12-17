@@ -3,6 +3,7 @@
 // readable, naming a theme apart from the others, and saving are the store's.
 
 import type { Theme } from "../themes.ts";
+import type { ThemeSettings } from "../theme-settings.ts";
 import type { ArtContrast } from "../art-contrast.ts";
 
 /** One appearance's six colours, each `#rrggbb` as the designer wrote it. */
@@ -17,7 +18,12 @@ export type ThemeColours = {
 };
 
 /** A theme the designer read from an answer, or the one in use, for a question that refines it. */
-export type DesignedTheme = { name: string; light: ThemeColours; dark: ThemeColours };
+export type DesignedTheme = {
+  artwork?: ThemeSettings;
+  name: string;
+  light: ThemeColours;
+  dark: ThemeColours;
+};
 
 /** A theme the store has saved and put in use. */
 export type KeptTheme = {
@@ -35,7 +41,9 @@ export type KeptTheme = {
 };
 
 /** A theme picked in the gallery or a mode chosen, which Undo puts back. */
-export type HostPick = { kind: "theme" | "mode" | "extended" };
+export type HostPick = { kind: "theme" | "mode" | "extended" | "adjust" };
+
+export const SELECTION_CHANGED = "The selection changed. I kept your latest theme.";
 
 export interface ThemeDesignerHost {
   /** The theme in use now, on the appearance shown, as six colours for each appearance. */
@@ -50,6 +58,15 @@ export interface ThemeDesignerHost {
   /** Check the painted palette on both appearances for this turn's inspection. */
   checkContrast?(id?: string): boolean;
   hasWallpaper?(): boolean;
+  picture?(): { id: string; generated: boolean } | undefined;
+  illustrationPreview?(id: string, source?: Theme): Promise<string>;
+  prepareArtwork?(
+    theme: DesignedTheme,
+    url: string,
+    active: () => boolean,
+    saving: () => void,
+    source?: Theme,
+  ): Promise<ThemeSettings>;
   /** The picture stays on this device. Commit only while its draft is still current. */
   wallpaper?(
     url: string,

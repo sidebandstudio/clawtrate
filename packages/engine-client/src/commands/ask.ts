@@ -11,23 +11,26 @@ import type { Handlers } from "../session.ts";
 export const ASK_COMMANDS = {
   // The engine's refusal is its plain words for the screen: the one other way a question ends.
   async askAgent(
-    { subscription, model, effort, prompt, schema, wait, images },
+    { subscription, model, effort, prompt, schema, wait, images, illustration },
     { client, imageOffers },
   ): Promise<AgentAskEnd> {
-    if (images) {
+    if (images || illustration) {
       const offer = imageOffers.get(subscription);
       if (
         !offer ||
+        (illustration && offer.illustration !== true) ||
         offer.connectedAt !== client.state.connection.connectedAt ||
         !client.subscriptions()?.some((row) => row.id === subscription && row.agent === offer.agent)
       )
         return {
           kind: "unsupported",
-          refused:
-            "This subscription can’t receive image references. Choose another model or remove the images.",
+          refused: illustration
+            ? "This subscription doesn't offer illustrations."
+            : "This subscription can’t receive image references. Choose another model or remove the images.",
         };
     }
     const payload = {
+      ...(illustration ? { illustration: true } : {}),
       ...(images ? { images } : {}),
       subscription,
       model,
@@ -67,7 +70,12 @@ export const ASK_COMMANDS = {
     imageOffers.clear();
     for (const { id, agent } of rows ?? []) {
       if (!subscriptions.includes(id)) continue;
-      if (asks?.[agent]?.images === true) imageOffers.set(id, { agent, connectedAt });
+      if (asks?.[agent]?.images === true)
+        imageOffers.set(id, {
+          agent,
+          connectedAt,
+          ...(asks[agent].illustration ? { illustration: true as const } : {}),
+        });
       const models = subscriptionModels({ agent, subscription: id }, rows);
       if (models !== null) ownModels[id] = models;
     }

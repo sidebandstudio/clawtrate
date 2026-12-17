@@ -6,6 +6,7 @@ import type { Theme } from "./themes.ts";
 // Bump the version when changing the drawing or how the surfaces are composed.
 export const fills = {
   pane: { quiet: 0.8, balanced: 0.46, vivid: 0.18 },
+  paper: 0.05,
   bubble: 0.94,
   composer: 0.98,
 } as const;

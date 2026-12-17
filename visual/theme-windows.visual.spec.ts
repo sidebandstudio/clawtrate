@@ -209,6 +209,13 @@ test.describe("F-786: two windows on one device", () => {
     const settings = await appearance(page);
     const count = settings.getByRole("button", { name: "Saved themes" });
     await expect(count).toHaveText("200 saved");
+    const visibleArt = settings.locator(".ap-postcard canvas");
+    await expect(visibleArt.first()).toBeVisible();
+    expect(await visibleArt.count()).toBeLessThan(40);
+    const last = settings.getByRole("button", { name: "Use Sky 200", exact: true });
+    await last.scrollIntoViewIfNeeded();
+    await expect(last.locator("canvas")).toHaveAttribute("data-scene", "aurora");
+    expect(await visibleArt.count()).toBeLessThan(40);
     const card = page.getByRole("region", { name: "Studio", exact: true });
     const box = card.getByRole("textbox", { name: "Describe a theme" });
     await box.fill("blue and gold");
@@ -255,7 +262,7 @@ test.describe("F-786: two windows on one device", () => {
     await expect(blocked).toBeVisible();
     await act(page, "Sky 3", "Delete theme");
     await blocked.getByRole("button", { name: "Undo" }).click();
-    await expect(settings.getByRole("button", { name: "Sky 1", exact: true })).toBeVisible();
+    await expect(settings.getByRole("button", { name: "Use Sky 1", exact: true })).toBeVisible();
     await expect(count).toHaveText("200 saved");
   });
 });

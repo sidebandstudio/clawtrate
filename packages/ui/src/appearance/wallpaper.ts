@@ -1,5 +1,5 @@
 import { artStrength, chooseArtContrast, type ArtContrast } from "./art-contrast.ts";
-import { contrastOf, luminanceOf, rgbOf, type Rgb, type Mode } from "./colour.ts";
+import { contrastOf, mix, luminanceOf, rgbOf, type Rgb, type Mode } from "./colour.ts";
 import {
   drawPicture,
   encodeWallpaper,
@@ -10,6 +10,7 @@ import {
 } from "./designer/picture.ts";
 import { themeTokens } from "./paint.ts";
 import { FILE_LIMIT, readThemeFile, themeFileText, THEME_FILE_LINES } from "./theme-file.ts";
+import { DEFAULT_LOOK, LOOK, type Look } from "./theme-settings.ts";
 import type { Theme } from "./themes.ts";
 import { getPicture, pictureId, putPicture } from "./wallpaper-storage.ts";
 
@@ -20,7 +21,7 @@ export const RENDER_ERROR =
   "Studio couldn't render this wallpaper. Your theme is unchanged. Try another picture.";
 
 type Paint = Pick<Theme, "light" | "dark" | "look">;
-function photoFile(value: unknown) {
+export function photoFile(value: unknown) {
   if (typeof value !== "string" || value.length > WALLPAPER_LIMIT) throw new Error(UNREADABLE);
   const header = /^data:(image\/(?:png|jpeg));base64,/.exec(value);
   if (!header) throw new Error(UNREADABLE);
@@ -55,7 +56,7 @@ function surface(bg: Rgb, bed: Rgb, through: number, opacity: number, dark: bool
   return { dark, rows, row, worst: luminanceOf(bed) };
 }
 
-function appearance(theme: Paint, mode: Mode) {
+function appearance(theme: Paint, mode: Mode, preview: boolean) {
   const t = themeTokens(theme[mode], mode, "accent");
   const bg = rgbOf(t["--bg-pane"]!);
   const level = luminanceOf(bg);
@@ -80,17 +81,30 @@ function appearance(theme: Paint, mode: Mode) {
     ] as const
   ).map(([key, through, opacity]) => {
     const bed = rgbOf(t[key]!);
-    const measure = (step: ArtContrast) =>
-      surface(bg, bed, through, opacity * artStrength(theme.look, step), dark);
-    const original = measure("original");
-    const quiet = theme.look?.depth === "quiet" ? original : measure("quiet");
-    return { original, quiet, opaque: { worst: luminanceOf(bed) } };
+    // A live preview can pick any of the three strengths. Measure each distinct
+    // blend in the same pass. Normal loads only need the current and quiet levels.
+    const levels = new Map<number, ReturnType<typeof surface>>();
+    const strengths = preview
+      ? LOOK.depth.map((depth) => artStrength({ ...DEFAULT_LOOK, depth }, "original"))
+      : [artStrength(theme.look, "original"), artStrength(theme.look, "quiet")];
+    for (const strength of new Set(strengths))
+      levels.set(strength, surface(bg, bed, through, opacity * strength, dark));
+    const opaque = luminanceOf(bed);
+    const paper =
+      key === "--bg-bubble" ? luminanceOf(rgbOf(mix(t[key]!, t["--accent"]!, 0.05))) : opaque;
+    return { levels, opaque, paper };
   });
-  function readable(step: ArtContrast) {
+  function readable(step: ArtContrast, look: Look | undefined) {
     return (
       solidReadable &&
       surfaces.every((s) => {
-        const { worst } = s[step];
+        const worst =
+          step === "opaque" || look?.finish === "solid"
+            ? s.opaque
+            : look?.finish === "paper"
+              ? s.paper
+              : s.levels.get(artStrength(look, step))!.worst;
+
         return (
           (dark ? (faintest + 0.05) / (worst + 0.05) : (worst + 0.05) / (faintest + 0.05)) >= 4.5
         );
@@ -102,11 +116,9 @@ function appearance(theme: Paint, mode: Mode) {
 
 /** One pass over the entire image, including pixels hidden by today's crop.
  * Keep the actual worst luminance for each strength, surface and appearance. */
-export function checkPixelsOverTheme(theme: Paint, pixels: Uint8ClampedArray) {
-  const modes = [appearance(theme, "light"), appearance(theme, "dark")];
-  const samples = [
-    ...new Set(modes.flatMap((m) => m.surfaces.flatMap((s) => [s.original, s.quiet]))),
-  ];
+function measurePicture(theme: Paint, pixels: Uint8ClampedArray, preview: boolean) {
+  const modes = [appearance(theme, "light", preview), appearance(theme, "dark", preview)];
+  const samples = modes.flatMap((m) => m.surfaces.flatMap((s) => [...s.levels.values()]));
   for (let i = 0; i < pixels.length; i += 4) {
     const r = pixels[i]!,
       g = pixels[i + 1]! + 256,
@@ -118,36 +130,70 @@ export function checkPixelsOverTheme(theme: Paint, pixels: Uint8ClampedArray) {
       sample.worst = sample.dark ? Math.max(sample.worst, lum) : Math.min(sample.worst, lum);
     }
   }
-  return chooseArtContrast((step) => modes.find((m) => !m.readable(step))?.mode);
+  return (look: Look | undefined) =>
+    chooseArtContrast((step) => modes.find((m) => !m.readable(step, look))?.mode);
 }
 
-async function checkDrawing(url: string, theme: Paint) {
-  const pixels = await readPicture(
+export function checkPixelsOverTheme(theme: Paint, pixels: Uint8ClampedArray) {
+  return measurePicture(theme, pixels, false)(theme.look);
+}
+
+async function drawWallpaper(url: string) {
+  return readPicture(
     photoFile(url),
     (image) => {
       if (Math.max(image.width, image.height) > WALLPAPER_EDGE) throw new Error(UNREADABLE);
       const canvas = drawPicture(image, WALLPAPER_EDGE);
-      const data = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
-      canvas.width = canvas.height = 1;
-      return data;
+      const pixels = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
+      return { canvas, pixels };
     },
     PHOTO_PIXELS,
   ).catch(() => {
     throw new Error(RENDER_ERROR);
   });
+}
+
+async function checkDrawing(url: string, theme: Paint) {
+  const { canvas, pixels } = await drawWallpaper(url);
+  canvas.width = canvas.height = 1;
   return checkPixelsOverTheme(theme, pixels);
 }
 
-export async function saveWallpaper(url: string, theme: Paint) {
+export async function saveWallpaper(url: string, theme: Paint, beforeWrite?: () => void) {
   const wallpaperContrast = await checkDrawing(url, theme);
+  beforeWrite?.();
   return { wallpaper: await putPicture(url), wallpaperContrast };
 }
 
 /** Storage is untrusted too. Never pass a missing, changed or unreadable asset to an image. */
-export async function loadWallpaper(id: string, theme: Paint) {
+async function storedPicture(id: string) {
   const url = await getPicture(id).catch(() => undefined);
   if (typeof url !== "string" || url.length > WALLPAPER_LIMIT || pictureId(url) !== id)
     throw new Error(RENDER_ERROR);
+  return url;
+}
+
+/** Previews have no text surfaces from the chat. Check the asset and its decoded
+ * bounds, then keep only a small copy for the card. */
+export async function previewPhoto(id: string, small: boolean) {
+  const url = await storedPicture(id);
+  return readPicture(
+    photoFile(url),
+    (image) => {
+      if (Math.max(image.width, image.height) > WALLPAPER_EDGE) throw new Error(UNREADABLE);
+      return small ? drawPicture(image, 256).toDataURL("image/png") : url;
+    },
+    PHOTO_PIXELS,
+  );
+}
+
+export async function previewWallpaper(id: string, theme: Paint) {
+  const { canvas, pixels } = await drawWallpaper(await storedPicture(id));
+  return { canvas, contrast: measurePicture(theme, pixels, true) };
+}
+
+export async function loadWallpaper(id: string, theme: Paint) {
+  const url = await storedPicture(id);
   return { url, wallpaperContrast: await checkDrawing(url, theme) };
 }
 

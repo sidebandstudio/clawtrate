@@ -6,6 +6,8 @@
 // The canvases are decoration; the words are real text.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { CloseIcon } from "../../icons.tsx";
+import { ScenePreview, usePreviewPhoto } from "../ScenePreview.tsx";
 import type { ThemeColours, ThemeDesignerHost } from "./host.ts";
 import {
   blend,
@@ -231,6 +233,46 @@ function Elapsed({ since, now }: { since: number; now: () => number }) {
   );
 }
 
+function Artwork({ name, photo }: { name: string; photo: string }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const label = `${name} artwork`;
+  return (
+    <>
+      <button
+        type="button"
+        title="View full artwork"
+        aria-label="View full artwork"
+        onClick={() => dialog.current?.showModal()}
+      >
+        <svg
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          fill="none"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M4 9V5q0-1 1-1h4m6 0h4q1 0 1 1v4m0 6v4q0 1-1 1h-4m-6 0H5q-1 0-1-1v-4" />
+        </svg>
+      </button>
+      <dialog
+        className="td-artwork"
+        aria-label={label}
+        ref={dialog}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) event.currentTarget.close();
+        }}
+      >
+        <img alt={label} src={photo} />
+        <button type="button" aria-label="Close artwork" onClick={() => dialog.current?.close()}>
+          <CloseIcon />
+        </button>
+      </dialog>
+    </>
+  );
+}
+
 export function DesignerHeader({
   host,
   designer,
@@ -244,19 +286,29 @@ export function DesignerHeader({
 }) {
   const progress = useSyncExternalStore(record.subscribe, record.get, record.get);
   const shown = () => `${host.mode?.() ?? "dark"} ${host.mark()}`;
-  useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, shown, shown);
+  const selection = useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, shown, shown);
   useEffect(() => record.show(host), [record, host]);
   const quiet = useReducedMotion();
   const [ended, setEnded] = useState(-1);
 
   const mode = host.mode?.() ?? "dark";
-  const theme = host.current();
+  const theme = designer.artwork?.theme ?? host.current();
   const arrived = designer.asking ? null : progress.arrived;
   const phase = designer.asking ? "waiting" : arrived ? "arrived" : "rest";
   const refining = progress.making === "refine";
   const fresh = designer.asking ? !refining : designer.fresh;
   const inUse = useThemeLight(theme[mode]);
-  const moving = !quiet && phase !== "rest" && ended !== progress.run;
+  const source = fresh ? undefined : host.source?.();
+  const preview = designer.artwork ? undefined : source;
+  const photo = usePreviewPhoto(preview?.wallpaper);
+  // Replaying is local to this view. It never starts a question or revives an old answer.
+  const [replay, setReplay] = useState<{ selection: string; fresh: boolean; seed: number }>();
+  const playing =
+    !quiet && phase === "rest" && replay?.selection === selection && replay.fresh === fresh;
+  useEffect(() => {
+    if (replay && !playing) setReplay(undefined);
+  }, [replay, playing]);
+  const moving = playing || (!quiet && phase !== "rest" && ended !== progress.run);
 
   // With no moving light (reduced motion), the reveal lasts as long as it would have moved.
   useEffect(() => {
@@ -270,27 +322,61 @@ export function DesignerHeader({
   }, [arrived, moving, record]);
 
   const scope = designer.asking
-    ? statusOf(progress.making, host.extended?.())
+    ? (designer.artwork?.line ?? statusOf(progress.making, host.extended?.()))
     : fresh
       ? null
       : CURRENT_THEME;
-  const title = fresh ? NEW_THEME : theme.name;
-  const swatches = arrived ? swatchesOf(theme, mode) : null;
+  const title = fresh && !designer.artwork ? NEW_THEME : theme.name;
+  const swatches = arrived || designer.artwork ? swatchesOf(theme, mode) : null;
   const run = progress.run;
+  const action = moving ? "Stop animation" : "Play animation";
+  const end = () => {
+    if (playing) setReplay(undefined);
+    else {
+      setEnded(run);
+      record.revealed(run);
+    }
+  };
+  const base = fresh && !designer.artwork ? STARTING : inUse;
 
   return (
-    <div className="td-header" data-phase={phase} data-motion={moving ? "moving" : "still"}>
-      <StillLight colours={fresh ? STARTING : inUse} />
+    <div
+      className="td-header"
+      data-photo={photo ? (preview?.layout?.shot ?? "close") : undefined}
+      data-phase={phase}
+      data-motion={moving ? "moving" : "still"}
+      data-tall={fresh || !!source?.wallpaper || undefined}
+    >
+      {photo && preview?.layout?.shot === "wide" && (
+        <img className="td-wide-sky" alt="" draggable={false} src={photo} />
+      )}
+      {photo ? (
+        <img
+          className="ap-print"
+          alt=""
+          draggable={false}
+          src={photo}
+          style={{
+            objectPosition:
+              preview?.layout?.shot === "wide"
+                ? "right center"
+                : preview?.layout
+                  ? `50% ${Math.max(0, preview.layout.heightFocus - 38)}%`
+                  : "center",
+          }}
+        />
+      ) : preview && !preview.wallpaper ? (
+        <ScenePreview key={selection} theme={preview} mode={mode} />
+      ) : (
+        <StillLight colours={base} />
+      )}
       {moving && (
         <MovingLight
-          key={run}
-          seed={progress.seed}
-          opening={refining ? inUse : STARTING}
-          target={arrived ? inUse : null}
-          onEnd={() => {
-            setEnded(run);
-            record.revealed(run);
-          }}
+          key={playing ? "replay" : run}
+          seed={playing ? replay.seed : progress.seed}
+          opening={playing ? base : refining ? inUse : STARTING}
+          target={playing ? base : arrived || designer.artwork ? inUse : null}
+          onEnd={end}
         />
       )}
       <div className="td-header-words">
@@ -304,7 +390,9 @@ export function DesignerHeader({
             )}
           </span>
         )}
-        <strong title={title}>{title}</strong>
+        <strong key={title} title={title}>
+          {title}
+        </strong>
         {swatches !== null && (
           <span
             className="td-swatches"
@@ -320,6 +408,30 @@ export function DesignerHeader({
           <span className="td-hint">{images ? "Start with a prompt or an image." : NEW_HINT}</span>
         )}
       </div>
+      {!designer.asking && (
+        <div className="td-art-controls">
+          {photo && <Artwork name={title} photo={photo} />}
+          {!quiet && (
+            <button
+              aria-label={action}
+              type="button"
+              title={action}
+              onClick={() => {
+                if (moving) end();
+                else setReplay({ selection, fresh, seed: Math.random() });
+              }}
+            >
+              <svg viewBox="0 0 20 20" aria-hidden="true" fill="currentColor">
+                {moving ? (
+                  <rect x="4" y="4" width="12" height="12" rx="2" />
+                ) : (
+                  <path d="M5 4Q5 2 7 3L17 9Q19 10 17 11L7 17Q5 18 5 16Z" />
+                )}
+              </svg>
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

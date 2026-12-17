@@ -13,6 +13,7 @@ export function useReferences(
   studio: DesignerState,
   host: ThemeDesignerHost,
   recipient?: string,
+  sharingIllustration = false,
 ) {
   const anchor = useRef<HTMLFormElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -256,6 +257,7 @@ export function useReferences(
         !busy &&
         !note &&
         to &&
+        !sharingIllustration &&
         session.refining(host) &&
         host.hasWallpaper?.() && (
           <p className="td-photo-notice">

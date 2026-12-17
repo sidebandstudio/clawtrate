@@ -2,6 +2,7 @@
   - status: Current theme
   - strong: Midnight Gold
   - 'img "Studio palette #101828, #0b1220, #7d93c7, #d4a84b, #26334d, #f2ede1"'
+  - button "Stop animation"
   - heading "Studio" [level=4]
   - button "Undo"
   - group "Theme action":
@@ -26,3 +27,4 @@
   - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.
   - switch "Extended theme" [checked]
   - text: Wallpaper, chat and sidebars
+  - button "Adjust"

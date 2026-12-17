@@ -48,7 +48,7 @@ type Of<K extends Kind> = Extract<BridgeCommand, { type: K }>;
 export interface Viewer {
   client: EngineClient;
   /** Only subscriptions that offered image input on this connection. */
-  imageOffers: Map<string, { agent: string; connectedAt: number | null }>;
+  imageOffers: Map<string, { agent: string; illustration?: true; connectedAt: number | null }>;
   policy: BridgePolicy;
   /** The key of a task this viewer has open; any other throws. */
   mine(key: string): string;

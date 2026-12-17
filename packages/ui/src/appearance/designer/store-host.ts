@@ -5,7 +5,10 @@
 import { contrastOf, paletteFrom, type Mode } from "../colour.ts";
 import { appearanceStore, coloursOf, SESSION_LINE, type AppearanceStore } from "../store.ts";
 import { themeTokens } from "../paint.ts";
-import { loadWallpaper, saveWallpaper } from "../wallpaper.ts";
+import { artworkPreview } from "./picture.ts";
+import { wasGenerated, rememberGeneration } from "./image-plan.ts";
+import { themeSettings } from "../theme-settings.ts";
+import { loadWallpaper, saveWallpaper, photoFile } from "../wallpaper.ts";
 import { SELECTION_CHANGED } from "./session.ts";
 import { NAME_LIMIT } from "../theme-file.ts";
 import type { ThemeColours, ThemeDesignerHost } from "./host.ts";
@@ -51,6 +54,32 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
       });
     },
     hasWallpaper: () => !!of().shownTheme().wallpaper,
+    picture() {
+      const theme = of().shownTheme();
+      return theme.wallpaper
+        ? { id: theme.wallpaper, generated: wasGenerated(theme.id, theme.wallpaper) }
+        : undefined;
+    },
+    async illustrationPreview(id, theme = of().shownTheme()) {
+      if (theme.wallpaper !== id || !wasGenerated(theme.id, id)) throw new Error(SELECTION_CHANGED);
+      const { url } = await loadWallpaper(id, theme);
+      return artworkPreview(photoFile(url));
+    },
+    async prepareArtwork(theme, url, active, saving, source) {
+      return saveWallpaper(
+        url,
+        {
+          ...(source?.look ? { look: source.look } : {}),
+          ...theme.artwork,
+          light: paletteOf("light", theme.light),
+          dark: paletteOf("dark", theme.dark),
+        },
+        () => {
+          if (!active()) throw new Error(SELECTION_CHANGED);
+          saving();
+        },
+      );
+    },
     async wallpaper(url, active) {
       const store = of();
       const revision = store.themeRevision();
@@ -99,6 +128,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
       const kept = of().saveTheme(
         {
           ...source,
+          ...theme.artwork,
           id: "",
           name: theme.name,
           designed: true,
@@ -110,12 +140,14 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
         "studio",
       );
       if ("refused" in kept) return kept;
+      if (theme.artwork?.wallpaper) rememberGeneration(kept.theme.id, theme.artwork.wallpaper);
       return { target: kept.theme.id, name: kept.theme.name, session: !kept.kept };
     },
     checkRefinement(theme, current = of().shownTheme()) {
       if (!current.wallpaper) return;
       return loadWallpaper(current.wallpaper, {
         ...current,
+        ...theme.artwork,
         light: paletteOf("light", theme.light),
         dark: paletteOf("dark", theme.dark),
       }).then(({ wallpaperContrast }) => wallpaperContrast);
@@ -135,6 +167,28 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
     subscribe: (listener) => of().subscribe(listener),
     keep(theme) {
       const store = of();
+      if (theme.artwork?.wallpaper) {
+        const kept = store.saveTheme(
+          {
+            id: "",
+            name: theme.name,
+            designed: true,
+            light: paletteOf("light", theme.light),
+            dark: paletteOf("dark", theme.dark),
+            ...theme.artwork,
+          },
+          store.shownMode(),
+          "studio",
+        );
+        if ("refused" in kept) return kept;
+        rememberGeneration(kept.theme.id, theme.artwork.wallpaper);
+        return {
+          name: kept.theme.name,
+          session: !kept.kept,
+          undo: () => (store.undoKeep(kept, true) ? undefined : { line: SESSION_LINE }),
+          live: store.savedVersion(kept.theme),
+        };
+      }
       const kept = store.keepDraft(theme, store.shownMode(), { designed: true });
       if (!kept.ok) return { refused: kept.line };
       return {
@@ -158,11 +212,12 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
           .join("")
           .trim()} copy`;
         const kept = store.saveTheme(
-          { id: "", name: store.uniqueName(stem), ...colours, designed: true },
+          { id: "", name: store.uniqueName(stem), ...colours, ...theme.artwork, designed: true },
           side,
           "studio",
         );
         if ("refused" in kept) return kept;
+        if (theme.artwork?.wallpaper) rememberGeneration(kept.theme.id, theme.artwork.wallpaper);
         return {
           name: kept.theme.name,
           copied: true,
@@ -176,26 +231,26 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
         name: inUse.name,
         light: inUse.light,
         dark: inUse.dark,
-        ...(inUse.wallpaper
-          ? { wallpaper: inUse.wallpaper, wallpaperContrast: inUse.wallpaperContrast ?? "original" }
-          : {}),
+        ...themeSettings(inUse, "read"),
       };
       const kept = store.saveTheme(
         {
           ...earlier,
           ...colours,
+          ...theme.artwork,
           ...(pictureContrast ? { wallpaperContrast: pictureContrast } : {}),
         },
         side,
         "studio",
       );
       if ("refused" in kept) return kept;
+      if (theme.artwork?.wallpaper) rememberGeneration(kept.theme.id, theme.artwork.wallpaper);
       return {
         name: kept.theme.name,
         copied: false,
         session: !kept.kept,
         undo() {
-          const restored = store.saveTheme(earlier, side);
+          const restored = store.saveTheme(earlier, side, "restore");
           if ("refused" in restored) return { line: restored.refused };
           if (!store.putBack(kept.before) || !restored.kept) return { line: SESSION_LINE };
         },
