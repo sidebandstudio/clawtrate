@@ -103,7 +103,16 @@ vi.mock("expo-clipboard", () => ({
     return true;
   },
 }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
@@ -997,9 +1006,10 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     expect(said.join(" ")).not.toContain(SECRET);
     const more = one(drawn, "chat-more");
     expect(more.props.accessibilityLabel).toBe("More chat actions");
-    scroll.scrollToEnd.mockClear();
-    await grows(drawn, 1500);
-    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
+    expect(one(drawn, "transcript").props).toMatchObject({
+      initialScrollAtEnd: true,
+      maintainScrollAtEnd: true,
+    });
     client.stop();
   });
 
@@ -1022,13 +1032,12 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     const { client, task: shown } = await chatOn(SENT);
     const drawn = await draw(client, shown, OTTO);
     await settle(() => all(drawn, "messaged-card").length === 2);
-    await scrolled(drawn, 300, 1000);
-    await grows(drawn, 1100);
-    expect(scroll.scrollToEnd).toHaveBeenCalled();
     await scrolled(drawn, 400, 1100);
+    expect(one(drawn, "transcript").props.maintainScrollAtEnd).toBe(true);
     scroll.scrollToEnd.mockClear();
     scroll.scrollTo.mockClear();
     await press(card(drawn, "Messaged Marlow"));
+    expect(one(drawn, "transcript").props.maintainScrollAtEnd).toBe(false);
     await grows(drawn, 1500);
     expect(scroll.scrollToEnd).not.toHaveBeenCalled();
     expect(scroll.scrollTo).not.toHaveBeenCalled();

@@ -9,13 +9,11 @@ import {
 } from "../src/presentation/chat-header-layout.ts";
 import { fieldMaxHeight, yieldingFieldHeight } from "../src/presentation/composer.ts";
 import {
-  finishesReturn,
-  keptPlace,
-  nextReturning,
   offsetFor,
   readingPlace,
-  returnOffset,
   revealOffset,
+  resized,
+  rewrapped,
   type RowBox,
 } from "../src/presentation/reading-place.ts";
 
@@ -156,128 +154,54 @@ describe("a chat's reading place", () => {
   });
 });
 
-describe("going back to the reader's place", () => {
+describe("F-555: a message rewraps under the reader", () => {
   const place = readingPlace(NARROW, 310)!;
-  /** The chat is laid out at the wide width after the narrow one, the reader not at the end. */
-  const resized = (contentWidth: number, following = false) =>
-    nextReturning(null, { kind: "resized", from: 382, to: 669, contentWidth, following, place });
 
-  it("after a new width, once the content is laid out at it, a row that grows does not move the reader", () => {
-    let state = resized(382);
-    // Going back: the long message's same quarter, at the new width.
-    expect(state).toEqual({ width: 669, contentLaidOut: false });
-    expect(returnOffset(state, place, WIDE, 1000)).toBe(240);
-    // Content still at the old width does not end the return; at the new width it does.
-    state = nextReturning(state, { kind: "content-laid-out", width: 382 });
-    expect(finishesReturn(state)).toBe(false);
-    state = nextReturning(state, { kind: "content-laid-out", width: 669 });
-    expect(finishesReturn(state)).toBe(true);
-    state = nextReturning(state, { kind: "settled" });
-    expect(state).toBeNull();
-    // Then the message being read grows at the same width: the view stays where it is.
-    const grown = WIDE.map((row) => (row.key === "bot:2" ? { ...row, height: 320 } : row));
-    state = nextReturning(state, { kind: "content-laid-out", width: 669 });
-    expect(finishesReturn(state)).toBe(false);
-    expect(returnOffset(state, place, grown, 1000)).toBeNull();
-    expect(
-      nextReturning(state, {
-        kind: "resized",
-        from: 669,
-        to: 669,
-        contentWidth: 669,
-        following: false,
-        place,
-      }),
-    ).toBeNull();
+  const phone = { view: 390, content: 390, place: null };
+
+  it.each(["view", "content"] as const)(
+    "#3273: waits for both layouts and the row when %s changes first",
+    (first) => {
+      const waiting = resized(phone, first, 600, place);
+      expect(rewrapped(waiting, 600)).toBe(false);
+      const both = resized(waiting, first === "view" ? "content" : "view", 600, null);
+      expect(rewrapped(both, 390)).toBe(false);
+      expect(rewrapped(both, 600)).toBe(true);
+      expect(both.place).toBe(place);
+    },
+  );
+
+  it("does not start at first layout, at the end or without a place", () => {
+    expect(resized({ view: 0, content: 0, place: null }, "view", 600, place).place).toBeNull();
+    expect(resized(phone, "view", 600, null).place).toBeNull();
   });
 
-  it("ends the same way when the content is laid out at the new width before the chat is", () => {
-    // The content's layout comes first, while no return is under way: nothing to end yet.
-    let state = nextReturning(null, { kind: "content-laid-out", width: 669 });
-    expect(state).toBeNull();
-    // Then the chat's own layout at that width: both have happened, so the return
-    // goes back to the place once and ends when the rows have reported.
-    state = resized(669);
-    expect(state).toEqual({ width: 669, contentLaidOut: true });
-    expect(returnOffset(state, place, WIDE, 1000)).toBe(240);
-    expect(finishesReturn(state)).toBe(true);
-    expect(nextReturning(state, { kind: "settled" })).toBeNull();
+  it("#3273: ignores late content at the first width and keeps the original share through both changes", () => {
+    const first = resized(phone, "view", 835, place);
+    const clamped = readingPlace(NARROW, 140);
+    const next = resized(first, "view", 475, clamped);
+    const late = resized(next, "content", 835, clamped);
+    expect(rewrapped(late, 835)).toBe(false);
+    const ready = resized(late, "content", 475, clamped);
+    expect(rewrapped(ready, 475)).toBe(true);
+    expect(offsetFor(ready.place!, WIDE, 500)).toBe(240);
+    expect(offsetFor(readingPlace(WIDE, 240)!, NARROW, 500)).toBe(310);
   });
 
-  it("does not end on the frame after the chat's layout alone", () => {
-    const state = resized(382);
-    expect(finishesReturn(state)).toBe(false);
-    expect(nextReturning(state, { kind: "settled" })).toEqual(state);
+  it("#3273: a drag between layouts cancels the return", () => {
+    const first = resized(phone, "view", 600, place);
+    expect(resized({ ...first, place: null }, "content", 600, place).place).toBeNull();
   });
 
-  it("does not start at the first layout, at the end of the chat, or with no place yet", () => {
-    const first = { kind: "resized", from: 0, to: 669, contentWidth: 0, following: false } as const;
-    expect(nextReturning(null, { ...first, place })).toBeNull();
-    expect(resized(382, true)).toBeNull();
-    expect(
-      nextReturning(null, {
-        kind: "resized",
-        from: 382,
-        to: 669,
-        contentWidth: 382,
-        following: false,
-        place: null,
-      }),
-    ).toBeNull();
+  it("leaves later growth alone, then uses the new share on the next fold", () => {
+    expect(resized(phone, "content", 390, place).place).toBeNull();
+    const grown = readingPlace([{ key: "bot:2", y: 210, height: 600 }], 510);
+    expect(offsetFor(resized(phone, "view", 475, grown).place!, WIDE, 500)).toBe(290);
   });
 
-  it("ends when the reader scrolls, before the content is laid out", () => {
-    const state = nextReturning(resized(382), { kind: "reader-scrolled" });
-    expect(state).toBeNull();
-    expect(returnOffset(state, place, WIDE, 1000)).toBeNull();
-  });
-
-  it("follows a second change of width, which a late layout at the first one does not end", () => {
-    let state = nextReturning(resized(382), {
-      kind: "resized",
-      from: 669,
-      to: 800,
-      contentWidth: 382,
-      following: false,
-      place,
-    });
-    expect(state).toEqual({ width: 800, contentLaidOut: false });
-    state = nextReturning(state, { kind: "content-laid-out", width: 669 });
-    expect(finishesReturn(state)).toBe(false);
-    state = nextReturning(state, { kind: "content-laid-out", width: 800 });
-    expect(nextReturning(state, { kind: "settled" })).toBeNull();
-  });
-});
-
-describe("keeping the reader's place up to date", () => {
-  it("reads the place again when the message being read grows at the same width, so a later width goes back to the right share of it", () => {
-    // A quarter of the way into the long message.
-    const saved = readingPlace(NARROW, 310)!;
-    expect(saved).toEqual({ key: "bot:2", into: 100, height: 400 });
-    // The message grows to twice its height while the view stays at the same offset.
-    const grown = NARROW.map((row) =>
-      row.key === "bot:2"
-        ? { ...row, height: 800 }
-        : row.key === "user:3"
-          ? { ...row, y: 1020 }
-          : row,
-    );
-    const kept = keptPlace(null, saved, grown, 310)!;
-    expect(kept).toEqual({ key: "bot:2", into: 100, height: 800 });
-    // Then the width changes: an eighth of the way in, not the stale quarter.
-    expect(offsetFor(kept, WIDE, 1000)).toBe(190 + 25);
-    expect(offsetFor(saved, WIDE, 1000)).toBe(190 + 50);
-  });
-
-  it("keeps the place a return goes back to while the return is under way", () => {
-    const saved = readingPlace(NARROW, 310)!;
-    expect(keptPlace({ width: 669, contentLaidOut: false }, saved, WIDE, 500)).toBe(saved);
-  });
-
-  it("F-668: keeps the first readable line below the floating header when messages rewrap", () => {
-    const saved = keptPlace(null, null, NARROW, 180, 130);
-    expect(saved).toEqual({ key: "bot:2", into: 100, height: 400 });
-    expect(returnOffset({ width: 669, contentLaidOut: true }, saved, WIDE, 1000, 110)).toBe(130);
-    expect(keptPlace(null, null, NARROW, 0, 130)).toBeNull();
+  it("F-668: keeps the first readable line below the floating header", () => {
+    expect(offsetFor(place, WIDE, 500, 40)).toBe(200);
+    expect(offsetFor(place, WIDE, 100, 40)).toBe(100);
+    expect(offsetFor(place, WIDE, 500, 250)).toBe(0);
   });
 });

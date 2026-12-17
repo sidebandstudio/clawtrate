@@ -12,25 +12,26 @@ vi.mock("react-native-gesture-handler", () => ({
   GestureStateManager: { activate },
   State: { ACTIVE: 4 },
 }));
-vi.mock("react-native-reanimated", () => ({
+// Reanimated and worklets share one stand-in (vitest.config.ts), so this mock covers both, and a
+// separate worklets mock would replace Reanimated's exports too.
+vi.mock("react-native-reanimated", async (load) => ({
+  ...(await load<object>()),
   default: { View: "Animated.View" },
   useSharedValue: (value: unknown) =>
     useRef({
       value,
+      get() {
+        return this.value;
+      },
       set(next: unknown) {
         this.value = next;
       },
     }).current,
-  useAnimatedStyle: (style: () => object) => style(),
   useAnimatedRef: () => useRef(() => {}).current,
   useScrollOffset: scrollOffset,
   clamp: (x: number, min: number, max: number) => Math.min(max, Math.max(min, x)),
   withSpring: (to: number) => to,
   withTiming: splash,
-  Easing: { inOut: (ease: unknown) => ease, ease: () => {} },
-}));
-vi.mock("react-native-worklets", () => ({
-  scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args),
 }));
 
 export async function swipeRow(renderer: ReactTestRenderer, testID: string) {
