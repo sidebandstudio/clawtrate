@@ -12,6 +12,7 @@ import {
   type BridgeCommand,
   type ClawtrateState,
 } from "@clawtrate/core";
+import "./row-gestures.ts";
 import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
