@@ -83,6 +83,11 @@ jobs:
         round: [idle, busy]
     runs-on: macos-15
     timeout-minutes: 45
+    # Each round's artifact by its ID: a round run again uploads another of the same name, and the
+    # summary reads the one this attempt made, never one by name.
+    outputs:
+      idle: ${{ steps.artifact.outputs.idle }}
+      busy: ${{ steps.artifact.outputs.busy }}
     env:
       PREVIOUS: ${{ needs.versions.outputs.previous }}
       CANDIDATE: ${{ needs.versions.outputs.candidate }}
@@ -111,12 +116,18 @@ jobs:
           find "$HOME/.clawtrate-engine" -maxdepth 1 -name '*.log' -exec cp {} "$OUT/" \; 2>/dev/null || true
           cat "$OUT/$ROUND.json" || true
       - if: always()
+        id: upload
         uses: actions/upload-artifact@v7
         with:
           name: engine-real-update-${{ matrix.round }}
           if-no-files-found: error
           path: ${{ runner.temp }}/engine-real-update/
           retention-days: 7
+      - if: always()
+        id: artifact
+        env:
+          ID: ${{ steps.upload.outputs.artifact-id }}
+        run: echo "$ROUND=$ID" >> "$GITHUB_OUTPUT"
 
   # One answer for the run: each round's verdict. It fails when a round failed or left no result.
   summary:
@@ -125,34 +136,33 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@v7
         with:
-          pattern: engine-real-update-*
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      # By the IDs the round jobs gave, never by name: a round run again leaves the first attempt's
+      # artifact of the same name beside its own.
+      - id: ids
+        env:
+          IDLE: ${{ needs.update.outputs.idle }}
+          BUSY: ${{ needs.update.outputs.busy }}
+        run: |
+          ids=$(printf '%s\n' "$IDLE" "$BUSY" | grep -E '^[0-9]+$' | paste -sd, -)
+          echo "idle $IDLE, busy $BUSY: downloading '$ids'"
+          echo "ids=$ids" >> "$GITHUB_OUTPUT"
+      # A round with no ID left no result, and the summary counts it failed.
+      - if: steps.ids.outputs.ids != ''
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ steps.ids.outputs.ids }}
           path: results
       - name: Summarize
         env:
           PREVIOUS: ${{ needs.versions.outputs.previous }}
           CANDIDATE: ${{ needs.versions.outputs.candidate }}
-        run: |
-          # shellcheck disable=SC2016 # the script is node's, its template literals node's own
-          node -e '
-            const { readFileSync, writeFileSync, appendFileSync } = require("node:fs");
-            const rounds = {};
-            for (const round of ["idle", "busy"]) {
-              try {
-                rounds[round] = JSON.parse(readFileSync(`results/engine-real-update-${round}/${round}.json`, "utf8")).verdict ?? "failed";
-              } catch {
-                rounds[round] = "failed";
-              }
-            }
-            const all = Object.values(rounds);
-            const verdict = all.includes("failed") ? "failed" : all.includes("inconclusive") ? "inconclusive" : all.every((each) => each === "skipped") ? "skipped" : "passed";
-            const summary = { previous: process.env.PREVIOUS, candidate: process.env.CANDIDATE, verdict, rounds };
-            writeFileSync("engine-real-update-summary.json", JSON.stringify(summary, null, 2) + "\n");
-            appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Engine real update ${summary.previous} to ${summary.candidate}: ${verdict} (idle ${rounds.idle}, busy ${rounds.busy})\n`);
-            console.log(JSON.stringify(summary));
-            if (verdict === "failed") process.exit(1);
-          '
+        run: node e2e-packaged/engine-real-update/summary.ts results
       - if: always()
         uses: actions/upload-artifact@v7
         with:
