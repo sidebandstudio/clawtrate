@@ -7,7 +7,7 @@
 
 import { handsBack } from "./actions.ts";
 import { compactionItem } from "./mapping.ts";
-import { replyAwaited, type Run } from "./runs.ts";
+import type { Run } from "./runs.ts";
 import { MAX_STEERS_PER_RUN } from "./state-bounds.ts";
 import type { Transcript, TranscriptItem } from "./types.ts";
 
@@ -182,7 +182,7 @@ export function unansweredMessage(
   >,
 ): string | null {
   if (run.state !== "completed" || !run.outcomeKnown || run.finishedBeforeStop) return null;
-  if (!run.endReadWhole || run.endUnread || replyAwaited(run, transcript.items)) return null;
+  if (!run.endReadWhole || run.endUnread) return null;
   if (run.pendingCards.length > 0 || run.gaveBack) return null;
   if (
     Object.hasOwn(transcript.steerAliases, run.id) ||

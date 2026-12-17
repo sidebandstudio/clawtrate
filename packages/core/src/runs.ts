@@ -4,14 +4,13 @@
 // docs/research/grok-bot-flows.md §5.6. Every function here is pure apart from
 // the raw table, which keeps the exact gateway payloads off the state snapshots.
 
-import {
-  withRecords,
-  type ApprovalAccess,
-  type ApprovalCard,
-  type ApprovalKind,
-  type ApprovalSourceAccess,
-  type SentRequest,
-  type SettlingRecord,
+import type {
+  ApprovalAccess,
+  ApprovalCard,
+  ApprovalKind,
+  ApprovalSourceAccess,
+  SentRequest,
+  SettlingRecord,
 } from "./approvals.ts";
 import { projectArgs, projectDetails } from "./actions.ts";
 import {
@@ -36,6 +35,7 @@ import {
   MAX_TEXT_TAIL,
   MAX_QUESTION_OPTIONS,
   MAX_RUN_LIST,
+  MAX_SETTLING_RECORDS,
   MAX_SETTLED_APPROVAL_COUNT,
   MAX_SETTLED_QUESTION_COUNT,
   MAX_QUEUE_ALIAS_COUNT,
@@ -1273,6 +1273,14 @@ export type EngineContext = {
 };
 
 // Small readers ------------------------------------------------------------------
+
+/** Add records to those kept: a newer record from the same source replaces the older one. */
+export function withRecords(kept: SettlingRecord[], added: SettlingRecord[]): SettlingRecord[] {
+  if (added.length === 0) return kept;
+  let out = kept;
+  for (const each of added) out = [...out.filter((one) => one.via !== each.via), each];
+  return out.slice(-MAX_SETTLING_RECORDS);
+}
 
 function str(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
