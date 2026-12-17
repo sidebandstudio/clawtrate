@@ -22,6 +22,7 @@ import {
   symlinkSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -31,19 +32,35 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { createAsker, type EngineRecord } from "../src/index.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { KNOWN_AGENTS, offerUnreleased } from "../src/wire/frames.ts";
-import { recordPath, testRecord } from "./helpers.ts";
-import { SECRET, serve } from "./socket.ts";
+import { askControl } from "../src/control.ts";
+import { CLOSED_MS } from "../src/record-switch.ts";
+import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
+import { startEngine } from "../src/start.ts";
+import { BEFORE_ENGINE_CALLS, recordPath, testRecord } from "./helpers.ts";
+import { manualClock, SECRET, serve } from "./socket.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const RESET = 50_000;
 
-/** Releases with the designer exercise questions. Earlier apps cover retries and agent kinds. */
-const PINNED = JSON.parse(
-  readFileSync(new URL("./older-releases.json", import.meta.url), "utf8"),
-) as { tag: string; commit: string; kindsOnly?: true; asks?: true }[];
-const BEFORE_RETRIES = PINNED.filter((each) => !each.asks);
+/**
+ * Releases with the designer exercise questions. Earlier apps cover retries and agent kinds. A
+ * client pinned by its commit alone is named, and stands where a release's tag would.
+ */
+const PINNED = (
+  JSON.parse(readFileSync(new URL("./older-releases.json", import.meta.url), "utf8")) as {
+    tag?: string;
+    name?: string;
+    commit: string;
+    kindsOnly?: true;
+    asks?: true;
+    rowsOnly?: true;
+  }[]
+).map(({ name, ...each }) => ({ ...each, tag: each.tag ?? name ?? each.commit }));
+const BEFORE_RETRIES = PINNED.filter((each) => !each.asks && !each.rowsOnly);
 const RELEASES = BEFORE_RETRIES.filter((each) => !each.kindsOnly);
 const DESIGNERS = PINNED.filter((each) => each.asks);
+/** The clients a task's rows are checked on: releases that ask questions, and those checked for rows alone. */
+const ROWS = PINNED.filter((each) => each.asks || each.rowsOnly);
 
 /**
  * A release's own packages, as `older-clients-prepare.sh` read them from its commit alone, copied
@@ -93,10 +110,10 @@ type Look = {
 };
 
 /** The release's client, connected to the engine on `port`, following `taskId`. */
-async function app(dir: string, port: number, taskId: string) {
+async function app(dir: string, port: number, taskId: string, mode?: "manual") {
   const child = spawn(
     process.execPath,
-    [join(dir, "driver.mjs"), `ws://127.0.0.1:${port}/ws`, SECRET, taskId],
+    [join(dir, "driver.mjs"), `ws://127.0.0.1:${port}/ws`, SECRET, taskId, ...(mode ? [mode] : [])],
     { cwd: dir, stdio: ["pipe", "pipe", "pipe"] },
   );
   let errors = "";
@@ -453,6 +470,7 @@ describe.each(BEFORE_RETRIES)(
         e.ok("task.start", { botId: "otto", text: "Help", startedBy, replyBack: true }).events[0]
           ?.taskId,
       );
+      // The engine's own call, as the engine marks one now: a released app reads it as ever.
       e.ok("turn.item", {
         turnId: adaTurn,
         itemId: "call-1",
@@ -460,6 +478,12 @@ describe.each(BEFORE_RETRIES)(
         status: "completed",
         title: "message_bot",
         startedTaskId: left,
+        engineTool: "message_bot",
+        engineTitle: "otto",
+      });
+      expect(e.record().snapshot(own).items[0]).toMatchObject({
+        engineTool: "message_bot",
+        engineTitle: "otto",
       });
       e.ok("turn.end", { turnId: adaTurn, status: "finished" });
       // A person's message linking Otto's task, answered.
@@ -506,6 +530,19 @@ describe.each(BEFORE_RETRIES)(
       const queued = e.turns(left).at(-1)!;
       e.ok("turn.begin", { turnId: queued.id, subscriptionId: "opencode" });
       await opened.look((got) => got.runs.some((run) => run.id === queued.id));
+      // An engine call marked as it comes, live: drawn as an ordinary call, nothing thrown.
+      e.ok("turn.item", {
+        turnId: queued.id,
+        itemId: "call-2",
+        kind: "tool_call",
+        status: "completed",
+        title: "read_task",
+        engineTool: "read_task",
+        engineTitle: "Help",
+      });
+      const live = await details(opened, (got) => got.calls.length > 0);
+      expect(live.thrown).toEqual([]);
+      for (const call of live.calls) expect(call.card).toBe(false);
       expect(await opened.ask("stopall")).toEqual({ stopped: [queued.id] });
       expect(e.turns(left).find((turn) => turn.id === queued.id)?.stopRequested).toBe(true);
       expect((await details(opened, () => true)).thrown).toEqual([]);
@@ -568,8 +605,9 @@ async function designer(
       });
     },
   });
-  Object.assign(agent, { reportsFirstOutput: true });
+  Object.assign(agent, { reportsFirstOutput: true, acceptsAskImages: true });
   const asker = createAsker({
+    home: tempDir("question-home-"),
     record,
     agents: new Map(kinds.map((kind) => [kind, agent])),
     ...(deadlineMs === undefined ? {} : { deadlineMs }),
@@ -590,7 +628,7 @@ describe.each(DESIGNERS)(
       const { older } = await designer(tag, commit);
       expect(await older.ask("askable")).toEqual({ subscriptions: ["codex"] });
       expect((await older.ask("sent")).asks).toEqual({
-        codex: { effort: true, long: { firstReplyMs: 600_000, totalMs: 3_600_000 } },
+        codex: { effort: true, images: true, long: { firstReplyMs: 600_000, totalMs: 3_600_000 } },
       });
     });
 
@@ -625,6 +663,7 @@ describe.each(DESIGNERS)(
         deadlineMs: 120_000,
       });
       expect(inputs[0]).not.toHaveProperty("effort");
+      expect(inputs[0]).not.toHaveProperty("images");
     });
 
     it("accepts the released question fields with or without a schema", async () => {
@@ -760,6 +799,156 @@ describe.each(DESIGNERS)(
       expect([await older.read(), await older.read()]).toContainEqual({
         refused: "The question was stopped.",
       });
+    });
+  },
+);
+
+// A newer engine that migrated its record stays closed for a few seconds before it opens: its port
+// is bound and turns every connection away, and its control socket answers its status, never ok.
+// The newest released app keeps trying on its own schedule and comes back by itself once the engine
+// opens, without an error; and that release's updater, which takes a start for come up on `ok` with
+// the version alone, never takes the closed engine for one.
+describe.each(DESIGNERS)(
+  "the app released as $tag, through an engine closed after a migration",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("keeps trying with no error, comes back by itself once it opens, and its updater never takes the closed engine for up", async () => {
+      const dir = release(tag, commit);
+      const home = join(tempDir("older-closed-"), "h");
+      mkdirSync(home, { recursive: true, mode: 0o700 });
+      const record = join(home, "record.sqlite");
+      openDatabase(record).close();
+      const lower = new DatabaseSync(record);
+      lower.exec(
+        `${BEFORE_ENGINE_CALLS} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
+      );
+      lower.close();
+      const port = await new Promise<number>((resolve) => {
+        const probe = createServer().listen(0, "127.0.0.1", () => {
+          const { port: free } = probe.address() as { port: number };
+          probe.close(() => resolve(free));
+        });
+      });
+      const clock = manualClock();
+      const platform = process.platform;
+      const starting = startEngine({
+        home,
+        ownerSecret: SECRET,
+        agents: new Map(),
+        env: {},
+        clock,
+        port,
+        version: "2.0.0",
+        control: { platform },
+      });
+      const status = () => askControl(home, { request: "status" }, platform).catch(() => undefined);
+      while ((await status())?.reason !== "settling")
+        await new Promise((done) => setImmediate(done));
+      // The release's updater, by its own check: `ok` with the version.
+      const released = readFileSync(join(dir, "packages/engine/src/update.ts"), "utf8");
+      expect(released).toContain(
+        "if (answer?.ok === true && answer.version === version) return true;",
+      );
+      const takesForUp = (answer: Awaited<ReturnType<typeof status>>) =>
+        answer?.ok === true && answer.version === "2.0.0";
+      expect(takesForUp(await status())).toBe(false);
+
+      const older = await app(dir, port, "none", "manual");
+      type Seen = {
+        connection: { status: string; retryAt: number | null; now: number };
+        thrown: string[];
+      };
+      const seen = async () => (await older.ask("connection")) as unknown as Seen;
+      /** The client's state once it is waiting to try again, on its own clock. */
+      const waiting = async (): Promise<Seen> => {
+        for (let tries = 0; ; tries++) {
+          const got = await seen();
+          if (got.connection.status === "reconnecting" && got.connection.retryAt !== null)
+            return got;
+          if (tries > 400) throw new Error(`Never waiting: ${JSON.stringify(got)}`);
+          await new Promise((done) => setTimeout(done, 5));
+        }
+      };
+      // Turned away again and again while the engine is closed: it waits and tries, never an error.
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const got = await waiting();
+        expect(got.thrown).toEqual([]);
+        await older.ask(`tick ${got.connection.retryAt! - got.connection.now}`);
+      }
+      // The engine opens; the release takes it for up, and the app comes back at its next try.
+      clock.advance(CLOSED_MS);
+      const engine = await starting;
+      onTestFinished(() => engine.close());
+      expect(takesForUp(await status())).toBe(true);
+      const last = await waiting();
+      await older.ask(`tick ${last.connection.retryAt! - last.connection.now}`);
+      for (let tries = 0; ; tries++) {
+        const got = await seen();
+        expect(got.thrown).toEqual([]);
+        if (got.connection.status === "connected") break;
+        if (tries > 400) throw new Error(`Never back: ${JSON.stringify(got)}`);
+        await new Promise((done) => setTimeout(done, 5));
+      }
+    });
+  },
+);
+
+describe.each(ROWS)(
+  "$tag, showing a call the engine marked as its own",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("draws a marked call exactly as the same call unmarked, in a snapshot and live", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      /** The same call twice in one turn: the second as the engine marks its own now. */
+      const pair = (turnId: string, at: string) => {
+        const call = {
+          turnId,
+          kind: "tool_call",
+          status: "completed",
+          title: "clawtrate: read_task",
+        };
+        e.ok("turn.item", { ...call, itemId: `${at}-plain` });
+        e.ok("turn.item", {
+          ...call,
+          itemId: `${at}-marked`,
+          engineTool: "read_task",
+          engineTitle: "Harbour notes",
+        });
+      };
+      e.ok("message.send", { taskId: own, text: "Read it" });
+      const first = e.turns(own)[0]!.id;
+      e.ok("turn.begin", { turnId: first, subscriptionId: "codex" });
+      pair(first, "kept");
+      e.ok("turn.end", { turnId: first, status: "finished" });
+      expect(
+        e
+          .record()
+          .snapshot(own)
+          .items.map((item) => item.engineTool ?? null),
+      ).toEqual([null, "read_task"]);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      await holding(older);
+      const kept = await details(older, (got) => got.calls.length >= 2);
+      expect(kept.thrown).toEqual([]);
+      expect(kept.calls).toHaveLength(2);
+      expect(kept.calls[1]).toEqual(kept.calls[0]);
+
+      // Live, as a turn reports them.
+      e.ok("message.send", { taskId: own, text: "Again" });
+      const second = e.turns(own).at(-1)!.id;
+      e.ok("turn.begin", { turnId: second, subscriptionId: "codex" });
+      pair(second, "live");
+      const live = await details(older, (got) => got.calls.length >= 4);
+      expect(live.thrown).toEqual([]);
+      expect(live.calls).toHaveLength(4);
+      expect(live.calls[3]).toEqual(live.calls[2]);
+      expect(live.calls[2]).toEqual(kept.calls[0]);
+      e.ok("turn.end", { turnId: second, status: "finished" });
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
   },
 );

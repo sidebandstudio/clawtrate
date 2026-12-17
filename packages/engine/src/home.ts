@@ -46,7 +46,11 @@ export function prepareHome(home: string): EngineHome {
  * Opens the home's record and holds it, which is the one lock on the home: while it is open, a
  * second engine is refused here; once this process closes it or ends, the next one gets in.
  */
-export function openHomeRecord(home: string, recordPath: string): DatabaseSync {
+export function openHomeRecord(
+  home: string,
+  recordPath: string,
+  beforeMigrating?: (db: DatabaseSync, found: number) => void,
+): DatabaseSync {
   const found = statOf(recordPath);
   if (found?.isSymbolicLink()) throw new Error(`${recordPath} is a link.`);
   // Never opened here once it exists: closing any descriptor of it would let go of the locks
@@ -55,7 +59,10 @@ export function openHomeRecord(home: string, recordPath: string): DatabaseSync {
   chmodSync(recordPath, 0o600);
   if (statOf(`${recordPath}-wal`)?.isFile()) chmodSync(`${recordPath}-wal`, 0o600);
   try {
-    return openDatabase(recordPath, { exclusive: true });
+    return openDatabase(recordPath, {
+      exclusive: true,
+      ...(beforeMigrating && { beforeMigrating }),
+    });
   } catch (error) {
     // Busy or locked: another connection holds the record.
     const code = (error as { errcode?: unknown }).errcode;

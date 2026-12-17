@@ -13,6 +13,8 @@ import { join } from "node:path";
 import type { ServerResponse } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import {
+  ENGINE_RECEIPT,
+  ENGINE_TICKET_ARGUMENT,
   engineToolPrompt,
   OWN_TOOLS,
   ScriptedAgent,
@@ -99,6 +101,8 @@ async function engine(
     open?: () => Promise<void>;
     /** A picture's file work waits on this before it runs. */
     picture?: () => Promise<void>;
+    /** The agent takes the engine's receipts on its calls (`engineReceipts`). */
+    receipts?: boolean;
   } = {},
 ) {
   const path = recordPath();
@@ -124,7 +128,10 @@ async function engine(
   const listening: ((event: AgentEvent) => void)[][] = [];
   const adapter: AgentAdapter = {
     kind: agent.kind,
-    capabilities: () => agent.capabilities(),
+    capabilities: () => ({
+      ...agent.capabilities(),
+      ...(options.receipts === true ? { engineReceipts: true } : {}),
+    }),
     async openSession(input) {
       opening.push(input);
       await options.open?.();
@@ -2587,5 +2594,123 @@ describe("migration 42", () => {
     expect(
       after.prepare("SELECT calls_before FROM messages WHERE task_id = ?").all(taskId),
     ).toEqual([{ calls_before: null }]);
+  });
+});
+
+describe("proof that a call is the engine's own", () => {
+  /** The program's reports, as its adapter gives them, to the task's one session. */
+  const reporter = (e: Awaited<ReturnType<typeof engine>>, taskId: string) => {
+    const turnId = String(e.record.snapshot(taskId).turns[0]?.id);
+    const report = (item: Partial<AgentEvent> & { id: string; status: string }) => {
+      const event = {
+        type: "work_item",
+        turnId,
+        kind: "tool_call",
+        title: "clawtrate: read_task",
+        ...item,
+      } as AgentEvent;
+      for (const listener of e.listening[0] ?? []) listener(event);
+    };
+    const marks = () =>
+      e.record
+        .snapshot(taskId)
+        .items.map(({ id, engineTool, engineTitle }) => ({ id, engineTool, engineTitle }));
+    return { turnId, report, marks };
+  };
+
+  it("takes a ticket a program could only put in the call's arguments, and the tool never reads it", async () => {
+    const e = await engine();
+    const { taskId, input, token } = await e.working();
+    const { report, marks, turnId } = reporter(e, taskId);
+    const { mcp } = await e.client(token);
+    const ticket = input.toolServer!.ticket!(turnId, "call-1");
+    report({ id: "call-1", status: "running" });
+    const result = await mcp.callTool({
+      name: "read_task",
+      arguments: { [ENGINE_TICKET_ARGUMENT]: ticket },
+    });
+    expect(result.isError).not.toBe(true);
+    // No receipt where the agent takes none.
+    expect(result._meta).toBeUndefined();
+    await vi.waitFor(() =>
+      expect(marks()).toEqual([
+        { id: "call-1", engineTool: "read_task", engineTitle: expect.any(String) },
+      ]),
+    );
+  });
+
+  it("marks a call that waited on the person's approval once it reaches the handler, with its title, as one row", async () => {
+    const e = await engine();
+    const { taskId, input, token } = await e.working();
+    const { report, marks, turnId } = reporter(e, taskId);
+    const { mcp } = await e.client(token);
+    const approval = (status: "open" | "answered") => {
+      const event = {
+        type: "request",
+        turnId,
+        id: "toolu_9",
+        kind: "approval",
+        prompt: "Read this task?",
+        options: [
+          { id: "allow", label: "Allow" },
+          { id: "deny", label: "Deny" },
+        ],
+        status,
+        action: { kind: "tool", tool: "read_task" },
+      } as AgentEvent;
+      for (const listener of e.listening[0] ?? []) listener(event);
+    };
+    // The call shows, and asks first: nothing has reached the engine, so nothing is marked yet.
+    report({ id: "toolu_9", status: "running", title: "mcp__clawtrate__read_task" });
+    approval("open");
+    await vi.waitFor(() =>
+      expect(e.record.snapshot(taskId).requests.map((each) => each.status)).toEqual(["open"]),
+    );
+    expect(marks()).toEqual([{ id: "toolu_9" }]);
+    // Allowed: the call reaches the handler with the ticket for its item, and is the engine's.
+    approval("answered");
+    const ticket = input.toolServer!.ticket!(turnId, "toolu_9");
+    const result = await mcp.callTool({
+      name: "read_task",
+      arguments: { [ENGINE_TICKET_ARGUMENT]: ticket },
+    });
+    expect(result.isError).not.toBe(true);
+    report({ id: "toolu_9", status: "completed", title: "mcp__clawtrate__read_task" });
+    const title = e.record.shell().tasks.find((task) => task.id === taskId)?.title;
+    expect(title).toEqual(expect.any(String));
+    await vi.waitFor(() =>
+      expect(e.record.snapshot(taskId).items.map((item) => item.status)).toEqual(["completed"]),
+    );
+    // One row from first to last, marked with its title.
+    expect(marks()).toEqual([{ id: "toolu_9", engineTool: "read_task", engineTitle: title }]);
+  });
+
+  it("gives a receipt with each answer when the agent takes them, which marks the done item once, in its own turn", async () => {
+    const e = await engine({ receipts: true });
+    const { taskId, token } = await e.working();
+    const { report, marks } = reporter(e, taskId);
+    const { mcp } = await e.client(token);
+    const receiptOf = async () => {
+      const result = await mcp.callTool({ name: "read_task", arguments: {} });
+      return String((result._meta as Record<string, unknown>)[ENGINE_RECEIPT]);
+    };
+    const first = await receiptOf();
+    const second = await receiptOf();
+    // While it runs, nothing says it is the engine's: the receipt comes with its end.
+    report({ id: "a", status: "running" });
+    await vi.waitFor(() => expect(marks()).toEqual([{ id: "a" }]));
+    report({ id: "a", status: "completed", engineReceipt: first });
+    // The same receipt again, and one the engine never made: neither proves anything.
+    report({ id: "b", status: "completed", engineReceipt: first });
+    report({ id: "c", status: "completed", engineReceipt: "made-up" });
+    report({ id: "d", status: "completed", engineReceipt: second });
+    await vi.waitFor(() =>
+      expect(marks()).toEqual([
+        { id: "a", engineTool: "read_task", engineTitle: expect.any(String) },
+        { id: "b" },
+        { id: "c" },
+        { id: "d", engineTool: "read_task", engineTitle: expect.any(String) },
+      ]),
+    );
   });
 });

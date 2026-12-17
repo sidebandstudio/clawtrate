@@ -249,9 +249,9 @@ test("a theme chosen in Settings › Appearance repaints the whole window at onc
     return settings;
   };
   let settings = await open();
-  await settings.getByRole("button", { name: "Ocean", exact: true }).click();
+  await settings.getByRole("button", { name: "Use Ocean", exact: true }).click();
   await expect(html).toHaveAttribute("data-palette", "ocean");
-  await expect(settings.getByRole("button", { name: "Ocean", exact: true })).toHaveAttribute(
+  await expect(settings.getByRole("button", { name: "Use Ocean", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
@@ -265,7 +265,7 @@ test("a theme chosen in Settings › Appearance repaints the whole window at onc
   await expect(html).toHaveAttribute("data-palette", "ocean");
   expect(await colours()).toEqual(chosen);
   settings = await open();
-  await expect(settings.getByRole("button", { name: "Ocean", exact: true })).toHaveAttribute(
+  await expect(settings.getByRole("button", { name: "Use Ocean", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
@@ -320,7 +320,9 @@ test("F-774: a theme made in Add theme is kept across a reload, exports and impo
   // Export, then import the same file: a second theme with the same colours.
   settings = await open();
   const card = (name: string) =>
-    settings.getByRole("listitem").filter({ has: page.getByRole("button", { name, exact: true }) });
+    settings
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("button", { name: `Use ${name}`, exact: true }) });
   await card("Harbour").getByRole("button", { name: "Options for Harbour" }).click();
   const download = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "Export JSON" }).click();
@@ -337,7 +339,7 @@ test("F-774: a theme made in Add theme is kept across a reload, exports and impo
     settings.getByRole("status").filter({ hasText: "Imported Harbour 2." }),
   ).toBeVisible();
   await expect(
-    card("Harbour 2").getByRole("button", { name: "Harbour 2", exact: true }),
+    card("Harbour 2").getByRole("button", { name: "Use Harbour 2", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   expect(await ground()).toBe(chosen);
 

@@ -1,3 +1,6 @@
+import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
+import { exchangePositions, type ThemeExchange } from "./appearance/designer/theme-chat.ts";
+import { ConversationWallpaper } from "./appearance/ConversationWallpaper.tsx";
 import type {
   ReadingContext,
   Bot,
@@ -50,6 +53,7 @@ import {
 import { liveRead } from "./TaskModel.tsx";
 import {
   Fragment,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -78,7 +82,7 @@ import {
   type SetupAsk,
 } from "./bots/setup-ask.ts";
 import { spokenReply, useAnnouncer } from "./announcer.ts";
-import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
+import { shallowEqual, useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
 import {
   CardScope,
@@ -176,7 +180,7 @@ const draftsPerEngineSince = () => {
  * One transcript item. Your message is a bubble; the bot's item is its
  * bubbles, action cards and "Thought" lines in their order (section 7).
  */
-function Turn({
+const Turn = memo(function Turn({
   taskKey,
   item,
   incomplete = false,
@@ -269,7 +273,7 @@ function Turn({
       {incomplete && <IncompleteCaption />}
     </div>
   );
-}
+});
 
 export { cutRow, echoesError, heldByEngine, historyEnding };
 
@@ -469,7 +473,7 @@ export function EarlierNotShown({
 
 /** What the reading of an action needs beyond each call: the bots' names, as the cards name them. */
 function useReading(): ReadingContext {
-  const bots = useClawtrateState().bots;
+  const bots = useClawtrateSelector((s) => s.bots);
   return useMemo(
     () => ({ botName: (id: string) => bots.find((each) => each.id === id)?.name ?? null }),
     [bots],
@@ -594,6 +598,7 @@ function useHoldPlace(
  * "Jump to latest" control instead.
  */
 function TranscriptView({
+  exchanges,
   task,
   bot,
   transcript,
@@ -602,6 +607,7 @@ function TranscriptView({
   onAnnounce,
   wrap,
 }: {
+  exchanges: ThemeExchange[];
   task: Task;
   bot: Bot;
   transcript: Transcript;
@@ -612,7 +618,16 @@ function TranscriptView({
   wrap: HTMLDivElement | null;
 }) {
   const reading = useReading();
-  const { bots, tasksByBot, connection, openclawUpdating, discovery } = useClawtrateState();
+  const { bots, tasksByBot, connection, openclawUpdating, discovery } = useClawtrateSelector(
+    (s) => ({
+      bots: s.bots,
+      tasksByBot: s.tasksByBot,
+      connection: s.connection,
+      openclawUpdating: s.openclawUpdating,
+      discovery: s.discovery,
+    }),
+    shallowEqual,
+  );
   const starter = useMemo(() => starterOf(task, bots, tasksByBot), [task, bots, tasksByBot]);
   // The gateway's update notice is drawn as a line only in the main bot's main conversation (F-590).
   const noticeScope = useMemo(
@@ -720,9 +735,11 @@ function TranscriptView({
   // "Jump to latest" goes by the last item, by the gateway's id of the message it shows, or else
   // its identity, never a count: a row pushed off the top of a full page, even a merged turn's
   // first row, and the "Show commands" switch are not new activity.
-  const contentSize = `${items.length}:${itemIdentity(items.at(-1)?.id)}:${live.signature}`;
+  const lastExchange = exchanges.at(-1);
+  const studio = lastExchange ? `:${lastExchange.id}:${!!lastExchange.reply}` : "";
+  const contentSize = `${items.length}:${itemIdentity(items.at(-1)?.id)}:${live.signature}${studio}`;
   // A skill note, folded or not, and a failed run's hidden error row are not new activity (F-560, #1277).
-  const activity = `${activitySignature(items, live.echoes, live.signature)}`;
+  const activity = `${activitySignature(items, live.echoes, live.signature)}${studio}`;
   // The kept view of this chat opens where its reader was (`ConnectionState.saved`), not at the end.
   const [opensAt] = useState(() =>
     connection.saved?.tasks.includes(task.key) ? (connection.saved.place ?? null) : null,
@@ -1054,9 +1071,18 @@ function TranscriptView({
           .filter((run) => run.state === "completed" && run.textComplete && !run.error)
           .map((run) => run.id),
   );
+  // Keep a command and its eventual reply together when more messages arrive.
+  const byPosition = exchangePositions(items, exchanges);
+  const addExchanges = (index: number) => {
+    const group = byPosition.get(index);
+    if (group)
+      for (const turn of group)
+        rows.push(<ThemeExchangeRow key={`studio-${turn.id}`} turn={turn} />);
+  };
   let earlier: TranscriptItem[] = [];
   for (const [index, item] of items.entries()) {
     const start = rows.length;
+    if (exchanges.length) addExchanges(index);
     // A skill note folded into its run's line is drawn there (F-560).
     if (live.folded.has(item.id)) {
       earlier = [];
@@ -1138,6 +1164,7 @@ function TranscriptView({
   const trailing = endingsBefore.get(null);
   if (trailing) rows.push(...trailing);
   changeLines(Infinity);
+  addExchanges(items.length);
 
   return (
     <>
@@ -1417,6 +1444,8 @@ type LiveOptions = {
   leaving: { key: string; run: Run } | null;
 };
 
+const renderRunReply = (each: Run) => <RunReply run={each} />;
+
 export function buildLive(
   bot: Bot,
   task: Task,
@@ -1480,9 +1509,7 @@ export function buildLive(
       // No row of history draws its calls, so they come from the engine's record, in its place.
       engineRuns.push(run);
       drawsCards.add(run.id);
-      list.push(
-        <RunFeed key={`feed-${run.id}`} runId={run.id} reply={(each) => <RunReply run={each} />} />,
-      );
+      list.push(<RunFeed key={`feed-${run.id}`} runId={run.id} reply={renderRunReply} />);
     }
     list.push(
       <RunEnding
@@ -1561,17 +1588,13 @@ export function buildLive(
       // its text beside calls, its reply.
       engineRuns.push(run);
       drawsCards.add(run.id);
-      foot.push(
-        <RunFeed key={`feed-${run.id}`} runId={run.id} reply={(each) => <RunReply run={each} />} />,
-      );
+      foot.push(<RunFeed key={`feed-${run.id}`} runId={run.id} reply={renderRunReply} />);
     } else if (!run.anchorItemId || !shown.has(run.anchorItemId)) {
       // A run whose message history does not show yet is drawn from the engine's record, its
       // actions with its cards, under that message: what the engine holds is never left out.
       engineRuns.push(run);
       drawsCards.add(run.id);
-      foot.push(
-        <RunFeed key={`feed-${run.id}`} runId={run.id} reply={(each) => <RunReply run={each} />} />,
-      );
+      foot.push(<RunFeed key={`feed-${run.id}`} runId={run.id} reply={renderRunReply} />);
     }
     signature.push(
       `${run.id}:${run.state}:${run.text.length}:${run.steps.map((step) => step.status[0]).join("")}:${run.preambles?.length ?? 0}`,
@@ -1720,7 +1743,7 @@ function MissingFolder({
   onRemove: (() => void) | null;
 }) {
   const bridge = useBridge();
-  const { connection } = useClawtrateState();
+  const connection = useClawtrateSelector((s) => s.connection);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const online = connection.status === "connected";
@@ -1769,6 +1792,7 @@ function MissingFolder({
 }
 
 export function Conversation({
+  aboveComposer,
   task,
   bot,
   taskCount,
@@ -1799,6 +1823,8 @@ export function Conversation({
   confirmations = NO_CONFIRMATIONS,
   machine = null,
 }: {
+  /** When the rail is hidden, its notice fits above the composer without moving the field. */
+  aboveComposer?: ReactNode;
   /** Each task the window saw writable and in sync on the engine (the shell's). */
   confirmations?: Confirmations;
   /** The engine or gateway last verified, by its id (the shell's): another is another machine. */
@@ -2016,6 +2042,7 @@ export function Conversation({
     connection.status !== "connected" &&
     (stage === "opening" || stage === "slow" || stage === "trying");
   const draftScope = draftScopeOf(connection);
+  const exchanges = useThemeExchanges(draftScope, task?.key);
   // An older build's draft of this chat, kept under its address, moves to the engine's own scope
   // only where a machine's kept view from before proves whose it is (`provenLegacyScope`); once a
   // chat, before its composer reads its draft.
@@ -2089,7 +2116,10 @@ export function Conversation({
   // each phrase. A repeated message is spoken again.
   // A removed bot's status, still the line, is not left to be read; the bot shown with the same
   // status owns the line instead.
-  const { bots, tasksByBot } = useClawtrateState();
+  const { bots, tasksByBot } = useClawtrateSelector(
+    (s) => ({ bots: s.bots, tasksByBot: s.tasksByBot }),
+    shallowEqual,
+  );
   const needs = bot && needsYouOf(bot, bots, transcript, { canApprove, canAnswer });
   const lifecycle = bot ? lifecycleWords(bot, active, ended, needs?.title) : null;
   const waiting = useMemo(
@@ -2251,7 +2281,8 @@ export function Conversation({
 
   const hasLive =
     !!transcript &&
-    (transcript.outbox.length > 0 ||
+    (exchanges.length > 0 ||
+      transcript.outbox.length > 0 ||
       transcript.runs.some((run) => run.state !== "queued" && run.state !== "cancelled"));
 
   const folder = folderWords(bot);
@@ -2421,6 +2452,7 @@ export function Conversation({
     transcriptState = "normal";
     body = (
       <TranscriptView
+        exchanges={exchanges}
         key={task.key}
         task={task}
         bot={bot}
@@ -2533,6 +2565,7 @@ export function Conversation({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
+      <ConversationWallpaper sceneAllowed={!!bot && !!task && !firstRun} />
       {strip}
       <header className="conversation-header">
         <div className="header-side">
@@ -2613,6 +2646,7 @@ export function Conversation({
       >
         {body}
       </SentLinkActionsContext.Provider>
+      {aboveComposer}
       {hasComposer ? createPortal(notes, notesHost) : notes}
       {task && bot && hasComposer && (
         <>

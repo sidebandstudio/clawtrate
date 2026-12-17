@@ -21,7 +21,7 @@ import { createPortal } from "react-dom";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import type { ShownStamp } from "./stamp.ts";
 import { rowTime } from "./format.ts";
-import { CheckIcon, ChevronIcon, RestoreIcon } from "./icons.tsx";
+import { CheckIcon, ChevronIcon, CloseIcon, RestoreIcon } from "./icons.tsx";
 import { couldnt, NOTICE_MS, SETTLED_WORDS } from "./task-menu.ts";
 
 export { isActive, neighbour } from "./task-menu.ts";
@@ -474,16 +474,70 @@ export type RailNotice = {
   text: string;
   tone: "danger" | "info";
   action?: { label: string; onSelect: () => void };
+  second?: { label: string; onSelect: () => void };
 };
+
+export function RailNoticeLine({
+  notice,
+  dismiss,
+  studio = false,
+}: {
+  notice: RailNotice;
+  dismiss(): void;
+  studio?: boolean;
+}) {
+  return (
+    <div
+      className="rail-notice"
+      role={notice.tone === "danger" ? "alert" : "status"}
+      data-tone={notice.tone === "info" ? "info" : undefined}
+      data-studio={studio || undefined}
+      data-testid="rail-notice"
+    >
+      <span>{notice.text}</span>
+      {[notice.action, notice.second].map(
+        (action) =>
+          action && (
+            <button
+              key={action.label}
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={() => {
+                action.onSelect();
+                dismiss();
+              }}
+            >
+              {action.label}
+            </button>
+          ),
+      )}
+      <button
+        type="button"
+        className="icon-button"
+        data-variant="quiet"
+        aria-label="Dismiss"
+        onClick={dismiss}
+      >
+        <CloseIcon />
+      </button>
+    </div>
+  );
+}
 
 /** Run one action and report how it went: a refusal is announced and shown in the rail's notice. */
 export function useActionRunner(announce: (text: string) => void) {
   const [notice, setNotice] = useState<RailNotice | null>(null);
+  // Undo can show a confirmation in the same slot. Only close the notice
+  // the person acted on, even when its timer fires after it was replaced.
+  const dismiss = useCallback(() => {
+    setNotice((current) => (current === notice ? null : current));
+  }, [notice]);
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(null), NOTICE_MS);
+    const timer = setTimeout(dismiss, NOTICE_MS);
     return () => clearTimeout(timer);
-  }, [notice]);
+  }, [notice, dismiss]);
   const run = useCallback(
     async <T,>(what: string, action: () => Promise<T>): Promise<T | undefined> => {
       try {
@@ -507,5 +561,5 @@ export function useActionRunner(announce: (text: string) => void) {
   );
   /** Show a notice that is its own announcement: an ordinary one is a status, said once. */
   const show = useCallback((next: RailNotice) => setNotice(next), []);
-  return { notice, dismiss: () => setNotice(null), run, tell, show };
+  return { notice, dismiss, run, tell, show };
 }

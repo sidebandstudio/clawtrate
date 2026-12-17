@@ -2,8 +2,9 @@
 // which the stylesheet already holds; every other theme is painted over them.
 
 import { oklch, paletteFrom, type Mode, type Palette } from "./colour.ts";
+import type { ThemeSettings } from "./theme-settings.ts";
 
-export type Theme = {
+export type Theme = ThemeSettings & {
   id: string;
   name: string;
   light: Palette;
@@ -33,6 +34,49 @@ const clawtrate: Theme = {
     second: "#046c63",
     sidebar: "#0b0c0d",
     text: "#f3f3f2",
+  }),
+};
+
+const sundown: Theme = {
+  id: "sundown",
+  name: "Sundown",
+  scene: "cape",
+  light: paletteFrom("light", {
+    canvas: "#fff9f4",
+    sidebar: "#f6ece6",
+    accent: "#ab4626",
+    second: "#8e62b6",
+    message: "#ffbe91",
+    text: "#2e2030",
+  }),
+  dark: paletteFrom("dark", {
+    canvas: "#15141b",
+    sidebar: "#101016",
+    accent: "#ffb589",
+    second: "#ad87de",
+    message: "#ffb589",
+    text: "#f7f3f2",
+  }),
+};
+
+const downtown: Theme = {
+  id: "downtown",
+  name: "Downtown",
+  scene: "city",
+  light: paletteFrom("light", {
+    canvas: "#faf9ef",
+    sidebar: "#efefd9",
+    accent: "#3a398a",
+    second: "#ff2796",
+    message: "#fff168",
+  }),
+  dark: paletteFrom("dark", {
+    canvas: "#100f1b",
+    sidebar: "#0a0911",
+    accent: "#fff33d",
+    second: "#09ebfc",
+    message: "#fff339",
+    text: "#f3f1fc",
   }),
 };
 
@@ -196,10 +240,12 @@ function seeded(
 /** The gallery, in its order. */
 export const THEMES: readonly Theme[] = [
   clawtrate,
+  sundown,
   iris,
   ocean,
   grove,
   ember,
+  downtown,
   blossom,
   seeded("Moonrise", ["#f7f6ff", "#6249c9", "#e891be"], ["#11132b", "#aeb5ff", "#b85292"]),
   seeded("Lagoon", ["#ecf9f7", "#007273", "#79a8f6"], ["#09232b", "#63efd9", "#366ee7"]),

@@ -360,6 +360,7 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
     expect(where(drawn)).toEqual({ pinned: [], rows: [] });
     expect(textOf(one(drawn, "hidden-toggle"))).toBe("Show hidden bots2");
     await press(one(drawn, "hidden-toggle"));
+    expect(textOf(one(drawn, "hidden-toggle"))).toBe("Hidden bots2");
     expect(where(drawn).rows).toEqual(["otto", "pip"]);
     await choose(await hold(drawn, "bot-otto"), "Unhide");
     await settle(() => kept(drawn)?.hidden.includes("otto") === false);

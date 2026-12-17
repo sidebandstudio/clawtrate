@@ -22,6 +22,7 @@ async function appearance(page: Page) {
   const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
   await expect(settings.locator("#b-section-title")).toHaveText("Appearance");
+  await expect(settings.getByRole("button", { name: "Attach image" })).toBeVisible();
   return settings;
 }
 
@@ -65,7 +66,9 @@ for (const size of [WIDE, PHONE]) {
         const dialog = page.getByRole("dialog", { name: "Add theme" });
         await dialog.getByRole("button", { name: "Import JSON" }).click();
         await expect(
-          dialog.getByText("Import a Clawtrate theme. Only its colors and name are used."),
+          dialog.getByText(
+            "Exported Studio themes include their wallpaper. Other compatible themes import their name and colors.",
+          ),
         ).toBeVisible();
         await picture(page, `theme-add-import-${theme}-${size.name}.png`);
         await dialog.getByRole("textbox", { name: "Theme JSON" }).fill(
@@ -100,10 +103,9 @@ for (const size of [WIDE, PHONE]) {
         await expect(settings.locator(".ap-notice")).toHaveCount(0, { timeout: 10_000 });
         const card = settings.getByRole("listitem").filter({ hasText: "Harbour" });
         await expect(card.getByRole("img", { name: "Saved theme" })).toBeVisible();
-        await expect(card.getByRole("button", { name: "Harbour", exact: true })).toHaveAttribute(
-          "aria-pressed",
-          "true",
-        );
+        await expect(
+          card.getByRole("button", { name: "Use Harbour", exact: true }),
+        ).toHaveAttribute("aria-pressed", "true");
         await expect(settings.getByRole("button", { name: "Saved themes" })).toHaveText("1 saved");
         await picture(page, `theme-saved-gallery-${theme}-${size.name}.png`);
 
@@ -113,6 +115,7 @@ for (const size of [WIDE, PHONE]) {
           "Edit theme",
           "Duplicate",
           "Export JSON",
+          `Use in ${theme === "dark" ? "light" : "dark"} mode`,
           "Delete theme",
         ]);
         await picture(page, `theme-menu-saved-${theme}-${size.name}.png`);
