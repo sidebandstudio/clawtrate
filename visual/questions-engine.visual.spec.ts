@@ -10,7 +10,7 @@ import type { ClawtrateState, Transcript } from "../packages/core/src/index.ts";
 import type { StoredEvent, Task } from "../packages/engine/src/wire/frames.ts";
 import { applyEvents, fromSnapshot } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
-import { contextFor, expect, NOW, openFixture, settle, SIZES } from "./fixture.ts";
+import { contextFor, enableExtended, expect, NOW, openFixture, settle, SIZES } from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const START = NOW.getTime() - 30 * 60_000;
@@ -237,6 +237,7 @@ const shoot = async (page: Page, name: string) => {
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`A bot's questions on the engine at ${size.name}`, () => {
     test.use(contextFor(size));
+    test.beforeEach(async ({ page }) => enableExtended(page));
 
     test("F-112: asking: in time order, the answered question a line over the person's answer, the open one the card at the end", async ({
       page,
@@ -330,6 +331,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
 test.describe("A bot's questions on the engine at 1440, light", () => {
   test.use(contextFor(SIZES[0]!, "light"));
+  test.beforeEach(async ({ page }) => enableExtended(page));
 
   test("F-113: answered, in light: the same rows, each bot message one way", async ({ page }) => {
     await onScene(page, "answered", "light");
