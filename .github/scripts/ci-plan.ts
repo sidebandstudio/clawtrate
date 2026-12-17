@@ -206,6 +206,11 @@ export const WINDOWS_PATHS = [
   "packages/core/src/host.ts",
   "packages/core/src/node/secure.ts",
   "packages/core/src/notifications.ts",
+  "packages/engine-client/test/first-run.test.ts",
+  "packages/engine-client/src/commands/agents.ts",
+  "packages/engine-client/src/requests.ts",
+  "packages/ui/src/setup/FirstRun.tsx",
+  "packages/ui/src/setup/first-run-words.ts",
   "packages/engine/**",
   "packages/agents/**",
   "packages/import/**",
@@ -255,6 +260,8 @@ export const ENGINE_PACKAGE_PATHS = [
 export const VISUAL_ENGINE_PATHS = [
   "packages/engine/package.json",
   "packages/engine/src/wire/frames.ts",
+  // Windows setup's pictures show the engine's own saved-installer line (windowsInstallLine).
+  "packages/engine/src/agents/installers.ts",
   // The fixture builds the same page runtime as the desktop and web apps.
   "packages/engine/pages/build.ts",
   "packages/engine/pages/display.js",

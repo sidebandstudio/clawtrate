@@ -68,16 +68,21 @@ export async function answers(page: Page, given: Record<string, unknown>) {
       clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
       agentCalls: unknown[];
       agentHeld: Record<string, (answer: unknown) => void>;
+      agentDropped: Record<string, (error: Error) => void>;
     };
     const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
     host.agentCalls = [];
     host.agentHeld = {};
+    host.agentDropped = {};
     host.clawtrateFixture.invoke = (command) => {
       if (!(command.type in given)) return invoke(command);
       host.agentCalls.push(command);
       const answer = given[command.type];
       if (answer === "hold")
-        return new Promise((resolve) => (host.agentHeld[command.type] = resolve));
+        return new Promise((resolve, reject) => {
+          host.agentHeld[command.type] = resolve;
+          host.agentDropped[command.type] = reject;
+        });
       if (answer === "refuse") return Promise.reject(new Error("refused"));
       return Promise.resolve(answer);
     };
@@ -106,6 +111,15 @@ export const release = (page: Page, type: string, answer: unknown) =>
       ]!(answer),
     [type, answer] as const,
   );
+
+/** The held call of `type`, its answer lost with the connection, as the engine's client fails it. */
+export const loseAnswer = (page: Page, type: string) =>
+  page.evaluate((type) => {
+    const host = window as unknown as { agentDropped: Record<string, (error: Error) => void> };
+    host.agentDropped[type]!(
+      Object.assign(new Error("The engine didn't confirm it."), { name: "OutcomeUnknownError" }),
+    );
+  }, type);
 
 /** The page, open by itself on the engine owner's first run, over New bot's own. */
 export async function firstRun(

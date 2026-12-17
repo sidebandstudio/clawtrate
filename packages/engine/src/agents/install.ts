@@ -164,7 +164,7 @@ export async function fetchInstaller(
 ): Promise<Uint8Array> {
   const controller = new AbortController();
   const stop = (): void => controller.abort(new InstallerFetchError("the fetch was stopped"));
-  if (stopped?.aborted === true) stop();
+  if (stopped?.aborted === true) throw new InstallerFetchError("the fetch was stopped");
   stopped?.addEventListener("abort", stop, { once: true });
   const cancel = after(deadlineMs, () =>
     controller.abort(new InstallerFetchError("the installer took too long to download")),

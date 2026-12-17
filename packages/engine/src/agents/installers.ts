@@ -1,6 +1,6 @@
 // Each agent's own installer, as its maker publishes it: the one line a person would run by hand
 // on each system, shown as text, and the folder that line puts the program in, added to the
-// agents' PATH. The engine never runs these lines: on macOS it does the same steps itself, with
+// agents' PATH. The engine never runs these network pipelines: it downloads a file first, with
 // the limits in `install.ts` (the fetch's hosts, size and deadline, a fixed environment and a
 // lock every copy shares). No folder is ever read here.
 import { posix, win32 } from "node:path";
@@ -39,6 +39,17 @@ export const KIRO_LINES: Readonly<Record<InstallSystem, string>> = {
 /** GitHub Copilot's line, the same on every system: copied by the person, never run here. */
 export const COPILOT_LINE = "npm install -g @github/copilot@1";
 
+export const WINDOWS_SOURCES = {
+  claude: "https://claude.ai/install.ps1",
+  codex: "https://chatgpt.com/codex/install.ps1",
+};
+
+/** The exact invocation in the private folder. The comment identifies the saved file's source. */
+export function windowsInstallLine(agent: keyof typeof WINDOWS_SOURCES): string {
+  const prefix = agent === "codex" ? "$env:CODEX_NON_INTERACTIVE='1'; " : "";
+  return prefix + "& .\\install.ps1 # " + WINDOWS_SOURCES[agent];
+}
+
 const INSTALLERS: Readonly<
   Record<KnownAgent, { by: "engine" | "person"; lines: Readonly<Record<InstallSystem, string>> }>
 > = {
@@ -46,7 +57,7 @@ const INSTALLERS: Readonly<
     by: "engine",
     lines: {
       posix: "curl -fsSL https://claude.ai/install.sh | bash",
-      windows: "irm https://claude.ai/install.ps1 | iex",
+      windows: "irm " + WINDOWS_SOURCES.claude + " | iex",
     },
   },
   codex: {
@@ -54,7 +65,7 @@ const INSTALLERS: Readonly<
     lines: {
       // CODEX_NON_INTERACTIVE skips the script's question at its end.
       posix: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
-      windows: "$env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex",
+      windows: "$env:CODEX_NON_INTERACTIVE='1'; irm " + WINDOWS_SOURCES.codex + " | iex",
     },
   },
   opencode: {
@@ -121,12 +132,21 @@ export function installerFolders(
   home: string,
 ): string[] {
   if (platform !== "win32") return [posix.join(variable(env, "HOME", false) ?? home, ".local/bin")];
+  return Object.values(windowsDestinations(env, home).folders);
+}
+
+/** Use the same profile and local data folders for setup and the session's PATH. */
+export function windowsDestinations(env: Readonly<Record<string, string>>, home: string) {
   const profile = variable(env, "USERPROFILE", true) ?? home;
   const local = variable(env, "LOCALAPPDATA", true) ?? win32.join(profile, "AppData", "Local");
-  return [
-    win32.join(profile, ".local", "bin"),
-    win32.join(local, "Programs", "OpenAI", "Codex", "bin"),
-  ];
+  return {
+    profile,
+    local,
+    folders: {
+      claude: win32.join(profile, ".local", "bin"),
+      codex: win32.join(local, "Programs", "OpenAI", "Codex", "bin"),
+    },
+  };
 }
 
 /**

@@ -74,7 +74,15 @@ import {
   type InstallerGet,
   type Reservation,
 } from "./install.ts";
-import { installedBy, installLine, signedInBy, signInCommand } from "./installers.ts";
+import {
+  installedBy,
+  installLine,
+  signedInBy,
+  signInCommand,
+  windowsInstallLine,
+} from "./installers.ts";
+import { windowsInstallHeld } from "./install-lock-windows.ts";
+import { installWindows } from "./install-windows.ts";
 
 /** How long a look's checks have; a look cut short finds nothing and nothing acts on it. */
 export const LOOK_DEADLINE_MS = 20_000;
@@ -86,9 +94,9 @@ export const FOLLOW_LOOK_MS = 60_000;
  */
 export const LOOK_AGAIN_MS = 5_000;
 /**
- * How long the engine waits for an installer. Then it stops waiting and answers `timed-out`; the
- * installer, the lock and the start record are left as they are, as the desktop app's copy of this
- * install leaves them: neither ever ends an installer.
+ * How long the engine waits for an installer. On macOS the installer keeps its lock and start
+ * record. On Windows the engine ends the interpreter, and its job ends every process the
+ * installer started.
  */
 export const INSTALL_LIMIT_MS = 15 * 60_000;
 /**
@@ -164,7 +172,7 @@ export interface AgentSetUp {
   readonly home: string;
   /** An installer's `LANG`; `en_US.UTF-8` when not given. */
   readonly lang?: string;
-  /** This computer's system; installs are offered on macOS only. */
+  /** This computer's system. */
   readonly platform?: NodeJS.Platform;
   /** Fetches an installer; tests give a stand-in. */
   readonly fetch?: InstallerGet;
@@ -202,6 +210,7 @@ export const setUpStarter =
         stdio: ["ignore", "ignore", "ignore"],
         detached: false,
         shell: false,
+        ...(launch.command.endsWith("\\powershell.exe") && { windowsHide: true }),
         ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       }),
     );
@@ -342,7 +351,8 @@ export type InstallAnswer =
       /**
        * `busy`: an install of it started less than `INSTALL_HOLD_MS` ago elsewhere (another copy of
        * the app or another engine) or here in a way that can't be told; `unfinished`: one on record
-       * that is older, which did not finish; `cannot-start`: nothing ran.
+       * that is older, which did not finish; `cannot-start`: nothing ran; `blocked-by-policy`:
+       * Windows refused to run the saved installer under the computer's policy, and nothing ran.
        */
       reason:
         | "timed-out"
@@ -352,7 +362,8 @@ export type InstallAnswer =
         | "unfinished"
         | "not-supported"
         | "download-failed"
-        | "cannot-start";
+        | "cannot-start"
+        | "blocked-by-policy";
     };
 
 export type SignInAnswer =
@@ -437,8 +448,8 @@ export interface AgentWork {
   readonly callers: Readonly<Record<string, DirectCall>>;
   /**
    * From its first moment every call is refused and starts nothing, and no timer of this module is
-   * left armed. Looks and sign-ins under way end; a fetch in flight is stopped; an installer that
-   * has started is left to finish, and nothing of this engine watches or ends it.
+   * left armed. Looks, sign-ins and fetches stop. On Windows the installer stops too. On macOS
+   * an installer that has started is left to finish.
    */
   close(): Promise<void>;
   /**
@@ -596,6 +607,7 @@ const sameEnv = (
   Object.entries(a).every(([key, value]) => Object.hasOwn(b, key) && b[key] === value);
 
 const CLOSING = { refused: "The engine is closing." };
+const INSTALL_CHECKING = { refused: "Set up hasn't finished checking this program." };
 /** Every refusal of a code that is not about the code itself: it tells nothing of the sign-in. */
 const NO_CODE_WAITED = { refused: "No sign-in of yours is waiting for a code." };
 /**
@@ -631,8 +643,7 @@ const ASK_FIRST_UNCHECKED: readonly string[] = ["copilot"];
 export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const { record, agents, env, cwd, clock, setUp } = options;
   const platform = setUp?.platform ?? process.platform;
-  /** Installs are offered where the desktop app's install has been proven: macOS. */
-  const canInstallHere = setUp !== undefined && platform === "darwin";
+  const canInstallHere = setUp !== undefined && (platform === "darwin" || platform === "win32");
   const canSignInHere = setUp !== undefined;
   /** An away sign-in reads its program's output, and its `BROWSER` is a POSIX path: not on Windows. */
   const canSignInAwayHere = canSignInHere && platform !== "win32";
@@ -743,6 +754,15 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const installs = new Map<BotAgent, Promise<InstallAnswer>>();
   /** Installs whose installer has started: only they show `installing`. */
   const installersRunning = new Set<BotAgent>();
+  const watching = new Map<BotAgent, () => void>();
+  const otherInstall = (agent: BotAgent) =>
+    platform === "win32" &&
+    setUp !== undefined &&
+    (agent === "claude" || agent === "codex") &&
+    !installersRunning.has(agent) &&
+    windowsInstallHeld(setUp.home, agent);
+  const checkingInstall = (agent: BotAgent) =>
+    platform === "win32" && (installs.has(agent) || otherInstall(agent));
   const signIns = new Map<string, SignIn>();
   /** How each subscription's last sign-in ended, with the folder it was of (null for a default). */
   const lastSignIns = new Map<string, { end: SignInEnd; identity: string | null; id: string }>();
@@ -756,7 +776,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   /** The start records of `agent`'s installs, beside the lock every copy shares; none without installs. */
   const startRecordOf = (agent: BotAgent) => {
     const spec = INSTALLERS[agent];
-    if (!canInstallHere || spec === undefined) return undefined;
+    if (!canInstallHere || platform !== "darwin" || spec === undefined) return undefined;
     return startRecord(dirname(installLockFile(setUp!.home, spec)), spec.starts);
   };
 
@@ -782,20 +802,27 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const list = (): ShellAgent[] =>
     kinds.map((agent): ShellAgent => {
       const seen = defaults.get(agent);
-      const line = installLine(agent, platform) ?? null;
+      const line =
+        platform === "win32" &&
+        canInstallHere &&
+        installedBy(agent) === "engine" &&
+        (agent === "claude" || agent === "codex")
+          ? windowsInstallLine(agent)
+          : (installLine(agent, platform) ?? null);
       const canSignIn =
         signedInBy(agent) === "engine" && agents.get(agent)?.signInLaunch !== undefined;
+      const elsewhere = otherInstall(agent);
       const looking = seen === undefined || showing.has(agent);
       // Unchecked, the engine does not know enough to offer an install or a sign-in.
-      const known = looking || seen.state !== "unchecked";
+      const known = !elsewhere && (looking || seen.state !== "unchecked");
       return {
         agent,
-        state: looking ? "looking" : seen.state,
-        ...(looking || seen.plan === undefined ? {} : { plan: seen.plan }),
-        ...(looking || seen.signedOutBecause === undefined
+        state: elsewhere ? "unchecked" : looking ? "looking" : seen.state,
+        ...(elsewhere || looking || seen.plan === undefined ? {} : { plan: seen.plan }),
+        ...(elsewhere || looking || seen.signedOutBecause === undefined
           ? {}
           : { signedOutBecause: seen.signedOutBecause }),
-        ...(looking || seen.version === undefined ? {} : { version: seen.version }),
+        ...(elsewhere || looking || seen.version === undefined ? {} : { version: seen.version }),
         ...storedModels(agent),
         lookedAt: seen?.lookedAt ?? null,
         // A stand-in with no capabilities says nothing of its own asks.
@@ -807,8 +834,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         canSignIn: canSignInHere && canSignIn && known,
         installCommand: line,
         // A sign-in the person runs is shown for them to copy.
-        signInCommand: canSignIn || signedInBy(agent) === "person" ? signInCommand(agent) : null,
-        installing: installersRunning.has(agent),
+        signInCommand:
+          !elsewhere && (canSignIn || signedInBy(agent) === "person") ? signInCommand(agent) : null,
+        installing: elsewhere || installersRunning.has(agent),
         installUnfinished: seen?.installUnfinished ?? false,
         signingIn: signIns.get(agent)?.child !== undefined,
         lastSignIn: lastSignIns.get(agent)?.end ?? null,
@@ -829,7 +857,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   }): SubscriptionSignIn | undefined => {
     if (!kinds.includes(subscription.agent)) return undefined;
     const key = subscription.isDefault ? subscription.agent : subscription.id;
-    const seen = subscription.isDefault ? defaults.get(subscription.agent) : namedSeen(key);
+    const seen = otherInstall(subscription.agent)
+      ? undefined
+      : subscription.isDefault
+        ? defaults.get(subscription.agent)
+        : namedSeen(key);
     // A default look that did not finish keeps the last finished one's state; with none, unchecked.
     const state = seen?.state ?? "unchecked";
     return {
@@ -914,6 +946,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const looking = (async (): Promise<LookResult> => {
       const adapter = agents.get(target.agent);
       if (adapter?.look === undefined || closed) return unfinished("could-not-look");
+      if (otherInstall(target.agent)) return { state: "unchecked", finished: false };
       // A look that finds the program clears the start records listed before it began.
       const records = isDefault ? startRecordOf(target.agent) : undefined;
       let before: readonly string[] = [];
@@ -950,6 +983,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (answer === "failed") return unfinished("failed");
         if (answer === "cut" || cut.signal.aborted) return unfinished("timed-out");
         if ("couldNotLook" in answer) return unfinished("could-not-look");
+        if (otherInstall(target.agent)) return { state: "unchecked", finished: false };
         const looked = stateOf(answer);
         if (records !== undefined && looked.state !== "not-found")
           quietly(() => records.remove(before));
@@ -989,6 +1023,17 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         return;
       }
       showing.delete(target.agent);
+      // Another engine cannot notify this one when verification ends. Look once more when
+      // its hold goes, without launching an adapter or a shell while it works.
+      watching.get(target.agent)?.();
+      watching.delete(target.agent);
+      if (otherInstall(target.agent)) {
+        const check = () => {
+          if (otherInstall(target.agent)) watching.set(target.agent, clock.after(1000, check));
+          else void look(target);
+        };
+        watching.set(target.agent, clock.after(1000, check));
+      }
       // A look that did not finish keeps the last finished one's state, and changes nothing else.
       const before = defaults.get(target.agent);
       const installUnfinished = finished
@@ -1066,6 +1111,24 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       ({ result: "failed", reason }) as const;
     // A kind the person installs has no installer here: nothing is fetched or started.
     if (spec === undefined) return failed("cannot-start");
+    if (platform === "win32") {
+      if (agent !== "claude" && agent !== "codex") return failed("not-supported");
+      return installWindows(
+        agent,
+        setUp!,
+        env,
+        host,
+        clock,
+        INSTALL_LIMIT_MS,
+        closing.signal,
+        () => look(defaultTarget(agent)),
+        (running) => {
+          if (running) installersRunning.add(agent);
+          else installersRunning.delete(agent);
+          changed();
+        },
+      );
+    }
     const lockFile = installLockFile(home, spec);
     const record = startRecord(dirname(lockFile), spec.starts);
     if (!lockUsable(lockFile, runnable)) return failed("cannot-start");
@@ -1385,7 +1448,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       const checked = await checkSignIn(target, launch);
       if (going.over || closed) return { result: "failed", reason: "could-not-start" };
       // Checked again after the wait: never started on a folder other than the one checked.
-      if (stale(target)) {
+      if (stale(target) || checkingInstall(target.agent)) {
         release();
         return { result: "failed", reason: "could-not-start" };
       }
@@ -1501,6 +1564,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    */
   const recent = (target: Target): Looked | undefined => {
     const seen = target.home === undefined ? defaults.get(target.agent) : namedSeen(target.id);
+    if (otherInstall(target.agent)) return undefined;
     if (seen === undefined || clock.now() - seen.lookedAt >= LOOK_AGAIN_MS) return undefined;
     if ("finished" in seen && !seen.finished) return undefined;
     return {
@@ -1602,7 +1666,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           return { value: { result: "failed", reason: "not-supported" } };
         }
         // Before anything is fetched: the installer's PATH is made of this home.
-        const homeRefused = installHomeRefused(setUp.home);
+        const homeRefused = platform === "darwin" ? installHomeRefused(setUp.home) : undefined;
         if (homeRefused !== undefined) return { refused: homeRefused };
         // One install of an agent at a time: a second call gets the first one's answer.
         let installing = installs.get(agent);
@@ -1620,6 +1684,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (payload.away !== undefined) return AWAY_ELSEWHERE;
         const target = signInTarget(payload);
         if (typeof target === "string") return { refused: target };
+        // A Windows install answers only once the program it put in place is the one a session
+        // would start. Until then, a look may find a program the installer is still writing.
+        if (checkingInstall(target.agent)) return INSTALL_CHECKING;
         // A sign-in the person runs in a terminal of their own is never started here.
         if (signedInBy(target.agent) !== "engine")
           return { value: { result: "failed", reason: "not-supported" } };
@@ -1688,6 +1755,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       closed = true;
       closing.abort();
       unwatchFolders();
+      for (const cancel of watching.values()) cancel();
+      watching.clear();
       const ending = [...signIns.values()].map((going) => {
         if (going.ending) return going.ending;
         going.over = true;
@@ -1697,6 +1766,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         return going.child?.end().catch(() => {});
       });
       signIns.clear();
+      if (platform === "win32") await Promise.all(installs.values());
       await Promise.all(ending);
     },
   };

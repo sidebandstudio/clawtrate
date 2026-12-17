@@ -36,7 +36,13 @@ import { Dialog } from "../bots/Dialog.tsx";
 import { engineWaitLine } from "../bots/words.ts";
 import { CommandText } from "../CommandText.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
-import { AGENT_FACTS, BY_HAND, FIRST_RUN_WORDS as W, INSTALL_ENDS } from "./first-run-words.ts";
+import {
+  AGENT_FACTS,
+  BY_HAND,
+  FIRST_RUN_WORDS as W,
+  INSTALL_ENDS,
+  WINDOWS_HELP,
+} from "./first-run-words.ts";
 import { ServerIcon } from "./machine-icons.tsx";
 import { MACHINE_WORDS } from "./machine-words.ts";
 import { pendingStop, signInTarget, stillHere, stopAway, unconfirmed } from "./sign-in-recovery.ts";
@@ -52,7 +58,10 @@ type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
  * record (`lastSignIn`).
  */
 interface Done {
-  install?: "pending" | Failure | undefined;
+  /** `unknown`: its answer was lost with the connection, so whether it ran isn't known. */
+  install?: "pending" | "unknown" | Failure | undefined;
+  /** A successful Check again after a lost answer, awaiting the corresponding fresh row. */
+  checked?: { on: string; before: Pick<EngineAgent, "state" | "lookedAt"> } | undefined;
   /** The engine showed this install's installer running while it was pending. */
   installerRan?: true | undefined;
   signIn?: "pending" | "started" | "running" | "failed" | undefined;
@@ -76,9 +85,7 @@ interface Done {
 const stamped = (stamp: GatewayStamp | null) => (stamp === null ? {} : { stamp });
 
 /**
- * The link to the engine is down: nothing the page asks of the engine goes, since its client would
- * send an install on the next welcome, and refuse a sign-in or a Check again. Its buttons wait
- * where they are, focus and all.
+ * The link to the engine is down. Its buttons wait where they are, focus and all.
  */
 const Offline = createContext(false);
 
@@ -669,6 +676,38 @@ export function foldedAgents(
 /** A Set up the page pressed, as `Done` keeps it. */
 type SetUpPress = Pick<Done, "installerRan" | "command"> & { install?: string | undefined };
 
+// A saved PowerShell file needs its own instructions. Older engines give a standalone
+// command instead, and a paired engine may be named after its computer.
+const savedInstaller = (row: EngineAgent) =>
+  row.installCommand?.includes("& .\\install.ps1 # https://") === true;
+
+/** A saved installer's command, its file's address after it, as two parts. */
+export function savedParts(command: string): { run: string; source: string | null } {
+  const at = command.lastIndexOf(" # ");
+  if (at < 0) return { run: command, source: null };
+  return { run: command.slice(0, at), source: httpsPage(command.slice(at + 3)) };
+}
+
+/**
+ * Until the engine has checked the program a saved installer put in place, its row shows the
+ * install, whatever a look meanwhile found: an installer runs, a press waits for its answer, or
+ * that answer was lost.
+ */
+export function settling(row: EngineAgent, press: SetUpPress | undefined): boolean {
+  return (
+    savedInstaller(row) &&
+    (row.installing ||
+      press?.install === "pending" ||
+      press?.install === "unknown" ||
+      (press?.install === "blocked-by-policy" &&
+        (row.state === "unchecked" || row.checkFailed !== undefined)))
+  );
+}
+
+/** How a press of Set up ended when no answer came: possibly running, or never asked. */
+export const unanswered = (error: unknown): "unknown" | "cannot-start" =>
+  unconfirmed(error) ? "unknown" : "cannot-start";
+
 /** A pending press, once the engine's row shows its installer running, keeps that it ran. */
 export function followSetUp<T extends SetUpPress>(row: EngineAgent, press: T): T {
   return press.install === "pending" && row.installing && !press.installerRan
@@ -792,7 +831,9 @@ export function FirstRun({
     (a, b) =>
       missing(a.agent) - missing(b.agent) || ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent),
   );
-  const [open, setOpen] = useState<EngineAgentKind | null>(opened);
+  const [open, setOpen] = useState<EngineAgentKind | null>(
+    () => opened ?? agents.find((each) => each.installing && savedInstaller(each))?.agent ?? null,
+  );
   /** After Set up both: the rows still to open, in order. */
   const [queue, setQueue] = useState<EngineAgentKind[]>([]);
   const [done, setDone] = useState<Partial<Record<EngineAgentKind, Done>>>({});
@@ -863,20 +904,40 @@ export function FirstRun({
     const press = done[each.agent];
     if (press !== undefined && followSetUp(each, press) !== press)
       mark(each.agent, { installerRan: true });
+    else if (press?.install === "unknown" || press?.install === "blocked-by-policy") {
+      // A look can arrive before or after its reply. An unsolicited look alone cannot settle
+      // a lost answer, and a failed look may still carry a previously detected program.
+      const before = press.checked?.on === engine ? press.checked.before : undefined;
+      const fresh =
+        before &&
+        each.state !== "looking" &&
+        (before.lookedAt == null
+          ? each.state !== before.state || each.lookedAt != null
+          : each.lookedAt != null && each.lookedAt > before.lookedAt);
+      const detected =
+        each.checkFailed === undefined &&
+        (each.state === "not-signed-in" || each.state === "ready" || each.state === "unknown");
+      if (each.installing || (detected && (press.install === "blocked-by-policy" || fresh)))
+        mark(each.agent, { install: undefined, checked: undefined });
+      else if (fresh) mark(each.agent, { checked: undefined });
+    }
   }
   // An open row that is Ready closes; after Set up both, the next one opens at its step.
-  if (open !== null && find(open)?.state === "ready") {
+  const openRow = open === null ? undefined : find(open);
+  if (open !== null && openRow?.state === "ready" && !settling(openRow, done[open])) {
     setOpen(queue.find((each) => each !== open && find(each)?.state !== "ready") ?? null);
     setQueue(queue.filter((each) => each !== open));
   }
 
   const install = (agent: EngineAgentKind) => {
-    setOpen(agent);
     const row = find(agent);
-    // Never a second one while one runs, from here or elsewhere; where the engine can't, the
-    // open row shows the maker's command.
-    if (done[agent]?.install === "pending" || row?.installing) return;
-    if (!row?.canInstall || row.installUnfinished) return;
+    if (offline || row?.state !== "not-found") return;
+    setOpen(agent);
+    // Never a second one while one runs, from here or elsewhere, or while an answer is lost;
+    // where the engine can't, the open row shows the maker's command.
+    const was = done[agent]?.install;
+    if (was === "pending" || was === "unknown" || row?.installing) return;
+    if (!row.canInstall || row.installUnfinished) return;
     mark(agent, { install: "pending" });
     bridge.invoke({ type: "installAgent", agent }).then(
       (end) =>
@@ -884,7 +945,7 @@ export function FirstRun({
           install: end.result === "failed" ? end.reason : undefined,
           installerRan: undefined,
         }),
-      () => mark(agent, { install: "cannot-start", installerRan: undefined }),
+      (error: unknown) => mark(agent, { install: unanswered(error), installerRan: undefined }),
     );
   };
   /** Its sign-in goes by code: on another computer, or where this one can't reach it. */
@@ -931,15 +992,32 @@ export function FirstRun({
   };
   // The engine looks at this agent's program now, even one it looked at a moment ago.
   const checkAgain = (agent: EngineAgentKind) => {
+    // A new press replaces an older check, including one still waiting for its row.
+    const press = { ...done[agent], checked: undefined };
+    setDone((was) => ({ ...was, [agent]: press }));
+    const before = find(agent);
     void bridge
       .invoke({ type: "refreshAccounts", again: agent, ...stamped(stamp) })
-      .catch(() => {})
-      .then(() => mark(agent, { install: undefined, signIn: undefined }));
+      .then(() => {
+        if (engineNow.current !== engine) return;
+        setDone((was) => {
+          if (was[agent] !== press || press.install === "blocked-by-policy") return was;
+          const change =
+            press.install === "unknown" && before && savedInstaller(before)
+              ? { checked: { on: engine, before } }
+              : { install: undefined, signIn: undefined };
+          return { ...was, [agent]: { ...press, ...change } };
+        });
+      })
+      .catch(() => {});
   };
   // The rows listed, and those folded under More agents.
   const listed = agents.filter((each) => !folded.includes(each.agent));
   const tucked = agents.filter((each) => folded.includes(each.agent));
-  const bothAtOnce = listed.filter((each) => each.state === "not-found" && each.canInstall);
+  const bothAtOnce = listed.filter(
+    (each) =>
+      each.state === "not-found" && each.canInstall && !(each.installing && savedInstaller(each)),
+  );
   const setUpBoth = () => {
     setQueue(bothAtOnce.map((each) => each.agent));
     for (const each of bothAtOnce) install(each.agent);
@@ -949,7 +1027,9 @@ export function FirstRun({
   // One that can run a bot: ready, or one set up by hand that is there with nothing said of its
   // sign-in, which its row shows as Installed.
   const ready = agents.some(
-    (each) => each.state === "ready" || (BY_HAND.includes(each.agent) && each.state === "unknown"),
+    (each) =>
+      (each.state === "ready" && !settling(each, done[each.agent])) ||
+      (BY_HAND.includes(each.agent) && each.state === "unknown"),
   );
   /** The one white button before one is Ready: the open row's step, else the first row's. */
   const lead = ready
@@ -1030,15 +1110,36 @@ export function FirstRun({
     const facts = AGENT_FACTS[agent];
     const mine = done[agent] ?? {};
     const primary = lead === agent;
-    const shell = computer === "this PC" ? "PowerShell" : "Terminal";
-    if (row.state === "not-found") {
+    const saved = savedInstaller(row);
+    const shell = computer === "this PC" || saved ? "PowerShell" : "Terminal";
+    if (row.state === "not-found" || settling(row, mine)) {
       const underWay = setUpUnderWay(row, mine);
       const installing = underWay !== null;
       const byHand = !row.canInstall || mine.install === "not-supported";
       const unfinished = row.installUnfinished || mine.install === "unfinished";
       const ended = mine.install === undefined ? undefined : INSTALL_ENDS[mine.install as Failure];
       let first: ReactNode;
-      if (installing)
+      if (mine.install === "unknown" && !row.installing)
+        first = (
+          <Step n={1} at="now" title={W.noAnswer} line={W.noAnswerLine}>
+            <div className="fr-acts">
+              <Button primary={primary} onClick={() => checkAgain(agent)}>
+                {W.checkAgain}
+              </Button>
+            </div>
+          </Step>
+        );
+      else if (saved && mine.install === "busy" && !row.installing)
+        first = (
+          <Step n={1} at="now" title={W.installing(facts.name)} line={W.otherInstall}>
+            <div className="fr-acts">
+              <Button primary={primary} onClick={() => checkAgain(agent)}>
+                {W.checkAgain}
+              </Button>
+            </div>
+          </Step>
+        );
+      else if (installing)
         first = (
           <Step
             n={1}
@@ -1083,7 +1184,7 @@ export function FirstRun({
             </div>
           </Step>
         );
-      else if (mine.install === "timed-out")
+      else if (mine.install === "timed-out" && !saved)
         first = (
           <Step n={1} at="now" title={W.slow} line={W.slowLine}>
             <div className="fr-acts">
@@ -1093,7 +1194,48 @@ export function FirstRun({
             </div>
           </Step>
         );
-      else
+      else if (saved) {
+        // The file, the line to run it with and the publisher's own help, each on its own.
+        const { run, source } = savedParts(row.installCommand!);
+        const help = WINDOWS_HELP[agent];
+        // Windows refused the file: running it by hand would be refused too.
+        const blocked = mine.install === "blocked-by-policy";
+        const reason =
+          mine.install === "timed-out" ? W.installTimedOut : ended?.(facts.name, computer);
+        const next = blocked
+          ? W.blockedWindows(facts.name, facts.maker)
+          : W.byHandWindows(facts.maker);
+        first = (
+          <Step
+            n={1}
+            at="now"
+            title={W.didntInstall(facts.name)}
+            line={`${reason ?? ""} ${next}`.trim()}
+          >
+            <p className="fr-links">
+              {source && !blocked && (
+                <a href={source} target="_blank" rel="noreferrer noopener" className="fr-link">
+                  {W.downloadInstaller(facts.maker)}
+                </a>
+              )}
+              {help && (
+                <a href={help} target="_blank" rel="noreferrer noopener" className="fr-link">
+                  {W.windowsHelp(facts.maker)}
+                </a>
+              )}
+            </p>
+            {!blocked && <Code line={run} />}
+            <div className="fr-acts">
+              <Button primary={primary && !blocked} onClick={() => install(agent)}>
+                {W.tryAgain}
+              </Button>
+              <Button primary={primary && blocked} onClick={() => checkAgain(agent)}>
+                {W.checkAgain}
+              </Button>
+            </div>
+          </Step>
+        );
+      } else
         first = (
           <Step
             n={1}
@@ -1303,13 +1445,25 @@ export function FirstRun({
       !row.installing &&
       !row.installUnfinished &&
       mine.install === undefined;
-    const isOpen = open === agent && state !== "ready" && state !== "looking" && !idle;
-    const step = row.state === "not-found" ? 1 : 2;
+    const settles = settling(row, mine);
+    const isOpen = open === agent && (state !== "ready" || settles) && state !== "looking" && !idle;
+    const step = row.state === "not-found" || settles ? 1 : 2;
+    const waitingSetUp = (
+      <Button primary={false} disabled onClick={() => install(agent)}>
+        {W.setUp}
+      </Button>
+    );
     let line: ReactNode;
     let end: ReactNode = null;
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
-    else if (isOpen) line = W.step(step);
-    else if (state === "ready") {
+    else if (isOpen) {
+      line = W.step(step);
+      if (settles) end = waitingSetUp;
+    } else if (settles) {
+      // Never Sign in or Ready before the engine checks the program its installer put in place.
+      line = setUpUnderWay(row, mine)?.title ?? W.noAnswer;
+      end = waitingSetUp;
+    } else if (state === "ready") {
       line = plan(agent);
       end = (
         <span className="fr-state fr-ready" role="status">
@@ -1318,9 +1472,16 @@ export function FirstRun({
         </span>
       );
     } else if (state === "not-found") {
-      line = ready ? W.notHere(computer) : W.planNotHere(AGENT_FACTS[agent].plan, computer);
+      const pending = savedInstaller(row) ? setUpUnderWay(row, mine) : null;
+      line =
+        pending?.title ??
+        (ready ? W.notHere(computer) : W.planNotHere(AGENT_FACTS[agent].plan, computer));
       end = (
-        <Button primary={lead === agent} onClick={() => install(agent)}>
+        <Button
+          primary={lead === agent}
+          disabled={pending !== null && mine.install !== "busy"}
+          onClick={() => install(agent)}
+        >
           {W.setUp}
         </Button>
       );

@@ -1164,17 +1164,15 @@ describe("an install", () => {
     expect(work.stand.launches).toEqual([]);
   });
 
-  it("is not offered on Linux or Windows, which still show the maker's line", async () => {
-    for (const platform of ["linux", "win32"] as const) {
-      const { stand, fetcher, call, entry } = setUpWork({ platform });
-      expect(await call("agent.install", { agent: "claude" })).toEqual({
-        value: { result: "failed", reason: "not-supported" },
-      });
-      expect(entry("claude")).toMatchObject({ canInstall: false, canSignIn: true });
-      expect(entry("claude").installCommand).toContain("https://claude.ai/install.");
-      expect(fetcher.asked).toEqual([]);
-      expect(stand.launches).toEqual([]);
-    }
+  it("shows the maker's line on Linux without offering to run it", async () => {
+    const { stand, fetcher, call, entry } = setUpWork({ platform: "linux" });
+    expect(await call("agent.install", { agent: "claude" })).toEqual({
+      value: { result: "failed", reason: "not-supported" },
+    });
+    expect(entry("claude")).toMatchObject({ canInstall: false, canSignIn: true });
+    expect(entry("claude").installCommand).toContain("https://claude.ai/install.");
+    expect(fetcher.asked).toEqual([]);
+    expect(stand.launches).toEqual([]);
   });
 
   it("refuses at the start anything but the command built from the table", () => {

@@ -105,7 +105,7 @@ Both the workflow and the script refuse to run unless `GITHUB_ACTIONS` and `RUNN
 It proves, in order:
 
 1. `serve`, `status`, `pair`, a device paired with the code and given `read`, `operate` and `manage`, `sharing off`, and `serve` stopped.
-2. On macOS, each agent's program installed by `agent.install`, under the lock, with the installer's `PATH`, and no shell profile made or changed (see [Installs](#installs)). On Linux, each agent's row shows its install command and `agent.install` answers `not-supported`, starting nothing.
+2. On macOS, each agent's program installed by `agent.install`, under the lock, with the installer's `PATH`, and no shell profile made or changed (see [Installs](#installs)). On Linux, each agent's row shows its install command and `agent.install` answers `not-supported`, starting nothing. The proofs don't run on Windows.
 3. Each agent's own sign-in started and stopped, where its program is there.
 4. `service install`, `status`, `pair`, the engine ended by its pid and started again by the system, and `service uninstall`.
 
@@ -917,7 +917,7 @@ A task's saved conversation belongs to the folder too. Its agent session id is k
 
 ### Installs
 
-`agent.install` `{ agent }` (`manage`) installs an agent's program with its maker's own installer (`agents/install.ts`). An engine started without `setUp` refuses it. It runs only on macOS; on another system it answers `failed` with `not-supported` and starts nothing. The agent's row shows the line it runs as `installCommand`.
+`agent.install` `{ agent }` (`manage`) installs an agent's program with its maker's own installer (`agents/install.ts`). An engine started without `setUp` refuses it. It runs on macOS, and on Windows for Claude Code and Codex (see [Installing Claude Code and Codex on Windows](decisions.md#installing-claude-code-and-codex-on-windows)). On another system, or for another agent on Windows, it answers `failed` with `not-supported` and starts nothing. When the computer's PowerShell policy refuses the saved installer on Windows, it answers `failed` with `blocked-by-policy` and runs nothing. The agent's row shows the line it runs as `installCommand`.
 
 A turn OpenCode refuses for want of a sign-in fails `auth-required` with the engine's line, `signInNeededLine`: "OpenCode isn't signed in for this model. Run opencode auth login in Terminal, then try again." So does a turn on Kiro, whether Kiro refuses its prompt or the session itself (`SignInNeededError`): "Kiro isn't signed in for this model. Run kiro-cli login in Terminal, then try again."
 
@@ -952,9 +952,9 @@ On Windows these refuse today, each with its line on standard error and exit 1:
 - `serve`, `pair`, `status`, `sharing off` and `tunnel off`: `clawtrate-engine <command> is not available on Windows yet.`, where `<command>` is the first word (`sharing`, `tunnel`).
 - `service install`, `uninstall` and `status`: `clawtrate-engine service is not available on Windows yet.`
 
-And these calls: `agent.install` answers `failed` with `not-supported` on every system but macOS, `agent.sign-in.away` on Windows (it reads its program's output, and its `BROWSER` is a POSIX path), and the tunnel's look gives `not-supported` on every system but macOS and Linux. Most of the engine's tests do not run on a Windows runner: CI runs them only in the `check` job, on Linux (`pnpm test`), and the engine's end-to-end specs (`pnpm e2e:engine`) only on Linux too. The `windows` job runs only the cases for a person's files sent with a message (`windows-attachments.test.ts` in the engine and agents packages, two cases of `files.test.ts`, a bot's purge and a copy that fails, the desktop app's cases of a stored file a sweep can't remove in `apps/desktop/test/engine-utility.test.ts`, and the case in `apps/desktop/test/engine-process.test.ts` where the main process goes on once its standard error's reader has closed), the `macos` job runs none, and the proofs run only on macOS and Linux. So nothing else below has run on Windows in CI. The open issues are #2107 to #2112.
+And these calls: `agent.install` answers `failed` with `not-supported` on every system but macOS and, for Claude Code and Codex, Windows, `agent.sign-in.away` on Windows (it reads its program's output, and its `BROWSER` is a POSIX path), and the tunnel's look gives `not-supported` on every system but macOS and Linux. Most of the engine's tests do not run on a Windows runner: CI runs them only in the `check` job, on Linux (`pnpm test`), and the engine's end-to-end specs (`pnpm e2e:engine`) only on Linux too. The `windows` job runs only the cases for a person's files sent with a message (`windows-attachments.test.ts` in the engine and agents packages, two cases of `files.test.ts`, a bot's purge and a copy that fails, the desktop app's cases of a stored file a sweep can't remove in `apps/desktop/test/engine-utility.test.ts`, and the case in `apps/desktop/test/engine-process.test.ts` where the main process goes on once its standard error's reader has closed) and the `F-792:` cases of installing Claude Code and Codex (`windows-install.test.ts`), the `macos` job runs none, and the proofs run only on macOS and Linux. So nothing else below has run on Windows in CI. The open issues are #2107 to #2112.
 
-The install runs only on macOS (`/usr/bin/lockf`).
+On macOS the install runs under `/usr/bin/lockf`. On Windows, Windows PowerShell runs the saved file under a named mutex and a job object (`agents/install-job-windows.ts`).
 
 Verified by reading the code:
 

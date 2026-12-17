@@ -16,6 +16,12 @@
   scroll-padding-bottom: 72px;
 }
 
+/* With page zoom, 100vw can extend past the right edge and hide Copy. */
+.b-dialog[data-kind="page"]:has(.fr-page) {
+  max-width: 100%;
+  max-height: 100%;
+}
+
 /* The block sits in the middle of the window, a little above it; one taller than the window starts
    at the top and scrolls. */
 .b-dialog[data-kind="page"][open] {
@@ -220,6 +226,15 @@
   text-decoration-color: var(--text-faint);
   text-underline-offset: 3px;
   cursor: pointer;
+}
+
+/* A saved installer's file and its publisher's help, each its own link. */
+.fr-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 10px 0 0;
+  font-size: var(--text-sm);
 }
 
 /* The agent's tile (agent-logo.css), at first run's size. */
