@@ -1915,6 +1915,8 @@ describe("Scene framing", () => {
   it("a gallery copy keeps its scene and layout; Colors only and Extended again take the marks off and back", () => {
     const here = device();
     const { store, dataset, style } = here.window();
+    // The built-in theme starts in Colors only; Adjust works once Extended is on.
+    store.chooseExtended(true);
     store.adjustTheme(DEFAULT_LOOK, store.themeRevision(), undefined, layout);
     expect(store.shownTheme()).toMatchObject({ name: "Clawtrate copy", scene: "harbor", layout });
     store.chooseExtended(false);
