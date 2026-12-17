@@ -126,6 +126,7 @@ import {
   BOT_FILE_SCENES,
   botFileAnswer,
   botFileSave,
+  botFileSaveHanded,
   botFileScene,
   isBotFileScene,
   type SavedFile,
@@ -988,6 +989,11 @@ export function createFixtureBridge(
      * what it was handed (`savedFiles`, `openedPictures`) and opening nothing (#1385).
      */
     desktopPictures?: boolean;
+    /**
+     * `handed=desktop`: the host saves a file a bot handed over by its ids, as the desktop app's
+     * does on the engine, recording what it was handed (`savedFiles`) and reading nothing.
+     */
+    desktopHanded?: boolean;
   } = {},
 ): ClawtrateBridge & {
   setState(change: (state: ClawtrateState) => ClawtrateState): void;
@@ -2544,6 +2550,9 @@ export function createFixtureBridge(
             return save ? { save } : {};
           })()
         : {}),
+    ...(options.desktopHanded
+      ? { saveHanded: botFileSaveHanded(savedFiles, (run) => timers.deferred(run, 0)) }
+      : {}),
     ...(options.desktopPictures
       ? {
           openPicture: async (file: { name: string; data: ArrayBuffer }) => {

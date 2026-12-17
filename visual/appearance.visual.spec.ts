@@ -1,5 +1,5 @@
 // Settings › Appearance: light, dark or the system's beside the title, the gallery of themes, and
-// your messages. A theme repaints the whole window at once, and its colours are drawn before the
+// your messages. A theme repaints the whole window, and its colours are drawn before the
 // app's bundle runs the next time. Pictures: Appearance in dark and light at both widths, and a
 // chat under a dark theme and a light one.
 import { test, type Page } from "@playwright/test";

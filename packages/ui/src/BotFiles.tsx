@@ -7,24 +7,46 @@
 // or run. "Saved" is said only once the host says the bytes are there. The file
 // is read only while the host still has the connection that drew the row.
 // Choosing the row opens the file in the Work pane (work-pane.md, section 12).
+// The formats of one document the record names (`ChatFile.document`) are one card: its cover, its
+// name, a chip for each format, and a chevron. Each opens in the Work pane, where it is saved.
 
 import {
   isTooLargeToSave,
   MAX_CHAT_FILE_BYTES,
   type ChatFile,
   type ClawtrateBridge,
+  type Transcript,
 } from "@clawtrate/core";
-import { useContext, useEffect, useId, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useBridge } from "./bridge.tsx";
 import { HandedCode, HandedPage, isCodeFile, isPageFile } from "./HandedPreview.tsx";
-import { DownloadIcon, FileIcon } from "./icons.tsx";
+import { ChevronIcon, DownloadIcon, FileIcon } from "./icons.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { kindOf, metaLine } from "./work/artifact.ts";
 import { collectBytes } from "./work/content.ts";
 import { downloadBytes, saveHandedFile, type DownloadOutcome } from "./work/download.ts";
+import { formatSize } from "./work/files-format.ts";
+import { FormatMark, formatWord, SentIcon } from "./work/format-mark.tsx";
 import { InteractivePage, interactivePage } from "./work/InteractivePage.tsx";
 import { WorkLinksContext } from "./work/links.tsx";
 import { noteRow } from "./work/reader-steps.ts";
+import {
+  chatDocuments,
+  deliveryParts,
+  placedParts,
+  type ChatDocumentGroup,
+} from "./work/sent-in-chat.ts";
+import { isPdfName, SentPdfCover } from "./work/Thumb.tsx";
+import "./work/sent-in-chat.css";
 
 export type Phase =
   /** `note`: a press while the host still saves this file from an earlier one says so. */
@@ -127,7 +149,7 @@ function BotFile({
   const links = useContext(WorkLinksContext);
   const rowId = `bot-file-${useId().replace(/[^\w-]/g, "")}`;
   // So Previous and Next in the pane know this file's row for "Show in chat".
-  useEffect(() => noteRow(file, rowId), [file, rowId]);
+  useEffect(() => noteRow(file, rowId, taskKey), [file, rowId, taskKey]);
   // The connection this row was drawn from: Save reads the file only while the host still has it.
   const [shown] = useState(() => shownStamp(bridge.getState().connection));
   const hostReads = hostReadsSave(bridge, true);
@@ -250,6 +272,111 @@ function BotFile({
   );
 }
 
+/**
+ * A document the bot sent in several formats in one message, as one card: its cover (the first
+ * page of its PDF), its name, a chip for each format, and a chevron. The cover, the name and the
+ * chevron open its first format; each chip opens its own. The cover is no stop of its own for the
+ * keyboard, as the name opens the same. Each format is saved from the Work pane.
+ */
+function BotDocument({
+  taskKey,
+  name,
+  files,
+  sentAt,
+}: {
+  taskKey: string;
+  name: string;
+  files: readonly ChatFile[];
+  sentAt: number | null;
+}) {
+  const bridge = useBridge();
+  const open = useContext(WorkLinksContext)?.openArtifact;
+  const rowId = `bot-file-${useId().replace(/[^\w-]/g, "")}`;
+  // So Previous and Next in the pane know each format's card for "Show in chat".
+  useEffect(() => {
+    for (const file of files) noteRow(file, rowId, taskKey);
+  }, [files, rowId, taskKey]);
+  const [shown] = useState(() => shownStamp(bridge.getState().connection));
+  const first = files[0]!;
+  const pdf = files.find((file) => isPdfName(file.name));
+  const icon = <SentIcon file={first} />;
+  const show = (file: ChatFile) => open?.({ taskKey, file, sentAt, shown, rowId });
+  return (
+    <div
+      className="bot-document artifact"
+      data-testid="bot-document"
+      data-document={first.document?.id}
+      tabIndex={-1}
+      id={rowId}
+    >
+      <button
+        type="button"
+        className="bot-document-cover"
+        tabIndex={-1}
+        aria-label={`Preview ${name}`}
+        onClick={() => show(first)}
+      >
+        {pdf ? (
+          <SentPdfCover bridge={bridge} taskKey={taskKey} file={pdf} fallback={icon} />
+        ) : (
+          <span className="file-cover">{icon}</span>
+        )}
+      </button>
+      <div className="bot-document-body">
+        <button type="button" className="bot-document-name" onClick={() => show(first)}>
+          {name}
+        </button>
+        <div className="file-formats">
+          {files.map((file, index) => (
+            <button
+              key={`${file.artifactId ?? "none"}:${index}`}
+              type="button"
+              className="file-format"
+              aria-label={`Preview ${file.name} from chat`}
+              title={formatSize(file.sizeBytes) || undefined}
+              onClick={() => show(file)}
+            >
+              <FormatMark file={file} />
+              <span className="file-format-word">{formatWord(file)}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <button
+        type="button"
+        className="bot-document-open"
+        aria-label={`Open ${name} in the panel`}
+        onClick={() => show(first)}
+      >
+        <ChevronIcon aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The documents of several formats in the conversation drawn now (`chatDocuments`), by each of their
+ * files: a document's card where its first format came. Without it, a message's own files alone.
+ */
+export const ChatDocumentsContext = createContext<ReadonlyMap<ChatFile, ChatDocumentGroup> | null>(
+  null,
+);
+
+/** The documents of several formats in a conversation's loaded messages, for its file cards. */
+export function ChatDocuments({
+  transcript,
+  children,
+}: {
+  transcript: Transcript | undefined;
+  children: ReactNode;
+}) {
+  const items = transcript?.items;
+  const documents = useMemo(() => chatDocuments(items ?? []), [items]);
+  return (
+    <ChatDocumentsContext.Provider value={documents}>{children}</ChatDocumentsContext.Provider>
+  );
+}
+
 /** Files of a bot's message, in the order it gave them. */
 export function BotFiles({
   taskKey,
@@ -261,17 +388,35 @@ export function BotFiles({
   /** When the message that carried them was sent, when the conversation knows. */
   sentAt?: number | null;
 }) {
-  if (files.length === 0) return null;
+  // Each format opens in the Work pane and is saved there: with no pane, each is its own card.
+  const opens = useContext(WorkLinksContext)?.openArtifact !== undefined;
+  const documents = useContext(ChatDocumentsContext);
+  const parts = !opens
+    ? files.map((file) => ({ file }))
+    : documents
+      ? placedParts(files, documents)
+      : deliveryParts(files);
+  if (parts.length === 0) return null;
   return (
     <div className="bot-files" data-testid="bot-files">
-      {files.map((file, index) => (
-        <BotFile
-          key={`${file.artifactId ?? "none"}:${index}`}
-          taskKey={taskKey}
-          file={file}
-          sentAt={sentAt}
-        />
-      ))}
+      {parts.map((part, index) =>
+        "document" in part ? (
+          <BotDocument
+            key={`document:${part.document.id}`}
+            taskKey={taskKey}
+            name={part.document.name}
+            files={part.files}
+            sentAt={sentAt}
+          />
+        ) : (
+          <BotFile
+            key={`${part.file.artifactId ?? "none"}:${index}`}
+            taskKey={taskKey}
+            file={part.file}
+            sentAt={sentAt}
+          />
+        ),
+      )}
     </div>
   );
 }

@@ -167,14 +167,17 @@ test("F-064: your messages are right-aligned round bubbles in the accent, and th
       return color;
     }),
   );
-  // The choice is in Settings, Appearance.
+  // The choice is in Settings, Appearance. Its colours fade for a moment; they are read once the
+  // fade's class is gone.
   const choose = async (name: "Accent" | "Neutral") => {
     await page.keyboard.press("ControlOrMeta+,");
     await page.getByRole("button", { name: "Appearance", exact: true }).click();
-    await page
+    const radio = page
       .getByRole("radiogroup", { name: "Your messages" })
-      .getByRole("radio", { name })
-      .click();
+      .getByRole("radio", { name });
+    await radio.click();
+    await expect(radio).toBeChecked();
+    await expect(page.locator("html")).not.toHaveClass(/(^|\s)ts-switching(\s|$)/);
   };
   await choose("Neutral");
   // Neutral is the inverse fill: black with white text in the light theme.

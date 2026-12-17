@@ -179,6 +179,11 @@ test.describe("sent in chat behaviour", () => {
     // It still opens.
     await old.click();
     await expect(reader(page).getByRole("heading", { name: "old-survey.md" })).toBeVisible();
+    // It isn't in the conversation loaded here: Show in chat says so.
+    await reader(page).getByRole("button", { name: "Show in chat" }).click();
+    await expect(page.getByTestId("chat-link-announcer")).toHaveText(
+      "This file isn't in the chat: it is not loaded here, or not kept.",
+    );
     await reader(page).getByRole("button", { name: "Back to this task's files" }).click();
     // Another gateway: the list read on the first is never shown under it.
     await page.evaluate(() => {
