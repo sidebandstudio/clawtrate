@@ -121,6 +121,11 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
       await step("Scene tab", [], () => tab("Scene"));
       await step("Framing", ["align"], () => choose("Framing", "Left"));
       await step("Composition", ["align"], () => choose("Composition", "Wide"));
+      await step("Atmosphere", ["align"], () =>
+        sheet.getByRole("combobox", { name: "Atmosphere" }).selectOption({ label: "Petals" }),
+      );
+      await step("Motion", ["align"], () => choose("Motion", "Lively"));
+      await step("Light", ["align"], () => choose("Light", "Glints"));
       await step("Wallpaper", ["align"], () => choose("Wallpaper", "Vivid"));
       await step("crop opened", [], () => sheet.getByText("Fine-tune the crop").click());
       await step("crop slider", [], () =>

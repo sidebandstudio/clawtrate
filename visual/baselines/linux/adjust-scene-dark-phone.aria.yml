@@ -18,6 +18,26 @@
   - group "Composition":
     - button "Close-up"
     - button "Wide" [pressed]
+  - text: Atmosphere
+  - combobox "Atmosphere":
+    - option "None"
+    - option "Pollen"
+    - option "Embers"
+    - option "Stars"
+    - option "Snow" [selected]
+    - option "Petals"
+    - option "Rain"
+  - text: Motion
+  - group "Motion":
+    - button "Off"
+    - button "Gentle" [pressed]
+    - button "Lively"
+  - text: Light
+  - group "Light":
+    - button "None"
+    - button "Warm" [pressed]
+    - button "Aurora"
+    - button "Glints"
   - text: Wallpaper
   - group "Wallpaper":
     - button "Quiet"
