@@ -280,7 +280,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.keyboard.press("Enter");
       await expect(palette).toHaveCount(0);
       const files = page.locator("#work-tabpanel-files");
-      await expect(files.getByRole("heading", { name: "disk-2026-11-16.md" })).toBeFocused();
+      await expect(files.locator(".reader-body")).toBeFocused();
+      await expect(files.getByRole("heading", { name: "disk-2026-11-16.md" })).not.toBeFocused();
       await settle(page);
       await expect(page).toHaveScreenshot(`search-engine-file-opened-dark-${size.name}.png`);
     });

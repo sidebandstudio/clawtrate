@@ -365,12 +365,23 @@
   text-overflow: ellipsis;
 }
 
+/* Files holds focus while an opened file loads (FilesTab.tsx), with no ring of its own. */
+.files[tabindex="-1"]:focus {
+  outline: none;
+}
+
 .files-head h3:focus {
   outline: none;
 }
 
+/* Reached by the keyboard (a folder opened with a key): the text fields' rounded ring (.input),
+   never a square outline. An opened file never focuses its name: its preview takes focus. */
 .files-head h3:focus-visible {
-  outline: 2px solid var(--accent-line);
+  outline: none;
+  border-radius: var(--radius-pill);
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 4px var(--ring, var(--accent-line));
 }
 
 .files-head .icon-button[data-variant="quiet"] {

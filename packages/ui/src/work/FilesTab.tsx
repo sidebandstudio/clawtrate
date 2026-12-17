@@ -68,6 +68,7 @@ import { useSentInChat } from "./useSentInChat.ts";
 import { useTaskFiles, useWorkspaceFolder, type ListState } from "./useFiles.ts";
 import { narrowing, NO_FILTER, shownFiles, type LibraryFilter } from "./library.ts";
 import { LibrarySearch } from "./LibrarySearch.tsx";
+import { mayMoveFocus, openedFocus } from "./open-focus.ts";
 import { sentFilePin, taskFilePin, useLibraryPins, type LibraryPins } from "./library-pins.ts";
 import { isPdfName, TaskFileThumb, TaskPdfCover, wantsThumb } from "./Thumb.tsx";
 
@@ -231,7 +232,14 @@ export function FilesTab({
   const level = stack.at(-1)!;
   const rootRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const focusNext = useRef<"heading" | { row: string } | null>(null);
+  /**
+   * Where focus goes once the level shows: a folder's heading, an opened file's preview (with what
+   * had focus as it opened), or a row Back returns to.
+   */
+  const focusNext = useRef<"heading" | { preview: Element | null } | { row: string } | null>(null);
+  /** What a file opens over: its preview gets focus, never its name. */
+  const openedTarget = (next: Level) =>
+    next.kind === "folder" ? ("heading" as const) : { preview: document.activeElement };
 
   // Remember the place for the task, and the open file for the conversation's links.
   useEffect(() => {
@@ -253,7 +261,7 @@ export function FilesTab({
   const push = (next: Level, from: string | null) => {
     const el = scroller();
     if (el) scrolls.current[levelKey(level)] = el.scrollTop;
-    focusNext.current = "heading";
+    focusNext.current = openedTarget(next);
     setStack((previous) => [...previous, { ...next, from } as Level]);
   };
   const back = useCallback(() => {
@@ -278,7 +286,7 @@ export function FilesTab({
     if (!request || handled.current === request.nonce || applied.has(request)) return;
     handled.current = request.nonce;
     applied.add(request);
-    focusNext.current = "heading";
+    focusNext.current = { preview: document.activeElement };
     setStack([
       { kind: "task" },
       {
@@ -310,7 +318,7 @@ export function FilesTab({
       return;
     handledArtifact.current = artifactRequest.nonce;
     applied.add(artifactRequest);
-    focusNext.current = "heading";
+    focusNext.current = { preview: document.activeElement };
     setStack([
       { kind: "task" },
       {
@@ -392,6 +400,7 @@ export function FilesTab({
     const saved = scrolls.current[levelKey(level)] ?? 0;
     if (el && el.scrollHeight - el.clientHeight >= saved) el.scrollTop = saved;
     if (!target) return;
+    if ("preview" in target) return;
     const row = rootRef.current?.querySelector<HTMLElement>(
       `[data-row="${CSS.escape(target.row)}"]`,
     );
@@ -401,6 +410,41 @@ export function FilesTab({
     }
   }, [level]);
   useLayoutEffect(settleLevel, [settleLevel]);
+  // An opened file's focus goes to its preview once it is drawn (or Back, when it has nothing to
+  // show), unless the person has moved focus meanwhile. The file's name is never focused. While it
+  // loads, Files itself holds focus, with no ring, so its keys (⌘[, Escape) work at once.
+  useLayoutEffect(() => {
+    const target = focusNext.current;
+    const root = rootRef.current;
+    if (!root || !target || target === "heading" || !("preview" in target)) return;
+    // The Work pane the Files tab is in; Files itself where it stands alone.
+    const pane = root.closest('[data-testid="work-panel"]') ?? root;
+    const release = () => {
+      if (root.getAttribute("tabindex") === "-1") root.removeAttribute("tabindex");
+    };
+    const settle = () => {
+      const to = openedFocus(root);
+      if (to === undefined) return false;
+      focusNext.current = null;
+      if (to && mayMoveFocus(document.activeElement, target.preview, pane))
+        to.focus({ preventScroll: true });
+      release();
+      return true;
+    };
+    if (settle()) return;
+    if (mayMoveFocus(document.activeElement, target.preview, pane)) {
+      root.tabIndex = -1;
+      root.focus({ preventScroll: true });
+    }
+    const watch = new MutationObserver(() => {
+      if (focusNext.current !== target || settle()) watch.disconnect();
+    });
+    watch.observe(root, { childList: true, subtree: true, attributes: true });
+    return () => {
+      watch.disconnect();
+      release();
+    };
+  }, [level]);
 
   // Escape goes Back while docked; ⌘[ goes Back anywhere in Files.
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
