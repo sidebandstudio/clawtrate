@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { cutAtWord } from "../tasks/commands.ts";
+import { guardMarks } from "@clawtrate/agents";
 import { withQuotes } from "../turns/quotes.ts";
 import { linkRefusal } from "../turns/commands.ts";
 import { LINK_GONE } from "../wire/frames.ts";
@@ -9,13 +9,28 @@ import { defineTool, refuse } from "./tool.ts";
 
 /** `read_task` returns at most this many of a task's messages at a call. */
 export const READ_TASK_MESSAGES = 20;
-/** And each message's text cut to this many characters. */
+/** An older message's preview. Give the newest reply more room, and make every cut resumable. */
 export const READ_TASK_MESSAGE_CHARS = 4000;
 
 const NOT_YOURS =
   "That is not a task of yours or one you started. Leave task_id out to read the task you are in.";
 const NOT_A_MARK = "That earlier mark is not one this task gave.";
+const NOT_A_PIECE = "That message or offset is not available in this task.";
 export { LINK_GONE };
+
+/** Offsets are in the guarded text. Splitting a mark must never expose its original spelling. */
+function piece(message: Message, offset: number, room: number) {
+  const text = guardMarks(withQuotes(message.text, message.quotes));
+  const insidePair = (at: number) =>
+    at > 0 && at < text.length && text.codePointAt(at - 1)! > 0xffff;
+  if (offset > text.length || insidePair(offset)) return refuse(NOT_A_PIECE);
+  let end = Math.min(text.length, offset + room);
+  if (insidePair(end)) end--;
+  return {
+    text: text.slice(offset, end),
+    ...(end < text.length && { message_id: message.id, next_offset: end }),
+  };
+}
 
 export const readTask = defineTool({
   name: "read_task",
@@ -31,7 +46,10 @@ export const readTask = defineTool({
     "bot's id and name (null once it is removed). A run of a check-in you scheduled has the role " +
     "check-in and check_in, its id and name (null once it is removed). left_out says how many of the last messages " +
     "did not fit. earlier is a mark for the messages before the first one given, null when there " +
-    "are none: call again with it as before to read them, as many again.",
+    "are none: call again with it as before to read them, as many again. " +
+    "For any message with next_offset, call again with the same task_id, its message_id and " +
+    "offset set to next_offset. Append that text and repeat until next_offset is absent. " +
+    "This reads even a long reply in full. Do not pass before with message_id.",
   input: {
     task_id: z
       .string()
@@ -45,8 +63,10 @@ export const readTask = defineTool({
       .max(256)
       .optional()
       .describe("The earlier mark a call for this task returned, to read the messages before."),
+    message_id: z.string().min(1).optional().describe("Continue just this message of this task."),
+    offset: z.number().int().nonnegative().optional().describe("The message's next_offset."),
   },
-  run({ task_id: asked, before }, context) {
+  run({ task_id: asked, before, message_id, offset }, context) {
     const { botId, taskId } = context;
     const id = asked ?? taskId;
     const task = context.record.view((state) => state.task(id));
@@ -63,7 +83,13 @@ export const readTask = defineTool({
     }
     if (task === undefined) return refuse(LINK_GONE);
     // Only what a bot's agent program was given.
-    const read = context.record.givenMessages(id, READ_TASK_MESSAGES, before);
+    if (message_id === undefined && offset !== undefined) return refuse(NOT_A_PIECE);
+    if (message_id !== undefined && before !== undefined) return refuse(NOT_A_PIECE);
+    const one = message_id === undefined ? undefined : context.record.givenMessage(id, message_id);
+    if (message_id !== undefined && one === undefined) return refuse(NOT_A_PIECE);
+    const read = one
+      ? { messages: [one], earlier: false }
+      : context.record.givenMessages(id, READ_TASK_MESSAGES, before);
     if (read === undefined) return refuse(NOT_A_MARK);
     const { messages, earlier } = read;
     const bots = context.record.view((state) => state.bots());
@@ -78,11 +104,16 @@ export const readTask = defineTool({
       const name = bots.find((bot) => bot.id === message.fromBot)?.name ?? null;
       return { role: "bot", from_bot: { id: message.fromBot, name } };
     };
-    const shown = messages.map((message) => ({
+    const show = (message: Message, room: number) => ({
       ...whose(message),
-      text: cutAtWord(withQuotes(message.text, message.quotes), READ_TASK_MESSAGE_CHARS),
+      ...piece(message, offset ?? 0, room),
       at: message.createdAt,
-    }));
+    });
+    const last = messages.length - 1;
+    let room = MAX_TOOL_RESULT_CHARS;
+    const shown = messages.map((message, index) =>
+      show(message, index === last ? room : READ_TASK_MESSAGE_CHARS),
+    );
     // The newest messages that fit whole, so the result is valid JSON under the result limit; the
     // mark for those before is the first one given.
     const result = (from: number) =>
@@ -94,8 +125,15 @@ export const readTask = defineTool({
         left_out: from,
         earlier: from > 0 || earlier ? (messages[from]?.id ?? null) : null,
       });
+    // JSON escaping can expand the text. Keep at least one piece, even for a reply
+    // made entirely of control characters or one long word.
+    while (last >= 0 && result(last).length > MAX_TOOL_RESULT_CHARS) {
+      room = Math.floor(room / 2);
+      if (room < 2) return refuse(NOT_A_PIECE);
+      shown[last] = show(messages[last]!, room);
+    }
     let from = 0;
-    while (from < shown.length && result(from).length > MAX_TOOL_RESULT_CHARS) from += 1;
+    while (from < last && result(from).length > MAX_TOOL_RESULT_CHARS) from++;
     return { text: result(from), title: task.title };
   },
 });

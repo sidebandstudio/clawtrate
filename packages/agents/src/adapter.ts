@@ -407,6 +407,10 @@ export interface MessageEvent {
   /** The whole text so far. */
   readonly text: string;
   readonly streaming: boolean;
+  /** When the program distinguishes progress from parts of its answer. */
+  readonly phase?: "commentary" | "partial_answer" | "final_answer";
+  /** When one response comes as several whole text blocks, their common id. */
+  readonly responseId?: string;
 }
 
 export type WorkItemKind =
