@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -15,15 +16,19 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import type * as NodeFs from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { createServer } from "node:net";
-import { join, parse } from "node:path";
+import { basename, join, parse } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Writable } from "node:stream";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { AgentSetUp } from "../src/agents/setup.ts";
-import { CONTROL_WAIT_MS } from "../src/control.ts";
+import { CONTROL_SOCKET, CONTROL_WAIT_MS } from "../src/control.ts";
 import {
+  askWindowsControl,
   CONTROL_FILE,
   CONTROL_FILE_NEW,
   controlFileText,
@@ -36,7 +41,16 @@ import { readHomeFacts } from "../src/home-windows.ts";
 import type * as HomeWindows from "../src/home-windows.ts";
 import { LAN_NOT_ON_WINDOWS } from "../src/lan/key.ts";
 import type { LanSetUp } from "../src/lan/lan.ts";
+import { latestCopy } from "../src/record-copy.ts";
+import {
+  ATTEMPT_FILE,
+  CLOSED_MS,
+  MAX_FAILED_STARTS,
+  OPENED_KEY,
+  openedFor,
+} from "../src/record-switch.ts";
 import { Refusal, refusalOf } from "../src/refusal.ts";
+import { SCHEMA_VERSION } from "../src/schema.ts";
 import {
   runPair,
   runServe,
@@ -47,12 +61,14 @@ import {
   runLanOn,
   type ControlCommandOptions,
 } from "../src/serve.ts";
+import { PortTakenError, startEngine } from "../src/start.ts";
 import { TUNNEL_RECORD, type TunnelStarter } from "../src/tunnel/tunnel.ts";
 import { FILES_NOT_READY } from "../src/turns/files.ts";
 import { ENGINE_VERSION } from "../src/version.ts";
 import { DEVICE_SCOPES } from "../src/devices/devices.ts";
 import { ENGINE_PROTOCOL } from "../src/wire/frames.ts";
-import { connect, type Frame, type Peer } from "./socket.ts";
+import { BEFORE_QUOTES } from "./helpers.ts";
+import { connect, manualClock, type Frame, type Peer } from "./socket.ts";
 
 const RUN_SECRET = "serve-windows-run-secret-3b8e-41d0-9c62-7a5f";
 const HOST = "box.tailnet.example";
@@ -334,6 +350,105 @@ function wordsOf(line: string): string[] {
     .split(/\r?\n/)
     .filter((word) => word !== "")
     .map((word) => Buffer.from(word, "base64").toString("utf8"));
+}
+
+const BEFORE = SCHEMA_VERSION - 1;
+
+/** Makes the record in `home` the release before's, opened to apps there: a start migrates it. */
+function asBefore(home: string): void {
+  const db = new DatabaseSync(join(home, "record.sqlite"));
+  try {
+    db.exec(`${BEFORE_QUOTES} UPDATE meta SET value = '${BEFORE}' WHERE key = 'schema_version';
+      INSERT OR REPLACE INTO meta (key, value) VALUES ('${OPENED_KEY}', '${BEFORE}');`);
+  } finally {
+    db.close();
+  }
+}
+
+/** The rows `sql` gives from the record at `path`, which no engine holds. */
+function rowsOf(path: string, sql: string): Record<string, unknown>[] {
+  const db = new DatabaseSync(path);
+  try {
+    return db.prepare(sql).all();
+  } finally {
+    db.close();
+  }
+}
+
+/** `node:fs` as a module object: a function set on it reaches the engine's own imports. */
+const fs = createRequire(import.meta.url)("node:fs") as typeof NodeFs;
+
+/** Whether a file opened with `flags` can be written through what it was opened with. */
+const writable = (flags: NodeFs.OpenMode | undefined): boolean =>
+  typeof flags === "number"
+    ? (flags & (fs.constants.O_WRONLY | fs.constants.O_RDWR)) !== 0
+    : /[wa+]/.test(flags ?? "r");
+
+type DiskStep =
+  | { flushed: string; writable: boolean; ok: boolean }
+  | { closed: string }
+  | { renamed: string; to: string };
+
+/**
+ * Each flush of a file the engine opened, each close of one and each rename, in order, from now
+ * until the test ends. Every call goes on to the system's own, so each flush is a real one.
+ */
+function diskSteps(): DiskStep[] {
+  const steps: DiskStep[] = [];
+  const open = new Map<number, { path: string; writable: boolean }>();
+  const { openSync, fsyncSync, closeSync, renameSync } = fs;
+  fs.openSync = (...args: Parameters<typeof openSync>) => {
+    const fd = openSync(...args);
+    const [path, flags] = args;
+    open.set(fd, { path: String(path), writable: writable(flags) });
+    return fd;
+  };
+  fs.fsyncSync = (fd: number) => {
+    const file = open.get(fd);
+    try {
+      fsyncSync(fd);
+    } catch (error) {
+      if (file !== undefined)
+        steps.push({ flushed: file.path, writable: file.writable, ok: false });
+      throw error;
+    }
+    if (file !== undefined) steps.push({ flushed: file.path, writable: file.writable, ok: true });
+  };
+  fs.closeSync = (fd: number) => {
+    const file = open.get(fd);
+    closeSync(fd);
+    open.delete(fd);
+    if (file !== undefined) steps.push({ closed: file.path });
+  };
+  fs.renameSync = (from: NodeFs.PathLike, to: NodeFs.PathLike) => {
+    renameSync(from, to);
+    steps.push({ renamed: String(from), to: String(to) });
+  };
+  syncBuiltinESMExports();
+  onTestFinished(() => {
+    Object.assign(fs, { openSync, fsyncSync, closeSync, renameSync });
+    syncBuiltinESMExports();
+  });
+  return steps;
+}
+
+/**
+ * How many times a file was renamed into place as `name`. Each time, the file renamed must have
+ * been flushed first through a descriptor that could write it, the flush done, and that
+ * descriptor closed before the rename.
+ */
+function flushedEach(steps: readonly DiskStep[], name: string): number {
+  const renames = steps.flatMap((step, at) =>
+    "renamed" in step && basename(step.to) === name ? [{ from: step.renamed, at }] : [],
+  );
+  for (const { from, at } of renames) {
+    const flushed = steps
+      .slice(0, at)
+      .findLastIndex((step) => "flushed" in step && step.flushed === from);
+    expect(steps[flushed]).toEqual({ flushed: from, writable: true, ok: true });
+    expect(steps.slice(flushed, at)).toContainEqual({ closed: from });
+  }
+  return renames.length;
 }
 
 describe.runIf(process.platform === "win32")("serve on Windows", () => {
@@ -808,4 +923,197 @@ describe.runIf(process.platform === "win32")("serve on Windows", () => {
     await expect(lanOn).rejects.toThrow(new Refusal(LAN_NOT_ON_WINDOWS, "lan"));
     expect(await reasonOf(lanOn)).toBe("lan");
   });
+
+  it("migrates a record with a bot's task in it, says it is starting over its channel while closed, keeps the copy from before, then opens", async () => {
+    const { root, personHome, home } = homes();
+    const reply = "Kept across the migration.";
+    const codex = new ScriptedAgent({ turns: [[{ type: "say", pieces: [reply] }]] });
+    const first = await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      codex,
+    );
+    const me = await ownerAt(first.engine.port);
+    const { botId, taskId } = await botAndTask(me);
+    await made(me, "message.send", { taskId, text: "Hello" });
+    await turnsEnded(me, taskId, [["finished", null]]);
+    me.socket.close();
+    await me.closed;
+    await first.stop();
+    asBefore(home);
+
+    // The next start migrates it, on a clock of the test's, and stays closed until it is moved on.
+    // Its channel answers once Windows PowerShell has put the control file in place, which can be
+    // before the start goes on to wait on the clock: the clock moves on only once it waits, for a
+    // time no connection's deadline on the channel shares.
+    const flushes = diskSteps();
+    const closedMs = CLOSED_MS + 1_000;
+    const clock = manualClock();
+    const after = clock.after;
+    let waits!: () => void;
+    const waiting = new Promise<void>((resolve) => (waits = resolve));
+    clock.after = (ms, fn) => {
+      if (ms === closedMs) waits();
+      return after(ms, fn);
+    };
+    const port = await freePort();
+    const stop = new AbortController();
+    const starting = startEngine({
+      home,
+      ownerSecret: RUN_SECRET,
+      agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
+      env: { ENGINE_TEST: "yes" },
+      setUp: setUp(personHome),
+      tunnel,
+      lan,
+      control: { platform: "win32" },
+      port,
+      clock,
+      closedMs,
+      stop: stop.signal,
+    });
+    onTestFinished(async () => {
+      stop.abort();
+      await (await starting.catch(() => undefined))?.close();
+    });
+    const said = `The engine ${ENGINE_VERSION} is starting. It has changed its record for the new version and opens to apps in a few seconds.\n`;
+    await vi.waitFor(
+      async () =>
+        expect(await command(runStatus, personHome, ["--home", home])).toEqual({
+          returned: 1,
+          text: said,
+        }),
+      { timeout: 30_000, interval: 50 },
+    );
+    const json = await command(runStatus, personHome, ["--home", home, "--json"]);
+    expect(json.returned).toBe(1);
+    expect(JSON.parse(json.text)).toEqual({
+      running: false,
+      home,
+      starting: true,
+      version: ENGINE_VERSION,
+      schema: SCHEMA_VERSION,
+    });
+    // Over the channel its control file names, never a socket, and nothing but its status.
+    expect(readdirSync(home)).toContain(CONTROL_FILE);
+    expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
+    for (const request of [{ request: "code", host: null }, { request: "sharing-off" }] as const) {
+      expect(await askWindowsControl(home, request)).toEqual({ ok: false, reason: "starting" });
+    }
+    // The start it is on was written whole: flushed for real before it took its place.
+    expect(flushedEach(flushes, ATTEMPT_FILE)).toBe(1);
+    // The copy made first holds the record as it was: the bot, its task's reply, the old schema.
+    const kept = join(root, "copy.sqlite");
+    copyFileSync(join(home, latestCopy(home)!.name), kept);
+    expect(rowsOf(kept, "SELECT value FROM meta WHERE key = 'schema_version'")).toEqual([
+      { value: String(BEFORE) },
+    ]);
+    expect(rowsOf(kept, "SELECT id FROM bots")).toEqual([{ id: botId }]);
+    expect(rowsOf(kept, `SELECT text FROM messages WHERE task_id = '${taskId}'`)).toContainEqual({
+      text: reply,
+    });
+    expect(rowsOf(kept, "SELECT name FROM pragma_table_info('messages')")).not.toContainEqual({
+      name: "quotes_json",
+    });
+
+    await waiting;
+    clock.advance(closedMs);
+    const engine = await starting;
+    expect(await command(runStatus, personHome, ["--home", home])).toEqual({
+      returned: 0,
+      text: `The engine ${engine.engineId} listens on 127.0.0.1:${port}.\nSharing is off.\n`,
+    });
+    expect(existsSync(join(home, ATTEMPT_FILE))).toBe(false);
+    const again = await ownerAt(port);
+    again.send({ t: "follow", stream: "task", taskId });
+    expect(JSON.stringify(await until(again, (frame) => frame.t === "task.snapshot"))).toContain(
+      reply,
+    );
+    again.socket.close();
+    await again.closed;
+    await engine.close();
+    expect(existsSync(join(home, CONTROL_FILE))).toBe(false);
+    const record = join(home, "record.sqlite");
+    const db = new DatabaseSync(record);
+    try {
+      expect(openedFor(db)).toBe(SCHEMA_VERSION);
+    } finally {
+      db.close();
+    }
+    expect(rowsOf(record, "SELECT value FROM meta WHERE key = 'schema_version'")).toEqual([
+      { value: String(SCHEMA_VERSION) },
+    ]);
+  }, 90_000);
+
+  it("holds a record closed after three starts that migrate it fail, says why over its channel, and serve and status say so", async () => {
+    const { personHome, home } = homes();
+    await (await serveIn(personHome, ["--home", home, "--port", String(await freePort())])).stop();
+    asBefore(home);
+    const record = join(home, "record.sqlite");
+    const schema = () => rowsOf(record, "SELECT value FROM meta WHERE key = 'schema_version'");
+    // Its port held by another program: each start migrates, fails there, and puts the record back.
+    const port = await freePort();
+    const holder = createServer();
+    await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
+    onTestFinished(() => new Promise<void>((resolve) => holder.close(() => resolve())));
+    const flushes = diskSteps();
+    for (let failure = 1; failure <= MAX_FAILED_STARTS; failure += 1) {
+      await expect(serveIn(personHome, ["--home", home, "--port", String(port)])).rejects.toThrow(
+        PortTakenError,
+      );
+      expect(schema()).toEqual([{ value: String(BEFORE) }]);
+    }
+    expect(existsSync(join(home, CONTROL_FILE))).toBe(false);
+
+    const held = await serveIn(personHome, ["--home", home, "--port", String(port)]);
+    expect(held.engine.held).toEqual({ why: "failing" });
+    expect(held.out.text).toBe(
+      `The engine in ${home} is not open to apps. To see why, run \`clawtrate-engine status --home '${home}'\`.\n`,
+    );
+    // Over the channel its control file names, never a socket, and nothing but its status.
+    expect(readdirSync(home)).toContain(CONTROL_FILE);
+    expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
+    const detail = `Port ${port} is in use by another program; the engine keeps its port for its devices.`;
+    expect(await askWindowsControl(home, { request: "status" })).toEqual({
+      ok: false,
+      reason: "held",
+      why: "failing",
+      version: ENGINE_VERSION,
+      failures: MAX_FAILED_STARTS,
+      schema: BEFORE,
+      reads: SCHEMA_VERSION,
+      detail,
+      service: false,
+    });
+    expect(await askWindowsControl(home, { request: "code", host: null })).toEqual({
+      ok: false,
+      reason: "starting",
+    });
+    expect(await command(runStatus, personHome, ["--home", home])).toEqual({
+      returned: 1,
+      text: `The engine ${ENGINE_VERSION} is not open to apps. It failed to start 3 times in a row, so it is staying closed and has left its record as it was before the update. The last failure: ${detail} To go back to the version before, run \`clawtrate-engine update --back\`.\n`,
+    });
+    const json = await command(runStatus, personHome, ["--home", home, "--json"]);
+    expect(json.returned).toBe(1);
+    expect(JSON.parse(json.text)).toEqual({
+      running: false,
+      home,
+      held: {
+        why: "failing",
+        version: ENGINE_VERSION,
+        failures: MAX_FAILED_STARTS,
+        schema: BEFORE,
+        reads: SCHEMA_VERSION,
+        detail,
+        service: false,
+      },
+    });
+    // Each start wrote where it was whole, flushed for real before it took its place: as it
+    // migrated and as it failed, three times, then as the fourth held the record.
+    expect(flushedEach(flushes, ATTEMPT_FILE)).toBe(MAX_FAILED_STARTS * 2 + 1);
+
+    await held.stop();
+    expect(existsSync(join(home, CONTROL_FILE))).toBe(false);
+    expect(schema()).toEqual([{ value: String(BEFORE) }]);
+  }, 90_000);
 });
