@@ -44,26 +44,6 @@ export function approvalTarget(transcript: Pick<Transcript, "approvals">): Appro
 const isCommand = (step: Step) =>
   step.toolName === "exec" || step.toolName === "bash" || step.commandBearing === true;
 
-/** The latest command whose own result names the node it ran on, with its exit code. */
-export function commandsRanOn(
-  transcript: Pick<Transcript, "runs">,
-): { nodeId: string; at: number | null } | null {
-  let found: { nodeId: string; at: number | null } | null = null;
-  let at = -Infinity;
-  for (const run of transcript.runs) {
-    for (const step of run.steps) {
-      if (!isCommand(step)) continue;
-      const nodeId = step.details?.nodeId;
-      if (typeof nodeId !== "string" || typeof step.details?.exitCode !== "number") continue;
-      const when = step.endedAt ?? step.startedAt ?? 0;
-      if (when < at) continue;
-      at = when;
-      found = { nodeId, at: step.endedAt ?? step.startedAt };
-    }
-  }
-  return found;
-}
-
 // Recent actions and commands ---------------------------------------------------------------
 
 export type RecentAction = {
@@ -165,34 +145,6 @@ export function recentActions(
 }
 
 /**
- * Failures that read the same, in a row (newest first), as one row with how many there were: the
- * newest one's step and time, and the oldest one's step as the row's `key`, which stays as more
- * arrive. Anything else is its own row, with a count of 1 and its own step as its key.
- */
-export function foldFailures(
-  actions: readonly RecentAction[],
-): Array<RecentAction & { count: number; key: string }> {
-  const out: Array<RecentAction & { count: number; key: string }> = [];
-  for (const action of actions) {
-    const last = out[out.length - 1];
-    if (
-      last &&
-      last.failed &&
-      action.failed &&
-      last.title === action.title &&
-      last.kind === action.kind &&
-      last.trigger?.kind === action.trigger?.kind &&
-      (last.trigger?.kind !== "bot" ||
-        (action.trigger?.kind === "bot" && last.trigger.name === action.trigger.name))
-    ) {
-      last.count += 1;
-      last.key = action.stepId;
-    } else out.push({ ...action, count: 1, key: action.stepId });
-  }
-  return out;
-}
-
-/**
  * The task's newest finished browser call, when it failed: its step and the reason the gateway
  * gave (`reason` reads it, as the step's card does). Null when the newest one succeeded, or the
  * task has none. Only a call whose result the gateway confirmed counts: one a stopped run closed
@@ -234,45 +186,6 @@ export function screenControlRefusalOf(
 
 export function screenControlRefused(transcript: Pick<Transcript, "runs"> | undefined): boolean {
   return screenControlRefusalOf(transcript) !== null;
-}
-
-export type CommandRow = {
-  stepId: string;
-  command: string;
-  /** "exit 0", "Timed out", or null while it runs or when nothing says. */
-  end: { kind: "exit"; code: number } | { kind: "timed-out" } | null;
-  durationMs: number | null;
-  running: boolean;
-};
-
-/** The commands the bot ran in this task, newest first (F-153). */
-export function commandRows(transcript: Pick<Transcript, "runs">): CommandRow[] {
-  const out: Array<CommandRow & { at: number }> = [];
-  for (const run of transcript.runs) {
-    for (const step of run.steps) {
-      if (!isCommand(step)) continue;
-      const command = typeof step.args?.command === "string" ? step.args.command : null;
-      if (!command) continue;
-      const d = step.details ?? {};
-      const exit = typeof d.exitCode === "number" ? d.exitCode : null;
-      const timedOut = d.timedOut === true || step.failureKind === "overall-timeout";
-      const duration =
-        typeof d.durationMs === "number"
-          ? d.durationMs
-          : step.startedAt !== null && step.endedAt !== null && !step.rowTimes
-            ? step.endedAt - step.startedAt
-            : null;
-      out.push({
-        stepId: step.id,
-        command: command.split("\n")[0]!,
-        end: timedOut ? { kind: "timed-out" } : exit !== null ? { kind: "exit", code: exit } : null,
-        durationMs: duration,
-        running: step.status === "running" || step.status === "waiting",
-        at: step.startedAt ?? step.endedAt ?? 0,
-      });
-    }
-  }
-  return out.sort((a, b) => b.at - a.at).map(({ at: _at, ...row }) => row);
 }
 
 // The gateway's records, read now ----------------------------------------------------------

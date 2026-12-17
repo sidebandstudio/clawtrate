@@ -291,7 +291,7 @@ export function createSituation(options: {
     }
   };
   const told = (task: Task): Told => {
-    const bots = record.shell().bots.filter((bot) => bot.status !== "removed");
+    const bots = record.view((state) => state.bots()).filter((bot) => bot.status !== "removed");
     // A bot closed to this one is not told of, so it is not asked to message it.
     const others = bots.filter(
       (bot) => bot.id !== task.botId && !isClosedTo(bot.closedTo, task.botId),

@@ -60,6 +60,8 @@ import type {
 import {
   CHOICE_NEEDED_LINE,
   CHOICE_REQUIRED,
+  ENGINE_TOOL_NAME,
+  MAX_ENGINE_TITLE_CHARS,
   isOffered,
   SLASH_COMMAND_LINES,
   NOT_OFFERED_LINE,
@@ -1153,6 +1155,18 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const { itemId, kind, status, title, detail, input, inputCut, startedTaskId } = command.payload;
+    // A call of the engine's own tool, as the runner proved it: the tool's name, and the record's
+    // title it gave, cut to the limit.
+    const { engineTool, engineTitle } = command.payload;
+    const engine =
+      typeof engineTool === "string" && ENGINE_TOOL_NAME.test(engineTool)
+        ? {
+            engineTool,
+            ...(typeof engineTitle === "string" && engineTitle !== ""
+              ? { engineTitle: engineTitle.slice(0, MAX_ENGINE_TITLE_CHARS) }
+              : {}),
+          }
+        : {};
     // Only a task this turn's task started is named: the engine's own record says so. Its first
     // turn only as this turn's call bound it.
     const handoff = typeof startedTaskId === "string" ? state.handoffOf(startedTaskId) : undefined;
@@ -1192,6 +1206,7 @@ const RUNNER: Record<string, Decider> = {
       ...(inputCut === true ? { inputCut } : {}),
       ...carried,
       ...started,
+      ...engine,
     };
     const item: NewEvent = { kind: "item.changed", taskId: turn.taskId, payload };
     // The rest of a completed item's changes go to its task's list in events of the same size.

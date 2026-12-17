@@ -83,7 +83,7 @@
     - group "Otto":
       - paragraph: Both logs are fine. Checking how full the disk is.
     - group: Running du -sh /srv/media/* 0:31
-    - 'button "Otto, working: Running du. Show the action."': Running du · 3 actions
+    - 'button "Otto, working: Running commands. Show the action."': Running commands · 3 actions
     - status
   - button "Attach files"
   - textbox "Message Otto"

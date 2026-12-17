@@ -16,21 +16,18 @@ import {
 } from "@clawtrate/core";
 import {
   createContext,
-  useCallback,
   useContext,
   useEffect,
   useId,
   useRef,
   useState,
-  useSyncExternalStore,
   type ReactNode,
   type RefObject,
 } from "react";
 import { useBridge, useClawtrateState, useCommand } from "../bridge.tsx";
 import { gatewayTitle } from "../format.ts";
-import { ArrowUpIcon, ExternalIcon } from "../icons.tsx";
+import { ExternalIcon } from "../icons.tsx";
 import { Dialog } from "./Dialog.tsx";
-import { Note } from "./parts.tsx";
 import {
   blockedWords,
   gatewayWords,
@@ -41,7 +38,6 @@ import {
   stepNumber,
   UPDATE_STEPS,
   UPDATE_TIME_WORDS,
-  updateLinkLine,
   workWords,
 } from "./update-words.ts";
 
@@ -56,18 +52,6 @@ export function workingTasks(state: ClawtrateState): number {
   return Object.values(state.tasksByBot)
     .flat()
     .filter((task) => task.status === "running").length;
-}
-
-/**
- * The run followed, when it belongs to the gateway connected now. Subscribed to that alone: a
- * screen that shows it doesn't draw again for every other change of the state.
- */
-export function useUpdateRun(): UpdateRunView | null {
-  const bridge = useBridge();
-  return useSyncExternalStore(
-    useCallback((listener) => bridge.subscribe(listener), [bridge]),
-    () => runHere(bridge.getState()),
-  );
 }
 
 function runHere(state: ClawtrateState): UpdateRunView | null {
@@ -292,22 +276,6 @@ function useUpdatePart(
   );
 }
 
-/**
- * The one line a bot's Settings tab and the note near the Model menu keep (`updateLinkLine`),
- * with a link named for where it goes, which opens Settings › Updates at its OpenClaw section.
- * Subscribed to that line alone.
- */
-export function useUpdateLinkLine(): string | null {
-  const bridge = useBridge();
-  return useSyncExternalStore(
-    useCallback((listener) => bridge.subscribe(listener), [bridge]),
-    () => {
-      const state = bridge.getState();
-      return updateLinkLine(state, runHere(state));
-    },
-  );
-}
-
 export function UpdateOpenClawLink({ line }: { line: string }) {
   const open = useContext(OpenOpenClawUpdates);
   return (
@@ -322,16 +290,6 @@ export function UpdateOpenClawLink({ line }: { line: string }) {
         </>
       )}
     </p>
-  );
-}
-
-/** The note near the Model menu: the one line and its link, or nothing. */
-export function UpdateOpenClawNote() {
-  const line = useUpdateLinkLine();
-  return line === null ? null : (
-    <Note icon={<ArrowUpIcon />} testId="openclaw-update">
-      <UpdateOpenClawLink line={line} />
-    </Note>
   );
 }
 

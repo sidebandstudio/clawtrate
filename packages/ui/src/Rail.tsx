@@ -1,3 +1,4 @@
+import { useSceneNotice } from "./appearance/scene-notice.ts";
 import type {
   ArchivedTask,
   Bot,
@@ -24,6 +25,7 @@ import {
 } from "@clawtrate/core";
 import {
   createContext,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -42,7 +44,8 @@ import { useBridge, useCommand } from "./bridge.tsx";
 import { botListStamp, editStamp, screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { copyText } from "./clipboard.ts";
 import { engineMachine, gatewayLabel, machineName, rowTime } from "./format.ts";
-import { createRailClock, railAge, runDuration } from "./railTime.ts";
+import { haptic } from "./haptics.ts";
+import { railAge, railClock, runDuration } from "./railTime.ts";
 import { forgetFailure } from "./forget.ts";
 import {
   ArchiveIcon,
@@ -79,6 +82,7 @@ import { Menu, type MenuEntry } from "./Menu.tsx";
 import {
   ArchivedGroup,
   RailDialog,
+  RailNoticeLine,
   RenameField,
   useActionRunner,
   type DialogSpec,
@@ -189,11 +193,9 @@ function presenceDot(
   return connection.status === "connected" && catchingUp ? "connecting" : connection.status;
 }
 
-const clock = createRailClock();
-
 function RunTime({ start }: { start: number }) {
-  const read = () => runDuration(start, clock.second());
-  const duration = useSyncExternalStore(clock.seconds, read, read);
+  const read = () => runDuration(start, railClock.second());
+  const duration = useSyncExternalStore(railClock.seconds, read, read);
   return (
     <time className="task-time" aria-hidden="true">
       {duration}
@@ -686,7 +688,7 @@ function tidy(entries: MenuEntry[]): MenuEntry[] {
   );
 }
 
-export function Rail({
+export const Rail = memo(function Rail({
   id,
   pictures = false,
   bots,
@@ -813,7 +815,7 @@ export function Rail({
 }) {
   const send = useCommand();
   const bridge = useBridge();
-  const now = useSyncExternalStore(clock.minutes, clock.minute, clock.minute);
+  const now = useSyncExternalStore(railClock.minutes, railClock.minute, railClock.minute);
   /**
    * A bot's routine runs listed under it: every recent one with "Show sessions from other tools"
    * on, and otherwise only one whose latest run failed, which the person needs to know about and
@@ -1045,6 +1047,7 @@ export function Rail({
   // Task actions ---------------------------------------------------------------
 
   const runner = useActionRunner(setAnnouncement);
+  useSceneNotice(navRef, !inert && !settings && !unseen && !runner.notice, runner.tell);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
   if (dialog?.botId && !bots.some((each) => each.id === dialog.botId)) setDialog(null);
   const menuBotId =
@@ -1214,6 +1217,7 @@ export function Rail({
         notSettling(task.key);
         throw failure;
       }
+      haptic("confirm");
       // Settled, said with Undo, which puts the task back where it was. The archive ends anything
       // running in the task: a run that had just started, seen to end as stopped, is said instead.
       runner.tell({
@@ -1310,6 +1314,7 @@ export function Rail({
     notSettling(task.key);
     void runner.run(SETTLE_FAILED.restore(task.title), async () => {
       await bridge.invoke({ type: "restoreTask", key: task.key });
+      haptic("return");
       goneFromArchive(task);
       if (open) openTask(task.botId, task.key);
       setAnnouncement(SETTLE_SAID.restored(task.title));
@@ -2835,39 +2840,7 @@ export function Rail({
       <p className="visually-hidden" role="status">
         {announcement}
       </p>
-      {runner.notice && (
-        <div
-          className="rail-notice"
-          role={runner.notice.tone === "danger" ? "alert" : "status"}
-          data-tone={runner.notice.tone === "info" ? "info" : undefined}
-          data-testid="rail-notice"
-        >
-          <span>{runner.notice.text}</span>
-          {runner.notice.action && (
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              onClick={() => {
-                const action = runner.notice?.action;
-                runner.dismiss();
-                action?.onSelect();
-              }}
-            >
-              {runner.notice.action.label}
-            </button>
-          )}
-          <button
-            type="button"
-            className="icon-button"
-            data-variant="quiet"
-            aria-label="Dismiss"
-            onClick={runner.dismiss}
-          >
-            <CloseIcon />
-          </button>
-        </div>
-      )}
+      {runner.notice && <RailNoticeLine notice={runner.notice} dismiss={runner.dismiss} />}
       {notice}
       {onOpenRoutines && !settings && (
         <div className="rail-routines">
@@ -3013,4 +2986,4 @@ export function Rail({
       )}
     </nav>
   );
-}
+});

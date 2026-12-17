@@ -163,7 +163,7 @@ test.describe("F-786: two windows on one device", () => {
     await expect(made.getByRole("img", { name: "Saved theme" })).toHaveCount(1);
   });
 
-  test("a /theme Undo that lasts for this session is said quietly over the chat box", async ({
+  test("a /theme Undo that lasts for this session is said quietly in the Studio reply", async ({
     page,
   }) => {
     await openFixture(
@@ -177,10 +177,10 @@ test.describe("F-786: two windows on one device", () => {
     await answer(page, MIDNIGHT);
     const saved = page.getByTestId("theme-saved");
     await expect(saved).toContainText("Created Midnight Gold for this session.");
-    await saved.getByRole("button", { name: "Undo: saved Midnight Gold" }).click();
+    await saved.getByRole("button", { name: "Undo creating Midnight Gold" }).click();
     const line = page.getByTestId("theme-line");
     await expect(line).toHaveText("Changes last for this session. Export a theme to keep a copy.");
-    // The box's ordinary row: no warning or danger tone, and not an alert.
+    // Session-only changes are an ordinary status in the reply.
     await expect(line).not.toHaveAttribute("data-tone", /.+/);
     await expect(line.getByRole("status")).toHaveCount(1);
     await expect(page.getByRole("alert").filter({ hasText: "this session" })).toHaveCount(0);
@@ -209,6 +209,13 @@ test.describe("F-786: two windows on one device", () => {
     const settings = await appearance(page);
     const count = settings.getByRole("button", { name: "Saved themes" });
     await expect(count).toHaveText("200 saved");
+    const visibleArt = settings.locator(".ap-postcard canvas");
+    await expect(visibleArt.first()).toBeVisible();
+    expect(await visibleArt.count()).toBeLessThan(40);
+    const last = settings.getByRole("button", { name: "Use Sky 200", exact: true });
+    await last.scrollIntoViewIfNeeded();
+    await expect(last.locator("canvas")).toHaveAttribute("data-scene", "aurora");
+    expect(await visibleArt.count()).toBeLessThan(40);
     const card = page.getByRole("region", { name: "Studio", exact: true });
     const box = card.getByRole("textbox", { name: "Describe a theme" });
     await box.fill("blue and gold");
@@ -255,7 +262,7 @@ test.describe("F-786: two windows on one device", () => {
     await expect(blocked).toBeVisible();
     await act(page, "Sky 3", "Delete theme");
     await blocked.getByRole("button", { name: "Undo" }).click();
-    await expect(settings.getByRole("button", { name: "Sky 1", exact: true })).toBeVisible();
+    await expect(settings.getByRole("button", { name: "Use Sky 1", exact: true })).toBeVisible();
     await expect(count).toHaveText("200 saved");
   });
 });

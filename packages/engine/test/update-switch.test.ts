@@ -1,13 +1,19 @@
-// `engine.update.check` and `engine.update` with `IN_APP_UPDATE` off, as this build has it: an
-// engine that has never heard of them, whoever asks, though the program that would run the update
-// is given. `update-calls.test.ts` has the calls with the switch on.
+// `engine.update.check` and `engine.update` with `IN_APP_UPDATE` off, as engines before it had it:
+// an engine that has never heard of them, whoever asks, though the program that would run the
+// update is given. This build has it on; `update-calls.test.ts` has the calls so.
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import { IN_APP_UPDATE, type StartUpdate } from "../src/update-calls.ts";
 import { CALL_SCOPES, callScope } from "../src/wire/scopes.ts";
 import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import type * as UpdateCalls from "../src/update-calls.ts";
+
+vi.mock("../src/update-calls.ts", async (actual) => ({
+  ...(await actual<typeof UpdateCalls>()),
+  IN_APP_UPDATE: false,
+}));
 
 /** The answer `peer` is sent to a call of `kind` under the id `id`, as it came on the wire. */
 async function rawAnswer(peer: Peer, kind: string, id: string, payload: Frame): Promise<string> {
@@ -21,7 +27,12 @@ async function rawAnswer(peer: Peer, kind: string, id: string, payload: Frame): 
 }
 
 describe("with the in-app update switched off", () => {
-  it("is off in this build, and gives neither call a scope", () => {
+  it("is on in this build", async () => {
+    const built = await vi.importActual<typeof UpdateCalls>("../src/update-calls.ts");
+    expect(built.IN_APP_UPDATE).toBe(true);
+  });
+
+  it("off, gives neither call a scope", () => {
     expect(IN_APP_UPDATE).toBe(false);
     expect(callScope("engine.update")).toBe(undefined);
     expect(callScope("engine.update.check")).toBe(undefined);

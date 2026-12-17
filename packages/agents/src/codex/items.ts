@@ -9,7 +9,14 @@ import type {
   WorkItemStatus,
 } from "../adapter.ts";
 import { turnText } from "../context.ts";
-import { startedTaskOf } from "../engine-tools.ts";
+import { ENGINE_RECEIPT, proofIn, startedTaskOf } from "../engine-tools.ts";
+
+/**
+ * Whether a done call of the engine's own tool hands the engine's receipt back with its item, so the
+ * engine marks it as its own call once done. A run of the real `codex app-server` showed it keeps
+ * the receipt in the call's result `_meta`; the engine issues none while it is off.
+ */
+export const CODEX_ENGINE_RECEIPTS = true;
 import { isPicture } from "../files.ts";
 import { resultText } from "../text.ts";
 import type { FileUpdateChange } from "./protocol/v2/FileUpdateChange.ts";
@@ -47,6 +54,7 @@ export interface WorkItemView {
   readonly input?: unknown;
   readonly changes?: readonly ChangedFile[];
   readonly startedTaskId?: string;
+  readonly engineReceipt?: string;
 }
 
 const OUTPUT_LINES = 10;
@@ -73,6 +81,7 @@ export function workItem(
   completed: boolean,
   hide: (text: string) => string = (text) => text,
   engineServer?: string,
+  receipts: boolean = CODEX_ENGINE_RECEIPTS,
 ): WorkItemView | null {
   const status = (itemStatus?: string): WorkItemStatus =>
     !completed
@@ -109,14 +118,20 @@ export function workItem(
         title: `${item.server}: ${item.tool}`,
         input: item.arguments,
       } as const;
+      // The engine's receipt, on a done call of its own server only: the engine checks it is its own.
+      const receipt =
+        receipts && shown.status !== "running" && item.server === engineServer
+          ? proofIn(item.result?._meta, ENGINE_RECEIPT)
+          : undefined;
+      const answered = receipt === undefined ? shown : { ...shown, engineReceipt: receipt };
       if (shown.status === "failed") {
         const why = item.error?.message || resultText(item.result?.content);
-        return why ? { ...shown, detail: hide(why) } : shown;
+        return why ? { ...answered, detail: hide(why) } : answered;
       }
       // Only the engine's own server names a task it started, on that call's own result.
       const ours = shown.status === "completed" && item.server === engineServer;
       const started = ours ? startedTaskOf(item.result?.content) : undefined;
-      return started === undefined ? shown : { ...shown, startedTaskId: started };
+      return started === undefined ? answered : { ...answered, startedTaskId: started };
     }
     case "dynamicToolCall":
       return {

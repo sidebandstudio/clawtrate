@@ -176,7 +176,12 @@ export function readThemeFile(text: string): ThemeFile {
       extras: false,
     };
   }
-  const settings = themeSettings(parsed, "read");
+  // A file cannot refer to a picture on this device.
+  const {
+    wallpaper: _local,
+    wallpaperContrast: _contrast,
+    ...settings
+  } = themeSettings(parsed, "read");
   const known = new Set([
     "version",
     "name",
@@ -206,13 +211,18 @@ const fileColours = (palette: Palette) =>
 /** A theme as a file: its name, the appearance shown, and every colour of each appearance. */
 export function themeFileText(theme: Theme, appearance: Mode): string {
   const other: Mode = appearance === "light" ? "dark" : "light";
+  const {
+    wallpaper: _local,
+    wallpaperContrast: _contrast,
+    ...settings
+  } = themeSettings(theme, "write");
   const file = {
     version: 1,
     name: theme.name,
     appearance,
     colors: fileColours(theme[appearance]),
     variants: { [other]: fileColours(theme[other]) },
-    ...themeSettings(theme, "write"),
+    ...settings,
   };
   return `${JSON.stringify(file, null, 2)}\n`;
 }
@@ -298,6 +308,17 @@ export function savedThemesText(themes: readonly Theme[], previous: string | nul
     // Only retain fields from storage, never from an import. The designer mark belongs to
     // this build, including its absence. A newer look can have additional choices.
     const { designed: _designed, ...other } = old;
+    // Undo can remove artwork settings that were absent before a refinement.
+    // Preserve fields this build cannot read, but don't revive the ones it removed.
+    const known = themeSettings(old, "read");
+    for (const key of Object.keys(known)) {
+      if (!Object.hasOwn(current, key)) delete other[key];
+    }
+    if (known.look && !current.look && isRecord(old.look)) {
+      const extra = { ...old.look };
+      for (const key of Object.keys(known.look)) delete extra[key];
+      if (Object.keys(extra).length) other.look = extra;
+    }
     const merged = { ...other, ...current };
     if (current.look && isRecord(old.look)) merged.look = { ...old.look, ...current.look };
     return merged;

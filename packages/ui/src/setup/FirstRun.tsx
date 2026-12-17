@@ -15,7 +15,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { AgentLogo } from "../AgentLogo.tsx";
 import { ENGINE_AGENT_LOGOS } from "../agent-logos.ts";
 import { Creature } from "../Avatar.tsx";
-import { FolderNote } from "../import/BringBotsOver.tsx";
+import { FolderNote } from "../import/BringParts.tsx";
 import { foundByProduct, type ChosenNote, type Found } from "../import/run.ts";
 import { BRING_WORDS as B, foundWords } from "../import/words.ts";
 import { useBridge } from "../bridge.tsx";

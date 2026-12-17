@@ -6,6 +6,7 @@ import {
   type PointerEvent,
   type RefObject,
 } from "react";
+import { haptic } from "./haptics.ts";
 import {
   RAIL_PICTURES,
   RAIL_WIDEST,
@@ -115,7 +116,11 @@ export function DragEdge({
     if (next === current.now) return;
     const crossed = crosses?.(next, current.now) ?? false;
     current.now = next;
-    if (crossed) onLive?.(next);
+    // Across the line into or out of the rail of pictures: a fold, felt as one.
+    if (crossed) {
+      haptic("align");
+      onLive?.(next);
+    }
     if (frame.current) return;
     frame.current = requestAnimationFrame(() => {
       frame.current = 0;
@@ -139,7 +144,11 @@ export function DragEdge({
     edge?.setAttribute("aria-valuetext", words(width));
     // The width it was let go at becomes the shell's own; the live override goes either way.
     if (keep && current.now !== current.from) onChange(current.now);
-    else onLive?.(null);
+    else {
+      // Put back across the line it crossed: the fold undone is felt too.
+      if (crosses?.(current.from, current.now)) haptic("align");
+      onLive?.(null);
+    }
     shellRef.current?.style.removeProperty(variable);
     return current;
   };

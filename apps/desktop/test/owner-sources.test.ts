@@ -35,6 +35,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/des.ts:PC2": "static, DES's second key permutation",
   "packages/core/src/des.ts:SHIFTS": "static, DES's key shifts",
   "packages/core/src/des.ts:S": "static, DES's eight S-boxes",
+  "packages/core/src/bounds.ts:NO_POOLS": "static, empty and frozen by type, never grown",
+  "packages/core/src/bounds.ts:EMPTY_BEFORE": "static, empty and frozen by type, never grown",
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
   "packages/core/src/memory-items.ts:USER_TEMPLATES":
     "static, the two forms of the template OpenClaw writes as USER.md",
@@ -307,11 +309,15 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bounds.ts:draws": "weak, keyed by bounds, which are static",
   "packages/core/src/runs.ts:sizes": "weak, keyed by retained objects",
   "packages/core/src/runs.ts:saidRows": "weak, keyed by retained transcripts",
+  "apps/desktop/src/main/index.ts:main>lastSentState":
+    "weak, keyed by each window's contents: the last state sent to it, to send the next as a patch",
   "packages/core/src/bounds.ts:drawsOn>out":
     "static, one set of pool names per bound, kept in `draws`",
   // One call: made and dropped within one pure function.
   "packages/core/src/action-feed.ts:groupFeed>owner":
     "one call; the owner of each reasoning entry of the record being grouped",
+  "packages/core/src/bounds.ts:walk>out":
+    "one call; the trimmed copy of one list, returned in place of it or dropped",
   "packages/core/src/actions.ts:readableOf>rows": "one call; the rows of one opened card",
   "packages/core/src/actions.ts:readCache":
     "a WeakMap keyed by call objects: each entry goes when its call is no longer held",

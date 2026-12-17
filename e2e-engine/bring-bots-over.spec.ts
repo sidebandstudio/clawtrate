@@ -28,8 +28,16 @@ async function missingProgress(page: Page) {
     ws.onMessage((message) => server.send(message));
     server.onMessage((message) => {
       if (typeof message === "string") {
-        const frame = JSON.parse(message) as { state?: { engineImport?: { id: string } } };
+        const frame = JSON.parse(message) as {
+          state?: { engineImport?: { id: string } };
+          patch?: { set?: { engineImport?: { id: string } } };
+        };
         if (frame.state?.engineImport !== undefined) return;
+        // A patch keeps the rest of what changed, so only the import's progress is left out.
+        if (frame.patch?.set?.engineImport !== undefined) {
+          delete frame.patch.set.engineImport;
+          return ws.send(JSON.stringify(frame));
+        }
       }
       ws.send(message);
     });

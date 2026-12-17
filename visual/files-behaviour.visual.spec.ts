@@ -772,6 +772,14 @@ test.describe("from a step to its file, and back", () => {
     await page.setViewportSize({ width: DRAWER.width, height: DRAWER.height });
     await openFixture(page, `${FILES}&files=loaded`, "light");
     await openRow(page, "media-box.md");
+    // The reader's toolbar and body are drawn once the file's text has come (#3206). Tabbing
+    // before that cycles through fewer controls and stops on the Otto header's "i", whose card
+    // opens on focus and takes the first Escape, as an info card should.
+    const reader = page.getByTestId("file-reader");
+    await expect(
+      reader.getByRole("button", { name: "Copy the text of media-box.md" }),
+    ).toBeVisible();
+    await expect(reader.locator(".reader-body")).toBeVisible();
     for (let i = 0; i < 10; i += 1) {
       await page.keyboard.press("Tab");
       expect(await page.evaluate(() => !!document.activeElement?.closest(".work-panel"))).toBe(

@@ -228,8 +228,6 @@ export function busyLine(bot: string, reason: BusyReason | null): string {
 }
 
 export const stuckLine = (_bot: string) => "The last three requests didn't give you control.";
-export const stopConfirmLine = (bot: string) =>
-  `Stop ${bot}'s runs in this task? Steps already done stay done. The request affects only this task.`;
 export const stoppedLine = (bot: string) => `Stopped ${bot}'s runs in this task.`;
 /** Asked, and not yet ended by the runs themselves (`stopProgress`). */
 export const stoppingLine = (bot: string) => `Stopping ${bot}'s runs in this task…`;

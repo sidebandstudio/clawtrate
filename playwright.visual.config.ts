@@ -6,6 +6,7 @@
 // Pictures are taken only on request (CLAWTRATE_VISUAL_PICTURES, below).
 import { defineConfig, devices } from "@playwright/test";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
@@ -41,6 +42,11 @@ type Listed = { title: string; specs: { title: string }[]; suites?: Listed[] };
 
 /** The titles, as Playwright's grep reads them, of the light tests with a dark twin. */
 function lightTwins(): RegExp {
+  const precomputed = process.env.CLAWTRATE_VISUAL_TWINS_FILE;
+  if (precomputed) {
+    const twins = new Set(JSON.parse(readFileSync(precomputed, "utf8")) as string[]);
+    return Object.assign(/(?:)/, { test: (title: string) => twins.has(title) });
+  }
   const listing = execFileSync(
     process.execPath,
     [createRequire(import.meta.url).resolve("@playwright/test/cli"), "test", "--list"].concat([
