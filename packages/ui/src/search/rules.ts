@@ -283,7 +283,19 @@ export const newestFirst = (hits: readonly MessageHit[]): MessageHit[] =>
 export const hitTitle = (task: { title: string } | undefined, reply: MessageSearch, key: string) =>
   task?.title ?? reply.titles[key] ?? key;
 
-export const snippetText = (snippet: string) => snippet.replace(/\s+/g, " ").trim();
+/** A table's `| --- | :---: |` rule, as the engine's one-line excerpt holds it. */
+const TABLE_RULE = /(?<![^\s|])\|?\s*:?-+:?\s*\|(?:\s*:?-+:?\s*\|)*(?:\s*:?-+:?(?![^\s|]))?/g;
+
+/**
+ * A snippet as plain text, the way the reply reads in the chat: a table's words without its
+ * pipes and rules. Pipes count as a table's only beside a rule or with three in the snippet, so
+ * a command's `ls | grep` keeps its pipe.
+ */
+export function snippetText(snippet: string): string {
+  const table = snippet.replace(TABLE_RULE, " ");
+  const isTable = table !== snippet || /\|[^|]*\|[^|]*\|/.test(snippet);
+  return (isTable ? table.replaceAll("|", " ") : snippet).replace(/\s+/g, " ").trim();
+}
 
 export function dayAndTime(timestamp: number | null): string {
   if (timestamp === null) return "";
