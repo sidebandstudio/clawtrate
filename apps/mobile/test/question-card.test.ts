@@ -627,8 +627,8 @@ type Asking = {
 };
 
 /** Your message on an engine whose bot asks in its turn, the card open and waiting. */
-async function askedOnEngine(): Promise<Asking> {
-  const chat = await engineChat([ASKING]);
+async function askedOnEngine(script = ASKING): Promise<Asking> {
+  const chat = await engineChat([script]);
   const transcript = () => chat.me.client.state.transcripts[chat.key]!;
   await chat.session.apply({
     type: "sendMessage",
@@ -683,6 +683,25 @@ describe("a bot's question in a task's chat, on the engine (F-112)", () => {
     // One answer is answered by a tap: no "Choose all that apply" and no Send answer.
     expect(all(drawn, "question-hint")).toHaveLength(0);
     expect(all(drawn, "question-send")).toHaveLength(0);
+  });
+});
+
+describe("a question with more than four options (#3222)", () => {
+  it("#3222: letters every option from A, so VoiceOver reads the fifth with its letter and a tap on it answers", async () => {
+    const plans = ["Water", "Weed", "Plant", "Prune", "Rest"];
+    const asking = await askedOnEngine([
+      { ...ASKING[0]!, options: plans.map((label, index) => ({ id: `plan-${index}`, label })) },
+      ASKING[1]!,
+    ]);
+    const drawn = await asking.draw();
+    expect(["A", "B", "C", "D", "E"].map((letter) => option(drawn, letter).props)).toMatchObject(
+      plans.map((label, index) => ({ accessibilityLabel: `${"ABCDE"[index]}, ${label}` })),
+    );
+    await press(option(drawn, "E"));
+    await settle(() => asking.sent().length === 1);
+    expect(asking.sent()).toEqual([
+      { turnId: expect.any(String), requestId: "route", answer: { optionId: "plan-4" } },
+    ]);
   });
 });
 
@@ -1057,6 +1076,25 @@ describe("opening a task on the engine that waits for an answer", () => {
     });
     await act(() => sleep(5));
     expect(moves()).toHaveLength(1);
+  });
+
+  it("#3222: Jump to latest stays off the card the run waits on, and comes back once the card is out of view", async () => {
+    const drawn = await opened();
+    const { scroller } = await laidOut(drawn);
+    const at = (y: number) =>
+      act(async () =>
+        scroller.props.onScroll({
+          nativeEvent: {
+            contentOffset: { y },
+            contentSize: { height: 3_000 },
+            layoutMeasurement: { height: 600 },
+          },
+        }),
+      );
+    await at(1_500);
+    expect(all(drawn, "jump-to-latest")).toHaveLength(0);
+    await at(0);
+    expect(all(drawn, "jump-to-latest")).toHaveLength(1);
   });
 
   it("goes no further than the end of the content", async () => {

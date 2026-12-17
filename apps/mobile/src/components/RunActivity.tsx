@@ -83,7 +83,7 @@ export function RunActivity({
   const summary = (
     <Txt testID="run-line-text" size={S["text-sm"]} color="text-muted" style={{ flexShrink: 1 }}>
       {finished?.head ?? text}
-      {finished?.failed && <Txt size={S["text-sm"]} color="danger">{` · ${finished.failed}`}</Txt>}
+      {finished?.failed ? ` · ${finished.failed}` : null}
       {finished?.problems ? ` · ${finished.problems}` : null}
     </Txt>
   );

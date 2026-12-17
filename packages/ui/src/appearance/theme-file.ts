@@ -295,7 +295,11 @@ export function settingsBackup(themes: readonly Theme[]): string | null {
 }
 
 /** Only for this device. A newer build may know settings this one can't use or export. */
-export function savedThemesText(themes: readonly Theme[], previous: string | null): string | null {
+export function savedThemesText(
+  themes: readonly Theme[],
+  previous: string | null,
+  maskRemoved = false,
+): string | null {
   if (!themes.length) return null;
   const prior = new Map<string, Record<string, unknown>>();
   for (const record of records(previous)) {
@@ -309,10 +313,13 @@ export function savedThemesText(themes: readonly Theme[], previous: string | nul
     // this build, including its absence. A newer look can have additional choices.
     const { designed: _designed, ...other } = old;
     // Undo can remove artwork settings that were absent before a refinement.
-    // Preserve fields this build cannot read, but don't revive the ones it removed.
+    // A local null overrides an old backup until the next write finishes.
+    // A field omitted by an older writer can still recover from that backup.
     const known = themeSettings(old, "read");
     for (const key of Object.keys(known)) {
-      if (!Object.hasOwn(current, key)) delete other[key];
+      if (Object.hasOwn(current, key)) continue;
+      if (maskRemoved) other[key] = null;
+      else delete other[key];
     }
     if (known.look && !current.look && isRecord(old.look)) {
       const extra = { ...old.look };

@@ -1,3 +1,4 @@
+import { readDrawing, type Drawing } from "./designer/drawing.ts";
 import { ART_CONTRAST, type ArtContrast } from "./art-contrast.ts";
 
 // The choices shared by both appearances of a theme. A file names a choice, never a style.
@@ -63,6 +64,7 @@ export const LOOK_FIELDS = [
 
 export type Layout = Selection<typeof LAYOUT> & Record<(typeof FOCUS)[number], number>;
 export type ThemeSettings = {
+  art?: Drawing;
   scene?: Scene;
   look?: Look;
   layout?: Layout;
@@ -109,6 +111,7 @@ function layoutOf(value: unknown, writing: boolean): Layout | undefined {
 /** Read each setting independently. An unfamiliar choice leaves the rest of the theme usable. */
 export function themeSettings(
   source: {
+    art?: unknown;
     scene?: unknown;
     look?: unknown;
     layout?: unknown;
@@ -140,6 +143,11 @@ export function themeSettings(
     if (typeof source.wallpaper === "string" && /^[a-f0-9]{64}$/.test(source.wallpaper))
       result.wallpaper = source.wallpaper;
     else if (writing) throw new TypeError("Invalid wallpaper id");
+  }
+  if (Object.hasOwn(source, "art")) {
+    const art = readDrawing(source.art);
+    if (art && !result.wallpaper) result.art = art;
+    else if (writing) throw new TypeError("Invalid theme drawing");
   }
   if (Object.hasOwn(source, "wallpaperContrast")) {
     const step = ART_CONTRAST.find((value) => value === source.wallpaperContrast);
