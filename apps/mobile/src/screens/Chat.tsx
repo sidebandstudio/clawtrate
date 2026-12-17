@@ -1039,6 +1039,7 @@ export function Chat({
   const [onScreen, setOnScreen] = useState<ReadonlySet<string>>(() => new Set());
   // The status line is inside the view: only then does it move.
   const [lineOnScreen, setLineOnScreen] = useState(false);
+  const [cardOnScreen, setCardOnScreen] = useState(false);
 
   // The task is open while its chat is on screen; what reads it waits until it is (`taskOpen`).
   const [taskOpen, setTaskOpen] = useState(false);
@@ -1633,6 +1634,12 @@ export function Chat({
     setLineOnScreen(
       line !== undefined &&
         rowsOnScreen([{ key: "running", ...line }], scrollY.current + readingTop, view - readingTop)
+          .length > 0,
+    );
+    const card = shownCard === null ? undefined : boxes.current.get(shownCard);
+    setCardOnScreen(
+      card !== undefined &&
+        rowsOnScreen([{ key: "card", ...card }], scrollY.current + readingTop, view - readingTop)
           .length > 0,
     );
     const withFiles = new Set(
@@ -2386,14 +2393,19 @@ export function Chat({
             </Empty>
           )}
         </ScrollView>
-        {hasMessages && !atEnd && contentHeight > viewHeight && quoteBack === null && (
-          <JumpToLatest
-            phrase={running?.kind === "running" ? running.text : null}
-            onPress={toEnd}
-            compact={tightChat}
-            onHeight={setJumpHeight}
-          />
-        )}
+        {/* Beside the card the run waits on, the pill only says so again, over its choices (#3222). */}
+        {hasMessages &&
+          !atEnd &&
+          !cardOnScreen &&
+          contentHeight > viewHeight &&
+          quoteBack === null && (
+            <JumpToLatest
+              phrase={running?.kind === "running" ? running.text : null}
+              onPress={toEnd}
+              compact={tightChat}
+              onHeight={setJumpHeight}
+            />
+          )}
         {quoteBack !== null && (
           <View
             pointerEvents="box-none"
