@@ -1918,6 +1918,57 @@ describe("tools for agents", () => {
     expect((await read((await read()).earlier)).messages.at(-1)?.text).toBe(expected);
   });
 
+  it("F-587: reads a whole long result and continues larger messages without losing text or access checks", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const read = async (args: Frame = {}) => {
+      const result = await call("read_task", args);
+      expect(result.error).toBe(false);
+      expect(result.text.length).toBeLessThanOrEqual(MAX_TOOL_RESULT_CHARS);
+      return (
+        JSON.parse(result.text) as {
+          messages: { text: string; message_id?: string; next_offset?: number }[];
+        }
+      ).messages;
+    };
+    const draft = "A page of text.\n".repeat(1200);
+    e.commit("turn.line", { taskId, text: draft });
+    expect((await read()).at(-1)?.text).toBe(draft);
+    const full = "x".repeat(READ_TASK_MESSAGE_CHARS - 1) + "🪴" + " \\ \n\t\u0001".repeat(21000);
+    e.commit("turn.line", { taskId, text: full });
+    e.commit("turn.line", { taskId, text: "After it" });
+    const part = (await read()).at(-2)!;
+    expect(part.next_offset).toBe(READ_TASK_MESSAGE_CHARS - 1);
+    const message_id = part.message_id!;
+    let next = part;
+    let joined = "";
+    for (;;) {
+      expect(next.text.isWellFormed()).toBe(true);
+      joined += next.text;
+      if (next.next_offset === undefined) break;
+      expect(next.next_offset).toBe(joined.length);
+      expect(next.message_id).toBe(message_id);
+      expect(next.text.length).toBeGreaterThan(0);
+      next = (await read({ message_id, offset: next.next_offset }))[0]!;
+    }
+    expect(joined).toBe(full);
+    const other = await e.working();
+    const foreign = await e.working("bo");
+    const queued = e.commit("message.send", { taskId, text: "Not given" });
+    expect(e.record.snapshot(taskId).turns.at(-1)?.status).toBe("queued");
+    for (const args of [
+      { message_id, offset: READ_TASK_MESSAGE_CHARS },
+      { message_id, offset: full.length + 1 },
+      { message_id, task_id: other.taskId },
+      { message_id, task_id: foreign.taskId },
+      { message_id: queued.events[0]!.payload.messageId, offset: 0 },
+      { message_id, before: message_id },
+      { offset: 1 },
+    ])
+      expect((await call("read_task", args)).error).toBe(true);
+  });
+
   it("fits read_task's JSON under the result limit and says how many messages it left out", async () => {
     const e = await engine();
     const mine = await e.working();
@@ -1973,6 +2024,22 @@ describe("tools for agents", () => {
     text: "That is not a task of yours or one you started. Leave task_id out to read the task you are in.",
     error: true,
   };
+
+  it("F-587: checks a link again before continuing a partial read", async () => {
+    const { e, linked, mine, call } = await linking();
+    e.commit("message.send", { taskId: mine.taskId, text: "Read it", links: [linked] });
+    e.commit("turn.line", { taskId: linked, text: "x".repeat(MAX_TOOL_RESULT_CHARS) });
+    const read = await call("read_task", { task_id: linked });
+    const { message_id, next_offset: offset } = JSON.parse(read.text).messages.at(-1);
+    expect(offset).toBeGreaterThan(0);
+    const piece = { task_id: linked, message_id, offset };
+    expect((await call("read_task", piece)).error).toBe(false);
+    e.commit("task.archive", { taskId: linked });
+    expect(await call("read_task", piece)).toEqual({
+      error: true,
+      text: "That thread is archived.",
+    });
+  });
 
   it("reads a task a person linked in a message of this task, from this task alone", async () => {
     const { e, linked, unlinked, mine, call } = await linking();

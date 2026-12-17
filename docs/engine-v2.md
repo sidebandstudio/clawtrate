@@ -581,7 +581,7 @@ A task's agent conversation sometimes can't go on: the bot moved to another agen
 
 The runner gives the handoff with a session's first turn, or the next one when that turn runs a command or ends before its prompt was sent (an ACP agent refusing the turn's model). A new conversation that closes before it took the handoff is still owed it: the session that goes on with that conversation, after an idle close, gives it as the turn's note. The adapter gives it to the program only when the session's conversation turned out new: a resumed one already holds what was said. Claude Code tells that only once the turn's message is sent, so its adapter sends that message again, with the handoff, to the new conversation. The task says so in one line, `carriedOnLine` ("Continued on Codex with the conversation so far."), once an ordinary turn has taken the handoff, never before: a new conversation whose first turn runs a command says nothing until then. `FRESH_CONVERSATION_LINE` is said at once when the conversation could not go on and there was nothing to hand over. A first conversation, with nothing before it, has no line.
 
-`read_task` with no `task_id` reads the task the bot is in.
+`read_task` with no `task_id` reads the task the bot is in. The newest message gets as much of the tool result as it needs up to the JSON size limit. Each older preview holds up to 4,000 UTF-16 code units. A message that continues carries `message_id` and `next_offset`. Pass the same task, that message id and `offset: next_offset` to continue. Repeat until the offset is absent. Each call checks the current access and message visibility again. Use `before` separately to page through older messages.
 
 ### Replies
 
