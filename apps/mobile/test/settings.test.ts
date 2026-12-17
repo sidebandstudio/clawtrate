@@ -914,7 +914,7 @@ async function usageSettings(
         ...state,
         bots: next.bots ?? state.bots,
         connection: { ...state.connection, ...next.connection },
-        engineAgents: next.engineAgents ?? state.engineAgents,
+        ...(next.engineAgents && { engineAgents: next.engineAgents }),
       };
       await act(async () => renderer.update(tree()));
     },
