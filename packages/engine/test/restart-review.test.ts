@@ -267,6 +267,22 @@ describe("a restart's end that is an ordinary stop", () => {
     }
   });
 
+  it("for a turn a person stopped while a restart had put it back: it never goes, and ends an ordinary stop", () => {
+    const { record, taskId, turnId } = begun();
+    recover(record, T0 + MINUTE);
+    commit(record, "turn.stop", { turnId }, T0 + MINUTE + 1);
+    commit(
+      record,
+      "turn.resume",
+      { turnId, subscriptionId: "codex", model: "m1", folder: "f1" },
+      T0 + MINUTE + 2,
+    );
+    const turn = turnOf(record, taskId);
+    expect(turn.status).toBe("stopped");
+    expect(turn.failureKind).toBeNull();
+    expect(turn).not.toHaveProperty("recovery");
+  });
+
   it("for a turn an engine from before attempts began: the old restart stop, nothing kept", () => {
     const { record, path, taskId, turnId } = begun();
     commit(record, "turn.hand", { turnId }, T0 + 1);
