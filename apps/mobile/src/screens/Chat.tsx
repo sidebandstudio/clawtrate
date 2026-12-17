@@ -1046,6 +1046,7 @@ export function Chat({
   const [onScreen, setOnScreen] = useState<ReadonlySet<string>>(() => new Set());
   // The status line is inside the view: only then does it move.
   const [lineOnScreen, setLineOnScreen] = useState(false);
+  const [cardOnScreen, setCardOnScreen] = useState(false);
 
   // The task is open while its chat is on screen; what reads it waits until it is (`taskOpen`).
   const [taskOpen, setTaskOpen] = useState(false);
@@ -1605,6 +1606,7 @@ export function Chat({
     );
     const botFiles = new Set(rows.filter((row) => row.kind === "files").map(rowKey));
     const visibleRows = rowsOnScreen(laidOut(), scrollY.current + readingTop, view - readingTop);
+    setCardOnScreen(shownCard !== null && visibleRows.includes(shownCard));
     const visibleFiles = visibleRows.filter((key) => botFiles.has(key));
     if (
       visibleFiles.length !== visibleBotFiles.size ||
@@ -1620,7 +1622,7 @@ export function Chat({
 
   useEffect(() => {
     if (!obscured) look();
-  }, [obscured, keyboardInset]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [obscured, keyboardInset, shownCard]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const eventDisclosureChanged = useDisclosureChange({
     openedEvent,
@@ -2331,8 +2333,10 @@ export function Chat({
             if (!showingInfo && height - visibleHeight() < EARLIER_AT) askEarlier(true);
           }}
         />
+        {/* Beside the card the run waits on, the pill only says so again, over its choices (#3222). */}
         {hasMessages &&
           !atEnd &&
+          !cardOnScreen &&
           contentHeight > viewHeight - keyboardInset &&
           quoteBack === null && (
             <JumpToLatest
