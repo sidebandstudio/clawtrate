@@ -446,11 +446,16 @@ describe("sending (F-075, F-106, F-287)", () => {
       "Sent",
     ]);
     // Refused by the gateway: never Sent.
+    const accepted = gateway.handlers["chat.history"]!(null);
+    // A rejected request never appears in history if the client rereads after the refusal.
+    gateway.handlers["chat.history"] = () => accepted;
     native.announced = [];
     gateway.handlers["chat.send"] = () => {
       throw new GatewayError({ code: "INVALID_REQUEST", message: "Budget exhausted" });
     };
     await sendText(drawn, "Try this");
+    await settle(() => gateway.calls("chat.send").length === 2);
+    expect(gateway.handlers["chat.history"]!(null)).toEqual(accepted);
     await settle(() => transcript().outbox[0]?.status === "failed");
     // The run it would have started ended as the desktop says it (`lifecycleWords`).
     expect(native.announced).toEqual([
