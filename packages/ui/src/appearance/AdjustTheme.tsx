@@ -129,7 +129,9 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
   });
   const original = theme.look ?? DEFAULT_LOOK;
   const [look, setLook] = useState(original);
-  const framing = theme.layout ?? DEFAULT_LAYOUT;
+  // A theme with no layout starts from what it shows on this side: a gallery theme's own light or
+  // weather, so a framing chosen here keeps it. Untouched, nothing of it is saved.
+  const framing = theme.layout ?? { ...DEFAULT_LAYOUT, ...theme.alive?.[mode] };
   const [layout, setLayout] = useState(framing);
   const [scene, setScene] = useState(!!theme.layout);
   const scroller = useRef<HTMLDivElement>(null);

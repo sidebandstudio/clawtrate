@@ -1032,15 +1032,15 @@ test.describe("light and weather", () => {
   const GALLERY: [name: string, dark: [string, string] | null, light: [string, string] | null][] = [
     ["Clawtrate", ["none", "glints"], ["none", "glints"]],
     ["Sundown", null, null],
-    ["Iris", ["stars", "none"], ["stars", "none"]],
-    ["Ocean", ["snow", "none"], ["snow", "none"]],
+    ["Iris", ["stars", "none"], null],
+    ["Ocean", ["snow", "none"], null],
     ["Grove", ["pollen", "none"], ["pollen", "none"]],
     ["Ember", ["embers", "none"], ["embers", "none"]],
     ["Downtown", ["rain", "none"], null],
     ["Blossom", ["petals", "none"], ["petals", "none"]],
-    ["Moonrise", ["stars", "none"], ["stars", "none"]],
+    ["Moonrise", ["stars", "none"], null],
     ["Lagoon", ["none", "glints"], ["none", "glints"]],
-    ["Solstice", ["snow", "none"], ["snow", "none"]],
+    ["Solstice", ["snow", "none"], null],
     ["Graphite", null, null],
     ["Orchid", ["petals", "none"], ["petals", "none"]],
     ["Afterglow", ["none", "glints"], ["none", "glints"]],
@@ -1204,6 +1204,96 @@ test.describe("light and weather", () => {
       await slowed(page, rate, () => snowMoving(frame));
     });
   }
+
+  /** Adjust open on `name` in `mode`, on its Scene tab. */
+  const adjustOn = async (page: Page, name: string, mode: Theme = "dark") => {
+    await openFixture(page, scene, mode);
+    await useTheme(page, name);
+    await appearance(page);
+    await adjust(page).click();
+    await expect(sheet(page)).toBeVisible();
+    await press(page, "Scene");
+  };
+  const atmosphere = (page: Page) => sheet(page).getByRole("combobox", { name: "Atmosphere" });
+  const light = (page: Page) => group(page, "Light").getByRole("button", { pressed: true });
+  const storedLayout = async (page: Page) =>
+    (JSON.parse((await saved(page)) ?? "[]") as { layout?: Record<string, unknown> }[])[0]
+      ?.layout ?? null;
+
+  test("#ISSUE: Adjust's Scene tab starts from the theme's own weather, and a framing keeps it in the copy", async ({
+    page,
+  }) => {
+    await adjustOn(page, "Ocean");
+    await expect(atmosphere(page)).toHaveValue("snow");
+    await expect(light(page)).toHaveText("None");
+    // Shown, not yet chosen: nothing frames the preview.
+    await expect(sheet(page).locator(".ap-sample")).not.toHaveAttribute("data-stage");
+    await choose(page, "Framing", "Left");
+    const sample = sheet(page).locator(".ap-sample");
+    await expect(sample).toHaveAttribute("data-stage", "");
+    await expect(html(page)).toHaveAttribute("data-scene-frame", "left");
+    await expect(html(page)).toHaveAttribute("data-scene-effect", "snow");
+    await expect(sample.locator(".scene-left .scene-weather")).toBeVisible();
+    await press(page, "Save copy");
+    await expect(sheet(page)).toHaveCount(0);
+    expect(await storedLayout(page)).toMatchObject({ frame: "left", effect: "snow", aura: "none" });
+    await escapeSettings(page);
+    // The copy's own layout snows: no gallery mark any more.
+    await expect(html(page)).not.toHaveAttribute("data-scene-alive", /.*/);
+    await snowMoving(chat(page).locator(".scene-frame"));
+  });
+
+  test("#ISSUE: Adjust's Scene tab starts at the theme's glints, and at None on a side where it is still", async ({
+    page,
+  }) => {
+    await adjustOn(page, "Clawtrate");
+    await expect(light(page)).toHaveText("Glints");
+    await expect(atmosphere(page)).toHaveValue("none");
+    await press(page, "Cancel");
+    await escapeSettings(page);
+    for (const name of ["Ocean", "Downtown"]) {
+      await adjustOn(page, name, "light");
+      await expect(atmosphere(page)).toHaveValue("none");
+      await expect(light(page)).toHaveText("None");
+      await press(page, "Cancel");
+      await escapeSettings(page);
+    }
+  });
+
+  test("#ISSUE: a copy saved without a Scene choice stores no layout and stays still", async ({
+    page,
+  }) => {
+    await adjustOn(page, "Ocean");
+    await expect(atmosphere(page)).toHaveValue("snow");
+    // Looked at, nothing chosen: only the typeface changes.
+    await press(page, "Interface");
+    await choose(page, "Typeface", "Mono");
+    await press(page, "Save copy");
+    await expect(sheet(page)).toHaveCount(0);
+    const record = (JSON.parse((await saved(page))!) as Record<string, unknown>[])[0]!;
+    expect(record).not.toHaveProperty("layout");
+    expect(record).not.toHaveProperty("alive");
+    await escapeSettings(page);
+    await expect(html(page)).not.toHaveAttribute("data-scene-alive", /.*/);
+    await expect(html(page)).not.toHaveAttribute("data-scene-effect", /.*/);
+    await expect(chat(page).locator(".chat-landscape > canvas")).toBeVisible();
+    await expect(chat(page).locator(".scene-frame")).toBeHidden();
+  });
+
+  test("#ISSUE: None chosen in Adjust's Scene tab is kept in the copy", async ({ page }) => {
+    await adjustOn(page, "Ocean");
+    await expect(atmosphere(page)).toHaveValue("snow");
+    await atmosphere(page).selectOption({ label: "None" });
+    await choose(page, "Framing", "Left");
+    await press(page, "Save copy");
+    await expect(sheet(page)).toHaveCount(0);
+    expect(await storedLayout(page)).toMatchObject({ frame: "left", effect: "none", aura: "none" });
+    await escapeSettings(page);
+    const frame = chat(page).locator(".scene-frame");
+    await expect(html(page)).toHaveAttribute("data-scene-effect", "none");
+    await expect(frame.locator(".scene-left .scene-weather")).toBeHidden();
+    expect(await animationCount(frame)).toBe(0);
+  });
 
   test.describe("the gallery's own under reduced motion", () => {
     test.use({ reducedMotion: "reduce" });
