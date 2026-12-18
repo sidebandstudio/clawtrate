@@ -1,6 +1,7 @@
 import { BOT_COMMANDS_DECIDERS } from "./bots/agent-commands.ts";
 import { MAKE_DECIDERS } from "./bots/make.ts";
 import { BOT_DECIDERS, missingFolderLine } from "./bots/record.ts";
+import { BRIEF_DECIDERS } from "./briefs/commands.ts";
 import { CALL_DECIDERS, finishedCut } from "./calls/record.ts";
 import { CHECKIN_DECIDERS } from "./checkins/commands.ts";
 import { SETTINGS_DECIDERS } from "./settings.ts";
@@ -45,6 +46,9 @@ function withEndedCuts(state: StateView, events: readonly NewEvent[]): NewEvent[
     if (event.kind === "call.incomplete") cut.add(String(payload.callId));
     if (event.kind !== "turn.ended" || event.taskId === undefined) continue;
     const turnId = payload.turnId;
+    // A spoken steer may since have been queued as its own turn. The reply keeps the call
+    // it had on its first piece even when the steer no longer belongs to this turn.
+    if (typeof turnId !== "string" || !state.hasStreamingCallReply(event.taskId, turnId)) continue;
     for (const message of state.messages(event.taskId)) {
       const callId = message.call?.id;
       if (message.turnId !== turnId || message.role !== "bot" || callId === undefined) continue;
@@ -127,6 +131,7 @@ const BUILT_IN: Record<string, Decider> = {
   ...IMPORT_WORK_DECIDERS,
   ...IMPORT_SETTLE_DECIDERS,
   ...TOOL_DECIDERS,
+  ...BRIEF_DECIDERS,
   ...PUT_DECIDERS,
   ...CHECKIN_DECIDERS,
   ...CALL_DECIDERS,

@@ -53,6 +53,8 @@ export interface CallView {
    * reached.
    */
   turnCall(turnId: string): string | undefined;
+  /** Whether ending this turn will finish a reply that belongs to a call. */
+  hasStreamingCallReply(taskId: string, turnId: string): boolean;
 }
 
 type Row = Record<string, unknown>;
@@ -103,6 +105,18 @@ export function callView(db: DatabaseSync): CallView {
     },
     liveCalls() {
       return db.prepare("SELECT * FROM calls WHERE ended IS NULL ORDER BY rowid").all().map(toLive);
+    },
+    hasStreamingCallReply(taskId, turnId) {
+      // Most tasks have never had a call. Check the task's call index before touching its messages.
+      if (!db.prepare("SELECT 1 FROM calls WHERE task_id = ? LIMIT 1").get(taskId)) return false;
+      return (
+        db
+          .prepare(
+            `SELECT 1 FROM messages WHERE task_id = ? AND turn_id = ? AND role = 'bot'
+             AND status = 'streaming' AND call_id IS NOT NULL LIMIT 1`,
+          )
+          .get(taskId, turnId) !== undefined
+      );
     },
     turnCall(turnId) {
       const row = db
