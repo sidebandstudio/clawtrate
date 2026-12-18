@@ -178,6 +178,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-copy.ts:sourceValues>wanted":
     "one copy's settings to write, at most six, gone when it returns",
   "packages/core/src/bridge.ts:COPY_STATUSES": "static, the five words a copy's row can have",
+  "packages/core/src/bridge.ts:THERMAL_STATES": "static, the five thermal states a Mac reports",
   "packages/core/src/bot-copy.ts:importBot>wanted":
     "one import's settings to write, at most four, gone when it returns",
   "packages/core/src/bot-file.ts:PICTURE_TYPES": "static, the four picture types a file can carry",
