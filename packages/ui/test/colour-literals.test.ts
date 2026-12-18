@@ -363,7 +363,7 @@ describe("#3428: where each color comes from, for the side and the theme shown",
       }
   });
 
-  it("#3428: says each ruled line on every side: charts, backdrop, shadows, text on accent and your messages", () => {
+  it("#3428: says the line for charts, backdrop, shadows, text on accent and your messages on every side", () => {
     const stored = THEMES[0]!;
     for (const side of SIDES) {
       const words = (token: string) => line(token, side, stored[side.mode]).words;
