@@ -1,6 +1,16 @@
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { test, type Page, type Locator } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { savedRecord } from "../packages/ui/src/appearance/theme-file.ts";
+import { THEMES } from "../packages/ui/src/appearance/themes.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  pressFileRow,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 import { withRecord, type ColorRecord } from "./color-record.ts";
 
 const editor = (page: Page) => page.getByTestId("theme-panel");
@@ -509,3 +519,339 @@ for (const rate of [6, 30]) {
     }
   });
 }
+
+// Code's five colors (#3454): a part of a reply's code block or a file's code view names its Code
+// row, set by the theme or borrowed, and each row lights only its own code. While a Code row is
+// borrowed, the row it borrows lights that code too.
+const CODE_ROWS = [
+  {
+    token: "--code-comment",
+    name: "Comments",
+    borrowed: "Faint text",
+    spans: ".hljs-comment, .hljs-quote",
+  },
+  {
+    token: "--code-keyword",
+    name: "Keywords",
+    borrowed: "Accent",
+    spans: ".hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-meta, .hljs-section",
+  },
+  {
+    token: "--code-string",
+    name: "Strings",
+    borrowed: "Needs you",
+    spans: ".hljs-string, .hljs-regexp, .hljs-symbol, .hljs-template-variable, .hljs-addition",
+  },
+  {
+    token: "--code-literal",
+    name: "Numbers",
+    borrowed: "Error",
+    spans: ".hljs-number, .hljs-literal, .hljs-deletion, .hljs-variable",
+  },
+  {
+    token: "--code-name",
+    name: "Names",
+    borrowed: "Text",
+    spans: ".hljs-title, .hljs-name, .hljs-attr, .hljs-attribute, .hljs-type, .hljs-property",
+  },
+] as const;
+/** A color for each Code row, far from the theme's own, for each side. */
+const OWN_CODE: Record<"dark" | "light", Record<string, string>> = {
+  dark: {
+    "--code-comment": "#7f8c98",
+    "--code-keyword": "#ff9ac1",
+    "--code-string": "#a5e07a",
+    "--code-literal": "#f4b860",
+    "--code-name": "#7cc7ff",
+  },
+  light: {
+    "--code-comment": "#5f6670",
+    "--code-keyword": "#a3195b",
+    "--code-string": "#256b29",
+    "--code-literal": "#8f4700",
+    "--code-name": "#1d5fa8",
+  },
+};
+const CODE_SAMPLE = [
+  "Split the loop into legs of even effort:",
+  "",
+  "```ts",
+  "// Three legs, about 100 m of climb each",
+  "export function legs(stops: Stop[], parts = 3) {",
+  '  return split(stops, "effort", parts * 100, true);',
+  "}",
+  "```",
+].join("\n");
+
+/**
+ * The bot-pages scene with its Python answer swapped for a sample with all five groups, the
+ * reply's code at the top of the chat. `own`: in a saved theme that sets
+ * all five Code rows; otherwise in the default theme.
+ */
+async function openCode(page: Page, mode: "dark" | "light", own: boolean) {
+  if (own) {
+    const iris = THEMES.find((theme) => theme.id === "iris")!;
+    const id = "custom-c0dec0dec0dec0de";
+    const record = savedRecord({
+      ...iris,
+      id,
+      name: "Harbour",
+      saved: true,
+      dark: { ...iris.dark, tokens: OWN_CODE.dark },
+      light: { ...iris.light, tokens: OWN_CODE.light },
+    });
+    await page.addInitScript(
+      ({ record, id }) => {
+        localStorage.setItem("clawtrate.saved-themes", JSON.stringify([record]));
+        localStorage.setItem("clawtrate.themes", JSON.stringify({ dark: id, light: id }));
+      },
+      { record, id },
+    );
+  }
+  await openFixture(page, `scene=bot-pages&${OTTO_DISK}&panel=closed`, mode);
+  await page.evaluate((sample) => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { setState(update: (s: ClawtrateState) => ClawtrateState): void };
+      }
+    ).clawtrateFixture;
+    fixture.setState((state) => {
+      const transcripts = { ...state.transcripts };
+      for (const [task, transcript] of Object.entries(transcripts)) {
+        const items = transcript.items.map((item) => ({
+          ...item,
+          blocks: item.blocks?.map((block) =>
+            block.kind === "text" && block.text.includes("```python")
+              ? { ...block, text: sample }
+              : block,
+          ),
+        }));
+        transcripts[task] = { ...transcript, items } as typeof transcript;
+      }
+      return { ...state, transcripts };
+    });
+  }, CODE_SAMPLE);
+  const block = page.getByTestId("reply-code").filter({ hasText: "Three legs" });
+  await expect(block.locator(".hljs-keyword").first()).toHaveText("export");
+  await block.evaluate((element) => {
+    element.closest<HTMLElement>(".transcript")!.scrollTop +=
+      element.getBoundingClientRect().top - 120;
+  });
+  await settle(page);
+  return block.locator("pre");
+}
+
+async function openPanel(page: Page) {
+  await page.keyboard.press("ControlOrMeta+Shift+E");
+  await expect(toggle(page)).toBeVisible();
+  await editor(page).evaluate((e) => e.getAnimations({ subtree: true }).forEach((a) => a.finish()));
+}
+
+type Edges = [number, number, number, number];
+
+/**
+ * The spotlight over `code`, as it stands once drawn: how many rings touch it, the box around them
+ * less their 3px margin, and the box around the text of `spans` in it.
+ */
+async function lit(page: Page, code: Locator, spans: string) {
+  await expect(page.locator(".ti-chip")).toBeVisible();
+  await finish(page);
+  await settle(page);
+  return code.evaluate((code, spans) => {
+    type Rect = { left: number; top: number; right: number; bottom: number };
+    const around = (rects: Rect[]): Rect | null =>
+      rects.length === 0
+        ? null
+        : rects.reduce((a, b) => ({
+            left: Math.min(a.left, b.left),
+            top: Math.min(a.top, b.top),
+            right: Math.max(a.right, b.right),
+            bottom: Math.max(a.bottom, b.bottom),
+          }));
+    const edges = (rect: Rect | null, inset = 0) =>
+      rect &&
+      ([rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset] as Edges);
+    const box = code.getBoundingClientRect();
+    const rings = [...document.querySelectorAll(".ti-ring")]
+      .map((ring) => ring.getBoundingClientRect())
+      .filter(
+        (ring) =>
+          ring.right > box.left &&
+          ring.left < box.right &&
+          ring.bottom > box.top &&
+          ring.top < box.bottom,
+      );
+    const text = [...code.querySelectorAll(spans)].flatMap((span) =>
+      [...span.childNodes]
+        .filter((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim())
+        .map((node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect();
+        }),
+    );
+    return {
+      rings: rings.length,
+      /** Whether every ring touching the code holds all of it: a fill, never a run of its text. */
+      filled: rings.every(
+        (ring) =>
+          ring.left <= box.left &&
+          ring.top <= box.top &&
+          ring.right >= box.right &&
+          ring.bottom >= box.bottom,
+      ),
+      lit: edges(around(rings), 3),
+      own: edges(around(text)),
+    };
+  }, spans);
+}
+
+/** The rings over `code` are around exactly the text of `spans`. */
+async function expectLit(page: Page, code: Locator, spans: string) {
+  const seen = await lit(page, code, spans);
+  expect(seen.rings, spans).toBeGreaterThan(0);
+  expect(seen.own, spans).not.toBeNull();
+  for (const [at, edge] of seen.lit!.entries()) expect(edge, spans).toBeCloseTo(seen.own![at]!, 0);
+}
+
+/** Leaves the spotlight in place of Inspect's hover, or closes it. */
+async function leave(page: Page) {
+  await page.keyboard.press("Escape");
+  await finish(page);
+  await expect(chip(page)).toHaveCount(0);
+}
+
+const show = (page: Page, name: string) =>
+  editor(page).getByRole("button", { name: "Show where " + name + " is used", exact: true });
+
+const WIDE = SIZES.find((size) => size.name === "1440")!;
+
+for (const mode of ["dark", "light"] as const) {
+  test.describe(`Inspect code ${mode} ${WIDE.name}`, () => {
+    test.use(contextFor(WIDE, mode));
+
+    for (const own of [false, true]) {
+      test(`#3454: pressing ${own ? "a theme's own" : "borrowed"} code colors selects each Code row, and each row lights only its code`, async ({
+        page,
+      }) => {
+        const code = await openCode(page, mode, own);
+        await openPanel(page);
+        await toggle(page).click();
+        for (const row of CODE_ROWS) {
+          await page.mouse.click(...(await point(code.locator(row.spans).first())));
+          await expect(chip(page)).toHaveAttribute("data-token", row.token);
+          await expect(editor(page).getByRole("radio", { name: "Advanced" })).toBeChecked();
+          await expect(
+            editor(page).locator(`[data-color="${row.token}"] .tc-show`),
+          ).toHaveAttribute("aria-pressed", "true");
+          await expectLit(page, code, row.spans);
+          await leave(page);
+        }
+        await leave(page);
+        for (const row of CODE_ROWS) {
+          await show(page, row.name).click();
+          await expect(chip(page)).toHaveAttribute("data-token", row.token);
+          await expectLit(page, code, row.spans);
+          await leave(page);
+        }
+      });
+    }
+  });
+}
+
+test.describe(`Inspect code borrowed ${WIDE.name}`, () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("#3454: the row a Code row borrows lights its code until the Code row has its own color", async ({
+    page,
+  }) => {
+    const code = await openCode(page, "dark", false);
+    await openPanel(page);
+    await editor(page).getByRole("radio", { name: "Advanced" }).click();
+    // Text draws the rest of the code as well, so Names is read from the resolver below.
+    for (const row of CODE_ROWS.filter((each) => each.token !== "--code-name")) {
+      await show(page, row.borrowed).click();
+      await expectLit(page, code, row.spans);
+      await leave(page);
+      await editor(page)
+        .locator(`[data-color="${row.token}"]`)
+        .getByLabel(`${row.name} color`, { exact: true })
+        .fill(OWN_CODE.dark[row.token]!);
+      await expect(root(page)).toHaveCSS(row.token, OWN_CODE.dark[row.token]!);
+      await show(page, row.borrowed).click();
+      expect((await lit(page, code, row.spans)).rings, row.borrowed).toBe(0);
+      await leave(page);
+      await show(page, row.name).click();
+      await expectLit(page, code, row.spans);
+      await leave(page);
+    }
+    const names = async () => {
+      await withRecord(page);
+      return code
+        .locator(".hljs-title")
+        .first()
+        .evaluate((span) => {
+          const { resolve } = (
+            window as unknown as {
+              colorRecord: { resolve: { paintsOf(e: Element, p: string): { token?: string }[] } };
+            }
+          ).colorRecord;
+          return resolve.paintsOf(span, "color").map((paint) => paint.token);
+        });
+    };
+    expect(await names()).toEqual(["--code-name", "--text"]);
+    await editor(page)
+      .locator('[data-color="--code-name"]')
+      .getByLabel("Names color", { exact: true })
+      .fill(OWN_CODE.dark["--code-name"]!);
+    await expect(root(page)).toHaveCSS("--code-name", OWN_CODE.dark["--code-name"]!);
+    expect(await names()).toEqual(["--code-name"]);
+  });
+
+  test("#3454: in Simple, Accent lights borrowed keywords, and no base lights comments or names", async ({
+    page,
+  }) => {
+    const code = await openCode(page, "dark", false);
+    await openPanel(page);
+    const keywords = CODE_ROWS[1].spans;
+    await show(page, "Accent").click();
+    await expectLit(page, code, keywords);
+    await leave(page);
+    await show(page, "Background").click();
+    expect((await lit(page, code, keywords)).filled).toBe(true);
+    await leave(page);
+    // Its own Keywords color, set in Advanced, no longer comes from Accent.
+    await editor(page).getByRole("radio", { name: "Advanced" }).click();
+    await editor(page)
+      .locator('[data-color="--code-keyword"]')
+      .getByLabel("Keywords color", { exact: true })
+      .fill(OWN_CODE.dark["--code-keyword"]!);
+    await expect(root(page)).toHaveCSS("--code-keyword", OWN_CODE.dark["--code-keyword"]!);
+    await editor(page).getByRole("radio", { name: "Simple" }).click();
+    await show(page, "Accent").click();
+    expect((await lit(page, code, keywords)).filled).toBe(true);
+  });
+
+  test("#3454: a file's code view names Strings, and Needs you lights its strings while Strings is borrowed", async ({
+    page,
+  }) => {
+    await openCode(page, "dark", false);
+    const ridge = page.getByTestId("handed-page").first();
+    await ridge.scrollIntoViewIfNeeded();
+    await expect(ridge).toHaveAttribute("data-state", "drawn");
+    await expect(page.getByTestId("handed-code").locator(".hljs-attr").first()).toBeVisible();
+    await pressFileRow(page, page.getByTestId("bot-file").filter({ hasText: "legs.json" }));
+    const view = page.getByTestId("artifact-reader").locator(".code-view[data-highlighted]");
+    await expect(view).toBeVisible();
+    await openPanel(page);
+    const strings = CODE_ROWS[2].spans;
+    await toggle(page).click();
+    await page.mouse.click(...(await point(view.locator(strings).first())));
+    await expect(chip(page)).toHaveAttribute("data-token", "--code-string");
+    await expectLit(page, view, strings);
+    await leave(page);
+    await leave(page);
+    await show(page, "Needs you").click();
+    await expectLit(page, view, strings);
+  });
+});
