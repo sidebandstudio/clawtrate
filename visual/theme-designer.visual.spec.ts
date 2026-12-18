@@ -734,6 +734,29 @@ test("Surprise me from empty Refine leaves New's words and picture intact after 
 for (const size of [WIDE, PHONE]) {
   test.describe("Studio history " + size.name, () => {
     test.use(contextFor(size, "dark"));
+    test("#3355: Cmd/Ctrl+Z restores a replaced New draft before undoing the theme", async ({
+      page,
+    }) => {
+      await openFixture(page, SCENE, "dark");
+      const card = await designer(page);
+      const box = await ask(card, "midnight blue");
+      await answer(page, MIDNIGHT);
+      await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
+      const applied = await themeInUse(page);
+      await card.getByRole("button", { name: "New", exact: true }).click();
+      await box.fill("save this draft");
+      await card.getByRole("button", { name: "Refine", exact: true }).click();
+      await card.getByTitle("Inspect the generated palette").press("Enter");
+      await card.getByRole("button", { name: "Reuse prompt" }).click();
+      await expect(box).toHaveValue("midnight blue");
+      const undo = card.getByRole("button", { name: "Undo replacing your draft" });
+      await undo.press("ControlOrMeta+z");
+      await expect(box).toHaveValue("save this draft");
+      await expect(box).toBeFocused();
+      await expect(undo).toHaveCount(0);
+      expect(await themeInUse(page)).toEqual(applied);
+    });
+
     test("inspects earlier colors and reuses a prompt in an unsent New draft", async ({ page }) => {
       await openFixture(page, SCENE, "dark");
       const card = await designer(page);

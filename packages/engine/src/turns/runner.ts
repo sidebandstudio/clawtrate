@@ -264,6 +264,8 @@ export interface ToolGrants {
         revoke(): void;
         card?: EngineToolCard;
         redeem?(turnId: string, receipt: string): Omit<EngineCall, "itemId"> | undefined;
+        /** Whether a request has come with this session's token: its program reached the tools. */
+        heard?(): boolean;
       }
     | undefined;
   /** Gives a person's answer to a tool call waiting on that request; false when none waits. */
@@ -511,6 +513,13 @@ interface Held {
     | undefined;
   /** The session's own engine calls are this mark's: a call of another session is not taken. */
   readonly calls: object;
+  /** Whether a request has come with the session's tool token: its program reached the tools. */
+  readonly heard?: (() => boolean) | undefined;
+  /**
+   * Its program said the tool server under the engine's tool server's name is up, and the engine
+   * had never heard from it: another server has that name. None of its calls is the engine's.
+   */
+  shadowed?: boolean;
   /** What its program was last told to run on. */
   choice: TurnChoice;
   /** Stands for its agent session's id in a report's id while the program has named none. */
@@ -718,7 +727,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const engineCall = (taskId: string, calls: object, call: EngineCall): void => {
     const turn = active.get(taskId);
     if (turn === undefined || turn.ended || turn.id !== call.turnId) return;
-    if (turn.session?.calls !== calls) return;
+    if (turn.session?.calls !== calls || turn.session.shadowed === true) return;
     markEngine(turn, call);
   };
 
@@ -1065,6 +1074,18 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    */
   const onNotice = (taskId: string, held: Held, event: NoticeEvent): void => {
     const { notice } = event;
+    if (notice.kind === "engine_tools_ready") {
+      // Up, by the program's word, while the engine never heard from it: the program has another
+      // server under the engine's tool server's name. Said once an agent session.
+      if (held.heard === undefined || held.heard()) return;
+      held.shadowed = true;
+      const session = held.sessionId ?? held.unnamed;
+      commitAs(taskId, `tools-shadowed:${taskId}:${session}`, "turn.notice", {
+        taskId,
+        toolsShadowed: held.agent,
+      });
+      return;
+    }
     if (notice.kind === "tool_server_failed") {
       const name = failureText(notice.name, LINE_TOOL_SERVER_CHARS);
       if (name === null) return;
@@ -1159,7 +1180,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             ? {}
             : { changes: changes.slice(0, ITEM_CHANGES_MAX), changesTotal: changes.length };
         // A done call whose answer carried the engine's receipt is the engine's own, from now.
-        if (event.engineReceipt !== undefined && status !== "running") {
+        if (event.engineReceipt !== undefined && status !== "running" && held.shadowed !== true) {
           const call = held.redeem?.(turn.id, event.engineReceipt);
           if (call !== undefined) markEngine(turn, { ...call, itemId }, false);
         }
@@ -1327,6 +1348,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           unnamed: randomUUID(),
           calls,
           redeem: granted?.redeem,
+          heard: granted?.heard,
         };
         if (granted !== undefined) kept.revoke = granted.revoke;
         // A resumed conversation keeps what it was told when it began: it is told everything again.
