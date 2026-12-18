@@ -316,7 +316,11 @@ vi.mock("../src/screens/ConversationList.tsx", () => ({
 vi.mock("../src/screens/NewTask.tsx", () => ({
   NewTask: ({ bot, onBack, onCreated, onSwitch }: ComponentProps<typeof NewTask>) => {
     const links = useContext(ThreadLinksContext);
-    return createElement("NewTask", { botId: bot.id, onBack, onCreated, onSwitch, links });
+    return createElement(
+      "NewTask",
+      { botId: bot.id, onBack, onCreated, onSwitch, links },
+      createElement(NavBar, { title: "New task" }),
+    );
   },
 }));
 vi.mock("../src/screens/Search.tsx", () => ({
@@ -743,6 +747,22 @@ describe("#3418: pushed pages show the system's navigation bar", () => {
     expect(front(root).props.name).toBe("profile");
     expect(front(root).props.options.headerShown).toBe(false);
     await press(shown(root, "BotProfile"), "onRoutines");
+    expect(front(root).props.options.headerShown).toBe(false);
+  });
+
+  it("#3418: over a new task until its chat takes its place, and the route keeps its title for the page above", async () => {
+    const { root } = await shell();
+    await press(shown(root, "Home"), "onNew");
+    expect(front(root).props.options).toMatchObject({ headerShown: true, title: "New task" });
+    await act(async () => shown(root, "NewTask").props.onCreated(second.key));
+    expect(shown(root, "Chat").props.name).toBe(second.key);
+    expect(front(root).props.options).toMatchObject({ headerShown: false, title: "First" });
+  });
+
+  it("#3418: not over a new task on the open Duo, where it keeps its place beside the list", async () => {
+    const { root } = await shell(duo);
+    await press(host(root, "Home")[0]!, "onNew");
+    expect(front(root).props.name).toBe("new");
     expect(front(root).props.options.headerShown).toBe(false);
   });
 
