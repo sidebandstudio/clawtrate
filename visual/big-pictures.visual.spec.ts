@@ -33,6 +33,7 @@ async function yoursDrawn(page: Page) {
   await expect(mine.getByTestId("sent-picture")).toHaveAttribute("data-state", "shown");
   // 2600 × 819, made 2048 long.
   await drawnReduced(page, MINE, 645);
+  await drawnReduced(page, BOTS, 683);
   await expect(page.getByTestId("sent-file")).toHaveCount(0);
   await mine.scrollIntoViewIfNeeded();
 }
@@ -75,6 +76,7 @@ test.describe("big pictures from the bot", () => {
     await expect(reply).toHaveAttribute("data-state", "shown");
     // 2400 × 800, made 2048 long.
     await drawnReduced(page, BOTS, 683);
+    await drawnReduced(page, MINE, 645);
     await reply.scrollIntoViewIfNeeded();
     await picture(page, "big-pictures-bot-dark-1440.png");
   });

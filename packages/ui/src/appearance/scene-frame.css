@@ -45,6 +45,24 @@
 :root[data-scene-frame] :is(.chat-landscape, .conversation-wallpaper) > :is(canvas, img) {
   display: none;
 }
+/* A moving wallpaper's video (#3353) moves only in Full framing, where the picture shows whole:
+   drawn in the picture's place, with the picture's crop, strength and haze. The side framings
+   show its still frame. */
+.scene-horizon > .moving-video {
+  display: none;
+}
+:root[data-scene-frame="full"] .scene-horizon:has(> .moving-video) {
+  background-image: none;
+}
+:root[data-scene-frame="full"] .scene-horizon > .moving-video {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center var(--scene-height);
+}
 :root[data-scene-frame] .chat-landscape::after {
   content: none;
 }

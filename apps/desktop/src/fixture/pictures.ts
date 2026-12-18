@@ -538,6 +538,14 @@ export function pictureScene(base: ClawtrateState, now: number, name: string): C
   };
 }
 
+const LANDSCAPE: ChatPictureRead = {
+  status: "content",
+  kind: "image",
+  mimeType: "image/png",
+  bytes: PICTURE_BYTES,
+  transfer: { id: null, chunks: 1, data: PICTURE },
+};
+
 const SENT_CONTENT: SentPictureRead = {
   status: "content",
   kind: "image",
@@ -569,6 +577,8 @@ export function sentPictureAnswers(name: string) {
         : { status: "cannot-load" };
     }
     if (name === "pictures-sent-back") {
+      // A second picture in the same message is the landscape, distinct from the calendar.
+      if (command.messageKey === "caption:user" && command.index === 1) return LANDSCAPE;
       if (command.messageKey === "gone-1:user") return { status: "gone" };
       if (command.messageKey === "late-1:user") return new Promise(() => {});
       if (command.messageKey === "failed-1:user" && (failedReads += 1) === 1)
@@ -610,12 +620,6 @@ export function pictureAnswers(name: string) {
         message: "The gateway timed out before the picture could be downloaded.",
       };
     }
-    return {
-      status: "content",
-      kind: "image",
-      mimeType: "image/png",
-      bytes: PICTURE_BYTES,
-      transfer: { id: null, chunks: 1, data: PICTURE },
-    };
+    return LANDSCAPE;
   };
 }

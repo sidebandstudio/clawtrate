@@ -5461,6 +5461,7 @@ describe("the iOS app", () => {
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const { url, credential } = engine;
       const labels: Record<string, string> = {
+        // The longest name: beside it a job shows only when it fits whole (`PriorityRow`'s `whole`).
         "Clawtrate Main Bot": "Chores",
         Clover: "Lawn",
         Basil: "Kitchen",
@@ -5508,11 +5509,17 @@ describe("the iOS app", () => {
       launch({ fresh: true, engine: true });
       await steps("engine-home-rows", [
         waitFor({ id: "home" }, 120_000),
-        // Each row counts its main conversation among its tasks, and shows its line (#2807).
+        // Each row counts its main conversation among its tasks, says its job, and shows its line
+        // (#2807). The job is drawn beside a shorter name; the longest's is checked below.
         ...order.flatMap((bot) => [
-          homeRow({ id: `bot-${bot.id}`, text: `${lit(bot.name)}, 2 tasks.*` }),
+          homeRow({
+            id: `bot-${bot.id}`,
+            text: `${lit(bot.name)}, 2 tasks.*, ${lit(bot.label)}${ROW_TIME}`,
+          }),
           notSee({ id: `bot-${bot.id}`, text: ".*, primary bot.*" }),
-          see({ id: `bot-label-${bot.id}`, text: lit(bot.label) }),
+          ...(bot.id === MAIN_BOT
+            ? []
+            : [see({ id: `bot-label-${bot.id}`, text: lit(bot.label) })]),
           see({ id: `bot-preview-${bot.id}`, text: lit(bot.line) }),
           see({ id: `bot-time-${bot.id}`, text: ".+" }),
         ]),
@@ -5535,6 +5542,12 @@ describe("the iOS app", () => {
         );
         const time = positions.get(`bot-time-${bot.id}`)?.[0]?.text.replace(/\s+/g, " ");
         expect(expectedTimes, `latest activity for ${bot.name}`).toContain(time);
+        // A job shows whole or not at all: beside the longest name, where it may not fit, it is
+        // left out or drawn in full, and the row says it either way.
+        const tag = positions.get(`bot-label-${bot.id}`)?.[0]?.text;
+        if (bot.id === MAIN_BOT)
+          expect([undefined, bot.label], `job for ${bot.name}`).toContain(tag);
+        else expect(tag, `job for ${bot.name}`).toBe(bot.label);
         // Its main conversation, with nothing said in it, gives no line: the task's reply gives it.
         expect(plainPreview(newest(bot.tasks.filter((task) => !task.isMain)).preview)).toBe(
           bot.line,

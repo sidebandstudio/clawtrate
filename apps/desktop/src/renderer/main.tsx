@@ -1,4 +1,10 @@
-import { App, appearanceStore, BridgeProvider } from "@clawtrate/ui";
+import {
+  App,
+  appearanceStore,
+  BridgeProvider,
+  leaveUndoKeyToMenu,
+  runUndoOnOffer,
+} from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createDesktopBridge } from "./bridge-desktop.ts";
@@ -17,6 +23,11 @@ async function boot() {
     window.addEventListener("resize", keepZoom);
     api.onMenuShortcut((shortcut) => {
       window.dispatchEvent(new KeyboardEvent("keydown", { ...shortcut, cancelable: true }));
+    });
+    // Cmd/Ctrl+Z comes as Edit › Undo: the Undo on offer, or else the page's own text undo.
+    leaveUndoKeyToMenu();
+    api.onMenuUndo(() => {
+      if (!runUndoOnOffer()) api.undoInPage();
     });
     // The window opens on the chosen theme's background next time, and shows it while resizing.
     appearanceStore().onBackground((color) => api.setBackground(color));
