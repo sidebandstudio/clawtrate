@@ -89,7 +89,7 @@ describe("F-771: which rows ask for a cover", () => {
     expect(wantsThumb("report.pdf", THUMB_MAX_BYTES + 1)).toBe(false);
     expect(wantsThumb("report.pdf", 0)).toBe(false);
     expect(wantsThumb("report.pdf", null)).toBe(false);
-    expect(wantsThumb("report.docx", 48_213)).toBe(false);
+    expect(wantsThumb("report.xlsx", 48_213)).toBe(false);
   });
 });
 
