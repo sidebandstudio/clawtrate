@@ -361,11 +361,13 @@ const finishGlow = (page: Page) =>
 const DRAWN = { timeout: 30_000 };
 /**
  * Save a layout from Scene; `rows` are [row, value] presses, a value for a menu row by its label.
- * Light starts at the theme's own (the default theme's Glints in dark): None unless a row names it.
+ * A new copy's Light starts at the theme's own (the default theme's Glints in dark): None unless a
+ * row names it.
  */
 async function saveScene(page: Page, rows: [string, string][], save = "Save copy") {
   await press(page, "Scene");
-  if (!rows.some(([row]) => row === "Light")) rows = [["Light", "None"], ...rows];
+  if (save === "Save copy" && !rows.some(([row]) => row === "Light"))
+    rows = [["Light", "None"], ...rows];
   for (const [row, value] of rows)
     if (row === "Atmosphere")
       await sheet(page).getByRole("combobox", { name: row }).selectOption({ label: value });
