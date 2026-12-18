@@ -734,9 +734,9 @@ test.describe("light and weather", () => {
 
   for (const [size, clear, room] of [
     // A 1160 px chat beside the 280 px sidebar: 200 px each side of the 760 px column.
-    [SIZES.find((each) => each.name === "1440")!, 184, 200],
+    [SIZES.find((each) => each.name === "1440")!, 175, 200],
     // A 552 px chat around a 500 px column: 26 px each side, too little to show anything.
-    [SIZES.find((each) => each.name === "800")!, 10, 26],
+    [SIZES.find((each) => each.name === "800")!, 1, 26],
   ] as const)
     test.describe(`at ${size.name}`, () => {
       test.use(contextFor(size));
@@ -752,9 +752,9 @@ test.describe("light and weather", () => {
           textClear: true,
           controlsClear: true,
         });
-        // Nothing is drawn nearer the column than 16 px, and with less than the 24 px feather
-        // beyond that, nothing at all.
-        expect(shape.clear).toBe(room - 16);
+        // Nothing is drawn nearer the column than 25 px (16 beside a classic scrollbar, which
+        // moves the column), and with less than the 24 px feather beyond that, nothing at all.
+        expect(shape.clear).toBe(room - 25);
       });
     });
 
@@ -777,7 +777,7 @@ test.describe("light and weather", () => {
                   controlsClear: shape.controlsClear,
                   even:
                     shape.room[0] === shape.room[1] &&
-                    shape.clear === Math.max(0, shape.room[0]! - 16),
+                    shape.clear === Math.max(0, shape.room[0]! - 25),
                 };
               })
               .toEqual({

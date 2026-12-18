@@ -321,14 +321,15 @@
 /* They move only beside the chat, never under its column, its message box or the controls and
    strip across its top, so they never sit behind text and its contrast never counts them. The
    column's own width and the frame's (the chat's) place the edge, so it follows the sidebar, the
-   work pane and the window. With no room beside the column, nothing moves. */
+   work pane and the window. The edge stays 25 px from the column, so a scrollbar that takes up to
+   18 px (and moves the column half that) still leaves 16. With no room beside it, nothing moves. */
 @property --scene-clear {
   syntax: "<length>";
   inherits: false;
   initial-value: 0px;
 }
 .scene-motion {
-  --scene-clear: max(0px, (100cqw - min(var(--transcript-max), 100cqw)) / 2 - 16px);
+  --scene-clear: max(0px, (100cqw - min(var(--transcript-max), 100cqw)) / 2 - 25px);
   --scene-top: var(--header-height);
   mask-image:
     linear-gradient(
