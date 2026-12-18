@@ -85,7 +85,8 @@ test("a theme without a layout opens on Interface; Scene alone sets strength, fr
     "Aurora",
     "Glints",
   ]);
-  await expect(group(page, "Light").getByRole("button", { pressed: true })).toHaveText("None");
+  // The default theme's own glints, on this dark side, are where its Light starts.
+  await expect(group(page, "Light").getByRole("button", { pressed: true })).toHaveText("Glints");
   await expect(group(page, "Framing").getByRole("button")).toHaveText([
     "Sides",
     "Left",
@@ -196,11 +197,12 @@ test("a saved layout frames the chat with the scene choices, survives reload, an
   );
   await press(page, "Save copy");
   await expect(sheet(page)).toHaveCount(0);
+  // The framing keeps the theme's own glints, which Light started from.
   expect(JSON.parse((await saved(page))!)[0].layout).toEqual({
     frame: "right",
     shot: "wide",
     effect: "none",
-    aura: "none",
+    aura: "glints",
     motion: "slow",
     emblem: "leaf",
     heading: "serif",
@@ -357,9 +359,13 @@ const finishGlow = (page: Page) =>
 
 /** The scene is drawn and encoded once per theme; under heavy throttle that alone takes seconds. */
 const DRAWN = { timeout: 30_000 };
-/** Save a layout from Scene; `rows` are [row, value] presses, a value for a menu row by its label. */
+/**
+ * Save a layout from Scene; `rows` are [row, value] presses, a value for a menu row by its label.
+ * Light starts at the theme's own (the default theme's Glints in dark): None unless a row names it.
+ */
 async function saveScene(page: Page, rows: [string, string][], save = "Save copy") {
   await press(page, "Scene");
+  if (!rows.some(([row]) => row === "Light")) rows = [["Light", "None"], ...rows];
   for (const [row, value] of rows)
     if (row === "Atmosphere")
       await sheet(page).getByRole("combobox", { name: row }).selectOption({ label: value });
@@ -963,6 +969,8 @@ test.describe("light and weather", () => {
           test.slow();
           await start(page);
           await press(page, "Scene");
+          // From none: the default theme's Light starts at its own Glints.
+          await choose(page, "Light", "None");
           const sample = sheet(page).locator(".ap-sample");
           for (const [row, label, effect, aura] of EACH) {
             if (row === "Atmosphere")
