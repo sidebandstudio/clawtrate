@@ -1182,7 +1182,7 @@ function desk() {
   const begin = (result: ReturnType<typeof ok>) => {
     const sent = result.events.find((event) => event.kind === "message.sent")!;
     const turnId = String(sent.payload.startsTurn);
-    ok("turn.begin", { turnId, subscriptionId: "codex" });
+    ok("turn.begin", { turnId, subscriptionId: "codex", folder: "/work" });
     return { botId, taskId: String(sent.taskId), turnId };
   };
   const hand = (ids: { botId: string; taskId: string; turnId: string }) =>
@@ -1387,8 +1387,10 @@ describe("what a brief's run reads, on the record", () => {
     e.advance(100);
     const later = e.work();
     e.reopen();
-    e.ok("turns.recover", {});
-    e.ok("turn.resume", { turnId: run.turnId, subscriptionId: "codex" });
+    const recovered = e.ok("turns.recover", {}).events.map((event) => event.kind);
+    expect(recovered).toEqual(["turn.recovering"]);
+    const resumed = e.ok("turn.resume", { turnId: run.turnId, subscriptionId: "codex", folder: "/work" });
+    expect(resumed.events.map((event) => event.kind)).toContain("turn.resumed");
     const again = e.hand(run);
     expect(e.record().view((state) => state.briefHandoff(run.turnId))).toEqual(handed);
     expect(again?.overnight?.map((entry) => entry.taskId)).not.toContain(later);

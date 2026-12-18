@@ -227,7 +227,7 @@ function briefOf(db: DatabaseSync, botId: string, taskId: string, turnId: string
       `SELECT check_ins.* FROM turns JOIN messages ON messages.id = turns.message_id
          JOIN check_ins ON check_ins.id = messages.check_in_id
        WHERE turns.id = ? AND turns.task_id = ? AND turns.status = 'running'
-         AND check_ins.bot_id = ? AND check_ins.purpose = 'brief'`,
+         AND check_ins.bot_id = ? AND check_ins.purpose = 'brief' AND check_ins.removed_at IS NULL`,
     )
     .get(turnId, taskId, botId);
 }
@@ -399,23 +399,41 @@ export const handPayload = (material: BriefMaterial, turnId: string) => ({
   read: material.read,
 });
 
+type RunIds = { botId: string; taskId: string; turnId: string };
+
 /**
- * Hands a brief routine's running turn what its brief may read: works it out from the record,
- * keeps it for the turn with `commit` (`brief.hand`), and gives back the material as the turn's
- * hand-off holds it, the first one kept if the turn was handed one before. Undefined for a turn
- * that is not a brief routine's run.
+ * Freezes what a brief routine's run may read as its turn begins, before its session opens: works
+ * it out from the record and keeps its ids and counts for the turn with `commit` (`brief.hand`).
+ * A turn keeps the first hand-off it was given, so a restart that begins it again changes nothing.
+ * Does nothing for a turn that is not a brief routine's run as it begins.
  */
-export function handBrief(
-  record: EngineRecord,
-  ids: { botId: string; taskId: string; turnId: string },
-  commit: (payload: Payload) => void,
-): BriefMaterial | undefined {
+export function freezeBrief(record: EngineRecord, ids: RunIds, commit: (payload: Payload) => void) {
+  const read = record.readers()["brief.material"]?.(ids);
+  if (read === undefined || !("value" in read)) return;
+  commit(handPayload(read.value as BriefMaterial, ids.turnId));
+}
+
+/**
+ * What a brief routine's run is told, just before its input goes: what the record holds now, of
+ * what its hand-off froze, so a bot closed, a task archived or a routine narrowed since is gone and
+ * nothing newer comes in. Undefined for a turn handed nothing, or no longer a brief routine's run.
+ */
+export function handedBrief(record: EngineRecord, ids: RunIds): BriefMaterial | undefined {
+  const handoff = record.view((state) => state.briefHandoff(ids.turnId));
+  if (handoff === undefined) return undefined;
   const read = record.readers()["brief.material"]?.(ids);
   if (read === undefined || !("value" in read)) return undefined;
-  const material = read.value as BriefMaterial;
-  commit(handPayload(material, ids.turnId));
-  const handoff = record.view((state) => state.briefHandoff(ids.turnId));
-  return handoff === undefined ? undefined : asHanded(material, handoff);
+  return asHanded(read.value as BriefMaterial, handoff);
+}
+
+/** Both at once, as a turn that begins and is given its input with nothing between does. */
+export function handBrief(
+  record: EngineRecord,
+  ids: RunIds,
+  commit: (payload: Payload) => void,
+): BriefMaterial | undefined {
+  freezeBrief(record, ids, commit);
+  return handedBrief(record, ids);
 }
 
 const toHandoff = (row: Row): BriefHandoff => ({
