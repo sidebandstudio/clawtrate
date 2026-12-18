@@ -550,10 +550,11 @@ export const STEP: Bound = flagged<Step>()({
     replied: FLAG,
   }),
   startedTask: ID,
-  // A tool's name is an id: a cut one would name another tool. A row shows at most 60 characters
-  // of the title.
-  engineTool: ID,
-  engineTitle: text(MAX_TITLE_CHARS),
+  // A tool's name is an id: a cut one would name another tool. The engine's are at most 64
+  // characters (`ENGINE_TOOL_NAME`), and a client drops a longer one. A row shows at most 60
+  // characters of the title, so more than twice that is kept.
+  engineTool: id(64),
+  engineTitle: text(128),
 });
 const pendingCard = object<PendingCard>()({ id: ID, kind: ENUM, since: NUMBER });
 const closedCard = object<ClosedCard>()({
