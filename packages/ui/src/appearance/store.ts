@@ -134,6 +134,8 @@ export type KeptTheme = {
   before: InUse;
   /** Setting a picture can turn on Extended as part of that same action. */
   enabledExtended?: true;
+  /** For an install: the Extended choice before it, which Undo puts back. */
+  extendedChoice?: boolean | null;
   /** False when storage didn't keep it: it lasts for this session, in this window. */
   kept: boolean;
 };
@@ -837,7 +839,7 @@ export function createAppearanceStore(host: AppearanceHost) {
   function saveTheme(
     theme: Omit<Theme, "saved">,
     show?: Mode | "gallery" | "matching",
-    source?: "studio" | "wallpaper" | "adjust" | "restore",
+    source?: "studio" | "wallpaper" | "adjust" | "restore" | "import",
   ): KeptTheme | Refusal {
     // Whoever calls this, what is kept is colours read here and written out as `#rrggbb`.
     const checked = (palette: ThemePalette): ThemePalette => {
@@ -903,7 +905,8 @@ export function createAppearanceStore(host: AppearanceHost) {
             {
               ...at,
               saved,
-              extendedChoice: enable ? true : at.extendedChoice,
+              // An install keeps Extended as it was: the new theme is not a reason to turn it on.
+              extendedChoice: enable ? true : source === "import" ? at.extended : at.extendedChoice,
               ...selection,
               mode: show && show !== "matching" && at.mode !== "system" ? show : at.mode,
             },
@@ -921,6 +924,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       ...(enable ? { enabledExtended: true as const } : {}),
       at: editing >= 0 ? editing : 0,
       before: { mode: at.mode, light: at.light, dark: at.dark },
+      ...(source === "import" ? { extendedChoice: at.extendedChoice } : {}),
       kept: done,
     };
   }
@@ -1280,6 +1284,28 @@ export function createAppearanceStore(host: AppearanceHost) {
         undefined,
         undo.unreadable,
       );
+    },
+    /**
+     * Undo for an install: the theme it saved taken away, and what was in use before back (a theme
+     * removed since then gives way to the default). False when it lasts for this session.
+     */
+    uninstallTheme(installed: KeptTheme): boolean {
+      follow(STAMP_KEY);
+      const at = read();
+      if (!at.saved.some((theme) => theme.id === installed.theme.id)) return true;
+      const saved = at.saved.filter((theme) => theme.id !== installed.theme.id);
+      const back = (id: string) =>
+        saved.some((theme) => theme.id === id) || builtIn(id) ? id : DEFAULT_THEME_ID;
+      return change({
+        ...at,
+        saved,
+        mode: installed.before.mode,
+        light: back(installed.before.light),
+        dark: back(installed.before.dark),
+        ...(installed.extendedChoice !== undefined
+          ? { extendedChoice: installed.extendedChoice }
+          : {}),
+      });
     },
     /**
      * Paint `theme` over the one in use, in `side`, keeping nothing; null puts the one in use back.
