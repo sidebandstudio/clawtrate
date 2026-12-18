@@ -495,6 +495,100 @@ describe("F-774: themes made on this device", () => {
     expect(store.get().saved.map((theme) => theme.name)).toEqual(["Harbour night"]);
   });
 
+  it("#3438: Delete and Undo retain unreadable overrides on the device but leave them out of exports", () => {
+    const id = "custom-abc123456789abcd";
+    const base = savedRecord({ ...THEMES.find((item) => item.id === "iris")!, id });
+    const record = {
+      ...base,
+      dark: { ...base.dark, tokens: { "--future": "#abcdef", "--border": "#123456" } },
+      light: { ...base.light, tokens: { "--text": "damaged" } },
+    };
+    const here = device({
+      "saved-themes": JSON.stringify([record]),
+      themes: JSON.stringify({ dark: id, light: id }),
+    });
+    const page = here.host();
+    const store = createAppearanceStore(page.host);
+    store.start();
+    const undo = store.deleteTheme(id)!;
+    expect(here.storage.has("saved-themes")).toBe(false);
+    expect(store.restoreTheme(undo)).toBe(true);
+    expect.soft(JSON.parse(here.storage.get("saved-themes")!)).toEqual([record]);
+    expect(page.style.has("--future")).toBe(false);
+    const exported = JSON.parse(themeFileText(store.shownTheme(), "dark"));
+    expect(exported.colors.tokens).toEqual({ "--border": "#123456" });
+    expect(exported.variants.light.tokens).toBeUndefined();
+  });
+
+  for (const [problem, field] of [
+    ["unknown key", { "--future": "#abc123" }],
+    ["damaged value", { "--text": "damaged" }],
+  ] as const) {
+    it(`#3438: a stored ${problem} survives a preference, rename and another save without being painted or exported`, () => {
+      const theme = {
+        ...THEMES.find((t) => t.id === "iris")!,
+        name: "Harbour",
+        id: "custom-abc123456789abcd",
+        wallpaper: "a".repeat(64),
+        wallpaperMotion: "b".repeat(64),
+      };
+      const tokens = { "--border": "#11223344", ...field };
+      const record = savedRecord(theme);
+      const bad = { ...record, dark: { ...record.dark, tokens } };
+      const here = device({
+        "saved-themes": JSON.stringify([bad]),
+        themes: JSON.stringify({ dark: theme.id, light: theme.id }),
+      });
+      const page = here.host();
+      const store = createAppearanceStore(page.host);
+      store.start();
+      const loaded = store.shownTheme();
+      expect(loaded).toMatchObject(theme);
+      expect(store.get().saved).toEqual([loaded]);
+      expect(store.get()).toMatchObject({ light: theme.id, dark: theme.id });
+      expect(page.style.get("--border")).toBe("#11223344");
+      expect(page.style.has("--future")).toBe(false);
+      expect(page.style.get("--text")).toMatch(/^#[0-9a-f]{6}$/);
+      expect(JSON.parse(themeFileText(loaded, "dark")).colors.tokens).toEqual({
+        "--border": "#11223344",
+      });
+      const raw = () =>
+        JSON.parse(here.storage.get("saved-themes") ?? "[]").find(
+          (item: { id: string }) => item.id === theme.id,
+        );
+      store.chooseBubbles("neutral");
+      expect(raw()).toEqual(bad);
+      store.saveTheme({ ...loaded, name: "Harbour night" });
+      const renamed = { ...bad, name: "Harbour night" };
+      expect(raw()).toEqual(renamed);
+      store.saveTheme({ ...theme, id: "", name: "Day" });
+      expect(raw()).toEqual(renamed);
+      const previous = here.storage.get("saved-themes");
+      expect(
+        store.importTheme(JSON.stringify({ version: 1, appearance: "dark", colors: bad.dark })),
+      ).toMatchObject({ ok: false });
+      expect(here.storage.get("saved-themes")).toEqual(previous);
+    });
+  }
+
+  it("#3438: only a Bot messages override stores a separate disabled label on the page", () => {
+    const page = device().host();
+    const store = createAppearanceStore(page.host);
+    store.start();
+    const key = "--button-disabled-label";
+    expect(page.style.has(key)).toBe(false);
+    for (const token of ["--bg-bubble", "--bg", "--bg-rail", "--text", "--text-muted", undefined]) {
+      const colors = {
+        background: "#101112",
+        accent: "#00cd99",
+        ...(token && { tokens: { [token]: "#ffffff" } }),
+      };
+      const file = JSON.stringify({ version: 1, name: "Harbour", appearance: "dark", colors });
+      expect(store.importTheme(file)).toMatchObject({ ok: true });
+      expect(page.style.has(key), token).toBe(token === "--bg-bubble");
+    }
+  });
+
   it("imports a file as a new theme every time, and refuses one that isn't", () => {
     const store = createAppearanceStore(device().host().host);
     const kept = store.keepDraft(DRAFT);
