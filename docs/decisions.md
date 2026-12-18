@@ -323,6 +323,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - Tool map: `MAX_MCP_TOOLS` (128) tool-server tools by effective name, from `tools.effective`
   - Tool inventory and workspace root: `MAX_BUILTIN_TOOLS` (256) built-in and plugin tool names from `tools.effective`, and the bot's workspace root from `agents.files.list`
   - Reactions: 200 messages shown × (key 1,024 + 12 emoji), from `session.reactions.list` and `session.reaction`
+  - Calls: 200 calls on the engine, the newest of those its history and its events carry, each with its subject and voice
   - Streaming text, ids, error and the rest: streaming text 16,384, plus field names
 
 - **The state**, and what one viewer is sent:
@@ -384,7 +385,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - Per task: 30,000,000, today's figure plus headroom: 20,689,551 on 2026-11-29
   - State: 350,000,000, today's figure plus headroom: 300,318,558 on 2026-12-17
   - One viewer's snapshot: 500,000,000, a real limit: under the longest string the host's JavaScript can hold, 536,870,888 characters (`buffer.constants.MAX_STRING_LENGTH`): a snapshot is written to its socket as one string, and this leaves room for the message around it
-  - Host: 1,500,000,000, today's figure plus headroom: 958,277,475 on 2026-11-29
+  - Host: 1,600,000,000, today's figure plus headroom: 1,511,753,419 on 2026-12-18
 
 ## Pictures a bot hands over
 
