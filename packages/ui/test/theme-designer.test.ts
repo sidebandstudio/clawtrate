@@ -1066,7 +1066,9 @@ describe("F-775: the card", () => {
     let html = render(held.bridge, ["claude"]);
     expect(html).toContain("midnight blue");
     expect(html).toContain("Created and saved Midnight Gold.");
-    expect(html).toContain("Undo");
+    // Undo names the change, a new theme, and never the theme's own name (#3376).
+    expect(html).toContain('aria-label="Undo new theme" title="Undo new theme"');
+    expect(html).not.toContain("Undo Midnight Gold");
     expect(html).toContain(">New<");
     expect(html).toContain("Refine Midnight Gold colors…");
     session.startNew();
@@ -1177,16 +1179,18 @@ describe("F-775: the card after a pick, and after the window opens again", () =>
     const bridge = heldBridge().bridge;
     expect(render(bridge, ["claude"], host)).not.toContain("Undo");
     store.chooseTheme("ocean");
-    // Its tooltip says what comes back: the theme shown before, then the mode before.
-    expect(render(bridge, ["claude"], host)).toContain('title="Back to Clawtrate"');
+    // Its name and tooltip say what it takes back, never the theme it returns to (#3376).
+    const undo = (change: string) => `aria-label="Undo ${change}" title="Undo ${change}"`;
+    expect(render(bridge, ["claude"], host)).toContain(undo("theme switch"));
     store.chooseTheme("ember");
-    expect(render(bridge, ["claude"], host)).toContain('title="Back to Ocean"');
+    expect(render(bridge, ["claude"], host)).toContain(undo("theme switch"));
     store.chooseMode("light");
-    expect(render(bridge, ["claude"], host)).toContain('title="Back to Dark"');
+    expect(render(bridge, ["claude"], host)).toContain(undo("appearance change"));
     store.chooseMode("system");
-    expect(render(bridge, ["claude"], host)).toContain('title="Back to Light"');
+    expect(render(bridge, ["claude"], host)).toContain(undo("appearance change"));
     host.undoPick!();
-    expect(render(bridge, ["claude"], host)).toContain('title="Back to Dark"');
+    expect(render(bridge, ["claude"], host)).not.toContain("Ocean");
+    expect(render(bridge, ["claude"], host)).toContain(undo("appearance change"));
     host.undoPick!();
     expect(store.get()).toMatchObject({ mode: "dark", light: "ember", dark: "ember" });
     host.undoPick!();
@@ -1398,7 +1402,7 @@ describe("F-775: the theme designer's New and Refine drafts", () => {
   });
 
   it("refines a saved theme three times, keeping its id and name, and three Undos give back its colours", async () => {
-    const { store, host, session, answer } = await designed();
+    const { store, host, session, answer, card } = await designed();
     const id = store.shownTheme().id;
     const original = host.current();
     for (const accent of ["#ff7a59", "#5ad1a8", "#c08cff"]) {
@@ -1410,6 +1414,8 @@ describe("F-775: the theme designer's New and Refine drafts", () => {
       await asking;
       expect(store.shownTheme()).toMatchObject({ id, name: "Midnight Gold" });
       expect(store.get().saved).toHaveLength(1);
+      // A refinement saved over the theme in use is a theme edit (#3376).
+      expect(card()).toContain('aria-label="Undo theme edit" title="Undo theme edit"');
     }
     session.undo();
     session.undo();

@@ -89,8 +89,8 @@ export interface ThemeDesignerHost {
   chooseExtended?(on: boolean): { line: string } | undefined;
   /** The picks Undo can step back through, oldest first; the same list until one is made. */
   picks?(): readonly HostPick[];
-  /** What undoing the last pick brings back: the theme's name, or the mode's ("Dark"). */
-  backTo?(): string | undefined;
+  /** The change undoing the last pick takes back, as Undo names it: "theme switch" (#3376). */
+  undoes?(): string | undefined;
   /** The last pick undone: what was in use before it; with the store's line when for this session. */
   undoPick?(): void | { line: string };
   /** The appearance shown now, which the designer's header draws its swatches and light in. */

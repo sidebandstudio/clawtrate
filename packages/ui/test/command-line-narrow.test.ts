@@ -159,8 +159,17 @@ describe("the engine's own tool rows", () => {
       );
       expect(marks(row)).toHaveLength(1);
       expect(classed(row, "action-object")[0]!.children).toEqual([label]);
-      expect(row.findAll((node) => node.type === "summary")[0]!.props["aria-label"]).toContain(
-        `${label} · Clawtrate`,
+      // Its name is its status alone; what it acted on and its state are its description (#3376).
+      const summary = row.findAll((node) => node.type === "summary")[0]!;
+      expect(summary.props["aria-label"]).toBe(`${label} · Clawtrate`);
+      expect(summary.props["aria-description"]).toBe(
+        isError
+          ? "Creating a different bot"
+          : status === "stopped"
+            ? undefined
+            : status === "running"
+              ? "running"
+              : "done",
       );
     }
   });
@@ -184,12 +193,24 @@ describe("the engine's own tool rows", () => {
       expect(classed(other, "glyph")[0]!.props["data-state"]).toBe(state);
       expect(classed(own, "glyph")).toHaveLength(0);
       const label = state === "failed" ? "Couldn't read a task" : "Stopped reading a task";
-      const reason = state === "failed" ? ", Task not found." : "";
-      expect(own.findAll((node) => node.type === "summary")[0]!.props["aria-label"]).toBe(
-        `${label} · Clawtrate${reason}`,
+      // The reason a call failed is said after the name, as its description (#3376).
+      const summary = own.findAll((node) => node.type === "summary")[0]!;
+      expect(summary.props["aria-label"]).toBe(`${label} · Clawtrate`);
+      expect(summary.props["aria-description"]).toBe(
+        state === "failed" ? "Task not found." : undefined,
       );
     },
   );
+
+  it("#3376: a row with no label of its own is named the same way, its words then Clawtrate", () => {
+    const row = drawn(
+      { ...call("read", "clawtrate: read_task", {}), details: { status: "blocked" } },
+      engine,
+    );
+    const summary = row.findAll((node) => node.type === "summary")[0]!;
+    expect(summary.props["aria-label"]).toBe("Blocked by policy · Clawtrate");
+    expect(summary.props["aria-description"]).toBe("not run");
+  });
 
   it.each([
     ["waiting", null, "Waiting to read a task"],

@@ -708,7 +708,7 @@ describe("checking wallpaper before a change", () => {
       expect(studio.keep(draft)).toEqual({ refused: line });
       expect(studio.refine(draft)).toEqual({ refused: line });
       expect(store.get()).toBe(before);
-      expect(store.backTo()).toBe("Clawtrate");
+      expect(store.undoes()).toBe("theme switch");
       studio.chooseExtended?.(false);
       check.mockClear();
       expect(studio.keep(draft)).toMatchObject({ name: "Sky" });
@@ -736,7 +736,7 @@ it("keeps Colors only and the Undo step when a wallpaper cannot be brought back"
   host.checkScene = () => line;
   expect(studio.undoPick?.()).toEqual({ line });
   expect(store.get().extended).toBe(false);
-  expect(studio.backTo?.()).toBe("colors only");
+  expect(studio.undoes?.()).toBe("colors only");
   host.checkScene = () => undefined;
   expect(studio.undoPick?.()).toBeUndefined();
   expect(store.get().extended).toBe(true);
