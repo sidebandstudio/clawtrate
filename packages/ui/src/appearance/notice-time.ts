@@ -5,7 +5,7 @@
 export const NOTICE_MS = 4_500;
 
 /**
- * A refused Undo's notice: long enough to read why and make room for it (open another theme's
- * menu and delete it), about four times an ordinary notice.
+ * A refused Undo's notice: twice an ordinary one, to read why and make room for it (open another
+ * theme's menu and delete it).
  */
-export const REFUSED_NOTICE_MS = 20_000;
+export const REFUSED_NOTICE_MS = 10_000;
