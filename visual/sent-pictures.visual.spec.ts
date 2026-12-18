@@ -80,6 +80,7 @@ for (const size of [WIDE, PHONE]) {
       }) => {
         await open(page, "pictures-sent", theme);
         await drawn(page, MINE);
+        await expect(page.locator(".sent-picture-loading")).toHaveCount(0);
         await page.getByTestId("sent-files").last().scrollIntoViewIfNeeded();
         await settle(page);
         await expect(page).toHaveScreenshot(`sent-pictures-${theme}-${size.name}.png`);
@@ -88,6 +89,7 @@ for (const size of [WIDE, PHONE]) {
       test("F-117: your picture opened larger matches its baseline", async ({ page }) => {
         await open(page, "pictures-sent", theme);
         await drawn(page, MINE);
+        await expect(page.locator(".sent-picture-loading")).toHaveCount(0);
         await preview(page).click();
         await expect(viewer(page)).toBeVisible();
         await drawn(page, MINE);
@@ -101,6 +103,9 @@ for (const size of [WIDE, PHONE]) {
         await open(page, "pictures-sent-back", theme);
         await drawn(page, MINE);
         await expect(page.getByTestId("sent-picture")).toHaveCount(4);
+        await expect(page.locator(".sent-picture-loading")).toHaveText(
+          "Loading Your picture: map.png",
+        );
         await expect(page.locator('[data-testid="sent-picture"][data-state="failed"]')).toHaveCount(
           1,
         );
