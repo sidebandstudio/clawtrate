@@ -36,6 +36,7 @@ import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
+import { useUndoShortcut } from "./undo-shortcut.ts";
 
 /**
  * Touch sizes when the primary pointer is coarse, and reduced motion when the
@@ -131,6 +132,8 @@ export function App({
   const [openMachine, setOpenMachine] = useState<Machine["kind"] | null>(null);
   useInputAndMotion();
   useOpenOverWindow();
+  // Cmd/Ctrl+Z runs the Undo on offer (#3355).
+  useUndoShortcut();
   // The chosen theme painted over the page, following the system where that is chosen.
   useLayoutEffect(() => appearanceStore().start(), []);
   // Settings opens on either screen, with the gear, Cmd/Ctrl+, or the gateway menu: in the shell it

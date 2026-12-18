@@ -38,6 +38,7 @@ import { exportTheme, RENDER_ERROR } from "./wallpaper.ts";
 import { themeFileName } from "./theme-file.ts";
 import { ThemeDialog, type ThemeDialogView } from "./ThemeDialog.tsx";
 import { THEMES, type Theme } from "./themes.ts";
+import { useUndoOffer } from "../undo-shortcut.ts";
 import { NOTICE_MS, REFUSED_NOTICE_MS } from "./notice-time.ts";
 import "./appearance.css";
 
@@ -257,7 +258,7 @@ function ThemeMenu({
           const result = store.restoreTheme(undo);
           if (typeof result !== "boolean")
             return onNotice({ text: result.refused, refused: true, undo: restore });
-          if (!result) onNotice(SESSION);
+          onNotice(result ? { text: `${theme.name} restored` } : SESSION);
           haptic("return");
           // The keyboard goes back to the theme it brought back.
           requestAnimationFrame(() =>
@@ -400,6 +401,15 @@ function NoticeLine({
   onDone: (at: number) => void;
 }) {
   const [held, setHeld] = useState(false);
+  /** Undo: cleared first, since what Undo says (that it lasts for this session) is the next notice. */
+  const undoNow = notice.undo
+    ? () => {
+        onDone(notice.at);
+        notice.undo?.();
+      }
+    : null;
+  // Cmd/Ctrl+Z runs it too, while it is shown (#3355).
+  useUndoOffer(undoNow, notice);
   // Hovered or focused it stays; let go, its whole time starts again.
   useEffect(() => {
     if (held) return;
@@ -420,14 +430,7 @@ function NoticeLine({
       {!notice.session && !notice.refused && <CheckIcon />}
       <span>{notice.text}</span>
       {notice.undo && (
-        <button
-          type="button"
-          onClick={() => {
-            // Cleared first: what Undo says (that it lasts for this session) is the next notice.
-            onDone(notice.at);
-            notice.undo?.();
-          }}
-        >
+        <button type="button" onClick={undoNow ?? undefined}>
           Undo
         </button>
       )}

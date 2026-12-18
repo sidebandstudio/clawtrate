@@ -34,6 +34,7 @@ import {
   Tray,
   utilityProcess,
   type WebContents,
+  webContents as allWebContents,
 } from "electron";
 import {
   fileTooLarge,
@@ -628,8 +629,20 @@ async function main(): Promise<void> {
       if (window && !window.isDestroyed()) window.webContents.send("clawtrate:shortcut", shortcut);
     },
     openExternally,
+    () => {
+      // Edit › Undo and Cmd/Ctrl+Z: the app's window runs the Undo it offers, or else its own text
+      // undo (`clawtrate:undo-in-page`). Another focused page (developer tools) undoes its own text.
+      const focused = allWebContents.getFocusedWebContents();
+      if (window && !window.isDestroyed() && (focused === null || focused === window.webContents))
+        window.webContents.send("clawtrate:menu-undo");
+      else focused?.undo();
+    },
   );
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
+  // The window had no Undo of its own to run: the text undo the undo role would have done.
+  ipcMain.on("clawtrate:undo-in-page", (event) => {
+    if (window && !window.isDestroyed() && event.sender === window.webContents) event.sender.undo();
+  });
   if (process.platform === "darwin" && !app.isPackaged) {
     app.dock?.setIcon(join(RESOURCES, "icon-mac.png"));
   }
