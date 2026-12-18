@@ -158,7 +158,7 @@ describe("#3428: the table of a theme's colors", () => {
 describe("#3428: each color states what it is made from, and runs only that", () => {
   it("#3428: reads every role it states, through the door it states it for, on some palette", () => {
     for (const side of SIDES) {
-      const read = new Map(
+      const read = new Map<string, { base: Set<PaintRole>; readable: Set<PaintRole> }>(
         PAINTED.map((token) => [token, { base: new Set(), readable: new Set() }]),
       );
       for (const [, palette] of probed(side))
@@ -265,11 +265,13 @@ describe("#3428: where each color comes from, for the side and the theme shown",
         const stored = theme[side.mode];
         expect(line("--bg", side, stored).words).toBe("Base color");
         expect(line("--accent", side, stored).words).toBe("Base color");
-        const rows = {
-          ...STORED,
-          ...(side.bubbles === "accent" && { "--bubble-user": "message" }),
-        };
-        for (const [token, role] of Object.entries(rows)) {
+        const rows: [string, WorkedRole][] = [
+          ...Object.entries(STORED),
+          ...(side.bubbles === "accent"
+            ? [["--bubble-user", "message"] as [string, WorkedRole]]
+            : []),
+        ];
+        for (const [token, role] of rows) {
           const own = stored[role] !== workedOut(side.mode, stored)[role];
           expect(setByTheme(role, stored, side.mode)).toBe(own);
           expect(
