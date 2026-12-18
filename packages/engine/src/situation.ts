@@ -248,6 +248,16 @@ export function buildTurnNote(input: {
   return [NOTE_OPEN, ...lines, NOTE_CLOSE].join("\n");
 }
 
+/**
+ * What a bot is told ahead of words a person said aloud on a call: their device turned speech into
+ * text, and it will read the reply's words aloud. Its own marked note, apart from the turn's.
+ */
+export const SPOKEN_NOTE = [
+  NOTE_OPEN,
+  "The person said this aloud on a call, and your reply's words will be read aloud to them. Answer in short, plain spoken sentences: no tables, code blocks, lists or links. What you do and the files you send still show in the chat as usual.",
+  NOTE_CLOSE,
+].join("\n");
+
 /** `zone` when this computer can tell the time in it, otherwise UTC. */
 export function usableTimeZone(zone: string | undefined): string {
   try {

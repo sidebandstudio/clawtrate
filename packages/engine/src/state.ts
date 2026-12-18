@@ -164,6 +164,7 @@ const toMessage = (
   ordinal: Number(row.ordinal),
   ...(row.calls_before == null ? {} : { callsBefore: Number(row.calls_before) }),
   ...(row.call_id == null ? {} : { call: { id: String(row.call_id) } }),
+  ...(row.heard_up_to == null ? {} : { heardUpTo: Number(row.heard_up_to) }),
 });
 
 const SQL_TASK_BY_ID = "SELECT * FROM tasks WHERE id = ?";
