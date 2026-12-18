@@ -362,13 +362,21 @@ export function RailEdge({
     flushSync(() => onLive(next));
   };
   const begin = (toward: number, held: boolean) => {
-    fold.prepare(held);
+    fold.prepare(held, toward === RAIL_PICTURES);
     lay(toward);
   };
   const held: HeldMove = {
     grab: () => (stillMotion() ? null : fold.grab()),
     follow: (asked, laid) => {
-      if (stillMotion()) return railWidthShown(railWidthAt(asked), windowWidth);
+      if (stillMotion()) {
+        const next = railWidthShown(railWidthAt(asked), windowWidth);
+        // Motion turned off mid-hold: the move ends, and the width is the pointer's at once.
+        if (fold.underWay()) {
+          fold.drop();
+          if ((next === RAIL_PICTURES) !== (laid === RAIL_PICTURES)) lay(next);
+        }
+        return next;
+      }
       const edge = edgeAt(asked);
       const move = fold.underWay();
       const step = railDragStep(edge, move, laid);
@@ -388,16 +396,13 @@ export function RailEdge({
       return step.kind === "begin" ? step.toward : laid;
     },
     settle: (asked, laid) => {
-      const move = stillMotion() ? null : fold.underWay();
-      if (!move) return laid;
-      const step = railLetGo(edgeAt(asked), move);
-      if (step.kind === "release") {
-        fold.release();
-        return laid;
-      }
-      const toward = railWidthShown(step.toward, windowWidth);
-      begin(toward, false);
-      return toward;
+      const still = stillMotion();
+      const out = railLetGo(edgeAt(asked), fold.underWay(), laid, still);
+      if (still) fold.drop();
+      if (out.then === "release") fold.release();
+      else if (out.then === "turn") begin(out.width, false);
+      else if (out.then === "lay") lay(out.width);
+      return out.width;
     },
     drop: () => fold.drop(),
     felt: (asked, before) => railLetGoFlips(edgeAt(asked), edgeAt(before)),

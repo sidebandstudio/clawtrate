@@ -132,12 +132,18 @@ type Running = {
   drawn: () => number;
 };
 
-function measure(shell: HTMLElement, running: Running | null): Before | null {
+function measure(
+  shell: HTMLElement,
+  running: Running | null,
+  toward: boolean | undefined,
+): Before | null {
   const rail = shell.querySelector<HTMLElement>(":scope > .rail");
   if (!rail || !rail.offsetWidth) return null;
   const left = shell.getBoundingClientRect().left;
   const edge = rail.getBoundingClientRect().right - left;
-  const folding = rail.dataset.width !== "pictures";
+  // A rail with names folds, unless the turn says otherwise: from mid-unfold to a narrower width
+  // with names, it still unfolds.
+  const folding = toward ?? rail.dataset.width !== "pictures";
   const places = pictures(rail);
   // Turned round mid-way: the pictures are where their copies are drawn now.
   if (running)
@@ -326,10 +332,11 @@ function play(shell: HTMLElement, before: Before, done: () => void, held: boolea
 export type RailFold = {
   /**
    * Just before the width changes for a fold or an unfold: notes where everything is drawn, and
-   * the render that changes `folded` moves it from there. `held`: the move waits at its start for
-   * `seek`, as the pointer holds it.
+   * the next render, which changes the width, moves it from there. `held`: the move waits at its
+   * start for `seek`, as the pointer holds it. `folding`: which way it goes, when the rail as laid
+   * out now doesn't say.
    */
-  prepare: (held?: boolean) => void;
+  prepare: (held?: boolean, folding?: boolean) => void;
   /** The move under way, or null. */
   underWay: () => RailMove | null;
   /** Taken in hand: a move under way is held where it is; the edge as drawn, or null for none. */
@@ -343,28 +350,30 @@ export type RailFold = {
 };
 
 /** The rail's fold, moved, by a press of the key or button, or held by its edge's drag. */
-export function useRailFold(shell: RefObject<HTMLElement | null>, folded: boolean): RailFold {
+export function useRailFold(shell: RefObject<HTMLElement | null>): RailFold {
   const pending = useRef<{ before: Before; held: boolean } | null>(null);
   const running = useRef<Running | null>(null);
-  const prepare = (held = false) => {
+  const prepare = (held = false, folding?: boolean) => {
     const element = shell.current;
     if (!element) return;
     if (stillMotion()) running.current?.stop();
     else {
-      const before = measure(element, running.current);
+      const before = measure(element, running.current, folding);
       pending.current = before && { before, held };
     }
   };
+  // The render after `prepare`, whatever it changed (a width with names to another changes no
+  // fold), takes what it noted: nothing measured is left for a later change to play from.
   useLayoutEffect(() => {
     const next = pending.current;
+    if (!next) return;
     pending.current = null;
     const element = shell.current;
     const rail = element?.querySelector<HTMLElement>(":scope > .rail");
     // Only the turn it was measured for: the rail as drawn now is the other way round.
-    if (!next || !element || !rail || (rail.dataset.width === "pictures") !== next.before.folding)
-      return;
+    if (!element || !rail || (rail.dataset.width === "pictures") !== next.before.folding) return;
     running.current = play(element, next.before, () => (running.current = null), next.held);
-  }, [shell, folded]);
+  });
   useLayoutEffect(() => () => running.current?.stop(), []);
   return {
     prepare,

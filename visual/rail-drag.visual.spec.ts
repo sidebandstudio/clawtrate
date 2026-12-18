@@ -97,7 +97,7 @@ async function open(page: Page, query = "", theme: "dark" | "light" = "dark"): P
 test.describe("the sidebar's edge dragged under the narrowest width with names", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("the edge stays under the pointer from 280 px down to the rail and back, the fold held as it goes", async ({
+  test("#3332: the edge stays under the pointer from 280 px down to the rail and back, the fold held as it goes", async ({
     page,
   }) => {
     await open(page);
@@ -132,7 +132,7 @@ test.describe("the sidebar's edge dragged under the narrowest width with names",
   });
 
   for (const theme of ["dark", "light"] as const) {
-    test(`let go under 140 px, it plays the rest of the fold from where it was let go and rests in the rail, ${theme}`, async ({
+    test(`#3332: let go under 140 px, it plays the rest of the fold from where it was let go and rests in the rail, ${theme}`, async ({
       page,
     }) => {
       await open(page, "", theme);
@@ -151,7 +151,7 @@ test.describe("the sidebar's edge dragged under the narrowest width with names",
       await picture(page, `rail-dragged-folded-${theme}-1440.png`);
     });
 
-    test(`let go between 140 and 208 px, it turns round from where it was let go and rests at 208 px, ${theme}`, async ({
+    test(`#3332: let go between 140 and 208 px, it turns round from where it was let go and rests at 208 px, ${theme}`, async ({
       page,
     }) => {
       await open(page, "", theme);
@@ -169,7 +169,7 @@ test.describe("the sidebar's edge dragged under the narrowest width with names",
     });
   }
 
-  test("let go at 140 px it rests at 208 px; at 139 px, in the rail", async ({ page }) => {
+  test("#3332: let go at 140 px it rests at 208 px; at 139 px, in the rail", async ({ page }) => {
     await open(page);
     await grab(page);
     await to(page, 140);
@@ -183,7 +183,7 @@ test.describe("the sidebar's edge dragged under the narrowest width with names",
     expect(await drawn(page)).toBe(72);
   });
 
-  test("out of the rail, the unfold is held under the pointer; let go past 140 px it unfolds to 208 px, under it back to the rail", async ({
+  test("#3332: out of the rail, the unfold is held under the pointer; let go past 140 px it unfolds to 208 px, under it back to the rail", async ({
     page,
   }) => {
     await page.addInitScript(() => localStorage.setItem("clawtrate.railWidth", "72"));
@@ -219,7 +219,7 @@ test.describe("the sidebar's edge dragged under the narrowest width with names",
     await expect(rail(page)).toHaveAttribute("data-width", "pictures");
   });
 
-  test("taken in hand again while it settles, it is picked up where it is drawn, with no jump", async ({
+  test("#3332: taken in hand again while it settles, it is picked up where it is drawn, with no jump", async ({
     page,
   }) => {
     await open(page);
@@ -255,12 +255,66 @@ test.describe("the sidebar's edge dragged under the narrowest width with names",
     await to(page, 180);
     expect(Math.abs((await drawn(page)) - 180)).toBeLessThanOrEqual(1);
     await page.mouse.up();
+    // Let go: it turns to 208 from where it was let go, with no jump.
+    await expect(rail(page)).toHaveAttribute("data-folding", "out");
+    expect(Math.abs((await drawn(page)) - 180)).toBeLessThanOrEqual(1);
     await ended(page);
     expect(await drawn(page)).toBe(208);
     expect(await kept(page)).toBe("208");
+    // Nothing measured on the way is left over: Home goes to the rail at once, playing no fold.
+    await edge(page).focus();
+    await page.keyboard.press("Home");
+    await expect(rail(page)).toHaveAttribute("data-width", "pictures");
+    await expect(page.locator(".rail-fold-stage, [data-folding]")).toHaveCount(0);
+    expect(await drawn(page)).toBe(72);
   });
 
-  test("the pointer crossing 140 px, where letting go turns, is felt as a step either way; where the fold begins, at 208, it is not", async ({
+  test("#3332: a resize mid-hold ends the fold, and letting go still lands where the pointer says", async ({
+    page,
+  }) => {
+    await open(page);
+    await grab(page);
+    await to(page, 170);
+    await expect(rail(page)).toHaveAttribute("data-folding", "in");
+    await page.setViewportSize({ width: 1420, height: 900 });
+    await expect(page.locator(".rail-fold-stage, [data-folding]")).toHaveCount(0);
+    await page.mouse.up();
+    // The pointer was at 170: it unfolds to 208 from where the rail is drawn now.
+    await expect(rail(page)).toHaveAttribute("data-folding", "out");
+    await ended(page);
+    expect(await drawn(page)).toBe(208);
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "208");
+    expect(await kept(page)).toBe("208");
+  });
+
+  test("#3332: less motion asked for mid-hold ends the fold at once, and letting go lands where the pointer says", async ({
+    page,
+  }) => {
+    await open(page);
+    await grab(page);
+    await to(page, 170);
+    await expect(rail(page)).toHaveAttribute("data-folding", "in");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.mouse.up();
+    await expect(page.locator(".rail-fold-stage, [data-folding]")).toHaveCount(0);
+    await expect(page.locator(".shell")).not.toHaveAttribute("data-resizing");
+    expect(await drawn(page)).toBe(208);
+    await expect(rail(page)).not.toHaveAttribute("data-width");
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "208");
+    expect(await kept(page)).toBe("208");
+    const moves = await page.evaluate(
+      () =>
+        document
+          .getAnimations()
+          .filter(
+            (animation) =>
+              !(animation instanceof CSSAnimation) && !(animation instanceof CSSTransition),
+          ).length,
+    );
+    expect(moves).toBe(0);
+  });
+
+  test("#3332: the pointer crossing 140 px, where letting go turns, is felt as a step either way; where the fold begins, at 208, it is not", async ({
     page,
   }) => {
     await open(page);
@@ -280,7 +334,7 @@ test.describe("the sidebar's edge dragged under the narrowest width with names",
     expect(await felt(page)).toEqual(["align", "align"]);
   });
 
-  test("Escape mid-drag ends the fold held and keeps the width it had", async ({ page }) => {
+  test("#3332: Escape mid-drag ends the fold held and keeps the width it had", async ({ page }) => {
     await open(page);
     await grab(page);
     await to(page, 150);
@@ -296,7 +350,7 @@ test.describe("the sidebar's edge dragged under the narrowest width with names",
   test.describe("under reduced motion", () => {
     test.use({ reducedMotion: "reduce" });
 
-    test("it goes between the rail and 208 px at once, halfway between them, with nothing moving", async ({
+    test("#3332: it goes between the rail and 208 px at once, halfway between them, with nothing moving", async ({
       page,
     }) => {
       await open(page);

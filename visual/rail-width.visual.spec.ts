@@ -117,9 +117,10 @@ test.describe("the sidebar's width, desktop", () => {
     expect(await kept(page)).toBeNull();
   });
 
-  test("#792: under reduced motion, dragged under halfway to the narrowest width with names, it is the rail of pictures at once; it never stops in between", async ({
+  test("#792: dragged under halfway to the narrowest width with names, it is the rail of pictures; it never stops in between", async ({
     page,
   }) => {
+    // With motion the fold is held under the pointer (rail-drag spec); under reduced motion it snaps.
     await page.emulateMedia({ reducedMotion: "reduce" });
     await openFixture(page, `scene=main&${OTTO_DISK}`);
     await drag(page, 160, { release: false });

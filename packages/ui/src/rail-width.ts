@@ -72,16 +72,23 @@ export function railDragStep(edge: number, move: RailMove | null, laid: number):
 }
 
 /**
- * Let go at `edge` with `move` held: the release decides. Where it comes to rest is where the move
- * ends, and it plays on (`release`); anywhere else, it turns to that width from where it is drawn
- * (`begin`).
+ * Let go at `edge`: the pointer decides, never the move or the width laid out. It comes to rest at
+ * `width`. A move held that ends there plays on (`release`); one that doesn't, or a width laid out
+ * on the other side of the rail of pictures, turns there from where it is drawn (`turn`). With
+ * motion `still` it goes there at once (`lay`, when the layout changes). `move` is what is held,
+ * if anything still is: a resize ends a move, and so does motion turned off.
  */
 export function railLetGo(
   edge: number,
-  move: RailMove,
-): { kind: "release" } | { kind: "begin"; toward: number } {
-  const rest = railWidthAt(edge);
-  return rest === Math.round(move.to) ? { kind: "release" } : { kind: "begin", toward: rest };
+  move: RailMove | null,
+  laid: number,
+  still: boolean,
+): { width: number; then: "release" | "turn" | "lay" | "keep" } {
+  const width = railWidthAt(edge);
+  const crosses = (width === RAIL_PICTURES) !== (laid === RAIL_PICTURES);
+  if (still) return { width, then: crosses ? "lay" : "keep" };
+  if (move && width === Math.round(move.to)) return { width, then: "release" };
+  return { width, then: move || crosses ? "turn" : "keep" };
 }
 
 /**
