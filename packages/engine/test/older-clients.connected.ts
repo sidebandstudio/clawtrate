@@ -1316,15 +1316,33 @@ describe.each(ROWS)(
       const drawn = await older.look((seen) => kept.every((id) => seen.history.includes(id)));
       expect(drawn.history.filter((id) => kept.includes(id))).toEqual(kept);
 
-      // Live: another reply cut, the call's end, and its subject.
-      const live = exchange("And tomorrow?", "reply-cut-live");
+      // Live: another reply, still being written when the person stops hearing it and the call
+      // ends; it then finishes longer than heard (`call.incomplete`), and the call is named.
+      const second = e.ok("message.send", {
+        taskId: own,
+        text: "And tomorrow?",
+        call: { id: callId },
+      });
+      const asked = second.events.find((event) => event.kind === "message.sent")!.payload;
+      const turnId = String(asked.startsTurn);
+      e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+      e.ok("turn.message", { turnId, messageId: "reply-cut-live", text: "Three" });
       e.ok("call.heard", { callId, messageId: "reply-cut-live", upTo: 5 });
       e.ok("call.end", { callId });
+      const finished = e.ok("turn.message", {
+        turnId,
+        messageId: "reply-cut-live",
+        text: "Three meetings tomorrow.",
+        whole: true,
+      });
+      expect(finished.events.map((event) => event.kind)).toContain("call.incomplete");
+      e.ok("turn.end", { turnId, status: "finished" });
       e.ok("call.subject", { callId, subject: "Today and tomorrow" });
       expect(e.record().snapshot(own).calls[0]).toMatchObject({
         incomplete: true,
         subject: "Today and tomorrow",
       });
+      const live = [String(asked.messageId), "reply-cut-live"];
       const all = [...kept, ...live];
       const later = await older.look((seen) => all.every((id) => seen.history.includes(id)));
       expect(later.history.filter((id) => all.includes(id))).toEqual(all);
