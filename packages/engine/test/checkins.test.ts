@@ -1580,11 +1580,11 @@ describe("#3365: a routine that writes a brief", () => {
     const id = create(e, WEEKDAYS, BRIEF);
     const before = checkIn(e.record, id);
     const reads =
-      "A brief reads one or more of overnight, questions, routines and tasks, each once.";
+      "A brief reads any of overnight, questions, routines and tasks, each listed once.";
     const deliver = "A brief goes to its bot's chat, and to the phone or not.";
     const cases: [Record<string, unknown>, string][] = [
-      [{ purpose: "digest" }, "A routine's purpose is a brief, or none."],
-      [{ purpose: "" }, "A routine's purpose is a brief, or none."],
+      [{ purpose: "digest" }, "A routine can only be marked as a brief."],
+      [{ purpose: "" }, "A routine can only be marked as a brief."],
       [{ reads: [] }, reads],
       [{ reads: "overnight" }, reads],
       [{ reads: [{ kind: "overnight" }, { kind: "overnight" }] }, reads],
@@ -1620,9 +1620,9 @@ describe("#3365: a routine that writes a brief", () => {
         schedule: WEEKDAYS,
         ...fields,
       });
-      expect(made.receipt.error).toBe("Only a brief has reads and a delivery.");
+      expect(made.receipt.error).toBe("Only a brief says what it reads and where it goes.");
       expect(update(e, id, { purpose: null, ...fields }).receipt.error).toBe(
-        "Only a brief has reads and a delivery.",
+        "Only a brief says what it reads and where it goes.",
       );
     }
     for (const fields of [{ purpose: "brief" }, { purpose: "brief", deliver: BRIEF.deliver }]) {

@@ -255,12 +255,12 @@ function fieldsOf(
   return out;
 }
 
-const PURPOSE_REFUSED = "A routine's purpose is a brief, or none.";
+const PURPOSE_REFUSED = "A routine can only be marked as a brief.";
 const READS_REFUSED =
-  "A brief reads one or more of overnight, questions, routines and tasks, each once.";
+  "A brief reads any of overnight, questions, routines and tasks, each listed once.";
 const DELIVER_REFUSED = "A brief goes to its bot's chat, and to the phone or not.";
 const NO_EMAIL = "A brief isn't sent by email.";
-const NOT_A_BRIEF = "Only a brief has reads and a delivery.";
+const NOT_A_BRIEF = "Only a brief says what it reads and where it goes.";
 const BRIEF_NEEDS = "A brief needs what it reads and where it goes.";
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
