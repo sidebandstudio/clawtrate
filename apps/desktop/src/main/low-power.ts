@@ -30,14 +30,16 @@ function inUse(output: string): string[] {
 /**
  * Whether `pmset -g`'s output says Low Power Mode is on, from its "Currently in use" section only.
  * A Mac with High Power Mode says `powermode N` (0 automatic, 1 low power, 2 high power); any other
- * says `lowpowermode 0` or `1`. Undefined when neither line is there.
+ * says `lowpowermode 0` or `1`. On when either says 1, whichever comes first; undefined when
+ * neither line is there.
  */
 export function lowPowerIn(output: string): boolean | undefined {
+  let found: boolean | undefined;
   for (const line of inUse(output)) {
     const setting = /^\s*(lowpowermode|powermode)\s+(\d+)\s*$/.exec(line);
-    if (setting) return setting[2] === "1";
+    if (setting) found = found === true || setting[2] === "1";
   }
-  return undefined;
+  return found;
 }
 
 /** How `pmset -g` is run: a test passes its own. */

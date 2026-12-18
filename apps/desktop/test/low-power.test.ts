@@ -56,6 +56,15 @@ describe("#3406: Low Power Mode in pmset's output", () => {
     expect(lowPowerIn(withPowerMode(2))).toBe(false);
   });
 
+  it("#3406: is on when either line says 1, in whichever order a section prints both", () => {
+    const both = (low: number, power: number) =>
+      `Currently in use:\n lowpowermode         ${low}\n powermode            ${power}\n`;
+    expect(lowPowerIn(both(0, 1))).toBe(true);
+    expect(lowPowerIn(both(1, 2))).toBe(true);
+    expect(lowPowerIn(both(0, 2))).toBe(false);
+    expect(lowPowerIn(both(0, 0))).toBe(false);
+  });
+
   it("#3406: is read from the settings in use only, never from the Battery Power or AC Power sections", () => {
     const sections = `Battery Power:
  lowpowermode         1
