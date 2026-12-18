@@ -780,6 +780,7 @@ const TranscriptView = memo(function TranscriptView({
   // following; only the reader moving up stops it.
   const following = useRef(opensAt === null);
   const followTop = useRef<number | null>(null);
+  const lastTop = useRef(0);
   // The transcript's floor keeps the scrollable area at least one
   // view below where the end was put, so the browser never clamps the scroll
   // under a followed end when the content shrinks or the view grows. A clamp
@@ -842,13 +843,13 @@ const TranscriptView = memo(function TranscriptView({
     const element = scroller.current;
     if (!element) return;
     // The browser reports a scroll a frame late, so an update can arrive before it. A view
-    // moved up from where the end was put, and not near the end, was scrolled away by the
-    // reader, and onScroll will stop following it: so does this, instead of pulling it back.
-    // A hidden transcript measures zero, so it counts as near and keeps following.
+    // moved up from where the end was put was scrolled away by the reader, and onScroll will
+    // stop following it: so does this, instead of pulling it back (#3402).
+    // A hidden transcript measures zero, so it counts as at the end and keeps following.
     if (
       followTop.current !== null &&
-      element.scrollTop < followTop.current - 1 &&
-      element.scrollHeight - element.scrollTop - element.clientHeight >= NEAR_BOTTOM_PX
+      followTop.current - element.scrollTop >= 1 &&
+      element.scrollHeight - element.scrollTop - element.clientHeight >= 1
     ) {
       pinAt(null);
       following.current = false;
@@ -973,11 +974,19 @@ const TranscriptView = memo(function TranscriptView({
     keepPlace();
     askEarlier("scroll");
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+    // Less than a pixel from where the end was put is rounding or a bounce: any more is the
+    // reader's, and stops following however near the end it leaves them. Only a scroll down
+    // that reaches the end follows it again, not the end coming to the reader (#3402).
     const kept =
-      following.current && followTop.current !== null && element.scrollTop >= followTop.current - 1;
-    const near = kept || distance < NEAR_BOTTOM_PX;
+      following.current && followTop.current !== null && followTop.current - element.scrollTop < 1;
+    const near = kept || (distance < 1 && element.scrollTop > lastTop.current);
+    lastTop.current = element.scrollTop;
     if (kept && distance > 1 && !holdingQuestion.current) toEnd();
-    else pinAt(near ? element.scrollTop : null);
+    else if (near) pinAt(element.scrollTop);
+    // Just up from the end, the floor stays where the end was put, so content shrinking below
+    // the reader can't clamp their place.
+    else if (distance < NEAR_BOTTOM_PX) followTop.current = null;
+    else pinAt(null);
     following.current = near;
     setAtEnd(near);
     setFarFromEnd(!near && distance >= element.clientHeight);
