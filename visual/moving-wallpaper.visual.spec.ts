@@ -17,6 +17,7 @@ import {
   SIZES,
   type Theme,
 } from "./fixture.ts";
+import { MIDNIGHT } from "./theme-helpers.ts";
 
 test.beforeEach(async ({ page }) => enableExtended(page));
 
@@ -49,6 +50,10 @@ async function install(page: Page, name: string, theme: Theme = "dark") {
   await openFixture(page, scene, theme);
   await expect(page.locator(".conversation .chat-landscape canvas")).toBeAttached(READ);
   await attach(page, name);
+  await setLocally(page);
+}
+
+async function setLocally(page: Page) {
   await page.getByRole("button", { name: "Set wallpaper locally" }).click(READ);
   await expect(page.getByText("Saved My wallpaper on this device. No image was sent.")).toBeVisible(
     READ,
@@ -104,13 +109,39 @@ const hide = (page: Page, hidden: boolean) =>
     document.dispatchEvent(new Event("visibilitychange"));
   }, hidden);
 
-for (const [size, theme] of [
-  [WIDE, "dark"],
-  [WIDE, "light"],
-  [PHONE, "dark"],
+for (const [size, theme, file] of [
+  [WIDE, "dark", "loop.webm"],
+  [WIDE, "light", "loop.gif"],
+  [PHONE, "dark", "loop.webp"],
 ] as const) {
   test.describe(`moving wallpaper ${theme} ${size.name}`, () => {
     test.use(contextFor(size, theme));
+
+    test(`#3353: sending only the words keeps ${file} ready to set locally`, async ({ page }) => {
+      await openFixture(page, scene, theme);
+      await attach(page, file);
+      const card = page.getByRole("region", { name: "Studio", exact: true });
+      const preview = card.getByText("Wallpaper preview", { exact: true });
+      await expect(preview).toBeVisible(READ);
+      const words = "midnight blue with soft gold accents";
+      const box = card.getByRole("textbox", { name: "Describe a theme" });
+      await box.fill(words);
+      await box.press("Enter");
+      await expect(card.getByRole("button", { name: "Stop creating theme" })).toBeVisible();
+      const request = await page.evaluate((theme) => {
+        const { clawtrateDesigner } = window as unknown as {
+          clawtrateDesigner: { request(): unknown; answer(value: unknown): void };
+        };
+        const sent = clawtrateDesigner.request();
+        clawtrateDesigner.answer(theme);
+        return sent;
+      }, MIDNIGHT);
+      expect(request).toMatchObject({ type: "askAgent", prompt: words });
+      expect(request).not.toHaveProperty("images");
+      await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
+      await expect(preview).toBeVisible();
+      await setLocally(page);
+    });
 
     test(`#3353: a video plays behind the chat, in ${theme}, and matches its baseline`, async ({
       page,

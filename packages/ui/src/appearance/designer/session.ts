@@ -590,6 +590,10 @@ export function createDesignerSession(
         });
       }
     }
+    // Clear only what was sent. Moving wallpapers stay in the box for local use.
+    const remaining = typed
+      ? { question: "", references: state.references.filter((item) => item.moving) }
+      : {};
     if ("target" in kept) {
       // Keep this turn with its own card. Its colours have never been in use, so neither
       // the header reveal nor the Undo for the newer choice belongs to this answer.
@@ -598,15 +602,14 @@ export function createDesignerSession(
         turns,
         note: SELECTION_CHANGED,
         fresh: false,
-        ...(typed ? blank : {}),
+        ...remaining,
       });
       return { saved: kept.name, turn: id };
     }
     change({
       asking: false,
       turns,
-      // What was sent from the box is done: it is clear for the next change.
-      ...(typed ? blank : {}),
+      ...remaining,
       fresh: false,
       kept: [
         ...state.kept,
