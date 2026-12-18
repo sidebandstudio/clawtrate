@@ -3,6 +3,7 @@
 import { paletteFrom, type Palette } from "./colour.ts";
 import {
   PAINT_TOKENS,
+  paintToken,
   setByTheme,
   sourceLine,
   workedOut,
@@ -46,7 +47,7 @@ function sources(palette: ThemePalette, side: PaintSide) {
     )
       stored.add(token);
   }
-  const flattened = new Set<string>();
+  const flattened = new Map<string, TokenName>();
   const paint = palette.tokens
     ? themeColors(palette, side.mode, side.bubbles, flattened)
     : undefined;
@@ -104,8 +105,10 @@ export function editorColors(palette: ThemePalette, side: PaintSide, underlying 
       override !== previous || (role !== undefined && palette[role] !== (prior ?? derived[role]));
     // File overrides sit above the ten stored roles the table describes.
     const source = sourceLine(row, side, changed ? underlying : palette);
-    const suffix = (color: string | undefined, from: typeof current) =>
-      color && opacity(color) < 1 && from.flattened.has(key) ? " + Background" : "";
+    const suffix = (color: string | undefined, from: typeof current) => {
+      const fill = from.flattened.get(key);
+      return fill && color && opacity(color) < 1 ? " + " + paintToken(fill)!.name : "";
+    };
     const priorMix = suffix(previous, before);
     const base = seed && !priorMix;
     const words = previous && !base ? "Set by this theme" + priorMix : source.words;

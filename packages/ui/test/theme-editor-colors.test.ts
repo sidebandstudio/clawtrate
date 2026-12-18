@@ -647,7 +647,7 @@ it("#3438: one pick at a time, only see-through solids flattened on Background f
       const original = iris[mode];
       const base = themeColors(original, mode, bubbles);
       const canvas = mode === "dark" ? "#000000" : "#ffffff";
-      const flattened = new Set<string>();
+      const flattened = new Map<string, TokenName>();
       for (const row of PAINT_TOKENS) {
         const key = row.token;
         // Use high-contrast picks to isolate the mix from readability repairs.
@@ -668,8 +668,9 @@ it("#3438: one pick at a time, only see-through solids flattened on Background f
           // The solid surfaces also give an independent check of the painter's trace.
           if (row.group === "Surfaces" && key !== "--bg" && base[key]!.length === 7)
             expect(names, context).toBe(moves);
-          expect(names, context).toBe(transparent && flattened.has(key));
-          if (!flattened.has(key)) continue;
+          const onBackground = flattened.get(key) === "--bg";
+          expect(names, context).toBe(transparent && onBackground);
+          if (!onBackground) continue;
           expect(moves, context).toBe(transparent);
           const edited = editor.edit(key, "#123456" + alpha);
           const change = editorColors(edited, side, stored).describe(row);
@@ -680,6 +681,74 @@ it("#3438: one pick at a time, only see-through solids flattened on Background f
           expect(change.reset!().palette, context).toEqual(stored);
         }
       }
-      expect(flattened.size).toBe(22);
+      expect([...flattened.values()].filter((fill) => fill === "--bg")).toHaveLength(22);
     }
+});
+
+for (const [label, fill] of [
+  ["--accent-on", "--accent"],
+  ["--bubble-user-text", "--bubble-user"],
+  ["--text-inverse", "--bg-inverse"],
+] as const) {
+  const row = paintToken(label)!;
+  const name = paintToken(fill)!.name;
+  it(`#3452: ${row.name} follows and names only ${name} when see-through, in both appearances and message styles`, () => {
+    for (const mode of ["dark", "light"] as const)
+      for (const bubbles of ["accent", "neutral"] as const) {
+        const side = { mode, bubbles };
+        const dark = mode === "dark";
+        for (const alpha of ["80", "00", "ff", ""]) {
+          const transparent = alpha === "80" || alpha === "00";
+          const suffix = transparent ? " + " + name : "";
+          const context = [mode, bubbles, label, alpha].join(" ");
+          // Give solid text enough contrast on both fills to keep readability repairs separate.
+          const tokens = {
+            [label]: (dark ? "#000000" : "#ffffff") + alpha,
+            [fill]: dark ? "#ffffff" : "#000000",
+          };
+          const stored = { ...iris[mode], tokens };
+          const before = themeColors(stored, mode, bubbles);
+          const moved = PAINT_TOKENS.filter(({ token }) => {
+            if (token === label) return false;
+            const next = {
+              ...stored,
+              tokens: { ...tokens, [token]: dark ? "#bbddff" : "#442255" },
+            };
+            return themeColors(next, mode, bubbles)[label] !== before[label];
+          }).map(({ token }) => token);
+          expect(moved, context).toEqual(transparent ? [fill] : []);
+          expect(editorColors(stored, side, iris[mode]).describe(row).line, context).toBe(
+            `Set here${suffix} · was from Background`,
+          );
+          const editor = editorColors(stored, side);
+          expect(editor.describe(row).line, context).toBe("Set by this theme" + suffix);
+          const edited = editor.edit(label, "#234567" + alpha);
+          expect(editorColors(edited, side, stored).describe(row).line, context).toBe(
+            `Set here${suffix} · was set by this theme${suffix}`,
+          );
+          const raw = savedThemesText([{ ...theme, [mode]: edited }], null);
+          const saved = readSavedThemes(raw)[0]![mode];
+          expect(saved.tokens?.[label], context).toBe("#234567" + alpha);
+          expect(editorColors(saved, side).describe(row).line, context).toBe(
+            "Set by this theme" + suffix,
+          );
+        }
+      }
+  });
+}
+
+it("#3452: Background stays a base color and the three colors checked on the hardest surface keep their sources", () => {
+  for (const mode of ["dark", "light"] as const) {
+    const side = { mode, bubbles: "accent" } as const;
+    for (const key of ["--bg", "--text-faint", "--accent-strong", "--accent-line"] as const) {
+      const row = paintToken(key)!;
+      const stored = { ...iris[mode], tokens: { [key]: "#10101080" } };
+      const editor = editorColors(stored, side);
+      expect(editor.describe(row).line).toBe(key === "--bg" ? "Base color" : "Set by this theme");
+      const next = editor.edit(key, "#20202080");
+      expect(editorColors(next, side, stored).describe(row).line).toBe(
+        key === "--bg" ? "Set here · was #101010" : "Set here · was set by this theme",
+      );
+    }
+  }
 });
