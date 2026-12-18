@@ -740,6 +740,11 @@ for (const mode of ["dark", "light"] as const) {
         for (const row of CODE_ROWS) {
           await page.mouse.click(...(await point(code.locator(row.spans).first())));
           await expect(chip(page)).toHaveAttribute("data-token", row.token);
+          // Its swatch shows the color, borrowed or not.
+          await expect(chip(page).locator("i")).not.toHaveCSS(
+            "background-color",
+            "rgba(0, 0, 0, 0)",
+          );
           await expect(editor(page).getByRole("radio", { name: "Advanced" })).toBeChecked();
           await expect(
             editor(page).locator(`[data-color="${row.token}"] .tc-show`),

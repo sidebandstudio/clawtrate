@@ -115,6 +115,10 @@ export const CODE_BORROWS: Readonly<Record<string, `--${string}`>> = {
   "--code-name": "--text",
 };
 
+/** A row's color in CSS: a code color the theme leaves unset shows the color it borrows. */
+export const rowColor = (token: string) =>
+  CODE_BORROWS[token] ? `var(${token}, var(${CODE_BORROWS[token]}))` : `var(${token})`;
+
 /** The row each of a theme's stored colors shows as. */
 const STORED: Readonly<Record<PaintRole, `--${string}`>> = {
   canvas: "--bg",
