@@ -30,6 +30,7 @@ import { ScriptedAgent, type AskOnceAnswer, type AskOnceInput } from "@clawtrate
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createAsker, type EngineRecord } from "../src/index.ts";
+import { handBrief } from "../src/briefs/state.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { KNOWN_AGENTS, offerUnreleased } from "../src/wire/frames.ts";
 import { askControl } from "../src/control.ts";
@@ -1290,7 +1291,15 @@ describe.each(ROWS)(
     it("#3365: shows the brief as an ordinary bot reply, its whole markdown text and nothing more", async () => {
       const dir = release(tag, commit);
       const e = engine();
+      // Ada's own work, finished: the run is handed its task and its reply.
       const planned = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId: planned, text: "Plan the week." });
+      const work = e.turns(planned)[0]!;
+      e.ok("turn.begin", { turnId: work.id, subscriptionId: "codex" });
+      e.ok("turn.hand", { turnId: work.id });
+      const replyId = randomUUID();
+      e.ok("turn.message", { turnId: work.id, messageId: replyId, text: "Planned.", whole: true });
+      e.ok("turn.end", { turnId: work.id, status: "finished" });
       const checkInId = e.ok("checkin.create", {
         botId: "ada",
         name: "Morning brief",
@@ -1305,23 +1314,58 @@ describe.each(ROWS)(
       const turn = e.turns(taskId)[0]!;
       e.ok("turn.begin", { turnId: turn.id, subscriptionId: "codex" });
       e.ok("turn.hand", { turnId: turn.id });
-      e.ok("brief.publish", {
-        botId: "ada",
-        taskId,
-        title: "Your morning",
-        sections: {
-          needsYou: [],
-          today: [],
-          overnight: [{ text: "Ada planned the week.", sources: [{ kind: "task", id: planned }] }],
-        },
-        read: { since: 0, bots: 1, overnight: 1 },
-      });
+      // Handed as the runner hands it, then published from what it was handed.
+      const handed = handBrief(e.record(), { botId: "ada", taskId, turnId: turn.id }, (payload) =>
+        e.ok("brief.hand", payload),
+      );
+      expect(handed?.overnight).toEqual([
+        expect.objectContaining({
+          taskId: planned,
+          reply: { messageId: replyId, text: "Planned." },
+        }),
+      ]);
+      const publish = (sources: Record<string, unknown>[]) =>
+        e.record().commit({
+          id: randomUUID(),
+          kind: "brief.publish",
+          payload: {
+            botId: "ada",
+            taskId,
+            title: "Your morning",
+            sections: {
+              needsYou: [],
+              today: [],
+              overnight: [{ text: "Ada planned the week.", sources }],
+            },
+          },
+          at: 5000,
+        }).receipt;
+      // The person's own words were never handed: refused, nothing stored.
+      const asked = e
+        .record()
+        .snapshot(planned)
+        .messages.find((each) => each.role === "person")!;
+      expect(publish([{ kind: "message", id: asked.id }]).error).toBe(
+        `The message ${asked.id} was not handed to this run.`,
+      );
+      expect(
+        e
+          .record()
+          .snapshot(taskId)
+          .messages.some((message) => message.brief !== undefined),
+      ).toBe(false);
+      expect(
+        publish([
+          { kind: "task", id: planned },
+          { kind: "message", id: replyId },
+        ]).status,
+      ).toBe("accepted");
       e.ok("turn.end", { turnId: turn.id, status: "finished" });
       const published = e
         .record()
         .snapshot(taskId)
         .messages.find((message) => message.brief !== undefined)!;
-      expect(published.text).toContain("## Overnight\n\n- Ada planned the week. [1]");
+      expect(published.text).toContain("## Overnight\n\n- Ada planned the week. [1, 2]");
 
       const { port } = await serve(e.record());
       const older = await app(dir, port, taskId);
