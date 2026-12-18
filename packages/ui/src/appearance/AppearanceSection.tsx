@@ -21,6 +21,7 @@ import {
   MoonIcon,
   MoreIcon,
   PlusIcon,
+  UploadIcon,
   ScreenIcon,
   SunIcon,
   TrashIcon,
@@ -30,14 +31,16 @@ import { downloadBytes } from "../work/download.ts";
 import type { Mode } from "./colour.ts";
 import type { Bubbles } from "./paint.ts";
 import { ThemeDesigner } from "./designer/ThemeDesigner.tsx";
-import { storeHost } from "./designer/store-host.ts";
+import { chooseTheme, DESIGNER_HOST, THEME_DOTS } from "./theme-choice.ts";
 import { Postcard } from "./ScenePreview.tsx";
 import { designerSession } from "./designer/session.ts";
 import { appearanceStore, SESSION_LINE, useAppearance, type ModeChoice } from "./store.ts";
 import { exportTheme, RENDER_ERROR } from "./wallpaper.ts";
 import { themeFileName } from "./theme-file.ts";
-import { ThemeDialog, type ThemeDialogView } from "./ThemeDialog.tsx";
+import { ThemeDialog } from "./ThemeDialog.tsx";
+import { themePanel } from "./theme-panel.ts";
 import { THEMES, type Theme } from "./themes.ts";
+import { useUndoOffer } from "../undo-shortcut.ts";
 import { NOTICE_MS, REFUSED_NOTICE_MS } from "./notice-time.ts";
 import "./appearance.css";
 
@@ -122,6 +125,13 @@ const saySession = () => {
   for (const say of noticeLines) say(SESSION);
 };
 
+/** Says `text` in Appearance's notice line, when it is open; false when it isn't. */
+export function sayInAppearance(text: string): boolean {
+  const notice: Notice = text === SESSION_LINE ? SESSION : { text };
+  for (const say of noticeLines) say(notice);
+  return noticeLines.size > 0;
+}
+
 /** Light, dark or the system's: beside the section's title. */
 export function AppearanceModes() {
   const { mode } = useAppearance();
@@ -198,6 +208,7 @@ function ThemeMenu({
       label: "Duplicate",
       icon: <CopyIcon />,
       onSelect: run(() => {
+        if (!themePanel.allowsChoice()) return;
         const copy = store.duplicateTheme(theme.id);
         if (!copy) return;
         if ("refused" in copy) return onNotice({ text: copy.refused, refused: true });
@@ -218,6 +229,7 @@ function ThemeMenu({
         label: `Use for ${side} mode`,
         checked: at[side] === theme.id,
         onSelect: run(() => {
+          if (!themePanel.allowsChoice()) return;
           const kept = store.chooseTheme(theme.id, side);
           onNotice(kept ? { text: `${MODE_NAMES[side]} mode uses ${theme.name}` } : SESSION);
         }),
@@ -257,7 +269,7 @@ function ThemeMenu({
           const result = store.restoreTheme(undo);
           if (typeof result !== "boolean")
             return onNotice({ text: result.refused, refused: true, undo: restore });
-          if (!result) onNotice(SESSION);
+          onNotice(result ? { text: `${theme.name} restored` } : SESSION);
           haptic("return");
           // The keyboard goes back to the theme it brought back.
           requestAnimationFrame(() =>
@@ -334,12 +346,11 @@ function ThemeCard({
     at.mode === "system" && at.light !== at.dark
       ? (["light", "dark"] as const).find((side) => at[side] === theme.id)
       : undefined;
-  const session = designerSession(useBridge());
+  const bridge = useBridge();
   const apply = (side?: Mode) => {
-    if (!store.chooseTheme(theme.id, side)) onNotice(SESSION);
-    // Park New's draft, but a gallery pick must never interrupt a running design.
-    if (!session.get().asking) session.refine(DESIGNER_HOST);
-    haptic("align");
+    // A changed edit in the theme panel blocks another pick; a clean one gives way to it.
+    if (!themePanel.allowsChoice()) return;
+    if (!chooseTheme(bridge, theme.id, side)) onNotice(SESSION);
   };
   return (
     <li
@@ -371,7 +382,7 @@ function ThemeCard({
           )}
         </span>
         <span className="ap-inks" aria-hidden="true">
-          {(["sidebar", "canvas", "second", "accent"] as const).map((role) => (
+          {THEME_DOTS.map((role) => (
             <i key={role} style={{ backgroundColor: palette[role] }} />
           ))}
         </span>
@@ -400,6 +411,15 @@ function NoticeLine({
   onDone: (at: number) => void;
 }) {
   const [held, setHeld] = useState(false);
+  /** Undo: cleared first, since what Undo says (that it lasts for this session) is the next notice. */
+  const undoNow = notice.undo
+    ? () => {
+        onDone(notice.at);
+        notice.undo?.();
+      }
+    : null;
+  // Cmd/Ctrl+Z runs it too, while it is shown (#3355).
+  useUndoOffer(undoNow, notice);
   // Hovered or focused it stays; let go, its whole time starts again.
   useEffect(() => {
     if (held) return;
@@ -420,14 +440,7 @@ function NoticeLine({
       {!notice.session && !notice.refused && <CheckIcon />}
       <span>{notice.text}</span>
       {notice.undo && (
-        <button
-          type="button"
-          onClick={() => {
-            // Cleared first: what Undo says (that it lasts for this session) is the next notice.
-            onDone(notice.at);
-            notice.undo?.();
-          }}
-        >
+        <button type="button" onClick={undoNow ?? undefined}>
           Undo
         </button>
       )}
@@ -435,14 +448,11 @@ function NoticeLine({
   );
 }
 
-/** The theme designer's way to the store. */
-const DESIGNER_HOST = storeHost();
-
 export function AppearanceSection() {
   const { bubbles, sidebarPictures, saved } = useAppearance();
   // Saved means kept on this device: a theme that lasts for this session only isn't counted.
   const kept = saved.filter((theme) => appearanceStore().keeps(theme.id));
-  const [dialog, setDialog] = useState<ThemeDialogView | null>(null);
+  const [importing, setImporting] = useState(false);
   const [notices, setNotices] = useState<(Notice & { at: number })[]>([]);
   const serial = useRef(0);
   const [savedOnly, setSavedOnly] = useState(false);
@@ -512,7 +522,17 @@ export function AppearanceSection() {
             {kept.length} saved
           </button>
         )}
-        <button type="button" className="ap-add" onClick={() => setDialog({ kind: "add" })}>
+        <button
+          type="button"
+          className="ap-add"
+          onClick={() => {
+            if (themePanel.allowsChoice()) setImporting(true);
+          }}
+        >
+          <UploadIcon />
+          Import theme
+        </button>
+        <button type="button" className="ap-add" onClick={() => themePanel.open({ kind: "add" })}>
           <PlusIcon />
           Add theme
         </button>
@@ -522,7 +542,7 @@ export function AppearanceSection() {
           <ThemeCard
             key={theme.id}
             theme={theme}
-            onEdit={(each) => setDialog({ kind: "edit", theme: each })}
+            onEdit={(each) => themePanel.open({ kind: "edit", theme: each })}
             onNotice={say}
           />
         ))}
@@ -558,11 +578,10 @@ export function AppearanceSection() {
           <NoticeLine key={notice.at} notice={notice} onDone={clear} />
         ))}
       </div>
-      {dialog && (
+      {importing && (
         <ThemeDialog
-          view={dialog}
           onClose={(notice) => {
-            setDialog(null);
+            setImporting(false);
             if (notice) say(notice);
           }}
         />

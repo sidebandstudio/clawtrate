@@ -61,7 +61,7 @@ test("the local switch works without Studio, persists and can be undone", async 
   await appearance(page);
   await expect(toggle(page)).not.toBeChecked();
   await toggle(page).click();
-  await page.getByTitle("Undo extended style").click();
+  await page.getByRole("button", { name: "Undo extended style", exact: true }).click();
   await expect(toggle(page)).not.toBeChecked();
 });
 
@@ -85,9 +85,9 @@ test("switching while designing stops the question and Undo restores the style",
     await expect(prompt).toHaveValue("a quiet shoreline");
     await expect(toggle(page)).toBeChecked({ checked: !on });
   }
-  await studio.getByTitle("Undo extended style").click();
+  await studio.getByRole("button", { name: "Undo extended style", exact: true }).click();
   await expect(toggle(page)).not.toBeChecked();
-  await studio.getByTitle("Undo colors only").click();
+  await studio.getByRole("button", { name: "Undo colors only", exact: true }).click();
   await expect(toggle(page)).toBeChecked();
 });
 
@@ -297,7 +297,7 @@ test("setting a local picture enables Extended and one Undo restores both the th
   await expect(toggle(page)).not.toBeChecked();
   await installPicture(page);
   await expect(toggle(page)).toBeChecked();
-  await page.getByTitle("Undo My wallpaper").click();
+  await page.getByRole("button", { name: "Undo new theme", exact: true }).click();
   await expect(toggle(page)).not.toBeChecked();
   await expect(page.locator("html")).toHaveAttribute("data-palette", "clawtrate");
   await page.keyboard.press("Escape");
@@ -315,7 +315,7 @@ test("a newer theme in another window retires the wallpaper Undo in Studio", asy
   await openFixture(page, scene + "&designer=on");
   await appearance(page);
   await installPicture(page);
-  const undo = page.getByTitle("Undo My wallpaper");
+  const undo = page.getByRole("button", { name: "Undo new theme", exact: true });
   await expect(undo).toBeVisible();
   const other = await context.newPage();
   await openFixture(other, scene);
@@ -409,7 +409,7 @@ test("Undo removes the local picture and shows the previous theme's scene again"
   await expect(page.locator(".conversation-wallpaper > .scene-frame")).toBeVisible();
   await expect(page.locator(".chat-landscape")).toHaveCount(0);
   await appearance(page);
-  await page.getByTitle("Undo My wallpaper").click();
+  await page.getByRole("button", { name: "Undo new theme", exact: true }).click();
   await expect(toggle(page)).toBeChecked();
   await page.keyboard.press("Escape");
   await expect(page.locator("html")).toHaveAttribute("data-palette", "iris");

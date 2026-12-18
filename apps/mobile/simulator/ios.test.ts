@@ -474,6 +474,12 @@ const WIDE_TABLE = [
 ].join("\n");
 const HIDDEN_LINK_TEXT = "the quarterly report on heating costs";
 const HIDDEN_LINK = `[${HIDDEN_LINK_TEXT}](https://example.com/report)`;
+/** A list of links, two to one site and one to another (#3398). */
+const LINK_LIST = [
+  "- [#3214](https://example.com/issues/3214)",
+  "- [#3215](https://example.com/issues/3215)",
+  "- [the guide](https://docs.example/guide)",
+].join("\n");
 /** An address on the person's own network, built from its parts (test/addresses.test.ts). */
 const ROUTER = [192, 168, 1, 1].join(".");
 const LOCAL_LINE = `Check [the router's settings](http://${ROUTER}/) first.`;
@@ -1380,16 +1386,21 @@ describe("the iOS app", () => {
     async ({ skip }) => {
       if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
       const { bot, first, second } = await routineGarden();
-      const bots = { id: "section-bots" };
-      const routines = { id: "section-routines" };
+      const bots = { tab: "Bots" };
+      const routines = { tab: "Routines" };
       try {
         await duoPosture("wide");
-        const bar = await waitForDuoLabels(bot, bots, routines);
+        const bar = await waitForDuoLabels(
+          bot,
+          { ...bots, selected: true },
+          { ...routines, selected: false },
+        );
         await shoot("routine-bots-wide");
         expect(bar.entries[1]!.frame.y).toBeGreaterThan(bar.screen.height / 2);
         expect(bar.entries[2]!.frame.y).toBeGreaterThan(bar.entries[1]!.frame.y);
         tapDuo(routines);
-        await waitForDuoLabels(first, second, /^All bots$/);
+        await waitForDuoLabels(first, second, /^All bots$/, { ...routines, selected: true });
+        await shoot("routine-routines-wide");
         tapDuo(first);
         const detail = { id: "routine-active" };
         const { entries } = await waitForDuoLabels(second, detail, /^Morning notes$/);
@@ -1401,9 +1412,9 @@ describe("the iOS app", () => {
           see({ id: "routines-title", text: "Morning notes" }),
         ]);
         await duoPosture("wide");
-        await waitForDuoLabels(first, detail, bots);
+        await waitForDuoLabels(first, detail, { ...routines, selected: true });
         tapDuo(bots);
-        await waitForDuoLabels(bot, routines);
+        await waitForDuoLabels(bot, { ...bots, selected: true });
         await waitForDuoGone(first);
       } finally {
         await duoPosture("folded");
@@ -6144,6 +6155,7 @@ describe("the iOS app", () => {
           "Here are the notes.",
           WIDE_TABLE,
           HIDDEN_LINK,
+          LINK_LIST,
           LOCAL_LINE,
           LOOKALIKE_HOST_LINE,
           MAIL_LINE,
@@ -6263,9 +6275,10 @@ describe("the iOS app", () => {
       await engineSend(url, credential, key, LATER);
       const laterTo = Date.now();
       await answered("Here are the notes");
-      // What a link shows beside its text is part of the link's own text. The listener is on
-      // loopback, so each link to it says "this iPhone" there.
-      const hiddenText = `${lit(HIDDEN_LINK_TEXT)}${beside("example\\.com")}`;
+      // A link to an ordinary site shows only its words, and its text's accessible name reads
+      // its host after them (#3398). What a link to this iPhone shows beside its text is part of
+      // the link's own text: the listener is on loopback, so each link to it says so there.
+      const hiddenText = lit(HIDDEN_LINK_TEXT);
       const browserText = `${lit(browserUrl)}${beside("this iPhone")}`;
       await steps("engine-read-own", [
         ...openTask,
@@ -6301,10 +6314,15 @@ describe("the iOS app", () => {
         notSee("Select Text"),
       ]);
       await shoot("engine-transcript-table");
-      // A link whose text is not its address names the host beside it, as part of the link.
       await steps("engine-read-own-rest", [
         scrollTo({ text: hiddenText }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        see({ text: `${hiddenText}${beside("example\\.com")}` }),
+        see({ text: lit("#3214") }),
+        see({ text: `${lit("#3215")}${beside("example\\.com")}` }),
+        see({ text: lit("the guide") }),
+        see({ text: `${lit("the guide")}${beside("docs\\.example")}` }),
       ]);
+      await shoot("engine-transcript-link-list");
       // Touch and hold shows the full address, with Copy, and opens nothing.
       await steps("engine-hidden-link", [
         await transcriptLinkTap(new RegExp(`^${hiddenText}$`), "hold"),

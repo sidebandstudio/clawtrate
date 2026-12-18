@@ -41,11 +41,9 @@ import type {
   SectionFrames,
   Split,
 } from "./docx.ts";
+import { pt, tableBorders } from "./table-borders.ts";
 import { DOCX_WORDS } from "./words.ts";
 import "./docx.css";
-
-/** `n` points on the sheet, at its scale. */
-const pt = (n: number) => `calc(${Math.round(n * 100) / 100} * var(--docx-pt))`;
 
 /** A single line's height as a multiple of the size: about Word's for its usual faces. */
 const SINGLE = 1.15;
@@ -267,25 +265,51 @@ function Passage({
   );
 }
 
-function List({ list, pictures }: { list: ListBlock; pictures: Array<string | null> }) {
+/**
+ * A list. Where every item has its indent (`ListIndent`) and the list sits at a known place, `base`
+ * points from the margin, each item's number is drawn where its indent puts it and its text after
+ * the number's hanging room; otherwise each level is a quarter inch further in, as before.
+ */
+function List({
+  list,
+  pictures,
+  base = 0,
+}: {
+  list: ListBlock;
+  pictures: Array<string | null>;
+  base?: number | null;
+}) {
   const Tag = list.ordered ? "ol" : "ul";
+  const placed = base !== null && list.items.length > 0 && list.items.every((item) => item.indent);
   return (
-    <Tag className="docx-list">
-      {list.items.map((item, index) => (
-        <li key={index}>
-          {item.label && <span className="docx-label">{item.label}</span>}
-          <Passage
-            tag="span"
-            className="docx-item"
-            content={item.content}
-            pictures={pictures}
-            split={item}
-          />
-          {item.lists.map((sub, at) => (
-            <List key={at} list={sub} pictures={pictures} />
-          ))}
-        </li>
-      ))}
+    <Tag className="docx-list" style={placed ? { paddingLeft: 0 } : undefined}>
+      {list.items.map((item, index) => {
+        const indent = placed ? item.indent! : null;
+        // Where its number starts, from the margin.
+        const at = indent ? indent.start - indent.hanging : null;
+        return (
+          <li key={index} style={at !== null ? { marginLeft: pt(at - base!) } : undefined}>
+            {(item.label || indent) && (
+              <span
+                className="docx-label"
+                style={indent ? { minWidth: pt(indent.hanging) } : undefined}
+              >
+                {item.label}
+              </span>
+            )}
+            <Passage
+              tag="span"
+              className="docx-item"
+              content={item.content}
+              pictures={pictures}
+              split={item}
+            />
+            {item.lists.map((sub, n) => (
+              <List key={n} list={sub} pictures={pictures} base={at} />
+            ))}
+          </li>
+        );
+      })}
     </Tag>
   );
 }
@@ -351,27 +375,51 @@ function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string 
       // sheet of its own (`sheetsOf`), so none reaches here.
       case "page":
         return <hr key={index} className="docx-page" />;
-      case "table":
+      case "table": {
+        // Its own borders where the file gives any; none where it gives none, as in Word.
+        const bordered =
+          block.borders !== undefined ||
+          block.rows.some((row) => row.cells.some((cell) => cell.borders));
+        const styles = bordered ? tableBorders(block) : undefined;
         return (
           <div key={index} className="table-wrap">
             <table>
               <tbody>
                 {block.rows.map((row, at) => (
-                  <tr key={at}>
-                    {row.cells.map((cell, n) => {
-                      const Cell = row.header ? "th" : "td";
-                      return (
-                        <Cell key={n} colSpan={cell.span > 1 ? cell.span : undefined}>
-                          <Blocks blocks={cell.blocks} pictures={pictures} />
-                        </Cell>
-                      );
-                    })}
-                  </tr>
+                  <Fragment key={at}>
+                    {/* A line its cells can't draw, drawn by a row of its own: nothing to read. */}
+                    {styles?.rules.has(at) && (
+                      <tr aria-hidden="true">
+                        {styles.rules.get(at)!.map((segment, n) => (
+                          <td
+                            key={n}
+                            colSpan={segment.span > 1 ? segment.span : undefined}
+                            style={segment.style}
+                          />
+                        ))}
+                      </tr>
+                    )}
+                    <tr>
+                      {row.cells.map((cell, n) => {
+                        const Cell = row.header ? "th" : "td";
+                        return (
+                          <Cell
+                            key={n}
+                            colSpan={cell.span > 1 ? cell.span : undefined}
+                            style={styles?.cells[at]?.[n]}
+                          >
+                            <Blocks blocks={cell.blocks} pictures={pictures} />
+                          </Cell>
+                        );
+                      })}
+                    </tr>
+                  </Fragment>
                 ))}
               </tbody>
             </table>
           </div>
         );
+      }
     }
   });
 }

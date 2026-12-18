@@ -12,6 +12,7 @@ import {
   openableUrl,
   parseMarkdown,
   sentThreadLinks,
+  spokenText,
   type Inline,
 } from "../src/markdown.ts";
 
@@ -25,6 +26,13 @@ function links(markdown: string): Extract<Inline, { t: "link" }>[] {
   const [block] = parseMarkdown(markdown);
   if (block?.t !== "p") throw new Error("not a paragraph");
   return block.children.filter((node) => node.t === "link");
+}
+
+/** What VoiceOver reads for a one-paragraph message. */
+function spoken(markdown: string, redact = (text: string) => text): string | null {
+  const [block] = parseMarkdown(markdown);
+  if (block?.t !== "p") throw new Error("not a paragraph");
+  return spokenText(block.children, redact);
 }
 
 describe("the bot's markdown on iOS", () => {
@@ -333,21 +341,79 @@ describe("the bot's markdown on iOS", () => {
     const PDI = "\u2069";
     // A right-to-left override left open in the link's words, and one in the text before it.
     for (const markdown of [
-      "[Open \u202E](https://example.test/)",
-      "Read \u202Ethis [Open](https://example.test/)",
-      "[Open \u2067](https://example.test/) and [\u202Bmore\u202C](https://example.test/)",
+      "[Open \u202E](http://studio.local/)",
+      "Read \u202Ethis [Open](http://studio.local/)",
+      "[Open \u2067](http://studio.local/) and [\u202Bmore\u202C](http://studio.local/)",
     ]) {
       for (const link of links(markdown)) {
         // The link's own words keep no direction control...
         expect(JSON.stringify(link.children)).not.toMatch(/[\u202A-\u202E\u2066-\u2069]/);
         // ...and the host reads left to right, inside an isolate of its own.
-        expect(besideShown(link)).toBe(` ${LRI}(example.test)${PDI}`);
+        expect(besideShown(link)).toBe(` ${LRI}(studio.local, your network)${PDI}`);
       }
     }
     expect(links("[Open \u202E](https://example.test/)")[0]!.children).toEqual([
       { t: "text", text: "Open " },
     ]);
     expect(besideShown(links("See https://example.test/.")[0]!)).toBeNull();
+  });
+
+  it("#3398: a link shows only its own words, and VoiceOver reads its host after them", () => {
+    const reply =
+      "See [#3214](https://github.com/o/r/issues/3214) and [the guide](https://docs.example/start) (TestFlight only).";
+    for (const link of links(reply)) expect(besideShown(link)).toBeNull();
+    expect(spoken(reply)).toBe(
+      "See #3214 (github.com) and the guide (docs.example) (TestFlight only).",
+    );
+    // A bare address is its own words, and VoiceOver reads it as written.
+    expect(spoken("At https://docs.example/start.")).toBeNull();
+  });
+
+  it("#3398: a dense list of links, to one site or to several, adds nothing to any of them", () => {
+    const [list] = parseMarkdown(
+      [
+        "- [#3214](https://github.com/o/r/issues/3214), [#3215](https://github.com/o/r/issues/3215)",
+        "- [#3216](https://github.com/o/r/pull/3216)",
+        "- [the build](https://builds.example/7) and [**the notes**](https://notes.example/7)",
+      ].join("\n"),
+    );
+    if (list?.t !== "list") throw new Error("not a list");
+    const lines = list.items.map(([item]) => (item as { children: Inline[] }).children);
+    const all = lines.flat().flatMap((node) => (node.t === "link" ? [node] : []));
+    expect(all).toHaveLength(5);
+    for (const link of all) expect(besideShown(link)).toBeNull();
+    expect(lines.map((line) => spokenText(line, (text) => text))).toEqual([
+      "#3214 (github.com), #3215 (github.com)",
+      "#3216 (github.com)",
+      "the build (builds.example) and the notes (notes.example)",
+    ]);
+  });
+
+  it("#3398: a link to this iPhone, the person's network or a look-alike still says so beside its words", () => {
+    const LRI = "\u2066";
+    const PDI = "\u2069";
+    const [loopback, router, lying, kelvin, bank] = links(
+      [
+        "[the preview](http://localhost:8081/)",
+        `[the router](http://${join4(192, 168, 1, 1)}/)`,
+        "[https://bank.example](https://elsewhere.example/)",
+        "[https://\u212A.example/](https://k.example/)",
+        "[your bank](https://b\u0430nk.example/)",
+      ].join(" "),
+    );
+    expect(besideShown(loopback!)).toBe(` ${LRI}(localhost:8081, this iPhone)${PDI}`);
+    expect(besideShown(router!)).toBe(` ${LRI}(${join4(192, 168, 1, 1)}, your network)${PDI}`);
+    expect(besideShown(lying!)).toBe(` ${LRI}(elsewhere.example)${PDI}`);
+    expect(besideShown(kelvin!)).toBe(` ${LRI}(k.example)${PDI}`);
+    expect(besideShown(bank!)).toBe(` ${LRI}(xn--bnk-6cd.example)${PDI}`);
+    // The same address in capitals, or with www. as written, is still its own address.
+    expect(besideShown(links("[HTTPS://K.EXAMPLE/](https://k.example/)")[0]!)).toBeNull();
+    expect(besideShown(links("[www.docs.example](https://www.docs.example/)")[0]!)).toBeNull();
+  });
+
+  it("#3398: VoiceOver reads no host for a link whose address carries a credential", () => {
+    const redact = (text: string) => text.replaceAll("token-7f3a", "[hidden]");
+    expect(spoken("[the logs](https://logs.example/?key=token-7f3a) are here.", redact)).toBeNull();
   });
 
   it("keeps two links side by side apart, so VoiceOver has one element for each", () => {

@@ -1410,13 +1410,13 @@ describe("Extended theme on this device", () => {
     expect(host.extended?.()).toBe(true);
     page.store.chooseTheme("ocean");
     host.chooseExtended?.(false);
-    expect(host.backTo?.()).toBe("colors only");
+    expect(host.undoes?.()).toBe("colors only");
     expect(here.window().store.get().extended).toBe(false);
     other.deliver();
     expect(other.store.get().extended).toBe(false);
     host.undoPick?.();
     expect(host.extended?.()).toBe(true);
-    expect(host.backTo?.()).toBe("Harbour");
+    expect(host.undoes?.()).toBe("theme switch");
     host.undoPick?.();
     expect(page.store.shownTheme()).toEqual(harbour);
     other.deliver();
@@ -1425,7 +1425,7 @@ describe("Extended theme on this device", () => {
     page.deliver();
     expect(host.picks?.()).toEqual([]);
     host.chooseExtended?.(true);
-    expect(host.backTo?.()).toBe("extended style");
+    expect(host.undoes?.()).toBe("extended style");
     host.undoPick?.();
     expect(page.store.get().extended).toBe(false);
   });
@@ -1773,17 +1773,17 @@ describe("Adjust theme", () => {
     expect(store.get().dark).toBe(copy.id);
     expect(here.window().store.shownTheme()).toEqual(copy);
     expect(dataset.lookFont).toBe("mono");
-    expect(store.backTo()).toBe("new theme");
+    expect(store.undoes()).toBe("new theme");
     expect(store.undoPick()).toBe(true);
     expect(here.window().store.get()).toEqual(before);
-    expect(store.backTo()).toBe("Light");
+    expect(store.undoes()).toBe("appearance change");
   });
   it("edits a saved theme in place and Undo removes the first look from both records", () => {
     const { page, here, harbour } = withHarbour();
     const { store } = page;
     expect(store.adjustTheme(look, store.themeRevision())).toMatchObject({ kept: true });
     expect(store.get().saved).toEqual([{ ...harbour, look }]);
-    expect(store.backTo()).toBe("theme edit");
+    expect(store.undoes()).toBe("theme edit");
     expect(here.window().store.shownTheme().look).toEqual(look);
     const next = { ...look, font: "editorial" } as const;
     store.adjustTheme(next, store.themeRevision());
@@ -1907,7 +1907,7 @@ describe("Scene framing", () => {
     const other = here.window();
     expect(other.dataset.sceneFrame).toBe("left");
     expect(other.dataset.sceneTrim).toBe("etched");
-    expect(store.backTo()).toBe("theme edit");
+    expect(store.undoes()).toBe("theme edit");
     store.undoPick();
     expect(page.dataset.sceneFrame).toBeUndefined();
     expect(here.window().store.shownTheme()).toEqual(harbour);

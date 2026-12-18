@@ -471,7 +471,10 @@ test.describe("theme designer header 1440 dark, during the reveal", () => {
       await expect(top).toHaveAttribute("data-phase", "arrived");
       await expect(top.getByRole("img")).toHaveAccessibleName(SWATCHES.dark);
 
-      await card.getByRole("button", { name: action, exact: true }).click();
+      // Undo names the change it takes back, here the new theme.
+      await card
+        .getByRole("button", { name: action === "Undo" ? "Undo new theme" : action, exact: true })
+        .click();
       await expect(top).toHaveAttribute("data-phase", "rest");
       await expect(top.getByRole("img")).toHaveCount(0);
       await expect(top.locator("canvas.td-moving")).toHaveCount(0);
@@ -734,6 +737,29 @@ test("Surprise me from empty Refine leaves New's words and picture intact after 
 for (const size of [WIDE, PHONE]) {
   test.describe("Studio history " + size.name, () => {
     test.use(contextFor(size, "dark"));
+    test("#3355: Cmd/Ctrl+Z restores a replaced New draft before undoing the theme", async ({
+      page,
+    }) => {
+      await openFixture(page, SCENE, "dark");
+      const card = await designer(page);
+      const box = await ask(card, "midnight blue");
+      await answer(page, MIDNIGHT);
+      await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
+      const applied = await themeInUse(page);
+      await card.getByRole("button", { name: "New", exact: true }).click();
+      await box.fill("save this draft");
+      await card.getByRole("button", { name: "Refine", exact: true }).click();
+      await card.getByTitle("Inspect the generated palette").press("Enter");
+      await card.getByRole("button", { name: "Reuse prompt" }).click();
+      await expect(box).toHaveValue("midnight blue");
+      const undo = card.getByRole("button", { name: "Undo replacing your draft" });
+      await undo.press("ControlOrMeta+z");
+      await expect(box).toHaveValue("save this draft");
+      await expect(box).toBeFocused();
+      await expect(undo).toHaveCount(0);
+      expect(await themeInUse(page)).toEqual(applied);
+    });
+
     test("inspects earlier colors and reuses a prompt in an unsent New draft", async ({ page }) => {
       await openFixture(page, SCENE, "dark");
       const card = await designer(page);
@@ -788,9 +814,10 @@ for (const size of [WIDE, PHONE]) {
       await expect(history).toHaveAttribute("aria-pressed", "false");
       await page.getByRole("button", { name: "Use Ocean", exact: true }).click();
       await expect(log).toHaveCount(0);
-      await card.getByRole("button", { name: "Undo" }).click();
+      // Each Undo names the change it takes back: the pick, then the refinement.
+      await card.getByRole("button", { name: "Undo theme switch", exact: true }).click();
       await expect(history).toHaveAttribute("aria-pressed", "false");
-      await card.getByRole("button", { name: "Undo" }).click();
+      await card.getByRole("button", { name: "Undo theme edit", exact: true }).click();
       await expect(history).toHaveCount(0);
       await expect(inspect).toHaveText("Sonnet · High effort");
       // New still holds the earlier copy. A second copy can be undone separately.
@@ -804,7 +831,9 @@ for (const size of [WIDE, PHONE]) {
         .getByRole("status")
         .filter({ hasText: "Copied the prompt into New, replacing your draft." });
       await expect(notice).toBeVisible();
-      await expect(card.getByRole("button", { name: "Undo", exact: true })).toHaveCount(1);
+      await expect(card.getByRole("button", { name: "Undo new theme", exact: true })).toHaveCount(
+        1,
+      );
       const undoDraft = notice.getByRole("button");
       await expect(undoDraft).toHaveAccessibleName("Undo replacing your draft");
       await expect(undoDraft).toHaveText("Undo");
@@ -812,7 +841,9 @@ for (const size of [WIDE, PHONE]) {
       await expect(box).toHaveValue("save this draft");
       await expect(box).toBeFocused();
       await expect(notice).toHaveCount(0);
-      await expect(card.getByRole("button", { name: "Undo", exact: true })).toHaveCount(1);
+      await expect(card.getByRole("button", { name: "Undo new theme", exact: true })).toHaveCount(
+        1,
+      );
     });
   });
 }
