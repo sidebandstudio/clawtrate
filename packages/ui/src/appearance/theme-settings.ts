@@ -69,6 +69,8 @@ export type ThemeSettings = {
   look?: Look;
   layout?: Layout;
   wallpaper?: string;
+  /** A moving wallpaper's file on this device (#3353); `wallpaper` is its still frame. */
+  wallpaperMotion?: string;
   wallpaperContrast?: ArtContrast;
 };
 
@@ -116,6 +118,7 @@ export function themeSettings(
     look?: unknown;
     layout?: unknown;
     wallpaper?: unknown;
+    wallpaperMotion?: unknown;
     wallpaperContrast?: unknown;
   },
   mode: "read" | "write",
@@ -143,6 +146,13 @@ export function themeSettings(
     if (typeof source.wallpaper === "string" && /^[a-f0-9]{64}$/.test(source.wallpaper))
       result.wallpaper = source.wallpaper;
     else if (writing) throw new TypeError("Invalid wallpaper id");
+  }
+  if (Object.hasOwn(source, "wallpaperMotion")) {
+    // Only with its still frame: a reader that drops this shows that frame instead.
+    const id = source.wallpaperMotion;
+    if (result.wallpaper && typeof id === "string" && /^[a-f0-9]{64}$/.test(id))
+      result.wallpaperMotion = id;
+    else if (writing) throw new TypeError("Invalid moving wallpaper id");
   }
   if (Object.hasOwn(source, "art")) {
     const art = readDrawing(source.art);

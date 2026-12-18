@@ -21,6 +21,7 @@ import { haptic } from "../../haptics.ts";
 import { ArrowUpIcon, CheckIcon, ChevronIcon, ClockIcon, UndoIcon } from "../../icons.tsx";
 import { Menu, type MenuEntry } from "../../Menu.tsx";
 import { CloseSettings, OpenSettings } from "../../settings-close.ts";
+import { useUndoOffer } from "../../undo-shortcut.ts";
 import { AdjustTheme } from "../AdjustTheme.tsx";
 import {
   askableKey,
@@ -259,6 +260,8 @@ function LocalWallpaper({ host }: { host: ThemeDesignerHost }) {
   const studio = useSession(session);
   const refs = useReferences(session, studio, host);
   const last = usePicks(host).length ? undefined : undoable(studio).at(-1);
+  // Cmd/Ctrl+Z runs the Undo shown here (#3355).
+  useUndoOffer(last ? () => session.undo() : null, last);
   return (
     <div className="td-card">
       <form className="td-composer" ref={refs.anchor} onSubmit={(event) => event.preventDefault()}>
@@ -298,6 +301,12 @@ function ExtendedSwitch({
   const on = useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, extended, extended);
   const picks = usePicks(host);
   const [line, setLine] = useState("");
+  // Standalone, the switch's own Undo of a layout pick, which Cmd/Ctrl+Z runs too (#3355).
+  const undoPick =
+    standalone && (picks.at(-1)?.kind === "extended" || picks.at(-1)?.kind === "adjust")
+      ? () => setLine(host.undoPick?.()?.line ?? "")
+      : null;
+  useUndoOffer(undoPick, picks.at(-1));
   const [adjusting, setAdjusting] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const studio = useSession(session);
@@ -344,12 +353,12 @@ function ExtendedSwitch({
             }}
           />
         )}
-        {standalone && (picks.at(-1)?.kind === "extended" || picks.at(-1)?.kind === "adjust") && (
+        {undoPick && (
           <button
             type="button"
             className="td-link"
             title={`Undo ${host.backTo?.()}`}
-            onClick={() => setLine(host.undoPick?.()?.line ?? "")}
+            onClick={undoPick}
           >
             <UndoIcon />
             Undo
@@ -446,8 +455,17 @@ export function DesignerCard({
     : lastKept !== undefined
       ? `Undo ${lastKept.name}`
       : null;
+  /** The card's Undo: the last pick off first, else the last theme made here. */
+  const undoHere = () => {
+    if (!lastPick) return session.undo();
+    const done = host.undoPick?.();
+    haptic("return");
+    if (done) session.tell(done.line);
+  };
+  // Cmd/Ctrl+Z runs it while it is shown and can be pressed (#3355).
+  useUndoOffer(undoTitle !== null && !studio.asking ? undoHere : null, lastPick ?? lastKept);
   const shown = turns.at(-1);
-  const replaced = studio.fresh && studio.replaced;
+  const replaced = studio.fresh ? studio.replaced : null;
   /** Kept with its subscription's name, and the level only where its model lists it. */
   const keep = (next: Choice) => {
     const name = askable.find((each) => each.subscription === next.subscription)?.name;
@@ -469,7 +487,8 @@ export function DesignerCard({
   const setLevel = (effort: string) => {
     if (choice) keep({ subscription: choice.subscription, model: choice.model, effort });
   };
-  const count = studio.references.length;
+  // What a question can send: a moving wallpaper's reference is only ever local (#3353).
+  const count = studio.references.filter((reference) => !reference.moving).length;
   const [preference, prefer] = useState(imagePreference);
   const [needsPlan, showPlanHelp] = useState(false);
   const openSettings = useContext(OpenSettings);
@@ -497,6 +516,12 @@ export function DesignerCard({
     });
   const artwork = artworkChoice(painter ?? undefined, plan ?? undefined, picture?.id, target);
   const refs = useReferences(session, studio, host, choice?.recipient, !!artwork?.edit);
+  const undoDraft = () => {
+    session.undoReuse();
+    field.current?.focus({ preventScroll: true });
+  };
+  const draftBusy = studio.asking || refs.reading;
+  useUndoOffer(replaced && !draftBusy ? undoDraft : null, replaced ?? undefined);
   const asked = designer && artwork ? { ...designer, artwork } : designer;
   const ready = !refs.reading && !refs.unsupported && (count > 0 || studio.question.trim() !== "");
   const send = () => {
@@ -563,12 +588,7 @@ export function DesignerCard({
               className="td-link"
               disabled={studio.asking}
               title={undoTitle}
-              onClick={() => {
-                if (!lastPick) return session.undo();
-                const done = host.undoPick?.();
-                haptic("return");
-                if (done) session.tell(done.line);
-              }}
+              onClick={undoHere}
             >
               <UndoIcon />
               Undo
@@ -670,11 +690,8 @@ export function DesignerCard({
                     type="button"
                     className="td-link"
                     aria-label="Undo replacing your draft"
-                    disabled={studio.asking || refs.reading}
-                    onClick={() => {
-                      session.undoReuse();
-                      field.current?.focus({ preventScroll: true });
-                    }}
+                    disabled={draftBusy}
+                    onClick={undoDraft}
                   >
                     Undo
                   </button>
