@@ -1726,6 +1726,8 @@ export type ClawtrateBridge = {
   getState(): ClawtrateState;
   subscribe(listener: (state: ClawtrateState) => void): () => void;
   send(command: BridgeCommand): Promise<void>;
+  /** Start reading a likely next chat without selecting it. Release when the pointer leaves. */
+  prefetchTask?(key: string, delayMs: number): () => void;
   /** Like `send`, and resolves with the command's answer. */
   invoke<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>>;
   /**
@@ -5601,16 +5603,23 @@ export function batchSnapshots(
   subscribe: (listener: (state: ClawtrateState) => void) => () => void,
   emit: (state: ClawtrateState) => void,
   delayMs = 16,
+  /** A first usable view can go out immediately, including any changes already waiting. */
+  immediate?: (state: ClawtrateState) => boolean,
 ): () => void {
   let pending: ClawtrateState | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  const flush = () => {
+    timer = null;
+    const latest = pending;
+    pending = null;
+    if (latest) emit(latest);
+  };
   const unsubscribe = subscribe((state) => {
     pending = state;
-    timer ??= setTimeout(() => {
-      timer = null;
-      if (pending) emit(pending);
-      pending = null;
-    }, delayMs);
+    if (immediate?.(state)) {
+      if (timer !== null) clearTimeout(timer);
+      flush();
+    } else timer ??= setTimeout(flush, delayMs);
   });
   return () => {
     unsubscribe();

@@ -71,18 +71,8 @@
 :root[data-look-font] .conversation :is(.composer-input, .title-pill-name) {
   font-family: var(--chat-font);
 }
-:root:is([data-look-density="compact"], [data-look-density="airy"]) .conversation .turn + .turn {
-  margin-top: var(--chat-gap);
-}
-:root:is([data-look-density="compact"], [data-look-density="airy"])
-  .conversation
-  .turn[data-role="assistant"]
-  + .turn[data-role="assistant"],
-:root:is([data-look-density="compact"], [data-look-density="airy"])
-  .conversation
-  .turn[data-role="user"]
-  + .turn[data-role="user"] {
-  margin-top: 5px;
+:root:is([data-look-density="compact"], [data-look-density="airy"]) .conversation {
+  --chat-continuation-gap: 5px;
 }
 :root[data-look-font] .rail .bot-list :is(.bot, .task),
 .ap-sample-bot {

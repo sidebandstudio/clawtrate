@@ -92,6 +92,7 @@ import {
   editQuote,
   bringBack,
   onQuotes,
+  quotesAt,
   recalled,
   removeQuote,
   takeQuotes,
@@ -523,15 +524,31 @@ export function Composer({
   // A file open in the reading view over this conversation: the field asks about it (its page as a
   // chip), and a message takes the file with it.
   const reading = useReadingAsk(gatewayId, taskKey);
-  // A passage just added here: the field takes focus, once the pane has given the window back.
-  useEffect(
-    () =>
-      onQuotes((added) => {
-        if (added?.gatewayId !== gatewayId || added.taskKey !== taskKey) return;
-        requestAnimationFrame(() => requestAnimationFrame(() => focusRef.current?.focus()));
-      }),
-    [gatewayId, taskKey, focusRef],
-  );
+  // Focus a visible field at once. Only a drawer has to give the window back
+  // first, and its delayed focus must not steal a selection after a quick send.
+  useEffect(() => {
+    let frame: number | undefined;
+    const stop = onQuotes((added) => {
+      if (added?.gatewayId !== gatewayId || added.taskKey !== taskKey) return;
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      if (reachable(focusRef.current)) {
+        frame = undefined;
+        focusRef.current?.focus();
+        return;
+      }
+      const quote = quotesAt(added).at(-1);
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          frame = undefined;
+          if (quote && quotesAt(added).includes(quote)) focusRef.current?.focus();
+        });
+      });
+    });
+    return () => {
+      stop();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [gatewayId, taskKey, focusRef]);
   // The skill or command chosen from the "/" menu: a chip sent before the words. A chip that still
   // carries `attach` is a library skill on its way onto the task.
   const [tokens, setTokens] = useState<MenuRow[]>([]);

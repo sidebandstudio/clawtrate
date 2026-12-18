@@ -5,7 +5,8 @@
 // picks another theme, and the rail shows its notice.
 
 import { useSyncExternalStore } from "react";
-import type { Mode, Palette } from "./colour.ts";
+import type { Mode } from "./colour.ts";
+import type { ThemePalette } from "./theme-overrides.ts";
 import type { Theme } from "./themes.ts";
 
 /** What the panel edits: a new theme, or a theme (a saved one in place, a gallery one as a copy). */
@@ -15,8 +16,13 @@ export type PanelView = { kind: "add" } | { kind: "edit"; theme: Theme };
 export type PanelDraft = {
   name: string;
   side: Mode;
-  palettes: { light: Palette; dark: Palette };
+  advanced?: boolean;
+  filter?: string;
+  palettes: Record<Mode, ThemePalette>;
+  underlying?: Record<Mode, ThemePalette>;
   changed: boolean;
+  /** Carries the opening version through discard and Undo. */
+  version?: (sync?: boolean) => boolean;
 };
 
 /** A notice the panel leaves in the rail, with Undo where an edit can come back. */
@@ -113,6 +119,11 @@ export const themePanel = {
   },
   dismiss(at: number) {
     if (state.notice?.at === at) set({ notice: null });
+  },
+  changedEdit() {
+    return state.open && state.changed
+      ? { name: editName(state.name), serial: state.open.serial }
+      : null;
   },
   /** A changed edit is open: it comes forward and says to finish it first. */
   finishFirst() {

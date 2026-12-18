@@ -3161,8 +3161,10 @@ button.reaction {
   margin-top: 10px;
 }
 
-::highlight(quoting),
-::highlight(quoted) {
+.transcript::highlight(quoting),
+.transcript::highlight(quoted),
+:where([data-host="web"]) .transcript ::highlight(quoting),
+:where([data-host="web"]) .transcript ::highlight(quoted) {
   background: color-mix(in srgb, var(--accent-line) 34%, transparent);
 }
 

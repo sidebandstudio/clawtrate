@@ -235,11 +235,14 @@ const APP_DOCUMENT = documentUrl(APP_PAGE);
 let committedPage: { contents: WebContents; frame: WebFrameMain } | null = null;
 /** Documents the top frame has committed: a page that reloaded or was replaced is a new one. */
 let pageCommits = 0;
+/** A patch is relative to the snapshot this document received at startup or its last patch. */
+const lastSentState = new WeakMap<WebContents, ClawtrateState>();
 
 /** Follow what a web contents' top frame commits, for `fromAppPage`. */
 function trackPage(contents: WebContents): void {
   contents.on("did-navigate", (_event, url) => {
     pageCommits += 1;
+    lastSentState.delete(contents);
     if (documentUrl(url) === APP_DOCUMENT && APP_DOCUMENT !== null)
       committedPage = { contents, frame: contents.mainFrame };
     else if (committedPage?.contents === contents) committedPage = null;
@@ -319,7 +322,7 @@ const KEYCHAIN_CHECK = keychainCheckName(
 );
 if (KEYCHAIN_CHECK) app.setName(KEYCHAIN_CHECK);
 
-function createWindow(): BrowserWindow {
+function createWindow(hostReady?: Promise<void>): BrowserWindow {
   keepingWork = false;
   const boundsPath = join(app.getPath("userData"), "window-bounds.json");
   const win = new BrowserWindow({
@@ -354,8 +357,9 @@ function createWindow(): BrowserWindow {
   });
   // The Dock icon comes back with a window (`menu-bar.ts`).
   if (process.platform === "darwin" && app.dock?.isVisible() === false) void app.dock.show();
-  win.once("ready-to-show", () => {
-    if (!process.env.CLAWTRATE_SCREENSHOT) win.show();
+  win.once("ready-to-show", async () => {
+    if (hostReady) await hostReady;
+    if (!quitting && !win.isDestroyed() && !process.env.CLAWTRATE_SCREENSHOT) win.show();
   });
 
   void win.loadURL(APP_PAGE);
@@ -648,7 +652,25 @@ async function main(): Promise<void> {
     app.dock?.setIcon(join(RESOURCES, "icon-mac.png"));
   }
 
-  if (!(await startOnEngine())) return;
+  // Parse the interface while the engine starts. Neither the first snapshot nor
+  // the window is presented until every handler the page will use is in place.
+  const ready = Promise.withResolvers<void>();
+  ipcMain.handle(
+    "clawtrate:hello",
+    async (event): Promise<{ info: HostInfo; state: ClawtrateState }> => {
+      const page = pageCommits;
+      await ready.promise;
+      const { client, info } = engine!;
+      const state = client.state;
+      // A second read mustn't swallow changes still waiting for the window's next batch.
+      if (page === pageCommits && !lastSentState.has(event.sender))
+        lastSentState.set(event.sender, state);
+      return { info, state };
+    },
+  );
+  const starting = startOnEngine();
+  const firstWindow = createWindow(ready.promise);
+  if (!(await starting)) return;
   const { client, info, policy } = engine!;
   const userDir = app.getPath("userData");
   const updates = await startDesktopUpdates({
@@ -692,12 +714,6 @@ async function main(): Promise<void> {
     if (gatewayBefore !== null) markGatewayWelcomeSeen(userDir);
   });
 
-  const lastSentState = new WeakMap<WebContents, ClawtrateState>();
-  ipcMain.handle("clawtrate:hello", (event): { info: HostInfo; state: ClawtrateState } => {
-    const state = client.state;
-    lastSentState.set(event.sender, state);
-    return { info, state };
-  });
   // One bridge session per window, so a closed window releases its transcripts.
   const sessions = new Map<number, BridgeSession>();
   ipcMain.handle("clawtrate:command", async (event, raw: unknown) => {
@@ -951,28 +967,37 @@ async function main(): Promise<void> {
     handle: (channel, answer) => ipcMain.handle(channel, answer),
     on: (channel, listen) => void ipcMain.on(channel, listen),
   });
-  batchSnapshots(client.store.subscribe, (state) => {
+  const sendState = (state: ClawtrateState) => {
     // A snapshot can fire after the window closed, during quit for one.
     if (!window || window.isDestroyed()) return;
     const wc = window.webContents;
     const prev = lastSentState.get(wc);
-    if (prev === undefined) {
-      lastSentState.set(wc, state);
-      wc.send("clawtrate:state", state);
-      return;
-    }
+    // Before hello the page has no listener. Its initial snapshot includes these changes.
+    if (prev === undefined) return;
     const patch = diffState(prev, state);
     if (patch === null) return;
     lastSentState.set(wc, state);
     wc.send("clawtrate:state-patch", patch);
+  };
+  // Let the first ready chat through as soon as the engine supplies it. Keep batching
+  // later changes, including every token of a streaming reply, at the ordinary rate.
+  batchSnapshots(client.store.subscribe, sendState, 16, (state) => {
+    if (!window || window.isDestroyed()) return false;
+    const previous = lastSentState.get(window.webContents)?.transcripts;
+    if (!previous || previous === state.transcripts) return false;
+    return Object.keys(state.transcripts).some(
+      (key) => state.transcripts[key]?.status === "ready" && previous[key]?.status !== "ready",
+    );
   });
 
   // The app registers no scheme itself. Only the app's page in the current window takes a
   // waiting link: any other caller gets nothing and leaves the link for it.
   ipcMain.handle("clawtrate:link:take", (event) => (fromAppPage(event) ? links.take() : null));
 
+  if (quitting || firstWindow.isDestroyed()) return;
   started = true;
-  window = createWindow();
+  window = firstWindow;
+  ready.resolve();
   // While bots live on this Mac, Clawtrate is in the menu bar, and goes from it on a switch.
   if (engine) {
     const refresh = () =>
@@ -1037,7 +1062,7 @@ function showMenuBar(bar: MenuBar | null, choose: (target: NoticeTarget) => void
 
 /** Open Clawtrate, from the menu bar: the window comes forward, or one opens. */
 function openWindow(): void {
-  if (quitting) return;
+  if (!started || quitting) return;
   // The person chose it: the app comes in front of the one they were in.
   app.focus({ steal: true });
   if (!window) window = createWindow();
