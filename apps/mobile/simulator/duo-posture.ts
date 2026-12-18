@@ -21,6 +21,8 @@ function innerDisplayUI() {
       entries: Array<{
         label: string;
         uniqueId?: string;
+        role: string;
+        states: string[];
         frame: { x: number; y: number; width: number; height: number };
       }>;
     };
@@ -29,16 +31,33 @@ function innerDisplayUI() {
   return data;
 }
 
+/** A system tab, which carries no test id. */
+type DuoTab = { tab: string };
+
 /** Maestro's coordinates can be clipped to the cover display while the Duo is open. */
-export function tapDuo(selector: { id: string } | { label: string }) {
+export function tapDuo(selector: { id: string } | { label: string } | DuoTab) {
+  if ("tab" in selector) {
+    const tab = innerDisplayUI().entries.find((entry) => isTarget(selector, entry));
+    if (!tab) throw new Error(`The ${selector.tab} tab is not on the Duo's inner display.`);
+    const { x, y, width, height } = tab.frame;
+    duoTouch("tap", "--point", `${x + width / 2},${y + height / 2}`, "--post-delay", "0.35");
+    return;
+  }
   const target = "id" in selector ? ["--id", selector.id] : ["--label", selector.label];
   duoTouch("tap", ...target, "--wait-timeout", "20", "--post-delay", "0.35");
 }
 
 /** An element on the inner display, by its accessibility label or its test id. */
-export type DuoTarget = RegExp | { id: string };
-const isTarget = (target: DuoTarget, entry: { label: string; uniqueId?: string }) =>
-  target instanceof RegExp ? target.test(entry.label) : entry.uniqueId === target.id;
+export type DuoTarget = RegExp | { id: string } | (DuoTab & { selected?: boolean });
+type Entry = { label: string; uniqueId?: string; role: string; states: string[] };
+const isTarget = (target: DuoTarget, entry: Entry) =>
+  target instanceof RegExp
+    ? target.test(entry.label)
+    : "tab" in target
+      ? entry.role === "RadioButton" &&
+        entry.label === target.tab &&
+        (target.selected === undefined || entry.states.includes("selected") === target.selected)
+      : entry.uniqueId === target.id;
 
 export async function waitForDuoLabels(...targets: DuoTarget[]) {
   return until("the labels on the Duo's inner display", async () => {

@@ -1387,16 +1387,21 @@ describe("the iOS app", () => {
     async ({ skip }) => {
       if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
       const { bot, first, second } = await routineGarden();
-      const bots = { id: "section-bots" };
-      const routines = { id: "section-routines" };
+      const bots = { tab: "Bots" };
+      const routines = { tab: "Routines" };
       try {
         await duoPosture("wide");
-        const bar = await waitForDuoLabels(bot, bots, routines);
+        const bar = await waitForDuoLabels(
+          bot,
+          { ...bots, selected: true },
+          { ...routines, selected: false },
+        );
         await shoot("routine-bots-wide");
         expect(bar.entries[1]!.frame.y).toBeGreaterThan(bar.screen.height / 2);
         expect(bar.entries[2]!.frame.y).toBeGreaterThan(bar.entries[1]!.frame.y);
         tapDuo(routines);
-        await waitForDuoLabels(first, second, /^All bots$/);
+        await waitForDuoLabels(first, second, /^All bots$/, { ...routines, selected: true });
+        await shoot("routine-routines-wide");
         tapDuo(first);
         const detail = { id: "routine-active" };
         const { entries } = await waitForDuoLabels(second, detail, /^Morning notes$/);
@@ -1408,9 +1413,9 @@ describe("the iOS app", () => {
           see({ id: "routines-title", text: "Morning notes" }),
         ]);
         await duoPosture("wide");
-        await waitForDuoLabels(first, detail, bots);
+        await waitForDuoLabels(first, detail, { ...routines, selected: true });
         tapDuo(bots);
-        await waitForDuoLabels(bot, routines);
+        await waitForDuoLabels(bot, { ...bots, selected: true });
         await waitForDuoGone(first);
       } finally {
         await duoPosture("folded");

@@ -195,3 +195,40 @@ for (const theme of THEMES) {
     });
   });
 }
+
+// Content above a reader reading back grows in the same turn as their scroll: the place holds the
+// growth and the scroll moves it, each once (#269).
+test.describe("growth above and a scroll together", () => {
+  test.use(contextFor(PHONE));
+
+  const CASES = [
+    { name: "content above grows 120 px and the reader scrolls up 32 px", grow: 120, scroll: -32 },
+    { name: "content above grows 120 px", grow: 120, scroll: 0 },
+    { name: "the reader scrolls up 32 px", grow: 0, scroll: -32 },
+  ];
+  for (const { name, grow, scroll } of CASES) {
+    test(`#3399: ${name}: the offset changes by ${grow + scroll} px`, async ({ page }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&long=100&panel=closed`);
+      await expect(page.getByTestId("transcript-turn")).toHaveCount(100, { timeout: 20_000 });
+      const transcript = page.getByTestId("transcript");
+      await transcript.evaluate((element) => (element.scrollTop -= 1500));
+      await settle(page);
+      const moved = await transcript.evaluate(
+        (element, { grow, scroll }) =>
+          new Promise<number>((resolve) => {
+            const before = element.scrollTop;
+            const first = element.querySelector<HTMLElement>("[data-item]")!;
+            first.style.paddingBottom = `${grow}px`;
+            element.scrollTop += scroll;
+            let frames = 0;
+            requestAnimationFrame(function wait() {
+              if (++frames < 8) requestAnimationFrame(wait);
+              else resolve(element.scrollTop - before);
+            });
+          }),
+        { grow, scroll },
+      );
+      expect(Math.abs(moved - (grow + scroll))).toBeLessThanOrEqual(1);
+    });
+  }
+});

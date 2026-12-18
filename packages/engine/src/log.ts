@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { pageCalls } from "./calls/record.ts";
 import { readMeta, writeMeta } from "./schema.ts";
 import { stateView, toMessages } from "./state.ts";
 import {
@@ -60,7 +61,7 @@ export function eventsAfter(
   return rows.map(toEvent);
 }
 
-type Page = Pick<Snapshot, "messages" | "turns" | "items" | "requests" | "earlier">;
+type Page = Pick<Snapshot, "messages" | "turns" | "items" | "requests" | "earlier" | "calls">;
 
 /** The same visibility rule for a page and the continuation of a single message. */
 const GIVEN = "AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)";
@@ -128,13 +129,41 @@ export function page(
     db
       .prepare(`${rows} WHERE turn_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`)
       .all(JSON.stringify(turns.map((turn) => turn.id)));
+  const earlier = rows.length > limit;
   return {
     messages,
     turns,
     items: ofTurns(ITEMS).map(toItem),
     requests: ofTurns("SELECT * FROM requests").map(toRequest),
-    earlier: rows.length > limit,
+    earlier,
+    // A bot's agent reads no calls: only what is served.
+    calls: given ? [] : callsAmong(db, taskId, messages, { before, earlier, atWork }),
   };
+}
+
+/**
+ * The calls a page of `messages` shows: those its messages were said in, those started from its
+ * first message (from the task's start on its first page) up to the message it stops before, and
+ * with `atWork` the call on.
+ */
+function callsAmong(
+  db: DatabaseSync,
+  taskId: string,
+  messages: readonly Message[],
+  page: { before: number; earlier: boolean; atWork: boolean },
+) {
+  const said = [...new Set(messages.flatMap((message) => (message.call ? [message.call.id] : [])))];
+  const from = page.earlier ? (messages[0]?.createdAt ?? 0) : Number.MIN_SAFE_INTEGER;
+  const next =
+    page.before === Number.MAX_SAFE_INTEGER
+      ? undefined
+      : db
+          .prepare(
+            "SELECT created_at FROM messages WHERE task_id = ? AND ordinal >= ? ORDER BY ordinal LIMIT 1",
+          )
+          .get(taskId, page.before);
+  const to = next === undefined ? Number.MAX_SAFE_INTEGER : Number(next.created_at);
+  return pageCalls(db, taskId, { said, from, to, live: page.atWork });
 }
 
 /**
@@ -151,6 +180,12 @@ export function snapshot(db: DatabaseSync, taskId: string, limit?: number): Snap
           items: itemsOf(db, taskId),
           requests: requestsOf(db, taskId),
           earlier: false,
+          calls: pageCalls(db, taskId, {
+            said: [],
+            from: Number.MIN_SAFE_INTEGER,
+            to: Number.MAX_SAFE_INTEGER,
+            live: true,
+          }),
         }
       : page(db, taskId, { limit, atWork: true });
   return { sequence: headSequence(db), task: view.task(taskId), ...rest };

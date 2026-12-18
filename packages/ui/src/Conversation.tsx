@@ -168,7 +168,7 @@ import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { ReplyFiles } from "./ReplyFiles.tsx";
 import { ChatDocuments } from "./BotFiles.tsx";
 import { OldDrafts } from "./OldDrafts.tsx";
-import { TEXT_BLOCKS } from "./reading-line.ts";
+import { itemIdentity, NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
 
@@ -443,24 +443,6 @@ export function wantsEarlier(
 }
 
 /**
- * Where the reader's place goes when what is drawn above it changes (#1670): rows added above,
- * or the line that says earlier messages are loading coming or going, with the last item the
- * same. The reader keeps their distance from the end, since every item is drawn anew (no element
- * of the old drawing can hold the place) and the line may go in a later drawing than the rows.
- * Otherwise null, and the place is held as before.
- */
-export function keptFromEnd(
-  before: { first: string; last: string; loading: boolean },
-  after: { first: string; last: string; loading: boolean },
-  fromEnd: number | null,
-  scrollHeight: number,
-): number | null {
-  if (fromEnd === null || before.last !== after.last) return null;
-  if (before.first === after.first && before.loading === after.loading) return null;
-  return Math.max(0, scrollHeight - fromEnd);
-}
-
-/**
  * The line over a conversation whose history begins inside a run, the message that started it not
  * read (`Transcript.startsInRun`): one line, in place of a time with nothing of the run under it.
  */
@@ -495,9 +477,6 @@ function useReading(): ReadingContext {
   );
 }
 
-/** How close to the end counts as "reading the latest", in pixels. */
-const NEAR_BOTTOM_PX = 96;
-
 /**
  * A long task opens with its newest messages, several screens of them, and draws the older ones
  * this many at a time once the frame is drawn, so opening it never waits on all of them (#3090).
@@ -509,32 +488,6 @@ function drawnBefore(items: TranscriptItem[], from: number): string | null {
   return from > DRAWN_AT_A_TIME ? items[from - DRAWN_AT_A_TIME]!.id : null;
 }
 
-type Caret = { node: Node; offset: number };
-
-/** The text position under a point, from whichever caret API the engine has. */
-function caretAt(x: number, y: number): Caret | null {
-  const doc = document as Document & {
-    caretRangeFromPoint?: (x: number, y: number) => Range | null;
-  };
-  if (typeof doc.caretPositionFromPoint === "function") {
-    const position = doc.caretPositionFromPoint(x, y);
-    return position ? { node: position.offsetNode, offset: position.offset } : null;
-  }
-  const range = doc.caretRangeFromPoint?.(x, y);
-  return range ? { node: range.startContainer, offset: range.startOffset } : null;
-}
-
-/** Where a text position is drawn now, or null when it no longer is. */
-function caretTop(caret: Caret): number | null {
-  if (!caret.node.isConnected || caret.node.nodeType !== Node.TEXT_NODE) return null;
-  const length = caret.node.textContent?.length ?? 0;
-  const range = document.createRange();
-  range.setStart(caret.node, Math.min(caret.offset, length));
-  range.setEnd(caret.node, Math.min(caret.offset + 1, length));
-  const rect = range.getClientRects()[0] ?? range.getBoundingClientRect();
-  return rect.height > 0 ? rect.top : null;
-}
-
 /** How long after the reader stops scrolling their place goes to the host. */
 const PLACE_WAIT_MS = 400;
 
@@ -543,78 +496,6 @@ function readingLine(element: HTMLElement): number {
   const inner = element.firstElementChild;
   const band = inner ? Number.parseFloat(getComputedStyle(inner).paddingTop) || 0 : 0;
   return element.getBoundingClientRect().top + band;
-}
-
-/**
- * The reader's place survives a change of width: opening, closing, docking or
- * undocking Work, or resizing the window, late reflows such as fonts
- * arriving, and any change of content above or below it. A reader following the end stays at the end. Otherwise the text
- * at the reading line, just under the protected band at the top, stays where
- * it was while the lines reflow around it: the exact character when the
- * engine can say which, or else the start of its paragraph, list item or row.
- */
-function useHoldPlace(
-  scroller: RefObject<HTMLDivElement | null>,
-  following: RefObject<boolean>,
-  toEnd: () => void,
-) {
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    if (!element) return;
-    let place: { block: Element; caret: Caret | null; top: number } | null = null;
-
-    /** Where the reading line is, and where a held place is drawn, relative to the scroller. */
-    const frame = () => {
-      const box = element.getBoundingClientRect();
-      const inner = element.firstElementChild;
-      const band = inner ? Number.parseFloat(getComputedStyle(inner).paddingTop) || 0 : 0;
-      return { top: box.top, line: box.top + band };
-    };
-    const drawnAt = (held: NonNullable<typeof place>) =>
-      (held.caret ? caretTop(held.caret) : null) ??
-      (held.block.isConnected ? held.block.getBoundingClientRect().top : null);
-
-    const record = () => {
-      const { top, line } = frame();
-      // The finest block at or below the line that is drawn: the rows of a folded
-      // group are laid out but hidden, so they cannot hold a place.
-      const block = [...element.querySelectorAll(TEXT_BLOCKS)].find(
-        (node) =>
-          !node.querySelector(TEXT_BLOCKS) &&
-          node.checkVisibility() &&
-          node.getBoundingClientRect().bottom > line + 1,
-      );
-      if (!block) {
-        place = null;
-        return;
-      }
-      const rect = block.getBoundingClientRect();
-      const found = caretAt(rect.left + 2, Math.max(line + 2, rect.top + 2));
-      const caret = found && block.contains(found.node) ? found : null;
-      const held = { block, caret, top: 0 };
-      held.top = (drawnAt(held) ?? rect.top) - top;
-      place = held;
-    };
-
-    // Watching the content too covers late reflows, such as fonts arriving, and every
-    // change of content: a step becoming a card, a card arriving or resolving above.
-    const observer = new ResizeObserver(() => {
-      if (following.current) toEnd();
-      else if (place) {
-        const now = drawnAt(place);
-        if (now !== null) element.scrollTop += now - frame().top - place.top;
-      }
-      record();
-    });
-    record();
-    observer.observe(element);
-    if (element.firstElementChild) observer.observe(element.firstElementChild);
-    element.addEventListener("scroll", record, { passive: true });
-    return () => {
-      observer.disconnect();
-      element.removeEventListener("scroll", record);
-    };
-  }, [scroller, following, toEnd]);
 }
 
 /**
@@ -908,12 +789,7 @@ function TranscriptView({
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const asking = useRef(false);
   const askedFor = useRef<string | null>(null);
-  // The reader's distance from the end, and the items shown at each end, so rows added above
-  // keep the reader's place.
-  const fromEnd = useRef<number | null>(null);
-  const shownEnds = useRef({ first: "", last: "", loading: false });
   const firstShown = itemIdentity(items[0]?.id);
-  const lastShown = itemIdentity(items.at(-1)?.id);
   const askEarlier = useCallback(
     (source: "scroll" | "auto" | "quote") => {
       const element = scroller.current;
@@ -939,14 +815,6 @@ function TranscriptView({
     },
     [send, task.key, transcript, firstShown, firstDrawn],
   );
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    const before = shownEnds.current;
-    shownEnds.current = { first: firstShown, last: lastShown, loading: loadingEarlier };
-    if (!element || following.current) return;
-    const top = keptFromEnd(before, shownEnds.current, fromEnd.current, element.scrollHeight);
-    if (top !== null) element.scrollTop = top;
-  }, [firstShown, lastShown, loadingEarlier]);
   useEffect(() => {
     if (!loadingEarlier) askEarlier("auto");
   }, [askEarlier, loadingEarlier]);
@@ -1020,7 +888,6 @@ function TranscriptView({
     const element = scroller.current;
     if (!element) return;
     keepPlace();
-    fromEnd.current = element.scrollHeight - element.scrollTop;
     askEarlier("scroll");
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
     const kept =
@@ -1093,7 +960,7 @@ function TranscriptView({
       element.scrollTop += turn.getBoundingClientRect().top - readingLine(element) - opensAt.offset;
     pinAt(null);
   }, [opensAt, pinAt]);
-  useHoldPlace(scroller, following, follow);
+  useHoldPlace(scroller, following, followTop, follow);
 
   // A centred stamp before the first message, and wherever more than ten
   // minutes pass or the day changes.
@@ -1280,7 +1147,8 @@ function TranscriptView({
                     onClose={() => {
                       const from = thread.from;
                       setThread(null);
-                      requestAnimationFrame(() => from?.focus());
+                      // The chat stays where the reader left it, even with what opened the thread scrolled away.
+                      requestAnimationFrame(() => from?.focus({ preventScroll: true }));
                     }}
                   />
                 </MessageProvider>
@@ -1429,11 +1297,6 @@ function EmptyState({
       </div>
     </div>
   );
-}
-
-/** A history item's identity across reads: its id without its place on the page the read gave it. */
-function itemIdentity(itemId: string | undefined): string {
-  return itemId?.replace(/:\d+$/, "") ?? "";
 }
 
 /** What "Jump to latest" watches for new activity: the last drawn message and the live parts. */

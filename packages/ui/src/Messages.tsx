@@ -21,6 +21,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -29,6 +30,7 @@ import {
   type RefObject,
 } from "react";
 import { useBridge } from "./bridge.tsx";
+import { NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
 import { copyText } from "./clipboard.ts";
 import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
@@ -1014,6 +1016,33 @@ export function ThreadView({
     if (rootCut && reads && reads.get(rootCut.itemId) === undefined)
       void reads.read(rootCut.itemId).catch(() => {});
   }, [rootCut?.itemId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // At its end the thread follows what is added; scrolled up, the reader keeps their place.
+  const scroller = useRef<HTMLDivElement>(null);
+  const following = useRef(false);
+  const followTop = useRef<number | null>(null);
+  const toEnd = useCallback(() => {
+    const element = scroller.current;
+    if (!element) return;
+    element.scrollTop = element.scrollHeight;
+    followTop.current = element.scrollTop;
+  }, []);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    following.current =
+      element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_BOTTOM_PX;
+    followTop.current = following.current ? element.scrollTop : null;
+  }, [messageId]);
+  useHoldPlace(scroller, following, followTop, toEnd);
+  const onScroll = () => {
+    const element = scroller.current!;
+    const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+    const kept =
+      following.current && followTop.current !== null && element.scrollTop >= followTop.current - 1;
+    if (kept && distance > 1) return toEnd();
+    following.current = kept || distance < NEAR_BOTTOM_PX;
+    followTop.current = following.current ? element.scrollTop : null;
+  };
   if (!env) return null;
   const transcript = env.transcript;
   const root = messageOf(transcript, messageId);
@@ -1027,6 +1056,9 @@ export function ThreadView({
     if (!body) return;
     setText("");
     setError(null);
+    // The reply sent goes to the end, wherever the reader was, and the end is followed from there.
+    following.current = true;
+    toEnd();
     try {
       const answer = await bridge.invoke({
         type: "sendMessage",
@@ -1050,7 +1082,14 @@ export function ThreadView({
   ) => {
     const role = item.role === "user" ? "user" : "assistant";
     return (
-      <div className="thread-msg" data-role={item.role} key={key} data-testid="thread-message">
+      <div
+        className="thread-msg"
+        data-role={item.role}
+        key={key}
+        // Not a transcript id, and with no trailing `:n`, which `itemIdentity` reads as a page place.
+        data-item={`${key}@thread`}
+        data-testid="thread-message"
+      >
         <p className="thread-author">{item.author ?? (role === "user" ? "You" : env.botName)}</p>
         {role === "user" ? (
           <PersonText
@@ -1099,44 +1138,53 @@ export function ThreadView({
           <CloseIcon />
         </button>
       </div>
-      <div className="thread-body" tabIndex={0} role="region" aria-label="Messages in the thread">
-        {root ? (
-          line(root, "root")
-        ) : reference ? (
-          line(
-            { role: "reference", text: reference.text!, author: reference.sender ?? "A message" },
-            "root",
-          )
-        ) : (
-          <p className="raw-state">This message is no longer in the loaded history.</p>
-        )}
-        <p className="thread-count" data-testid="thread-count">
-          {count === 0 ? "No replies yet" : repliesWord(count)}
-        </p>
-        {history.map((reply) => line(reply, reply.key))}
-        {pending.map((message) =>
-          shelfMessages({ ...transcript, outbox: [message] }).length > 0 ? (
-            <ShelfRow
-              key={message.id}
-              message={message}
-              taskKey={env.taskKey}
-              stopping={stopping}
-              asking={asking}
-              act={act}
-              onTakenBack={(back) =>
-                setText((current) => (current.trim() ? `${current}\n${back.text}` : back.text))
-              }
-              onNotice={(notice) => setError(`${notice.title} ${notice.reason ?? ""}`.trim())}
-            />
+      <div
+        ref={scroller}
+        className="thread-body"
+        tabIndex={0}
+        role="region"
+        aria-label="Messages in the thread"
+        onScroll={onScroll}
+      >
+        <div>
+          {root ? (
+            line(root, "root")
+          ) : reference ? (
+            line(
+              { role: "reference", text: reference.text!, author: reference.sender ?? "A message" },
+              "root",
+            )
           ) : (
-            <OutgoingBubble
-              key={message.id}
-              message={message}
-              taskKey={env.taskKey}
-              connected={env.connected}
-            />
-          ),
-        )}
+            <p className="raw-state">This message is no longer in the loaded history.</p>
+          )}
+          <p className="thread-count" data-testid="thread-count">
+            {count === 0 ? "No replies yet" : repliesWord(count)}
+          </p>
+          {history.map((reply) => line(reply, reply.key))}
+          {pending.map((message) =>
+            shelfMessages({ ...transcript, outbox: [message] }).length > 0 ? (
+              <ShelfRow
+                key={message.id}
+                message={message}
+                taskKey={env.taskKey}
+                stopping={stopping}
+                asking={asking}
+                act={act}
+                onTakenBack={(back) =>
+                  setText((current) => (current.trim() ? `${current}\n${back.text}` : back.text))
+                }
+                onNotice={(notice) => setError(`${notice.title} ${notice.reason ?? ""}`.trim())}
+              />
+            ) : (
+              <OutgoingBubble
+                key={message.id}
+                message={message}
+                taskKey={env.taskKey}
+                connected={env.connected}
+              />
+            ),
+          )}
+        </div>
       </div>
       {env.canWrite && (
         <div className="thread-reply">
