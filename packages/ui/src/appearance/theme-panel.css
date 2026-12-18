@@ -206,7 +206,7 @@
 }
 
 /* The app's own field look on the panel, in both themes: the Settings fields' fill and the message
-   box's edge, so each of the seven fields shows where it is before it is focused. */
+   box's edge, so each field shows where it is before it is focused. */
 .theme-panel .ap-name .input,
 .theme-panel .ap-fields label > span {
   background: var(--bg-inset);

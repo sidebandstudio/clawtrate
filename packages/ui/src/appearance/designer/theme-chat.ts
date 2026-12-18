@@ -1,7 +1,7 @@
 // Studio answers its own commands. These exchanges belong to the chat in this window only.
 // They never become transcript items, message actions, bot context or engine runs.
+import { themeColors } from "../theme-overrides.ts";
 import { themePanel } from "../theme-panel.ts";
-import { themeTokens } from "../paint.ts";
 import { DEFAULT_THEME_ID } from "../themes.ts";
 import { SESSION_LINE, type AppearanceStore } from "../store.ts";
 import { undoable, type DesignerSession } from "./session.ts";
@@ -133,7 +133,7 @@ export function localThemeReply(
     key === "what theme am i using?"
   ) {
     const mode = store.shownMode();
-    const colors = themeTokens(store.shownTheme()[mode], mode, store.get().bubbles);
+    const colors = themeColors(store.shownTheme()[mode], mode, store.get().bubbles);
     return {
       reply: `${active()} uses ${colors["--bg"]} for the background, ${colors["--bg-rail"]} for the sidebar and ${colors["--accent"]} for accents in ${mode} mode.`,
     };

@@ -8,7 +8,7 @@ import {
   WALLPAPER_EDGE,
   WALLPAPER_LIMIT,
 } from "./designer/picture.ts";
-import { themeTokens } from "./paint.ts";
+import { themeColors } from "./theme-overrides.ts";
 import { FILE_LIMIT, readThemeFile, themeFileText, THEME_FILE_LINES } from "./theme-file.ts";
 import { DEFAULT_LOOK, LOOK, type Look } from "./theme-settings.ts";
 import type { Theme } from "./themes.ts";
@@ -74,7 +74,7 @@ const shown = (
     : opacity * artStrength(look, step);
 
 function appearance(theme: Paint, mode: Mode, preview: boolean) {
-  const t = themeTokens(theme[mode], mode, "accent");
+  const t = themeColors(theme[mode], mode, "accent");
   const bg = rgbOf(t["--bg-pane"]!);
   const level = luminanceOf(bg);
   const dark = mode === "dark";
