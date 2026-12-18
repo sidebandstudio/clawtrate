@@ -61,7 +61,7 @@
   - status:
     - text: Paused “Morning digest”
     - button "Undo"
-    - button "Dismiss"
+    - button "Dismiss notice"
   - group "Routine views":
     - button "Schedule" [pressed]
     - button "Calendar"

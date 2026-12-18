@@ -32,7 +32,11 @@ import { hostLimit, MAX_MESSAGE_CHARS, type ClawtrateClient } from "./client.ts"
 import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./files.ts";
 import type { HandedFileList } from "./handed-files.ts";
 import type { ClaudeCodeSwitch } from "./found-accounts.ts";
-import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
+import {
+  MAX_REDUCED_PICTURE_BYTES,
+  type ChatPictureRead,
+  type SentPictureRead,
+} from "./pictures.ts";
 import { PictureSaveRefused, type CreatedBot } from "./accounts-engine.ts";
 import type { ChatFileRead } from "./chat-files.ts";
 import type {
@@ -570,8 +574,17 @@ export type BridgeCommand =
     }
   /** The checkout's patch for one of a task's files. */
   | { type: "readCheckoutDiff"; key: string; path: string }
-  /** A picture the bot handed over in the task, by the id its message gave (`ChatPictureRead`). */
-  | { type: "readChatPicture"; key: string; artifactId: string; stamp?: GatewayStamp }
+  /**
+   * A picture the bot handed over in the task, by the id its message gave (`ChatPictureRead`).
+   * `offset`: the next piece of one read a piece at a time (`PicturePiece`).
+   */
+  | {
+      type: "readChatPicture";
+      key: string;
+      artifactId: string;
+      stamp?: GatewayStamp;
+      offset?: number;
+    }
   /** A file that isn't a picture the bot handed over, by the id its message gave (`ChatFileRead`). */
   | {
       type: "readChatFile";
@@ -592,6 +605,8 @@ export type BridgeCommand =
       messageKey: string;
       index: number;
       stamp?: GatewayStamp;
+      /** The next piece of one read a piece at a time (`PicturePiece`). */
+      offset?: number;
     }
   /** The next part of a file on its way to this viewer (`FileTransferStart`). */
   | { type: "readFileChunk"; id: string; index: number }
@@ -2129,6 +2144,10 @@ function filePath(value: unknown, allowRoot = false): string {
   }
   return value;
 }
+
+/** Where the next piece of a picture read a piece at a time starts; none for the first. */
+const pictureOffset = (value: unknown): { offset?: number } =>
+  value === undefined ? {} : { offset: count(value, MAX_REDUCED_PICTURE_BYTES, "picture offset") };
 
 function count(value: unknown, max: number, what: string): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > max)
@@ -3867,6 +3886,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         artifactId: id(command.artifactId, "picture id"),
         ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
+        ...pictureOffset(command.offset),
       };
     case "readChatFile":
       return {
@@ -3882,6 +3902,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         messageKey: id(command.messageKey, "message key"),
         index: count(command.index, MAX_ATTACHMENTS_PER_MESSAGE - 1, "file index"),
         ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
+        ...pictureOffset(command.offset),
       };
     case "listMemory":
       return { type: command.type, botId: botId(command.botId) };
