@@ -785,6 +785,17 @@
   resize: vertical;
 }
 
+/* Light: the box is a white field, as the sidebar's filter is. */
+:root[data-theme="light"] .ap-import textarea {
+  background: var(--bg-raised);
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .ap-import textarea {
+    background: var(--bg-raised);
+  }
+}
+
 .ap-import textarea::placeholder {
   color: var(--text-faint);
 }

@@ -37,6 +37,7 @@ import { exportTheme, RENDER_ERROR } from "./wallpaper.ts";
 import { themeFileName } from "./theme-file.ts";
 import { ThemeDialog, type ThemeDialogView } from "./ThemeDialog.tsx";
 import { THEMES, type Theme } from "./themes.ts";
+import { NOTICE_MS, REFUSED_NOTICE_MS } from "./notice-time.ts";
 import "./appearance.css";
 
 const MODE_NAMES: Record<ModeChoice, string> = { system: "System", light: "Light", dark: "Dark" };
@@ -386,9 +387,11 @@ function NoticeLine({
   useEffect(() => {
     requestAnimationFrame(() => undo.current?.focus());
   }, []);
+  // Hovered or focused it stays; let go, its whole time starts again.
   useEffect(() => {
-    if (held || (notice.refused && notice.undo)) return;
-    const timer = setTimeout(() => onDone(notice.at), 5000);
+    if (held) return;
+    const ms = notice.refused && notice.undo ? REFUSED_NOTICE_MS : NOTICE_MS;
+    const timer = setTimeout(() => onDone(notice.at), ms);
     return () => clearTimeout(timer);
   }, [notice, held, onDone]);
   return (
