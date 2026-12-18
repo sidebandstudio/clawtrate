@@ -37,6 +37,7 @@ import {
   createBotResolver,
   createToolEndpoint,
   createTurnRunner,
+  ENGINE_PROTOCOL,
   guardMark,
   Live,
   MAX_BOT_CHECKINS,
@@ -73,7 +74,7 @@ import {
   LATE_REPLIES_INTRO,
 } from "../src/turns/handoff.ts";
 import { browserPath } from "../src/tools/page-preview.ts";
-import { manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
+import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
 
 /** A turn that waits until the test lets it go, then says "Done". */
 const HOLD: ScriptStep[] = [
@@ -199,6 +200,7 @@ async function engine(
     clock,
     readers: endpoint.readers(),
     ...(endpoint.computer && { callers: endpoint.computer }),
+    ...(options.computerHost?.controller && { macComputer: true as const }),
     ...(options.allowedHosts === undefined ? {} : { allowedHosts: options.allowedHosts }),
   });
   if (options.listening === false) await server.close();
@@ -634,6 +636,96 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     expect((await b.call("computer", { action: "screenshot" })).error).toBe(false);
     expect((await b.call("computer", { action: "key", keys: "enter" })).error).toBe(false);
     expect(JSON.stringify(e.record.eventsAfter(0))).not.toContain("private-view");
+  });
+
+  it("#3348: a bot waits while a paired app has control and must look again after disconnect", async () => {
+    const bot = vi.fn<ComputerHost["perform"]>(async () => ({
+      status: "picture",
+      width: 160,
+      height: 90,
+      png: PNG.toString("base64"),
+    }));
+    const person = vi.fn<ComputerHost["perform"]>(async (action) =>
+      action.action === "screenshot"
+        ? { status: "picture", width: 160, height: 90, png: "bound" }
+        : { status: "confirmed" },
+    );
+    const e = await engine({
+      computerHost: {
+        perform: bot,
+        preview: async () => ({ status: "frame", jpeg: "private-picture" }),
+        close: vi.fn(),
+        controller: () => ({ perform: person, close: vi.fn() }),
+      },
+    });
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const { taskId, token } = await e.working();
+    const a = await e.client(token);
+    const pair = async (name: string) => {
+      const here = await owner(e.server.port);
+      here.send({ t: "call", kind: "device.code.create", id: "pair", payload: {} });
+      const { code } = (await here.next()).value as { code: string };
+      const desk = await connect(e.server.port);
+      desk.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name } });
+      expect(await desk.next()).toMatchObject({ t: "welcome", macComputer: true });
+      const call = async (kind: string, fields: Frame) => {
+        const id = randomUUID();
+        desk.send({ t: "call", id, kind, payload: { taskId, view: "window", ...fields } });
+        const answer = await desk.next();
+        expect(answer).toMatchObject({ t: "answer", id, ok: true });
+        return answer.value;
+      };
+      return { call, socket: desk.socket };
+    };
+    const { call: fromView, socket: first } = await pair("Desk");
+    const { call: secondView, socket: second } = await pair("Office");
+    await fromView("computer.view", { full: true });
+    expect(await fromView("computer.control", { take: true })).toBe(true);
+    let resumed = false;
+    const pending = a.call("computer", { action: "key", keys: "enter" }).finally(() => {
+      resumed = true;
+    });
+    await vi.waitFor(async () => {
+      expect(await fromView("computer.view", { full: true })).toMatchObject({
+        control: true,
+        working: true,
+      });
+    });
+    const { frameId } = (await fromView("computer.view", { full: true })) as { frameId: string };
+    expect(
+      await fromView("computer.input", {
+        frameId,
+        input: { action: "type", text: "private input" },
+      }),
+    ).toBe(true);
+    expect(person).toHaveBeenCalledTimes(2);
+    expect(bot).not.toHaveBeenCalled();
+    expect(await secondView("computer.view", { full: true })).toMatchObject({ occupied: true });
+    expect(await secondView("computer.control", { take: true })).toBe(true);
+    expect(await fromView("computer.view", { full: true })).toMatchObject({
+      occupied: true,
+      taken: true,
+      control: true,
+    });
+    first.terminate();
+    const screen = (await secondView("computer.view", { full: true })) as { frameId: string };
+    expect(
+      await secondView("computer.input", {
+        frameId: screen.frameId,
+        input: { action: "click", x: 0.2, y: 0.2 },
+      }),
+    ).toBe(true);
+    expect(resumed).toBe(false);
+    expect(bot).not.toHaveBeenCalled();
+    second.terminate();
+    expect(await pending).toMatchObject({
+      error: true,
+      text: expect.stringContaining("fresh screenshot"),
+    });
+    expect(bot).not.toHaveBeenCalled();
+    expect((await a.call("computer", { action: "screenshot" })).error).toBe(false);
+    expect(bot).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(e.record.eventsAfter(0))).not.toMatch(/private-picture|private input/);
   });
 
   it("answers only a live session's token, never a page, and keeps the token out of the record", async () => {

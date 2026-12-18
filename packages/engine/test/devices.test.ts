@@ -184,7 +184,13 @@ describe("one-time codes", () => {
 });
 
 describe("device sessions", () => {
-  const macCalls = ["computer.set", "computer.settings", "computer.view", "computer.control"];
+  const macCalls = [
+    "computer.set",
+    "computer.settings",
+    "computer.view",
+    "computer.control",
+    "computer.input",
+  ];
 
   it("F-721 a paired device gets the same refusal when Mac access is unavailable", async () => {
     const { port, me } = await setUp();

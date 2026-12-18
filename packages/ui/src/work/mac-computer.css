@@ -91,8 +91,12 @@
   font-weight: var(--weight-medium);
   border-radius: var(--radius-pill);
 }
-.mac-view [aria-pressed="false"]:hover {
+.mac-view [aria-pressed="false"]:enabled:hover {
   color: var(--text);
+}
+.mac-view [aria-pressed="false"]:disabled {
+  color: var(--text-faint);
+  cursor: default;
 }
 .mac-view [aria-pressed="true"] {
   background: var(--bg-inverse);
@@ -104,6 +108,15 @@
   grid-template-rows: minmax(0, 1fr);
   place-items: center;
   background: #000;
+}
+.mac-display img[tabindex="0"] {
+  touch-action: none;
+  user-select: none;
+  cursor: crosshair;
+}
+.mac-display img[tabindex="0"]:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
 }
 .mac-view [role="alert"] {
   padding: 8px;
