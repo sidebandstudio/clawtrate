@@ -59,6 +59,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   // A call is the task's messages, said instead of typed: what sends a message starts and ends one.
   "call.start": "operate",
   "call.end": "operate",
+  "call.heard": "operate",
   "call.feedback": "operate",
   "settings.set": "manage",
   // Settles an import.start whose answer never came, by its own id: see `import.started`.

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
-import { TEXT_BLOCKS } from "./reading-line.ts";
+import { blockAtLine, rowAtEdge } from "./reading-line.ts";
 
 /** How close to the end counts as "reading the latest", in pixels. */
 export const NEAR_BOTTOM_PX = 96;
@@ -50,8 +50,10 @@ export function useHoldPlace(
   following: RefObject<boolean>,
   followTop: RefObject<number | null>,
   toEnd: () => void,
+  batchStart?: string | null,
 ) {
-  const afterDrawing = useRef(() => {});
+  const lastBatch = useRef(batchStart);
+  const afterDrawing = useRef<(prepended: boolean) => void>(() => {});
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
@@ -63,7 +65,7 @@ export function useHoldPlace(
       item: string | null;
       inItem: number;
       scrollTop: number;
-      /** Each message drawn, by identity, and how far down the content its top was. */
+      /** The messages around the reading line, by identity, and how far down the content its top was. */
       items: Map<string, number>;
     } | null = null;
 
@@ -86,39 +88,40 @@ export function useHoldPlace(
       return turn?.checkVisibility() ? turn.getBoundingClientRect().top + held.inItem : null;
     };
 
+    let remainder = 0;
     const record = () => {
+      if (following.current) remainder = 0;
       const { top, line } = frame();
-      // The finest block at or below the line that is drawn: the rows of a folded
-      // group are laid out but hidden, so they cannot hold a place. Nor can a line above
-      // every message, such as the task's title: earlier messages arrive under it.
-      const first = element.querySelector("[data-item]");
-      const block = [...element.querySelectorAll(TEXT_BLOCKS)].find(
-        (node) =>
-          !node.querySelector(TEXT_BLOCKS) &&
-          !(first && node.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING) &&
-          node.checkVisibility() &&
-          node.getBoundingClientRect().bottom > line + 1,
-      );
-      if (!block) {
+      const column = element.firstElementChild;
+      const block = column && blockAtLine(column, line);
+      if (!column || !block) {
         place = null;
         return;
       }
       const rect = block.getBoundingClientRect();
       const found = caretAt(rect.left + 2, Math.max(line + 2, rect.top + 2));
       const caret = found && block.contains(found.node) ? found : null;
-      // A line between messages, such as a time, is held by the message under it.
-      const turn =
-        block.closest<HTMLElement>("[data-item]") ??
-        [...element.querySelectorAll<HTMLElement>("[data-item]")].find(
-          (node) => node.checkVisibility() && node.getBoundingClientRect().bottom > line + 1,
-        );
+      // A scroll can arrive between drawing rows and seeing their resize.
+      // Remember the neighbouring messages on either side of the line, without
+      // laying out every offscreen section in a long chat to read its height.
+      const rows = column.children;
+      const height = element.clientHeight;
+      const from = rowAtEdge(rows, line - height);
+      const to = rowAtEdge(rows, line + height, "bottom");
       const items = new Map<string, number>();
-      for (const each of element.querySelectorAll<HTMLElement>("[data-item]"))
-        if (each.checkVisibility())
-          items.set(
-            itemIdentity(each.dataset.item),
-            each.getBoundingClientRect().top - top + element.scrollTop,
-          );
+      let turn = block.closest<HTMLElement>("[data-item]");
+      const remember = (each: HTMLElement) => {
+        if (!each.checkVisibility()) return;
+        const box = each.getBoundingClientRect();
+        // A line between messages, such as a time, is held by the message under it.
+        if (!turn && box.bottom > line + 1) turn = each;
+        items.set(itemIdentity(each.dataset.item), box.top - top + element.scrollTop);
+      };
+      for (let i = from; i <= to; i++) {
+        const row = rows[i]!;
+        if (row instanceof HTMLElement && row.hasAttribute("data-item")) remember(row);
+        else for (const each of row.querySelectorAll<HTMLElement>("[data-item]")) remember(each);
+      }
       const held = {
         block,
         caret,
@@ -145,6 +148,9 @@ export function useHoldPlace(
     const moved = (held: NonNullable<typeof place>): number | null => {
       const { top, line } = frame();
       if (element.scrollTop !== held.scrollTop) {
+        // Find and explicit jumps measure the destination after revealing it.
+        // Applying the previous position's layout change would overshoot it.
+        if (element.querySelector(".history-section[data-jump]")) return null;
         let shift: number | null = null;
         for (const turn of element.querySelectorAll<HTMLElement>("[data-item]")) {
           const was = held.items.get(itemIdentity(turn.dataset.item));
@@ -162,8 +168,14 @@ export function useHoldPlace(
     /** Moves the view by how far the layout moved the place beyond the scroll since it was read. */
     const restore = (least: number) => {
       const off = place && moved(place);
+      if (off === null) remainder = 0;
       if (!off || Math.abs(off) < least) return false;
-      element.scrollTop += off;
+      // The scroller rounds to a device pixel. Carry the fraction forward
+      // so the same rounding error cannot add up across dozens of batches.
+      const wanted = element.scrollTop + off + remainder;
+      element.scrollTop = wanted;
+      const missed = wanted - element.scrollTop;
+      remainder = Math.abs(missed) < 1 ? missed : 0;
       return true;
     };
 
@@ -187,7 +199,13 @@ export function useHoldPlace(
       record();
     };
     // A drawing that leaves the content's size the same is seen by no observer.
-    afterDrawing.current = () => {
+    afterDrawing.current = (prepended) => {
+      // A batch can arrive between frames. Put a followed end in place
+      // before a scroll can see the new messages at the previous offset.
+      if (prepended && following.current) {
+        toEnd();
+        if (following.current) return record();
+      }
       if (!following.current && restore(1)) record();
     };
     record();
@@ -201,7 +219,9 @@ export function useHoldPlace(
     };
   }, [scroller, following, followTop, toEnd]);
   useLayoutEffect(() => {
-    afterDrawing.current();
+    const prepended = lastBatch.current !== batchStart;
+    lastBatch.current = batchStart;
+    afterDrawing.current(prepended);
   });
 }
 

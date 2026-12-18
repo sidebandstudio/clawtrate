@@ -29,11 +29,11 @@ async function boot() {
     api.onMenuUndo(() => {
       if (!runUndoOnOffer()) api.undoInPage();
     });
-    // The window opens on the chosen theme's background next time, and shows it while resizing.
-    appearanceStore().onBackground((color) => api.setBackground(color));
   }
   try {
-    const bridge = api ? await createDesktopBridge(api) : await createWebBridge();
+    const bridge = api ? await createDesktopBridge(api, window) : await createWebBridge();
+    // The host can receive the theme's background once it has answered hello.
+    if (api) appearanceStore().onBackground((color) => api.setBackground(color));
     root.render(
       <StrictMode>
         <BridgeProvider bridge={bridge}>

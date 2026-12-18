@@ -505,8 +505,8 @@ export function createAppearanceStore(host: AppearanceHost) {
     const look = shown ? (draft?.look ?? theme.look ?? DEFAULT_LOOK) : null;
     for (const field of LOOK_FIELDS) {
       const key = "look" + field[0]!.toUpperCase() + field.slice(1);
-      if (look) root.dataset[key] = look[field];
-      else delete root.dataset[key];
+      if (!look) delete root.dataset[key];
+      else if (root.dataset[key] !== look[field]) root.dataset[key] = look[field];
     }
     styleLayout(root, shown ? ((draft ? draft.layout : theme.layout) ?? null) : null);
   }

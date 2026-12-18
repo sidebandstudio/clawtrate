@@ -36,6 +36,7 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent,
   type ReactNode,
 } from "react";
 import { Avatar, type FaceState } from "./Avatar.tsx";
@@ -227,7 +228,15 @@ function StateMark({ state }: { state: RunState | null }) {
  */
 const OnscreenContext = createContext<((element: Element) => () => void) | null>(null);
 
-function Presence({ bot, state, primary }: { bot: Bot; state: RunState | null; primary: boolean }) {
+const Presence = memo(function Presence({
+  bot,
+  state,
+  primary,
+}: {
+  bot: Bot;
+  state: RunState | null;
+  primary: boolean;
+}) {
   const observe = useContext(OnscreenContext);
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -252,7 +261,7 @@ function Presence({ bot, state, primary }: { bot: Bot; state: RunState | null; p
       )}
     </span>
   );
-}
+});
 
 type Tip = { text: string; top: number; left: number };
 
@@ -383,6 +392,58 @@ function BotChats({
       {present && children()}
     </div>
   );
+}
+
+/** One likely chat across the whole list, including a bot's remembered task.
+ * Resolve it only on entry, so rendering a long list needs no extra lookups. */
+function useChatPreview(selection: SelectionModel, hidden: boolean) {
+  const { prefetchTask } = useBridge();
+  const preview = useRef<{ row: HTMLElement; release: () => void } | null>(null);
+  const leave = useCallback(() => {
+    preview.current?.release();
+    preview.current = null;
+  }, []);
+  useEffect(() => {
+    if (!prefetchTask) return;
+    window.addEventListener("blur", leave);
+    return () => {
+      window.removeEventListener("blur", leave);
+      leave();
+    };
+  }, [prefetchTask, leave]);
+  // Removing a row (rename, fold or reorder) sends no pointerout.
+  useEffect(() => {
+    const row = preview.current?.row;
+    if (row && (hidden || !row.isConnected || row.closest("[inert]"))) leave();
+  });
+  if (!prefetchTask || hidden) return;
+  const prepare = (event: PointerEvent, delay: number) => {
+    const row = (event.target as Element).closest<HTMLElement>(
+      "button[data-bot], button.task[data-key]",
+    );
+    if (delay && row === preview.current?.row) return;
+    leave();
+    if (!row) return;
+    const { bot, key } = row.dataset;
+    const task = bot ? selection.taskFor(bot)?.key : key;
+    if (task && task !== selection.task?.key)
+      preview.current = { row, release: prefetchTask(task, delay) };
+  };
+  return {
+    onPointerOver(event: PointerEvent) {
+      if (event.pointerType === "mouse" && !event.buttons) prepare(event, 150);
+    },
+    onPointerDownCapture(event: PointerEvent) {
+      if (event.isPrimary && event.button === 0 && !event.ctrlKey) prepare(event, 0);
+    },
+    onPointerOut(event: PointerEvent) {
+      if (event.relatedTarget instanceof Node && preview.current?.row.contains(event.relatedTarget))
+        return;
+      leave();
+    },
+    onPointerCancel: leave,
+    onDragStartCapture: leave,
+  };
 }
 
 function TaskRows({
@@ -1704,6 +1765,7 @@ export const Rail = memo(function Rail({
     },
     onDrop: moveBot,
   });
+  const preview = useChatPreview(selection, settings || !!drag || inert);
   useRowMoves(listRef);
 
   // A second press on the touch control that opened a menu closes it (`toggle`).
@@ -2718,6 +2780,7 @@ export const Rail = memo(function Rail({
         <ul
           className="bot-list"
           data-testid="bot-list"
+          {...preview}
           data-dragging={drag ? "true" : undefined}
           ref={listRef}
           onKeyDown={onListKey}

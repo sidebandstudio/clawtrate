@@ -1,0 +1,195 @@
+// Turns from a call (#3340), end to end on an engine, through the app as it is today: no screen
+// starts a call yet, so the check sends the call's commands as the owner's own app would, and the
+// page shows what came of them. The words said on the call run a real turn of a scripted agent,
+// which is told they were spoken and its reply will be read aloud; the page draws the exchange as
+// plain messages; what the person heard of the cut reply and the call's subject, asked of the
+// agent at hang-up, are kept. A scripted agent and scripted words only: no speech is heard or made.
+//
+// The engine is this file's own, in its process, as e2e-engine/accounts-engine.ts starts one: the
+// shared engine's host speaks only the app's bridge, which has no command for calls yet.
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
+import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
+import {
+  ScriptedAgent,
+  type AgentAdapter,
+  type NameTaskInput,
+  type ScriptStep,
+  type TurnInput,
+} from "../packages/agents/src/index.ts";
+import {
+  createEngineClient,
+  type EngineClient,
+  type EngineSocket,
+} from "../packages/engine-client/src/index.ts";
+import { startEngine } from "../packages/engine/src/index.ts";
+import { SPOKEN_NOTE } from "../packages/engine/src/situation.ts";
+import { AGENTS } from "../packages/engine/src/wire/frames.ts";
+
+const SECRET = "owner-secret-e2e-call-turns-made-up-3d9b";
+const BOT = "Brannock";
+const ASKED = "What's on today?";
+const REPLY = "You have two meetings today, at ten and at three.";
+const SUBJECT = "Today's meetings";
+
+/** An engine of this check's own with a scripted agent of every kind, its owner connected. */
+async function callEngine() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "call-turns-engine-")));
+  const path = join(dir, "path");
+  mkdirSync(path);
+  const given: TurnInput[] = [];
+  const named: NameTaskInput[] = [];
+  const adapter: AgentAdapter = {
+    kind: "scripted",
+    capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
+    look: async () => ({ found: true, signedIn: true }),
+    async nameTask(input) {
+      named.push(input);
+      return SUBJECT;
+    },
+    async openSession(input) {
+      // The call's reply first; any turn after it, a plain "Noted."
+      const turns: ScriptStep[][] = [REPLY, "Noted.", "Noted.", "Noted."].map((words) => [
+        { type: "say" as const, pieces: [words] },
+      ]);
+      const session = await new ScriptedAgent({ turns }).openSession(input);
+      return {
+        subscribe: (listener) => session.subscribe(listener),
+        startTurn(turn) {
+          given.push(turn);
+          return session.startTurn(turn);
+        },
+        steerTurn: (steer) => session.steerTurn(steer),
+        interruptTurn: () => session.interruptTurn(),
+        respond: (answer) => session.respond(answer),
+        close: () => session.close(),
+      };
+    },
+  };
+  const stops: (() => Promise<unknown>)[] = [];
+  const engine = await startEngine({
+    home: join(dir, "engine"),
+    ownerSecret: SECRET,
+    agents: new Map(AGENTS.map((kind) => [kind, adapter])),
+    env: { PATH: path },
+  });
+  stops.push(() => engine.close());
+  const open = (url: string) => new WebSocket(url) as unknown as EngineSocket;
+  const owner = createEngineClient({ credential: SECRET, open }) as EngineClient;
+  stops.unshift(async () => owner.stop());
+  await owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
+  await expect.poll(() => owner.state.connection.status).toBe("connected");
+  return {
+    owner,
+    given,
+    named,
+    /** The page, served by a web host on this engine as its owner's own app. */
+    async openAsOwner(page: Page) {
+      const runtime = (await startHostRuntime({
+        kind: "web",
+        displayName: "Clawtrate Web",
+        version: "0.2.0",
+        engine: { port: engine.port, ownerSecret: SECRET, engineId: engine.engineId, dropped() {} },
+      })) as EngineHostRuntime;
+      stops.unshift(() => runtime.stop());
+      const token = createAccessToken();
+      const host = startWebHost({
+        runtime,
+        staticDir: process.env.CLAWTRATE_E2E_STATIC!,
+        host: "127.0.0.1",
+        port: 0,
+        accessToken: token,
+      });
+      stops.unshift(() => host.close());
+      await new Promise((listening) => host.server.once("listening", listening));
+      const { port } = host.server.address() as AddressInfo;
+      await page.goto(`http://127.0.0.1:${port}/?token=${token}`);
+    },
+    async remove() {
+      for (const stop of stops) await stop().catch(() => {});
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test("#3340: words said on a call run a turn told they were spoken, show as plain messages, and the call keeps what was heard and its subject", async ({
+  page,
+}) => {
+  const engine = await callEngine();
+  try {
+    const { owner } = engine;
+    const made = await owner.command("bot.create", {
+      name: BOT,
+      job: "Keeps the day's plan.",
+      agent: "codex",
+    });
+    const botId = made.made[0]!;
+    await expect.poll(() => owner.bot(botId)?.status, { timeout: 20_000 }).toBe("ready");
+    const taskId = (await owner.command("task.create", { botId, title: "Today" })).made[0]!;
+    const callId = (await owner.command("call.start", { taskId, speech: "local" })).made[0]!;
+    await owner.command("message.send", { taskId, text: ASKED, call: { id: callId } });
+
+    // The turn ran, its agent told the words were spoken and the reply will be read aloud.
+    await expect.poll(() => engine.given.length, { timeout: 20_000 }).toBe(1);
+    expect(engine.given[0]).toMatchObject({ text: ASKED });
+    expect(engine.given[0]!.context).toContain(SPOKEN_NOTE);
+
+    // The app shows the exchange as it shows any: the person's words and the bot's reply.
+    await engine.openAsOwner(page);
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: new RegExp(`^${BOT}(,|$)`) })
+      .click();
+    await page
+      .getByRole("list", { name: `${BOT}'s tasks` })
+      .getByTestId("task")
+      .filter({ hasText: "Today" })
+      .click();
+    const transcript = page.getByTestId("transcript");
+    await expect(transcript.getByText(ASKED, { exact: true })).toHaveCount(1, { timeout: 20_000 });
+    await expect(transcript.getByText(REPLY, { exact: true })).toHaveCount(1, { timeout: 20_000 });
+
+    // The person hung up partway through the reply: what they heard is kept, the reply stays
+    // whole, the call is incomplete, and its subject is asked of the bot's agent.
+    owner.follow(taskId);
+    const replyOf = () =>
+      owner
+        .record(taskId)
+        ?.messages.find((message) => message.role === "bot" && message.text === REPLY);
+    await expect.poll(() => replyOf()?.id, { timeout: 20_000 }).toBeDefined();
+    const reply = replyOf()!;
+    await owner.command("call.heard", { callId, messageId: reply!.id, upTo: 18 });
+    await owner.command("call.end", { callId });
+    await expect.poll(() => engine.named.length, { timeout: 20_000 }).toBe(1);
+    expect(engine.named[0]!.text).toContain(ASKED);
+    expect(engine.named[0]!.text).toContain(REPLY);
+    // The task as the engine serves it, read past its last message: the reply with what was heard
+    // of it, and the call with its subject, incomplete.
+    const served = async () => {
+      const later = (await owner.command("message.send", {
+        taskId,
+        text: "Thanks, in writing",
+      })) as { made: string[] };
+      return later.made[0]!;
+    };
+    const typed = await served();
+    const read = async () =>
+      (await owner.read("task.history", { taskId, before: typed })) as {
+        messages: { id: string; text: string; heardUpTo?: number }[];
+        calls: { subject: string | null; incomplete: boolean }[];
+      };
+    await expect
+      .poll(async () => (await read()).calls[0] ?? null, { timeout: 20_000 })
+      .toMatchObject({ subject: SUBJECT, incomplete: true });
+    const kept = (await read()).messages.find((message) => message.id === reply.id);
+    expect(kept).toMatchObject({ text: REPLY, heardUpTo: 18 });
+    // The page still shows the reply once, whole: nothing of the call changes what it draws.
+    await expect(transcript.getByText(REPLY, { exact: true })).toHaveCount(1);
+  } finally {
+    await engine.remove();
+  }
+});
