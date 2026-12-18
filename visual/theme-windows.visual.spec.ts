@@ -254,6 +254,12 @@ test.describe("F-786: two windows on one device", () => {
     await act(page, "Sky 1", "Duplicate");
     await expect(settings.locator(".ap-notice")).toHaveText(`Couldn't save Sky 1 copy: ${limit}`);
     await act(page, "Sky 1", "Delete theme");
+    // The delete's notice times out by itself (#3360). The pointer rests on it, as a person's
+    // would, which holds it while the other window loads and changes the gallery (#3389).
+    const removed = settings.locator(".ap-notice").filter({ hasText: "Removed Sky 1" });
+    const undo = removed.getByRole("button", { name: "Undo" });
+    await expect(undo).toBeVisible();
+    await removed.hover();
     await expect(count).toHaveText("199 saved");
     const other = await page.context().newPage();
     await openFixture(other, SCENE);
@@ -261,13 +267,24 @@ test.describe("F-786: two windows on one device", () => {
     await act(other, "Sky 2", "Duplicate");
     await expect(count).toHaveText("200 saved");
     await other.close();
-    const undo = settings.locator(".ap-notice").getByRole("button", { name: "Undo" });
     await undo.click();
     const blocked = settings
       .locator(".ap-notice")
       .filter({ hasText: `Couldn't bring back Sky 1: ${limit}` });
     await expect(blocked).toBeVisible();
-    await act(page, "Sky 3", "Delete theme");
+    // The refused Undo's notice times out too: the pointer holds it, and Sky 3 is deleted from
+    // the keyboard so the pointer stays.
+    await blocked.hover();
+    await settings.getByRole("button", { name: "Options for Sky 3", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    const remove = page.getByRole("menuitem", { name: "Delete theme", exact: true });
+    await remove.focus();
+    await page.keyboard.press("Enter");
+    await expect(settings.getByRole("button", { name: "Use Sky 3", exact: true })).toHaveCount(0);
+    // Sky 3's notice joins below and moves the blocked one up from under the pointer: once it is
+    // drawn, the pointer rests on the blocked one again.
+    await expect(settings.locator(".ap-notice").filter({ hasText: "Removed Sky 3" })).toBeVisible();
+    await blocked.hover();
     await blocked.getByRole("button", { name: "Undo" }).click();
     await expect(settings.getByRole("button", { name: "Use Sky 1", exact: true })).toBeVisible();
     await expect(count).toHaveText("200 saved");
