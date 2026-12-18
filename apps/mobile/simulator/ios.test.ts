@@ -2341,8 +2341,9 @@ describe("the iOS app", () => {
   async function tapFastSwitch(id: string) {
     const boxes = (await layout()).get(id);
     expect(boxes).toHaveLength(1);
-    const { x1, y1, x2, y2 } = boxes![0]!;
-    return tap({ point: `${Math.round((x1 + x2) / 2)},${Math.round((y1 + y2) / 2)}` });
+    const { x2, y1, y2 } = boxes![0]!;
+    // The switch ends its box: a switch's own box, or a system toggle's whole row.
+    return tap({ point: `${Math.round(x2 - 25)},${Math.round((y1 + y2) / 2)}` });
   }
 
   it(
@@ -3356,7 +3357,7 @@ describe("the iOS app", () => {
             ]);
           },
         });
-        const effort = { id: "profile-effort-value" };
+        const effort = { id: "profile-effort" };
         await steps("value-bot-profile", [
           tap({ id: "back", text: "Back to chat" }),
           waitFor({ id: "title-pill", text: "Mallow" }),
@@ -8017,9 +8018,11 @@ describe("the iOS app", () => {
       expect(await kept()).toEqual({ model: "garden-large", effort: null, fast: false });
       const fast = { id: "bot-fast-mode" };
       const cost = { id: "bot-fast-mode-line", text: lit(FAST_MODE_COST) };
-      const value = (text: string) => ({ id: "profile-effort-value", text });
+      // The system's menu reads as one button: its name, then the level that is set.
+      const value = (text: string) => ({ id: "profile-effort", text: `Effort, ${text}` });
       const change = { id: "profile-effort" };
-      const high = { id: "profile-effort-choice", text: "High" };
+      // The menu's items carry no id: each is its level's word.
+      const high = "High";
       const openProfile: Step[] = [
         waitFor({ id: "home" }, 120_000),
         homeRow({ id: `bot-${thyme}` }),
@@ -8041,7 +8044,7 @@ describe("the iOS app", () => {
           scrollTo(value("Medium"), "DOWN", SETTINGS_SCROLL_MS),
           waitFor(change, 30_000),
           tap(change),
-          { scrollUntilVisible: { element: high, direction: "DOWN", centerElement: true } },
+          waitFor(high),
           still,
         ]);
         await shoot("engine-effort-choices", "dark");
@@ -8279,7 +8282,8 @@ describe("the iOS app", () => {
       // The task runs on its bot's: the agent's default, which runs fast.
       expect(await kept()).toEqual({ model: null, effort: null, fast: null });
       const toggle = { id: "task-fast-mode" };
-      const line = { id: "task-fast-mode-line", text: lit(`Set for this task. ${FAST_MODE_COST}`) };
+      // The switch's line is its section's footer, which carries no id: found by its words.
+      const line = { text: lit(`Set for this task. ${FAST_MODE_COST}`) };
       const small = { id: "task-model-choice", text: "Garden Small" };
       const toPicker: Step[] = [
         ...chatAction("Task details"),
