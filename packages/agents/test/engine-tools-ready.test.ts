@@ -2,11 +2,13 @@
 // under the engine's tool server's name is up (`engine_tools_ready`), once an agent session, and
 // only for a session the engine gave its tool server. Whether that server is the engine's own is
 // the engine's to know.
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { notificationEffect } from "../src/codex/notifications.ts";
 import type { AgentEvent, Recording } from "../src/index.ts";
-import { open, play, prompts } from "./claude/harness.ts";
+import { claude, open, play, prompts } from "./claude/harness.ts";
 import { loadRecording } from "./recordings.ts";
+
+afterAll(() => claude.remove());
 
 const TOOL_SERVER = { url: "http://127.0.0.1:43111/mcp", bearerToken: "tool-server-token-3c7e21" };
 
