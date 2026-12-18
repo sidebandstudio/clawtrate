@@ -521,14 +521,18 @@ test.describe("the folded skill note's undo and activity", () => {
   }) => {
     await open(page);
     await update(page, { items: mapHistory(PAGE) });
-    const top = await readBack(page);
+    await readBack(page);
+    const read = transcript(page).getByText("Conversation entry 185", { exact: true });
+    const y = (await read.boundingBox())!.y;
+    // The oldest message leaves the top as the note arrives: what is read stays where it was.
     await update(page, {
       items: mapHistory([...PAGE.slice(1), skillNote(true, 5_000)], {
         skillNoteConfirmed: () => true,
       }),
     });
     await expect(jump(page)).toHaveCount(0);
-    expect((await measured(page)).top).toBe(top);
+    await settle(page);
+    expect(Math.abs((await read.boundingBox())!.y - y)).toBeLessThanOrEqual(1);
   });
 
   test("F-560: a bot's message in the note's exact form that names its run is the bot's message", async ({
