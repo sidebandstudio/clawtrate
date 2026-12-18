@@ -157,18 +157,23 @@ describe("the status line", () => {
   });
 
   it.each([true, false])("uses the engine tool's running label with quiet mode %s", (quiet) => {
-    const view = (name: string, engine = true) => {
-      const active = run({ steps: [step(name, {})] });
+    const view = (name: string, engine = true, engineTool?: string) => {
+      const active = run({ steps: [step(name, {}, engineTool ? { engineTool } : {})] });
       return statusLineFor(active, transcript([active]), { ...live, engine, quiet });
     };
-    expect(view("clawtrate: read_task")).toMatchObject({ phrase: "Reading a task", ownTool: true });
-    expect(view("mcp__clawtrate__read_task").phrase).toBe("Reading a task");
-    expect(view("clawtrate: future_tool").phrase).toBe("Using a tool");
+    expect(view("clawtrate: read_task", true, "read_task")).toMatchObject({
+      phrase: "Reading a task",
+      ownTool: true,
+    });
+    expect(view("mcp__clawtrate__read_task", true, "read_task").phrase).toBe("Reading a task");
+    expect(view("clawtrate: future_tool", true, "future_tool").phrase).toBe("Using a tool");
     expect(view("mcp__other__read_task").ownTool).toBeUndefined();
     expect(view("mcp__other__read_task").phrase).toBe(
       quiet ? "Using tools" : "Using mcp other read task",
     );
-    expect(view("clawtrate: read_task", false).phrase).toBe(
+    // The engine's spelling alone, with no record of the call, is any other tool.
+    expect(view("mcp__clawtrate__read_task").ownTool).toBeUndefined();
+    expect(view("clawtrate: read_task", false, "read_task").phrase).toBe(
       quiet ? "Using tools" : "Using clawtrate: read task",
     );
   });

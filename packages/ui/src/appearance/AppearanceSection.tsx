@@ -1,6 +1,7 @@
 // Settings › Appearance: light, dark or the system's, a gallery of themes, and your messages' fill.
 // Everything applies at once and is kept on this device.
 
+import { MOVING_LINES } from "./moving.ts";
 import {
   useCallback,
   useEffect,
@@ -29,7 +30,7 @@ import { downloadBytes } from "../work/download.ts";
 import type { Mode } from "./colour.ts";
 import type { Bubbles } from "./paint.ts";
 import { ThemeDesigner } from "./designer/ThemeDesigner.tsx";
-import { storeHost } from "./designer/store-host.ts";
+import { chooseTheme, DESIGNER_HOST, THEME_DOTS } from "./theme-choice.ts";
 import { Postcard } from "./ScenePreview.tsx";
 import { designerSession } from "./designer/session.ts";
 import { appearanceStore, SESSION_LINE, useAppearance, type ModeChoice } from "./store.ts";
@@ -37,6 +38,7 @@ import { exportTheme, RENDER_ERROR } from "./wallpaper.ts";
 import { themeFileName } from "./theme-file.ts";
 import { ThemeDialog, type ThemeDialogView } from "./ThemeDialog.tsx";
 import { THEMES, type Theme } from "./themes.ts";
+import { useUndoOffer } from "../undo-shortcut.ts";
 import { NOTICE_MS, REFUSED_NOTICE_MS } from "./notice-time.ts";
 import "./appearance.css";
 
@@ -173,7 +175,12 @@ function ThemeMenu({
     const done = await downloadBytes(bridge, themeFileName(theme), new TextEncoder().encode(text));
     if (done)
       onNotice({
-        text: done.ok ? done.announcement : `${done.announcement} ${done.detail ?? ""}`.trim(),
+        text: done.ok
+          ? // A moving wallpaper stays on this device: the file carries its still frame (#3353).
+            theme.wallpaperMotion
+            ? `${done.announcement}. ${MOVING_LINES.exported}`
+            : done.announcement
+          : `${done.announcement} ${done.detail ?? ""}`.trim(),
       });
   };
   const run = (act: () => void) => () => {
@@ -251,7 +258,7 @@ function ThemeMenu({
           const result = store.restoreTheme(undo);
           if (typeof result !== "boolean")
             return onNotice({ text: result.refused, refused: true, undo: restore });
-          if (!result) onNotice(SESSION);
+          onNotice(result ? { text: `${theme.name} restored` } : SESSION);
           haptic("return");
           // The keyboard goes back to the theme it brought back.
           requestAnimationFrame(() =>
@@ -328,12 +335,9 @@ function ThemeCard({
     at.mode === "system" && at.light !== at.dark
       ? (["light", "dark"] as const).find((side) => at[side] === theme.id)
       : undefined;
-  const session = designerSession(useBridge());
+  const bridge = useBridge();
   const apply = (side?: Mode) => {
-    if (!store.chooseTheme(theme.id, side)) onNotice(SESSION);
-    // Park New's draft, but a gallery pick must never interrupt a running design.
-    if (!session.get().asking) session.refine(DESIGNER_HOST);
-    haptic("align");
+    if (!chooseTheme(bridge, theme.id, side)) onNotice(SESSION);
   };
   return (
     <li
@@ -365,7 +369,7 @@ function ThemeCard({
           )}
         </span>
         <span className="ap-inks" aria-hidden="true">
-          {(["sidebar", "canvas", "second", "accent"] as const).map((role) => (
+          {THEME_DOTS.map((role) => (
             <i key={role} style={{ backgroundColor: palette[role] }} />
           ))}
         </span>
@@ -394,6 +398,15 @@ function NoticeLine({
   onDone: (at: number) => void;
 }) {
   const [held, setHeld] = useState(false);
+  /** Undo: cleared first, since what Undo says (that it lasts for this session) is the next notice. */
+  const undoNow = notice.undo
+    ? () => {
+        onDone(notice.at);
+        notice.undo?.();
+      }
+    : null;
+  // Cmd/Ctrl+Z runs it too, while it is shown (#3355).
+  useUndoOffer(undoNow, notice);
   // Hovered or focused it stays; let go, its whole time starts again.
   useEffect(() => {
     if (held) return;
@@ -414,23 +427,13 @@ function NoticeLine({
       {!notice.session && !notice.refused && <CheckIcon />}
       <span>{notice.text}</span>
       {notice.undo && (
-        <button
-          type="button"
-          onClick={() => {
-            // Cleared first: what Undo says (that it lasts for this session) is the next notice.
-            onDone(notice.at);
-            notice.undo?.();
-          }}
-        >
+        <button type="button" onClick={undoNow ?? undefined}>
           Undo
         </button>
       )}
     </div>
   );
 }
-
-/** The theme designer's way to the store. */
-const DESIGNER_HOST = storeHost();
 
 export function AppearanceSection() {
   const { bubbles, sidebarPictures, saved } = useAppearance();

@@ -12,6 +12,7 @@ import {
   interfaceValue,
 } from "./adjust.ts";
 import { appearanceStore, SESSION_LINE } from "./store.ts";
+import { useThemeEditor } from "./theme-choice.ts";
 import {
   DEFAULT_LOOK,
   LAYOUT,
@@ -137,6 +138,7 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
   // A theme gains a layout only when a scene choice changes.
   const presentation = theme.layout || reframed ? layout : undefined;
   const dirty = changedLook(original, look) || reframed;
+  const editor = useThemeEditor(theme.name, () => dirty, close);
   const [canKeep, setCanKeep] = useState(true);
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState(false);
@@ -235,10 +237,12 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
   }
   const problem = error || check?.line || (picture && !image ? IMAGE_FAILURE : "");
   const chooseLook = (next: Look) => {
+    editor.clear();
     setLook(next);
     setError("");
   };
   const chooseLayout = (next: Layout) => {
+    editor.clear();
     setLayout(next);
     setError("");
   };
@@ -367,6 +371,11 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
           )}
         </div>
       </div>
+      {editor.message && (
+        <p className="ap-dim" role="status">
+          {editor.message}
+        </p>
+      )}
       {problem && <p role="alert">{problem}</p>}
       <footer>
         <button

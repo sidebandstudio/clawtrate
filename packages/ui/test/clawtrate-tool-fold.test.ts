@@ -105,6 +105,20 @@ function step(name: string, change: Partial<Step> = {}): Step {
   };
 }
 
+/** A call the engine's record says its handler took, with the title it kept, if any. */
+const ownCall = (tool: string, engineTitle?: string, more: Partial<ActionCall> = {}) =>
+  call(
+    `mcp__clawtrate__${tool}`,
+    {},
+    {
+      engineTool: tool,
+      ...(engineTitle === undefined ? {} : { engineTitle }),
+      ...more,
+    },
+  );
+const ownStep = (tool: string, change: Partial<Step> = {}): Step =>
+  step(`mcp__clawtrate__${tool}`, { engineTool: tool, ...change });
+
 const run = (steps: Step[], change: Partial<Run> = {}): Run =>
   newRun(
     "run-1",
@@ -148,14 +162,16 @@ const text = (node: Node | string): string =>
 
 describe("which runs fold", () => {
   it("a run that called a recognized Clawtrate tool, on the engine, and no other", () => {
-    const render = step("mcp__clawtrate__render_page");
+    const render = ownStep("render_page");
     expect(callsClawtrateTool(run([step("exec"), render]), {}, true)).toBe(true);
     for (const steps of [
       [step("exec", { args: { command: "ls" } })],
-      [step("clawtrate: computer")],
-      [step("mcp__clawtrate__message_bot")],
-      [step("clawtrate: future_tool")],
+      [ownStep("computer")],
+      [ownStep("message_bot")],
+      [ownStep("future_tool")],
       [step("mcp__other__render_page")],
+      // Named as the engine's, but not in its record: an import, or another server.
+      [step("mcp__clawtrate__render_page")],
     ])
       expect(callsClawtrateTool(run(steps), {}, true), steps[0]!.toolName!).toBe(false);
     expect(callsClawtrateTool(run([render]), {}, false)).toBe(false);
@@ -164,8 +180,8 @@ describe("which runs fold", () => {
 
 describe("what stays in view in a folded run", () => {
   const action = (c: ActionCall): FeedEntry<FeedRef> => ({ type: "action", call: c });
-  const read = call("mcp__clawtrate__read_task");
-  const failed = call("mcp__clawtrate__render_page", {}, { isError: true, text: "Script error." });
+  const read = ownCall("read_task");
+  const failed = ownCall("render_page", undefined, { isError: true, text: "Script error." });
   const waiting = call("exec", { command: "rm -rf /srv/cache" }, { status: "waiting", text: null });
   const names = (groups: { type: string; call?: ActionCall }[]) =>
     groups.map((group) => (group.type === "action" ? group.call!.id : group.type));
@@ -180,11 +196,7 @@ describe("what stays in view in a folded run", () => {
   });
 
   it("a failed call the run ended on stays in view with its error; an earlier one folds", () => {
-    const earlier = call(
-      "mcp__clawtrate__render_page",
-      {},
-      { isError: true, text: "Script error." },
-    );
+    const earlier = ownCall("render_page", undefined, { isError: true, text: "Script error." });
     const groups = groupFeed<FeedRef>([action(earlier), action(read), action(failed)], {});
     const ended = quietFeed(groups, false, {}, (each) => each.id === failed.id);
     expect(names(ended.shown)).toEqual([failed.id]);
@@ -195,9 +207,7 @@ describe("what stays in view in a folded run", () => {
 
 describe("the live row of a folded run", () => {
   const bot = { id: "otto", name: "Otto" } as Bot;
-  const active = run([
-    step("mcp__clawtrate__render_page", { status: "running", args: { title: "Tide tables" } }),
-  ]);
+  const active = run([ownStep("render_page", { status: "running", engineTitle: "Tide tables" })]);
   const view = statusLineFor(active, transcript([active]), {
     connected: true,
     interactive: true,
@@ -282,7 +292,7 @@ describe("a folded run's line", () => {
   });
 
   it("of one action is that action's finished row: the mark, its words, then the time", () => {
-    const render = call("mcp__clawtrate__render_page", { title: "Tide tables" });
+    const render = ownCall("render_page", "Tide tables");
     const one = drawn(
       createElement(RunLineView, {
         runId: "run-1",
@@ -326,16 +336,14 @@ describe("the action an opened live row is on", () => {
 
   it("names what it acts on in bold, then one plain sentence", () => {
     const running = { status: "running" as const, text: null, endedAt: null };
-    expect(facts(call("mcp__clawtrate__render_page", { title: "Tide tables" }, running))).toBe(
+    expect(facts(ownCall("render_page", "Tide tables", running))).toBe(
       "Tide tables. Still running.",
     );
-    expect(facts(call("mcp__clawtrate__render_page", {}, running))).toBe(
-      "An HTML page. Still running.",
+    expect(facts(ownCall("render_page", undefined, running))).toBe("An HTML page. Still running.");
+    expect(facts(ownCall("read_task"))).toBe("A task. Done.");
+    expect(facts(ownCall("render_page", undefined, { isError: true, text: "Script error." }))).toBe(
+      "An HTML page. Script error.",
     );
-    expect(facts(call("mcp__clawtrate__read_task"))).toBe("A task. Done.");
-    expect(
-      facts(call("mcp__clawtrate__render_page", {}, { isError: true, text: "Script error." })),
-    ).toBe("An HTML page. Script error.");
   });
 
   it("keeps a command's whole line in bold", () => {

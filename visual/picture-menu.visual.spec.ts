@@ -513,6 +513,7 @@ for (const size of [WIDE, PHONE]) {
       test("#1385: the menu open on a picture in the conversation", async ({ page }) => {
         await open(page, "pictures-sent", theme);
         await drawn(page, MINE);
+        await expect(page.locator(".sent-picture-loading")).toHaveCount(0);
         await page.getByTestId("sent-files").last().scrollIntoViewIfNeeded();
         await page.locator(".sent-picture").getByRole("button", { name: "More" }).click();
         await expect(items(page, MINE)).toHaveText(ALL);
@@ -523,6 +524,7 @@ for (const size of [WIDE, PHONE]) {
       test("#1385: the menu open on the picture in its view", async ({ page }) => {
         await open(page, "pictures-sent", theme);
         await drawn(page, MINE);
+        await expect(page.locator(".sent-picture-loading")).toHaveCount(0);
         await picture(page, MINE).click();
         await viewer(page, MINE).getByRole("button", { name: "More" }).click();
         await expect(items(page, MINE)).toHaveText(ALL.slice(1));
