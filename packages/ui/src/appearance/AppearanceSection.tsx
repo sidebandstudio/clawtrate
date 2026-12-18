@@ -208,6 +208,7 @@ function ThemeMenu({
       label: "Duplicate",
       icon: <CopyIcon />,
       onSelect: run(() => {
+        if (!themePanel.allowsChoice()) return;
         const copy = store.duplicateTheme(theme.id);
         if (!copy) return;
         if ("refused" in copy) return onNotice({ text: copy.refused, refused: true });

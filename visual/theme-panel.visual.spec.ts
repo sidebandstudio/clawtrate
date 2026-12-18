@@ -8,6 +8,7 @@
 import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
+  enableExtended,
   escapeSettings,
   expect,
   openFixture,
@@ -649,4 +650,120 @@ test.describe("theme panel behaviour", () => {
     await expect(list.getByText("Edit the theme in use")).toBeVisible();
     await expect(list.locator("kbd", { hasText: "⇧⌘E" })).toBeVisible();
   });
+});
+
+const paintedChoice = (page: Page) =>
+  page.evaluate(() => ({
+    palette: document.documentElement.dataset.palette,
+    background: getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(),
+    selection: localStorage.getItem("clawtrate.themes"),
+    saved: localStorage.getItem("clawtrate.saved-themes"),
+  }));
+
+async function minimizedDraft(page: Page, background: string) {
+  await openFixture(page, SCENE);
+  const settings = await appearance(page);
+  await settings.getByRole("button", { name: "Add theme" }).click();
+  await panel(page).getByLabel("Theme name").fill("Tide");
+  await panel(page).getByLabel("Background color").fill(background);
+  await minimize(page);
+  const draft = { palette: "preview", background, selection: null, saved: null };
+  await expect.poll(() => paintedChoice(page)).toEqual(draft);
+  return { settings, draft };
+}
+
+for (const size of [
+  { ...WIDE, height: 720 },
+  { ...PHONE, height: 640 },
+]) {
+  test.describe(`minimized draft at ${size.width} × ${size.height}`, () => {
+    test.use(contextFor(size));
+
+    test("#3384: message and sidebar preferences keep the draft painted until Cancel", async ({
+      page,
+    }) => {
+      const { settings, draft } = await minimizedDraft(page, "#203040");
+      const root = page.locator("html");
+      await settings.getByRole("radio", { name: "Neutral" }).click();
+      await expect(root).toHaveAttribute("data-bubbles", "neutral");
+      expect(await paintedChoice(page)).toEqual(draft);
+      await settings
+        .getByRole("radiogroup", { name: "Sidebar pictures" })
+        .getByRole("radio", { name: "Large" })
+        .click();
+      await expect(root).toHaveAttribute("data-sidebar-pictures", "large");
+      expect(await paintedChoice(page)).toEqual(draft);
+      await settings.getByRole("button", { name: "Use Ocean", exact: true }).click();
+      await expect(panel(page).getByRole("status")).toHaveText("Finish editing Tide first.");
+      expect(await paintedChoice(page)).toEqual(draft);
+      await panel(page).getByRole("button", { name: "Cancel" }).click();
+      await expect
+        .poll(() => paintedChoice(page))
+        .toEqual({ ...draft, palette: "clawtrate", background: "#101112" });
+      await expect(root).toHaveAttribute("data-bubbles", "neutral");
+      await expect(root).toHaveAttribute("data-sidebar-pictures", "large");
+    });
+
+    test("#3384: Duplicate leaves a changed draft painted and selects a copy past a clean panel", async ({
+      page,
+    }) => {
+      const { settings, draft } = await minimizedDraft(page, "#234567");
+      const duplicate = async () => {
+        await settings.getByRole("button", { name: "Options for Ocean", exact: true }).click();
+        await page.getByRole("menuitem", { name: "Duplicate" }).click();
+        await expect(page.getByRole("menuitem", { name: "Duplicate" })).toHaveCount(0);
+      };
+      await duplicate();
+      expect(await paintedChoice(page)).toEqual(draft);
+      await expect(panel(page).getByRole("status")).toHaveText("Finish editing Tide first.");
+      await expect(
+        settings.getByRole("button", { name: "Use Ocean copy", exact: true }),
+      ).toHaveCount(0);
+      await panel(page).getByRole("button", { name: "Cancel" }).click();
+      await expect
+        .poll(() => paintedChoice(page))
+        .toEqual({ ...draft, palette: "clawtrate", background: "#101112" });
+      await shortcut(page);
+      await minimize(page);
+      await duplicate();
+      await expect(panel(page)).toHaveCount(0);
+      const copy = settings.getByRole("button", { name: "Use Ocean copy", exact: true });
+      await expect(copy).toHaveAttribute("aria-pressed", "true");
+      const { palette: id, background, selection } = await paintedChoice(page);
+      expect(id).toMatch(/^custom-/);
+      expect(background).toBe("#17212b");
+      expect(JSON.parse(selection!)).toEqual({ light: id, dark: id });
+    });
+  });
+}
+
+test("#3384: Adjust checks for an unfinished draft before opening another editor", async ({
+  page,
+}) => {
+  await enableExtended(page);
+  const { settings, draft } = await minimizedDraft(page, "#234567");
+  const adjust = settings.getByRole("button", { name: "Adjust", exact: true });
+  await adjust.click();
+  await expect(panel(page).getByRole("status")).toHaveText("Finish editing Tide first.");
+  await expect(page.getByRole("dialog", { name: "Adjust theme" })).toHaveCount(0);
+  expect(await paintedChoice(page)).toEqual(draft);
+  await panel(page).getByRole("button", { name: "Cancel" }).click();
+  await shortcut(page);
+  await minimize(page);
+  await adjust.click();
+  await expect(panel(page)).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Adjust theme" })).toBeVisible();
+});
+
+test("#3384: Set wallpaper locally keeps an unfinished edit and its preview", async ({ page }) => {
+  const { settings, draft } = await minimizedDraft(page, "#234567");
+  const picker = page.waitForEvent("filechooser");
+  await settings.getByRole("button", { name: "Attach image" }).click();
+  await (await picker).setFiles("assets/brand/logo.png");
+  const install = settings.getByRole("button", { name: "Set wallpaper locally" });
+  await install.click();
+  await expect(panel(page).getByRole("status")).toHaveText("Finish editing Tide first.");
+  expect(await paintedChoice(page)).toEqual(draft);
+  await panel(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(install).toBeEnabled();
 });

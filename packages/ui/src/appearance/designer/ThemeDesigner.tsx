@@ -2,7 +2,7 @@
 // of the person's own agents, and put in use across the app at once, with Refine, New and Undo.
 // Without the question call, Appearance still offers the local wallpaper picker.
 
-import { useEditingTheme } from "../theme-panel.ts";
+import { themePanel, useEditingTheme } from "../theme-panel.ts";
 import { ImageChoice } from "./ImageChoice.tsx";
 import { imagePlan, imagePreference, rememberImages } from "./image-plan.ts";
 import { painterFor, artworkChoice } from "./illustration.ts";
@@ -341,6 +341,7 @@ function ExtendedSwitch({
             aria-haspopup="dialog"
             disabled={studio.asking}
             onClick={() => {
+              if (!themePanel.allowsChoice()) return;
               setLine("");
               setAdjusting(true);
             }}
