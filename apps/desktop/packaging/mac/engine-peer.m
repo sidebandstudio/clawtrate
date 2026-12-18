@@ -1,5 +1,5 @@
-// A background launch gives the helper its own macOS privacy identity. Pass only the
-// engine's two pipes across that launch, then unlink the one-use rendezvous.
+// Launch the background variant of Clawtrate by path even when the desktop app is open.
+// Pass only the engine's two pipes across that launch, then unlink the one-use rendezvous.
 #import <AppKit/AppKit.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <Security/Security.h>

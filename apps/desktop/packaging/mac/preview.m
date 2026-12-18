@@ -58,12 +58,11 @@ int watchDisplay(CGDirectDisplayID display, BOOL full) {
         SCDisplay *screen = nil;
         for (SCDisplay *item in content.displays) if (item.displayID == display) screen = item;
         if (!screen || !screen.width || !screen.height || unavailable(display)) exit(1);
-        // Keep the viewer out of its own picture, even when it opens over the desktop.
+        // Only the embedded viewer sits on this display. A paired viewer must see every
+        // window that can receive its click, including the desktop app if it is open.
         NSMutableArray *excluded = [NSMutableArray array];
+#ifndef ENGINE_HOST
         for (SCRunningApplication *app in content.applications)
-#ifdef ENGINE_HOST
-            if ([app.bundleIdentifier isEqualToString:@APP_ID]) [excluded addObject:app];
-#else
             if (app.processID == parent) [excluded addObject:app];
 #endif
         SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:screen
