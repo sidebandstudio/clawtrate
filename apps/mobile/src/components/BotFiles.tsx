@@ -19,6 +19,7 @@ import { createViewer } from "../host/share.ts";
 import {
   BOT_FILE_WORDS as W,
   botFileView,
+  formatWord,
   isInteractivePage,
   type BotFilePhase,
 } from "../presentation/bot-files.ts";
@@ -40,45 +41,11 @@ import { Button, Txt } from "./ui.tsx";
 
 const InteractivePage = lazy(() => import("./InteractivePage.tsx"));
 
-function BotFile({
-  taskKey,
-  file,
-  drawnOn,
-  canLoad,
-  onScreen,
-  fill,
-  onOpen,
-}: {
-  taskKey: string;
-  file: ChatFile;
-  drawnOn: ShownStamp;
-  canLoad: boolean;
-  onScreen: boolean;
-  fill: boolean;
-  onOpen?: ((file: Attachment) => void) | undefined;
-}) {
-  const { send, client, shareFile, previews, redact, engine } = useRuntime();
-  const { c } = useTheme();
-  const [phase, setPhase] = useState<BotFilePhase>({ status: "ready" });
-  // A row that has left the screen reads nothing more and opens no sheet. It is marked gone in
-  // the commit that removes it (a layout effect's cleanup runs then, not after paint), and that
-  // reaches a share waiting to be presented at once (`host/share.ts`).
-  const viewer = useRef(createViewer());
-  useLayoutEffect(() => {
-    if (viewer.current.gone()) viewer.current = createViewer();
-    const shown = viewer.current;
-    return () => shown.leave();
-  }, []);
-  const activePreview = useRef<ReturnType<typeof createViewer> | null>(null);
-  const [previewReading, setPreviewReading] = useState(false);
-  const opener = useRef<ComponentRef<typeof Pressable>>(null);
-  const [previewError, setPreviewError] = useState<{ note: string; retry: boolean } | null>(null);
-  const view = botFileView(file, phase, canLoad, engine);
-  const size = file.sizeBytes === null ? "" : fileSize(file.sizeBytes);
-
+/** A file's thumbnail, read once it is on screen and can be read; null until then. */
+function useThumbnail(file: ChatFile, taskKey: string, drawnOn: ShownStamp, visible: boolean) {
+  const { send, client, previews } = useRuntime();
   const { artifactId, name } = file;
-  const canRead = view.action !== null;
-  const key = thumbnailKey(file, taskKey, drawnOn, onScreen && canRead);
+  const key = thumbnailKey(file, taskKey, drawnOn, visible);
   const thumbnail = useSyncExternalStore(documentThumbnails.subscribe, () =>
     key === null ? null : documentThumbnails.get(key),
   );
@@ -100,9 +67,36 @@ function BotFile({
       visible = false;
     };
   }, [key, artifactId, client, send, drawnOn, taskKey, previews, name]);
+  return thumbnail;
+}
 
-  const preview = () => {
-    if (!canRead || artifactId === null || view.busy || activePreview.current) return;
+/**
+ * Opening a row's files: beside the chat when `onOpen` is given, else read through core and shown
+ * in the native preview, saying why when it can't be.
+ */
+function usePreview(
+  taskKey: string,
+  drawnOn: ShownStamp,
+  onOpen: ((file: Attachment) => void) | undefined,
+) {
+  const { send, client, previews } = useRuntime();
+  // A row that has left the screen reads nothing more and opens no sheet. It is marked gone in
+  // the commit that removes it (a layout effect's cleanup runs then, not after paint), and that
+  // reaches a share waiting to be presented at once (`host/share.ts`).
+  const viewer = useRef(createViewer());
+  useLayoutEffect(() => {
+    if (viewer.current.gone()) viewer.current = createViewer();
+    const shown = viewer.current;
+    return () => shown.leave();
+  }, []);
+  const active = useRef<ReturnType<typeof createViewer> | null>(null);
+  const [reading, setReading] = useState(false);
+  const opener = useRef<ComponentRef<typeof Pressable>>(null);
+  const [error, setError] = useState<{ note: string; retry: boolean } | null>(null);
+
+  const open = (file: ChatFile, onTooLarge?: () => void) => {
+    const { artifactId, name } = file;
+    if (artifactId === null || active.current) return;
     if (onOpen)
       return onOpen({
         source: "attachment",
@@ -115,7 +109,7 @@ function BotFile({
       });
     const row = viewer.current;
     const shown = createViewer();
-    activePreview.current = shown;
+    active.current = shown;
     const stopRow = row.whenGone(shown.leave);
     const source = { getState: client.store.get, subscribe: client.store.subscribe };
     const connection = source.getState().connection;
@@ -124,17 +118,17 @@ function BotFile({
     });
     const fail = (note: string, retry: boolean) => {
       if (shown.gone()) return;
-      setPreviewError({ note, retry });
+      setError({ note, retry });
       AccessibilityInfo.announceForAccessibility(note);
     };
-    setPreviewReading(true);
-    setPreviewError(null);
+    setReading(true);
+    setError(null);
     AccessibilityInfo.announceForAccessibility(W.reading);
     void readBotFile(send, source, drawnOn, taskKey, artifactId, shown.gone)
       .then(async (read) => {
         if (!read || shown.gone()) return;
         if (read.status === "too-large") {
-          setPhase({ status: "too-large" });
+          onTooLarge?.();
           return fail(W.tooLarge, false);
         }
         if (read.status === "failed")
@@ -142,7 +136,7 @@ function BotFile({
             read.retryable ? "Couldn't read this file." : "This file is unavailable.",
             read.retryable,
           );
-        setPreviewReading(false);
+        setReading(false);
         const time = file.sentAt === undefined ? null : `Sent ${stampTime(file.sentAt)}`;
         const end = await previews.open(name, read.bytes, shown, time);
         if (end !== "closed") fail(PREVIEW_WORDS[end], end !== "unsupported");
@@ -153,9 +147,51 @@ function BotFile({
       .finally(() => {
         stopRow();
         stopConnection();
-        activePreview.current = null;
-        if (!row.gone()) setPreviewReading(false);
+        active.current = null;
+        if (!row.gone()) setReading(false);
       });
+  };
+  return { viewer, active, reading, opener, error, setError, open };
+}
+
+function BotFile({
+  taskKey,
+  file,
+  drawnOn,
+  canLoad,
+  onScreen,
+  fill,
+  onOpen,
+}: {
+  taskKey: string;
+  file: ChatFile;
+  drawnOn: ShownStamp;
+  canLoad: boolean;
+  onScreen: boolean;
+  fill: boolean;
+  onOpen?: ((file: Attachment) => void) | undefined;
+}) {
+  const { send, client, shareFile, redact, engine } = useRuntime();
+  const { c } = useTheme();
+  const [phase, setPhase] = useState<BotFilePhase>({ status: "ready" });
+  const {
+    viewer,
+    active: activePreview,
+    reading: previewReading,
+    opener,
+    error: previewError,
+    setError: setPreviewError,
+    open: openFile,
+  } = usePreview(taskKey, drawnOn, onOpen);
+  const view = botFileView(file, phase, canLoad, engine);
+  const size = file.sizeBytes === null ? "" : fileSize(file.sizeBytes);
+
+  const { artifactId } = file;
+  const canRead = view.action !== null;
+  const thumbnail = useThumbnail(file, taskKey, drawnOn, onScreen && canRead);
+
+  const preview = () => {
+    if (canRead && !view.busy) openFile(file, () => setPhase({ status: "too-large" }));
   };
 
   // A link in the bot's reply to this file opens it here, by this same path (`file-links.ts`).
@@ -306,6 +342,143 @@ function BotFile({
           spoken="Try again to open the file"
           testID="bot-file-preview-retry"
           onPress={preview}
+          style={{ minHeight: TOUCH.taskRow }}
+        />
+      )}
+    </View>
+  );
+}
+
+/**
+ * A document the bot sent in several formats, as one row of the task's files, as the desktop
+ * Library draws it: the first format's cover and the document's name, which open that format, then
+ * one chip per format, each opening its own file.
+ */
+export function BotDocument({
+  taskKey,
+  name,
+  files,
+  drawnOn,
+  canLoad,
+  onScreen,
+  onOpen,
+}: {
+  taskKey: string;
+  name: string;
+  /** Its formats, in the order sent: at least two. */
+  files: readonly ChatFile[];
+  drawnOn: ShownStamp;
+  canLoad: boolean;
+  onScreen: boolean;
+  onOpen?: ((file: Attachment) => void) | undefined;
+}) {
+  const { engine } = useRuntime();
+  const { c } = useTheme();
+  const { reading, opener, error, open } = usePreview(taskKey, drawnOn, onOpen);
+  const first = files[0]!;
+  const views = files.map((file) => botFileView(file, { status: "ready" }, canLoad, engine));
+  const canRead = views.map((view) => view.action !== null);
+  const thumbnail = useThumbnail(first, taskKey, drawnOn, onScreen && canRead[0]!);
+  const [tried, setTried] = useState(first);
+  const openFormat = (index: number) => {
+    if (!canRead[index]) return;
+    setTried(files[index]!);
+    open(files[index]!);
+  };
+  // Why none of its formats opens, when none does; else what the last press came to.
+  const note =
+    (reading ? W.reading : error?.note) ?? (canRead.some(Boolean) ? null : views[0]!.note);
+  return (
+    <View
+      testID="bot-document"
+      style={{
+        paddingVertical: 8,
+        paddingHorizontal: 12,
+        gap: 6,
+        borderRadius: S["radius-md"],
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c["bg-inset"],
+      }}
+    >
+      <Pressable
+        ref={opener}
+        testID="bot-document-name"
+        accessible
+        accessibilityRole={canRead[0] ? "button" : undefined}
+        accessibilityHint={canRead[0] ? "Opens a preview" : undefined}
+        accessibilityState={canRead[0] ? { busy: reading } : undefined}
+        accessibilityLabel={[name, note].filter(Boolean).join(". ")}
+        disabled={!canRead[0] || reading}
+        onPress={() => openFormat(0)}
+        style={({ pressed }) => ({
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          minHeight: TOUCH.taskRow,
+          backgroundColor: pressed ? c["bg-selected"] : undefined,
+        })}
+      >
+        {thumbnail ? (
+          <Image
+            testID="bot-file-thumbnail"
+            source={{ uri: thumbnail }}
+            accessible={false}
+            resizeMode="contain"
+            style={{ width: 32, height: 32 }}
+          />
+        ) : (
+          <View style={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}>
+            <FileIcon color={c["text-muted"]} />
+          </View>
+        )}
+        <Txt size={S["text-sm"]} style={{ flexShrink: 1 }}>
+          {name}
+        </Txt>
+      </Pressable>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 6 }}>
+        {files.map((file, index) => (
+          <Pressable
+            key={`${file.artifactId ?? "none"}:${index}`}
+            testID="bot-document-format"
+            accessibilityRole={canRead[index] ? "button" : undefined}
+            accessibilityLabel={
+              canRead[index] ? `Open ${file.name}` : `${file.name}. ${views[index]!.note}`
+            }
+            disabled={!canRead[index] || reading}
+            onPress={() => openFormat(index)}
+            style={({ pressed }) => ({
+              minHeight: TOUCH.taskRow,
+              justifyContent: "center",
+              opacity: pressed ? 0.8 : 1,
+            })}
+          >
+            <View
+              style={{
+                borderRadius: 999,
+                paddingHorizontal: 9,
+                paddingVertical: 2,
+                backgroundColor: c["bg-selected"],
+              }}
+            >
+              <Txt size={S["text-sm"]} weight="medium" numberOfLines={1}>
+                {formatWord(file)}
+              </Txt>
+            </View>
+          </Pressable>
+        ))}
+      </View>
+      {note && (
+        <Txt testID="bot-file-note" size={S["text-sm"]} color="text-muted">
+          {note}
+        </Txt>
+      )}
+      {error?.retry && (
+        <Button
+          label={W.tryAgain}
+          spoken="Try again to open the file"
+          testID="bot-file-preview-retry"
+          onPress={() => open(tried)}
           style={{ minHeight: TOUCH.taskRow }}
         />
       )}

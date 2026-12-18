@@ -567,6 +567,48 @@ test.describe("light and weather", () => {
       await page.emulateMedia({ reducedMotion: "no-preference", contrast: "more" });
       await expect(frame).toBeHidden();
     });
+
+  for (const rate of [6, 30])
+    test(`#3353: hold while Settings or a file in the whole window covers the chat, and move again after, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await start(page);
+      await saveScene(page, [
+        ["Framing", "Left"],
+        ["Atmosphere", "Snow"],
+      ]);
+      await escapeSettings(page);
+      // A file shown in the whole window, over the same chat and its scene.
+      await page.goto(
+        `/?scene=artifact-pane&${OTTO_DISK}&panel=closed&access=admin&engine=on&designer=on&theme=dark`,
+      );
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      const frame = chat(page).locator(".scene-frame");
+      await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+      await expect.poll(async () => summary(await moving(page)).count).toBe(24);
+
+      await page.locator(".bot-file-open").first().click();
+      const reader = page.getByTestId("artifact-reader");
+      await reader.getByRole("button", { name: "Show in the whole window" }).click();
+      await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
+      await expect(frame).not.toHaveAttribute("data-moving");
+      await expect.poll(() => moving(page)).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".shell")).not.toHaveAttribute("data-wide", "true");
+      await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+      await expect.poll(async () => summary(await moving(page)).count).toBe(24);
+
+      // Settings over the chat: held while it stands there, moving again once it closes.
+      await appearance(page);
+      await expect(page.locator(".main-pane")).toHaveAttribute("data-settings", "true");
+      await expect(frame).not.toHaveAttribute("data-moving");
+      await expect.poll(() => moving(page)).toEqual([]);
+      await escapeSettings(page);
+      await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+      await expect.poll(async () => summary(await moving(page)).count).toBe(24);
+    });
 });
 
 test.describe("the message box glow", () => {

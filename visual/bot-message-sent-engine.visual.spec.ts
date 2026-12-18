@@ -77,6 +77,7 @@ function folded(state: ClawtrateState): Transcript {
       kind: "tool_call",
       status: "completed",
       title: "clawtrate: message_bot",
+      engineTool: "message_bot",
       detail: "Marlow: Cleared 41 GB of old build caches.",
       startedTaskId: STARTED,
     }),

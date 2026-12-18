@@ -131,7 +131,7 @@ type RowLine = ActionLine & {
 
 /**
  * Keep the call's detail, status and duration. Only its name, its recorded state and, on a
- * Clawtrate tool row, the title its own arguments or result name give the label.
+ * Clawtrate tool row, the title the engine's record kept for the call give the label.
  */
 function rowLine(call: ActionCall, env: ActionEnv): RowLine {
   const line = lineOf(call, env.ctx);

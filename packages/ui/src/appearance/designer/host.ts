@@ -1,3 +1,4 @@
+import type { MovingRead } from "../moving-read.ts";
 // What the theme designer needs from the appearance store, handed in as a prop. The designer works
 // out no colours and keeps no themes of its own: making six colours into every token, keeping text
 // readable, naming a theme apart from the others, and saving are the store's.
@@ -69,10 +70,14 @@ export interface ThemeDesignerHost {
     saving: () => void,
     source?: Theme,
   ): Promise<ThemeSettings>;
-  /** The picture stays on this device. Commit only while its draft is still current. */
+  /**
+   * The picture stays on this device. Commit only while its draft is still current. With
+   * `moving`, `url` is its still frame and the wallpaper moves (#3353).
+   */
   wallpaper?(
     url: string,
     active: () => boolean,
+    moving?: MovingRead,
   ): Promise<KeptTheme | { refused: string } | undefined>;
   /** The original theme, including any local wallpaper, pinned for this refinement. */
   source?(): Theme;

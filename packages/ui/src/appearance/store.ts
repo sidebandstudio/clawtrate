@@ -421,7 +421,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     void collectPictures(() => {
       const used = new Set<string>();
       for (const theme of [...stored().saved, ...read().saved])
-        if (theme.wallpaper) used.add(theme.wallpaper);
+        for (const id of [theme.wallpaper, theme.wallpaperMotion]) if (id) used.add(id);
       return used;
     }).catch(() => {}); // Colours still work when this device cannot open picture storage.
   }

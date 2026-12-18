@@ -2320,6 +2320,47 @@ describe("Studio references", () => {
     { preview: "full", wire: "first" },
     { preview: "second full", wire: "second" },
   ];
+  const loop = {
+    preview: "frame",
+    wire: "frame",
+    wallpaper: "poster",
+    moving: {
+      kind: "video" as const,
+      clip: new Blob(["loop"]),
+      poster: "poster",
+      pixels: new Uint8ClampedArray(),
+    },
+  };
+
+  for (const outcome of ["kept", "saved"] as const) {
+    it(`#3353: a typed request keeps the local loop after the theme is ${outcome}`, async () => {
+      const { store } = realStore();
+      const { bridge, sent, answer } = heldBridge();
+      const session = createDesignerSession(bridge);
+      session.attach([loop]);
+      session.type("cooler accents");
+      const asking = session.ask(storeHost(store), choice);
+      expect(sent[0]).toMatchObject({ type: "askAgent", prompt: "cooler accents" });
+      expect(sent[0]).not.toHaveProperty("images");
+      if (outcome === "saved") store.chooseTheme("ocean");
+      answer({ answer: MIDNIGHT });
+      expect(await asking).toHaveProperty(outcome);
+      expect(session.get()).toMatchObject({ question: "", references: [loop] });
+    });
+  }
+
+  it("#3353: a successful request clears sent pictures and keeps only the local loop", async () => {
+    const { bridge, sent, answer } = heldBridge();
+    const session = createDesignerSession(bridge);
+    session.attach([loop, ...references]);
+    session.type("cooler accents");
+    const asking = session.ask(fakeHost().host, choice);
+    expect(sent[0]).toMatchObject({ images: ["first", "second"] });
+    answer({ answer: MIDNIGHT });
+    await asking;
+    expect(session.get()).toMatchObject({ question: "", references: [loop] });
+  });
+
   it("Surprise me leaves a half typed question or an attached picture alone and asks nothing", async () => {
     const { bridge, sent } = heldBridge();
     const { host } = fakeHost();
