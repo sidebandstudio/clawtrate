@@ -2889,7 +2889,12 @@ export const Rail = memo(function Rail({
           data-variant="quiet"
           aria-label="Settings"
           title={`Settings (${settingsKeys})`}
-          onClick={() => onOpenSettings()}
+          onClick={(event) => {
+            // The gear is what opened Settings, so focus returns to it as Settings closes (#3249),
+            // also where a press doesn't focus the button it presses (Safari).
+            event.currentTarget.focus();
+            onOpenSettings();
+          }}
         >
           <GearIcon />
         </button>

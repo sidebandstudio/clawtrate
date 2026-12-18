@@ -333,8 +333,13 @@ test("the focused message box keeps its ring under Etched and Luminous edges", a
   await press(page, "Save copy");
   await escapeSettings(page);
   const box = chat(page).locator(".composer-box");
+  const input = chat(page).locator(".composer-input");
+  // Settings, opened with nothing focused, gives focus to the message field as it closes (#3249).
+  await expect(input).toBeFocused();
+  await expect(box).toHaveCSS("box-shadow", /0px 0px 0px 2px inset/);
+  await input.blur();
   await expect(box).toHaveCSS("box-shadow", /0px 2px 23px/);
-  await chat(page).locator(".composer-input").focus();
+  await input.focus();
   await expect(box).toHaveCSS("box-shadow", /0px 0px 0px 2px inset/);
 });
 
@@ -680,9 +685,14 @@ test.describe("the message box glow", () => {
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate });
       const input = chat(page).locator(".composer-input");
-      const glow = () =>
-        page.evaluate(() =>
-          document.getAnimations().flatMap((animation) => {
+      /**
+       * The message box's glow animations, as the page has them now; with `focus`, the field is
+       * focused in the same step, so no round trip sits between the focus and the sample.
+       */
+      const glow = (focus = false) =>
+        input.evaluate((field, focus) => {
+          if (focus) (field as HTMLElement).focus();
+          return document.getAnimations().flatMap((animation) => {
             const effect = animation.effect as KeyframeEffect | null;
             if (effect?.pseudoElement !== "::after") return [];
             if (!effect.target?.classList.contains("composer-box")) return [];
@@ -694,10 +704,14 @@ test.describe("the message box glow", () => {
                 frames: effect.getKeyframes().map((frame) => Object.keys(frame).sort()),
               },
             ];
-          }),
-        );
-      await input.focus();
-      expect(await glow()).toEqual([
+          });
+        }, focus);
+      // Leaving Settings already gave the field focus (#3249), and its glow has faded in: start
+      // from a blurred field with no glow moving.
+      await expect(input).toBeFocused();
+      await input.blur();
+      await finishGlow(page);
+      expect(await glow(true)).toEqual([
         {
           property: "opacity",
           duration: 400,
