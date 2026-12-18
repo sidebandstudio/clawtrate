@@ -1,6 +1,7 @@
 // A task's turns as the runs its conversation draws, and each turn's work items as its steps.
 import {
   BOT_MESSAGE_TOOL,
+  engineRowTitle,
   MAX_STEP_PATHS,
   type CardCloseReason,
   type ClosedCard,
@@ -116,6 +117,7 @@ export function stepOf(
       ? callOf(item)
       : { toolName: BOT_MESSAGE_TOOL, args: { label: messaged.name } };
   const started = messaged?.taskId ?? startedTask;
+  const engineTitle = item.engineTitle === undefined ? null : engineRowTitle(item.engineTitle);
   return {
     id: `${reasoning ? "reasoning" : "tool"}:${item.id}`,
     kind: reasoning ? "reasoning" : "tool",
@@ -160,6 +162,10 @@ export function stepOf(
           },
         }),
     ...(startedTask === null ? {} : { startedTask }),
+    // Only the engine's record says a call was its own: the fold kept it as the engine sent it.
+    // Its title as the row shows it, which keeps the step within its bound.
+    ...(item.engineTool === undefined ? {} : { engineTool: item.engineTool }),
+    ...(engineTitle === null ? {} : { engineTitle }),
     ...(item.kind === "command" ? { commandBearing: true } : {}),
     ...filesOf(item),
   };

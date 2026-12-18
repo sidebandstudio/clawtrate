@@ -270,6 +270,8 @@ export function callFromStep(
     partial: open || unended ? (step.output?.text ?? null) : null,
     runStopped: run.state === "stopped" || run.state === "cancelled",
     ...(step.gatewayTitle ? { gatewayTitle: step.gatewayTitle } : {}),
+    ...(step.engineTool === undefined ? {} : { engineTool: step.engineTool }),
+    ...(step.engineTitle === undefined ? {} : { engineTitle: step.engineTitle }),
   };
 }
 

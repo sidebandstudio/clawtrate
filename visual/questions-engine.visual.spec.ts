@@ -122,6 +122,7 @@ function folded(scene: Scene): Transcript {
             kind: "tool_call",
             status,
             title: "clawtrate: message_bot",
+            engineTool: "message_bot",
             startedTaskId: "p2",
             messagedBotId: "pip",
           }),
