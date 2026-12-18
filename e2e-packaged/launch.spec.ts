@@ -261,21 +261,21 @@ test("opens dark, with no theme chosen yet", async () => {
   expect(theme).toEqual({ stored: null, attribute: "dark", scheme: "dark", ground: "#101112" });
 });
 
-test("makes a bot, gets its reply and makes a task on its engine, from its window", async () => {
-  // A launch check isn't a person's own launch: its engine has the scripted agent, never a real
-  // one. The bot is made as New bot sends it, over the window's own bridge.
-  const send = (command: object) =>
-    page.evaluate(
-      (sent) =>
-        (
-          window as unknown as { clawtrateHost: { send(command: object): Promise<unknown> } }
-        ).clawtrateHost.send(sent),
-      command,
-    );
+const send = (command: object) =>
+  page.evaluate(
+    (sent) =>
+      (
+        window as unknown as { clawtrateHost: { send(command: object): Promise<unknown> } }
+      ).clawtrateHost.send(sent),
+    command,
+  );
+
+// The launch check runs the scripted agent. Make each bot over the window's own bridge.
+async function createBot(name: string) {
   const { gatewayId, target } = (await hello()).state.connection;
   const { botId } = (await send({
     type: "createBot",
-    name: "Juniper",
+    name,
     avatar: null,
     account: null,
     provider: "codex",
@@ -284,6 +284,11 @@ test("makes a bot, gets its reply and makes a task on its engine, from its windo
     job: "Keeps the launch check company.",
     stamp: { gatewayId, target },
   })) as { botId: string };
+  return botId;
+}
+
+test("makes a bot, gets its reply and makes a task on its engine, from its window", async () => {
+  const botId = await createBot("Juniper");
   const bot = page.getByTestId("bot-list").getByRole("button", { name: /^Juniper(,|$)/ });
   await expect(bot).toBeVisible({ timeout: 20_000 });
   // A whole turn: a message typed into its main task, and the scripted agent's reply.
@@ -309,6 +314,72 @@ test("makes a bot, gets its reply and makes a task on its engine, from its windo
   await expect
     .poll(async () => (await hello()).state.tasksByBot[botId]?.map((task) => task.key) ?? [])
     .toContain(key);
+});
+
+test("#3461: resting on a task prepares it without marking it read, leaving releases just that preview", async () => {
+  const row = page.getByTestId("task").filter({ hasText: "Launch check" });
+  const key = await row.getAttribute("data-key");
+  expect(key).toBeTruthy();
+  const { gatewayId, target } = (await hello()).state.connection;
+  await send({ type: "markTask", key, unread: true, opened: false, stamp: { gatewayId, target } });
+  const unread = async () =>
+    Object.values((await hello()).state.tasksByBot)
+      .flat()
+      .find((task) => task.key === key)?.unread;
+  await expect.poll(unread).toBe(true);
+  const status = async () => (await hello()).state.transcripts[key!]?.status;
+  await expect.poll(status).toBeUndefined();
+  await row.hover();
+  await expect.poll(status).toBe("ready");
+  await expect(row).not.toHaveAttribute("aria-current", "true");
+  const answer = page
+    .getByTestId("transcript")
+    .getByText("Hello from the scripted bot.", { exact: true });
+  await expect(answer).toBeVisible();
+  await page.getByTestId("composer-input").hover();
+  await expect.poll(status).toBeUndefined();
+  expect(await unread()).toBe(true);
+  await expect(answer).toBeVisible();
+});
+
+test("#3461: reloading after a hover releases the preview and restores the selected task", async () => {
+  const row = page.getByTestId("task").filter({ hasText: "Launch check" });
+  const key = (await row.getAttribute("data-key"))!;
+  const status = async () => (await hello()).state.transcripts[key]?.status;
+  await row.hover();
+  await expect.poll(status).toBe("ready");
+  await page.getByTestId("composer-input").hover();
+  await page.reload();
+  await expect(
+    page.getByTestId("transcript").getByText("Hello from the scripted bot."),
+  ).toBeVisible();
+  await expect.poll(status).toBeUndefined();
+});
+
+test("#3461: resting on a bot prepares the chat it will resume without switching bots", async () => {
+  const botId = await createBot("Willow");
+  const { key } = (await send({ type: "newTask", botId, label: "Reading list" })) as {
+    key: string;
+  };
+  const willow = page.getByTestId("bot").filter({ hasText: "Willow" });
+  const juniper = page.getByTestId("bot").filter({ hasText: "Juniper" });
+  const chat = page.getByTestId("task").filter({ hasText: "Reading list" });
+  const status = async () => (await hello()).state.transcripts[key]?.status;
+  await willow.click();
+  await chat.click();
+  await expect(chat).toHaveAttribute("aria-current", "true");
+  await expect.poll(status).toBe("ready");
+  await juniper.click();
+  await expect.poll(status).toBeUndefined();
+  await willow.hover();
+  await expect.poll(status).toBe("ready");
+  await expect(juniper).toHaveAttribute("aria-current", "true");
+  await willow.click();
+  await expect(chat).toHaveAttribute("aria-current", "true");
+  await page.getByTestId("composer-input").hover();
+  await expect.poll(status).toBe("ready");
+  await juniper.click();
+  await expect.poll(status).toBeUndefined();
 });
 
 test("F-307: a PDF the bot hands over is drawn in the Work pane of the built window", async () => {
@@ -616,8 +687,8 @@ test("stays on its own content", async () => {
       botsStill: bots() === shown,
     };
   });
-  // The bot made above is still shown.
-  expect(result).toEqual({ windowRefused: true, stayed: true, shown: 1, botsStill: true });
+  // Both bots made above are still shown.
+  expect(result).toEqual({ windowRefused: true, stayed: true, shown: 2, botsStill: true });
   expect(browser.contexts().flatMap((context) => context.pages())).toHaveLength(1);
 });
 

@@ -498,7 +498,14 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     // and never this computer's own engine's.
     const live = using() ? client!.state : other?.state;
     if (!live || live.connection.gatewayId === other?.here) return;
-    views.keep(pairing, live, selected, places, opened);
+    // A preview shares the live transcripts. Only a chat a window actually shows
+    // can replace its saved text and reading place, even if a preview stays open.
+    const transcripts: ClawtrateState["transcripts"] = {};
+    for (const { reading } of sessions) {
+      if (reading !== null && live.transcripts[reading])
+        transcripts[reading] = live.transcripts[reading];
+    }
+    views.keep(pairing, { ...live, transcripts }, selected, places, opened);
   };
   const store: Store<ClawtrateState> = createStore(shown());
   const refresh = () => {
@@ -533,11 +540,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   };
 
   /** Each window's session, moved on a switch. On the machine, Try now reconnects at once. */
-  const sessions = new Set<{
+  type WindowView = {
     inner: BridgeSession;
     policy: BridgePolicy;
     recovery: StartRecovery;
-  }>();
+    reading: string | null;
+  };
+  const sessions = new Set<WindowView>();
   const sessionOf = (policy: BridgePolicy, recovery: StartRecovery): BridgeSession => {
     if (!using()) return computers.session(policy, recovery);
     const session = windowSession(client!, policy, false, undefined, recovery);
@@ -554,6 +563,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const switched = (reopen = false) => {
     for (const held of sessions) {
       const open = reopen ? [...held.inner.openTasks()] : [];
+      if (!reopen) held.reading = null;
       held.inner.dispose();
       held.inner = sessionOf(held.policy, held.recovery);
       for (const key of open) void held.inner.apply({ type: "openSession", key }).catch(() => {});
@@ -1120,7 +1130,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     info: computers.info,
     policy: computers.policy,
     session(policy, recovery = createStartRecovery()) {
-      const held = { inner: sessionOf(policy, recovery), policy, recovery };
+      const held: WindowView = {
+        inner: sessionOf(policy, recovery),
+        policy,
+        recovery,
+        reading: null,
+      };
       sessions.add(held);
       return {
         apply: (command) => {
@@ -1131,10 +1146,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             keepViews();
             return Promise.resolve(undefined as never);
           }
-          // The task opened last is the one the view keeps as open.
-          // The task a window opened last is the one the view keeps as open; a preview (Search's)
-          // is never it. Another task open now: the one the view kept no longer holds the window.
+          // Each window shows one task. The last one opened across the windows is
+          // the one to restore. A sidebar or Search preview changes neither.
           if (command.type === "openSession" && command.preview !== true) {
+            held.reading = command.key;
             selected = command.key;
             keepViews(command.key);
             store.set(shown());
@@ -1144,10 +1159,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           // A task no window has open any more holds nothing: no view waits on it.
           return done.then((result) => {
             const { key } = command;
-            if (
-              selected === key &&
-              ![...sessions].some((each) => each.inner.openTasks().has(key))
-            ) {
+            if (held.reading === key && !held.inner.openTasks().has(key)) held.reading = null;
+            if (selected === key && ![...sessions].some((each) => each.reading === key)) {
               selected = null;
               store.set(shown());
             }

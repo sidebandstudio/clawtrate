@@ -881,7 +881,10 @@ test.describe("moving wallpaper behaviour", () => {
       await expect(html).toHaveAttribute("data-scene-frame", "full");
       await slowed(page, rate, async () => {
         await held(page);
-        expect((await video(page)).time).toBeGreaterThanOrEqual(was);
+        // A seek can truncate a fractional microsecond when the same time
+        // goes back through the media clock (1.008700 s comes back as 1.008699).
+        const micros = (seconds: number) => Math.round(seconds * 1_000_000);
+        expect(micros((await video(page)).time)).toBeGreaterThanOrEqual(micros(was) - 1);
       });
     });
 

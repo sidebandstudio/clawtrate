@@ -1,47 +1,10 @@
 // The record of the app's stylesheets, read from the real CSSOM of the chat scene, names the theme
-// color that paints the sidebar, your message and the task's faint context line (#3362). Nothing is
-// drawn yet: the theme editor's Inspect will be built on this. As a check that the cascade was
+// color that paints the sidebar, your message and the task's faint context line (#3362). As a check that the cascade was
 // read right, each named color's value now is the color the browser computed for the part.
-import { readFileSync } from "node:fs";
-import { stripTypeScriptTypes } from "node:module";
+import { withRecord, type ColorRecord } from "./color-record.ts";
 import { test, type Locator, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES, THEMES } from "./fixture.ts";
 import { onEngine } from "./routines-helpers.ts";
-
-/** The table, the record, the resolver and its DOM adapter, as one script for the page. */
-const SOURCE = ["paint-tokens.ts", "inspect/record.ts", "inspect/resolve.ts", "inspect/elements.ts"]
-  .map((path) =>
-    stripTypeScriptTypes(
-      readFileSync(new URL(`../packages/ui/src/appearance/${path}`, import.meta.url), "utf8"),
-    )
-      .replaceAll(/^import\s[^;]*;$/gm, "")
-      .replaceAll(/^export /gm, ""),
-  )
-  .join("\n");
-
-/** What the page holds on `window.colorRecord` (resolve.ts). */
-type ColorRecord = {
-  record: unknown;
-  elements: unknown;
-  resolve: {
-    paintOf(
-      element: Element,
-      property: string,
-    ): { kind: "token"; token: string } | { kind: "fixed" | "none" };
-  };
-  usesOf(record: unknown, elements: unknown, token: string): { element: Element; box: Box }[];
-};
-type Box = { x: number; y: number; width: number; height: number };
-
-/** Puts the record of the page now on `window.colorRecord`; evaluated, as the page's CSP allows. */
-async function withRecord(page: Page) {
-  await page.evaluate(`(() => {
-    ${SOURCE}
-    const record = readRecord(document);
-    const elements = domElements(document);
-    window.colorRecord = { record, elements, resolve: resolver(record, elements), usesOf };
-  })()`);
-}
 
 /**
  * The theme color that paints `property` of the part (or "fixed" or "none"), the color the browser
@@ -171,6 +134,58 @@ test.describe("the color record's reading of the page", () => {
       "dark",
     ),
   );
+
+  for (const [name, list, content, edge] of [
+    ["left-padded Markdown list", "padding-left:32px", "normal", "left"],
+    ["right-padded RTL list", "direction:rtl;padding-right:32px", "normal", "right"],
+    ["RTL list with unequal padding", "direction:rtl;padding:0 32px 0 8px", "normal", "right"],
+    ["margin-indented list", "margin-left:32px", "normal", "left"],
+    ["explicit marker without a list style", "padding-left:32px;list-style:none", '"X "', "left"],
+    ["suppressed decimal marker", "padding-left:32px", "none", null],
+    ["empty decimal marker", "padding-left:32px", '""', null],
+    ["blank decimal marker", "padding-left:32px", '" "', null],
+    ["unstyled list with a gutter", "padding-left:32px;list-style:none", "normal", null],
+    ["task list without bullets", "list-style:none", "normal", null],
+  ] as const) {
+    test(`#3457: ${name} reports only the visible marker gutter`, async ({ page }) => {
+      await page.setContent(`<style>
+        :root { --text-faint: red; }
+        ol { margin:0; padding:0; font: 20px/28px sans-serif; ${list} }
+        li::marker { color: var(--text-faint); content: ${content} }
+      </style><ol><li>First line<br>Second line</li></ol>`);
+      await withRecord(page);
+      const { block, box } = await usesOf(page.locator("li"), "--text-faint");
+      expect(box).toEqual(
+        edge
+          ? {
+              x: edge === "right" ? block.x + block.width : block.x - 32,
+              y: block.y,
+              width: 32,
+              height: 28,
+            }
+          : null,
+      );
+    });
+  }
+
+  test("#3457: an outside list marker occupies the first line's gutter only while visible", async ({
+    page,
+  }) => {
+    await page.setContent(`<style>
+      :root { --text-faint: #888; }
+      ol { padding-left: 32px; line-height: 24px; }
+      li::marker { color: var(--text-faint); }
+    </style><ol><li>One<br>Two</li></ol>`);
+    await withRecord(page);
+    const item = page.locator("li");
+    const { block, box } = await usesOf(item, "--text-faint");
+    expect(box).toEqual({ x: block.x - 32, y: block.y, width: 32, height: 24 });
+    await item.evaluate((e) => (e.style.listStyleType = "none"));
+    expect((await usesOf(item, "--text-faint")).box).toBeNull();
+    await item.evaluate((e) => (e.style.cssText = "margin-left: -32px"));
+    await page.locator("ol").evaluate((e) => (e.style.overflow = "hidden"));
+    expect((await usesOf(item, "--text-faint")).box).toBeNull();
+  });
 
   test("#3362: counts a tab's underline only while it is painted: not at no opacity, nor hidden", async ({
     page,
