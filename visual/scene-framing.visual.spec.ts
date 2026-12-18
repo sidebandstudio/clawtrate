@@ -784,39 +784,59 @@ test.describe("light and weather", () => {
       test(`the mask follows the sidebar, the work pane and the window`, async ({ page }) => {
         if (rate === 30) test.slow();
         const frame = await lit(page);
-        // Each change, the mask's edge read against the column's own boxes until they agree.
-        const follows = (width: (chat: number) => boolean) =>
+        // Each change: wait in the page, with no limit but the test's own, for the chat to reach
+        // its new width and keep it for a frame (the sidebar's fold eases), then read the mask
+        // against the column's own boxes once, exactly.
+        const follows = (least: number, most: number) =>
           slowed(page, rate, async () => {
-            await expect
-              .poll(async () => {
-                const shape = await besideTheColumn(page);
-                return {
-                  width: width(shape.width),
-                  edges: shape.edges,
-                  textClear: shape.textClear,
-                  controlsClear: shape.controlsClear,
-                  even:
-                    shape.room[0] === shape.room[1] &&
-                    shape.clear === Math.max(0, shape.room[0]! - 25),
-                };
-              })
-              .toEqual({
-                width: true,
-                edges: [true, true],
-                textClear: true,
-                controlsClear: true,
-                even: true,
-              });
+            await page.waitForFunction(
+              ([least, most]) =>
+                new Promise<boolean>((resolve) => {
+                  const width = () =>
+                    document.querySelector(".conversation .scene-frame")?.getBoundingClientRect()
+                      .width ?? 0;
+                  const before = width();
+                  requestAnimationFrame(() =>
+                    requestAnimationFrame(() => {
+                      const after = width();
+                      resolve(after === before && after >= least && after <= most);
+                    }),
+                  );
+                }),
+              [least, most],
+            );
+            const shape = await besideTheColumn(page);
+            expect({
+              edges: shape.edges,
+              textClear: shape.textClear,
+              controlsClear: shape.controlsClear,
+              even: shape.room[0] === shape.room[1],
+              clear: shape.clear,
+            }).toEqual({
+              edges: [true, true],
+              textClear: true,
+              controlsClear: true,
+              even: true,
+              clear: Math.max(0, shape.room[0]! - 25),
+            });
           });
-        await follows((width) => width === 1160);
+        await follows(1160, 1160);
         await page.keyboard.press("ControlOrMeta+B");
-        await follows((width) => width > 1160);
+        await follows(1161, 1440);
         await page.getByRole("button", { name: "Show work panel" }).click();
-        await follows((width) => width < 1160);
+        await follows(1, 1159);
         await page.setViewportSize({ width: 1100, height: 800 });
-        await follows((width) => width < 1000);
+        await follows(1, 999);
         await slowed(page, rate, async () => {
-          await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+          await page.waitForFunction(() => {
+            const element = document.querySelector(".conversation .scene-frame");
+            const animations = element?.getAnimations({ subtree: true }) ?? [];
+            return (
+              element?.getAttribute("data-moving") === "" &&
+              animations.length === 26 &&
+              animations.every((animation) => animation.playState === "running")
+            );
+          });
           expect(await animationCount(frame)).toBe(26);
         });
       });
