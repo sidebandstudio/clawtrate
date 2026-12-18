@@ -856,6 +856,18 @@ async function main(): Promise<void> {
       if (window && fromAppPage(event)) haptic(raw, window);
     });
   }
+  // The Mac's thermal state, for a moving wallpaper to hold while it is serious or critical. Only
+  // the state's word crosses; battery alone is never read for it.
+  ipcMain.handle("clawtrate:thermal:get", (event) =>
+    fromAppPage(event) && process.platform === "darwin"
+      ? powerMonitor.getCurrentThermalState()
+      : "unknown",
+  );
+  if (process.platform === "darwin")
+    powerMonitor.on("thermal-state-change", (details) => {
+      if (window && !window.isDestroyed())
+        window.webContents.send("clawtrate:thermal", details.state);
+    });
   ipcMain.on("clawtrate:badge", (_event, raw: unknown) => {
     const count = parseBadgeCount(raw);
     if (count === null) return;

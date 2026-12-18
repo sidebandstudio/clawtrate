@@ -1,6 +1,7 @@
 // Settings › Appearance: light, dark or the system's, a gallery of themes, and your messages' fill.
 // Everything applies at once and is kept on this device.
 
+import { MOVING_LINES } from "./moving.ts";
 import {
   useCallback,
   useEffect,
@@ -173,7 +174,12 @@ function ThemeMenu({
     const done = await downloadBytes(bridge, themeFileName(theme), new TextEncoder().encode(text));
     if (done)
       onNotice({
-        text: done.ok ? done.announcement : `${done.announcement} ${done.detail ?? ""}`.trim(),
+        text: done.ok
+          ? // A moving wallpaper stays on this device: the file carries its still frame (#3353).
+            theme.wallpaperMotion
+            ? `${done.announcement}. ${MOVING_LINES.exported}`
+            : done.announcement
+          : `${done.announcement} ${done.detail ?? ""}`.trim(),
       });
   };
   const run = (act: () => void) => () => {

@@ -134,6 +134,7 @@ export function ThemeDialog({
         ...palettes,
       });
       next.wallpaper = editing.wallpaper;
+      if (editing.wallpaperMotion) next.wallpaperMotion = editing.wallpaperMotion;
       next.wallpaperContrast = wallpaperContrast;
       if (job.signal.aborted) return;
       if (revision !== store.themeRevision())
