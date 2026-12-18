@@ -1,13 +1,12 @@
 // Touching and holding a task in a bot's task list, or in the list beside a chat (F-022, F-056,
-// F-277, F-278, F-424): the system's own sheet, headed by the task's whole title, with Rename,
-// Regenerate name, Mark as unread or read, Archive and Delete (packages/ui/src/task-menu.ts), and
+// F-277, F-278, F-424): the system's context menu (#3417), headed by the task's whole title, with
+// Rename, Regenerate name, Mark as unread or read, Archive and Delete (packages/ui/src/task-menu.ts), and
 // VoiceOver's custom actions for the same. A swipe left on a row offers Archive alone (F-696).
 // Rename opens a sheet with the title in a field; the new name shows at once, and goes back with
 // the gateway's words if it is refused. Archiving a task whose run is going asks first, as Delete
 // always does, in the desktop's words; the bot's "Archived" group opens under its tasks, and
-// Restore brings a task back, also from the line after an archive. A hold opens the sheet
-// only when the list stayed still under the finger. As a message's sheet, a task's acts only where
-// it was opened: on the gateway the list was opened on (`useOpenedOn`), once the list shown comes
+// Restore brings a task back, also from the line after an archive. As a message's menu, a task's
+// acts only where it was opened: on the gateway the list was opened on (`useOpenedOn`), once the list shown comes
 // from it (`sendWait`), with the list still there, in front and writing; and only on the session
 // of the task it was opened on, archived or not as it was, and for Delete and Stop and archive
 // with its run as the question said. A newer sheet or question takes an older one's place, and
@@ -88,12 +87,13 @@ import {
   stillGone,
   stillOn,
   TASK_ACTION_WORDS as W,
-  taskSheet,
+  taskMenu,
   type HeldTask,
   type HeldTaskAction,
   type Renaming,
   type TaskSheet,
 } from "../presentation/task-actions.ts";
+import type { MenuActions } from "../presentation/chat-menu.ts";
 import { useRuntime } from "../runtime.ts";
 import type { PhoneClient } from "../engine.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
@@ -185,11 +185,9 @@ function matchesNameRequest(
   return !!request && request.sessionId === sessionId && sameStamp(request.at, at);
 }
 
-/** What a row is given to be held: the long press and VoiceOver's actions, or nothing. */
+/** What a row is given to be held: its context menu and VoiceOver's actions, or nothing. */
 export type HeldRow = {
-  delayLongPress?: number;
-  onPressIn?: () => void;
-  onLongPress?: () => void;
+  context?: MenuActions;
   accessibilityActions?: AccessibilityActionInfo[];
   onAccessibilityAction?: (event: AccessibilityActionEvent) => void;
 };
@@ -248,9 +246,6 @@ export function useTaskActions({
   const asked = useRef(0);
   // The archived tasks the group read last, for a choice on one of them.
   const archivedRead = useRef<ArchivedTask[] | null>(null);
-  // How many times the list has scrolled: a hold it scrolled during opens nothing.
-  const scrolls = useRef(0);
-  const heldAt = useRef<number | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   // The line with Restore this list shows, left to the next list if this one goes first.
   const handing = useRef<Handed | null>(null);
@@ -748,20 +743,25 @@ export function useTaskActions({
     const pinned = task.pinned === true;
     const working = regenerating(task);
     const spokenActions = working ? actions.filter((action) => action !== "regenerate") : actions;
+    const menu = taskMenu(task, actions, unread, working);
     return {
-      delayLongPress: HOLD_MS,
-      onPressIn: () => {
-        heldAt.current = scrolls.current;
-      },
-      onLongPress: () => {
-        // The list moved under the finger: no sheet, and it stays where it went.
-        if (heldAt.current !== scrolls.current) return;
-        const why = notHere(at, !actions.includes("copy") && !actions.includes("beside"));
-        if (why) return tell({ text: why, tone: "danger" });
-        showSheet(taskSheet(task, actions, unread, working), (index) => {
-          const action = actions[index];
-          if (action) choose(action, held, unread, pinned, at);
-        });
+      context: {
+        menu: {
+          offer: at.target,
+          title: redact(menu.title),
+          rows: menu.rows.map((row) => ({
+            ...row,
+            title: redact(row.title),
+            ...(row.subtitle !== undefined && { subtitle: redact(row.subtitle) }),
+          })),
+        },
+        choose: ({ id, offer }) => {
+          const action = actions.find((each) => id === `task:${each}`);
+          if (offer !== at.target || !action) return;
+          const why = notHere(at, action !== "copy" && action !== "beside");
+          if (why) return tell({ text: why, tone: "danger" });
+          choose(action, held, unread, pinned, at);
+        },
       },
       accessibilityActions: spokenActions.map((action) => ({
         name: action,
@@ -804,10 +804,6 @@ export function useTaskActions({
   return {
     row,
     swipe,
-    /** The list scrolled. */
-    scrolled: () => {
-      scrolls.current += 1;
-    },
     /** The title a row shows: a rename sent from here at once. */
     title: (task: Task) => shownTitle(task, renames),
     busy: (key: string) => busy.has(key),
