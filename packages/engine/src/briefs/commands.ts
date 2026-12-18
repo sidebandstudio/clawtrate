@@ -177,16 +177,27 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 const counted = ({ handed, total }: BriefCount, one: string, many: string) =>
   handed === total ? plural(total, one, many) : `${handed} of ${plural(total, one, many)}`;
 
-/** What a brief read, in words, from its summary alone: never more than its run was handed. */
+/** "a", "a and b", "a, b and c". */
+const joined = (parts: string[]) =>
+  parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+
+/**
+ * What a brief read, in words, from its summary alone and never more than its run was handed:
+ * "Read 3 bots' work since the last brief: 12 tasks, 2 questions waiting, 1 approval waiting and
+ * 1 failed task." A part that is zero is left out; with every part zero, "Read nothing."
+ */
 export function readLine(read: BriefSummary): string {
+  const part = (count: BriefCount | undefined, one: string, many: string) =>
+    count === undefined || count.total === 0 ? undefined : counted(count, one, many);
   const parts = [
-    read.overnight && `${counted(read.overnight, "task", "tasks")} with work since the last brief`,
-    read.questions && `${counted(read.questions, "question", "questions")} waiting on you`,
-    read.tasks && `${counted(read.tasks, "task", "tasks")} that need you`,
-  ].filter((part) => part !== undefined);
-  // A brief that reads only routines due: there is no source for them yet.
-  if (parts.length === 0) return "Read nothing: a brief can't read routines due yet.";
-  return `Read the work of ${plural(read.bots, "bot", "bots")}: ${parts.join(", ")}.`;
+    part(read.overnight, "task", "tasks"),
+    part(read.questions, "question waiting", "questions waiting"),
+    part(read.approvals, "approval waiting", "approvals waiting"),
+    part(read.failed, "failed task", "failed tasks"),
+  ].filter((each) => each !== undefined);
+  if (parts.length === 0) return "Read nothing.";
+  const whose = read.bots === 1 ? "1 bot's" : `${read.bots} bots'`;
+  return `Read ${whose} work since the last brief: ${joined(parts)}.`;
 }
 
 /** How a source is named in a brief's text, by what the record holds now. */
@@ -234,7 +245,7 @@ export function briefText(state: StateView, brief: Brief): string {
       rows.length === 0 ? "Nothing needs you." : rows.join("\n"),
     );
   }
-  parts.push(`*${readLine(brief.read)}*`);
+  parts.push(readLine(brief.read));
   if (notes.length > 0) {
     parts.push("**Sources**", notes.map((line, index) => `${index + 1}. ${line}`).join("\n"));
   }
