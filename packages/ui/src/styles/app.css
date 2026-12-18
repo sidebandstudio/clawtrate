@@ -48,7 +48,14 @@ textarea {
   outline-offset: 2px;
 }
 
-::selection {
+/* Desktop inherits selection and highlight styles from the container. Bare
+   rules make every span in a document pay for every highlight, even with
+   Find closed. Restart at surfaces with their own palette. Keep the
+   descendant rules for browsers without inheritance. */
+:root::selection,
+.docx-sheet::selection,
+.computer-dark::selection,
+:where([data-host="web"]) ::selection {
   background: var(--accent-soft);
 }
 
@@ -1165,7 +1172,8 @@ textarea {
   white-space: pre-wrap;
 }
 
-.msg[data-role="user"] .bubble ::selection {
+.msg[data-role="user"] .bubble::selection,
+:where([data-host="web"]) .msg[data-role="user"] .bubble ::selection {
   background: color-mix(in srgb, var(--bubble-user-text) 28%, transparent);
 }
 
@@ -3359,11 +3367,13 @@ button.thread-link:hover {
 
 /* Matches darken or lighten the text's own surface, so they read on every
    bubble, yours included; the current one more strongly. */
-::highlight(clawtrate-find) {
+.transcript::highlight(clawtrate-find),
+:where([data-host="web"]) .transcript ::highlight(clawtrate-find) {
   background-color: color-mix(in srgb, currentColor 16%, transparent);
 }
 
-::highlight(clawtrate-find-current) {
+.transcript::highlight(clawtrate-find-current),
+:where([data-host="web"]) .transcript ::highlight(clawtrate-find-current) {
   background-color: color-mix(in srgb, currentColor 32%, transparent);
 }
 
@@ -3482,7 +3492,7 @@ button.thread-link:hover {
 }
 
 /* A section's rows: cards with room between them. */
-.settings-rows > * + * {
+.settings-rows > :where(:not(:first-child)) {
   margin-top: var(--space-4);
 }
 

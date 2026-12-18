@@ -1,6 +1,6 @@
 /* Settings › Updates as cards (the Settings pattern): each row says what it is on the left and has
    one control on the right; this build's notes and details open in place, as rows. */
-.updates-card > * + * {
+.updates-card > :where(:not(:first-child)) {
   border-top: 1px solid var(--border);
 }
 .updates-section label {

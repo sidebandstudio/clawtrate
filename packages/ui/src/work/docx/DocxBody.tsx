@@ -3,6 +3,7 @@
 // cut document, inside the rendered report's outline. A read answered after the reader moved on
 // (another file, task or gateway) is dropped, as every other read is.
 
+import { memo } from "react";
 import type { ArtifactPhase } from "../ArtifactReader.tsx";
 import { MarkdownOutline } from "../MarkdownOutline.tsx";
 import type { DocxDocument } from "./docx.ts";
@@ -47,8 +48,14 @@ export async function readDocxPhase(
   return current() ? next : null;
 }
 
-/** The document drawn, under its one line of what it leaves out, and its cut. */
-export function DocxBody({ doc, drawn }: { doc: DocxDocument; drawn: string }) {
+/** The document is unchanged while the chat beside it streams a reply. */
+export const DocxBody = memo(function DocxBody({
+  doc,
+  drawn,
+}: {
+  doc: DocxDocument;
+  drawn: string;
+}) {
   const left = DOCX_WORDS.left(doc.left);
   return (
     <>
@@ -73,4 +80,4 @@ export function DocxBody({ doc, drawn }: { doc: DocxDocument; drawn: string }) {
       </MarkdownOutline>
     </>
   );
-}
+});
