@@ -1,3 +1,5 @@
+import { COMPUTER_RULES } from "./computer.ts";
+
 export {
   createToolEndpoint,
   MAX_CALLS_IN_FLIGHT,
@@ -65,6 +67,8 @@ export const TOOLS_RULES =
   "write its path in a reply, as a link or as words. Say it is attached only after success. It " +
   "gets its own card. If you need to link a document again, use exactly the link send_file " +
   "returned.\n" +
+  COMPUTER_RULES +
+  "\n" +
   "For flashcards, a working mockup, an interactive explanation, a chart to play with or anything the " +
   "person should see and use, build a complete page. Use preview_page privately at 728 and 360 px, look " +
   "at both pictures, try the controls with check, and fix what you see before calling render_page once " +
