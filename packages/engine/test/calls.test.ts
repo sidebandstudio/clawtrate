@@ -15,7 +15,14 @@ import {
 import { ARCHIVED } from "../src/turns/commands.ts";
 import { CALL_DROP_MS, MAX_CALL_VOICE_CHARS, MAX_PAGE_CALLS } from "../src/wire/frames.ts";
 import { COMMAND_SCOPES } from "../src/wire/scopes.ts";
-import { BEFORE_CALLS, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import {
+  BEFORE_CALLS,
+  BEFORE_HEARD,
+  createTask,
+  recordPath,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
 import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 let n = 0;
@@ -569,5 +576,35 @@ describe("a record from before calls", () => {
     expect(snapshot.calls).toEqual([]);
     const callId = started(record, taskId);
     expect(refusal(said(record, taskId, callId))).toBe("accepted");
+  });
+
+  it("#3340: from before what was heard was kept (57), opens with its call's messages as they were, and keeps what is heard from then on", () => {
+    const path = recordPath();
+    const before = testRecord(path);
+    const taskId = taskIdOf(createTask(before));
+    const callId = started(before, taskId);
+    const sent = said(before, taskId, callId, "What's on today?").events[0]?.payload;
+    const turnId = String(sent?.startsTurn);
+    run(before, "turn.begin", { turnId });
+    run(before, "turn.message", {
+      turnId,
+      messageId: "reply-old",
+      text: "Two meetings.",
+      whole: true,
+    });
+    before.close();
+    const db = new DatabaseSync(path);
+    db.exec(`${BEFORE_HEARD} UPDATE meta SET value = '57' WHERE key = 'schema_version';`);
+    db.close();
+    const record = testRecord(path, { newId: randomUUID });
+    const reply = record.snapshot(taskId).messages.find((message) => message.id === "reply-old")!;
+    expect(reply).toMatchObject({ text: "Two meetings.", call: { id: callId } });
+    expect(Object.hasOwn(reply, "heardUpTo")).toBe(false);
+    expect(refusal(run(record, "call.heard", { callId, messageId: "reply-old", upTo: 3 }))).toBe(
+      "accepted",
+    );
+    expect(
+      record.snapshot(taskId).messages.find((each) => each.id === "reply-old")?.heardUpTo,
+    ).toBe(3);
   });
 });
