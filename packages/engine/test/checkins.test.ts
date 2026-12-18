@@ -6,6 +6,7 @@ import {
   BOT_MIN_EVERY_MS,
   createCheckInScheduler,
   createTurnRunner,
+  ENGINE_PROTOCOL,
   Live,
   type CheckIn,
   type CheckInRun,
@@ -15,7 +16,9 @@ import {
   type ShownCheckIn,
   type Message,
 } from "../src/index.ts";
-import { BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
+import { BEFORE_LAST_MIGRATION, BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
+import { SCHEMA_VERSION } from "../src/schema.ts";
+import { connect, serve, SECRET } from "./socket.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -1462,5 +1465,231 @@ describe("every routine's runs", () => {
     expect(reply.startsWith("First line word word")).toBe(true);
     expect(reply.endsWith("…")).toBe(true);
     expect([...reply].length).toBeLessThanOrEqual(120);
+  });
+});
+
+describe("#3365: a routine that writes a brief", () => {
+  const WEEKDAYS = { kind: "cron", expression: "30 7 * * 1-5", timeZone: "America/New_York" };
+  const BRIEF = {
+    purpose: "brief",
+    reads: [{ kind: "overnight" }, { kind: "questions" }, { kind: "routines" }, { kind: "tasks" }],
+    deliver: { chat: true, phone: true },
+  };
+  const update = (e: Engine, id: string, fields: Record<string, unknown>) =>
+    e.command("checkin.update", { checkInId: id, ...fields });
+
+  it("#3365: the engine's welcome says it keeps briefs", async () => {
+    const { port } = await serve(engine().record);
+    const peer = await connect(port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await peer.next()).toMatchObject({ t: "welcome", briefs: true });
+  });
+
+  it("#3365: is made with what it reads and where it goes, and a list and a read carry them", () => {
+    const e = engine();
+    const id = create(e, WEEKDAYS, BRIEF);
+    const plain = create(e, WEEKDAYS);
+    const fields = { purpose: "brief", reads: BRIEF.reads, deliver: BRIEF.deliver };
+    expect(checkIn(e.record, id)).toMatchObject({ ...fields, text: "Plan the day." });
+    expect(list(e.record).find((each) => each.id === id)).toMatchObject(fields);
+    // A routine that is not a brief has none of the three.
+    const other = checkIn(e.record, plain)!;
+    expect(["purpose", "reads", "deliver"].filter((key) => key in other)).toEqual([]);
+    const listed = list(e.record).find((each) => each.id === plain)!;
+    expect(["purpose", "reads", "deliver"].filter((key) => key in listed)).toEqual([]);
+  });
+
+  it("#3365: runs on its routine's schedule in its time zone, and moves on as any routine does", () => {
+    const e = engine();
+    // Monday 7 December 2026, 04:00 in New York.
+    e.clock.set(Date.UTC(2026, 11, 7, 9, 0));
+    const id = create(e, WEEKDAYS, BRIEF);
+    // 07:30 in New York is 12:30 UTC in December.
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(Date.UTC(2026, 11, 7, 12, 30));
+    e.clock.set(Date.UTC(2026, 11, 7, 12, 30));
+    expect(e.scheduler.tick()).toBe(1);
+    expect(sent(e.record, id).map((message) => message.text)).toEqual(["Plan the day."]);
+    expect(checkIn(e.record, id)).toMatchObject({
+      nextRunAt: Date.UTC(2026, 11, 8, 12, 30),
+      lastStatus: "sent",
+      purpose: "brief",
+    });
+    // Friday's is followed by Monday's.
+    e.clock.set(Date.UTC(2026, 11, 11, 12, 30));
+    e.scheduler.tick();
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(Date.UTC(2026, 11, 14, 12, 30));
+  });
+
+  it("#3365: an update keeps what it isn't given: a new time keeps the reads and delivery, and moves the next run", () => {
+    const e = engine();
+    e.clock.set(Date.UTC(2026, 11, 7, 9, 0));
+    const id = create(e, WEEKDAYS, BRIEF);
+    // An edit of the time alone, as an app that knows nothing of briefs sends it.
+    const later = { ...WEEKDAYS, expression: "0 8 * * 1-5" };
+    expect(update(e, id, { schedule: later }).receipt.error).toBeNull();
+    expect(checkIn(e.record, id)).toMatchObject({
+      schedule: later,
+      nextRunAt: Date.UTC(2026, 11, 7, 13, 0),
+      purpose: "brief",
+      reads: BRIEF.reads,
+      deliver: BRIEF.deliver,
+    });
+    // The reads alone, then the delivery alone: each keeps the other.
+    const reads = [{ kind: "questions" }];
+    expect(update(e, id, { reads }).receipt.error).toBeNull();
+    expect(checkIn(e.record, id)).toMatchObject({ reads, deliver: BRIEF.deliver });
+    const deliver = { chat: true, phone: false };
+    expect(update(e, id, { deliver }).receipt.error).toBeNull();
+    expect(checkIn(e.record, id)).toMatchObject({ reads, deliver, schedule: later });
+    // A name and text, the other fields an older app edits, keep them too.
+    expect(update(e, id, { name: "Brief", text: "Write my brief." }).receipt.error).toBeNull();
+    expect(checkIn(e.record, id)).toMatchObject({
+      name: "Brief",
+      purpose: "brief",
+      reads,
+      deliver,
+    });
+  });
+
+  it("#3365: a plain routine becomes a brief with its reads and delivery, and back, losing both", () => {
+    const path = recordPath();
+    const e = engine(path);
+    const id = create(e, WEEKDAYS);
+    expect(update(e, id, { purpose: "brief" }).receipt.error).toBe(
+      "A brief needs what it reads and where it goes.",
+    );
+    expect(update(e, id, { purpose: "brief", reads: BRIEF.reads }).receipt.error).toBe(
+      "A brief needs what it reads and where it goes.",
+    );
+    expect(update(e, id, BRIEF).receipt.error).toBeNull();
+    expect(checkIn(e.record, id)).toMatchObject(BRIEF);
+    expect(update(e, id, { purpose: null }).receipt.error).toBeNull();
+    const back = checkIn(e.record, id)!;
+    expect(["purpose", "reads", "deliver"].filter((key) => key in back)).toEqual([]);
+    const db = new DatabaseSync(path, { readOnly: true });
+    const row = db
+      .prepare("SELECT purpose, reads_json, deliver_json FROM check_ins WHERE id = ?")
+      .get(id);
+    db.close();
+    expect({ ...row }).toEqual({ purpose: null, reads_json: null, deliver_json: null });
+    // No longer a brief, nothing changes on a purpose of none given again.
+    expect(update(e, id, { purpose: null }).events).toEqual([]);
+  });
+
+  it("#3365: refuses a purpose, reads or delivery it can't keep, on a new routine and an edit, changing nothing", () => {
+    const e = engine();
+    const id = create(e, WEEKDAYS, BRIEF);
+    const before = checkIn(e.record, id);
+    const reads =
+      "A brief reads any of overnight, questions, routines and tasks, each listed once.";
+    const deliver = "A brief goes to its bot's chat, and to the phone or not.";
+    const cases: [Record<string, unknown>, string][] = [
+      [{ purpose: "digest" }, "A routine can only be marked as a brief."],
+      [{ purpose: "" }, "A routine can only be marked as a brief."],
+      [{ reads: [] }, reads],
+      [{ reads: "overnight" }, reads],
+      [{ reads: [{ kind: "overnight" }, { kind: "overnight" }] }, reads],
+      [{ reads: [{ kind: "email" }] }, reads],
+      [{ reads: [{ kind: "tasks", bot: "bot-2" }] }, reads],
+      [{ reads: [null] }, reads],
+      [{ reads: null }, reads],
+      [{ deliver: { chat: true } }, deliver],
+      [{ deliver: { chat: false, phone: true } }, deliver],
+      [{ deliver: { chat: true, phone: "yes" } }, deliver],
+      [{ deliver: { chat: true, phone: true, inbox: true } }, deliver],
+      [{ deliver: null }, deliver],
+      [{ deliver: { chat: true, phone: false, email: true } }, "A brief isn't sent by email."],
+    ];
+    for (const [fields, refused] of cases) {
+      const made = e.command("checkin.create", {
+        botId: "bot-1",
+        name: "Morning",
+        text: "Plan the day.",
+        schedule: WEEKDAYS,
+        ...BRIEF,
+        ...fields,
+      });
+      expect(made.receipt.error, JSON.stringify(fields)).toBe(refused);
+      expect(update(e, id, fields).receipt.error, JSON.stringify(fields)).toBe(refused);
+    }
+    // Reads or a delivery on a routine that is not a brief.
+    for (const fields of [{ reads: BRIEF.reads }, { deliver: BRIEF.deliver }]) {
+      const made = e.command("checkin.create", {
+        botId: "bot-1",
+        name: "Morning",
+        text: "Plan the day.",
+        schedule: WEEKDAYS,
+        ...fields,
+      });
+      expect(made.receipt.error).toBe("Only a brief says what it reads and where it goes.");
+      expect(update(e, id, { purpose: null, ...fields }).receipt.error).toBe(
+        "Only a brief says what it reads and where it goes.",
+      );
+    }
+    for (const fields of [{ purpose: "brief" }, { purpose: "brief", deliver: BRIEF.deliver }]) {
+      const made = e.command("checkin.create", {
+        botId: "bot-1",
+        name: "Morning",
+        text: "Plan the day.",
+        schedule: WEEKDAYS,
+        ...fields,
+      });
+      expect(made.receipt.error).toBe("A brief needs what it reads and where it goes.");
+    }
+    expect(checkIn(e.record, id)).toEqual(before);
+    expect(list(e.record).map((each) => each.id)).toEqual([id]);
+  });
+
+  it("#3365: a record from the release before keeps its routines plain; a brief made after keeps its reads and delivery through an edit, a delete and Undo, and a restart", () => {
+    const path = recordPath();
+    const first = engine(path);
+    const plain = create(first, WEEKDAYS);
+    first.record.close();
+    const db = new DatabaseSync(path);
+    db.exec(
+      `${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
+    );
+    db.close();
+    const again = engine(path);
+    const kept = checkIn(again.record, plain)!;
+    expect(kept).toMatchObject({ name: "Morning", text: "Plan the day.", schedule: WEEKDAYS });
+    expect(["purpose", "reads", "deliver"].filter((key) => key in kept)).toEqual([]);
+
+    // Commands of their own after the upgrade: the helper's ids start again with each engine.
+    let n = 0;
+    const after = (kind: string, payload: Record<string, unknown>) =>
+      again.record.commit({ id: `upgraded-${++n}`, kind, payload, at: again.clock.now() });
+    // A brief, to the chat only, made once the record is upgraded.
+    const quiet = {
+      ...BRIEF,
+      reads: [{ kind: "questions" }],
+      deliver: { chat: true, phone: false },
+    };
+    const made = after("checkin.create", {
+      botId: "bot-1",
+      name: "Brief",
+      text: "Write my brief.",
+      schedule: WEEKDAYS,
+      ...quiet,
+    });
+    expect(made.receipt.error).toBeNull();
+    const id = made.receipt.made[0]!;
+    const asMade = { purpose: "brief", reads: quiet.reads, deliver: quiet.deliver };
+    expect(checkIn(again.record, id)).toMatchObject(asMade);
+    // An edit of its time alone, as an app that knows nothing of briefs sends it.
+    const later = { ...WEEKDAYS, expression: "0 8 * * 1-5" };
+    expect(after("checkin.update", { checkInId: id, schedule: later }).receipt.error).toBeNull();
+    expect(checkIn(again.record, id)).toMatchObject({ ...asMade, schedule: later });
+    // Deleted, then put back with Undo.
+    expect(after("checkin.remove", { checkInId: id }).receipt.error).toBeNull();
+    expect(checkIn(again.record, id)).toBeUndefined();
+    expect(after("checkin.restore", { checkInId: id }).receipt.error).toBeNull();
+    expect(checkIn(again.record, id)).toMatchObject({ ...asMade, schedule: later });
+    again.record.close();
+    // And after a restart, the plain routine still plain.
+    const reopened = engine(path);
+    expect(checkIn(reopened.record, id)).toMatchObject({ ...asMade, schedule: later });
+    const still = checkIn(reopened.record, plain)!;
+    expect(["purpose", "reads", "deliver"].filter((key) => key in still)).toEqual([]);
   });
 });

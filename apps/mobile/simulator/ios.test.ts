@@ -128,6 +128,7 @@ import {
   switcherSnapshot,
   tap,
   backToBots,
+  navBack,
   chatAction,
   chatTasks,
   openBotTasks,
@@ -474,6 +475,12 @@ const WIDE_TABLE = [
 ].join("\n");
 const HIDDEN_LINK_TEXT = "the quarterly report on heating costs";
 const HIDDEN_LINK = `[${HIDDEN_LINK_TEXT}](https://example.com/report)`;
+/** A list of links, two to one site and one to another (#3398). */
+const LINK_LIST = [
+  "- [#3214](https://example.com/issues/3214)",
+  "- [#3215](https://example.com/issues/3215)",
+  "- [the guide](https://docs.example/guide)",
+].join("\n");
 /** An address on the person's own network, built from its parts (test/addresses.test.ts). */
 const ROUTER = [192, 168, 1, 1].join(".");
 const LOCAL_LINE = `Check [the router's settings](http://${ROUTER}/) first.`;
@@ -1354,7 +1361,7 @@ describe("the iOS app", () => {
         tap(link),
         waitFor({ ...first, text: "Fern, Morning notes, .+" }, 60_000),
         see({ ...second, text: "Basil, Check the garden, .+" }),
-        notSee({ id: "new-routine" }),
+        notSee({ text: "New routine" }),
       ]);
       await shoot(`routine-list-${phonePosture}`);
       const active = { text: "Morning notes, Fern" };
@@ -1365,10 +1372,10 @@ describe("the iOS app", () => {
         waitFor({ ...first, text: "Fern, Morning notes, Every hour, Next run, .+" }),
         tap(first),
         waitFor({ id: "routine-active" }),
-        see({ id: "routines-title", text: "Morning notes" }),
-        tap({ id: "back", text: "Back to routines" }),
+        see({ text: "Morning notes" }),
+        navBack("Routines"),
         waitFor(second),
-        tap({ id: "back", text: "Back to Home" }),
+        navBack("Home"),
         waitFor(link),
       ]);
     },
@@ -1380,30 +1387,32 @@ describe("the iOS app", () => {
     async ({ skip }) => {
       if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
       const { bot, first, second } = await routineGarden();
-      const bots = { id: "section-bots" };
-      const routines = { id: "section-routines" };
+      const bots = { tab: "Bots" };
+      const routines = { tab: "Routines" };
       try {
         await duoPosture("wide");
-        const bar = await waitForDuoLabels(bot, bots, routines);
+        const bar = await waitForDuoLabels(
+          bot,
+          { ...bots, selected: true },
+          { ...routines, selected: false },
+        );
         await shoot("routine-bots-wide");
         expect(bar.entries[1]!.frame.y).toBeGreaterThan(bar.screen.height / 2);
         expect(bar.entries[2]!.frame.y).toBeGreaterThan(bar.entries[1]!.frame.y);
         tapDuo(routines);
-        await waitForDuoLabels(first, second, /^All bots$/);
+        await waitForDuoLabels(first, second, /^All bots$/, { ...routines, selected: true });
+        await shoot("routine-routines-wide");
         tapDuo(first);
         const detail = { id: "routine-active" };
         const { entries } = await waitForDuoLabels(second, detail, /^Morning notes$/);
         expect(entries[0]!.frame.x).toBeLessThan(entries[1]!.frame.x);
         await shoot("routine-detail-wide");
         await duoPosture("folded");
-        await steps("routine-folded", [
-          waitFor(detail),
-          see({ id: "routines-title", text: "Morning notes" }),
-        ]);
+        await steps("routine-folded", [waitFor(detail), see({ text: "Morning notes" })]);
         await duoPosture("wide");
-        await waitForDuoLabels(first, detail, bots);
+        await waitForDuoLabels(first, detail, { ...routines, selected: true });
         tapDuo(bots);
-        await waitForDuoLabels(bot, routines);
+        await waitForDuoLabels(bot, { ...bots, selected: true });
         await waitForDuoGone(first);
       } finally {
         await duoPosture("folded");
@@ -1443,18 +1452,16 @@ describe("the iOS app", () => {
         waitFor({ id: "home" }, 120_000),
         homeRow({ id: `bot-${thistle}` }),
         ...openBotTasks(thistle!),
-        scrollTo({ id: "bot-routines" }, "DOWN"),
-        tap({ id: "bot-routines" }),
+        tap({ text: "Routines" }),
         waitFor(row, 60_000),
         tap(row),
         still,
-        see({ id: "routines-title", text: lit(name) }),
+        see({ text: lit(name) }),
         see({ id: "routine-active" }),
-        see({ id: "routine-run-now", text: "Run now" }),
-        see("Schedule"),
-        see("Every hour"),
-        see("Next run"),
-        see("Your time"),
+        see({ text: "Run now" }),
+        // A labelled row reads as one: its label, then its value.
+        see("Schedule, Every hour"),
+        see("Next run, .+, Your time"),
         scrollTo({ text: lit(instruction) }, "DOWN"),
         scrollTo({ text: "Run history" }, "DOWN"),
         waitFor(lit("No runs yet.")),
@@ -1477,9 +1484,9 @@ describe("the iOS app", () => {
       ]);
       await shoot("engine-routine-history");
       await steps("engine-routine-back", [
-        tap({ id: "back", text: "Back to routines" }),
+        navBack("Routines"),
         waitFor(row),
-        tap({ id: "back" }),
+        navBack(),
         waitFor({ id: `bot-tasks-${thistle}` }),
         ...backToBots(),
         waitFor({ id: "home" }),
@@ -1509,6 +1516,11 @@ describe("the iOS app", () => {
       const initialName = "Garden check";
       const instruction = "Check the greenhouse sensors.";
       const editedName = "Greenhouse audit";
+      // The navigation bar's New routine, not the empty list's own: folded, the bar stands at the
+      // display's side.
+      const newRoutine = duo
+        ? { text: "New routine", rightOf: { id: "routines-empty", text: "No routines yet" } }
+        : { text: "New routine", above: { id: "routines-empty" } };
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         launch({ fresh: true, engine: true });
@@ -1516,12 +1528,9 @@ describe("the iOS app", () => {
           waitFor({ id: "home" }, 120_000),
           homeRow({ id: `bot-${alder}` }),
           ...openBotTasks(alder!),
-          ...(duo
-            ? [waitFor({ id: "bot-routines" }, 30_000)]
-            : [scrollTo({ id: "bot-routines" }, "DOWN")]),
-          tap({ id: "bot-routines" }),
+          tap({ text: "Routines" }),
           waitFor({ id: "routines-empty" }, 60_000),
-          see({ id: "new-routine" }),
+          see(newRoutine),
           still,
         ]);
         await shoot(`engine-routine-empty-${form}`, "dark");
@@ -1533,7 +1542,7 @@ describe("the iOS app", () => {
         // Open New routine and pick "Every few hours or minutes"; its fields and preview scroll
         // into the form body above the Cancel/Save footer on their own.
         await steps("engine-routine-every", [
-          tap({ id: "new-routine" }),
+          tap(newRoutine),
           waitFor({ id: "routine-editor" }, 30_000),
           see({ id: "routine-editor-title", text: "New routine" }),
           see({ id: "routine-bot-picker" }),
@@ -1592,10 +1601,11 @@ describe("the iOS app", () => {
         await steps("engine-routine-created", [
           tap({ id: "routine-editor-save" }),
           waitGone({ id: "routine-editor" }, 30_000),
-          waitFor({ id: "routines-title", text: lit(initialName) }, 60_000),
-          see({ id: "routine-edit", text: "Edit" }),
-          see({ id: "routine-delete", text: "Delete" }),
-          see("Every 15 minutes"),
+          waitFor({ text: lit(initialName) }, 60_000),
+          // The navigation bar holds Run now and a menu of Edit and Delete; folded, at the side.
+          see({ text: "Run now" }),
+          see({ text: "More" }),
+          see("Schedule, Every 15 minutes"),
           scrollTo({ text: lit(instruction) }, "DOWN"),
           still,
         ]);
@@ -1617,8 +1627,8 @@ describe("the iOS app", () => {
         });
 
         await steps("engine-routine-edit", [
-          scrollTo({ id: "routine-edit" }, "UP"),
-          tap({ id: "routine-edit" }),
+          tap({ text: "More" }),
+          tap("Edit"),
           waitFor({ id: "routine-editor" }, 30_000),
           see({ id: "routine-editor-title", text: "Edit routine" }),
           see({ id: "routine-name", text: lit(initialName) }),
@@ -1637,7 +1647,7 @@ describe("the iOS app", () => {
           waitFor({ id: "routine-time", text: "12:00" }),
           tap({ id: "routine-editor-save" }),
           waitGone({ id: "routine-editor" }, 30_000),
-          waitFor({ id: "routines-title", text: lit(editedName) }, 60_000),
+          waitFor({ text: lit(editedName) }, 60_000),
           still,
         ]);
 
@@ -1656,8 +1666,8 @@ describe("the iOS app", () => {
 
         // Delete the routine with confirmation.
         await steps("engine-routine-delete-sheet", [
-          scrollTo({ id: "routine-delete" }, "UP"),
-          tap({ id: "routine-delete" }),
+          tap({ text: "More" }),
+          tap("Delete"),
           waitFor({ id: "routine-delete-sheet" }, 30_000),
           see({ id: "routine-delete-title", text: lit(`Delete ${editedName}?`) }),
           see({
@@ -1728,12 +1738,11 @@ describe("the iOS app", () => {
           waitFor({ id: "home" }, 120_000),
           homeRow({ id: `bot-${samphire}` }),
           ...openBotTasks(samphire!),
-          scrollTo({ id: "bot-routines" }, "DOWN"),
-          tap({ id: "bot-routines" }),
+          tap({ text: "Routines" }),
           waitFor(routineRow, 60_000),
           tap(routineRow),
-          waitFor({ id: "routine-run-now", text: "Run now" }, 60_000),
-          tap({ id: "routine-run-now", text: "Run now" }),
+          waitFor({ text: "Run now" }, 60_000),
+          tap({ text: "Run now" }),
         ]);
         const done = await until(
           "the engine's record of the routine's run",
@@ -1772,9 +1781,9 @@ describe("the iOS app", () => {
           notSee({ id: "turn-user" }),
         ];
         await steps("engine-routine-row", [
-          tap({ id: "back", text: "Back to routines" }),
+          navBack("Routines"),
           waitFor(routineRow),
-          tap({ id: "back" }),
+          navBack(),
           waitFor({ id: `bot-tasks-${samphire}` }, 20_000),
           ...open(),
           see(label),
@@ -1935,17 +1944,16 @@ describe("the iOS app", () => {
       });
       await engineCommand(url, credential, "checkin.disable", { checkInId: id });
       const row = { id: `routine-${lit(id)}`, text: `${lit(name)}, Paused, .+` };
-      const run = { id: "routine-run-now", text: "Run once now", enabled: true };
+      const run = { text: "Run once now", enabled: true };
       launch({ fresh: true, engine: true });
       await steps("engine-routine-paused", [
         waitFor({ id: "home" }, 120_000),
         homeRow({ id: `bot-${burnet}` }),
         ...openBotTasks(burnet!),
-        scrollTo({ id: "bot-routines" }, "DOWN"),
-        tap({ id: "bot-routines" }),
+        tap({ text: "Routines" }),
         waitFor(row, 60_000),
         tap(row),
-        waitFor({ id: "routines-title", text: lit(name) }),
+        waitFor({ text: lit(name) }),
         waitFor({ id: "routine-active" }, 60_000),
         see(run),
       ]);
@@ -1961,10 +1969,8 @@ describe("the iOS app", () => {
       expect(once.routine.enabled).toBe(false);
       expect(once.runs[0]).toMatchObject({ status: "sent", turn: { state: "running" } });
       // The engine records a second run while the first goes on, and skips it.
-      const skipped = {
-        id: "routine-run-.*",
-        text: `.*${lit(", Skipped: Its last run has not finished.")}`,
-      };
+      // A skipped run opens no task: its row is not a button, and its id sits on its inner line.
+      const skipped = { text: `.*${lit(", Skipped: Its last run has not finished.")}` };
       await steps("engine-routine-run-again", [
         scrollTo(run, "UP"),
         tap(run),
@@ -2002,9 +2008,7 @@ describe("the iOS app", () => {
       }
       await steps("engine-routine-still-paused", [scrollTo(run, "UP")]);
       await engineCommand(url, credential, "checkin.enable", { checkInId: id });
-      await steps("engine-routine-now-active", [
-        waitFor({ id: "routine-run-now", text: "Run now" }, 60_000),
-      ]);
+      await steps("engine-routine-now-active", [waitFor({ text: "Run now" }, 60_000)]);
     },
   );
 
@@ -3093,7 +3097,7 @@ describe("the iOS app", () => {
           [
             // Folding returns to the bot's main chat, with its tasks kept on the inner display.
             ...(canUnfold ? chatTasks() : []),
-            tap({ id: "new-task-button" }),
+            tap({ text: "New task" }),
             waitFor({ id: "new-task" }),
           ],
           async () => {
@@ -3103,7 +3107,7 @@ describe("the iOS app", () => {
         await open("routines", [
           tap({ id: "back" }),
           waitFor({ id: `bot-tasks-${linnet}` }),
-          tap({ id: "bot-routines" }),
+          tap({ text: "Routines" }),
           waitFor({ id: "routines-screen" }),
           // The engine lists routines: this bot has none yet.
           waitFor(lit("No routines yet"), 30_000),
@@ -3376,7 +3380,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-686: iPhone bot actions center and the Duo lists fill their pane",
+    "on the engine: F-686: iPhone bot actions are the navigation bar's buttons and the Duo lists fill their pane",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -3455,31 +3459,14 @@ describe("the iOS app", () => {
             Math.abs(first.x + second.x + second.width - 2 * header.x - header.width),
           ).toBeLessThanOrEqual(2);
         });
-        if (!duo) {
-          const checkButtons = async (stacked: boolean) => {
-            const boxes = await layout();
-            const page = boxes.get(tasks.id)![0]!;
-            const first = boxes.get(newTask.id)![0]!;
-            const second = boxes.get(routines.id)![0]!;
-            const center = page.x1 + page.x2;
-            if (stacked) {
-              expect(first.y2).toBeLessThan(second.y1);
-              expect(Math.abs(first.x1 + first.x2 - center)).toBeLessThanOrEqual(2);
-              expect(Math.abs(second.x1 + second.x2 - center)).toBeLessThanOrEqual(2);
-            } else {
-              expect(first.x2).toBeLessThan(second.x1);
-              expect(Math.abs(first.y1 - second.y1)).toBeLessThanOrEqual(2);
-              expect(Math.abs(first.x1 + second.x2 - center)).toBeLessThanOrEqual(2);
-            }
-          };
-          await checkButtons(false);
-          textSize("accessibility-extra-extra-extra-large");
-          await steps("lists-bot-tasks-ax5", [waitFor(newTask), waitFor(routines), still]);
-          await checkButtons(true);
-          if (pictures) await shoot("bot-tasks-iphone-ax5", "dark");
-        }
+        // Folded and on iPhone, New task and Routines are the navigation bar's, not the page's.
+        await steps("lists-bot-tasks-bar", [
+          see({ text: "New task" }),
+          see({ text: "Routines" }),
+          notSee(newTask),
+          notSee(routines),
+        ]);
       } finally {
-        if (!duo) textSize("large");
         if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
       }
     },
@@ -3842,7 +3829,7 @@ describe("the iOS app", () => {
           ...openBotTasks(agrimony!),
           waitFor(tasksPage),
         ]);
-        await open("new-task", [tap({ id: "new-task-button" }), waitFor({ id: "new-task" })]);
+        await open("new-task", [tap({ text: "New task" }), waitFor({ id: "new-task" })]);
         await open("bot-profile", [
           tap({ id: "back" }),
           waitFor(tasksPage),
@@ -3857,24 +3844,23 @@ describe("the iOS app", () => {
         ]);
         await viewport("profile-detail-body", "profile-detail", "profile-document", 16, true);
         await take("profile-detail");
-        await steps("frame-profile-back", [tap({ id: "back", text: "Back to profile" })]);
+        await steps("frame-profile-back", [navBack("Profile")]);
         if (pictures) {
           await open("profile-files", [
             scrollTo({ id: "profile-files" }, "UP", SETTINGS_SCROLL_MS),
             tap({ id: "profile-files" }),
             waitFor({ id: "bot-files" }),
           ]);
-          await steps("frame-profile-files-back", [tap({ id: "back", text: "Back to profile" })]);
+          await steps("frame-profile-files-back", [navBack("Profile")]);
         }
         await open("routines", [
-          tap({ id: "back" }),
+          navBack(),
           waitFor(tasksPage),
-          scrollTo({ id: "bot-routines" }, "DOWN"),
-          tap({ id: "bot-routines" }),
+          tap({ text: "Routines" }),
           waitFor({ id: "routines-screen" }),
         ]);
         await steps("frame-task-rename", [
-          tap({ id: "back" }),
+          navBack(),
           waitFor(tasksPage),
           waitFor(task),
           { longPressOn: task },
@@ -4425,7 +4411,7 @@ describe("the iOS app", () => {
         ...chatAction(lit("Other tasks (2)")),
         waitFor({ id: `bot-tasks-${otto}` }),
         notSee({ id: `task-${main.key}` }),
-        tap({ id: "back", text: "Back to Otto" }),
+        navBack("Otto"),
         waitFor({ id: "chat-more" }),
         tap({ id: "back", text: "Back to bots" }),
         waitFor({ id: "home" }),
@@ -4682,7 +4668,7 @@ describe("the iOS app", () => {
       await steps("engine-chat-profile", [
         tap(profile),
         waitFor({ id: "profile-name", text: "Otto" }),
-        tap({ id: "back", text: "Back to chat" }),
+        navBack("Otto"),
         waitFor(profile),
         tap({ id: "back", text: "Back to bots" }),
         homeRow({ id: `bot-${otto}` }),
@@ -5085,7 +5071,7 @@ describe("the iOS app", () => {
         await steps("engine-duo-bar-back-and-tasks", [
           ...chatTasks(),
           waitFor({ id: `bot-tasks-${otto}` }, 20_000),
-          tap({ id: "back" }),
+          navBack(),
           waitFor({ id: "chat-more" }, 20_000),
           tap({ id: "back" }),
           waitFor({ id: "home" }, 20_000),
@@ -6144,6 +6130,7 @@ describe("the iOS app", () => {
           "Here are the notes.",
           WIDE_TABLE,
           HIDDEN_LINK,
+          LINK_LIST,
           LOCAL_LINE,
           LOOKALIKE_HOST_LINE,
           MAIL_LINE,
@@ -6263,9 +6250,10 @@ describe("the iOS app", () => {
       await engineSend(url, credential, key, LATER);
       const laterTo = Date.now();
       await answered("Here are the notes");
-      // What a link shows beside its text is part of the link's own text. The listener is on
-      // loopback, so each link to it says "this iPhone" there.
-      const hiddenText = `${lit(HIDDEN_LINK_TEXT)}${beside("example\\.com")}`;
+      // A link to an ordinary site shows only its words, and its text's accessible name reads
+      // its host after them (#3398). What a link to this iPhone shows beside its text is part of
+      // the link's own text: the listener is on loopback, so each link to it says so there.
+      const hiddenText = lit(HIDDEN_LINK_TEXT);
       const browserText = `${lit(browserUrl)}${beside("this iPhone")}`;
       await steps("engine-read-own", [
         ...openTask,
@@ -6301,10 +6289,15 @@ describe("the iOS app", () => {
         notSee("Select Text"),
       ]);
       await shoot("engine-transcript-table");
-      // A link whose text is not its address names the host beside it, as part of the link.
       await steps("engine-read-own-rest", [
         scrollTo({ text: hiddenText }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        see({ text: `${hiddenText}${beside("example\\.com")}` }),
+        see({ text: lit("#3214") }),
+        see({ text: `${lit("#3215")}${beside("example\\.com")}` }),
+        see({ text: lit("the guide") }),
+        see({ text: `${lit("the guide")}${beside("docs\\.example")}` }),
       ]);
+      await shoot("engine-transcript-link-list");
       // Touch and hold shows the full address, with Copy, and opens nothing.
       await steps("engine-hidden-link", [
         await transcriptLinkTap(new RegExp(`^${hiddenText}$`), "hold"),
@@ -6483,14 +6476,8 @@ describe("the iOS app", () => {
         await shoot("engine-long-tasks-largest");
         const routineRow = { id: `routine-${routine}` };
         await steps("engine-long-routine-largest", [
-          // Routines is in the list's header, above the tasks. Just under the floating header it
-          // counts as in view but isn't pressable: the list goes to its very top first.
-          scrollTo({ id: "bot-routines" }, "UP", LARGEST_TEXT_SCROLL_MS),
-          ...Array.from({ length: 3 }, (): Step => ({
-            swipe: { start: "50%,35%", end: "50%,85%", duration: 400 },
-          })),
-          still,
-          ...tapUntilShown({ id: "bot-routines" }, { id: "routines-title" }, "Open Routines"),
+          // Routines is in the navigation bar, above the tasks however far they scrolled.
+          ...tapUntilShown({ text: "Routines" }, { id: "routines-screen" }, "Open Routines"),
           // The header, with the long name, reaches past the middle of the screen, where a scroll
           // would start, so the swipes start under it.
           {
@@ -6505,9 +6492,9 @@ describe("the iOS app", () => {
         expect(routines.get(`routine-${routine}`)?.[0]?.text.startsWith(LONG_ROUTINE)).toBe(true);
         await shoot("engine-routines-long-largest");
         await steps("engine-long-back-largest", [
-          tap({ id: "back" }),
+          navBack(),
           waitFor({ id: `bot-tasks-${otto}` }),
-          tap({ id: "back" }),
+          navBack(),
           waitFor({ id: "chat-more" }),
           see({ id: "title-pill", text: lit(LONG_BOT) }),
           tap({ id: "back", text: "Back to bots" }),
@@ -7854,7 +7841,7 @@ describe("the iOS app", () => {
           ]);
           await shoot(`engine-profile-skill-own-${tag}`, "dark");
           await steps(`engine-profile-skill-agent-${tag}`, [
-            tap({ id: "back", text: "Back to profile" }),
+            navBack("Profile"),
             waitFor({ id: "bot-profile" }, 20_000),
             scrollTo({ text: lit("seed, Sows the next row.") }, "DOWN", SETTINGS_SCROLL_MS),
             tap({ text: lit("seed, Sows the next row.") }),
@@ -7869,7 +7856,7 @@ describe("the iOS app", () => {
           ]);
           await shoot(`engine-profile-skill-agent-${tag}`, "dark");
           await steps(`engine-profile-skill-back-${tag}`, [
-            tap({ id: "back", text: "Back to profile" }),
+            navBack("Profile"),
             waitFor({ id: "bot-profile" }, 20_000),
           ]);
           await steps(`engine-profile-instruction-${tag}`, [
@@ -7884,7 +7871,7 @@ describe("the iOS app", () => {
               "Open AGENTS.md",
             ),
             waitFor({ id: "profile-document", text: lit("Water the beds at dawn.") }, 20_000),
-            tap({ id: "back", text: "Back to profile" }),
+            navBack("Profile"),
             waitFor({ id: "bot-profile" }, 20_000),
           ]);
           await shoot(`engine-profile-instruction-${tag}`, "dark");
@@ -8734,7 +8721,7 @@ describe("the iOS app", () => {
         await shoot("profile-tidy-instruction", "dark");
         // A memory file goes by what it holds; its page names the file one level down.
         await steps("profile-tidy-memory", [
-          tap({ id: "back", text: "Back to profile" }),
+          navBack("Profile"),
           waitFor({ id: "bot-profile" }, 20_000),
           scrollTo({ id: "profile-MEMORY.md" }, "DOWN", SETTINGS_SCROLL_MS),
           see({ id: "profile-MEMORY.md", text: "What Pip remembers.*" }),

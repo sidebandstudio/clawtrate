@@ -105,6 +105,8 @@ test.describe("a file dragged over the conversation", () => {
     await fire(page, "dragleave", TRANSCRIPT, null);
     await expect(target(page)).toHaveCount(0);
     await hover(page);
+    // Escape is heard only once the target is drawn, as a person sees it before pressing.
+    await expect(target(page)).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(target(page)).toHaveCount(0);
     await expect(chips(page)).toHaveCount(0);

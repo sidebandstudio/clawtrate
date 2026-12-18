@@ -4,11 +4,15 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
-/** What a restart did to a turn wasn't kept before migration 55. Each earlier record builds on this one. */
-export const BEFORE_RECOVERY =
-  "ALTER TABLE turns DROP COLUMN recovery_json; ALTER TABLE requests DROP COLUMN closed_by_restart;";
+/** Routines had no purpose, reads or delivery before migration 57. Each earlier record builds on this one. */
+export const BEFORE_BRIEFS =
+  "ALTER TABLE check_ins DROP COLUMN purpose; ALTER TABLE check_ins DROP COLUMN reads_json; ALTER TABLE check_ins DROP COLUMN deliver_json;";
 /** A record from the release before the last migration: undoes that migration alone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_RECOVERY;
+export const BEFORE_LAST_MIGRATION = BEFORE_BRIEFS;
+/** Calls weren't kept before migration 56. */
+export const BEFORE_CALLS = `${BEFORE_BRIEFS} DROP TABLE calls; ALTER TABLE messages DROP COLUMN call_id;`;
+/** What a restart did to a turn wasn't kept before migration 55. */
+export const BEFORE_RECOVERY = `${BEFORE_CALLS} ALTER TABLE turns DROP COLUMN recovery_json; ALTER TABLE requests DROP COLUMN closed_by_restart;`;
 /** Deleted routines weren't kept for Undo, nor routines' changes marked, before migration 54. */
 export const BEFORE_REMOVED_ROUTINES = `${BEFORE_RECOVERY} ALTER TABLE check_ins DROP COLUMN removed_at; ALTER TABLE check_ins DROP COLUMN change_id;`;
 /** Turns' attempts weren't kept before migration 53. */

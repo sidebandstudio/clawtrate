@@ -7,7 +7,7 @@
 // Appearance, and the moving light's frame loop, which runs only while it is seen and never after
 // the answer. A scene without `designer=on` answers none of its commands,
 // so its Appearance offers only the local wallpaper picker.
-import { fullDesign, interfaceDesign } from "../packages/ui/test/studio-design.ts";
+import { interfaceDesign } from "../packages/ui/test/studio-design.ts";
 import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -20,32 +20,11 @@ import {
   settingsPage,
   SIZES,
 } from "./fixture.ts";
-import { endThemeQuestion, THEME_ENDINGS, themeInUse } from "./theme-helpers.ts";
+import { endThemeQuestion, MIDNIGHT, THEME_ENDINGS, themeInUse } from "./theme-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
 const SCENE = `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`;
-
-const MIDNIGHT = {
-  ...fullDesign,
-  name: "Midnight Gold",
-  light: {
-    background: "#f7f3ea",
-    sidebar: "#ece4d3",
-    accent: "#9a6b12",
-    messages: "#e8dcc0",
-    text: "#1d2433",
-    secondary: "#53689c",
-  },
-  dark: {
-    background: "#101828",
-    sidebar: "#0b1220",
-    accent: "#d4a84b",
-    messages: "#26334d",
-    text: "#f2ede1",
-    secondary: "#7d93c7",
-  },
-};
 
 type Designer = {
   answer(value: unknown): void;
@@ -492,7 +471,10 @@ test.describe("theme designer header 1440 dark, during the reveal", () => {
       await expect(top).toHaveAttribute("data-phase", "arrived");
       await expect(top.getByRole("img")).toHaveAccessibleName(SWATCHES.dark);
 
-      await card.getByRole("button", { name: action, exact: true }).click();
+      // Undo names the change it takes back, here the new theme.
+      await card
+        .getByRole("button", { name: action === "Undo" ? "Undo new theme" : action, exact: true })
+        .click();
       await expect(top).toHaveAttribute("data-phase", "rest");
       await expect(top.getByRole("img")).toHaveCount(0);
       await expect(top.locator("canvas.td-moving")).toHaveCount(0);
@@ -686,9 +668,9 @@ test("Studio accepts a picked, pasted or dropped reference and names the recipie
   await sendFiles("paste", 1);
   await expect(card.getByText("2 references")).toBeVisible();
   await sendFiles("dragover", 2);
-  await expect(page.getByText("Drop image references")).toBeVisible();
+  await expect(page.getByText("Drop a picture or a short video")).toBeVisible();
   await sendFiles("drop", 2);
-  await expect(page.getByText("Drop image references")).toHaveCount(0);
+  await expect(page.getByText("Drop a picture or a short video")).toHaveCount(0);
   await expect(card.getByText("4 references")).toBeVisible();
   await expect(card.getByRole("button", { name: "Add another image" })).toHaveCount(0);
   await sendFiles("paste", 1);
@@ -755,6 +737,29 @@ test("Surprise me from empty Refine leaves New's words and picture intact after 
 for (const size of [WIDE, PHONE]) {
   test.describe("Studio history " + size.name, () => {
     test.use(contextFor(size, "dark"));
+    test("#3355: Cmd/Ctrl+Z restores a replaced New draft before undoing the theme", async ({
+      page,
+    }) => {
+      await openFixture(page, SCENE, "dark");
+      const card = await designer(page);
+      const box = await ask(card, "midnight blue");
+      await answer(page, MIDNIGHT);
+      await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
+      const applied = await themeInUse(page);
+      await card.getByRole("button", { name: "New", exact: true }).click();
+      await box.fill("save this draft");
+      await card.getByRole("button", { name: "Refine", exact: true }).click();
+      await card.getByTitle("Inspect the generated palette").press("Enter");
+      await card.getByRole("button", { name: "Reuse prompt" }).click();
+      await expect(box).toHaveValue("midnight blue");
+      const undo = card.getByRole("button", { name: "Undo replacing your draft" });
+      await undo.press("ControlOrMeta+z");
+      await expect(box).toHaveValue("save this draft");
+      await expect(box).toBeFocused();
+      await expect(undo).toHaveCount(0);
+      expect(await themeInUse(page)).toEqual(applied);
+    });
+
     test("inspects earlier colors and reuses a prompt in an unsent New draft", async ({ page }) => {
       await openFixture(page, SCENE, "dark");
       const card = await designer(page);
@@ -809,9 +814,10 @@ for (const size of [WIDE, PHONE]) {
       await expect(history).toHaveAttribute("aria-pressed", "false");
       await page.getByRole("button", { name: "Use Ocean", exact: true }).click();
       await expect(log).toHaveCount(0);
-      await card.getByRole("button", { name: "Undo" }).click();
+      // Each Undo names the change it takes back: the pick, then the refinement.
+      await card.getByRole("button", { name: "Undo theme switch", exact: true }).click();
       await expect(history).toHaveAttribute("aria-pressed", "false");
-      await card.getByRole("button", { name: "Undo" }).click();
+      await card.getByRole("button", { name: "Undo theme edit", exact: true }).click();
       await expect(history).toHaveCount(0);
       await expect(inspect).toHaveText("Sonnet · High effort");
       // New still holds the earlier copy. A second copy can be undone separately.
@@ -825,7 +831,9 @@ for (const size of [WIDE, PHONE]) {
         .getByRole("status")
         .filter({ hasText: "Copied the prompt into New, replacing your draft." });
       await expect(notice).toBeVisible();
-      await expect(card.getByRole("button", { name: "Undo", exact: true })).toHaveCount(1);
+      await expect(card.getByRole("button", { name: "Undo new theme", exact: true })).toHaveCount(
+        1,
+      );
       const undoDraft = notice.getByRole("button");
       await expect(undoDraft).toHaveAccessibleName("Undo replacing your draft");
       await expect(undoDraft).toHaveText("Undo");
@@ -833,7 +841,9 @@ for (const size of [WIDE, PHONE]) {
       await expect(box).toHaveValue("save this draft");
       await expect(box).toBeFocused();
       await expect(notice).toHaveCount(0);
-      await expect(card.getByRole("button", { name: "Undo", exact: true })).toHaveCount(1);
+      await expect(card.getByRole("button", { name: "Undo new theme", exact: true })).toHaveCount(
+        1,
+      );
     });
   });
 }

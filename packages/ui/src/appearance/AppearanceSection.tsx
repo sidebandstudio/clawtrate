@@ -1,14 +1,9 @@
 // Settings › Appearance: light, dark or the system's, a gallery of themes, and your messages' fill.
 // Everything applies at once and is kept on this device.
 
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
+import { Segments } from "./Segments.tsx";
+import { MOVING_LINES } from "./moving.ts";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { haptic } from "../haptics.ts";
 import {
@@ -20,6 +15,7 @@ import {
   MoonIcon,
   MoreIcon,
   PlusIcon,
+  UploadIcon,
   ScreenIcon,
   SunIcon,
   TrashIcon,
@@ -29,15 +25,18 @@ import { downloadBytes } from "../work/download.ts";
 import type { Mode } from "./colour.ts";
 import type { Bubbles } from "./paint.ts";
 import { ThemeDesigner } from "./designer/ThemeDesigner.tsx";
-import { storeHost } from "./designer/store-host.ts";
+import { chooseTheme, DESIGNER_HOST, THEME_DOTS } from "./theme-choice.ts";
 import { Postcard } from "./ScenePreview.tsx";
 import { designerSession } from "./designer/session.ts";
 import { appearanceStore, SESSION_LINE, useAppearance, type ModeChoice } from "./store.ts";
 import { exportTheme, RENDER_ERROR } from "./wallpaper.ts";
 import { themeFileName } from "./theme-file.ts";
-import { ThemeDialog, type ThemeDialogView } from "./ThemeDialog.tsx";
+import { ThemeDialog } from "./ThemeDialog.tsx";
+import { themePanel } from "./theme-panel.ts";
 import { THEMES, type Theme } from "./themes.ts";
+import { useUndoOffer } from "../undo-shortcut.ts";
 import { NOTICE_MS, REFUSED_NOTICE_MS } from "./notice-time.ts";
+import { useWindowInFront } from "../window-front.ts";
 import "./appearance.css";
 
 const MODE_NAMES: Record<ModeChoice, string> = { system: "System", light: "Light", dark: "Dark" };
@@ -46,63 +45,6 @@ const MODE_ICONS: Record<ModeChoice, ReactNode> = {
   light: <SunIcon />,
   dark: <MoonIcon />,
 };
-
-/** Choices side by side, one of them on: arrows move between them, as in any radio group. */
-function Segments<T extends string>({
-  label,
-  choices,
-  value,
-  onChoose,
-  className,
-}: {
-  label: string;
-  choices: ReadonlyArray<{ id: T; name: string; mark?: ReactNode }>;
-  value: T;
-  onChoose: (id: T) => void;
-  className?: string;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const onKey = (event: KeyboardEvent) => {
-    const at = choices.findIndex((choice) => choice.id === value);
-    const last = choices.length - 1;
-    const to = {
-      ArrowRight: at === last ? 0 : at + 1,
-      ArrowDown: at === last ? 0 : at + 1,
-      ArrowLeft: at === 0 ? last : at - 1,
-      ArrowUp: at === 0 ? last : at - 1,
-      Home: 0,
-      End: last,
-    }[event.key];
-    if (to === undefined) return;
-    event.preventDefault();
-    onChoose(choices[to]!.id);
-    ref.current?.querySelectorAll<HTMLElement>('[role="radio"]')[to]?.focus();
-  };
-  return (
-    <div
-      className={className ? `ap-segments ${className}` : "ap-segments"}
-      role="radiogroup"
-      aria-label={label}
-      ref={ref}
-      onKeyDown={onKey}
-    >
-      {choices.map((choice) => (
-        <button
-          key={choice.id}
-          type="button"
-          role="radio"
-          aria-checked={choice.id === value}
-          aria-label={choice.name}
-          tabIndex={choice.id === value ? 0 : -1}
-          onClick={() => onChoose(choice.id)}
-        >
-          {choice.mark}
-          <span aria-hidden="true">{choice.name}</span>
-        </button>
-      ))}
-    </div>
-  );
-}
 
 /**
  * What a card's "…" menu and the dialog report: the words to show, and Undo when it applies.
@@ -120,6 +62,13 @@ const noticeLines = new Set<(notice: Notice) => void>();
 const saySession = () => {
   for (const say of noticeLines) say(SESSION);
 };
+
+/** Says `text` in Appearance's notice line, when it is open; false when it isn't. */
+export function sayInAppearance(text: string): boolean {
+  const notice: Notice = text === SESSION_LINE ? SESSION : { text };
+  for (const say of noticeLines) say(notice);
+  return noticeLines.size > 0;
+}
 
 /** Light, dark or the system's: beside the section's title. */
 export function AppearanceModes() {
@@ -173,7 +122,12 @@ function ThemeMenu({
     const done = await downloadBytes(bridge, themeFileName(theme), new TextEncoder().encode(text));
     if (done)
       onNotice({
-        text: done.ok ? done.announcement : `${done.announcement} ${done.detail ?? ""}`.trim(),
+        text: done.ok
+          ? // A moving wallpaper stays on this device: the file carries its still frame (#3353).
+            theme.wallpaperMotion
+            ? `${done.announcement}. ${MOVING_LINES.exported}`
+            : done.announcement
+          : `${done.announcement} ${done.detail ?? ""}`.trim(),
       });
   };
   const run = (act: () => void) => () => {
@@ -192,6 +146,7 @@ function ThemeMenu({
       label: "Duplicate",
       icon: <CopyIcon />,
       onSelect: run(() => {
+        if (!themePanel.allowsChoice()) return;
         const copy = store.duplicateTheme(theme.id);
         if (!copy) return;
         if ("refused" in copy) return onNotice({ text: copy.refused, refused: true });
@@ -212,6 +167,7 @@ function ThemeMenu({
         label: `Use for ${side} mode`,
         checked: at[side] === theme.id,
         onSelect: run(() => {
+          if (!themePanel.allowsChoice()) return;
           const kept = store.chooseTheme(theme.id, side);
           onNotice(kept ? { text: `${MODE_NAMES[side]} mode uses ${theme.name}` } : SESSION);
         }),
@@ -251,7 +207,7 @@ function ThemeMenu({
           const result = store.restoreTheme(undo);
           if (typeof result !== "boolean")
             return onNotice({ text: result.refused, refused: true, undo: restore });
-          if (!result) onNotice(SESSION);
+          onNotice(result ? { text: `${theme.name} restored` } : SESSION);
           haptic("return");
           // The keyboard goes back to the theme it brought back.
           requestAnimationFrame(() =>
@@ -328,12 +284,11 @@ function ThemeCard({
     at.mode === "system" && at.light !== at.dark
       ? (["light", "dark"] as const).find((side) => at[side] === theme.id)
       : undefined;
-  const session = designerSession(useBridge());
+  const bridge = useBridge();
   const apply = (side?: Mode) => {
-    if (!store.chooseTheme(theme.id, side)) onNotice(SESSION);
-    // Park New's draft, but a gallery pick must never interrupt a running design.
-    if (!session.get().asking) session.refine(DESIGNER_HOST);
-    haptic("align");
+    // A changed edit in the theme panel blocks another pick; a clean one gives way to it.
+    if (!themePanel.allowsChoice()) return;
+    if (!chooseTheme(bridge, theme.id, side)) onNotice(SESSION);
   };
   return (
     <li
@@ -365,7 +320,7 @@ function ThemeCard({
           )}
         </span>
         <span className="ap-inks" aria-hidden="true">
-          {(["sidebar", "canvas", "second", "accent"] as const).map((role) => (
+          {THEME_DOTS.map((role) => (
             <i key={role} style={{ backgroundColor: palette[role] }} />
           ))}
         </span>
@@ -386,15 +341,28 @@ function ThemeCard({
 }
 
 /** The last thing done, at the foot of the page for a few seconds, with Undo where it applies. */
-function NoticeLine({
+export function NoticeLine({
   notice,
   onDone,
 }: {
   notice: Notice & { at: number };
   onDone: (at: number) => void;
 }) {
-  const [held, setHeld] = useState(false);
-  // Hovered or focused it stays; let go, its whole time starts again.
+  // Three holds, each its own: the pointer over it, the keyboard in it, and its window not in front.
+  // Its whole time starts again only once the last of them ends.
+  const [pointer, setPointer] = useState(false);
+  const [keyboard, setKeyboard] = useState(false);
+  const front = useWindowInFront();
+  const held = pointer || keyboard || !front;
+  /** Undo: cleared first, since what Undo says (that it lasts for this session) is the next notice. */
+  const undoNow = notice.undo
+    ? () => {
+        onDone(notice.at);
+        notice.undo?.();
+      }
+    : null;
+  // Cmd/Ctrl+Z runs it too, while it is shown (#3355).
+  useUndoOffer(undoNow, notice);
   useEffect(() => {
     if (held) return;
     const ms = notice.refused && notice.undo ? REFUSED_NOTICE_MS : NOTICE_MS;
@@ -406,22 +374,18 @@ function NoticeLine({
       className="ap-notice"
       data-refused={notice.refused || undefined}
       role="status"
-      onPointerEnter={() => setHeld(true)}
-      onPointerLeave={() => setHeld(false)}
-      onFocus={() => setHeld(true)}
-      onBlur={() => setHeld(false)}
+      onPointerEnter={() => setPointer(true)}
+      onPointerLeave={() => setPointer(false)}
+      onFocus={() => setKeyboard(true)}
+      onBlur={(event) => {
+        // Moving between its own buttons keeps the keyboard in it.
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setKeyboard(false);
+      }}
     >
       {!notice.session && !notice.refused && <CheckIcon />}
       <span>{notice.text}</span>
       {notice.undo && (
-        <button
-          type="button"
-          onClick={() => {
-            // Cleared first: what Undo says (that it lasts for this session) is the next notice.
-            onDone(notice.at);
-            notice.undo?.();
-          }}
-        >
+        <button type="button" onClick={undoNow ?? undefined}>
           Undo
         </button>
       )}
@@ -429,14 +393,11 @@ function NoticeLine({
   );
 }
 
-/** The theme designer's way to the store. */
-const DESIGNER_HOST = storeHost();
-
 export function AppearanceSection() {
   const { bubbles, sidebarPictures, saved } = useAppearance();
   // Saved means kept on this device: a theme that lasts for this session only isn't counted.
   const kept = saved.filter((theme) => appearanceStore().keeps(theme.id));
-  const [dialog, setDialog] = useState<ThemeDialogView | null>(null);
+  const [importing, setImporting] = useState(false);
   const [notices, setNotices] = useState<(Notice & { at: number })[]>([]);
   const serial = useRef(0);
   const [savedOnly, setSavedOnly] = useState(false);
@@ -506,7 +467,17 @@ export function AppearanceSection() {
             {kept.length} saved
           </button>
         )}
-        <button type="button" className="ap-add" onClick={() => setDialog({ kind: "add" })}>
+        <button
+          type="button"
+          className="ap-add"
+          onClick={() => {
+            if (themePanel.allowsChoice()) setImporting(true);
+          }}
+        >
+          <UploadIcon />
+          Import theme
+        </button>
+        <button type="button" className="ap-add" onClick={() => themePanel.open({ kind: "add" })}>
           <PlusIcon />
           Add theme
         </button>
@@ -516,7 +487,7 @@ export function AppearanceSection() {
           <ThemeCard
             key={theme.id}
             theme={theme}
-            onEdit={(each) => setDialog({ kind: "edit", theme: each })}
+            onEdit={(each) => themePanel.open({ kind: "edit", theme: each })}
             onNotice={say}
           />
         ))}
@@ -552,11 +523,10 @@ export function AppearanceSection() {
           <NoticeLine key={notice.at} notice={notice} onDone={clear} />
         ))}
       </div>
-      {dialog && (
+      {importing && (
         <ThemeDialog
-          view={dialog}
           onClose={(notice) => {
-            setDialog(null);
+            setImporting(false);
             if (notice) say(notice);
           }}
         />

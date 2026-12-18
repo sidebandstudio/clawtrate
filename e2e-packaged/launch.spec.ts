@@ -215,7 +215,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // shown, `setBadge` gives it the number of
   // unread tasks for the dock badge, `onChatLink` hears each Clawtrate link the main process
   // validated, never the raw link, `onMenuShortcut` hears a menu choice, `onStatePatch` hears
-  // what changed in the state since the last one sent,
+  // what changed in the state since the last one sent, `onThermalState` reports the thermal state, `onLowPower` whether Low Power Mode is on,
   // `zoomFactor` reads the page's zoom for the title row (titlebar.css), and
   // `notifications` keeps each bot's switch and hears the
   // notification the person chose, and on a Mac `haptic` sends a kind word for the trackpad;
@@ -229,9 +229,12 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "hello",
     "notifications",
     "onChatLink",
+    "onLowPower",
     "onMenuShortcut",
+    "onMenuUndo",
     "onState",
     "onStatePatch",
+    "onThermalState",
     "openPicture",
     "pasteSetupLink",
     "platform",
@@ -240,6 +243,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "send",
     "setBackground",
     "setBadge",
+    "undoInPage",
     "zoomFactor",
   ]);
   expect(page_.csp).toContain("default-src 'self'");

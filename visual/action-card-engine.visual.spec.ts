@@ -9,7 +9,7 @@
 // make_bot outside Otto's main chat offers to open it (packages/core/src/main-conversation.ts).
 import { pairedMac } from "./paired-mac.ts";
 import { test, type Locator, type Page } from "@playwright/test";
-import type { ClawtrateState, Step, StepRead, Transcript } from "../packages/core/src/index.ts";
+import type { ClawtrateState, StepRead, Transcript } from "../packages/core/src/index.ts";
 import type { Message, RequestAction, Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
 import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts";
 import { withoutOwn, type TaskRecord } from "../packages/engine-client/src/fold/record.ts";
@@ -112,7 +112,6 @@ async function onTurn(
   held: TaskRecord,
   commands: "show" | "hide" = "show",
   theme: "dark" | "light" = "dark",
-  given: Given = {},
   extra = "",
 ) {
   await openFixture(page, `${OPEN}${commands === "show" ? "&commands=show" : ""}${extra}`, theme);
@@ -125,26 +124,12 @@ async function onTurn(
     fixture.invoke = async (command: unknown) =>
       (command as { type: string }).type === "readStepRaw" ? raw : invoke(command);
   }, raw);
-  await turnIs(page, held, given);
+  await turnIs(page, held);
 }
 
-/**
- * What a step carries beyond the engine's record, by its call's id. The engine sends no arguments
- * or result for a call of its own tools yet; a scene that needs them gives them here, as the
- * engine field that will carry them would.
- */
-type Given = Record<string, Pick<Step, "args"> | Pick<Step, "result">>;
-
 /** The task's transcript as the engine folds the record, the turn running or ended. */
-async function turnIs(page: Page, held: TaskRecord, given: Given = {}) {
-  const record = transcriptOf(TASK, { ...held, task: { botId: "otto" } as TaskRecord["task"] }, AT);
-  const folded = {
-    ...record,
-    runs: record.runs.map((run) => ({
-      ...run,
-      steps: run.steps.map((step) => ({ ...step, ...given[step.toolCallId ?? ""] })),
-    })),
-  };
+async function turnIs(page: Page, held: TaskRecord) {
+  const folded = transcriptOf(TASK, { ...held, task: { botId: "otto" } as TaskRecord["task"] }, AT);
   await page.evaluate(
     ({ task, folded }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
@@ -180,6 +165,7 @@ function refused(detail: string | null): TaskRecord {
     status: "failed",
     title: "clawtrate: make_bot",
     detail,
+    engineTool: "make_bot",
   };
   return { ...held, items: [item] };
 }
@@ -548,6 +534,7 @@ function ownCalls(): TaskRecord {
     kind: "tool_call",
     title: "clawtrate: read_task",
     detail: "The task has three messages.",
+    engineTool: "read_task",
   };
   return {
     ...held,
@@ -564,7 +551,13 @@ function ownCalls(): TaskRecord {
     turns: [first, next],
     items: [
       read,
-      { ...read, id: "future", title: "clawtrate: future_tool", ordinal: 2 },
+      {
+        ...read,
+        id: "future",
+        title: "clawtrate: future_tool",
+        engineTool: "future_tool",
+        ordinal: 2,
+      },
       { ...held.items[0]!, ordinal: 3 },
       {
         ...read,
@@ -607,8 +600,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           const row = summary(id);
           await expect(row.getByRole("img", { name: "Clawtrate" })).toBeVisible();
           await expect(row.locator(".action-object")).toHaveText(label);
-          await expect(row).toHaveAccessibleName(new RegExp(`^${label} · Clawtrate(,|$)`));
+          // Its name is its status alone (#3376).
+          await expect(row).toHaveAccessibleName(`${label} · Clawtrate`);
         }
+        // What the failed call said is its description, read after the name.
+        await expect(summary("failed")).toHaveAccessibleDescription("Task not found.");
         await expect(summary("failed")).toHaveText("Couldn't read a task Task not found.");
         await expect(summary("stopped")).toHaveText("Stopped reading a task");
         const live = transcript(page).getByTestId("status-line");
@@ -641,8 +637,56 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 }
 
 /**
- * A turn of the engine's own tools. `rendering`: it read one of Otto's tasks, which its result
- * names, and is rendering a page, which its arguments name. `ended`: the render is done and a
+ * A finished turn of two calls named as the engine's own tools that its record does not hold as
+ * its own: one brought over with imported history, one answered by another server under the
+ * engine's name. A third, the same read the engine did take, is marked.
+ */
+function unrecordedCalls(): TaskRecord {
+  const held = record(true);
+  const read: WorkItem = {
+    ...held.items[0]!,
+    id: "imported",
+    kind: "tool_call",
+    title: "mcp__clawtrate__read_task",
+    detail: "The task has three messages.",
+  };
+  return {
+    ...held,
+    items: [
+      read,
+      { ...read, id: "other-server", title: "clawtrate: render_page", ordinal: 2 },
+      { ...read, id: "own", engineTool: "read_task", ordinal: 3 },
+    ],
+  };
+}
+
+test.describe("Calls the engine's record does not hold as its own", () => {
+  test.use(
+    contextFor(
+      SIZES.find(({ name }) => name === "1440")!,
+      "dark",
+    ),
+  );
+  test("#3190: have no mark and no Clawtrate words, whatever they are called", async ({ page }) => {
+    await onTurn(page, unrecordedCalls(), "show", "dark");
+    const summary = (id: string) => transcript(page).locator(`[data-call="${id}"] > summary`);
+    // The engine's own read folds the run's actions under its line.
+    await transcript(page).locator("details.run-line[data-fold] > summary").click();
+    for (const id of ["imported", "other-server"]) {
+      await expect(summary(id)).toBeVisible();
+      await expect(summary(id).locator(".clawtrate-mark")).toHaveCount(0);
+      await expect(summary(id)).not.toHaveAccessibleName(/Clawtrate|a task|a page/);
+    }
+    await expect(summary("own").getByRole("img", { name: "Clawtrate" })).toBeVisible();
+    await expect(summary("own")).toHaveAccessibleName("Read a task · Clawtrate");
+  });
+});
+
+/**
+ * A turn of the engine's own tools, each call marked as the engine's record marks it, with the
+ * title the record kept. `rendering`: it read one of Otto's tasks and is rendering a page, whose
+ * title the record has already: the engine's handler answered, and the program has not yet said
+ * the call is done. `ended`: the render is done and a
  * command runs after it. `finished`: the read and the render done, the turn over. `single`, and
  * `single-running`: the render alone, over or still going. `failed`: the turn failed on the render
  * after the read. A turn that is over ended just now, half a second before the page's held clock,
@@ -660,7 +704,7 @@ type Scene =
 const FAILED_RENDER = "The page didn't load: a script on it threw an error.";
 const REPLIED_TIDES = "The tide tables are on the page, high and low water for tonight.";
 
-function titledTools(after: Scene = "rendering"): { held: TaskRecord; given: Given } {
+function titledTools(after: Scene = "rendering"): TaskRecord {
   const failed = after === "failed" || after === "failed-unsaid";
   const over = after === "finished" || after === "single" || failed;
   const held = record(over);
@@ -677,12 +721,17 @@ function titledTools(after: Scene = "rendering"): { held: TaskRecord; given: Giv
     title: "mcp__clawtrate__read_task",
     detail: null,
     startedAt: AT - 3_500,
+    engineTool: "read_task",
+    engineTitle: "Harbour notes",
   };
   const render: WorkItem = {
     ...read,
     id: "render",
     ordinal: 2,
     title: "mcp__clawtrate__render_page",
+    engineTool: "render_page",
+    // A failed call keeps its mark and no title.
+    ...(failed ? {} : { engineTitle: "Tide tables" }),
     status:
       after === "rendering" || after === "single-running"
         ? "running"
@@ -707,24 +756,17 @@ function titledTools(after: Scene = "rendering"): { held: TaskRecord; given: Giv
       : after === "single" || after === "single-running"
         ? [{ ...render, ordinal: 1 }]
         : [read, render];
-  const result = JSON.stringify({ id: "t-7", title: "Harbour notes", messages: [] });
   return {
-    held: {
-      ...held,
-      messages: [
-        { ...held.messages[0]!, text: "Put tonight's tide times on a page." },
-        // A turn that finished replied, after its actions.
-        ...(after === "finished" || after === "single"
-          ? [{ ...held.messages[1]!, text: REPLIED_TIDES, callsBefore: items.length }]
-          : []),
-      ],
-      turns: [turn],
-      items,
-    },
-    given: {
-      read: { result: { text: result, totalChars: result.length } },
-      render: { args: { title: "Tide tables" } },
-    },
+    ...held,
+    messages: [
+      { ...held.messages[0]!, text: "Put tonight's tide times on a page." },
+      // A turn that finished replied, after its actions.
+      ...(after === "finished" || after === "single"
+        ? [{ ...held.messages[1]!, text: REPLIED_TIDES, callsBefore: items.length }]
+        : []),
+    ],
+    turns: [turn],
+    items,
   };
 }
 
@@ -752,8 +794,7 @@ for (const [size, theme] of [
     test("while a Clawtrate tool runs its live row stands alone, and opens in place to the action it is on and the earlier ones", async ({
       page,
     }) => {
-      const { held, given } = titledTools();
-      await onTurn(page, held, "show", theme, given);
+      await onTurn(page, titledTools(), "show", theme);
       const line = statusLine(page);
       await expect(line).toHaveAttribute("data-tool", "clawtrate");
       // The mark stands where the bot was; the bot stays named in the line and in the header.
@@ -802,8 +843,9 @@ for (const [size, theme] of [
       await expect(now.locator(".action-now-name")).toHaveText("Tide tables");
       const read = panel.locator('details.card.action[data-call="read"]');
       await expect(read.locator(":scope > summary")).toHaveAccessibleName(
-        /^Read task “Harbour notes” · Clawtrate, /,
+        "Read task “Harbour notes” · Clawtrate",
       );
+      await expect(read.locator(":scope > summary")).toHaveAccessibleDescription(/\S/);
       await expect(read).not.toHaveAttribute("open", "");
       await shot(page, `engine-tool-row-opened-${theme}-${size.name}.png`);
       // One press further, the action's full body.
@@ -812,7 +854,7 @@ for (const [size, theme] of [
       await expect(now.locator(".action-body")).toBeVisible();
       // A later command keeps the earlier actions under the current row: no card comes back.
       const later = titledTools("ended");
-      await turnIs(page, later.held, later.given);
+      await turnIs(page, later);
       await expect(line).not.toHaveAttribute("data-tool");
       await expect(line.getByTestId("status-phrase")).toHaveText("Running commands");
       await expect(line).toHaveAttribute("aria-expanded", "true");
@@ -828,8 +870,7 @@ for (const [size, theme] of [
     test("when the run ends its actions fold to one line, the count and the time in a pill with the chevron, opening to the list", async ({
       page,
     }) => {
-      const { held, given } = titledTools("finished");
-      await onTurn(page, held, "show", theme, given);
+      await onTurn(page, titledTools("finished"), "show", theme);
       await expect(transcript(page).getByText(REPLIED_TIDES)).toBeVisible();
       const fold = transcript(page).locator("details.run-line[data-fold]");
       await expect(fold).toHaveCount(1);
@@ -845,11 +886,12 @@ for (const [size, theme] of [
       const cards = fold.locator("details.card.action");
       await expect(cards).toHaveCount(2);
       await expect(cards.nth(0).locator(":scope > summary")).toHaveAccessibleName(
-        /^Read task “Harbour notes” · Clawtrate, /,
+        "Read task “Harbour notes” · Clawtrate",
       );
       await expect(cards.nth(1).locator(":scope > summary")).toHaveAccessibleName(
-        /^Rendered “Tide tables” · Clawtrate, /,
+        "Rendered “Tide tables” · Clawtrate",
       );
+      await expect(cards.nth(1).locator(":scope > summary")).toHaveAccessibleDescription(/\S/);
       // Each folded action keeps its own press.
       await cards.nth(1).locator(":scope > summary").click();
       await expect(cards.nth(1)).toHaveAttribute("open", "");
@@ -860,14 +902,14 @@ for (const [size, theme] of [
       page,
     }) => {
       const running = titledTools("single-running");
-      await onTurn(page, running.held, "show", theme, running.given);
+      await onTurn(page, running, "show", theme);
       const line = statusLine(page);
       await expect(line.locator(".status-meter")).toHaveText("0:04");
       await expect(line.locator(".status-meter .status-chevron")).toBeVisible();
       await expect(line.getByTestId("status-actions")).toHaveCount(0);
       await shot(page, `engine-tool-row-single-running-${theme}-${size.name}.png`);
       const ended = titledTools("single");
-      await turnIs(page, ended.held, ended.given);
+      await turnIs(page, ended);
       // Folded, its one action is its finished row: the mark and its words, then the time.
       const summary = transcript(page).locator("details.run-line[data-fold] > summary");
       await expect(summary).toHaveAccessibleName("Rendered “Tide tables” · Clawtrate · 0:04");
@@ -880,8 +922,7 @@ for (const [size, theme] of [
     test("#3339: the failed call's reason in view above the card: the card points to no Details", async ({
       page,
     }) => {
-      const { held, given } = titledTools("failed");
-      await onTurn(page, held, "show", theme, given);
+      await onTurn(page, titledTools("failed"), "show", theme);
       const failed = cardsInView(page);
       await expect(failed.locator(":scope > summary")).toContainText(FAILED_RENDER);
       const card = transcript(page).getByTestId("turn-error");
@@ -893,8 +934,7 @@ for (const [size, theme] of [
     test("#3339: the failed call with nothing said under it: the card still points to Details", async ({
       page,
     }) => {
-      const { held, given } = titledTools("failed-unsaid");
-      await onTurn(page, held, "show", theme, given);
+      await onTurn(page, titledTools("failed-unsaid"), "show", theme);
       const failed = cardsInView(page);
       await expect(failed).toHaveCount(1);
       await expect(failed.locator(":scope > summary")).toContainText(
@@ -909,8 +949,7 @@ for (const [size, theme] of [
     test("a run that ends on a failed call keeps that call in view with its error and Try again; the rest fold", async ({
       page,
     }) => {
-      const { held, given } = titledTools("failed");
-      await onTurn(page, held, "show", theme, given);
+      await onTurn(page, titledTools("failed"), "show", theme);
       const failed = cardsInView(page);
       await expect(failed).toHaveCount(1);
       await expect(failed).toHaveAttribute("data-call", "render");
@@ -980,8 +1019,7 @@ for (const rate of [6, 30]) {
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate });
       await page.clock.install({ time: NOW });
-      const { held, given } = titledTools();
-      await onTurn(page, held, "show", "dark", given);
+      await onTurn(page, titledTools(), "show", "dark");
       await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
       await expect(statusLine(page)).toHaveAttribute("data-tool", "clawtrate");
       const running = await motionIn(page);
@@ -996,7 +1034,7 @@ for (const rate of [6, 30]) {
       // The render ends and a command runs: the bot is back at its desk, and nothing of the
       // light is left.
       const ended = titledTools("ended");
-      await turnIs(page, ended.held, ended.given);
+      await turnIs(page, ended);
       await expect(statusLine(page)).not.toHaveAttribute("data-tool");
       await expect(statusLine(page).locator(".presence")).toBeVisible();
       await expect(statusLine(page).locator(".status-sweep")).toHaveCount(0);
@@ -1004,7 +1042,7 @@ for (const rate of [6, 30]) {
       // The turn ends: its line fades on the page's clock, held until the clock runs, in steps so
       // its frames run, and then it is gone.
       const finished = titledTools("finished");
-      await turnIs(page, finished.held, finished.given);
+      await turnIs(page, finished);
       const lines = transcript(page).locator(".status-line");
       await expect(lines).toHaveAttribute("data-leaving", "true");
       for (let step = 0; step < 8; step += 1) await page.clock.runFor(50);
@@ -1019,8 +1057,7 @@ for (const rate of [6, 30]) {
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate });
       await page.clock.install({ time: NOW });
-      const { held, given } = titledTools();
-      await onTurn(page, held, "show", "dark", given, "&motion=reduce");
+      await onTurn(page, titledTools(), "show", "dark", "&motion=reduce");
       await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
       const line = statusLine(page);
       await expect(line).toHaveAttribute("data-tool", "clawtrate");
@@ -1037,8 +1074,7 @@ for (const rate of [6, 30]) {
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate });
       await page.clock.install({ time: NOW });
-      const { held, given } = titledTools();
-      await onTurn(page, held, "show", "dark", given);
+      await onTurn(page, titledTools(), "show", "dark");
       await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
       const line = statusLine(page);
       const chevron = line.locator(".status-chevron");
@@ -1066,7 +1102,7 @@ for (const rate of [6, 30]) {
       expect(await turned(chevron)).toBe("down");
       // The run ends: its fold opens and closes the same way.
       const finished = titledTools("finished");
-      await turnIs(page, finished.held, finished.given);
+      await turnIs(page, finished);
       for (let step = 0; step < 8; step += 1) await page.clock.runFor(50);
       const fold = transcript(page).locator("details.run-line[data-fold]");
       const foldChevron = fold.locator(":scope > summary .chevron");

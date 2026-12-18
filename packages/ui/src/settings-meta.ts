@@ -27,7 +27,7 @@ export const SETTINGS_SECTIONS: Array<[SettingsSection, string, string]> = [
   ["usage", "Usage", "Tokens, cost and warning budgets"],
   ["gateway", "Gateway", "Device access requests"],
   ["general", "General", "Thinking, commands, the turn time limit, notifications and quiet hours"],
-  ["appearance", "Appearance", "Themes, light and dark, and your messages' colour"],
+  ["appearance", "Appearance", "Themes, light and dark, and your messages' color"],
   ["updates", "Updates", "Clawtrate's own updates, and OpenClaw's on the gateway"],
 ];
 

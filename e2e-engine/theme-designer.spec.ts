@@ -133,10 +133,10 @@ test("F-775: a theme asked for in words is put in use at once, refined, and undo
     gallery.getByRole("button", { name: "Use Midnight Gold 2", exact: true }),
   ).toHaveCount(0);
 
-  // Undo: the earlier colours, then what was in use before.
-  await card.getByRole("button", { name: "Undo" }).click();
+  // Undo: the earlier colours, then what was in use before. Each names the change it takes back.
+  await card.getByRole("button", { name: "Undo theme edit", exact: true }).click();
   await expect.poll(() => ground(page)).toBe(designed);
-  await card.getByRole("button", { name: "Undo" }).click();
+  await card.getByRole("button", { name: "Undo new theme", exact: true }).click();
   await expect.poll(() => ground(page)).toBe(before);
   await expect(card.getByRole("button", { name: "Undo" })).toHaveCount(0);
 });
@@ -433,7 +433,7 @@ test("F-775: an older engine still allows a local wallpaper without a question",
     settings.getByText("Saved My wallpaper on this device. No image was sent."),
   ).toBeVisible();
   expect(engine.questions).toHaveLength(0);
-  await settings.getByRole("button", { name: "Undo", exact: true }).click();
+  await settings.getByRole("button", { name: "Undo new theme", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-palette", "clawtrate");
 });
 
@@ -640,9 +640,8 @@ test("a wallpaper stays on the device, travels only in an export and comes back 
     photo: expect.stringMatching(/^data:image\/png;base64,/),
   });
   expect(file).not.toHaveProperty("wallpaper");
-  await settings.getByRole("button", { name: "Add theme" }).click();
-  const dialog = page.getByRole("dialog", { name: "Add theme" });
-  await dialog.getByRole("button", { name: "Import JSON" }).click();
+  await settings.getByRole("button", { name: "Import theme" }).click();
+  const dialog = page.getByRole("dialog", { name: "Import theme" });
   const json = dialog.getByRole("textbox", { name: "Theme JSON" });
   const apply = dialog.getByRole("button", { name: "Import and apply" });
   await json.fill(JSON.stringify({ ...file, photo: "data:image/png;base64,AAAA" }));

@@ -12,6 +12,7 @@ import {
   interfaceValue,
 } from "./adjust.ts";
 import { appearanceStore, SESSION_LINE } from "./store.ts";
+import { useThemeEditor } from "./theme-choice.ts";
 import {
   DEFAULT_LOOK,
   LAYOUT,
@@ -30,7 +31,6 @@ import {
   layoutValue,
   SCENE_CHOICES,
   framingOf,
-  adorned,
 } from "./layout.ts";
 import { SceneFrame, useScenePicture } from "./SceneFrame.tsx";
 import { artStrength } from "./art-contrast.ts";
@@ -137,6 +137,7 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
   // A theme gains a layout only when a scene choice changes.
   const presentation = theme.layout || reframed ? layout : undefined;
   const dirty = changedLook(original, look) || reframed;
+  const editor = useThemeEditor(theme.name, () => dirty, close);
   const [canKeep, setCanKeep] = useState(true);
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState(false);
@@ -194,10 +195,9 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
   const framed = useScenePicture(presentation ? image?.canvas : undefined);
   function trial() {
     if (!image) return;
-    if ("bound" in image)
-      return previewScene(image, theme, mode, look, framingOf(presentation), adorned(presentation));
+    if ("bound" in image) return previewScene(image, theme, mode, look, framingOf(presentation));
     try {
-      const step = image.contrast(look, framingOf(presentation), adorned(presentation));
+      const step = image.contrast(look, framingOf(presentation));
       return {
         step,
         line: undefined,
@@ -235,10 +235,12 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
   }
   const problem = error || check?.line || (picture && !image ? IMAGE_FAILURE : "");
   const chooseLook = (next: Look) => {
+    editor.clear();
     setLook(next);
     setError("");
   };
   const chooseLayout = (next: Layout) => {
+    editor.clear();
     setLayout(next);
     setError("");
   };
@@ -367,6 +369,11 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
           )}
         </div>
       </div>
+      {editor.message && (
+        <p className="ap-dim" role="status">
+          {editor.message}
+        </p>
+      )}
       {problem && <p role="alert">{problem}</p>}
       <footer>
         <button

@@ -51,7 +51,15 @@ const play = (page: Page, from: number, pause: boolean) =>
     async (media: HTMLMediaElement, [from, pause]) => {
       media.currentTime = from;
       await media.play();
-      await new Promise((done) => setTimeout(done, 150));
+      // play() settles before the clock moves, and a loaded runner can take longer than any fixed
+      // wait to start the audio, so wait until it has.
+      await new Promise<void>((done) => {
+        const moved = () => {
+          if (media.currentTime > from) done();
+        };
+        media.addEventListener("timeupdate", moved);
+        moved();
+      });
       if (pause) media.pause();
       return media.currentTime;
     },

@@ -4,11 +4,12 @@
 
 import { contrastOf, paletteFrom, type Mode, type Palette } from "../colour.ts";
 import { appearanceStore, coloursOf, SESSION_LINE, type AppearanceStore } from "../store.ts";
-import { themeTokens } from "../paint.ts";
+import { themeColors } from "../theme-overrides.ts";
 import { artworkPreview } from "./picture.ts";
 import { wasGenerated, rememberGeneration } from "./image-plan.ts";
 import { themeSettings, type ThemeSettings } from "../theme-settings.ts";
 import { loadWallpaper, saveWallpaper, photoFile } from "../wallpaper.ts";
+import { saveMoving } from "../moving-read.ts";
 import { landscape } from "../landscape.ts";
 import { SELECTION_CHANGED } from "./session.ts";
 import { NAME_LIMIT } from "../theme-file.ts";
@@ -42,7 +43,11 @@ function palettesOf(theme: DesignedTheme, source?: Theme) {
 // intact so Undo can restore the exact drawing.
 function inheritedSettings(source: ThemeSettings | undefined, replacement?: ThemeSettings) {
   const settings = source ? themeSettings(source, "read") : {};
-  if (replacement?.wallpaper) delete settings.art;
+  // A new picture replaces the drawing, and a moving wallpaper whose still frame it was.
+  if (replacement?.wallpaper) {
+    delete settings.art;
+    delete settings.wallpaperMotion;
+  }
   return settings;
 }
 
@@ -79,7 +84,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
       const theme = id ? store.get().saved.find((each) => each.id === id) : store.shownTheme();
       if (!theme) return false;
       return (["light", "dark"] as const).every((mode) => {
-        const tokens = themeTokens(theme[mode], mode, store.get().bubbles);
+        const tokens = themeColors(theme[mode], mode, store.get().bubbles);
         return (
           ["--text", "--text-muted", "--text-faint", "--accent", "--warn", "--danger"].every(
             (ink) =>
@@ -116,11 +121,13 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
         },
       );
     },
-    async wallpaper(url, active) {
+    async wallpaper(url, active, moving) {
       const store = of();
       const revision = store.themeRevision();
       const current = store.shownTheme();
-      const picture = await saveWallpaper(url, current);
+      const picture = moving
+        ? await saveMoving(moving, current)
+        : await saveWallpaper(url, current);
       if (!active()) return;
       if (revision !== store.themeRevision()) return { refused: SELECTION_CHANGED };
       const kept = store.saveTheme(
@@ -177,7 +184,16 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
       );
       if ("refused" in kept) return kept;
       if (theme.artwork?.wallpaper) rememberGeneration(kept.theme.id, theme.artwork.wallpaper);
-      return { target: kept.theme.id, name: kept.theme.name, session: !kept.kept };
+      return {
+        target: kept.theme.id,
+        name: kept.theme.name,
+        session: !kept.kept,
+        reversal: {
+          name: kept.theme.name,
+          undo: () => (of().undoKeep(kept, true) ? undefined : { line: SESSION_LINE }),
+          live: of().savedVersion(kept.theme),
+        },
+      };
     },
     checkRefinement(theme, current = of().shownTheme()) {
       if (!current.wallpaper) return;
@@ -192,7 +208,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
     extended: () => of().get().extended,
     chooseExtended: (on) => of().chooseExtended(on),
     picks: () => of().picks(),
-    backTo: () => of().backTo(),
+    undoes: () => of().undoes(),
     undoPick() {
       const result = of().undoPick();
       if (typeof result !== "boolean") return { line: result.refused };

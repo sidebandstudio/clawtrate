@@ -8,12 +8,12 @@ import {
   WALLPAPER_EDGE,
   WALLPAPER_LIMIT,
 } from "./designer/picture.ts";
-import { themeTokens } from "./paint.ts";
+import { themeColors } from "./theme-overrides.ts";
 import { FILE_LIMIT, readThemeFile, themeFileText, THEME_FILE_LINES } from "./theme-file.ts";
 import { DEFAULT_LOOK, LOOK, type Look } from "./theme-settings.ts";
 import type { Theme } from "./themes.ts";
 import { getPicture, pictureId, putPicture } from "./wallpaper-storage.ts";
-import { adorned, framingOf, WEATHER_COLOURS, type Framing } from "./layout.ts";
+import { framingOf, type Framing } from "./layout.ts";
 
 export const BUNDLE_LIMIT = 1_200_000;
 const PHOTO_PIXELS = 2400 * 2400;
@@ -24,7 +24,8 @@ export const RENDER_ERROR =
 type Paint = Pick<Theme, "light" | "dark" | "look" | "layout">;
 export function photoFile(value: unknown) {
   if (typeof value !== "string" || value.length > WALLPAPER_LIMIT) throw new Error(UNREADABLE);
-  const header = /^data:(image\/(?:png|jpeg));base64,/.exec(value);
+  // A theme file's photo may be a still GIF or WebP too: the picture's own bytes decide (#3411).
+  const header = /^data:(image\/(?:png|jpeg|gif|webp));base64,/.exec(value);
   if (!header) throw new Error(UNREADABLE);
   const content = value.slice(header[0].length);
   if (content.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(content)) throw new Error(UNREADABLE);
@@ -66,14 +67,13 @@ const shown = (
   step: ArtContrast,
   framing: Framing | null,
   opacity: number,
-  adorn = false,
 ) =>
   framing
-    ? sceneCover(look, step, framing, opacity === EMPTY_CHAT, adorn)
+    ? sceneCover(look, step, framing, opacity === EMPTY_CHAT)
     : opacity * artStrength(look, step);
 
 function appearance(theme: Paint, mode: Mode, preview: boolean) {
-  const t = themeTokens(theme[mode], mode, "accent");
+  const t = themeColors(theme[mode], mode, "accent");
   const bg = rgbOf(t["--bg-pane"]!);
   const level = luminanceOf(bg);
   const dark = mode === "dark";
@@ -102,16 +102,12 @@ function appearance(theme: Paint, mode: Mode, preview: boolean) {
     const levels = new Map<number, ReturnType<typeof surface>>();
     const covers = preview
       ? LOOK.depth.flatMap((depth) =>
-          ([null, "sides", "full"] as const).flatMap((framing) =>
-            [false, true].map((adorn) =>
-              shown({ ...DEFAULT_LOOK, depth }, "original", framing, opacity, adorn),
-            ),
+          ([null, "sides", "full"] as const).map((framing) =>
+            shown({ ...DEFAULT_LOOK, depth }, "original", framing, opacity),
           ),
         )
-      : (["original", "quiet"] as const).flatMap((step) =>
-          [false, adorned(theme.layout)].map((adorn) =>
-            shown(theme.look, step, framingOf(theme.layout), opacity, adorn),
-          ),
+      : (["original", "quiet"] as const).map((step) =>
+          shown(theme.look, step, framingOf(theme.layout), opacity),
         );
     for (const cover of new Set(covers)) levels.set(cover, surface(bg, bed, through, cover, dark));
     const opaque = luminanceOf(bed);
@@ -119,19 +115,7 @@ function appearance(theme: Paint, mode: Mode, preview: boolean) {
       key === "--bg-bubble" ? luminanceOf(rgbOf(mix(t[key]!, t["--accent"]!, 0.05))) : opaque;
     return { levels, opaque, paper, opacity };
   });
-  // Light and weather are drawn over the picture: their colours count at their own layer's cover.
-  const lights = [...WEATHER_COLOURS, t["--accent"]!].map(rgbOf);
-  function withLights(picture: number, level: ReturnType<typeof surface>) {
-    const row = (level.rows[255] ??= level.row(255));
-    const lums = lights.map(({ r, g, b }) => row[r]! + row[g + 256]! + row[b + 512]!);
-    return dark ? Math.max(picture, ...lums) : Math.min(picture, ...lums);
-  }
-  function readable(
-    step: ArtContrast,
-    look: Look | undefined,
-    framing: Framing | null,
-    adorn: boolean,
-  ) {
+  function readable(step: ArtContrast, look: Look | undefined, framing: Framing | null) {
     return (
       solidReadable &&
       surfaces.every((s) => {
@@ -141,9 +125,7 @@ function appearance(theme: Paint, mode: Mode, preview: boolean) {
             ? s.opaque
             : look?.finish === "paper"
               ? s.paper
-              : framing && adorn
-                ? withLights(picture, s.levels.get(shown(look, step, framing, s.opacity, true))!)
-                : picture;
+              : picture;
 
         return (
           (dark ? (faintest + 0.05) / (worst + 0.05) : (worst + 0.05) / (faintest + 0.05)) >= 4.5
@@ -170,16 +152,12 @@ function measurePicture(theme: Paint, pixels: Uint8ClampedArray, preview: boolea
       sample.worst = sample.dark ? Math.max(sample.worst, lum) : Math.min(sample.worst, lum);
     }
   }
-  return (look: Look | undefined, framing: Framing | null, adorn: boolean) =>
-    chooseArtContrast((step) => modes.find((m) => !m.readable(step, look, framing, adorn))?.mode);
+  return (look: Look | undefined, framing: Framing | null) =>
+    chooseArtContrast((step) => modes.find((m) => !m.readable(step, look, framing))?.mode);
 }
 
 export function checkPixelsOverTheme(theme: Paint, pixels: Uint8ClampedArray) {
-  return measurePicture(theme, pixels, false)(
-    theme.look,
-    framingOf(theme.layout),
-    adorned(theme.layout),
-  );
+  return measurePicture(theme, pixels, false)(theme.look, framingOf(theme.layout));
 }
 
 async function drawWallpaper(url: string) {

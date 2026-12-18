@@ -14,8 +14,10 @@ import type { EngineSocket } from "@clawtrate/engine-client";
 import { createDrafts } from "../src/drafts.ts";
 import { engineCodes } from "../src/engine-join.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
+import { DARK, LIGHT } from "../src/theme/tokens.ts";
 import { App } from "../src/App.tsx";
 import { SwipeBack } from "../src/components/SwipeBack.tsx";
+import { NavBar } from "../src/components/NavBar.tsx";
 import {
   VerticalBar,
   VerticalBarHost,
@@ -41,6 +43,7 @@ const client = { store: createStore(initialState) };
 
 const native = vi.hoisted(() => ({
   shape: null as WindowShape | null,
+  scheme: "light" as "light" | "dark",
   read: vi.fn(),
   appChanged: null as ((status: string) => void) | null,
   /** The runtime's cancel: true when the code page stays to say the code went. */
@@ -75,7 +78,7 @@ vi.mock("react-native", async () => ({
       };
     },
   },
-  useColorScheme: () => "light",
+  useColorScheme: () => native.scheme,
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => true,
@@ -114,6 +117,7 @@ vi.mock("../src/runtime.ts", async () => ({
       setupCodes,
       taps,
       send: native.send,
+      redact: (s: string) => s,
     });
   })(),
   useClawtrateState: () => client.store.get(),
@@ -213,8 +217,27 @@ vi.mock("../src/screens/BotProfile.tsx", () => ({
     onUsage,
     tasks,
     onDelete,
-  }: ComponentProps<typeof BotProfile>) =>
-    createElement("BotProfile", { onBack, onFiles, onRoutines, onUsage, onDelete, tasks }),
+  }: ComponentProps<typeof BotProfile>) => {
+    // A document opened inside the profile, which takes the bar's Back while it is open.
+    const [inner, setInner] = useState(false);
+    return createElement(
+      "BotProfile",
+      {
+        onBack,
+        onFiles,
+        onRoutines,
+        onUsage,
+        onDelete,
+        tasks,
+        inner,
+        onInner: () => setInner(true),
+      },
+      createElement(NavBar, {
+        title: "Profile",
+        inner: inner ? { back: "Profile", onBack: () => setInner(false) } : undefined,
+      }),
+    );
+  },
   ProfileUsage: "ProfileUsage",
 }));
 vi.mock("../src/screens/TaskInfo.tsx", () => ({ TaskInfo: "TaskInfo" }));
@@ -316,17 +339,33 @@ vi.mock("../src/screens/Search.tsx", () => ({
     });
   },
 }));
-vi.mock("../src/screens/Routines.tsx", () => ({
-  Routines: ({ id, bot, pane, onBack, onRoutine, onTask }: ComponentProps<typeof Routines>) =>
-    createElement("Routines", {
+vi.mock("../src/screens/Routines.tsx", async () => {
+  const { VerticalBar } = await import("../src/components/VerticalBar.tsx");
+  return {
+    // A routine's page on the open Duo fills the vertical bar with the items it is given.
+    Routines: ({
       id,
       bot,
       pane,
       onBack,
-      onPress: () => onRoutine("tidy"),
-      onTask: () => onTask?.(first),
-    }),
-}));
+      onRoutine,
+      onTask,
+      barActions,
+    }: ComponentProps<typeof Routines>) =>
+      createElement(
+        "Routines",
+        {
+          id,
+          bot,
+          pane,
+          onBack,
+          onPress: () => onRoutine("tidy"),
+          onTask: () => onTask?.(first),
+        },
+        barActions && createElement(VerticalBar, { actions: barActions }),
+      ),
+  };
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -398,6 +437,7 @@ async function back(root: ReactTestInstance) {
 afterEach(async () => {
   await act(async () => trees.splice(0).forEach((tree) => tree.unmount()));
   native.shape = null;
+  native.scheme = "light";
   client.store.set(initialState);
   native.cancelSetup.mockClear();
   native.send.mockClear();
@@ -672,6 +712,51 @@ it("F-242: a profile goes Back to the screen it opened from", async () => {
   expect(shown(root, "BotProfile")).toBeDefined();
   await back(root);
   expect(shown(root, "BotTasks")).toBeDefined();
+});
+
+describe("#3418: pushed pages show the system's navigation bar", () => {
+  it("on iPhone, over a bot's tasks, profile and routines, with the chat and Home beneath titled for Back", async () => {
+    const { root } = await shell();
+    await press(shown(root, "Home"));
+    expect(front(root).props.options).toMatchObject({ headerShown: false, title: "Spruce" });
+    await press(shown(root, "Chat"), "onTasks");
+    expect(front(root).props.options.headerShown).toBe(true);
+    await press(shown(root, "BotTasks"), "onProfile");
+    expect(front(root).props.options.headerShown).toBe(true);
+    await press(shown(root, "BotProfile"), "onRoutines");
+    expect(front(root).props.options.headerShown).toBe(true);
+    const screens = root.findAll(
+      (node) => (node.type as unknown) === "StackScreen" && node.props.navigator === undefined,
+    );
+    expect(screens.map((each) => [each.props.name, each.props.options.title])).toEqual([
+      ["home", "Home"],
+      ["task", "Spruce"],
+      ["bot", undefined],
+      ["profile", "Profile"],
+      ["routines", undefined],
+    ]);
+  });
+
+  it("not on the open Duo, where a profile and routines keep their place beside the list", async () => {
+    const { root } = await shell(duo);
+    await press(host(root, "Home")[0]!, "onProfile");
+    expect(front(root).props.name).toBe("profile");
+    expect(front(root).props.options.headerShown).toBe(false);
+    await press(shown(root, "BotProfile"), "onRoutines");
+    expect(front(root).props.options.headerShown).toBe(false);
+  });
+
+  it("whose Back closes a page open inside the screen first, then goes Back", async () => {
+    const { root } = await shell();
+    await press(shown(root, "Home"), "onProfile");
+    await press(shown(root, "BotProfile"), "onInner");
+    expect(front(root).props.options.headerBackTitle).toBe("Profile");
+    await act(async () => front(root).props.onDismissed());
+    expect(shown(root, "BotProfile").props.inner).toBe(false);
+    expect(front(root).props.options.headerBackTitle).toBe("");
+    await act(async () => front(root).props.onDismissed());
+    expect(shown(root, "Home")).toBeDefined();
+  });
 });
 
 it("F-050: Delete bot…'s sheet outlives the profile when the engine drops the bot, until it is closed", async () => {
@@ -1358,6 +1443,26 @@ it("#3369: Home opens All bots on the phone and Back returns through the list", 
   expect(shown(root, "Home")).toBeDefined();
 });
 
+it("#3395: the open Duo's sections are tabs in the app's accent, one chosen", async () => {
+  native.shape = { ...duo, nativeBar: true, verticalBarEdge: "right" };
+  const renderer = await engineHome();
+  const bar = () => host(renderer.root, "Bar")[0]!.props as BarProps;
+  const tabs = () =>
+    bar()
+      .items.filter((item) => item.group === "bottom")
+      .map(({ id, symbol, selected }) => ({ id, symbol, selected }));
+  expect(tabs()).toEqual([
+    { id: "section-bots", symbol: "person.2", selected: true },
+    { id: "section-routines", symbol: "clock", selected: false },
+  ]);
+  expect(bar().tint).toBe(LIGHT.accent);
+  native.scheme = "dark";
+  await act(async () => renderer.update(createElement(App, {})));
+  expect(bar().tint).toBe(DARK.accent);
+  await act(async () => bar().onItemPress({ nativeEvent: { id: "section-routines" } }));
+  expect(tabs().map((tab) => tab.selected)).toEqual([false, true]);
+});
+
 it("#3369: the Duo keeps the chosen section and routine across a fold", async () => {
   const open = { ...duo, nativeBar: true, verticalBarEdge: "right" } as const;
   native.shape = open;
@@ -1388,4 +1493,19 @@ it("#3369: the Duo keeps the chosen section and routine across a fold", async ()
   await select("section-bots");
   expect(selected()).toBe("Bots");
   expect(host(root, "Home")).toHaveLength(1);
+});
+
+it("#3396: on the open Duo a routine's page holds the vertical bar, with the list toggle and sections", async () => {
+  native.shape = { ...duo, nativeBar: true, verticalBarEdge: "right" };
+  const { root } = await engineHome();
+  const ids = () =>
+    host(root, "Bar").map((bar) => (bar.props as BarProps).items.map((item) => item.id));
+  const select = (id: string) =>
+    act(async () => (host(root, "Bar")[0]!.props as BarProps).onItemPress({ nativeEvent: { id } }));
+  await select("section-routines");
+  expect(ids()).toEqual([["section-bots", "section-routines"]]);
+  await press(host(root, "Routines")[0]!);
+  expect(shown(root, "Routines").props).toMatchObject({ pane: "detail", id: "tidy" });
+  // One bar, filled by the routine's page.
+  expect(ids()).toEqual([["conversation-list-toggle", "section-bots", "section-routines"]]);
 });

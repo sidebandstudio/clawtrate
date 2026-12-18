@@ -334,9 +334,8 @@ test("F-774: a theme made in Add theme is kept across a reload, exports and impo
   expect(file.suggestedFilename()).toBe("harbour.json");
   const text = readFileSync((await file.path())!, "utf8");
   expect(JSON.parse(text)).toMatchObject({ version: 1, name: "Harbour", appearance: "dark" });
-  await settings.getByRole("button", { name: "Add theme" }).click();
-  dialog = page.getByRole("dialog", { name: "Add theme" });
-  await dialog.getByRole("button", { name: "Import JSON" }).click();
+  await settings.getByRole("button", { name: "Import theme" }).click();
+  dialog = page.getByRole("dialog", { name: "Import theme" });
   await dialog.getByRole("textbox", { name: "Theme JSON" }).fill(text);
   await dialog.getByRole("button", { name: "Import and apply" }).click();
   await expect(

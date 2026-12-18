@@ -45,6 +45,24 @@
 :root[data-scene-frame] :is(.chat-landscape, .conversation-wallpaper) > :is(canvas, img) {
   display: none;
 }
+/* A moving wallpaper's video (#3353) moves only in Full framing, where the picture shows whole:
+   drawn in the picture's place, with the picture's crop, strength and haze. The side framings
+   show its still frame. */
+.scene-horizon > .moving-video {
+  display: none;
+}
+:root[data-scene-frame="full"] .scene-horizon:has(> .moving-video) {
+  background-image: none;
+}
+:root[data-scene-frame="full"] .scene-horizon > .moving-video {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center var(--scene-height);
+}
 :root[data-scene-frame] .chat-landscape::after {
   content: none;
 }
@@ -55,7 +73,7 @@
 /* Side crops narrow the column to keep them in view. Full keeps the app's own width. */
 :root[data-scene-frame]:not([data-scene-frame="full"])
   .conversation:has(> :is(.chat-landscape, .conversation-wallpaper) > .scene-frame)
-  :is(.transcript-inner, .composer-inner) {
+  :is(.transcript-inner, .composer-inner, .scene-frame) {
   --transcript-max: min(760px, max(500px, 74cqw));
 }
 
@@ -300,6 +318,32 @@
 :root[data-scene-motion="lively"] {
   --scene-pace: 0.5;
 }
+/* They move only beside the chat, never under its column, its message box or the controls and
+   strip across its top, so they never sit behind text and its contrast never counts them. The
+   column's own width and the frame's (the chat's) place the edge, so it follows the sidebar, the
+   work pane and the window. The edge stays 25 px from the column, so a scrollbar that takes up to
+   18 px (and moves the column half that) still leaves 16. With no room beside it, nothing moves. */
+@property --scene-clear {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+.scene-motion {
+  --scene-clear: max(0px, (100cqw - min(var(--transcript-max), 100cqw)) / 2 - 25px);
+  --scene-top: var(--header-height);
+  mask-image:
+    linear-gradient(
+      var(--flow),
+      #000 calc(var(--scene-clear) - 24px),
+      transparent var(--scene-clear)
+    ),
+    linear-gradient(transparent var(--scene-top), #000 calc(var(--scene-top) + 24px));
+  mask-composite: intersect;
+}
+.conversation[data-strip="true"] .scene-motion {
+  --scene-top: calc(var(--header-height) + var(--strip-band));
+}
+.scene-motion,
 .scene-light,
 .scene-weather {
   position: absolute;

@@ -6,8 +6,12 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import { pictureUrl } from "./layout.ts";
+import { useBridgeIfAny } from "../bridge.tsx";
+import { watchHostHold } from "./moving-play.ts";
+import { watchShown } from "./on-screen.ts";
 import "./scene-frame.css";
 
 const encoded = new WeakMap<HTMLCanvasElement, Promise<string | undefined>>();
@@ -71,11 +75,14 @@ function Side({ side }: { side: "left" | "right" }) {
     <div className={"scene-side scene-" + side}>
       <i className="scene-portrait" />
       <i className="scene-ground" />
-      <i className="scene-light" />
-      <div className="scene-weather">
-        {PARTICLES.map((style, i) => (
-          <i key={i} style={style} />
-        ))}
+      {/* Masked away from the chat's column, message box and header: it moves only beside them. */}
+      <div className="scene-motion">
+        <i className="scene-light" />
+        <div className="scene-weather">
+          {PARTICLES.map((style, i) => (
+            <i key={i} style={style} />
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -86,7 +93,14 @@ function Side({ side }: { side: "left" | "right" }) {
  * same picture faintly behind them. Only the small light and weather layers move. It never takes a
  * click or a scroll. The chat around it gets the picture too, for a message box that shows it.
  */
-export const SceneFrame = memo(function SceneFrame({ picture }: { picture: string | undefined }) {
+export const SceneFrame = memo(function SceneFrame({
+  picture,
+  motion = null,
+}: {
+  picture: string | undefined;
+  /** A moving wallpaper's video, drawn where the picture shows in Full framing (#3353). */
+  motion?: ReactNode;
+}) {
   const url = pictureUrl(picture);
   const ref = useRef<HTMLDivElement>(null);
   const water = "scene-water" + useId().replace(/[^a-zA-Z0-9-]/g, "");
@@ -97,24 +111,29 @@ export const SceneFrame = memo(function SceneFrame({ picture }: { picture: strin
     holder.style.setProperty("--scene-picture", url);
     return () => void holder.style.removeProperty("--scene-picture");
   }, [url]);
-  // Weather and light move only while the frame is on screen in a visible window.
+  // Weather and light move only while the frame is seen (in view, in a visible window, its chat
+  // not covered by Settings or a pane over the whole window) and the host asks for no hold: the
+  // Mac running hot or in Low Power Mode (#3406), by the moving wallpaper's own rule.
+  const bridge = useBridgeIfAny();
   useEffect(() => {
     const frame = ref.current;
     if (!frame) return;
-    let inside = false;
-    const update = () => frame.toggleAttribute("data-moving", inside && !document.hidden);
-    // A batch can hold several changes for the frame; the last is where it is now.
-    const observer = new IntersectionObserver((entries) => {
-      inside = !!entries.at(-1)?.isIntersecting;
+    let shown = false;
+    let held = false;
+    const update = () => frame.toggleAttribute("data-moving", shown && !held);
+    const stopWatching = watchShown(frame, (now) => {
+      shown = now;
       update();
     });
-    observer.observe(frame);
-    document.addEventListener("visibilitychange", update);
+    const stopHolding = watchHostHold(bridge, (now) => {
+      held = now;
+      update();
+    });
     return () => {
-      observer.disconnect();
-      document.removeEventListener("visibilitychange", update);
+      stopWatching();
+      stopHolding();
     };
-  }, [url]);
+  }, [url, bridge]);
   if (!url) return null;
   return (
     <div
@@ -145,7 +164,7 @@ export const SceneFrame = memo(function SceneFrame({ picture }: { picture: strin
         </filter>
       </svg>
       <div className="scene-periphery" />
-      <div className="scene-horizon" />
+      <div className="scene-horizon">{motion}</div>
       <Side side="left" />
       <Side side="right" />
     </div>
