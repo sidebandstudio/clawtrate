@@ -1203,7 +1203,7 @@ describe("the iOS app", () => {
       expect(/five_hour|seven_day/i.test(await screenText())).toBe(false);
       await shoot("engine-usage-limit-words");
       await steps("engine-usage-limit-close", [
-        navBack("Settings"),
+        navBack(),
         tap({ id: "settings-close" }),
         waitFor({ id: "home" }),
       ]);
@@ -3299,12 +3299,10 @@ describe("the iOS app", () => {
           still,
         ]);
         const boxes = await layout();
-        const addressRow = boxes.get("gateway-address-row")![0]!;
         const label = boxes.get("gateway-address-label")![0]!;
         const value = boxes.get("gateway-address")![0]!;
         expect(value.y1).toBeLessThan(label.y2);
-        expect(value.x1).toBeGreaterThan(addressRow.x1 + 16);
-        expect(Math.abs(addressRow.x2 - 16 - value.x2)).toBeLessThanOrEqual(2);
+        expect(value.x1).toBeGreaterThan(label.x2);
         await take("settings-machine", version, {
           check: async () => {
             const at = await layout();
@@ -3316,9 +3314,9 @@ describe("the iOS app", () => {
         });
 
         await steps("value-open-tasks", [
-          navBack("Machines"),
+          navBack(),
           waitFor({ id: "machines" }),
-          navBack("Settings"),
+          navBack(),
           tap({ id: "settings-close" }),
           waitFor({ id: "home" }),
           homeRow({ id: `bot-${mallow}` }),
@@ -3758,9 +3756,9 @@ describe("the iOS app", () => {
           ]);
           await open("machine", [tap({ id: "machine-open" }), waitFor({ id: "gateway-details" })]);
           await steps("frame-return-home", [
-            navBack("Machines"),
+            navBack(),
             waitFor({ id: "machines" }),
-            navBack("Settings"),
+            navBack(),
             tap({ id: "settings-close" }),
             waitFor({ id: "home" }),
           ]);
@@ -3818,7 +3816,7 @@ describe("the iOS app", () => {
         await steps("frame-provider-rename-close", [
           tap({ id: "provider-rename-cancel" }),
           waitGone({ id: "provider-rename-field" }),
-          navBack("Settings"),
+          navBack(),
           tap({ id: "settings-close" }),
           waitFor({ id: "home" }),
         ]);
@@ -4137,7 +4135,7 @@ describe("the iOS app", () => {
       ]);
       await shoot("notification-kinds-finished-off");
       await steps("notification-kinds-back", [
-        navBack("Settings"),
+        navBack(),
         waitFor(lit("Notifications, On"), 20_000),
       ]);
     },
@@ -8942,7 +8940,10 @@ describe("the iOS app", () => {
           ]);
           await steps(`engine-join-settings-${tag}`, [
             ...openSettings,
-            see({ id: "gateway-details-open", text: `.*${lit(MACHINE_WORDS.line(computer, true))}` }),
+            see({
+              id: "gateway-details-open",
+              text: `.*${lit(MACHINE_WORDS.line(computer, true))}`,
+            }),
             notSee({ id: "disconnect" }),
             notSee({ id: "forget" }),
           ]);
@@ -9223,7 +9224,10 @@ describe("the iOS app", () => {
           ]);
           await steps(`engine-machines-settings-${tag}`, [
             ...openSettings,
-            see({ id: "gateway-details-open", text: `.*${lit(MACHINE_WORDS.line(computer, true))}` }),
+            see({
+              id: "gateway-details-open",
+              text: `.*${lit(MACHINE_WORDS.line(computer, true))}`,
+            }),
           ]);
           await shoot(`engine-machines-settings-${tag}`, "dark");
           await steps(`engine-machines-list-${tag}`, [

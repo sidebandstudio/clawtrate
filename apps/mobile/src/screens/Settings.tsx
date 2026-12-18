@@ -27,6 +27,7 @@ import {
 } from "@expo/ui/swift-ui";
 import {
   accessibilityAddTraits,
+  accessibilityHidden,
   accessibilityHint,
   accessibilityLabel,
   background,
@@ -36,6 +37,7 @@ import {
   foregroundStyle,
   ignoreSafeArea,
   labelStyle,
+  labelsHidden,
   listRowBackground,
   listRowInsets,
   navigationBarTitleDisplayMode,
@@ -132,9 +134,8 @@ function Words({
   testID?: string | undefined;
 }) {
   const { c } = useTheme();
-  return (
+  const text = (
     <UIText
-      {...(testID ? { testID } : {})}
       modifiers={[
         font({
           textStyle: style,
@@ -148,6 +149,8 @@ function Words({
       {children}
     </UIText>
   );
+  // A SwiftUI text drops its own id in a list row; a stack around it hands the id down.
+  return testID ? <HStack testID={testID}>{text}</HStack> : text;
 }
 
 /** SwiftUI text has no alert role: a failure is read out when it appears. */
@@ -281,28 +284,53 @@ function SwitchRow({
   const note = failure ?? line;
   useSaid(failure);
   return (
-    <Toggle
-      testID={id}
-      isOn={on}
-      onIsOnChange={(next) => {
-        if (next !== on) void Haptics.selectionAsync().catch(() => {});
-        onSwitch(next);
-      }}
-      modifiers={[
-        accessibilityLabel(label),
-        ...(line && !failure ? [accessibilityHint(line)] : []),
-        ...(off ? [disabled(true)] : []),
-      ]}
-    >
-      <VStack alignment="leading" spacing={2}>
-        <Words>{label}</Words>
-        {note ? (
+    <SwitchLine
+      label={label}
+      words={
+        note ? (
           <Words style="subheadline" color="text-muted" testID={`${id}-line`}>
             {note}
           </Words>
-        ) : null}
+        ) : null
+      }
+    >
+      <Toggle
+        testID={id}
+        isOn={on}
+        onIsOnChange={(next) => {
+          if (next !== on) void Haptics.selectionAsync().catch(() => {});
+          onSwitch(next);
+        }}
+        modifiers={[labelsHidden(), accessibilityLabel(label), ...(off ? [disabled(true)] : [])]}
+      />
+    </SwitchLine>
+  );
+}
+
+/**
+ * A system switch beside its words. VoiceOver reads the switch by its name, so its name beside it
+ * is hidden; a tap on the switch flips it, as in iOS's own settings.
+ */
+function SwitchLine({
+  label,
+  words,
+  children,
+}: {
+  label: string;
+  words: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <HStack spacing={12}>
+      <VStack alignment="leading" spacing={2}>
+        <HStack modifiers={[accessibilityHidden(true)]}>
+          <Words>{label}</Words>
+        </HStack>
+        {words}
       </VStack>
-    </Toggle>
+      <Spacer />
+      {children}
+    </HStack>
   );
 }
 
@@ -413,23 +441,28 @@ function DeviceSwitchRow({ setting, shown }: { setting: DeviceSwitch; shown: boo
   };
   return (
     <>
-      <Toggle
-        testID={setting.id}
-        isOn={value}
-        onIsOnChange={toggle}
-        modifiers={[
-          accessibilityLabel(setting.label),
-          accessibilityHint(setting.note),
-          ...(saving ? [disabled(true)] : []),
-        ]}
+      <SwitchLine
+        label={setting.label}
+        words={
+          <HStack modifiers={[accessibilityHidden(true)]}>
+            <Words style="subheadline" color="text-muted" testID={`${setting.id}-note`}>
+              {setting.note}
+            </Words>
+          </HStack>
+        }
       >
-        <VStack alignment="leading" spacing={2}>
-          <Words>{setting.label}</Words>
-          <Words style="subheadline" color="text-muted" testID={`${setting.id}-note`}>
-            {setting.note}
-          </Words>
-        </VStack>
-      </Toggle>
+        <Toggle
+          testID={setting.id}
+          isOn={value}
+          onIsOnChange={toggle}
+          modifiers={[
+            labelsHidden(),
+            accessibilityLabel(setting.label),
+            accessibilityHint(setting.note),
+            ...(saving ? [disabled(true)] : []),
+          ]}
+        />
+      </SwitchLine>
       {error ? (
         <Words color="danger" testID={`${setting.id}-error`}>
           {error}
@@ -484,7 +517,6 @@ function GatewayDetails({
       <Group title="Connection">
         {engine && <Words testID="machine-reach">{reachWords(connection.gatewayUrl)}</Words>}
         <LabeledContent
-          testID="gateway-address-row"
           label={
             <Words color="text-muted" testID="gateway-address-label">
               {W.address}

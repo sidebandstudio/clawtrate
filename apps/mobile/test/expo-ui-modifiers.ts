@@ -9,6 +9,7 @@ const modifier =
 
 export const accessibilityAddTraits = modifier("accessibilityAddTraits");
 export const accessibilityElement = modifier("accessibilityElement");
+export const accessibilityHidden = modifier("accessibilityHidden");
 export const accessibilityHint = modifier("accessibilityHint");
 export const accessibilityLabel = modifier("accessibilityLabel");
 export const background = modifier("background");
