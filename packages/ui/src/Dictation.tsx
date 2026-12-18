@@ -1,7 +1,14 @@
 // The composer's dictation bar and the line under the composer after one that couldn't go on.
 // Only the level moves with the voice, by transform alone; under reduced motion it is still.
 import type { SpeechAccess } from "@clawtrate/core";
-import { useEffect, useState, type KeyboardEvent, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
 import { CheckIcon, CloseIcon } from "./icons.tsx";
 import {
   DICTATION_WORDS,
@@ -49,6 +56,15 @@ export function DictationBar({
   onDiscard: () => void;
 }) {
   useTicking(view.since !== null);
+  // The latest words stay in view: once they are longer than their room, the start goes under the
+  // edge.
+  const wordsRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const room = wordsRef.current;
+    if (!room) return;
+    room.scrollLeft = room.scrollWidth;
+    room.toggleAttribute("data-overflow", room.scrollWidth > room.clientWidth);
+  }, [view.words]);
   const still = stillMotion();
   const shown = still ? STILL : bars(view.levels);
   return (
@@ -79,8 +95,8 @@ export function DictationBar({
         <span className="dictation-dot" aria-hidden="true" />
         {view.phase === "listening" ? DICTATION_WORDS.dictating : DICTATION_WORDS.starting}
       </span>
-      <span className="dictation-words" data-testid="dictation-words">
-        <span>{view.words}</span>
+      <span ref={wordsRef} className="dictation-words" data-testid="dictation-words">
+        {view.words}
       </span>
       <span
         className="dictation-level"

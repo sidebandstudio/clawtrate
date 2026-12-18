@@ -1018,6 +1018,17 @@ button.status-line[data-tool]:hover > .status-meter {
     0 0 0 3px var(--danger-soft);
 }
 
+/* Dictate and Discard: a bare glyph beside the filled Send and Done, as the row's other controls. */
+.composer-box .icon-button[data-variant="quiet"] {
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.composer-box .icon-button[data-variant="quiet"]:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
 .dictation {
   align-items: center;
   min-height: 34px;
@@ -1042,21 +1053,20 @@ button.status-line[data-tool]:hover > .status-meter {
   opacity: 0.7;
 }
 
-/* The words heard so far, on one line: the latest stay in view, the start goes under the edge. */
+/* The words heard so far, on one line from the start; once they are longer, the latest stay in
+   view (the bar scrolls them to their end) and the start fades under the edge. */
 .dictation-words {
-  display: flex;
   flex: 1;
-  justify-content: flex-end;
   min-width: 0;
+  padding-left: 4px;
   overflow: hidden;
   font-size: var(--text-base);
   white-space: nowrap;
   color: var(--text);
-  mask-image: linear-gradient(to right, transparent, #000 24px);
 }
 
-.dictation-words > span {
-  flex: none;
+.dictation-words[data-overflow] {
+  mask-image: linear-gradient(to right, transparent, #000 24px);
 }
 
 .dictation-level {
@@ -1087,6 +1097,17 @@ button.status-line[data-tool]:hover > .status-meter {
   font-variant-numeric: tabular-nums;
   text-align: right;
   color: var(--text-muted);
+}
+
+/* A narrow composer keeps the state, the level, the time and Done; the words wait for the box. */
+@container main (max-width: 560px) {
+  .dictation-words {
+    visibility: hidden;
+  }
+
+  .dictation-level {
+    width: 86px;
+  }
 }
 
 /* The line under the pill after a dictation that couldn't go on. */
@@ -1711,9 +1732,6 @@ button.status-line[data-tool]:hover > .status-meter {
     padding: 0 2px;
   }
 
-  .dictation-level {
-    width: 62px;
-  }
 
   .access-row .button {
     flex: 1 1 auto;
