@@ -200,8 +200,8 @@ const CURRENT_BY_DEFAULT: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * A resolver over `record` and `elements`. It keeps each winner it finds, so make a new one when
- * the page changes.
+ * A resolver over `record` and `elements`. A new scan can keep the ranked stylesheet rules,
+ * but must forget which declarations won on the previous page.
  */
 export function resolver<E>(record: StyleRecord, elements: Elements<E>) {
   const won = new Map<E, Map<string, Won | null>>();
@@ -443,7 +443,7 @@ export function resolver<E>(record: StyleRecord, elements: Elements<E>) {
     return null;
   }
 
-  return { winner, paintOf, paintsOf, fillBehind };
+  return { winner, paintOf, paintsOf, fillBehind, clearWinners: () => won.clear() };
 }
 
 /**
