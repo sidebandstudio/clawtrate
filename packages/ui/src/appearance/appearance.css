@@ -785,14 +785,14 @@
   resize: vertical;
 }
 
-/* Light: the box is a white field, as the sidebar's filter is. */
+/* Light: the box is plain white, whatever the light theme's ground (#3360). */
 :root[data-theme="light"] .ap-import textarea {
-  background: var(--bg-raised);
+  background: #ffffff;
 }
 
 @media (prefers-color-scheme: light) {
   :root[data-theme="system"] .ap-import textarea {
-    background: var(--bg-raised);
+    background: #ffffff;
   }
 }
 
