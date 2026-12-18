@@ -177,6 +177,66 @@ test.describe("word frames dark phone", () => {
 test.describe("word frames behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
 
+  test("#3333: Find reads a paragraph a page splits as one past the footer and header between, marks only its words, and finds each frame's words on their own", async ({
+    page,
+  }) => {
+    /** Each of Find's marks, all and current: its words, and whether it lies in a header or footer. */
+    const marks = () =>
+      page.evaluate(() =>
+        ["clawtrate-reader-find", "clawtrate-reader-find-current"].map((name) =>
+          [...((CSS.highlights.get(name) ?? []) as Iterable<Range>)].map((range) => ({
+            words: range.toString(),
+            framed: range.commonAncestorContainer.parentElement?.closest(
+              ".docx-header, .docx-footer",
+            )
+              ? true
+              : range.cloneContents().querySelector(".docx-header, .docx-footer") !== null,
+          })),
+        ),
+      );
+    const findBar = () => reader(page).locator(".reader-find");
+    const find = (words: string) => findBar().locator("input").fill(words);
+    for (const name of [ESSAY, COUNTED]) {
+      await show(page, name);
+      await reader(page).getByRole("button", { name: "Find in this file" }).click();
+      await expect(findBar().locator("input")).toBeFocused();
+      for (const [words, parts] of [
+        ["next morning, before the sun", ["next morning, ", "before the sun"]],
+        ["begun to return, the upper plots", ["begun to return, ", "the upper plots"]],
+      ] as const) {
+        await find(words);
+        // One match, marked as its two parts on the body's sheets, none of the frames between.
+        const expected = parts.map((part) => ({ words: part, framed: false }));
+        await expect.poll(marks).toEqual([expected, expected]);
+        await expect(findBar()).toContainText("1 of 1");
+      }
+      // No match joins the body's words to a footer's or a header's.
+      for (const words of ["next morning, Field", "Draft for review Quill", "Page 1 of 4 Quill"]) {
+        await find(words);
+        await expect(findBar()).toContainText("No matches");
+      }
+    }
+    // Each frame's words are found on their own, on every sheet that draws them.
+    await show(page, ESSAY);
+    await reader(page).getByRole("button", { name: "Find in this file" }).click();
+    await find("Quill 2");
+    await expect(findBar()).toContainText("1 of 1");
+    await find("Field Ecology 204 · Draft for review");
+    await expect(findBar()).toContainText("1 of 4");
+    await expect
+      .poll(async () => (await marks())[0])
+      .toEqual(
+        Array.from({ length: 4 }, () => ({
+          words: "Field Ecology 204 · Draft for review",
+          framed: true,
+        })),
+      );
+    await show(page, COUNTED);
+    await reader(page).getByRole("button", { name: "Find in this file" }).click();
+    await find("Page 2 of 4");
+    await expect(findBar()).toContainText("1 of 1");
+  });
+
   test("#3333: the outline lists the body's headings, not the letterhead's heading in the header", async ({
     page,
   }) => {
