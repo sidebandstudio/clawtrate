@@ -3,17 +3,26 @@
 // on the pointer and on the keyboard each on its own, its time starting once the last hold ends. The window is a stand-in
 // whose focus and visibility the test sets, and the clock is the test's own.
 import { createRequire } from "node:module";
-import { createElement } from "react";
+import { createElement, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NoticeLine } from "../src/appearance/AppearanceSection.tsx";
 import { NOTICE_MS, REFUSED_NOTICE_MS } from "../src/appearance/notice-time.ts";
+import { runUndoOnOffer, undoOnOffer } from "../src/undo-shortcut.ts";
 import { useActionRunner, type RailNotice } from "../src/RailActions.tsx";
 import { RAIL_NOTICE_MS } from "../src/task-menu.ts";
 import { windowInFront } from "../src/window-front.ts";
 
-const { create, act } = createRequire(import.meta.url)(
+const renderer = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as { create(element: unknown): { unmount(): void; root: Node }; act(work: () => void): void };
+const { act } = renderer;
+/** Each tree a test mounts, taken down after it: none listens to the window or offers Undo later. */
+const trees: { unmount(): void }[] = [];
+const create = (element: unknown) => {
+  const tree = renderer.create(element);
+  trees.push(tree);
+  return tree;
+};
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Node = {
@@ -39,6 +48,9 @@ beforeEach(() => {
   shared.window = win;
 });
 afterEach(() => {
+  act(() => {
+    for (const tree of trees.splice(0)) tree.unmount();
+  });
   vi.useRealTimers();
   shared.document = was.document;
   shared.window = was.window;
@@ -273,4 +285,50 @@ describe("Appearance's notice and its two holds", () => {
       expect(notice.shown()).toBe(false);
     });
   }
+});
+
+describe("Cmd/Ctrl+Z on Appearance's notice while it waits or is held", () => {
+  /** The page as the shortcut reads it: nothing in a field or a dialog has the keyboard. */
+  const plain = { activeElement: null, querySelector: () => null };
+
+  for (const [name, hold] of [
+    ["its window behind another", "window"],
+    ["the pointer on it", "pointer"],
+    ["the keyboard in it", "keyboard"],
+  ] as const)
+    it(`#3405: with ${name}, Cmd/Ctrl+Z runs its Undo once, takes it down and leaves no time running`, () => {
+      let undone = 0;
+      let done = 0;
+      let line!: () => Node | undefined;
+      // As the section does: the notice is taken down when it is done with.
+      function Section() {
+        const [shown, setShown] = useState(true);
+        if (!shown) return null;
+        return createElement(NoticeLine, {
+          notice: { text: "Removed Harbour", undo: () => void (undone += 1), at: 1 },
+          onDone: () => {
+            done += 1;
+            setShown(false);
+          },
+        });
+      }
+      let tree!: { root: Node };
+      act(() => void (tree = create(createElement(Section))));
+      line = () => tree.root.findAll((node) => node.props.className === "ap-notice")[0];
+      const fire = (handler: string) => act(() => (line()!.props[handler] as () => void)());
+      if (hold === "window") away();
+      else fire(hold === "pointer" ? "onPointerEnter" : "onFocus");
+      run(NOTICE_MS * 10);
+      expect(line()).toBeDefined();
+      act(() => void expect(runUndoOnOffer(plain)).toBe(true));
+      expect(undone).toBe(1);
+      expect(done).toBe(1);
+      expect(line()).toBeUndefined();
+      // Its Undo is off offer, and nothing of it is left to fire.
+      expect(undoOnOffer()).toBeUndefined();
+      run(0);
+      expect(vi.getTimerCount()).toBe(0);
+      run(NOTICE_MS * 10);
+      expect(done).toBe(1);
+    });
 });
