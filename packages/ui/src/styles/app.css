@@ -264,7 +264,7 @@ textarea {
 .button[aria-disabled="true"]:hover {
   background: color-mix(in srgb, var(--bg-bubble) 90%, var(--text));
   box-shadow: none;
-  color: var(--text-muted);
+  color: var(--button-disabled-label, var(--text-muted));
   cursor: default;
 }
 

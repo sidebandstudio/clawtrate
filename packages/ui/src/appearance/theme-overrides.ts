@@ -1,14 +1,6 @@
-import {
-  contrastOf,
-  DARK_BELOW,
-  luminanceOf,
-  mix,
-  readableOn,
-  type Mode,
-  type Palette,
-} from "./colour.ts";
+import { contrastOf, luminanceOf, mix, readableOn, type Mode, type Palette } from "./colour.ts";
 import { themeTokens, type Bubbles } from "./paint.ts";
-import { paintToken, type PaintToken } from "./paint-tokens.ts";
+import { paintToken, setByTheme, type PaintToken } from "./paint-tokens.ts";
 
 export type TokenName = PaintToken["token"];
 type Overrides = Partial<Record<TokenName, string>>;
@@ -53,8 +45,30 @@ export function safeTint(color: string, accepts: (paint: string) => boolean) {
   return withOpacity(color, low / 255);
 }
 
-/** The normal paint stays authoritative. For overrides, first account for the actual
- * surfaces, then feed the readable roles back through the painter for dependent colors. */
+/** Move an edited surface toward the paper until the existing ink reads on it.
+ * A surface with no dependents must never recolor text elsewhere in the app. */
+function safeSurface(color: string, paper: string, accepts: (value: string) => boolean) {
+  if (accepts(color)) return color;
+  let low = 0;
+  let high = 1;
+  for (let step = 0; step < 10; step++) {
+    const at = (low + high) / 2;
+    if (accepts(mix(color, paper, at))) high = at;
+    else low = at;
+  }
+  return mix(color, paper, high);
+}
+
+const floors = {
+  "--text": 6.3,
+  "--text-muted": 5.15,
+  "--text-faint": 4.62,
+  "--accent": 4.66,
+  "--accent-strong": 4.66,
+  "--warn": 4.6,
+  "--danger": 4.6,
+} as const;
+
 export function themeColors(
   palette: ThemePalette,
   mode: Mode,
@@ -62,79 +76,97 @@ export function themeColors(
 ): Record<string, string> {
   const picks = palette.tokens;
   if (!picks) return themeTokens(palette, mode, bubbles);
-  // Charts and shadows have no dependents. Editing just those leaves other colors alone.
-  const result = Object.keys(picks).every(
-    (key) => key.startsWith("--chart-") || key.startsWith("--shadow-"),
-  )
-    ? themeTokens(palette, mode, bubbles)
-    : withOverrides(palette, mode, bubbles, picks);
-  const canvas = result["--bg"]!;
-  for (const [key, color] of Object.entries(picks)) {
-    if (color === undefined) continue;
-    if (key.startsWith("--chart-")) result[key] = readableOn(over(color, canvas), canvas, 3);
-    // Replace only the last shadow's color. Keep the geometry and any inset rim.
-    if (key.startsWith("--shadow-")) result[key] = result[key]!.replace(/#[0-9a-f]+$/, color);
-  }
-  return result;
-}
-
-function withOverrides(palette: Palette, mode: Mode, bubbles: Bubbles, picks: Overrides) {
+  // Let the painter propagate role changes through its own declared inputs, once.
+  // A derived override is applied to the finished color, never to its ingredients.
   const pick = (key: TokenName, fallback: string, base = fallback) =>
     picks[key] ? over(picks[key], base) : fallback;
+  const background = pick("--bg", palette.canvas);
   const roles = {
     ...palette,
-    canvas: pick("--bg", palette.canvas),
-    text: pick("--text", palette.text),
+    canvas: background,
+    sidebar: pick("--bg-rail", palette.sidebar, background),
+    text: pick("--text", palette.text, background),
+    muted: pick("--text-muted", palette.muted, background),
+    accent: pick("--accent", palette.accent, background),
+    warning: pick("--warn", palette.warning, background),
+    error: pick("--danger", palette.error, background),
+    message:
+      bubbles === "accent" ? pick("--bubble-user", palette.message, background) : palette.message,
   };
-  const base = themeTokens(roles, mode, bubbles);
-  const canvas = base["--bg"]!;
+  // A stored Cards and menus color includes the original canvas mix. A Background
+  // override must keep that surface and the contrast it requires.
+  const raised =
+    picks["--bg"] && !picks["--bg-raised"] && setByTheme("raised", palette, mode)
+      ? themeTokens(palette, mode, bubbles)["--bg-raised"]
+      : undefined;
+  if (raised) {
+    roles.text = readableOn(roles.text, raised, 6.3);
+    roles.accent = readableOn(roles.accent, raised, 4.66);
+    roles.warning = readableOn(roles.warning, raised, 4.6);
+    roles.error = readableOn(roles.error, raised, 4.6);
+  }
+  const result = themeTokens(roles, mode, bubbles);
+  if (raised) {
+    result["--bg-raised"] = raised;
+    result["--text-muted"] = readableOn(result["--text-muted"]!, raised, 5.15);
+    result["--text-faint"] = readableOn(result["--text-faint"]!, raised, 4.62);
+  }
   const dark = mode === "dark";
-  const ink = dark ? "#ffffff" : "#08090b";
   const paper = dark ? "#050507" : "#ffffff";
-  /** A surface no lighter (dark) or no darker (light) than the band allows. */
-  const limit = (color: string, max = 0.06, min = 0.73) => {
-    const lum = luminanceOf(color);
-    if (dark ? lum <= max : lum >= min) return color;
-    let low = 0;
-    let high = 1;
-    for (let step = 0; step < 10; step += 1) {
-      const at = (low + high) / 2;
-      const trial = luminanceOf(mix(color, paper, at));
-      if (dark ? trial > max : trial < min) low = at;
-      else high = at;
+  const canvas = result["--bg"]!;
+  const surfaces = ["--bg", "--bg-pane", "--bg-rail", "--bg-raised", "--bg-bubble", "--bg-inset"];
+  const hardest = [
+    ...surfaces.map((key) => result[key]!),
+    mix(canvas, dark ? "#ffffff" : "#08090b", dark ? 0.092 : 0.085),
+  ].sort((a, b) => (dark ? -1 : 1) * (luminanceOf(a) - luminanceOf(b)))[0]!;
+  for (const key of ["--text-faint", "--accent-strong", "--accent-line"] as const) {
+    if (picks[key])
+      result[key] = readableOn(
+        over(picks[key], hardest),
+        hardest,
+        key === "--text-faint" ? 4.62 : 4.66,
+      );
+  }
+  const readable = (surface: string) =>
+    Object.entries(floors).every(([key, min]) => contrastOf(result[key]!, surface) >= min);
+  const inBand = (surface: string, max = 0.105, min = 0.63) =>
+    dark ? luminanceOf(surface) <= max : luminanceOf(surface) >= min;
+  for (const [key, max, min] of [
+    ["--bg-pane", 0.06, 0.73],
+    ["--bg-raised", 0.083, 0.68],
+    ["--bg-bubble", 0.084, 0.67],
+    ["--bg-inset", 0.082, 0.68],
+  ] as const) {
+    if (picks[key])
+      result[key] = safeSurface(
+        over(picks[key], canvas),
+        paper,
+        (color) => inBand(color, max, min) && readable(color),
+      );
+  }
+  // Only light buttons take the final Cards and menus color. Check their label
+  // against each fill, without including buttons in any other ink's limits.
+  const text = result["--text"]!;
+  if (!dark && (picks["--bg-raised"] || picks["--bg"])) {
+    result["--button-fill"] = result["--bg-raised"]!;
+    result["--button-fill-hover"] = mix(result["--bg-raised"]!, text, 0.08);
+  }
+  for (const key of ["--button-fill", "--button-fill-hover"] as const) {
+    const fill = pick(key, result[key]!, canvas);
+    if (
+      picks[key] ||
+      picks["--bg"] ||
+      (picks["--text"] && (dark || key === "--button-fill-hover")) ||
+      (!dark && picks["--bg-raised"])
+    ) {
+      result[key] = safeSurface(
+        fill,
+        paper,
+        (color) => inBand(color) && contrastOf(color, text) >= 6.35,
+      );
     }
-    return mix(color, paper, high);
-  };
-
-  const surface = (key: TokenName, max?: number, min?: number) =>
-    picks[key] ? limit(over(picks[key], canvas), max, min) : base[key]!;
-  const pane = surface("--bg-pane");
-  const sidebar = surface("--bg-rail");
-  const raised = surface("--bg-raised", 0.083, 0.68);
-  const bubble = surface("--bg-bubble", 0.084, 0.67);
-  const inset = surface("--bg-inset", 0.082, 0.68);
-  const selected = mix(canvas, ink, dark ? 0.092 : 0.085);
-  // Dark buttons use the painter’s Background + Text mix, never the edited Bot
-  // messages surface. Light buttons do take the final Cards and menus color.
-  const buttonFill = (key: TokenName, fallback: string) => {
-    // Only a new fill or a change to one of its sources can move a readable button.
-    const changed =
-      picks[key] || picks["--bg"] || picks["--text"] || (!dark && picks["--bg-raised"]);
-    if (!changed && contrastOf(base[key]!, base["--text"]!) >= 4.5) return base[key]!;
-    return limit(pick(key, fallback, canvas), 0.105, 0.63);
-  };
-  const button = buttonFill("--button-fill", dark ? base["--button-fill"]! : raised);
-  const hover = buttonFill(
-    "--button-fill-hover",
-    dark ? base["--button-fill-hover"]! : mix(raised, base["--text"]!, 0.08),
-  );
-  const surfaces = [raised, bubble, inset, selected, sidebar, canvas, pane];
-  if (picks["--button-fill"]) surfaces.push(button);
-  if (picks["--button-fill-hover"]) surfaces.push(hover);
-  const overlays: Partial<Record<TokenName, string>> = {};
-  // Include the actual composite in the contrast calculation. A fully opaque tint must
-  // not turn a dark surface light (or the reverse), even on cards and fields.
-  const bases = surfaces.slice();
+  }
+  // Tints composite over the actual surfaces, not over a button.
   for (const key of [
     "--bg-code",
     "--bg-hover",
@@ -147,56 +179,17 @@ function withOverrides(palette: Palette, mode: Mode, bubbles: Bubbles, picks: Ov
   ] as const) {
     const tint = picks[key];
     if (!tint) continue;
-    const safe = safeTint(tint, (color) =>
-      bases.every((base) => {
-        const lum = luminanceOf(over(color, base));
-        return dark ? lum <= 0.105 : lum >= 0.63;
-      }),
-    );
-    overlays[key] = safe;
-    surfaces.push(...bases.map((base) => over(safe, base)));
+    const original = result[key]!;
+    const softer = tint.slice(0, 7) === original.slice(0, 7) && opacity(tint) <= opacity(original);
+    result[key] = softer
+      ? tint
+      : safeTint(tint, (color) =>
+          surfaces.every((name) => {
+            const composite = over(color, result[name]!);
+            return inBand(composite) && readable(composite);
+          }),
+        );
   }
-  // Ordinary buttons carry Text. A tint on a row never covers a button.
-  if (!picks["--button-fill"]) surfaces.push(button);
-  if (!picks["--button-fill-hover"]) surfaces.push(hover);
-  // The surface text has the least contrast on: the lightest in dark, the darkest in light.
-  const hardest = surfaces.sort((a, b) => (dark ? -1 : 1) * (luminanceOf(a) - luminanceOf(b)))[0]!;
-  const legible = (color: string, min: number) => {
-    const moved = readableOn(color, hardest, min);
-    return contrastOf(hardest, moved) >= min - 0.01 && contrastOf(canvas, moved) >= min - 0.01
-      ? moved
-      : ink;
-  };
-  const text = legible(pick("--text", palette.text, hardest), 6.3);
-  // Disabled buttons mix ten percent of the final text into Bot messages.
-  const muted = readableOn(
-    legible(pick("--text-muted", palette.muted, hardest), 5.15),
-    mix(bubble, text, 0.1),
-    4.5,
-  );
-  const faint = legible(pick("--text-faint", palette.muted, hardest), 4.62);
-  const accent = legible(pick("--accent", palette.accent, hardest), 4.66);
-  const warn = legible(pick("--warn", palette.warning, hardest), 4.6);
-  const danger = legible(pick("--danger", palette.error, hardest), 4.6);
-
-  const result = themeTokens(
-    { ...roles, sidebar, text, muted, accent, warning: warn, error: danger },
-    mode,
-    bubbles,
-  );
-  Object.assign(
-    result,
-    {
-      "--bg-pane": pane,
-      "--bg-raised": raised,
-      "--bg-bubble": bubble,
-      "--bg-inset": inset,
-      "--text-faint": faint,
-      "--button-fill": button,
-      "--button-fill-hover": hover,
-    },
-    overlays,
-  );
   for (const key of [
     "--bg-scrim",
     "--border",
@@ -207,27 +200,39 @@ function withOverrides(palette: Palette, mode: Mode, bubbles: Bubbles, picks: Ov
   ] as const) {
     if (picks[key]) result[key] = picks[key];
   }
-  for (const key of ["--accent-strong", "--accent-line"] as const) {
-    if (picks[key]) result[key] = legible(over(picks[key], hardest), 4.66);
+  for (const [key, color] of Object.entries(picks)) {
+    if (color === undefined) continue;
+    if (key.startsWith("--chart-")) result[key] = readableOn(over(color, canvas), canvas, 3);
+    // Replace only the last shadow's color. Keep the geometry and any inset rim.
+    if (key.startsWith("--shadow-")) result[key] = result[key]!.replace(/#[0-9a-f]+$/, color);
   }
   for (const [fill, label] of [
     ["--bubble-user", "--bubble-user-text"],
     ["--bg-inverse", "--text-inverse"],
     ["--accent", "--accent-on"],
   ] as const) {
-    if (picks[fill] && fill !== "--accent") {
-      const color = over(picks[fill], canvas);
-      const bg = fill === "--bubble-user" && contrastOf(color, canvas) < 1.6 ? accent : color;
-      result[fill] = bg;
-      result[label] =
-        contrastOf(bg, canvas) > 5 ? canvas : luminanceOf(bg) > DARK_BELOW ? "#000000" : "#ffffff";
+    if (
+      picks[fill] &&
+      (fill === "--bg-inverse" || (fill === "--bubble-user" && bubbles === "neutral"))
+    ) {
+      const chosen = over(picks[fill], canvas);
+      result[fill] = picks[label] ? chosen : readableOn(chosen, result[label]!, 4.5);
     }
     if (picks[label]) {
-      const background = result[fill]!;
-      result[label] = readableOn(over(picks[label], background), background, 4.5);
+      const bg = result[fill]!;
+      result[label] = readableOn(over(picks[label], bg), bg, 4.5);
     }
   }
   return result;
+}
+
+/** Disabled buttons have their own label on Bot messages mixed with 10% Text. */
+export function disabledLabel(colors: Record<string, string>): string {
+  return readableOn(
+    colors["--text-muted"]!,
+    mix(colors["--bg-bubble"]!, colors["--text"]!, 0.1),
+    4.5,
+  );
 }
 
 /** Primary buttons usually move 14% toward the canvas on hover. If that loses

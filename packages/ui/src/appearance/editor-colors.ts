@@ -123,7 +123,7 @@ export function editorColors(palette: ThemePalette, side: PaintSide, underlying 
     return { line, chosen, reset: changed || saved || source.kind === "theme" ? reset : undefined };
   }
 
-  return { extraCount: stored.size, edit, describe };
+  return { extraCount: stored.size, edit, describe, roleOf };
 }
 
 export function paintColor(value: string) {

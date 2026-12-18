@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { contrastOf, luminanceOf, mix, paletteFrom } from "../src/appearance/colour.ts";
 import { editorColors, paintColor, sameColors } from "../src/appearance/editor-colors.ts";
-import { PAINT_TOKENS, paintToken, sourceLine } from "../src/appearance/paint-tokens.ts";
+import {
+  PAINT_TOKENS,
+  paintToken,
+  readableList,
+  sourceLine,
+} from "../src/appearance/paint-tokens.ts";
 import {
   readSavedThemes,
   readThemeFile,
@@ -9,6 +14,7 @@ import {
   themeFileText,
 } from "../src/appearance/theme-file.ts";
 import {
+  disabledLabel,
   over,
   readOverrides,
   themeColors,
@@ -385,11 +391,61 @@ it("#3438: changing one surface at a time keeps every label readable on its fina
             expect(t[fill]).not.toBe(original[fill]);
           if (row.token === "--bg-bubble") expect.soft(t[fill]).toBe(original[fill]);
         }
-        check("--text-muted", "disabled button", 4.5, mix(t["--bg-bubble"]!, t["--text"]!, 0.1));
+        expect
+          .soft(
+            contrastOf(disabledLabel(t), mix(t["--bg-bubble"]!, t["--text"]!, 0.1)),
+            `${mode} ${bubbles}, ${row.name}: disabled label`,
+          )
+          .toBeGreaterThanOrEqual(4.5);
         check("--text-inverse", "--bg-inverse", 6.3);
         check("--accent-on", "--accent", 4.5);
         check("--bubble-user-text", "--bubble-user", bubbles === "neutral" ? 6.3 : 4.5);
       }
     }
   }
+});
+
+it("#3438: each of the 46 overrides changes only its row and its declared dependents", () => {
+  const unexpected: string[] = [];
+  for (const theme of THEMES.filter((t) => t.id === "clawtrate" || t.id === "iris")) {
+    for (const mode of ["dark", "light"] as const) {
+      for (const bubbles of ["accent", "neutral"] as const) {
+        const side = { mode, bubbles };
+        const palette = theme[mode];
+        const before = themeColors(palette, mode, bubbles);
+        const { roleOf } = editorColors(palette, side);
+        const inputs = PAINT_TOKENS.map((row) => ({
+          row,
+          source: sourceLine(row, side, palette),
+          readable: readableList(row, side),
+        }));
+        for (const edited of PAINT_TOKENS) {
+          const role = roleOf(edited.token);
+          const allowed = new Set([edited.token]);
+          for (const { row, source, readable } of inputs) {
+            if (
+              (source.kind === "from" && source.rows.includes(edited)) ||
+              (role && readable.includes(role))
+            )
+              allowed.add(row.token);
+          }
+          for (const color of ["#ffffff", "#000000", "#767676", "#ab548c70"]) {
+            const after = themeColors(
+              { ...palette, tokens: { [edited.token]: color } },
+              mode,
+              bubbles,
+            );
+            for (const { token } of PAINT_TOKENS) {
+              if (before[token] !== after[token] && !allowed.has(token)) {
+                unexpected.push(
+                  `${theme.name} ${mode} ${bubbles}, ${edited.name} ${color}: ${token} ${before[token]} to ${after[token]}`,
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  expect(unexpected).toEqual([]);
 });

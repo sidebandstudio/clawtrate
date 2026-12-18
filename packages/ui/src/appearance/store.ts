@@ -15,7 +15,13 @@
 
 import { useSyncExternalStore } from "react";
 import { paletteFrom, type Mode, type Palette } from "./colour.ts";
-import { primaryHover, themeColors, readOverrides, type ThemePalette } from "./theme-overrides.ts";
+import {
+  disabledLabel,
+  primaryHover,
+  themeColors,
+  readOverrides,
+  type ThemePalette,
+} from "./theme-overrides.ts";
 import type { Bubbles } from "./paint.ts";
 import {
   FILE_COLOURS,
@@ -476,6 +482,15 @@ export function createAppearanceStore(host: AppearanceHost) {
     if (theme.id === DEFAULT_THEME_ID) return {};
     const colors = themeColors(theme[side], side, at.bubbles);
     const picks = theme[side].tokens;
+    if (
+      picks &&
+      (picks["--bg"] ||
+        picks["--bg-rail"] ||
+        picks["--bg-bubble"] ||
+        picks["--text"] ||
+        picks["--text-muted"])
+    )
+      colors["--button-disabled-label"] = disabledLabel(colors);
     if (picks?.["--bg-inverse"] || picks?.["--text-inverse"])
       colors["--primary-hover"] = primaryHover(colors);
     return colors;

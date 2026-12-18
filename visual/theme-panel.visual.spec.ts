@@ -1360,3 +1360,36 @@ for (const size of [
     });
   }
 }
+
+test.describe("one opacity step in a dark Clawtrate copy", () => {
+  test.use(contextFor(WIDE, "dark"));
+  for (const [name, key, value] of [
+    ["Border", "--border", "#ffffff1a"],
+    ["Button outline", "--button-line", "#00000003"],
+  ] as const) {
+    test(`#3438: increasing ${name} opacity changes only that color`, async ({ page }) => {
+      await openFixture(page, SCENE, "dark");
+      await shortcut(page);
+      const editor = panel(page);
+      await editor.getByRole("radio", { name: "Advanced" }).click();
+      await editor.getByRole("searchbox").fill(name);
+      await editor.getByRole("button", { name: name + " opacity", exact: true }).click();
+      const colors = () =>
+        page.evaluate(() => {
+          const root = getComputedStyle(document.documentElement);
+          return Object.fromEntries(
+            Array.from(root)
+              .filter((name) => name.startsWith("--"))
+              .map((name) => [name, root.getPropertyValue(name).trim()]),
+          );
+        });
+      const before = await colors();
+      expect(before[key]).toBe(key === "--border" ? "#ffffff18" : "transparent");
+      await editor.getByRole("slider").press("ArrowRight");
+      await expect.poll(async () => (await colors())[key]).toBe(value);
+      expect(await colors()).toEqual({ ...before, [key]: value });
+      await editor.getByRole("button", { name: "Reset " + name, exact: true }).click();
+      await expect.poll(colors).toEqual(before);
+    });
+  }
+});
