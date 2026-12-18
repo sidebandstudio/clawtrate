@@ -66,7 +66,9 @@ type Page = Pick<Document, "activeElement" | "querySelector">;
  * Cmd/Ctrl+Z. Whether it ran.
  */
 export function runUndoOnOffer(page: Page = document): boolean {
-  const modal = page.querySelector("dialog[open], [aria-modal='true']:not(dialog, [hidden])");
+  const modal = page.querySelector(
+    ":root[data-inspect], dialog[open], [aria-modal='true']:not(dialog, [hidden])",
+  );
   if (keyKept(page.activeElement, modal !== null)) return false;
   const run = undoOnOffer();
   if (!run) return false;
