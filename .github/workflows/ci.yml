@@ -199,6 +199,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec vitest run apps/desktop/test/update/mac-inspection.test.ts
+      # The real `pmset -g` still names Low Power Mode in a shape the app reads (#3406).
+      - run: pnpm exec vitest run apps/desktop/test/mac/pmset-real.test.ts
+        env:
+          CLAWTRATE_REAL_PMSET: "1"
       # The iPhone notification extension's Swift opens what the engine's own sealBrief made.
       - run: pnpm exec vitest run apps/mobile/test/brief-open.test.ts
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
