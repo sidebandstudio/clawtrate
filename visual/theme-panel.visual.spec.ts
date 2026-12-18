@@ -223,13 +223,13 @@ for (const [size, theme] of [
       await picture(page, `theme-panel-chat-${theme}-${size.name}.png`);
     });
 
-    test(`#3438: Advanced shows all 46 colors and their sources in ${theme}`, async ({ page }) => {
+    test(`#3438: Advanced shows every color and its source in ${theme}`, async ({ page }) => {
       await openFixture(page, SCENE, theme);
       await shortcut(page);
       const editor = panel(page);
       await editor.getByRole("radio", { name: "Advanced" }).click();
       await expect(editor.getByRole("searchbox", { name: "Filter colors" })).toBeVisible();
-      await expect(editor.locator("[data-color]")).toHaveCount(46);
+      await expect(editor.locator("[data-color]")).toHaveCount(51);
       await expect(editor.locator('[data-color="--text-muted"] p').first()).toHaveText(
         "From Background + Accent",
       );
@@ -930,7 +930,7 @@ for (const size of [WIDE, PHONE]) {
     }) => {
       const editor = panel(page);
       await editor.getByRole("radio", { name: "Advanced" }).click();
-      await expect(editor.locator(".tc-row")).toHaveCount(46);
+      await expect(editor.locator(".tc-row")).toHaveCount(51);
       await expect(editor.locator(".tc-groups h3")).toHaveText([
         "Surfaces 10",
         "Text 3",
@@ -940,6 +940,7 @@ for (const size of [WIDE, PHONE]) {
         "Buttons 5",
         "Status 6",
         "Changes 2",
+        "Code 5",
         "Charts 8",
         "Shadows 3",
       ]);
@@ -1008,7 +1009,8 @@ test.describe("Advanced on a phone", () => {
     await expect(filter).toBeInViewport({ ratio: 1 });
     expect(await height()).toBe(before);
     await filter.fill("Faint text");
-    await expect(sheet.locator(".tc-row")).toHaveCount(1);
+    // Faint text, and Comments, whose line names it.
+    await expect(sheet.locator(".tc-row")).toHaveCount(2);
     expect(await height()).toBe(before);
   });
 });
