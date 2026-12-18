@@ -1098,13 +1098,15 @@ export function TaskInfo({
               </ClockRow>
             )}
             {status}
-            <ScrollView
-              testID="task-model-page"
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.content}
-            >
-              <LevelTitle text="Model" active />
-              {canChooseModel ? (
+            {/* The choices are the system's own list, which scrolls itself. */}
+            <View testID="task-model-page" style={{ flex: 1 }}>
+              <View style={[styles.content, { paddingBottom: S["space-3"] }]}>
+                <LevelTitle text="Model" active />
+                {!canChooseModel && (
+                  <Txt color="text-muted">Waiting for the chat to reconnect.</Txt>
+                )}
+              </View>
+              {canChooseModel && (
                 <TaskModel
                   key={JSON.stringify([
                     opened.target,
@@ -1121,10 +1123,8 @@ export function TaskInfo({
                   waiting={task.status === "running" || task.status === "waiting"}
                   onSaved={() => setPickingModel(false)}
                 />
-              ) : (
-                <Txt color="text-muted">Waiting for the chat to reconnect.</Txt>
               )}
-            </ScrollView>
+            </View>
           </ScreenFrame>
         ) : task &&
           !attachment &&
