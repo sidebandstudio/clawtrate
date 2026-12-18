@@ -332,6 +332,29 @@ describe("#3454: what the reader accepts", () => {
     expect(read.palette).toEqual(ok(dark()).palette);
   });
 
+  it("ends a // comment at a carriage return or a line feed", () => {
+    const plain = ok(text({ name: "Wind", type: "dark", colors: { "editor.background": "#101010" } }));
+    for (const end of ["\n", "\r\n", "\r"]) {
+      const source = `{ // name${end}"name": "Wind", // side${end}"type": "dark",${end}"colors": {"editor.background": "#101010",}, // end${end}}`;
+      expect(ok(source), JSON.stringify(end)).toEqual(plain);
+    }
+    // Mixed endings: what follows a comment ended by a carriage return is read.
+    const mixed = ok(
+      '{"type": "dark", "colors": {"editor.background": "#101010", // accent\r"textLink.foreground": "#aabbcc",\n"editor.foreground": "#fefefe"}}',
+    );
+    expect(mixed.palette.accent).toBe("#aabbcc");
+    expect(mixed.palette.text).toBe("#fefefe");
+    // A key written twice is seen, not hidden inside the comment before it.
+    expect(
+      refused(
+        '{"type": "dark", "colors": {"editor.background": "#101010", // first\r"editor.background": "#202020",\n"editor.foreground": "#fefefe"}}',
+      ),
+    ).toBe(LINES.twice);
+    expect(
+      refused('{"colors": {"editor.background": "#101010"}, // side\r"type": "dark",\n"type": "light"}'),
+    ).toBe(LINES.twice);
+  });
+
   it("refuses what isn't JSON, even tolerant JSON", () => {
     for (const source of [
       "",
@@ -389,6 +412,13 @@ describe("#3454: what the reader accepts", () => {
       expect(ok(dark({}, { tokenColors: [{ scope: scope(256) }] })).ok).toBe(true);
       expect(refused(dark({}, { tokenColors: [{ scope: scope(257) }] }))).toBe(LINES.tooComplex);
     }
+    // A number's length, as written.
+    const numeral = (length: number) => `${dark().slice(0, -2)},\n  "n": ${"1".repeat(length)}\n}`;
+    expect(ok(numeral(4096)).ok).toBe(true);
+    expect(refused(numeral(4097))).toBe(LINES.tooComplex);
+    expect(refused(`${dark().slice(0, -2)},\n  "n": 1e${"1".repeat(4095)}\n}`)).toBe(
+      LINES.tooComplex,
+    );
   });
 
   it("refuses a color it reads that isn't a literal hex color, naming the key", () => {
@@ -430,6 +460,45 @@ describe("#3454: what the reader accepts", () => {
     const agreeing =
       '{"type": "dark", "colors": {"editor.background": "#1b1d24", "editor.background": "#1b1d24"}, "x": {"a": [1, {"b": null}], "a": [1, {"b": null}]}}';
     expect(ok(agreeing).palette.canvas).toBe("#1b1d24");
+  });
+
+  it("compares numbers as written, never rounded, and apart from strings", () => {
+    const file = (a: string, b: string) =>
+      `{"type": "dark", "colors": {"editor.background": "#1b1d24"}, "custom": {"x": ${a}, "x": ${b}}}`;
+    for (const [a, b] of [
+      ["100", "101"],
+      ["9007199254740992", "9007199254740993"],
+      ["1e400", "2e400"],
+      ["0", "1e-400"],
+      ["1e-400", "2e-400"],
+      ["-1e400", "1e400"],
+      ["0.1", "0.10000000000000001"],
+      ["1", '"1"'],
+      ["[1]", '["1"]'],
+      ["1", "true"],
+      ["0", "null"],
+    ])
+      for (const [first, second] of [
+        [a, b],
+        [b, a],
+      ])
+        expect(refused(file(first!, second!)), `${first} then ${second}`).toBe(LINES.twice);
+    // The same number, however it is written, and an object whose keys come in another order.
+    const plain = ok(file("1", "1"));
+    for (const [a, b] of [
+      ["9007199254740993", "9007199254740993"],
+      ["1e400", "1e400"],
+      ["1", "1.0"],
+      ["1", "10e-1"],
+      ["1.5e3", "1500"],
+      ["0.001", "1E-3"],
+      ["120", "1.2e+2"],
+      ["0", "-0"],
+      ["0", "0.0e99999"],
+      ['"1"', '"1"'],
+      ['{"a": true, "b": [null, 2]}', '{"b": [null, 2.0], "a": true}'],
+    ])
+      expect(ok(file(a!, b!)), `${a} then ${b}`).toEqual(plain);
   });
 
   it("refuses a file with no color it can use", () => {
@@ -554,7 +623,17 @@ describe("#3454: what the reader accepts", () => {
     });
     expect(ok(text({ colors: light }))).toMatchObject({ side: "light", suggested: true });
     expect(ok(text({ colors: DARK }))).toMatchObject({ side: "dark", suggested: true });
-    for (const type of ["hc", "hcLight", "vs", "Dark", 1, null])
+    // High contrast declares its side as plainly, whatever the background.
+    expect(ok(text({ type: "hcDark", colors: light }))).toMatchObject({
+      side: "dark",
+      suggested: false,
+    });
+    expect(ok(text({ type: "hcLight", colors: DARK }))).toMatchObject({
+      side: "light",
+      suggested: false,
+    });
+    expect(ok(text({ type: "hcDark", colors: DARK })).palette).toEqual(ok(dark()).palette);
+    for (const type of ["hc", "hcdark", "HCLight", "hc-black", "vs-dark", "vs", "Dark", 1, null])
       expect(ok(text({ type, colors: light }))).toMatchObject({ side: "light", suggested: true });
     // No background: the app's own default side, as a suggestion.
     expect(ok(text({ colors: { "textLink.foreground": "#3a78c0" } }))).toMatchObject({
@@ -581,17 +660,57 @@ describe("#3454: code colors from tokenColors", () => {
     ],
   ];
 
-  it("reads every family into its group, and the group's earlier families first", () => {
+  it("reads every family into its group, and the most specific family of the group first", () => {
     for (const [group, list] of families) {
       list.forEach((family, i) => {
         // `variable` covers `variable.other.property` too, so it also gives names.
         const also = family === "variable" ? { name: C[i] } : {};
         expect(code([rule(family, C[i]!)]), family).toEqual({ [group]: C[i], ...also });
-        // Every family of the group, written in reverse: the first family still wins.
-        const all = [...list].reverse().map((each, j) => rule(each, C[list.length - 1 - j]!));
-        expect(code(all)[group]).toBe(C[0]);
       });
+      // Every family of the group, in either order: the one naming the most parts wins, and of
+      // those that name as many, the one written last. The table's order decides nothing.
+      for (const order of [list, [...list].reverse()]) {
+        const depth = (family: string) => family.split(".").length;
+        const most = Math.max(...order.map(depth));
+        const winner = order.findLast((family) => depth(family) === most)!;
+        const all = order.map((each) => rule(each, C[list.indexOf(each)]!));
+        expect(code(all)[group], `${group}: ${order.join(" ")}`).toBe(C[list.indexOf(winner)]);
+      }
     }
+  });
+
+  it("weighs every family of a group together before choosing", () => {
+    // A family that names more parts wins over a broader one, whichever comes first.
+    for (const [broad, precise, group] of [
+      ["string", "string.regexp", "string"],
+      ["constant", "constant.language", "literal"],
+      ["constant", "constant.numeric", "literal"],
+      ["entity", "entity.other.attribute-name", "name"],
+      ["variable", "markup.deleted", "literal"],
+      ["keyword", "support.function", "keyword"],
+      ["comment", "markup.quote", "comment"],
+    ] as const) {
+      const a = rule(broad, C[0]!);
+      const b = rule(precise, C[1]!);
+      for (const rules of [
+        [a, b],
+        [b, a],
+      ])
+        expect(code(rules)[group], `${broad} and ${precise}`).toBe(C[1]);
+    }
+    // Two families named as exactly: the later rule, whichever family it names.
+    expect(code([rule("keyword", C[0]!), rule("storage", C[1]!)]).keyword).toBe(C[1]);
+    expect(code([rule("storage", C[1]!), rule("keyword", C[0]!)]).keyword).toBe(C[0]);
+    expect(code([rule("constant.numeric", C[0]!), rule("markup.deleted", C[1]!)]).literal).toBe(
+      C[1],
+    );
+    // A selector that covers a family still outranks one that only falls inside another.
+    expect(code([rule("markup.inserted", C[1]!), rule("string.quoted", C[0]!)]).string).toBe(C[1]);
+    expect(code([rule("meta", C[1]!), rule("storage.type.class", C[0]!)]).keyword).toBe(C[1]);
+    // Unsupported selectors stay ignored, however specific they look.
+    expect(
+      code([rule("string.regexp", C[0]!), rule("source.js string.regexp.x", C[1]!)]).string,
+    ).toBe(C[0]);
   });
 
   it("reads a scope string, a comma list and a list alike", () => {
@@ -695,6 +814,13 @@ describe("#3454: code colors from tokenColors", () => {
 });
 
 describe("#3454: a refusal", () => {
+  it("says what was wrong in plain words", () => {
+    expect(LINES.notTheme).toBe("That isn't a VS Code color theme file.");
+    expect(LINES.tooComplex).toBe("This theme file is too large or too complex to read.");
+    expect(LINES.twice).toBe("This theme file gives the same setting two different values.");
+    expect(LINES.noColours).toBe("This theme file has no colors Clawtrate can use.");
+  });
+
   it("never throws and never carries part of a result", () => {
     const source = dark(synthetic(11), {
       tokenColors: [
