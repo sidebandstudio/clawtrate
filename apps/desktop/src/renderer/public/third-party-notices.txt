@@ -4808,8 +4808,8 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-ws and 1 other MIT package
-Includes: ws 8.23.0, ws 8.23.2
+ws 8.23.2
+https://github.com/websockets/ws
 
 Copyright (c) 2011 Einar Otto Stangvik
 Copyright (c) 2013 Arnout Kazemier and contributors
