@@ -34,6 +34,7 @@ describe("Maestro's runner output", () => {
     mkdirSync(join(temp, "other"));
     vi.stubEnv("CLAWTRATE_IOS_MAESTRO", maestro);
     vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    vi.stubEnv("CLAWTRATE_IOS_HIERARCHY_PORT", "7123");
     vi.stubEnv("CLAWTRATE_IOS_MAESTRO_TEMP", temp);
     const outputs = () => readdirSync(temp).filter((name) => name.startsWith(OUTPUT));
 

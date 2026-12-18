@@ -21,7 +21,7 @@ import {
   arrangementPlace,
   botActions,
   botMove,
-  botSheet,
+  botMenu,
   changeFor,
   hiddenToggleWords,
   homeSheetGateway,
@@ -129,21 +129,18 @@ describe("a held bot's choices and the sheet", () => {
       "unhide",
     ]);
     const place = { synced: true, editable: true };
-    expect(botSheet("Otto", ["new", "pin", "hide"], place)).toEqual({
+    expect(botMenu("Otto", ["new", "pin", "hide"], place)).toEqual({
       title: "Otto",
-      options: ["New task", "Pin", "Hide from sidebar", "Cancel"],
-      cancelButtonIndex: 3,
+      rows: [
+        { id: "bot:new", title: "New task", symbol: "square.and.pencil" },
+        { id: "bot:pin", title: "Pin", symbol: "pin" },
+        { id: "bot:hide", title: "Hide from sidebar", symbol: "eye.slash" },
+      ],
     });
-    expect(botSheet("Otto", ["new", "unhide"], place).options).toEqual([
-      "New task",
-      "Unhide",
-      "Cancel",
-    ]);
-    expect(botSheet("Otto", ["unpin", "hide"], place).options).toEqual([
-      "Unpin",
-      "Hide from sidebar",
-      "Cancel",
-    ]);
+    const titles = (actions: Parameters<typeof botMenu>[1]) =>
+      botMenu("Otto", actions, place).rows.map((row) => row.title);
+    expect(titles(["new", "unhide"])).toEqual(["New task", "Unhide"]);
+    expect(titles(["unpin", "hide"])).toEqual(["Unpin", "Hide from sidebar"]);
   });
 
   it("F-014: where the arrangement can't change, Profile remains available", () => {
@@ -154,23 +151,25 @@ describe("a held bot's choices and the sheet", () => {
     const choices = botActions({ writes: false, editable: false, pinned: false, hidden: true });
     expect(choices).toEqual(["profile"]);
     const place = { synced: false, editable: false };
-    expect(botSheet("Otto", choices, place)).toEqual({
+    expect(botMenu("Otto", choices, place)).toEqual({
       title: "Otto",
-      options: ["Profile", "Cancel"],
-      cancelButtonIndex: 1,
+      rows: [{ id: "bot:profile", title: "Profile", symbol: "person.crop.circle" }],
     });
     expect(spokenBotWords("profile", place)).toBe("Profile");
   });
 
-  it("F-266 F-014: kept on this phone, the sheet says This device only, and so do VoiceOver's actions; New task alone says nothing of it", () => {
+  it("F-266 F-014 #3417: kept on this phone, the menu says This device only under each change, and so do VoiceOver's actions; New task says nothing of it", () => {
     const local = { synced: false, editable: true };
-    expect(botSheet("Otto", ["pin", "hide"], local)).toEqual({
-      title: "Otto",
-      message: "This device only",
-      options: ["Pin", "Hide from sidebar", "Cancel"],
-      cancelButtonIndex: 2,
-    });
-    expect(botSheet("Otto", ["new"], local).message).toBeUndefined();
+    expect(botMenu("Otto", ["new", "pin", "hide"], local).rows).toEqual([
+      { id: "bot:new", title: "New task", symbol: "square.and.pencil" },
+      { id: "bot:pin", title: "Pin", symbol: "pin", subtitle: "This device only" },
+      {
+        id: "bot:hide",
+        title: "Hide from sidebar",
+        symbol: "eye.slash",
+        subtitle: "This device only",
+      },
+    ]);
     expect(spokenBotWords("pin", local)).toBe("Pin, this device only");
     expect(spokenBotWords("new", local)).toBe("New task");
     expect(spokenBotWords("hide", { synced: true, editable: true })).toBe("Hide from sidebar");
