@@ -147,6 +147,9 @@ function usePicks(host: ThemeDesignerHost): readonly HostPick[] {
   return useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, picks, picks);
 }
 
+/** A theme the designer made, as its Undo names it: a refinement saved over one, or a new one. */
+const keptChange = (kept: { updated?: true }) => (kept.updated ? "theme edit" : "new theme");
+
 /** The subscriptions the engine says can be asked, read when the card is shown. */
 function useAskable() {
   const bridge = useBridge();
@@ -273,7 +276,8 @@ function LocalWallpaper({ host }: { host: ThemeDesignerHost }) {
             <button
               className="td-link"
               type="button"
-              title={"Undo " + last.name}
+              aria-label={`Undo ${keptChange(last)}`}
+              title={`Undo ${keptChange(last)}`}
               onClick={() => session.undo()}
             >
               Undo
@@ -357,7 +361,8 @@ function ExtendedSwitch({
           <button
             type="button"
             className="td-link"
-            title={`Undo ${host.backTo?.()}`}
+            aria-label={`Undo ${host.undoes?.()}`}
+            title={`Undo ${host.undoes?.()}`}
             onClick={undoPick}
           >
             <UndoIcon />
@@ -445,15 +450,13 @@ export function DesignerCard({
   // Refining: the theme in use, by its name, which the next question changes.
   const refiningName = session.refining(host) ? host.current().name : undefined;
   // Undo steps back through the last thing done here: a pick made after a theme was made comes
-  // off first, since making a theme clears the picks before it. Its tooltip says what comes back.
+  // off first, since making a theme clears the picks before it. Its name says what it takes back.
   const lastPick = picks.at(-1);
   const lastKept = undoable(studio).at(-1);
   const undoTitle = lastPick
-    ? lastPick.kind === "extended" || lastPick.kind === "adjust"
-      ? `Undo ${host.backTo?.()}`
-      : `Back to ${host.backTo?.() ?? ""}`.trim()
+    ? `Undo ${host.undoes?.()}`
     : lastKept !== undefined
-      ? `Undo ${lastKept.name}`
+      ? `Undo ${keptChange(lastKept)}`
       : null;
   /** The card's Undo: the last pick off first, else the last theme made here. */
   const undoHere = () => {
@@ -587,6 +590,7 @@ export function DesignerCard({
               type="button"
               className="td-link"
               disabled={studio.asking}
+              aria-label={undoTitle}
               title={undoTitle}
               onClick={undoHere}
             >

@@ -199,7 +199,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
     extended: () => of().get().extended,
     chooseExtended: (on) => of().chooseExtended(on),
     picks: () => of().picks(),
-    backTo: () => of().backTo(),
+    undoes: () => of().undoes(),
     undoPick() {
       const result = of().undoPick();
       if (typeof result !== "boolean") return { line: result.refused };
