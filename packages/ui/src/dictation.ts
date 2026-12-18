@@ -3,6 +3,7 @@
 //   Done      finish, then wait up to FINAL_WAIT_MS for the settled words; else the last heard.
 //   Leaving   (another task or bot, the window hidden or closed) the words heard so far, now; cancel.
 //   Discard   (and Esc) cancel; nothing goes in.
+//   A stop    (the source fails) the words heard so far, now, with the line that says why; cancel.
 // The source is finished or cancelled exactly once, and nothing it reports after a way out is used.
 import type { SpeechAccess, SpeechListening, SpeechSource } from "@clawtrate/core";
 
@@ -44,10 +45,10 @@ export type Dictation = {
   /** Press the microphone: ask the source to listen. Nothing happens while one is open. */
   start(): void;
   /**
-   * Done: stop the microphone, and give `insert` the settled words, trimmed, once they come, or
-   * the last words heard once the wait ends. `insert` is called at most once, and never with "".
+   * Done: stop the microphone, and insert the settled words once they come, or the last words
+   * heard once the wait ends.
    */
-  done(insert: (words: string) => void): void;
+  done(): void;
   /**
    * The person left (another task or bot, the window hidden or closed): the words heard so far,
    * trimmed, for that task's draft now ("" for none), and nothing more later.
@@ -67,13 +68,17 @@ type Current = {
   ended: "finish" | "cancel" | null;
   /** Whether the latest words were already settled. */
   settled: boolean;
-  insert: ((words: string) => void) | null;
   timer: ReturnType<typeof setTimeout> | null;
 };
 
+/**
+ * A dictation on `source`. `insert` puts words into the box: for each dictation it is called at
+ * most once, trimmed, and never with "". `leave` hands its words back instead.
+ */
 export function createDictation(
   source: SpeechSource,
   onChange: (view: DictationView) => void,
+  insert: (words: string) => void,
   {
     now = Date.now,
     finalWaitMs = FINAL_WAIT_MS,
@@ -96,26 +101,19 @@ export function createDictation(
     if (current?.timer) clearTimeout(current.timer);
     current = null;
   };
-  /** A Done's words, once: into the box, unless there are none. */
-  const settle = (words: string) => {
-    const insert = current?.insert ?? null;
+  /** The dictation's words, once, into the box unless there are none; `after` is the view left. */
+  const settle = (words: string, after: DictationView = OFF) => {
     close();
-    set(OFF);
+    set(after);
     const trimmed = words.trim();
-    if (trimmed) insert?.(trimmed);
+    if (trimmed) insert(trimmed);
   };
   return {
     view: () => view,
     start() {
       if (view.phase !== "off") return;
       set({ phase: "starting", words: "", levels: [], since: null, until: null });
-      const mine: Current = {
-        listening: null,
-        ended: null,
-        settled: false,
-        insert: null,
-        timer: null,
-      };
+      const mine: Current = { listening: null, ended: null, settled: false, timer: null };
       current = mine;
       const listening = source.listen((event) => {
         if (current !== mine || view.phase === "off") return;
@@ -145,11 +143,11 @@ export function createDictation(
             set({ phase: "off", line: { kind: "refused", what: event.what } });
             return;
           case "failed":
-            // After Done the microphone is already off: what was heard still goes in.
+            // After Done the microphone is already off: what was heard still goes in, as Done's.
             if (view.phase === "finishing") return settle(view.words);
+            // Before it, what was heard goes in too, with the line that says why it stopped.
             end("cancel");
-            close();
-            set({ phase: "off", line: { kind: "failed", message: event.message } });
+            settle(view.words, { phase: "off", line: { kind: "failed", message: event.message } });
             return;
         }
       });
@@ -157,7 +155,7 @@ export function createDictation(
       // Ended while the source was still being asked (a refusal at once): ended now, the same way.
       if (mine.ended) listening[mine.ended]();
     },
-    done(insert) {
+    done() {
       if (view.phase === "off" || view.phase === "finishing" || !current) return;
       if (view.phase === "starting") {
         // Nothing was heard: a yes that comes later starts nothing.
@@ -167,7 +165,6 @@ export function createDictation(
         return;
       }
       end("finish");
-      current.insert = insert;
       if (current.settled) return settle(view.words);
       set({ ...view, phase: "finishing", until: now() });
       current.timer = setTimeout(() => settle(view.phase === "off" ? "" : view.words), finalWaitMs);

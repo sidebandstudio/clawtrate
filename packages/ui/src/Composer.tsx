@@ -707,8 +707,11 @@ export function Composer({
   // until Done puts the words where the caret was, or Discard or Esc drops them. Nothing is sent.
   const speech = bridge.speech;
   const [dictating, setDictating] = useState<DictationView>(OFF);
+  // Its words go in through the latest `putWords`, which reads the draft as last drawn.
+  const putLatest = useRef((_words: string) => {});
   const dictation = useMemo(
-    () => (speech ? createDictation(speech, setDictating) : null),
+    () =>
+      speech ? createDictation(speech, setDictating, (words) => putLatest.current(words)) : null,
     [speech],
   );
   const doneRef = useRef<HTMLButtonElement>(null);
@@ -720,7 +723,7 @@ export function Composer({
     textNow.current = text;
   });
   /** Words dictated into this task's draft, where the caret was: nothing is sent. */
-  const putWords = (words: string) => {
+  function putWords(words: string) {
     const placed = placeWords(
       textNow.current,
       dictatedAt.current.start,
@@ -730,7 +733,10 @@ export function Composer({
     textNow.current = placed.text;
     setText(placed.text);
     caretAt.current = placed.caret;
-  };
+  }
+  useLayoutEffect(() => {
+    putLatest.current = putWords;
+  });
   // Another task or bot opened, or the conversation left: the words heard so far go into this
   // task's draft, written as the composer goes, and the microphone is let go.
   useEffect(() => {
@@ -785,7 +791,9 @@ export function Composer({
     dictation.clearLine();
     dictation.start();
   };
-  const finishDictation = () => dictation?.done(putWords);
+  // Done, and every key that would send while the bar is up: the words land, and nothing is sent.
+  const finishDictation = () => dictation?.done();
+  const dictationOpen = dictating.phase !== "off";
 
   const runId = transcript?.runs.find((run) => run.state !== "queued" && isLive(run))?.id ?? null;
   const view: ComposerView = composerFor(transcript, {
@@ -1195,6 +1203,14 @@ export function Composer({
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (!command(event) || event.defaultPrevented) return;
+      // While the bar is up, ⌘↵ is Done: the words land, and a second press sends.
+      if (dictationOpen) {
+        if (event.key !== "Enter" || event.shiftKey || event.altKey) return;
+        if (!reachable(doneRef.current)) return;
+        event.preventDefault();
+        dictation?.done();
+        return;
+      }
       if (!reachable(focusRef.current)) return;
       const target = event.target as Element | null;
       if (event.key === "." && !event.shiftKey) {
@@ -1219,7 +1235,7 @@ export function Composer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, stop, sendAs, focusRef, setText, text]);
+  }, [view, stop, sendAs, focusRef, setText, text, dictationOpen, dictation]);
 
   // The "/" and "@" menus (F-071, F-070): read when a menu opens, and again with the typed query
   // when an answer hit MAX_MENU_ROWS or was read for a narrower query. Only the latest read's
@@ -2039,7 +2055,7 @@ export function Composer({
           bot={bot.name}
           empty={ready && !hasContent && !text && !missingFiles.length && !taskKeys.length}
           full={quotes.length >= MAX_QUOTES}
-          send={() => void sendAs(view.mode, true)}
+          send={() => (dictationOpen ? finishDictation() : void sendAs(view.mode, true))}
         />
       )}
       <div className="composer-inner">

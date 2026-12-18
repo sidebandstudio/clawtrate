@@ -4,6 +4,7 @@
 // and the line after a refusal or a stop. With no source there is no microphone. Everything that
 // moves is driven by the page clock, in steps, never waited for by the wall clock.
 import { test, type Page } from "@playwright/test";
+import type { BridgeCommand, TranscriptItem } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
@@ -16,6 +17,7 @@ import {
   type Size,
   type Theme,
 } from "./fixture.ts";
+import { onEngine, TASK, type Fixture } from "./link-chips-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -392,7 +394,7 @@ test("#3471: a refused speech recognition says so, and opens its own settings", 
   expect(await scripted(page)).toMatchObject({ settingsOpened: "speech" });
 });
 
-test("#3471: a dictation that stops on its own says why and keeps the draft as it was", async ({
+test("#3471: a dictation that stops on its own puts the words heard in once and says why", async ({
   page,
 }) => {
   await open(page, "dark", "failed");
@@ -400,8 +402,112 @@ test("#3471: a dictation that stops on its own says why and keeps the draft as i
   await run(page, 120 + 2 * 700 + 200);
   await expect(bar(page)).toHaveCount(0);
   await expect(line(page)).toHaveText("Dictation stopped. The microphone was disconnected.");
-  await expect(field(page)).toHaveValue("Draft");
-  expect(await scripted(page)).toMatchObject({ cancels: 1, listening: false });
+  await expect(field(page)).toHaveValue("Draft Clear the transcode cache");
+  await expect(field(page)).toBeFocused();
+  await run(page, 3_000);
+  await expect(field(page)).toHaveValue("Draft Clear the transcode cache");
+  expect(await scripted(page)).toMatchObject({ finishes: 0, cancels: 1, listening: false });
+});
+
+/** The messages the fixture was asked to send, by their words. */
+const sentMessages = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent
+      .filter((command) => command.type === "sendMessage")
+      .map((command) => (command as Extract<BridgeCommand, { type: "sendMessage" }>).text),
+  );
+
+test("#3471: ⌘↵ during a dictation is Done: nothing is sent, the words land, and a second press sends", async ({
+  page,
+}) => {
+  await open(page, "dark");
+  await pressAt(page, "Draft", 5);
+  await run(page, 120 + 2 * 700 + 100);
+  await expect(words(page)).toHaveText("Clear the transcode cache");
+  await expect(done(page)).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  expect(await scripted(page)).toMatchObject({ finishes: 1, cancels: 0, microphoneOn: false });
+  await expect(bar(page)).toHaveAttribute("data-phase", "finishing");
+  await run(page, SETTLE_MS);
+  await expect(bar(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue(`Draft ${HEARD}`);
+  expect(await sentMessages(page)).toEqual([]);
+  // The second press sends the whole draft.
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect.poll(() => sentMessages(page)).toEqual([`Draft ${HEARD}`]);
+});
+
+for (const key of ["Enter", "ControlOrMeta+Enter"])
+  test(`#3471: ${key.replace("ControlOrMeta+", "⌘")} while Done waits sends nothing, and the words go in once`, async ({
+    page,
+  }) => {
+    await open(page, "dark");
+    await pressAt(page, "Draft", 5);
+    await run(page, 120 + 2 * 700 + 100);
+    await done(page).click();
+    await expect(bar(page)).toHaveAttribute("data-phase", "finishing");
+    await expect(done(page)).toBeFocused();
+    await page.keyboard.press(key);
+    await page.keyboard.press(key);
+    await run(page, SETTLE_MS);
+    await expect(field(page)).toHaveValue(`Draft ${HEARD}`);
+    await run(page, WAIT_MS * 2);
+    await expect(field(page)).toHaveValue(`Draft ${HEARD}`);
+    expect(await sentMessages(page)).toEqual([]);
+    expect(await scripted(page)).toMatchObject({ finishes: 1, cancels: 0 });
+  });
+
+test("#3471: ⌘↵ in a quote's comment during a dictation is Done: the quote joins the draft, and nothing is sent", async ({
+  page,
+}) => {
+  await open(page, "dark");
+  await onEngine(page);
+  // A reply that can be quoted.
+  await page.evaluate((key) => {
+    const host = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+    const reply: TranscriptItem = {
+      id: "reply",
+      messageId: "reply",
+      role: "assistant",
+      timestamp: Date.now(),
+      model: null,
+      blocks: [{ kind: "text", text: "The cache can go to a backup first.", messageId: "reply" }],
+    };
+    host.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, replyQuotes: true },
+      transcripts: {
+        ...state.transcripts,
+        [key]: { ...state.transcripts[key]!, items: [reply], runs: [] },
+      },
+    }));
+  }, TASK);
+  await run(page, 200);
+  await expect(page.getByText("The cache can go to a backup first.")).toBeVisible();
+  await mic(page).click();
+  await run(page, 120 + 2 * 700 + 100);
+  await expect(words(page)).toHaveText("Clear the transcode cache");
+  await page.locator('[data-message="reply"] .md p').evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+  });
+  await run(page, 200);
+  const quote = page.getByRole("button", { name: "Quote", exact: true });
+  await expect(quote).toBeVisible();
+  await quote.click();
+  const comment = page.getByPlaceholder("Add an optional comment…");
+  await expect(comment).toBeFocused();
+  await comment.fill("Why first?");
+  await comment.press("Meta+Enter");
+  expect(await scripted(page)).toMatchObject({ finishes: 1, cancels: 0 });
+  await run(page, SETTLE_MS);
+  await expect(page.locator(".composer .quoted-passage")).toHaveCount(1);
+  await expect(field(page)).toHaveValue(HEARD);
+  await run(page, WAIT_MS * 2);
+  expect(await sentMessages(page)).toEqual([]);
 });
 
 /**
