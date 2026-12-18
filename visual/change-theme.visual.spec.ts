@@ -27,7 +27,7 @@ async function addTheme(page: Page, modifier = "ControlOrMeta") {
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
   await expect(settings.getByRole("button", { name: "Attach image" })).toBeVisible();
   await settings.getByRole("button", { name: "Add theme" }).click();
-  const dialog = page.getByTestId("theme-dialog");
+  const dialog = page.getByTestId("theme-panel");
   await expect(dialog.getByRole("textbox", { name: "Theme name" })).toBeFocused();
   return dialog;
 }
@@ -204,7 +204,7 @@ test("#3377: a changed draft blocks switching and a clean editor closes on a new
   const preview = await themeInUse(page);
   await shortcut(page);
   await row(page, "Iris").click();
-  await expect(dialog.getByRole("status")).toHaveText("Finish editing New theme first.");
+  await expect(dialog.getByRole("status")).toHaveText("Finish editing your new theme first.");
   await expect(color).toHaveValue("#ff9659");
   expect(await themeInUse(page)).toEqual(preview);
   await color.fill(initial);
