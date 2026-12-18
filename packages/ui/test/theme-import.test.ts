@@ -192,6 +192,15 @@ describe("#3487: the draft an import opens", () => {
       ["Tide", "Tide", "Tide"],
       ["Dark", "Light", "Dark"],
       ["Night", "Day", "Night"],
+      ["Harbour Dark", "Harbour Light", "Harbour"],
+      ["Night-Dark", "Night-Light", "Night"],
+      ["Solarized (Light)", "Solarized (Dark)", "Solarized"],
+      // Only a separate closing word goes: a word that ends in "light" or "dark" stays whole.
+      ["Moonlight", "Moonlight Day", "Moonlight"],
+      ["Twilight", "Twilight Day", "Twilight"],
+      ["Starlight", "Starlight Day", "Starlight"],
+      ["Daylight", "Daylight Day", "Daylight"],
+      ["Moonlight Dark", "Moonlight Light", "Moonlight"],
     ] as const)
       expect(
         importDraft({

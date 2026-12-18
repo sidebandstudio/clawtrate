@@ -83,8 +83,12 @@ export type ImportDraft = {
   side: Mode;
 };
 
-/** A name without a closing "Light" or "Dark", so a pair's two names read as one. */
-const stem = (name: string) => name.replace(/[\s\-–—_(]*(?:light|dark)\)?$/i, "").trim() || name;
+/**
+ * A name without a closing "Light" or "Dark" that stands as its own word, so a pair's two names read
+ * as one. At least one separator comes before it, so "Moonlight" and "Twilight" stay whole.
+ */
+const stem = (name: string) =>
+  name.replace(/(?:[\s\-–—_]+\(?|\()(?:light|dark)\)?$/i, "").trim() || name;
 
 /**
  * The draft for files paired to their sides. A side no file gives is made from the other as a
