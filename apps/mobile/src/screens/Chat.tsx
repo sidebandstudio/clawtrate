@@ -1447,11 +1447,13 @@ export function Chat({
   shownLoading.current = loadingEarlier;
   if (shownFirst.current !== firstItem || loadingGone) {
     const had = shownFirst.current;
-    const paged = had !== firstItem;
+    // Only the page asked for: a first row that changes otherwise pins nothing, or the pin
+    // would fight the list following the end (#3400).
+    const paged = had !== firstItem && askedEarlierFor.current === had;
     shownFirst.current = firstItem;
     const top = scrollY.current + readingTop;
     const row =
-      had && !following.current && !resumeAt.current
+      (paged || loadingGone) && had && !following.current && !resumeAt.current
         ? laidOut().find(
             (box) =>
               box.key !== TRANSCRIPT_START &&
