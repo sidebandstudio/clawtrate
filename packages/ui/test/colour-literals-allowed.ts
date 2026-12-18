@@ -387,7 +387,7 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
     paint: {
       reason: "A page preview's paper: pages are drawn on white in every theme.",
       literals: {
-        "#ffffff": 3,
+        "#ffffff": 4,
       },
     },
     shadow: {
