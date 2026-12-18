@@ -18,7 +18,7 @@ import {
   type FlatListProps,
 } from "react-native";
 import { useHomeRefresh } from "../components/HomeRefresh.tsx";
-import { ScreenFrame } from "../components/ScreenFrame.tsx";
+import { ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
 import type { FirstBotFlow } from "../presentation/first-bot.ts";
 import { FirstBot } from "./FirstBot.tsx";
 import { StarterCard } from "../components/StarterCard.tsx";
@@ -716,6 +716,7 @@ export function Home({
   const main = mainGroup?.find(({ bot }) => bot.id === mainId);
   const [visible, setVisible] = useState<Set<string>>(() => new Set());
   const list = useRef<FlatList<Entry>>(null);
+  const indicators = useSidePaneIndicators(besideChat, !work);
   const { ref: scenery } = refresh;
   // Pull-to-refresh attaches its scenery through the list's ref, so both go through one callback.
   const listRef = useCallback(
@@ -1152,6 +1153,7 @@ export function Home({
         hosts={hosts}
         testID={all ? "all-tasks" : "home"}
         keyboardShouldPersistTaps={besideChat ? "handled" : "never"}
+        {...indicators}
         accessibilityLabel={all ? "All tasks" : work ? "Home" : "Bots"}
         data={entries}
         keyExtractor={(entry) => entry.id}
