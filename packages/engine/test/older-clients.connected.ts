@@ -1074,6 +1074,54 @@ describe.each(ROWS)(
   },
 );
 
+// The line that says a bot can't use Clawtrate's tools is a kind no released app draws: each leaves
+// it out, in a snapshot and live, and draws the rest of the conversation as before.
+describe.each(ROWS)(
+  "$tag, given the line that a bot can't use Clawtrate's tools",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3190: leaves the line out in a snapshot and live, throws nothing, and draws the rest as before", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      /** A turn whose program said the server under the engine's name is up, never heard from. */
+      const turn = (text: string) => {
+        e.ok("message.send", { taskId, text });
+        const { id } = e.turns(taskId).at(-1)!;
+        e.ok("turn.begin", { turnId: id, subscriptionId: "codex" });
+        e.ok("turn.notice", { taskId, toolsShadowed: "codex" });
+        e.ok("turn.end", { turnId: id, status: "finished" });
+      };
+      /** The task's messages as the engine holds them: the lines, and every other. */
+      const held = () => {
+        const messages = e.record().snapshot(taskId).messages;
+        const line = (each: (typeof messages)[number]) => each.line?.kind === "tools-shadowed";
+        return {
+          lines: messages.filter(line).map((each) => each.id),
+          rest: messages.filter((each) => !line(each)).map((each) => each.id),
+        };
+      };
+      turn("Read it");
+      expect(held().lines).toHaveLength(1);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const kept = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(kept.history).toEqual(held().rest);
+
+      // Live, as a later turn writes another.
+      turn("Again");
+      expect(held().lines).toHaveLength(2);
+      const live = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(live.history).toEqual(held().rest);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // A document a bot sends in several formats is recorded on each format's file (`document`). An app
 // from before reads none of it: each format is a file of its own, in a snapshot and live.
 describe.each(ROWS)(

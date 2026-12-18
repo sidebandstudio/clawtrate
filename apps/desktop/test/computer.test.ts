@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
-import type { ComputerHost } from "@clawtrate/engine";
+import type { ComputerAction, ComputerHost } from "@clawtrate/engine";
 import { computerOnPort, serveComputer } from "../src/engine/computer.ts";
 import {
   appComputer,
@@ -132,6 +132,55 @@ describe("Mac computer", () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    { action: "key", key: "enter", modifiers: [] },
+    { action: "type", text: "a" },
+    { action: "click", x: 1, y: 1 },
+    { action: "double_click", x: 1, y: 1 },
+    { action: "right_click", x: 1, y: 1 },
+    { action: "move", x: 1, y: 1 },
+    { action: "drag", x: 1, y: 1, to: { x: 2, y: 2 } },
+    { action: "scroll", x: 1, y: 1, direction: "up", amount: 1 },
+  ] satisfies ComputerAction[])(
+    "#3348: a dialog that appears during driver startup or a size check stops the bot’s $action",
+    async (action) => {
+      let dialog = false;
+      const close = vi.fn();
+      const call = vi.fn<Driver["call"]>(async (name) => {
+        if (name === "get_desktop_state")
+          return {
+            details: {
+              screenshot_width: 800,
+              screenshot_height: 600,
+              screen_width: 800,
+              screen_height: 600,
+              scale_factor: 2,
+            },
+            png: "cG5n",
+          };
+        dialog = true;
+        return { details: { width: 800, height: 600, scale_factor: 2 } };
+      });
+      const host = macComputer(
+        async (input) => (input && dialog ? "dialog" : "ready"),
+        async () => {
+          if (!("x" in action)) dialog = true;
+          return { call, close };
+        },
+      );
+      const signal = new AbortController().signal;
+      if ("x" in action)
+        expect(await host.perform({ action: "screenshot" }, signal)).toMatchObject({
+          status: "picture",
+        });
+      expect(await host.perform(action, signal)).toEqual({ status: "dialog" });
+      expect(call.mock.calls.map(([name]) => name)).toEqual(
+        "x" in action ? ["get_desktop_state", "get_screen_size"] : [],
+      );
+      expect(close).toHaveBeenCalledOnce();
+    },
+  );
+
   it("#3348: viewer keys use the bound screen and repeat the Mac checks before dispatch", async () => {
     let width = 800;
     let locked = false;
@@ -156,7 +205,7 @@ describe("Mac computer", () => {
     });
     const close = vi.fn();
     const viewer = macComputer(
-      async () => (locked ? "locked" : "ready"),
+      async (botInput) => (botInput ? "dialog" : locked ? "locked" : "ready"),
       async () => ({ call, close }),
       undefined,
       true,

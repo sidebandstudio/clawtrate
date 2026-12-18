@@ -41,6 +41,7 @@ import {
   TOO_MUCH_WAITING,
   isReaction,
   type TaskLine,
+  toolsShadowedText,
 } from "../wire/frames.ts";
 import type { BotRow } from "../bots/record.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
@@ -125,12 +126,16 @@ export function skillLineText(line: SkillLine): string {
 
 type NoticeLine = Extract<
   TaskLine,
-  { kind: "agent-warning" | "agent-warnings" | "tool-server-failed" }
+  { kind: "agent-warning" | "agent-warnings" | "tool-server-failed" | "tools-shadowed" }
 >;
 
 /** The line a `turn.notice` report gives, cut; undefined for one that is not. */
 function noticeLine(payload: Payload): NoticeLine | undefined {
-  const { warning, more, toolServer, agent } = payload;
+  const { warning, more, toolServer, agent, toolsShadowed } = payload;
+  // Only the two programs that say their servers' state: another server has the engine's name.
+  if (toolsShadowed === "claude" || toolsShadowed === "codex") {
+    return { kind: "tools-shadowed", agent: toolsShadowed };
+  }
   const shown = (value: unknown, max: number) =>
     typeof value === "string" ? cleanText(value, max) : "";
   const name = shown(toolServer, LINE_TOOL_SERVER_CHARS);
@@ -147,8 +152,11 @@ function noticeLine(payload: Payload): NoticeLine | undefined {
   return said === "" ? undefined : { kind: "agent-warning", agent: from, text: said };
 }
 
-/** The one sentence of a notice's line, for each of its kinds, naming the program by `AGENT_NAMES`. */
-export function noticeLineText(line: NoticeLine): string {
+/**
+ * The one sentence of a notice's line, for each of its kinds, naming the program by `AGENT_NAMES`
+ * and the task's bot by `bot`, its name now.
+ */
+export function noticeLineText(line: NoticeLine, bot: string): string {
   switch (line.kind) {
     case "agent-warning":
       return `${AGENT_NAMES[line.agent]} warned: ${line.text}`;
@@ -158,6 +166,8 @@ export function noticeLineText(line: NoticeLine): string {
         : `${AGENT_NAMES[line.agent]} gave ${line.count} more warnings.`;
     case "tool-server-failed":
       return `The tool server "${line.name}" didn't start.`;
+    case "tools-shadowed":
+      return toolsShadowedText(bot, AGENT_NAMES[line.agent]);
   }
 }
 
@@ -1427,10 +1437,11 @@ const RUNNER: Record<string, Decider> = {
     if (taskId === undefined || !state.task(taskId)) return NOTHING;
     const line = noticeLine(command.payload);
     if (line === undefined) return NOTHING;
+    const bot = state.bot(state.task(taskId)!.botId)?.name ?? "The bot";
     const payload = {
       messageId: newId(),
       role: "system",
-      text: noticeLineText(line),
+      text: noticeLineText(line, bot),
       status: "whole",
       ordinal: nextOrdinal(state, taskId),
       line,
