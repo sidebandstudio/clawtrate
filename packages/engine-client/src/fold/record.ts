@@ -2,6 +2,7 @@
 // them (`events.ts`). Pure: a change makes new arrays and new rows only where something changed.
 import type {
   AgentRequest,
+  Call,
   LivePiece,
   Message,
   ServerFrame,
@@ -11,7 +12,9 @@ import type {
   WorkItem,
 } from "@clawtrate/engine/wire";
 import { HELD_MARK, scrubHeld, type ReplyQuote } from "@clawtrate/core";
-import { begin, commandIdOf, PROJECT } from "./events.ts";
+import { begin, commandIdOf, keptCalls, PROJECT } from "./events.ts";
+
+export { keptCalls };
 
 export interface TaskRecord {
   /** The last event sequence this record reflects. */
@@ -25,6 +28,11 @@ export interface TaskRecord {
   requests: readonly AgentRequest[];
   /** Older messages were left out of the snapshot. */
   earlier: boolean;
+  /**
+   * The task's calls the engine sent with its messages and since, oldest first, at most
+   * `MAX_TASK_CALLS`, the newest. Absent from an engine before calls, which sends none.
+   */
+  calls?: readonly Call[];
   /** A reply's text while it streams, by message id, until the stored message is whole. */
   live: Readonly<Record<string, LivePiece>>;
   /**
@@ -61,18 +69,36 @@ const withCommandIds = (messages: readonly Message[]): Message[] =>
     return message.commandId === commandId ? message : { ...message, commandId };
   });
 
-/** A record from a snapshot; streamed text the snapshot does not hold yet is kept. */
+/**
+ * A record from a snapshot; streamed text the snapshot does not hold yet is kept. Its calls are
+ * the snapshot's, which says what each is now; an engine before calls sends none.
+ */
 export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
   const { sequence, task, turns, items, requests, earlier } = frame;
   const messages = withCommandIds(frame.messages);
   const live = held?.live ?? {};
   // What this client saw begin stays known through a snapshot taken again.
   const begun = held?.begun === undefined ? {} : { begun: held.begun };
-  return settleLive({ sequence, task, messages, turns, items, requests, earlier, live, ...begun });
+  const calls = frame.calls === undefined ? {} : { calls: keptCalls(frame.calls) };
+  return settleLive({
+    sequence,
+    task,
+    messages,
+    turns,
+    items,
+    requests,
+    earlier,
+    live,
+    ...begun,
+    ...calls,
+  });
 }
 
 /** The page before a record's oldest message, as the engine's `task.history` reads it. */
-export type EarlierPage = Pick<TaskRecord, "messages" | "turns" | "items" | "requests" | "earlier">;
+export type EarlierPage = Pick<
+  TaskRecord,
+  "messages" | "turns" | "items" | "requests" | "earlier" | "calls"
+>;
 
 /** Rows of `page` the record does not hold yet, in their order. */
 const missing = <T>(held: readonly T[], page: readonly T[], id: (row: T) => string) => {
@@ -101,6 +127,15 @@ export function withEarlier(record: TaskRecord, page: EarlierPage): TaskRecord {
     items: [...missing(record.items, page.items, ofTurn), ...record.items],
     requests: [...missing(record.requests, page.requests, ofTurn), ...record.requests],
     earlier: page.earlier,
+    // A call the record holds is as its events left it, newer than the page's read of it.
+    ...(page.calls === undefined || page.calls.length === 0
+      ? {}
+      : {
+          calls: keptCalls([
+            ...missing(record.calls ?? [], page.calls, (row) => row.id),
+            ...(record.calls ?? []),
+          ]),
+        }),
   };
 }
 
@@ -324,7 +359,26 @@ export function shownRecord(record: TaskRecord, hide: HideFn): TaskRecord {
     }
   }
 
-  return messages === record.messages && items === record.items && !liveChanged
+  // A call's subject is its bot's words.
+  let calls = record.calls;
+  if (calls !== undefined) {
+    const shown = calls.map((call) => {
+      const subject = call.subject === null ? null : hide(call.subject);
+      return subject === call.subject ? call : { ...call, subject };
+    });
+    if (shown.some((call, i) => call !== calls![i])) calls = shown;
+  }
+
+  return messages === record.messages &&
+    items === record.items &&
+    !liveChanged &&
+    calls === record.calls
     ? record
-    : { ...record, messages, items, live: live ?? record.live };
+    : {
+        ...record,
+        messages,
+        items,
+        live: live ?? record.live,
+        ...(calls === undefined ? {} : { calls }),
+      };
 }

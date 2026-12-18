@@ -760,8 +760,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   "bot.message"(db, event) {
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal,
-         calls_before, call_id)
-       VALUES (?, ?, 'bot', ?, ?, ?, ?, ?, ?, ?)
+         calls_before, call_id, brief_json)
+       VALUES (?, ?, 'bot', ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET text = excluded.text, status = excluded.status
          WHERE messages.status <> 'whole'`,
     ).run(
@@ -774,6 +774,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       Number(event.payload.ordinal),
       typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
       callOf(event.payload.call),
+      event.payload.brief === undefined ? null : JSON.stringify(event.payload.brief),
     );
     attemptTo(db, value(event, "turnId"), "accepted", event.occurredAt);
   },
