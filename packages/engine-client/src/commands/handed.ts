@@ -7,6 +7,7 @@ import {
   cleanFileName,
   fromBase64,
   type GatewayStamp,
+  isReducedPictureSize,
   MAX_CHAT_FILE_BYTES,
   MAX_HANDED_FILES,
   ownPictureRead,
@@ -20,7 +21,7 @@ import type { EngineClient } from "../client.ts";
 import { isHandedPicture } from "../fold/transcript.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
-import { readWhole } from "./files.ts";
+import { picturePiece, readWhole, taskFileFrom } from "./files.ts";
 
 const PICTURE_FAILED = "The picture didn't load.";
 const FILE_FAILED = "The file didn't load.";
@@ -119,6 +120,18 @@ export const HANDED_COMMANDS = {
     const file = handedFile(viewer, key, command.artifactId);
     if (file === undefined || !isHandedPicture(file)) {
       return { status: "failed", message: PICTURE_FAILED };
+    }
+    if (isReducedPictureSize(file.size)) {
+      const picture = {
+        mimeType: file.type,
+        size: file.size,
+        offset: command.offset ?? 0,
+        maxChars: viewer.policy.maxResultChars,
+      };
+      const piece = await picturePiece(picture, taskFileFrom(viewer.client, key, file.id));
+      return typeof piece === "object" && piece !== null
+        ? piece
+        : { status: "failed", message: PICTURE_FAILED };
     }
     const bytes = await readWhole(viewer.client, key, file.id, file.size);
     if (bytes === null) return { status: "failed", message: PICTURE_FAILED };

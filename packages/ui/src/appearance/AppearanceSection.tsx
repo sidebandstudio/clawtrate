@@ -38,6 +38,7 @@ import { exportTheme, RENDER_ERROR } from "./wallpaper.ts";
 import { themeFileName } from "./theme-file.ts";
 import { ThemeDialog, type ThemeDialogView } from "./ThemeDialog.tsx";
 import { THEMES, type Theme } from "./themes.ts";
+import { NOTICE_MS, REFUSED_NOTICE_MS } from "./notice-time.ts";
 import "./appearance.css";
 
 const MODE_NAMES: Record<ModeChoice, string> = { system: "System", light: "Light", dark: "Dark" };
@@ -237,8 +238,21 @@ function ThemeMenu({
       icon: <TrashIcon />,
       tone: "danger",
       onSelect: run(() => {
+        // The keyboard goes to the theme beside it, the next or else the one before, as the rail's
+        // does after a settle: the notice doesn't take it, so its time starts at once (#3360).
+        const cards = [...document.querySelectorAll<HTMLElement>(".ap-card[data-theme-id]")];
+        const at = cards.findIndex((card) => card.dataset.themeId === theme.id);
+        const beside = (cards[at + 1] ?? cards[at - 1])?.dataset.themeId;
         const undo = store.deleteTheme(theme.id);
         if (!undo) return;
+        if (beside)
+          requestAnimationFrame(() =>
+            document
+              .querySelector<HTMLElement>(
+                `.ap-card[data-theme-id="${CSS.escape(beside)}"] .ap-more`,
+              )
+              ?.focus(),
+          );
         const restore = () => {
           const result = store.restoreTheme(undo);
           if (typeof result !== "boolean")
@@ -386,15 +400,11 @@ function NoticeLine({
   onDone: (at: number) => void;
 }) {
   const [held, setHeld] = useState(false);
-  const undo = useRef<HTMLButtonElement>(null);
-  // Undo comes only with a delete, which took away the card and the menu the keyboard was on: it
-  // goes to Undo.
+  // Hovered or focused it stays; let go, its whole time starts again.
   useEffect(() => {
-    requestAnimationFrame(() => undo.current?.focus());
-  }, []);
-  useEffect(() => {
-    if (held || (notice.refused && notice.undo)) return;
-    const timer = setTimeout(() => onDone(notice.at), 5000);
+    if (held) return;
+    const ms = notice.refused && notice.undo ? REFUSED_NOTICE_MS : NOTICE_MS;
+    const timer = setTimeout(() => onDone(notice.at), ms);
     return () => clearTimeout(timer);
   }, [notice, held, onDone]);
   return (
@@ -411,7 +421,6 @@ function NoticeLine({
       <span>{notice.text}</span>
       {notice.undo && (
         <button
-          ref={undo}
           type="button"
           onClick={() => {
             // Cleared first: what Undo says (that it lasts for this session) is the next notice.
@@ -543,13 +552,12 @@ export function AppearanceSection() {
           ]}
         />
       </div>
-      {notices.length > 0 && (
-        <div className="ap-notices">
-          {notices.map((notice) => (
-            <NoticeLine key={notice.at} notice={notice} onDone={clear} />
-          ))}
-        </div>
-      )}
+      {/* There before any notice is, so each one put in it is said, politely (#3360). */}
+      <div className="ap-notices" aria-live="polite">
+        {notices.map((notice) => (
+          <NoticeLine key={notice.at} notice={notice} onDone={clear} />
+        ))}
+      </div>
       {dialog && (
         <ThemeDialog
           view={dialog}

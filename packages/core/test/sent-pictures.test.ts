@@ -278,7 +278,7 @@ describe("F-557: a picture you sent, from this app's own copy", () => {
     client.stop();
   });
 
-  it("F-557: a picture over 5 MB, a type not drawn, and bytes that aren't their type's are refused and not kept, and mislabelled bytes stay a file", async () => {
+  it("F-557: a picture over 5 MB, a type not drawn, and bytes that aren't their type's are no picture on the gateway and not kept, and mislabelled bytes stay a file", async () => {
     const { client, confirm } = await task();
     const large = new Uint8Array(MAX_PICTURE_BYTES + 1);
     large.set(RED.subarray(0, 8));
@@ -289,10 +289,8 @@ describe("F-557: a picture you sent, from this app's own copy", () => {
         picture(utf8Bytes("not a png"), "fake.png"),
       ],
     });
-    expect(await client.readSentPicture(KEY, id, 0)).toEqual({
-      status: "failed",
-      message: "This picture is larger than Clawtrate shows: pictures up to 5 MB.",
-    });
+    // As the gateway's read-back says of one: its file row, as before.
+    expect(await client.readSentPicture(KEY, id, 0)).toEqual({ status: "not-a-picture" });
     for (const index of [1, 2])
       expect(await client.readSentPicture(KEY, id, index)).toEqual({ status: "not-a-picture" });
     await confirm([sentRow(id, "these", [SHOT, SHOT, SHOT])]);

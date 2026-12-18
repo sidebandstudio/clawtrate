@@ -24,6 +24,7 @@
 import {
   activeRun,
   callFromBlock,
+  MAX_PICTURE_BYTES,
   cleanFileName,
   type Bot,
   foldLineOf,
@@ -61,6 +62,11 @@ import { isMessagedStep } from "./presentation/messaged.ts";
 import { shownEngineLine, type BotOwnLine } from "./presentation/engine-lines.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
 import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
+import {
+  isDocument,
+  sentEntries,
+  type SentDocumentOf,
+} from "../../../packages/ui/src/work/sent-documents.ts";
 import {
   nextRunRow,
   replyCutOff,
@@ -414,15 +420,20 @@ function noteRow(item: TranscriptItem): ChatRow[] {
   return text ? [{ kind: "note", id: `shortened:${item.id}`, text }] : [];
 }
 
-/** The file list uses the same name for a picture as the transcript. */
-function pictureFile(picture: ChatPicture): BotAttachment {
+/**
+ * The file list uses the same name for a picture as the transcript. A picture this iPhone draws
+ * carries it (`picture`); one over 5 MB, which it doesn't draw, is the file it is, a row that
+ * saves it, as any other file the bot handed over.
+ */
+export function pictureFile(picture: ChatPicture): BotAttachment {
   const mimeType = picture.mimeType?.toLowerCase() ?? null;
   const name = cleanFileName(picture.alt ?? "Picture");
   const extension = /^image\/(png|jpeg|gif|webp|heic|heif|avif|tiff|bmp)$/.exec(
     mimeType ?? "",
   )?.[1];
+  const drawn = picture.sizeBytes === null || picture.sizeBytes <= MAX_PICTURE_BYTES;
   return {
-    picture,
+    ...(drawn ? { picture } : {}),
     artifactId: picture.artifactId,
     name:
       extension && !/\.[a-z0-9]+$/i.test(name)
@@ -437,6 +448,41 @@ function pictureFile(picture: ChatPicture): BotAttachment {
 
 export function handedOverFiles(item: TranscriptItem): BotAttachment[] {
   return [...(item.files ?? []), ...(item.pictures ?? []).map(pictureFile)];
+}
+
+/** A file the bot handed over, with when it was sent and the message that carried it. */
+type HandedOverRow = { file: BotAttachment; sentAt: number | null; item: string };
+
+/** One message's files in the task's file list, or a document the bot sent in several formats. */
+export type HandedOverEntry =
+  | { id: string; files: BotAttachment[] }
+  | SentDocumentOf<HandedOverRow>;
+
+/**
+ * The files the bot handed over in `transcript`, newest message first and each message's newest
+ * file first, with the files the record says are one document as one entry at the place of its
+ * newest format, by the desktop Library's rules (`sentEntries`).
+ */
+export function handedOverEntries(transcript: Transcript): HandedOverEntry[] {
+  const rows = [...transcript.items].reverse().flatMap((item) =>
+    handedOverFiles(item)
+      .sort((a, b) => (b.sentAt ?? 0) - (a.sentAt ?? 0))
+      .map((file): HandedOverRow => ({
+        file,
+        sentAt: file.sentAt ?? item.timestamp,
+        item: item.id,
+      })),
+  );
+  const entries: HandedOverEntry[] = [];
+  for (const entry of sentEntries(rows)) {
+    if (isDocument(entry)) entries.push(entry);
+    else {
+      const last = entries.at(-1);
+      if (last && "files" in last && last.id === entry.item) last.files.push(entry.file);
+      else entries.push({ id: entry.item, files: [entry.file] });
+    }
+  }
+  return entries;
 }
 
 /** The gateway's label is the only thing that puts a picture behind the disclosure. */
