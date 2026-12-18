@@ -1,16 +1,55 @@
 // When a person's moving wallpaper plays (#3353): only while it is seen (`watchShown`: in view, in
 // a visible window, its chat not covered) and motion is allowed: Motion isn't Off, and neither the
 // system nor the app asks for less motion, and nothing asks for more contrast or forced colours.
-// It holds too while the Mac runs hot (its thermal state serious or critical), never merely on
-// battery. Otherwise it holds on one frame. Its speed is its own under both Gentle and Lively.
+// It holds too while the Mac runs hot (its thermal state serious or critical) or is in Low Power
+// Mode (#3406), never merely on battery: what the host asks for (`watchHostHold`), which holds the
+// built-in scenes' motion too. Otherwise it holds on one frame. Its speed is its own under both
+// Gentle and Lively.
 
-import type { ThermalState } from "@clawtrate/core";
+import type { ClawtrateBridge, ThermalState } from "@clawtrate/core";
 import { useEffect, useState } from "react";
 import { useBridgeIfAny } from "../bridge.tsx";
 import { watchShown } from "./on-screen.ts";
 
 /** Whether the Mac's thermal state holds a moving wallpaper: serious or critical, nothing less. */
 export const thermalHolds = (state: ThermalState) => state === "serious" || state === "critical";
+
+/** Whether the host asks for motion to hold: the Mac running hot, or in Low Power Mode. */
+export const hostHolds = (thermal: ThermalState, lowPower: boolean) =>
+  thermalHolds(thermal) || lowPower;
+
+/**
+ * What the host asks for, now and as it changes (`hostHolds`): the one rule both a moving
+ * wallpaper and the scenes' motion hold by. A host that says nothing never holds. What it returns
+ * stops the watch.
+ */
+export function watchHostHold(
+  bridge: Pick<ClawtrateBridge, "onThermalState" | "onLowPower"> | null | undefined,
+  onChange: (held: boolean) => void,
+): () => void {
+  let thermal: ThermalState = "unknown";
+  let lowPower = false;
+  let told: boolean | undefined;
+  const tell = () => {
+    const held = hostHolds(thermal, lowPower);
+    if (held === told) return;
+    told = held;
+    onChange(held);
+  };
+  const stopThermal = bridge?.onThermalState?.((state) => {
+    thermal = state;
+    tell();
+  });
+  const stopLowPower = bridge?.onLowPower?.((on) => {
+    lowPower = on;
+    tell();
+  });
+  tell();
+  return () => {
+    stopThermal?.();
+    stopLowPower?.();
+  };
+}
 
 /** What the system asks for that holds a moving wallpaper still. */
 const STILL_MEDIA =
@@ -33,14 +72,14 @@ export function usePlaying(element: HTMLElement | null): boolean {
     const root = document.documentElement;
     const still = matchMedia(STILL_MEDIA);
     let shown = false;
-    let hot = false;
-    const update = () => setPlaying(shown && !hot && !still.matches && motionAllowed(root));
+    let held = false;
+    const update = () => setPlaying(shown && !held && !still.matches && motionAllowed(root));
     const stopWatching = watchShown(element, (now) => {
       shown = now;
       update();
     });
-    const stopThermal = bridge?.onThermalState?.((state) => {
-      hot = thermalHolds(state);
+    const stopHolding = watchHostHold(bridge, (now) => {
+      held = now;
       update();
     });
     const marks = new MutationObserver(update);
@@ -48,7 +87,7 @@ export function usePlaying(element: HTMLElement | null): boolean {
     still.addEventListener("change", update);
     return () => {
       stopWatching();
-      stopThermal?.();
+      stopHolding();
       marks.disconnect();
       still.removeEventListener("change", update);
     };

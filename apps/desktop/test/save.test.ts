@@ -21,6 +21,7 @@ import {
   writePieces,
   type SaveFs,
 } from "../src/main/save.ts";
+import type * as LowPower from "../src/main/low-power.ts";
 
 type Chosen = { canceled: boolean; filePath?: string };
 const electron = vi.hoisted(() => ({
@@ -32,6 +33,12 @@ const electron = vi.hoisted(() => ({
   /** The engine's answer for a handed file a page asks to save. */
   handed: null as null | ((stamp: unknown, taskId: string, fileId: string) => unknown),
 }));
+// Startup reads no Low Power Mode here: the watch runs no tool, even on a Mac.
+vi.mock("../src/main/low-power.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof LowPower>()),
+  watchLowPower: () => () => {},
+}));
+
 vi.mock("electron", () => {
   const app = {
     setName() {},
@@ -82,6 +89,12 @@ vi.mock("electron", () => {
     },
     nativeTheme: { shouldUseDarkColors: false },
     powerMonitor: { on() {}, removeListener() {} },
+    // Subscriptions to macOS notifications, as the Low Power Mode watch makes them: none is posted here.
+    systemPreferences: {
+      isTrustedAccessibilityClient: () => false,
+      subscribeLocalNotification: () => 0,
+      unsubscribeLocalNotification() {},
+    },
     session: {
       defaultSession: {
         setSpellCheckerLanguages() {},

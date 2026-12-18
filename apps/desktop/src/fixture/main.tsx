@@ -173,6 +173,17 @@ const setThermal = (state: ThermalState) => {
   thermal.state = state;
   for (const listener of thermal.listeners) listener(state);
 };
+// Low Power Mode, as a check sets it with `clawtrateLowPower(on)`: off at first.
+const lowPower = { on: false, listeners: new Set<(on: boolean) => void>() };
+bridge.onLowPower = (listener) => {
+  lowPower.listeners.add(listener);
+  listener(lowPower.on);
+  return () => void lowPower.listeners.delete(listener);
+};
+const setLowPower = (on: boolean) => {
+  lowPower.on = on;
+  for (const listener of lowPower.listeners) listener(on);
+};
 // "Show sessions from other tools" on, for checks of what it lists (F-563, F-193).
 if (params.get("others") === "show")
   bridge.setState((state) => ({ ...state, showOtherToolSessions: true }));
@@ -210,6 +221,7 @@ Object.assign(window, {
   clawtrateNotifications: notifications,
   clawtrateHaptics: haptics,
   clawtrateThermal: setThermal,
+  clawtrateLowPower: setLowPower,
 });
 
 // The sheet has no app around it to apply the theme from the address.
