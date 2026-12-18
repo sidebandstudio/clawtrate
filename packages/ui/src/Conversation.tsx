@@ -982,7 +982,10 @@ const TranscriptView = memo(function TranscriptView({
     const near = kept || (distance < 1 && element.scrollTop > lastTop.current);
     lastTop.current = element.scrollTop;
     if (kept && distance > 1 && !holdingQuestion.current) toEnd();
-    else pinAt(near ? element.scrollTop : null);
+    else if (near) pinAt(element.scrollTop);
+    // The floor stays where the end was put, so content shrinking under a reader just up from
+    // it can't clamp their place.
+    else followTop.current = null;
     following.current = near;
     setAtEnd(near);
     setFarFromEnd(!near && distance >= element.clientHeight);
