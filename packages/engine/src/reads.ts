@@ -1,4 +1,5 @@
 import { BOT_COMMANDS_READERS } from "./bots/agent-commands.ts";
+import { BRIEF_READERS } from "./briefs/state.ts";
 import { CHECKIN_READERS } from "./checkins/reads.ts";
 import { IMPORT_STARTED_READERS } from "./import/started.ts";
 import { TASK_READERS } from "./tasks/state.ts";
@@ -12,6 +13,7 @@ export const READERS: Record<string, Reader> = {
   ...TASK_READERS,
   ...TOOL_READERS,
   ...CHECKIN_READERS,
+  ...BRIEF_READERS,
   ...TASK_CHANGE_READERS,
   ...BOT_COMMANDS_READERS,
   ...SUBSCRIPTION_READERS,

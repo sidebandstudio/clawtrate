@@ -1279,3 +1279,62 @@ describe.each(ROWS)(
     });
   },
 );
+
+// A brief routine's run publishes its brief as the bot's reply: its text a whole markdown brief,
+// its structure in `brief`. An app from before briefs drops `brief` and shows the text as any
+// bot reply, with nothing it can't read.
+describe.each(ROWS)("$tag, reading a published brief", { timeout: 120_000 }, ({ tag, commit }) => {
+  it("#3365: shows the brief as an ordinary bot reply, its whole markdown text and nothing more", async () => {
+    const dir = release(tag, commit);
+    const e = engine();
+    const planned = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+    const checkInId = e.ok("checkin.create", {
+      botId: "ada",
+      name: "Morning brief",
+      text: "Write my brief.",
+      schedule: { kind: "cron", expression: "30 7 * * 1-5", timeZone: "America/New_York" },
+      purpose: "brief",
+      reads: [{ kind: "overnight" }],
+      deliver: { chat: true, phone: false },
+    }).receipt.made[0]!;
+    const ran = e.ok("checkin.run", { checkInId });
+    const taskId = String(ran.events.find((event) => event.kind === "message.sent")?.taskId);
+    const turn = e.turns(taskId)[0]!;
+    e.ok("turn.begin", { turnId: turn.id, subscriptionId: "codex" });
+    e.ok("turn.hand", { turnId: turn.id });
+    e.ok("brief.publish", {
+      botId: "ada",
+      taskId,
+      title: "Your morning",
+      sections: {
+        needsYou: [],
+        today: [],
+        overnight: [{ text: "Ada planned the week.", sources: [{ kind: "task", id: planned }] }],
+      },
+      read: { since: 0, bots: 1, overnight: 1 },
+    });
+    e.ok("turn.end", { turnId: turn.id, status: "finished" });
+    const published = e
+      .record()
+      .snapshot(taskId)
+      .messages.find((message) => message.brief !== undefined)!;
+    expect(published.text).toContain("## Overnight\n\n- Ada planned the week. [1]");
+
+    const { port } = await serve(e.record());
+    const older = await app(dir, port, taskId);
+    type Words = { words: { role: string; text: string }[]; thrown: string[] };
+    let seen: Words = { words: [], thrown: [] };
+    await vi.waitFor(
+      async () => {
+        seen = (await older.ask("words")) as Words;
+        expect(seen.words.some((item) => item.role === "assistant")).toBe(true);
+      },
+      { timeout: 20_000, interval: 50 },
+    );
+    expect(seen.thrown).toEqual([]);
+    expect(seen.words.filter((item) => item.role === "assistant")).toEqual([
+      { role: "assistant", text: published.text },
+    ]);
+    expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+  });
+});

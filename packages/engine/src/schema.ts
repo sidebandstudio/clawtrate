@@ -1020,6 +1020,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE check_ins ADD COLUMN deliver_json TEXT;
     `,
   },
+  {
+    version: 58,
+    // A brief routine's reply that `publish_brief` wrote keeps its structure beside its text, as
+    // JSON: sections, rows, checked sources and the read summary. Null on every other message.
+    sql: "ALTER TABLE messages ADD COLUMN brief_json TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

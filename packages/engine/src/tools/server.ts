@@ -34,6 +34,7 @@ import { guardMark } from "../situation.ts";
 import { createFileStore, sweepUnused, taskFileReader, type FileStore } from "./files.ts";
 import { botNamed, MAX_WAITING_CALLS, messageBot } from "./message-bot.ts";
 import { previewPage, renderPage } from "./page.ts";
+import { publishBrief } from "./publish-brief.ts";
 import { sendFile } from "./send-file.ts";
 import { setBotPicture } from "./set-bot-picture.ts";
 import { readTask } from "./read-task.ts";
@@ -64,6 +65,7 @@ export const TOOLS: readonly Tool[] = [
   readTask,
   scheduleCheckIn,
   makeBot,
+  publishBrief,
 ];
 
 export interface ToolEndpointOptions {

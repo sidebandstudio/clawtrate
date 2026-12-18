@@ -23,7 +23,7 @@ import type {
   TaskLine,
   TaskLink,
 } from "./types.ts";
-import type { AnsweredRequest, MessageReply } from "./wire/frames.ts";
+import type { AnsweredRequest, Brief, MessageReply } from "./wire/frames.ts";
 
 /** The question a `message.sent` event's message answers, as kept: its turn and its id, or null. */
 function answersOf(given: unknown): string | null {
@@ -164,6 +164,7 @@ const toMessage = (
   ordinal: Number(row.ordinal),
   ...(row.calls_before == null ? {} : { callsBefore: Number(row.calls_before) }),
   ...(row.call_id == null ? {} : { call: { id: String(row.call_id) } }),
+  ...(row.brief_json == null ? {} : { brief: JSON.parse(String(row.brief_json)) as Brief }),
 });
 
 const SQL_TASK_BY_ID = "SELECT * FROM tasks WHERE id = ?";

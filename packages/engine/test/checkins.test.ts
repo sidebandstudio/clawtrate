@@ -16,7 +16,7 @@ import {
   type ShownCheckIn,
   type Message,
 } from "../src/index.ts";
-import { BEFORE_LAST_MIGRATION, BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
+import { BEFORE_BRIEFS, BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
 import { SCHEMA_VERSION } from "../src/schema.ts";
 import { connect, serve, SECRET } from "./socket.ts";
 
@@ -1647,7 +1647,7 @@ describe("#3365: a routine that writes a brief", () => {
     first.record.close();
     const db = new DatabaseSync(path);
     db.exec(
-      `${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
+      `${BEFORE_BRIEFS} UPDATE meta SET value = '${SCHEMA_VERSION - 2}' WHERE key = 'schema_version';`,
     );
     db.close();
     const again = engine(path);

@@ -124,6 +124,58 @@ export interface Message {
    * such a message as any other.
    */
   call?: MessageCall;
+  /**
+   * On a brief routine's reply that `publish_brief` wrote: its sections, rows, checked sources and
+   * read summary. Absent on every other message. An app from before briefs reads only `text`.
+   */
+  brief?: Brief;
+}
+
+/** A brief's sections, in the order they are read. */
+export type BriefSection = "needsYou" | "today" | "overnight";
+
+/** A source as a row of a brief keeps it: something the engine holds, with its task and bot. */
+export type BriefSource =
+  | { kind: "task"; taskId: string; botId: string }
+  | { kind: "message"; messageId: string; taskId: string; botId: string }
+  | { kind: "request"; turnId: string; requestId: string; taskId: string; botId: string }
+  | { kind: "file"; fileId: string; taskId: string; botId: string };
+
+/** What a row of needs you does: answers a question a bot asked, with `request.answer`. */
+export interface BriefAction {
+  kind: "answer";
+  turnId: string;
+  requestId: string;
+  taskId: string;
+}
+
+export interface BriefItem {
+  text: string;
+  sources: BriefSource[];
+  actions?: BriefAction[];
+}
+
+/**
+ * What the brief read, counted by the engine from its record when it was published: since when,
+ * how many bots, and for each kind its routine reads, how many entries there were.
+ */
+export interface BriefSummary {
+  since: number;
+  bots: number;
+  overnight?: number;
+  questions?: number;
+  tasks?: number;
+}
+
+/**
+ * What a brief routine's run published with `publish_brief`, kept on its reply beside the text (a
+ * complete markdown brief, which an app that reads no `brief` shows).
+ */
+export interface Brief {
+  checkInId: string;
+  title: string;
+  sections: Record<BriefSection, BriefItem[]>;
+  read: BriefSummary;
 }
 
 /** A message's call, by its id. */
