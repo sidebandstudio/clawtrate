@@ -24,7 +24,8 @@ export const RENDER_ERROR =
 type Paint = Pick<Theme, "light" | "dark" | "look" | "layout">;
 export function photoFile(value: unknown) {
   if (typeof value !== "string" || value.length > WALLPAPER_LIMIT) throw new Error(UNREADABLE);
-  const header = /^data:(image\/(?:png|jpeg));base64,/.exec(value);
+  // A theme file's photo may be a still GIF or WebP too: the picture's own bytes decide (#3411).
+  const header = /^data:(image\/(?:png|jpeg|gif|webp));base64,/.exec(value);
   if (!header) throw new Error(UNREADABLE);
   const content = value.slice(header[0].length);
   if (content.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(content)) throw new Error(UNREADABLE);

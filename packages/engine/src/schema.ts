@@ -1009,6 +1009,17 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE messages ADD COLUMN call_id TEXT;
     `,
   },
+  {
+    version: 57,
+    // A routine's purpose: `brief`, a routine marked to write the person a brief, with what it may
+    // read (`reads_json`) and where it is to go (`deliver_json`), as JSON: stored choices only. All
+    // three null on every routine before, and on any routine that is not a brief.
+    sql: `
+      ALTER TABLE check_ins ADD COLUMN purpose TEXT;
+      ALTER TABLE check_ins ADD COLUMN reads_json TEXT;
+      ALTER TABLE check_ins ADD COLUMN deliver_json TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { haptic } from "../../haptics.ts";
 import { CloseIcon, PictureIcon } from "../../icons.tsx";
 import { fitReferences, UNREADABLE, type Reference } from "./picture.ts";
+import { themePanel } from "../theme-panel.ts";
 import { readMoving } from "../moving-read.ts";
 import { checkReferenceCount, movingReference, unsupportedWith } from "./moving-reference.ts";
 import type { ThemeDesignerHost } from "./host.ts";
@@ -91,7 +92,7 @@ export function useReferences(
 
   function install() {
     const url = photos.length === 1 && photos[0]?.wallpaper;
-    if (!url) return;
+    if (!url || !themePanel.allowsChoice()) return;
     void prepare(async (active) => {
       const result = await host.wallpaper?.(url, active, photos[0]?.moving);
       if (!result) return;

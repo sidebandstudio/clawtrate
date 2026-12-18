@@ -21,6 +21,7 @@ import {
   MoonIcon,
   MoreIcon,
   PlusIcon,
+  UploadIcon,
   ScreenIcon,
   SunIcon,
   TrashIcon,
@@ -36,7 +37,8 @@ import { designerSession } from "./designer/session.ts";
 import { appearanceStore, SESSION_LINE, useAppearance, type ModeChoice } from "./store.ts";
 import { exportTheme, RENDER_ERROR } from "./wallpaper.ts";
 import { themeFileName } from "./theme-file.ts";
-import { ThemeDialog, type ThemeDialogView } from "./ThemeDialog.tsx";
+import { ThemeDialog } from "./ThemeDialog.tsx";
+import { themePanel } from "./theme-panel.ts";
 import { THEMES, type Theme } from "./themes.ts";
 import { useUndoOffer } from "../undo-shortcut.ts";
 import { NOTICE_MS, REFUSED_NOTICE_MS } from "./notice-time.ts";
@@ -123,6 +125,13 @@ const saySession = () => {
   for (const say of noticeLines) say(SESSION);
 };
 
+/** Says `text` in Appearance's notice line, when it is open; false when it isn't. */
+export function sayInAppearance(text: string): boolean {
+  const notice: Notice = text === SESSION_LINE ? SESSION : { text };
+  for (const say of noticeLines) say(notice);
+  return noticeLines.size > 0;
+}
+
 /** Light, dark or the system's: beside the section's title. */
 export function AppearanceModes() {
   const { mode } = useAppearance();
@@ -199,6 +208,7 @@ function ThemeMenu({
       label: "Duplicate",
       icon: <CopyIcon />,
       onSelect: run(() => {
+        if (!themePanel.allowsChoice()) return;
         const copy = store.duplicateTheme(theme.id);
         if (!copy) return;
         if ("refused" in copy) return onNotice({ text: copy.refused, refused: true });
@@ -219,6 +229,7 @@ function ThemeMenu({
         label: `Use for ${side} mode`,
         checked: at[side] === theme.id,
         onSelect: run(() => {
+          if (!themePanel.allowsChoice()) return;
           const kept = store.chooseTheme(theme.id, side);
           onNotice(kept ? { text: `${MODE_NAMES[side]} mode uses ${theme.name}` } : SESSION);
         }),
@@ -337,6 +348,8 @@ function ThemeCard({
       : undefined;
   const bridge = useBridge();
   const apply = (side?: Mode) => {
+    // A changed edit in the theme panel blocks another pick; a clean one gives way to it.
+    if (!themePanel.allowsChoice()) return;
     if (!chooseTheme(bridge, theme.id, side)) onNotice(SESSION);
   };
   return (
@@ -439,7 +452,7 @@ export function AppearanceSection() {
   const { bubbles, sidebarPictures, saved } = useAppearance();
   // Saved means kept on this device: a theme that lasts for this session only isn't counted.
   const kept = saved.filter((theme) => appearanceStore().keeps(theme.id));
-  const [dialog, setDialog] = useState<ThemeDialogView | null>(null);
+  const [importing, setImporting] = useState(false);
   const [notices, setNotices] = useState<(Notice & { at: number })[]>([]);
   const serial = useRef(0);
   const [savedOnly, setSavedOnly] = useState(false);
@@ -509,7 +522,17 @@ export function AppearanceSection() {
             {kept.length} saved
           </button>
         )}
-        <button type="button" className="ap-add" onClick={() => setDialog({ kind: "add" })}>
+        <button
+          type="button"
+          className="ap-add"
+          onClick={() => {
+            if (themePanel.allowsChoice()) setImporting(true);
+          }}
+        >
+          <UploadIcon />
+          Import theme
+        </button>
+        <button type="button" className="ap-add" onClick={() => themePanel.open({ kind: "add" })}>
           <PlusIcon />
           Add theme
         </button>
@@ -519,7 +542,7 @@ export function AppearanceSection() {
           <ThemeCard
             key={theme.id}
             theme={theme}
-            onEdit={(each) => setDialog({ kind: "edit", theme: each })}
+            onEdit={(each) => themePanel.open({ kind: "edit", theme: each })}
             onNotice={say}
           />
         ))}
@@ -555,11 +578,10 @@ export function AppearanceSection() {
           <NoticeLine key={notice.at} notice={notice} onDone={clear} />
         ))}
       </div>
-      {dialog && (
+      {importing && (
         <ThemeDialog
-          view={dialog}
           onClose={(notice) => {
-            setDialog(null);
+            setImporting(false);
             if (notice) say(notice);
           }}
         />
