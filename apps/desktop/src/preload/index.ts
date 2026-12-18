@@ -64,6 +64,8 @@ export type DesktopHostApi = {
   undoInPage(): void;
   /** The Mac's thermal state, now and as it changes; the main process reads it from the system. */
   onThermalState(listener: (state: unknown) => void): () => void;
+  /** Whether the Mac is in Low Power Mode, now and as it changes; the main process reads it. */
+  onLowPower(listener: (on: unknown) => void): () => void;
   /**
    * System notifications: each bot's switch, quiet hours, the tasks' own settings, the system's
    * answer, and the one chosen.
@@ -254,6 +256,19 @@ const api: DesktopHostApi = {
     return () => {
       live = false;
       ipcRenderer.removeListener("clawtrate:thermal", handler);
+    };
+  },
+  onLowPower(listener) {
+    let live = true;
+    const handler = (_event: IpcRendererEvent, on: unknown) => listener(on);
+    ipcRenderer.on("clawtrate:low-power", handler);
+    // The state now, then each change.
+    void ipcRenderer.invoke("clawtrate:low-power:get").then((on: unknown) => {
+      if (live) listener(on);
+    });
+    return () => {
+      live = false;
+      ipcRenderer.removeListener("clawtrate:low-power", handler);
     };
   },
   // Only the kind word crosses; the main process checks it, the window and the time since the last.
