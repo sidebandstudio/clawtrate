@@ -136,6 +136,8 @@ export type ConnectionState = {
    * once with Undo. False on a gateway and on an engine from before: Delete asks first.
    */
   routineRestore?: boolean;
+  /** This engine lets paired managers use its Mac. Reset on every welcome. */
+  macComputer?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */

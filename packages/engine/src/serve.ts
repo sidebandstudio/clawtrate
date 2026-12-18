@@ -17,6 +17,7 @@ import type { ImportFrom } from "./import/work.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
 import type { LanSetUp } from "./lan/lan.ts";
+import type { ComputerHost } from "./computer.ts";
 import { logTo, startEngine, type Engine } from "./start.ts";
 import type { StartUpdate } from "./update-calls.ts";
 import { addArgs, removeArgs } from "./tunnel/tailscale.ts";
@@ -157,6 +158,7 @@ export interface RunServeOptions {
   lan?: LanSetUp;
   importFrom?: ImportFrom;
   computer?: Computer;
+  computerHost?: ComputerHost;
   /** The notifications' sender; none sends nothing. */
   pushUrl?: string;
   /** `CLAWTRATE_ENGINE_PUSH_URL` is set but can't be used: said once, at the start. */
@@ -212,6 +214,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     ...(options.lan === undefined ? {} : { lan: options.lan }),
     ...(importFrom === undefined ? {} : { importFrom }),
     ...(computer && { computer }),
+    ...(options.computerHost && { computerHost: options.computerHost }),
     ...(pushUrl === undefined ? {} : { pushUrl }),
     ...(options.pushUnusable && { pushUnusable: true }),
     ...(options.trash && { trash: options.trash }),
