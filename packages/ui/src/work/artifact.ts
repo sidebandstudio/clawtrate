@@ -142,7 +142,7 @@ const WORD_TYPES = new Set([
 ]);
 
 /** A zip starts with its first entry's local header. */
-const looksLikeZip = (bytes: Uint8Array) =>
+export const looksLikeZip = (bytes: Uint8Array) =>
   bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
 
 /** A PDF starts with `%PDF-` within its first kilobyte. */
