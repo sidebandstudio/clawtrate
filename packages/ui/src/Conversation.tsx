@@ -554,6 +554,8 @@ function useHoldPlace(
       item: string | null;
       inItem: number;
       scrollTop: number;
+      /** Each message drawn, by identity, and how far down the content its top was. */
+      items: Map<string, number>;
     } | null = null;
 
     /** Where the reading line is, and where a held place is drawn, relative to the scroller. */
@@ -601,7 +603,22 @@ function useHoldPlace(
         [...element.querySelectorAll<HTMLElement>("[data-item]")].find(
           (node) => node.checkVisibility() && node.getBoundingClientRect().bottom > line + 1,
         );
-      const held = { block, caret, top: 0, item: null, inItem: 0, scrollTop: element.scrollTop };
+      const items = new Map<string, number>();
+      for (const each of element.querySelectorAll<HTMLElement>("[data-item]"))
+        if (each.checkVisibility())
+          items.set(
+            itemIdentity(each.dataset.item),
+            each.getBoundingClientRect().top - top + element.scrollTop,
+          );
+      const held = {
+        block,
+        caret,
+        top: 0,
+        item: null,
+        inItem: 0,
+        scrollTop: element.scrollTop,
+        items,
+      };
       const at = drawnAt(held) ?? rect.top;
       place = {
         ...held,
@@ -611,13 +628,32 @@ function useHoldPlace(
       };
     };
 
+    /**
+     * How far the layout moved the place since it was read. After a scroll not yet read, the place
+     * is the message read at the reading line now, or the last one above it: a card opened or a
+     * view put there since then moved what was read before, not what is read now, and is not undone.
+     */
+    const moved = (held: NonNullable<typeof place>): number | null => {
+      const { top, line } = frame();
+      if (element.scrollTop !== held.scrollTop) {
+        let shift: number | null = null;
+        for (const turn of element.querySelectorAll<HTMLElement>("[data-item]")) {
+          const was = held.items.get(itemIdentity(turn.dataset.item));
+          if (was === undefined || !turn.checkVisibility()) continue;
+          const box = turn.getBoundingClientRect();
+          shift = box.top - top + element.scrollTop - was;
+          if (box.bottom > line + 1) break;
+        }
+        if (shift !== null) return shift;
+      }
+      const now = drawnAt(held);
+      return now === null ? null : now - top - held.top + element.scrollTop - held.scrollTop;
+    };
+
     /** Moves the view by how far the layout moved the place beyond the scroll since it was read. */
     const restore = (least: number) => {
-      if (!place) return false;
-      const now = drawnAt(place);
-      if (now === null) return false;
-      const off = now - frame().top - place.top + element.scrollTop - place.scrollTop;
-      if (off === 0 || Math.abs(off) < least) return false;
+      const off = place && moved(place);
+      if (!off || Math.abs(off) < least) return false;
       element.scrollTop += off;
       return true;
     };
