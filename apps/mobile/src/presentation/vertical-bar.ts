@@ -9,7 +9,7 @@ export type BarItem = {
   /** What VoiceOver reads after the label. */
   value?: string;
   hint?: string;
-  group: "leading" | "pinned" | "trailing";
+  group: "leading" | "pinned" | "trailing" | "bottom";
   quiet?: boolean;
   selected?: boolean;
   enabled: boolean;

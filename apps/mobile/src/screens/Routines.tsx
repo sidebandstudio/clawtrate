@@ -477,6 +477,7 @@ function RoutineSwitch({
   const control = (
     <Switch
       testID={label ? `routine-active-${redact(routine.id)}` : "routine-active"}
+      style={label ? { alignSelf: "center" } : undefined}
       accessibilityLabel={label ?? "Active"}
       accessibilityRole="switch"
       value={enabled}

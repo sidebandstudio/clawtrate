@@ -1357,7 +1357,12 @@ describe("the iOS app", () => {
         notSee({ id: "new-routine" }),
       ]);
       await shoot(`routine-list-${phonePosture}`);
+      const active = { text: "Morning notes, Fern" };
       await steps("routine-all-bots-page", [
+        tap(active),
+        waitFor({ ...first, text: "Fern, Morning notes, Paused, .+" }),
+        tap(active),
+        waitFor({ ...first, text: "Fern, Morning notes, Every hour, Next run, .+" }),
         tap(first),
         waitFor({ id: "routine-active" }),
         see({ id: "routines-title", text: "Morning notes" }),
@@ -1378,25 +1383,24 @@ describe("the iOS app", () => {
       const bots = { id: "section-bots" };
       const routines = { id: "section-routines" };
       try {
-        await duoPosture("upright");
-        await waitForDuoLabels(bot, bots, routines);
-        await shoot("routine-bots-upright");
+        await duoPosture("wide");
+        const bar = await waitForDuoLabels(bot, bots, routines);
+        await shoot("routine-bots-wide");
+        expect(bar.entries[1]!.frame.y).toBeGreaterThan(bar.screen.height / 2);
+        expect(bar.entries[2]!.frame.y).toBeGreaterThan(bar.entries[1]!.frame.y);
         tapDuo(routines);
         await waitForDuoLabels(first, second, /^All bots$/);
         tapDuo(first);
         const detail = { id: "routine-active" };
-        for (const posture of ["upright", "wide"] as const) {
-          if (posture === "wide") await duoPosture(posture);
-          const { entries } = await waitForDuoLabels(second, detail, /^Morning notes$/);
-          expect(entries[0]!.frame.x).toBeLessThan(entries[1]!.frame.x);
-          await shoot(`routine-detail-${posture}`);
-        }
+        const { entries } = await waitForDuoLabels(second, detail, /^Morning notes$/);
+        expect(entries[0]!.frame.x).toBeLessThan(entries[1]!.frame.x);
+        await shoot("routine-detail-wide");
         await duoPosture("folded");
         await steps("routine-folded", [
           waitFor(detail),
           see({ id: "routines-title", text: "Morning notes" }),
         ]);
-        await duoPosture("upright");
+        await duoPosture("wide");
         await waitForDuoLabels(first, detail, bots);
         tapDuo(bots);
         await waitForDuoLabels(bot, routines);

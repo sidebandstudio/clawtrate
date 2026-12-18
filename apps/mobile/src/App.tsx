@@ -738,10 +738,10 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
   const sectionActions =
     sections && !settingsInline
       ? [
-          barAction("section-bots", "person.2", "Bots", "pinned", () => chooseSection(false), {
+          barAction("section-bots", "person.2", "Bots", "bottom", () => chooseSection(false), {
             selected: !inRoutines,
           }),
-          barAction("section-routines", "clock", "Routines", "pinned", () => chooseSection(true), {
+          barAction("section-routines", "clock", "Routines", "bottom", () => chooseSection(true), {
             selected: inRoutines,
           }),
         ]
