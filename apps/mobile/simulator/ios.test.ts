@@ -5050,9 +5050,11 @@ describe("the iOS app", () => {
           tap({ id: "home-new-task" }),
           waitFor({ id: "new-task" }),
           waitFor({ id: "composer-field" }),
-          navBack("Home"),
-          waitFor({ id: "home" }),
         ]);
+        // New task's Back is the system navigation bar's, which iOS draws in the vertical bar.
+        await inBar("BackButton");
+        await shoot("engine-duo-bar-new-task");
+        await steps("engine-duo-bar-new-task-back", [navBack("Home"), waitFor({ id: "home" })]);
         await shoot("engine-duo-bar-home");
         await steps("engine-duo-bar-settings", [
           tap({ id: "settings-button" }),
