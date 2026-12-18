@@ -179,7 +179,8 @@ function parse(text: string): Json {
       const c = text[at];
       if (c === " " || c === "\t" || c === "\n" || c === "\r") at++;
       else if (c === "/" && text[at + 1] === "/") {
-        while (at < text.length && text[at] !== "\n") at++;
+        // A line ends at a line feed or a carriage return, whichever the file uses.
+        while (at < text.length && text[at] !== "\n" && text[at] !== "\r") at++;
       } else if (c === "/" && text[at + 1] === "*") {
         const end = text.indexOf("*/", at + 2);
         if (end < 0) throw malformed();
