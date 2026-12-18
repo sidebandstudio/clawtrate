@@ -293,8 +293,8 @@ const within = (scope: string, family: string) =>
   scope === family || scope.startsWith(`${family}.`);
 const depthOf = (scope: string) => scope.split(".").length;
 
-/** A rule from `tokenColors`: its selectors, the ones read, and its literal foreground. */
-type Rule = { scopes: string[]; foreground: string | null; unscoped: boolean };
+/** A rule from `tokenColors`: how well it gives each family's color, and its literal foreground. */
+type Rule = { families: Map<string, number>; foreground: string | null; unscoped: boolean };
 
 function readRules(value: Json | undefined): Rule[] {
   // A path to another file is never followed: a theme that names one has no rules here.
@@ -316,33 +316,39 @@ function readRules(value: Json | undefined): Rule[] {
       throw new Refused(VSCODE_THEME_LINES.notTheme);
     const selectors = (written as string[]).flatMap((each) => each.split(","));
     if (selectors.length > SCOPE_LIMIT) throw new Refused(VSCODE_THEME_LINES.tooComplex);
-    const scopes = selectors.map((each) => each.trim()).filter((each) => SIMPLE_SCOPE.test(each));
+    const families = new Map<string, number>();
+    for (const each of selectors) {
+      const scope = each.trim();
+      if (!SIMPLE_SCOPE.test(scope)) continue;
+      for (const [family, score] of familiesOf(scope))
+        families.set(family, Math.max(score, families.get(family) ?? -Infinity));
+    }
     const settings = rule.get("settings");
     if (settings !== undefined && !isMap(settings)) throw new Refused(VSCODE_THEME_LINES.notTheme);
     const unscoped = selectors.every((each) => each.trim() === "");
-    const used =
-      unscoped || scopes.some((each) => FAMILIES.some((family) => familyOf(each, family)));
+    const used = unscoped || families.size > 0;
     const raw = settings?.get("foreground");
     const foreground = raw === undefined ? null : hexColor(raw);
     // A rule the reader uses must give a color; one it doesn't use is left as it is.
     if (used && raw !== undefined && !foreground)
       throw new Refused(VSCODE_THEME_LINES.notColour("tokenColors"));
-    return { scopes, foreground, unscoped };
+    return { families, foreground, unscoped };
   });
 }
 
 /**
- * How well `scope` gives `family`'s color, or undefined when it doesn't. A selector that covers
- * the family (`constant` for `constant.numeric`) counts more the more of it it names; one inside
- * the family (`string.quoted`) counts less, and only when no other family is nearer to it.
+ * The families `scope` gives the color of, each with how well. A selector that covers a family
+ * (`constant` for `constant.numeric`) counts more the more of it it names; one inside a family
+ * (`string.quoted`) counts less, and only for the nearest family it is inside.
  */
-function familyOf(scope: string, family: string): number | undefined {
-  if (within(family, scope)) return depthOf(scope);
-  if (!within(scope, family)) return undefined;
-  const nearest = FAMILIES.filter((each) => within(scope, each)).sort(
+function familiesOf(scope: string): Array<[string, number]> {
+  const depth = depthOf(scope);
+  const nearest = FAMILIES.filter((family) => within(scope, family)).sort(
     (a, b) => depthOf(b) - depthOf(a),
   )[0];
-  return nearest === family ? -depthOf(scope) : undefined;
+  return FAMILIES.flatMap((family): Array<[string, number]> =>
+    within(family, scope) ? [[family, depth]] : family === nearest ? [[family, -depth]] : [],
+  );
 }
 
 /** Each code group's color: the first of its families any rule gives, best match, last on a tie. */
@@ -352,12 +358,9 @@ function codeColours(rules: readonly Rule[]): CodeColors {
     for (const family of families) {
       let best: { score: number; color: string } | undefined;
       for (const rule of rules) {
-        if (!rule.foreground) continue;
-        for (const scope of rule.scopes) {
-          const score = familyOf(scope, family);
-          if (score !== undefined && (!best || score >= best.score))
-            best = { score, color: rule.foreground };
-        }
+        const score = rule.families.get(family);
+        if (rule.foreground && score !== undefined && (!best || score >= best.score))
+          best = { score, color: rule.foreground };
       }
       if (best) {
         found[group] = best.color;
