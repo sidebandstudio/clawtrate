@@ -53,6 +53,30 @@
   tab-size: calc(36 * var(--docx-pt));
 }
 
+/* A sheet that draws a header or a footer: the header from its distance to the page's top, the
+   body, and the footer down at its distance from the bottom, however little the body holds. Each
+   is at least as tall as its margin's room, so the body starts and ends at the margins unless a
+   header or footer is taller, as in Word. */
+.docx .docx-sheet[data-framed] {
+  display: flex;
+  flex-direction: column;
+}
+
+.docx .docx-body {
+  flex: 1 0 auto;
+  min-width: 0;
+}
+
+.docx .docx-footer {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.docx :is(.docx-header, .docx-footer) > * {
+  min-width: 0;
+}
+
 /* The local families a file's fonts are drawn in (`familyOf`); never a font of the file. */
 .docx .docx-serif {
   font-family: "Times New Roman", Times, "Liberation Serif", serif;
@@ -73,6 +97,11 @@
 
 .docx .docx-sheet :is(h1, h2, h3, h4, h5, h6) {
   font-size: inherit;
+  font-weight: bold;
+}
+
+/* A heading in a header or footer, drawn as a paragraph: bold as a heading is. */
+.docx .docx-heading {
   font-weight: bold;
 }
 
