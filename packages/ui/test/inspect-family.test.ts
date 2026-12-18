@@ -76,25 +76,46 @@ it("#3457: a solid pick breaks a source chain and a see-through surface still fo
   }
 });
 
-it("#3457: see-through labels follow their actual fill, and a solid pick stops following it", () => {
-  const colors = (fill: string, pick: string) =>
-    spotlightColors(
-      paintToken(fill)!,
-      false,
-      {
-        ...palette,
-        tokens: { "--accent-on": pick, "--bubble-user-text": pick, "--text-inverse": pick },
-      },
-      side,
-    );
+const inks = [
+  "--text",
+  "--text-muted",
+  "--text-faint",
+  "--accent-on",
+  "--bubble-user-text",
+  "--text-inverse",
+] as const;
+for (const mode of ["dark", "light"] as const) {
+  for (const bubbles of ["accent", "neutral"] as const) {
+    it(`#3457: see-through ink leaves both Simple spotlights alone and selects only itself in Advanced, ${mode} ${bubbles}`, () => {
+      const saved = THEMES.find((theme) => theme.id === "clawtrate")![mode];
+      const appearance = { mode, bubbles };
+      for (const ink of inks) {
+        for (const alpha of ["00", "80", "ff", ""]) {
+          const pick = { ...saved, tokens: { [ink]: "#fdfdfd" + alpha } };
+          expect(spotlightColors(paintToken(ink)!, true, pick, appearance)).toEqual(new Set([ink]));
+          for (const base of [background, accent]) {
+            const colors = spotlightColors(base, false, pick, appearance);
+            expect
+              .soft(colors, ink + alpha)
+              .toEqual(spotlightColors(base, false, saved, appearance));
+          }
+        }
+      }
+    });
+  }
+}
+it("#3457: see-through Text cannot bring Main buttons into Background through its ink", () => {
+  const saved = THEMES.find((theme) => theme.id === "clawtrate")!.dark;
+  const pick = { ...saved, tokens: { "--text": "#fdfdfd80" } };
+  expect(spotlightColors(background, false, pick, side).has("--bg-inverse")).toBe(false);
+});
+it("#3457: even a highlighted fill cannot bring its see-through label into Simple", () => {
   for (const [fill, label] of [
     ["--accent", "--accent-on"],
     ["--bubble-user", "--bubble-user-text"],
     ["--bg-inverse", "--text-inverse"],
   ] as const) {
-    for (const alpha of ["00", "80", "ff", ""]) {
-      expect(colors(fill, "#101010" + alpha).has(label)).toBe(alpha === "00" || alpha === "80");
-    }
+    const saved = { ...palette, tokens: { [label]: "#10101080" } };
+    expect(spotlightColors(paintToken(fill)!, false, saved, side).has(label)).toBe(false);
   }
-  expect(colors("--bg", "#10101080").has("--accent-on")).toBe(false);
 });
