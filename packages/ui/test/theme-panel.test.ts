@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   clampPlace,
   openPlace,
+  mostHeight,
   LEAST_SIZE,
   TITLE_BAND,
   EDGE,
@@ -69,9 +70,8 @@ describe("#3384: the theme panel's state", () => {
     expect(themePanel.get().open).toMatchObject({ view, draft: draft("Ocean copy") });
     expect(themePanel.get().changed).toBe(true);
     expect(themePanel.get().notice).toBeNull();
-    // A new theme with no name yet is "New theme".
     themePanel.discard({ kind: "add" }, draft("  "));
-    expect(themePanel.get().notice!.text).toBe("Discarded your changes to New theme.");
+    expect(themePanel.get().notice!.text).toBe("Discarded your new theme.");
   });
 
   it("#3384: a notice is dismissed only by its own count", () => {
@@ -86,15 +86,15 @@ describe("#3384: the theme panel's state", () => {
 describe("#3384: where the panel sits", () => {
   const room = { width: 1440, height: 900 };
 
-  it("#3384: opens at the top right below the title band, 360 by 600", () => {
+  it("#3384: opens at the top right below the title band, 360 wide and as tall as its contents", () => {
     expect(openPlace(room)).toEqual({
       left: 1440 - EDGE - 360,
       top: TITLE_BAND,
       width: 360,
-      height: 600,
+      height: null,
     });
     // A short window: as tall as there is room for.
-    expect(openPlace({ width: 1440, height: 500 }).height).toBe(500 - TITLE_BAND - EDGE);
+    expect(mostHeight(TITLE_BAND, { width: 1440, height: 500 })).toBe(500 - TITLE_BAND - EDGE);
   });
 
   it("#3384: is kept wholly in the window, below the title band, within its least and most size", () => {

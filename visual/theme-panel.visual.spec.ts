@@ -40,6 +40,61 @@ async function settled(page: Page) {
   );
 }
 
+async function minimize(page: Page) {
+  await panel(page).getByRole("button", { name: "Minimize" }).click();
+  await expect(pill(page)).toBeVisible();
+  await settled(page);
+  await expect(panel(page)).toBeHidden();
+}
+
+async function clearOfControls(page: Page, root: Locator) {
+  const box = (await pill(page).boundingBox())!;
+  const overlaps = await root
+    .locator("button, input, textarea, a[href], [role=button]")
+    .evaluateAll(
+      (controls, pill) =>
+        controls
+          .filter((control) => {
+            if (control.closest("[inert], .tp-pill")) return false;
+            const rect = control.getBoundingClientRect();
+            // Scrolled-out rows keep their boxes, but only the part inside the pane is shown.
+            const clip = control.closest(".b-section-body")?.getBoundingClientRect();
+            return (
+              rect.width &&
+              rect.height &&
+              Math.max(rect.top, clip?.top ?? 0) < pill.y + pill.height &&
+              Math.min(rect.bottom, clip?.bottom ?? innerHeight) > pill.y &&
+              rect.left < pill.x + pill.width &&
+              rect.right > pill.x
+            );
+          })
+          .map((control) => control.getAttribute("aria-label") || control.textContent),
+      box,
+    );
+  expect(overlaps).toEqual([]);
+}
+
+async function checkPill(page: Page, control: Locator, phone: boolean) {
+  await expect(control).toBeVisible();
+  const viewport = page.viewportSize()!;
+  if (phone) {
+    await expect
+      .poll(async () => {
+        const composer = (await page.locator(".conversation .composer").boundingBox())!;
+        const box = (await pill(page).boundingBox())!;
+        return Math.round(composer.y - box.y - box.height);
+      })
+      .toBe(8);
+    const box = (await pill(page).boundingBox())!;
+    expect(box.x + box.width / 2).toBeCloseTo(viewport.width / 2);
+  } else {
+    const box = (await pill(page).boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(48);
+    expect(box.x + box.width).toBe(viewport.width - 16);
+  }
+  await clearOfControls(page, page.locator("body"));
+}
+
 async function appearance(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
@@ -69,6 +124,88 @@ for (const [size, theme] of [
 ] as const) {
   test.describe(`theme panel ${theme} ${size.name}`, () => {
     test.use(contextFor(size, theme));
+
+    test(`#3384: the seven unfocused fields have edges and the footer follows the last row in ${theme}`, async ({
+      page,
+    }) => {
+      await openFixture(page, SCENE, theme);
+      await shortcut(page);
+      await panel(page).getByRole("button", { name: "Minimize" }).focus();
+      const fields = panel(page).locator(".ap-name input, .ap-fields label > span");
+      await expect(fields).toHaveCount(7);
+      const edges = await fields.evaluateAll((items) => {
+        const sample = document.createElement("span");
+        sample.style.cssText = "color:var(--border-strong);background:var(--bg-inset)";
+        document.body.append(sample);
+        const { color, backgroundColor } = getComputedStyle(sample);
+        sample.remove();
+        return items.map((item) => {
+          const style = getComputedStyle(item);
+          return (
+            style.backgroundColor === backgroundColor &&
+            style.boxShadow.includes(color) &&
+            style.boxShadow.includes("1px inset") &&
+            color !== backgroundColor
+          );
+        });
+      });
+      expect(edges).toEqual(Array(7).fill(true));
+      const layout = await panel(page)
+        .locator(".tp-body")
+        .evaluate((body) => ({
+          gap:
+            body.getBoundingClientRect().bottom -
+            body.lastElementChild!.getBoundingClientRect().bottom,
+          padding: parseFloat(getComputedStyle(body).paddingBottom),
+          overflow: body.scrollHeight - body.clientHeight,
+        }));
+      expect(layout.overflow).toBe(0);
+      expect(Math.abs(layout.gap - layout.padding)).toBeLessThan(1);
+    });
+
+    test(`#3384: the pill leaves Send and the transcript clear in ${theme}`, async ({ page }) => {
+      await openFixture(page, SCENE, theme);
+      await shortcut(page);
+      const transcript = page.locator(".transcript-inner");
+      const height = () => transcript.evaluate((el) => el.scrollHeight);
+      const before = await height();
+      await minimize(page);
+      await checkPill(page, page.getByTestId("send"), !!size.phone);
+      if (size.phone) {
+        const box = (await pill(page).boundingBox())!;
+        expect((await height()) - before).toBeGreaterThanOrEqual(box.height);
+        const field = page.getByTestId("composer-input");
+        await field.fill("One\nTwo\nThree");
+        await checkPill(page, page.getByTestId("send"), true);
+        await field.fill("");
+        await pill(page).click();
+        await expect.poll(height).toBe(before);
+      }
+    });
+
+    test(`#3384: the pill leaves Request access clear in ${theme}`, async ({ page }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`, theme);
+      await shortcut(page);
+      await minimize(page);
+      await checkPill(page, page.getByRole("button", { name: "Request access" }), !!size.phone);
+    });
+
+    test(`#3384: the pill stays clear of the Appearance controls in ${theme}`, async ({ page }) => {
+      await openFixture(page, SCENE, theme);
+      await shortcut(page);
+      await minimize(page);
+      const at = await pill(page).boundingBox();
+      const settings = await appearance(page);
+      const gallery = settings.getByRole("list", { name: "Themes" });
+      await gallery.scrollIntoViewIfNeeded();
+      await settled(page);
+      if (!size.phone) expect(await pill(page).boundingBox()).toEqual(at);
+      const pane = (await settings.locator(".b-section-body").boundingBox())!;
+      const box = (await pill(page).boundingBox())!;
+      if (size.phone) expect(pane.y + pane.height).toBeLessThanOrEqual(box.y);
+      else expect(box.y + box.height).toBeLessThanOrEqual(pane.y);
+      await clearOfControls(page, settings);
+    });
 
     test(`#3384: the panel over the chat, in ${theme}, matches its baseline`, async ({ page }) => {
       await openFixture(page, SCENE, theme);
@@ -154,6 +291,63 @@ for (const [size, theme] of [
 test.describe("theme panel behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
 
+  test("#3384: an unnamed edit comes forward from the chooser and Cmd/Ctrl+Z restores the discarded draft", async ({
+    page,
+  }) => {
+    await openFixture(page, SCENE + "&search=on");
+    const settings = await appearance(page);
+    await settings.getByRole("button", { name: "Use Iris", exact: true }).click();
+    const earlier = settings.getByRole("button", { name: "Undo theme switch", exact: true });
+    await expect(earlier).toBeVisible();
+    await settings.getByRole("button", { name: "Add theme" }).click();
+    const field = panel(page).getByLabel("Accent color");
+    await field.fill("#fea711");
+    await minimize(page);
+    await expect(pill(page)).toHaveText("Add theme");
+    await expect(settings.getByText("Finish editing your new theme first.")).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+Shift+y");
+    await page.getByRole("option", { name: "Ocean", exact: true }).click();
+    await expect(panel(page).getByRole("status")).toHaveText(
+      "Finish editing your new theme first.",
+    );
+    await expect(panel(page).getByLabel("Theme name")).toBeFocused();
+    await expect(field).toHaveValue("#fea711");
+    await panel(page).getByRole("button", { name: "Close" }).click();
+    const discarded = page
+      .getByTestId("rail-notice")
+      .filter({ hasText: "Discarded your new theme." });
+    await expect(discarded.getByRole("button", { name: "Undo" })).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(discarded).toHaveCount(0);
+    await expect(earlier).toBeVisible();
+    await expect(field).toHaveValue("#fea711");
+    await expect(panel(page).getByLabel("Theme name")).toHaveValue("");
+  });
+
+  test("#3384: Surprise me and send wait together until a clean edit closes without a notice", async ({
+    page,
+  }) => {
+    await openFixture(page, SCENE);
+    const settings = await appearance(page);
+    const surprise = settings.getByRole("button", { name: "Surprise me" });
+    const send = settings.getByRole("button", { name: /Apply and save theme/ });
+    const prompt = settings.getByRole("textbox", { name: "Describe a theme" });
+    await expect(surprise).toBeEnabled();
+    await shortcut(page);
+    await minimize(page);
+    await expect(surprise).toBeDisabled();
+    await prompt.fill("A calm sea at dusk");
+    await expect(send).toBeDisabled();
+    await expect(settings.getByText("Finish editing Clawtrate copy first.")).toBeVisible();
+    await pill(page).click();
+    await panel(page).getByRole("button", { name: "Close" }).click();
+    await expect(panel(page)).toHaveCount(0);
+    await expect(page.getByTestId("rail-notice")).toHaveCount(0);
+    await expect(send).toBeEnabled();
+    await prompt.clear();
+    await expect(surprise).toBeEnabled();
+  });
+
   test("#3384: opens from Add theme, Edit theme, Customize a copy and ⇧⌘E", async ({ page }) => {
     await openFixture(page, SCENE);
     const settings = await appearance(page);
@@ -185,6 +379,37 @@ test.describe("theme panel behaviour", () => {
     await expect(panel(page).getByRole("textbox", { name: "Theme name" })).toHaveValue("Harbour");
   });
 
+  test("#3384: the editor shortcut leaves an import alone and a theme pick preserves its JSON", async ({
+    page,
+  }) => {
+    await openFixture(page, SCENE + "&search=on");
+    const settings = await appearance(page);
+    await settings.getByRole("button", { name: "Import theme" }).click();
+    const dialog = page.getByRole("dialog", { name: "Import theme" });
+    const field = dialog.getByRole("textbox", { name: "Theme JSON" });
+    await field.fill('{"name":"Sea"}');
+    await page.keyboard.press("ControlOrMeta+Shift+E");
+    await expect(panel(page)).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+Shift+y");
+    await page.getByRole("option", { name: "Ocean", exact: true }).click();
+    await expect(dialog.getByRole("status")).toHaveText("Finish editing your new theme first.");
+    await expect(field).toHaveValue('{"name":"Sea"}');
+    expect(await palette(page)).toBe("clawtrate");
+  });
+
+  test("#3384: looking at the other side repaints a new theme without changing its fields", async ({
+    page,
+  }) => {
+    await openFixture(page, SCENE);
+    const settings = await appearance(page);
+    await settings.getByRole("button", { name: "Add theme" }).click();
+    await panel(page).getByRole("button", { name: "Light", exact: true }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await panel(page).getByRole("button", { name: "Cancel" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await expect(page.getByTestId("rail-notice")).toHaveCount(0);
+  });
+
   test("#3384: Escape in the panel does nothing: the edit, the panel and Settings all stay", async ({
     page,
   }) => {
@@ -192,6 +417,11 @@ test.describe("theme panel behaviour", () => {
     const settings = await appearance(page);
     await settings.getByRole("button", { name: "Add theme" }).click();
     await panel(page).getByLabel("Background color").fill("#203040");
+    const info = panel(page).getByRole("button", { name: "About Text stays readable" });
+    await info.focus();
+    await expect(panel(page).getByRole("note")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(panel(page).getByRole("note")).toBeHidden();
     await panel(page).getByLabel("Background color").focus();
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
@@ -236,7 +466,7 @@ test.describe("theme panel behaviour", () => {
     await expect(pill(page)).toBeVisible();
     expect(await palette(page)).toBe("preview");
     await pill(page).click();
-    await expect(pill(page)).toHaveCount(0);
+    await expect(pill(page)).toBeHidden();
     await expect(panel(page)).toBeVisible();
     // Back from its pill, an Add theme panel gives the keyboard to its name.
     await expect(panel(page).getByRole("textbox", { name: "Theme name" })).toBeFocused();
@@ -290,6 +520,10 @@ test.describe("theme panel behaviour", () => {
       await expect(panel(page)).not.toHaveAttribute("data-moving");
       const moved = await box();
       expect([moved.x - from.x, moved.y - from.y]).toEqual([-400, 100]);
+      await minimize(page);
+      await pill(page).click();
+      await settled(page);
+      expect(await box()).toEqual(moved);
       // Never past the window's edge, nor under the title band.
       await page.mouse.move(grabAt.x - 390, grabAt.y + 105);
       await page.mouse.down();
@@ -306,10 +540,24 @@ test.describe("theme panel behaviour", () => {
       await page.mouse.up();
       const least = await box();
       expect([least.width, least.height]).toEqual([320, 260]);
+      const body = panel(page).locator(".tp-body");
+      await expect(body).toHaveCSS("overflow-y", "auto");
+      expect(await body.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
       // Kept for this window: reopened after a reload, where it was left.
       await openFixture(page, SCENE);
       await shortcut(page);
       expect(await box()).toEqual(least);
+      const corner = (await panel(page).locator(".tp-grip").boundingBox())!;
+      await page.mouse.move(corner.x + 9, corner.y + 9);
+      await page.mouse.down();
+      await page.mouse.move(WIDE.width + 50, WIDE.height + 50, { steps: 4 });
+      await page.mouse.up();
+      expect(await box()).toEqual({
+        x: 16,
+        y: 48,
+        width: WIDE.width - 32,
+        height: WIDE.height - 64,
+      });
     });
 
   for (const rate of [6, 30])
@@ -325,8 +573,23 @@ test.describe("theme panel behaviour", () => {
       await expect(pill(page)).toHaveText("Customize a copy · Clawtrate copy");
       // Minimized, nothing of it takes a press or the keyboard.
       await expect(panel(page)).toHaveAttribute("inert");
+      await settled(page);
+      const motion = await panel(page).evaluate((el) => {
+        const style = getComputedStyle(el);
+        return {
+          scale: new DOMMatrix(style.transform).a,
+          origin: style.transformOrigin,
+          width: parseFloat(style.width),
+          properties: style.transitionProperty,
+          opacity: style.opacity,
+        };
+      });
+      expect(motion.scale).toBeCloseTo(0.96);
+      expect(motion.origin).toBe(`${motion.width}px 0px`);
+      expect(motion.properties).toBe("opacity, visibility, transform");
+      expect(motion.opacity).toBe("0");
       await page.keyboard.press("ControlOrMeta+Shift+E");
-      await expect(pill(page)).toHaveCount(0);
+      await expect(pill(page)).toBeHidden();
       await expect(panel(page)).not.toHaveAttribute("data-minimized");
       // Motion is transform and opacity only.
       const moved = await panel(page).evaluate(() => {
@@ -358,23 +621,25 @@ test.describe("theme panel behaviour", () => {
     await openFixture(page, SCENE);
     await page.keyboard.press("ControlOrMeta+Shift+E");
     await expect(panel(page)).toBeVisible();
-    const running = () =>
-      page.evaluate(
-        () =>
-          document
-            .getAnimations()
-            .filter((each) =>
-              (each.effect as KeyframeEffect | null)?.target instanceof Element
-                ? ((each.effect as KeyframeEffect).target as Element).closest(
-                    ".theme-panel, .tp-pill",
-                  ) !== null
-                : false,
-            ).length,
+    await settled(page);
+    const fade = () =>
+      page.locator(".theme-panel, .tp-pill").evaluateAll((elements) =>
+        elements.map((el) => {
+          const style = getComputedStyle(el);
+          return {
+            transition: style.transitionProperty,
+            transform: style.transform,
+            animation: style.animationName,
+          };
+        }),
       );
-    expect(await running()).toBe(0);
-    await panel(page).getByRole("button", { name: "Minimize" }).click();
-    await expect(pill(page)).toBeVisible();
-    expect(await running()).toBe(0);
+    const onlyFade = { transition: "opacity, visibility", transform: "none", animation: "none" };
+    expect(await fade()).toEqual([onlyFade, onlyFade]);
+    await minimize(page);
+    expect(await fade()).toEqual([onlyFade, onlyFade]);
+    await pill(page).click();
+    await settled(page);
+    expect(await fade()).toEqual([onlyFade, onlyFade]);
   });
 
   test("#3384: ⇧⌘E is in the shortcuts list", async ({ page }) => {

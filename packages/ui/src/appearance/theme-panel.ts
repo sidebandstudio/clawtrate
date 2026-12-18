@@ -87,7 +87,7 @@ export const themePanel = {
   },
   /** What the open edit reports as it changes. */
   report(changed: boolean, name: string) {
-    if (state.changed !== changed || state.name !== name) set({ changed, name });
+    if (state.changed !== changed || state.name !== name) set({ changed, name, line: "" });
   },
   /** The panel closes: after Save, or after Cancel with nothing changed. */
   close() {

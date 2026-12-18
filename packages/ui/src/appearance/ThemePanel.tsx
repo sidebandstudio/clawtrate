@@ -155,7 +155,7 @@ function Editor({
   const nameField = useRef<HTMLInputElement>(null);
   const firstColor = useRef<HTMLInputElement>(null);
   const pill = useRef<HTMLButtonElement>(null);
-  const shownName = name.trim() || "New theme";
+  const shownName = name.trim() || editing?.name || "Your new theme";
 
   // The theme as it stands, painted over the app while it is being made; put back as it closes.
   const draft = (): Theme => ({
@@ -164,7 +164,7 @@ function Editor({
     ...palettes,
   });
   useEffect(() => {
-    if (editing || changed) store.previewTheme(draft(), side);
+    if (editing || changed || side !== initial.side) store.previewTheme(draft(), side);
     else store.previewTheme(null);
     // The draft is made from these.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -288,7 +288,7 @@ function Editor({
 
   // The pill: "Add theme" until a new theme has a name, then the panel's title and the name. On a
   // desktop window it rests in the title band; at phone width, just above the composer.
-  const pillWords = view.kind === "add" && !name.trim() ? title : `${title} · ${shownName}`;
+  const unnamed = view.kind === "add" && !name.trim();
   const pillBottom = useRestingPlace(minimized && sheet, pill);
 
   return (
@@ -420,8 +420,10 @@ function Editor({
                 );
               })}
             </div>
+          </div>
+          <footer className="tp-foot">
             {line && (
-              <p className="ap-error" role="status">
+              <p className="ap-dim" role="status">
                 {line}
               </p>
             )}
@@ -430,8 +432,6 @@ function Editor({
                 {error}
               </p>
             )}
-          </div>
-          <footer className="tp-foot">
             <div className="tp-foot-row">
               <p className="tp-readable">
                 <span>Text stays readable.</span>
@@ -470,23 +470,22 @@ function Editor({
           />
         )}
       </section>
-      {minimized && (
-        <button
-          ref={pill}
-          type="button"
-          className="tp-pill"
-          data-sheet={sheet ? "" : undefined}
-          data-testid="theme-panel-pill"
-          aria-label={`Show ${pillWords}`}
-          style={sheet && pillBottom !== null ? { bottom: pillBottom } : undefined}
-          onClick={() => themePanel.minimize(false)}
-        >
-          <span className="ap-pearl" data-side={side} aria-hidden="true">
-            <span style={previewStyle(palettes[side], side)} />
-          </span>
-          <span>{pillWords}</span>
-        </button>
-      )}
+      <button
+        inert={!minimized}
+        ref={pill}
+        type="button"
+        className="tp-pill"
+        data-sheet={sheet ? "" : undefined}
+        data-testid="theme-panel-pill"
+        aria-label={unnamed ? `Show ${title}` : `Show ${title}: ${shownName}`}
+        style={sheet && pillBottom !== null ? { bottom: pillBottom } : undefined}
+        onClick={() => themePanel.minimize(false)}
+      >
+        <span className="ap-pearl" data-side={side} aria-hidden="true">
+          <span style={previewStyle(palettes[side], side)} />
+        </span>
+        <span>{unnamed ? title : `${title} · ${shownName}`}</span>
+      </button>
     </>
   );
 }
@@ -495,7 +494,7 @@ function Editor({
 const PILL_GAP = 8;
 
 /** What the pill must never cover at phone width: the composer, or the read-only bar in its place. */
-const BELOW = ".conversation .composer, .conversation .access-bar";
+const BELOW = ".main-pane:not([data-settings]) .conversation .composer";
 
 /**
  * Where the pill rests at phone width while `active`: its distance from the window's bottom, just
@@ -511,7 +510,10 @@ function useRestingPlace(active: boolean, pill: RefObject<HTMLButtonElement | nu
     const measure = () => {
       frame = 0;
       const tops = [...document.querySelectorAll<HTMLElement>(BELOW)]
-        .filter((each) => each.getClientRects().length > 0)
+        .filter(
+          (each) =>
+            each.getClientRects().length > 0 && getComputedStyle(each).visibility === "visible",
+        )
         .map((each) => each.getBoundingClientRect().top);
       const edge = Math.min(innerHeight - PILL_GAP, ...tops);
       setBottom(Math.round(innerHeight - edge + PILL_GAP));
@@ -543,7 +545,6 @@ function useRestingPlace(active: boolean, pill: RefObject<HTMLButtonElement | nu
       window.removeEventListener("resize", soon);
       root.style.removeProperty("--theme-pill-room");
       delete root.dataset.themePillRoom;
-      setBottom(null);
     };
   }, [active, pill]);
   return bottom;

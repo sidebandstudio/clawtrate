@@ -17,10 +17,14 @@
   /* It minimizes toward its pill, which rests at the title band's right end. */
   transform-origin: top right;
   animation: tp-in var(--dur-base) var(--ease-out);
+}
+
+.theme-panel,
+.tp-pill {
+  --tp-fade: opacity var(--dur-base) var(--ease-out), visibility 0s linear var(--tp-hide-after, 0s);
   transition:
-    opacity var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-out),
-    visibility 0s linear;
+    var(--tp-fade),
+    transform var(--dur-base) var(--ease-out);
 }
 
 @keyframes tp-in {
@@ -31,15 +35,13 @@
 }
 
 /* Minimized: it shrinks a little toward its pill and fades, still painting its draft. */
-.theme-panel[data-minimized] {
+.theme-panel[data-minimized],
+.tp-pill[inert] {
+  --tp-hide-after: var(--dur-base);
   opacity: 0;
-  transform: scale(0.96);
+  transform: var(--tp-shrink, scale(0.96));
   visibility: hidden;
   pointer-events: none;
-  transition:
-    opacity var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-out),
-    visibility 0s linear var(--dur-base);
 }
 
 /* Following the pointer: no easing, and nothing selected on the way. */
@@ -107,6 +109,11 @@
 .tp-foot {
   padding: 10px 12px 12px 16px;
   border-top: 1px solid var(--border);
+}
+
+.tp-foot > :is(.ap-dim, .ap-error) {
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
 }
 
 .tp-foot-row {
@@ -178,7 +185,6 @@
   color: var(--text);
   cursor: pointer;
   transform-origin: top right;
-  animation: tp-pill-in var(--dur-base) var(--ease-out);
   -webkit-app-region: no-drag;
 }
 
@@ -197,19 +203,6 @@
 .tp-pill:focus-visible {
   outline: 2px solid var(--accent-line);
   outline-offset: 2px;
-}
-
-@keyframes tp-fade {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes tp-pill-in {
-  from {
-    opacity: 0;
-    transform: scale(0.96);
-  }
 }
 
 /* The app's own field look on the panel, in both themes: the Settings fields' fill and the message
@@ -233,10 +226,15 @@
 
 /* While the pill rests above the composer at phone width, the transcript and Settings get its
    height as extra room at their foot, so nothing stays under it. */
-:root[data-theme-pill-room] :is(.transcript-inner, .b-section-body)::after {
+:root[data-theme-pill-room] .transcript-inner::after {
   content: "";
   display: block;
   height: var(--theme-pill-room);
+}
+
+/* Keep the scrolling gallery entirely above the pill, including when a row is half in view. */
+:root[data-theme-pill-room] :is(.settings-pane, .b-settings-page) {
+  padding-bottom: calc(var(--theme-pill-room) + 8px);
 }
 
 /* At phone width: a sheet along the bottom, its pill on the centre line. */
@@ -275,8 +273,13 @@
   background: var(--border-strong);
 }
 
+.theme-panel[data-sheet] .tp-body {
+  padding-block: 8px;
+  gap: 8px;
+}
+
 .theme-panel[data-sheet] .ap-fields {
-  grid-template-columns: 1fr 1fr;
+  row-gap: 8px;
 }
 
 /* At phone width the pill rests on the centre line just above the composer (`bottom` is set from
@@ -287,42 +290,21 @@
   bottom: 16px;
   left: 50%;
   height: 36px;
-  transform: translateX(-50%);
+  translate: -50% 0;
   transform-origin: bottom center;
-  animation-name: tp-fade;
 }
 
-/* Less motion: a cross-fade only, with nothing scaled or moved. */
+/* The app normally disables every transition under reduced motion. Keep just the cross-fade.
+   Visibility switches after the outgoing surface fades, immediately on the incoming one. */
 @media (prefers-reduced-motion: reduce) {
   .theme-panel,
   .tp-pill {
-    animation-name: tp-fade;
-  }
-
-  .theme-panel,
-  .theme-panel[data-minimized] {
-    transform: none;
-    transition:
-      opacity var(--dur-base) var(--ease-out),
-      visibility 0s linear var(--dur-base);
-  }
-
-  .theme-panel:not([data-minimized]) {
-    transition-delay: 0s;
+    --tp-shrink: none;
+    transition: var(--tp-fade) !important;
   }
 }
 
 :root[data-motion="reduce"] :is(.theme-panel, .tp-pill) {
-  animation-name: tp-fade;
-}
-
-:root[data-motion="reduce"] :is(.theme-panel, .theme-panel[data-minimized]) {
-  transform: none;
-  transition:
-    opacity var(--dur-base) var(--ease-out),
-    visibility 0s linear var(--dur-base);
-}
-
-:root[data-motion="reduce"] .theme-panel:not([data-minimized]) {
-  transition-delay: 0s;
+  --tp-shrink: none;
+  transition: var(--tp-fade) !important;
 }

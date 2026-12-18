@@ -732,6 +732,15 @@ export function Shell({
       )
         return;
       const key = event.key.toLowerCase();
+      if (event.shiftKey && key === "e") {
+        // The floating panel cannot take focus through a modal, such as Import theme.
+        if (document.querySelector("dialog[open]")) return;
+        event.preventDefault();
+        if (event.repeat) return;
+        if (themePanel.get().open) themePanel.forward();
+        else themePanel.open({ kind: "edit", theme: appearanceStore().shownTheme() });
+        return;
+      }
       if (event.shiftKey ? key !== "y" : key !== "k") return;
       event.preventDefault();
       if (!event.repeat) openPalette(event.shiftKey ? "themes" : "search");
@@ -739,24 +748,6 @@ export function Shell({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [inert, dialogShown, mac, openPalette]);
-  useEffect(() => {
-    // ⇧⌘E (Ctrl+Shift+E elsewhere): the theme panel on the theme in use, or back from its pill.
-    if (inert || dialogShown) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (
-        (mac ? event.metaKey : event.ctrlKey) &&
-        event.shiftKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === "e"
-      ) {
-        event.preventDefault();
-        if (themePanel.get().open) themePanel.forward();
-        else themePanel.open({ kind: "edit", theme: appearanceStore().shownTheme() });
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [inert, dialogShown, mac]);
   useEffect(() => {
     // A dialog of the shell's keeps ⌘N, as it keeps ⌘K: nothing opens over it.
     if (!interactive || inert || shellDialogOpen) return;
