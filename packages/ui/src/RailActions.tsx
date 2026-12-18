@@ -489,10 +489,15 @@ export function RailNoticeLine({
   /** Told whether the pointer is over the notice or the keyboard is in it, which holds its time. */
   onHold?: (held: boolean) => void;
 }) {
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const held = hovered || focused;
-  useEffect(() => onHold?.(held), [held, onHold]);
+  // Held while the pointer is over it or the keyboard is in it, told as it happens.
+  const by = useRef({ pointer: false, keyboard: false });
+  const [held, setHeld] = useState(false);
+  const holdBy = (part: "pointer" | "keyboard", on: boolean) => {
+    by.current[part] = on;
+    const now = by.current.pointer || by.current.keyboard;
+    setHeld(now);
+    onHold?.(now);
+  };
   // Gone while held (Dismiss pressed under the pointer): nothing holds the next notice.
   useEffect(() => () => onHold?.(false), [onHold]);
   return (
@@ -503,11 +508,12 @@ export function RailNoticeLine({
       data-studio={studio || undefined}
       data-held={held || undefined}
       data-testid="rail-notice"
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
-      onFocus={() => setFocused(true)}
+      onPointerEnter={() => holdBy("pointer", true)}
+      onPointerLeave={() => holdBy("pointer", false)}
+      onFocus={() => holdBy("keyboard", true)}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+          holdBy("keyboard", false);
       }}
     >
       <span>{notice.text}</span>
