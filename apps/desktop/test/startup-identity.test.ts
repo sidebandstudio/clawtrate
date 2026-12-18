@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_ID } from "../src/main/identity.ts";
 import type * as Sandbox from "../src/setup/sandbox.ts";
 import { enginePackageText } from "./fixtures/engine-stand-in.ts";
+import type * as LowPower from "../src/main/low-power.ts";
 
 type Listener = (...args: unknown[]) => unknown;
 /** A frame as the main process sees it: the page it shows, and whether it left the window. */
@@ -74,7 +75,7 @@ vi.mock("../src/setup/sandbox.ts", async (importOriginal) => {
 
 // Startup reads no Low Power Mode here: the watch runs no tool, even on a Mac.
 vi.mock("../src/main/low-power.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../src/main/low-power.ts")>()),
+  ...(await importOriginal<typeof LowPower>()),
   watchLowPower: () => () => {},
 }));
 
