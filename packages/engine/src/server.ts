@@ -380,6 +380,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   /** A refused socket gives its pending place back at once, and is cut if it does not close. */
   const refuse = (connection: Connection, reason: RefusedReason, machineId?: string): void => {
     connection.refused = true;
+    // Revocation ends control immediately, even when the peer takes time to close its socket.
+    connection.gone.abort();
     const ended =
       machineId === undefined ? {} : { ended: { engineId: record.engineId, machineId } };
     send(connection, { t: "refused", reason, ...ended });

@@ -132,6 +132,52 @@ describe("Mac computer", () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
+  it("#3348: viewer keys use the bound screen and repeat the Mac checks before dispatch", async () => {
+    let width = 800;
+    let locked = false;
+    let lockOnRead = false;
+    const call = vi.fn<Driver["call"]>(async (name) => {
+      if (name === "get_desktop_state")
+        return {
+          details: {
+            screenshot_width: 800,
+            screenshot_height: 600,
+            screen_width: 800,
+            screen_height: 600,
+            scale_factor: 2,
+          },
+          png: "cG5n",
+        };
+      if (name === "get_screen_size") {
+        if (lockOnRead) locked = true;
+        return { details: { width, height: 600, scale_factor: 2 } };
+      }
+      return { details: { effect: "confirmed" } };
+    });
+    const close = vi.fn();
+    const viewer = macComputer(
+      async () => (locked ? "locked" : "ready"),
+      async () => ({ call, close }),
+      undefined,
+      true,
+    );
+    const signal = new AbortController().signal;
+    const keys = { action: "key", key: "s", modifiers: ["cmd"] } as const;
+    const press = () => viewer.perform({ ...keys, modifiers: [...keys.modifiers] }, signal);
+    expect(await press()).toEqual({ status: "stale" });
+    expect(await viewer.perform({ action: "screenshot" }, signal)).toMatchObject({
+      status: "picture",
+    });
+    expect(await press()).toEqual({ status: "confirmed" });
+    width = 1000;
+    expect(await press()).toEqual({ status: "stale" });
+    width = 800;
+    lockOnRead = true;
+    expect(await press()).toEqual({ status: "locked" });
+    expect(call.mock.calls.filter(([kind]) => kind === "press_key")).toHaveLength(1);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it("F-140 the owner's preview stays separate from the screenshot being sent to a bot", async () => {
     const bot = Promise.withResolvers<Awaited<ReturnType<ComputerHost["perform"]>>>();
     const preview = vi.fn<NonNullable<ComputerHost["preview"]>>(async () => ({

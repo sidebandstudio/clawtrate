@@ -108,6 +108,7 @@ const MAC_CALLS = {
   "computer.settings": "owner",
   "computer.view": "owner",
   "computer.control": "owner",
+  "computer.input": "owner",
 } as const;
 
 /**
