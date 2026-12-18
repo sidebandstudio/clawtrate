@@ -12,6 +12,9 @@ public final class ClawtrateBarModule: Module {
       Prop("items") { (view: ClawtrateBarView, items: [ClawtrateBarItem]) in
         view.items = items
       }
+      Prop("tint") { (view: ClawtrateBarView, tint: UIColor?) in
+        view.tint = tint
+      }
     }
   }
 }
@@ -48,6 +51,10 @@ final class ClawtrateBarView: ExpoView {
     }
   }
 
+  var tint: UIColor? {
+    didSet { updateBar() }
+  }
+
   var items: [ClawtrateBarItem] = [] {
     didSet {
       // A menu reads its rows when it opens. Keep its anchor when only the offer changes.
@@ -63,13 +70,17 @@ final class ClawtrateBarView: ExpoView {
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
-    updateBar()
+    guard window == nil else { return updateBar() }
+    // Switching sections moves the content between tabs and back into the window at once.
+    DispatchQueue.main.async { [weak self] in
+      if self?.window == nil { self?.updateBar() }
+    }
   }
 
   private func updateBar() {
     #if canImport(UIKit, _version: 9127.0.85)
     if #available(iOS 27.1, *) {
-      let next = window?.rootViewController as? VerticalNavigationController
+      let next = (window?.rootViewController as? SectionTabsController)?.navigation
       if host !== next {
         (host as? VerticalNavigationController)?.removeItems(from: self)
         host = next
@@ -88,7 +99,7 @@ public enum ClawtrateVerticalBar {
   static func isInstalled(in window: UIWindow) -> Bool {
     #if canImport(UIKit, _version: 9127.0.85)
     if #available(iOS 27.1, *) {
-      return window.rootViewController is VerticalNavigationController
+      return window.rootViewController is SectionTabsController
     }
     #endif
     return false
@@ -103,13 +114,87 @@ public enum ClawtrateVerticalBar {
       // Expo has made this controller the window's root. UIKit requires it
       // to be detached before the navigation controller can adopt it.
       window.rootViewController = nil
-      window.rootViewController = VerticalNavigationController(rootViewController: content)
+      window.rootViewController = SectionTabsController(navigation: VerticalNavigationController(rootViewController: content))
     }
     #endif
   }
 }
 
 #if canImport(UIKit, _version: 9127.0.85)
+@available(iOS 27.1, *)
+private final class SectionSlot: UIViewController {
+  override var childForStatusBarStyle: UIViewController? { children.first }
+  override var childForStatusBarHidden: UIViewController? { children.first }
+  override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+    children.first?.supportedInterfaceOrientations ?? super.supportedInterfaceOrientations
+  }
+}
+
+@available(iOS 27.1, *)
+private final class SectionTabsController: UITabBarController, UITabBarControllerDelegate {
+  let navigation: VerticalNavigationController
+  private var slots: [String: SectionSlot] = [:]
+  private var order: [String] = []
+
+  init(navigation: VerticalNavigationController) {
+    self.navigation = navigation
+    super.init(nibName: nil, bundle: nil)
+    let slot = SectionSlot()
+    put(navigation, in: slot)
+    viewControllers = [slot]
+    isTabBarHidden = true
+    delegate = self
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var childForStatusBarStyle: UIViewController? { navigation }
+  override var childForStatusBarHidden: UIViewController? { navigation }
+  override var supportedInterfaceOrientations: UIInterfaceOrientationMask { navigation.supportedInterfaceOrientations }
+
+  private func put(_ child: UIViewController, in slot: SectionSlot) {
+    guard child.parent !== slot else { return }
+    slot.addChild(child)
+    child.view.frame = slot.view.bounds
+    child.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    slot.view.addSubview(child.view)
+    child.didMove(toParent: slot)
+  }
+
+  func show(sections: [ClawtrateBarItem], tint: UIColor?, hidden: Bool) {
+    let ids = sections.map(\.id)
+    if !ids.isEmpty, ids != order {
+      order = ids
+      viewControllers = ids.map { id in
+        let slot = slots[id] ?? SectionSlot()
+        slots[id] = slot
+        return slot
+      }
+    }
+    for item in sections {
+      guard let slot = slots[item.id] else { continue }
+      // UITab draws its selected image for every tab in the vertical bar; the item does not.
+      slot.tabBarItem = UITabBarItem(
+        title: item.title, image: UIImage(systemName: item.symbol),
+        selectedImage: UIImage(systemName: item.symbol + ".fill"))
+      if item.selected {
+        put(navigation, in: slot)
+        if selectedViewController !== slot { selectedViewController = slot }
+      }
+    }
+    view.tintColor = tint
+    let hide = hidden || sections.isEmpty
+    if isTabBarHidden != hide { setTabBarHidden(hide, animated: false) }
+  }
+
+  func tabBarController(_ tabBarController: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
+    if viewController !== selectedViewController, let id = slots.first(where: { $0.value === viewController })?.key {
+      navigation.press(id)
+    }
+    return false
+  }
+}
+
 @available(iOS 27.1, *)
 private final class VerticalNavigationController: UINavigationController {
   private weak var source: ClawtrateBarView?
@@ -132,10 +217,12 @@ private final class VerticalNavigationController: UINavigationController {
     if isNavigationBarHidden != hidden {
       setNavigationBarHidden(hidden, animated: false)
     }
-    let hideToolbar = hidden || topViewController?.toolbarItems == nil
-    if isToolbarHidden != hideToolbar {
-      setToolbarHidden(hideToolbar, animated: false)
-    }
+    (tabBarController as? SectionTabsController)?.show(
+      sections: source?.items.filter { $0.group == "bottom" } ?? [], tint: source?.tint, hidden: hidden)
+  }
+
+  func press(_ id: String) {
+    source?.onItemPress(["id": id])
   }
 
   func showItems(from view: ClawtrateBarView) {
@@ -144,8 +231,7 @@ private final class VerticalNavigationController: UINavigationController {
     var leading: [UIBarButtonItem] = []
     var pinned: [UIBarButtonItem] = []
     var trailing: [UIBarButtonItem] = []
-    var bottom: [UIBarButtonItem] = []
-    for item in view.items {
+    for item in view.items where item.group != "bottom" {
       let image = item.quiet
         ? UIImage(systemName: item.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular))
         : UIImage(systemName: item.symbol)
@@ -174,16 +260,11 @@ private final class VerticalNavigationController: UINavigationController {
       button.accessibilityValue = item.value
       button.accessibilityHint = item.hint
       button.isEnabled = item.enabled
-      if item.selected {
-        button.isSelected = true
-        button.accessibilityTraits.insert(.selected)
-      }
       button.axisBehavior = .verticalPreferred
       button.hidesSharedBackground = item.quiet
       switch item.group {
       case "leading": leading.append(button)
       case "pinned": pinned.append(button)
-      case "bottom": bottom.append(button)
       default: trailing.append(button)
       }
     }
@@ -191,8 +272,6 @@ private final class VerticalNavigationController: UINavigationController {
     navigationItem.leadingItemGroups = leading.map { UIBarButtonItemGroup(barButtonItems: [$0], representativeItem: nil) }
     navigationItem.pinnedTrailingGroup = pinned.isEmpty ? nil : UIBarButtonItemGroup(barButtonItems: pinned, representativeItem: nil)
     navigationItem.trailingItemGroups = trailing.map { UIBarButtonItemGroup(barButtonItems: [$0], representativeItem: nil) }
-    // Navigation item groups stay together by the clock, even the pinned trailing group.
-    topViewController?.toolbarItems = bottom.isEmpty ? nil : [.flexibleSpace()] + bottom
     updateVisibility()
     if let id = view.focusItem {
       view.focusItem = nil
@@ -216,7 +295,6 @@ private final class VerticalNavigationController: UINavigationController {
     navigationItem?.leadingItemGroups = []
     navigationItem?.pinnedTrailingGroup = nil
     navigationItem?.trailingItemGroups = []
-    topViewController?.toolbarItems = nil
     updateVisibility()
   }
 }
