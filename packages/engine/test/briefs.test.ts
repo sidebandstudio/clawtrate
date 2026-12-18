@@ -27,7 +27,8 @@ import {
   type EngineRecord,
   type StoredEvent,
 } from "../src/index.ts";
-import type { Brief, Message } from "../src/wire/frames.ts";
+import type { Brief, BriefSummary, Message } from "../src/wire/frames.ts";
+import { readLine } from "../src/briefs/commands.ts";
 import {
   BEFORE_LAST_MIGRATION,
   createTask,
@@ -456,7 +457,8 @@ describe("publish_brief", () => {
         bots: 1,
         overnight: { handed: 1, total: 1 },
         questions: { handed: 1, total: 1 },
-        tasks: { handed: 2, total: 2 },
+        approvals: { handed: 1, total: 1 },
+        failed: { handed: 1, total: 1 },
       },
     });
     expect(message!.text).toBe(
@@ -466,7 +468,7 @@ describe("publish_brief", () => {
         "- Bo asks whether to deploy now. [1]\n- Backing up the photos failed. [2]",
         "## Overnight",
         "- Bo fixed the build and wrote notes. I read 99 emails. [3, 4, 5]",
-        "*Read the work of 1 bot: 1 task with work since the last brief, 1 question waiting on you, 2 tasks that need you.*",
+        "Read 1 bot's work since the last brief: 1 task, 1 question waiting, 1 approval waiting and 1 failed task.",
         "**Sources**",
         [
           `1. Bo's question in “${titleOf(e.ids.asking)}”: “Deploy now?”`,
@@ -495,7 +497,7 @@ describe("publish_brief", () => {
       overnight: { handed: 1, total: 1 },
     });
     expect(message!.text).toBe(
-      "# Quiet night\n\n## Needs you\n\nNothing needs you.\n\n*Read the work of 1 bot: 1 task with work since the last brief.*",
+      "# Quiet night\n\n## Needs you\n\nNothing needs you.\n\nRead 1 bot's work since the last brief: 1 task.",
     );
   });
 
@@ -505,9 +507,7 @@ describe("publish_brief", () => {
     expect((await run.call({ title: "Routines", ...EMPTY })).error).toBe(false);
     const [message] = e.briefs(run.taskId);
     expect(message!.brief?.read).toEqual({ since: expect.any(Number), bots: 0 });
-    expect(message!.text).toBe(
-      "# Routines\n\n## Needs you\n\nNothing needs you.\n\n*Read nothing: a brief can't read routines due yet.*",
-    );
+    expect(message!.text).toBe("# Routines\n\n## Needs you\n\nNothing needs you.\n\nRead nothing.");
   });
 
   it("#3365: a tasks-only brief refuses a task it was not handed, the successful build", async () => {
@@ -544,11 +544,13 @@ describe("publish_brief", () => {
       error: true,
     });
     expect((await run.call({ title: "Quiet", ...EMPTY })).error).toBe(false);
-    expect(e.briefs(run.taskId)[0]?.brief?.read).toEqual({
+    const [quiet] = e.briefs(run.taskId);
+    expect(quiet?.brief?.read).toEqual({
       since: expect.any(Number),
       bots: 0,
       overnight: { handed: 0, total: 0 },
     });
+    expect(quiet?.text).toContain("\n\nRead nothing.");
   });
 
   it("#3365: work that finishes after the run was handed its list changes neither what it may cite nor its summary", async () => {
@@ -649,9 +651,70 @@ describe("publish_brief", () => {
       bots: 1,
       overnight: { handed: 20, total: 21 },
     });
-    expect(message!.text).toContain(
-      "*Read the work of 1 bot: 20 of 21 tasks with work since the last brief.*",
+    expect(message!.text).toContain("Read 1 bot's work since the last brief: 20 of 21 tasks.");
+  });
+
+  it("#3365: a routine narrowed from overnight to tasks mid-run refuses the build it was handed as overnight work", async () => {
+    const e = await engine();
+    const run = await e.brief([{ kind: "overnight" }]);
+    expect(
+      e.commit("checkin.update", { checkInId: run.checkInId, reads: [{ kind: "tasks" }] }).receipt
+        .error,
+    ).toBeNull();
+    expect(await run.call(row({ kind: "task", id: e.ids.build }, "needs_you"))).toEqual({
+      text: `The task ${e.ids.build} came from a list this brief no longer reads.`,
+      error: true,
+    });
+    expect(e.briefs(run.taskId)).toEqual([]);
+  });
+
+  it("#3365: a routine narrowed from tasks to overnight mid-run refuses the approval's task and the failed task it was handed as tasks that need the person", async () => {
+    const e = await engine();
+    const run = await e.brief([{ kind: "tasks" }]);
+    expect(
+      e.commit("checkin.update", { checkInId: run.checkInId, reads: [{ kind: "overnight" }] })
+        .receipt.error,
+    ).toBeNull();
+    for (const id of [e.ids.approving, e.ids.failed]) {
+      expect(await run.call(row({ kind: "task", id }))).toEqual({
+        text: `The task ${id} came from a list this brief no longer reads.`,
+        error: true,
+      });
+    }
+    expect(e.briefs(run.taskId)).toEqual([]);
+  });
+
+  it("#3365: a task handed on both lists still counts once the routine is narrowed to either, and the summary stays as handed", async () => {
+    const e = await engine();
+    // Work that finished since, then a run that failed: overnight work and a task that needs you.
+    const both = await e.task(
+      "bo",
+      "Paint the fence.",
+      [
+        [{ type: "say", pieces: ["Painted one side."] }],
+        [{ type: "end", outcome: "failed", failure: { kind: "other", message: "Out of paint." } }],
+      ],
+      ended,
     );
+    await e.send(both, "Paint the other side.", ended);
+    for (const left of ["overnight", "tasks"]) {
+      const run = await e.brief(ALL_READS);
+      expect(run.listed.overnight?.map((entry) => entry.source.id)).toContain(both);
+      expect(run.listed.tasks?.map((entry) => entry.source.id)).toContain(both);
+      const handed = e.briefs(run.taskId);
+      expect(handed).toEqual([]);
+      expect(
+        e.commit("checkin.update", { checkInId: run.checkInId, reads: [{ kind: left }] }).receipt
+          .error,
+      ).toBeNull();
+      expect((await run.call(row({ kind: "task", id: both }, "needs_you"))).error).toBe(false);
+      expect(e.briefs(run.taskId)[0]?.brief?.read).toMatchObject({
+        overnight: { handed: 2, total: 2 },
+        questions: { handed: 1, total: 1 },
+        approvals: { handed: 1, total: 1 },
+        failed: { handed: 2, total: 2 },
+      });
+    }
   });
 
   it("#3365: refuses a source whose id matches but whose kind or turn does not", async () => {
@@ -913,5 +976,74 @@ describe("publish_brief", () => {
     const [message] = again.snapshot(taskId).messages;
     expect(message).toMatchObject({ role: "person", text: "Hello" });
     expect(message).not.toHaveProperty("brief");
+  });
+});
+
+describe("a brief's read line", () => {
+  const SINCE = 0;
+  const line = (read: Omit<BriefSummary, "since">) => readLine({ since: SINCE, ...read });
+  const all = (handed: number, total = handed) => ({ handed, total });
+
+  it("#3365: says each part in the singular, the plural and as N of M when its list was cut", () => {
+    expect(line({ bots: 1, overnight: all(1) })).toBe(
+      "Read 1 bot's work since the last brief: 1 task.",
+    );
+    expect(line({ bots: 1, overnight: all(12) })).toBe(
+      "Read 1 bot's work since the last brief: 12 tasks.",
+    );
+    expect(line({ bots: 1, overnight: all(20, 21) })).toBe(
+      "Read 1 bot's work since the last brief: 20 of 21 tasks.",
+    );
+    expect(line({ bots: 1, questions: all(1) })).toBe(
+      "Read 1 bot's work since the last brief: 1 question waiting.",
+    );
+    expect(line({ bots: 1, questions: all(2) })).toBe(
+      "Read 1 bot's work since the last brief: 2 questions waiting.",
+    );
+    expect(line({ bots: 1, questions: all(20, 30) })).toBe(
+      "Read 1 bot's work since the last brief: 20 of 30 questions waiting.",
+    );
+    expect(line({ bots: 1, approvals: all(1) })).toBe(
+      "Read 1 bot's work since the last brief: 1 approval waiting.",
+    );
+    expect(line({ bots: 1, approvals: all(2) })).toBe(
+      "Read 1 bot's work since the last brief: 2 approvals waiting.",
+    );
+    expect(line({ bots: 1, approvals: all(15, 25) })).toBe(
+      "Read 1 bot's work since the last brief: 15 of 25 approvals waiting.",
+    );
+    expect(line({ bots: 1, failed: all(1) })).toBe(
+      "Read 1 bot's work since the last brief: 1 failed task.",
+    );
+    expect(line({ bots: 1, failed: all(2) })).toBe(
+      "Read 1 bot's work since the last brief: 2 failed tasks.",
+    );
+    expect(line({ bots: 1, failed: all(5, 9) })).toBe(
+      "Read 1 bot's work since the last brief: 5 of 9 failed tasks.",
+    );
+  });
+
+  it("#3365: leaves out a part that is zero, and joins one, two, three and four parts with commas and a last and", () => {
+    expect(line({ bots: 2, overnight: all(3), questions: all(0), failed: all(0) })).toBe(
+      "Read 2 bots' work since the last brief: 3 tasks.",
+    );
+    expect(line({ bots: 2, overnight: all(3), failed: all(1) })).toBe(
+      "Read 2 bots' work since the last brief: 3 tasks and 1 failed task.",
+    );
+    expect(line({ bots: 3, questions: all(2), approvals: all(1), failed: all(2) })).toBe(
+      "Read 3 bots' work since the last brief: 2 questions waiting, 1 approval waiting and 2 failed tasks.",
+    );
+    expect(
+      line({ bots: 3, overnight: all(12), questions: all(2), approvals: all(1), failed: all(1) }),
+    ).toBe(
+      "Read 3 bots' work since the last brief: 12 tasks, 2 questions waiting, 1 approval waiting and 1 failed task.",
+    );
+  });
+
+  it("#3365: says Read nothing when every count is zero, a routines-only brief included", () => {
+    expect(line({ bots: 0 })).toBe("Read nothing.");
+    expect(
+      line({ bots: 0, overnight: all(0), questions: all(0), approvals: all(0), failed: all(0) }),
+    ).toBe("Read nothing.");
   });
 });
