@@ -6,6 +6,8 @@
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
 
+const SIXTEEN = "scene=bots-16&bot=otto&task=agent:otto:disk-space&access=admin&panel=closed";
+
 const SCENE = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 
 const gear = (page: Page) => page.locator(".rail-footer").getByRole("button", { name: "Settings" });
@@ -187,5 +189,48 @@ test.describe("phone dark", () => {
     await expect(settings).toHaveCount(0);
     await expect(composer(page)).toBeVisible();
     await expect(composer(page)).toBeFocused();
+  });
+});
+
+test.describe("phone dark, a short window", () => {
+  test.use({
+    ...contextFor(
+      SIZES.find((size) => size.phone)!,
+      "dark",
+    ),
+    viewport: { width: 390, height: 640 },
+  });
+
+  test("#3249: the open task's row scrolled out of the list takes focus back in view", async ({
+    page,
+  }) => {
+    await openFixture(page, SIXTEEN);
+    await page.getByRole("button", { name: "Back to bots" }).click();
+    const roster = page.locator(".rail-roster");
+    await expect(roster).toBeVisible();
+    const row = page.getByTestId("bot-list").locator('.task[aria-current="true"]');
+    await expect(row).toBeAttached();
+    // The list scrolled to its end, past the open task, and nothing focused.
+    await roster.evaluate((list) => (list.scrollTop = list.scrollHeight));
+    await expect.poll(() => roster.evaluate((list) => list.scrollTop)).toBeGreaterThan(0);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    const outside = async () => {
+      const [list, at] = [await roster.boundingBox(), await row.boundingBox()];
+      return at!.y + at!.height <= list!.y || at!.y >= list!.y + list!.height;
+    };
+    expect(await outside()).toBe(true);
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = await opened(page);
+    await page.keyboard.press("Escape");
+    await expect(settings).toHaveCount(0);
+    await expect(row).toBeFocused();
+    // Inside the list's box, whole: the keyboard is on a row the person can see.
+    await expect
+      .poll(async () => {
+        const [list, at] = [await roster.boundingBox(), await row.boundingBox()];
+        return at!.y >= list!.y && at!.y + at!.height <= list!.y + list!.height;
+      })
+      .toBe(true);
+    await expect(search(page)).not.toBeFocused();
   });
 });

@@ -1,8 +1,8 @@
 // Where focus goes as Settings closes (#3249): back to what opened it while it is still on screen,
 // else the chat it covered, never the rail's Search. Stand-ins for the elements: each answers
 // whether it is in the page, drawn and behind a cover, and the one selector it is found by.
-import { describe, expect, it } from "vitest";
-import { settingsReturn } from "../src/settings-close.ts";
+import { describe, expect, it, vi } from "vitest";
+import { returnFocus, settingsReturn } from "../src/settings-close.ts";
 
 type Stand = {
   name: string;
@@ -89,5 +89,41 @@ describe("focus as Settings closes", () => {
 
   it("#3249: leaves the choice to the screen when no chat or open row is shown", () => {
     expect(returned(null, [CHAT[0]!, { name: "task", found: TASK, shown: false }])).toBeUndefined();
+  });
+});
+
+/** An element focus returns to: which selectors it matches, and whether it is in the rail's list. */
+function target(matches: string, inRoster: boolean) {
+  const focus = vi.fn();
+  const scrollIntoView = vi.fn();
+  const to = {
+    focus,
+    scrollIntoView,
+    matches: (selector: string) => selector.split(", ").includes(matches),
+    closest: (selector: string) => (selector === ".rail-roster" && inRoster ? {} : null),
+  } as unknown as HTMLElement;
+  returnFocus(to);
+  return { focus, scrollIntoView };
+}
+
+describe("focus given back as Settings closes", () => {
+  it("#3249: brings a task's row of the rail's list into view by the least it takes", () => {
+    const { focus, scrollIntoView } = target(".task", true);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
+  it("#3249: brings a bot's row of the rail's list into view too", () => {
+    expect(target(".bot", true).scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
+  it("#3249: leaves the chat where it was read: the message field takes focus without a scroll", () => {
+    const { focus, scrollIntoView } = target(".composer-input", false);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it("#3249: scrolls nothing for the gear, though it is in the rail", () => {
+    expect(target(".settings-gear", false).scrollIntoView).not.toHaveBeenCalled();
   });
 });

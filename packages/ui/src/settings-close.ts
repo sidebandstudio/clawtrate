@@ -36,3 +36,14 @@ export function settingsReturn(
     first('[data-testid="bot-list"] :is(.bot, .pin)[aria-current="true"]')
   );
 }
+
+/**
+ * Gives focus where Settings returns it. The chat, the desktop's list of bots and anything else
+ * keep their scroll; a task's or bot's row of the rail's list is brought into view by the least it
+ * takes, so the row the keyboard is on is never out of sight.
+ */
+export function returnFocus(to: HTMLElement): void {
+  to.focus({ preventScroll: true });
+  if (to.matches(".task, .bot, .pin") && to.closest(".rail-roster"))
+    to.scrollIntoView({ block: "nearest" });
+}

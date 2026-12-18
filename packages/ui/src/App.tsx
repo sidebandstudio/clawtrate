@@ -30,7 +30,7 @@ import { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { Shell } from "./Shell.tsx";
 import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
-import { OpenSettings, settingsReturn } from "./settings-close.ts";
+import { OpenSettings, returnFocus, settingsReturn } from "./settings-close.ts";
 import { GetHelp } from "./GetHelp.tsx";
 import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton } from "./TitleBar.tsx";
@@ -159,12 +159,11 @@ export function App({
       // Focus that went on somewhere (a chat opened from search) stays there.
       if (document.activeElement && document.activeElement !== document.body) return;
       // What opened it, else the chat; with neither (the connection screen), the first control.
-      // The chat stays where it was read: its heading taking focus doesn't scroll it to the top.
-      (
+      const to =
         settingsReturn(opener, (selector) => [
           ...document.querySelectorAll<HTMLElement>(selector),
-        ]) ?? firstControl()
-      )?.focus({ preventScroll: true });
+        ]) ?? firstControl();
+      if (to) returnFocus(to);
     });
   }, []);
   // A chat's line about a subscription's moved folder opens Providers on that subscription.
