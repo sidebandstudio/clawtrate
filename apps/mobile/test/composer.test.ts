@@ -391,7 +391,8 @@ describe("sending (F-075, F-106, F-287)", () => {
       const colors = (id: string, fill: string, ink: string) => {
         const bubble = one(drawn, id);
         // A held bubble's look is its menu's, which lifts it whole as the menu's preview.
-        expect(bubble.props.style ?? bubble.parent!.props.style).toMatchObject({
+        const held = bubble.parent!.props.testID === "held-menu";
+        expect((held ? bubble.parent! : bubble).props.style).toMatchObject({
           backgroundColor: fill,
           borderRadius: S["radius-lg"],
           maxWidth: "78%",

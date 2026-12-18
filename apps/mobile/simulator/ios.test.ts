@@ -5588,9 +5588,9 @@ describe("the iOS app", () => {
       const id = ids[0]!;
       const sheet = () => [
         ...holdUntilShown(row!, "Profile", `Hold ${names[0]}`),
-        see("This device only"),
-        see("Hide from sidebar"),
-        see("Move to…"),
+        see(".*This device only.*"),
+        see("Hide from sidebar.*"),
+        see("Move to….*"),
         notSee("Pin"),
         notSee("Unpin"),
       ];
@@ -5618,7 +5618,7 @@ describe("the iOS app", () => {
         await steps("engine-arrange-sheet", sheet());
         await shoot("engine-arrange-sheet", "dark");
         await steps("engine-arrange-hidden", [
-          tap("Hide from sidebar"),
+          tap("Hide from sidebar.*"),
           waitGone(row!, 10_000),
           scrollTo({ id: "hidden-toggle" }, "DOWN"),
           tap({ id: "hidden-toggle" }),
@@ -5632,13 +5632,13 @@ describe("the iOS app", () => {
         await shoot("engine-arrange-hidden-ax5", "dark");
         await steps("engine-arrange-sheet-ax5", [
           ...holdUntilShown(row!, "Profile", `Hold ${names[0]}`),
-          see("This device only"),
-          see("Unhide"),
+          see(".*This device only.*"),
+          see("Unhide.*"),
           notSee("Pin"),
         ]);
         await shoot("engine-arrange-sheet-ax5", "dark");
         await steps("engine-arrange-unhidden", [
-          tap("Unhide"),
+          tap("Unhide.*"),
           waitGone({ id: "hidden-toggle" }, 10_000),
           // Back in the list, above where Hidden bots was.
           scrollTo(row!, "UP", LARGEST_TEXT_SCROLL_MS),
@@ -7780,7 +7780,15 @@ describe("the iOS app", () => {
             notSee({ id: "reply-show-all" }),
             notSee({ id: "reply-ellipsis" }),
             { longPressOn: { text: lit(ENGINE_LONG_END) } },
-            waitFor("Select Text", 10_000),
+            waitFor("Reply", 10_000),
+            // At the largest size the menu's last rows are below the screen: the menu scrolls.
+            {
+              repeat: {
+                times: 4,
+                while: { notVisible: "Select Text" },
+                commands: [{ swipe: { start: "50%,92%", end: "50%,72%", duration: 600 } }],
+              },
+            },
             tap("Select Text"),
             waitFor({ id: "select-text-field" }, 20_000),
           ]);

@@ -39,7 +39,6 @@ import {
   Keyboard,
   Pressable,
   View,
-  type StyleProp,
   type ViewStyle,
 } from "react-native";
 import { inlineText, sentThreadLinks, shownSource } from "../markdown.ts";
@@ -670,7 +669,7 @@ type Held = {
   parts?: boolean;
   side: "user" | "bot";
   testID: string;
-  style: StyleProp<ViewStyle>;
+  style: ViewStyle;
   children: ReactNode;
   hasDraft?: boolean;
 };
@@ -779,6 +778,8 @@ function HeldBubble(props: Held) {
   });
   // The system's context menu takes the hold; the parts keep their own presses.
   const press: Press = {};
+  // The menu lifts the bubble as it looks; the bubble's own box, padding and gap are its Pressable's.
+  const { alignSelf, maxWidth, backgroundColor, borderRadius, ...inner } = style;
   const spoken: Spoken = {
     accessibilityActions: actions.map((action) => ({ name: action, label: W[action] })),
     onAccessibilityAction: ({ nativeEvent }) => {
@@ -789,9 +790,10 @@ function HeldBubble(props: Held) {
 
   return (
     <>
-      <HeldMenu context={context} style={style}>
+      <HeldMenu context={context} style={{ alignSelf, maxWidth, backgroundColor, borderRadius }}>
         <Pressable
           testID={testID}
+          style={inner}
           // Your words are one element; a bot's message, or your files, keep their parts, each with
           // the same actions.
           accessible={!parts}

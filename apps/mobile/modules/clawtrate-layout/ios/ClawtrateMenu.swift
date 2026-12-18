@@ -180,6 +180,34 @@ final class ClawtrateContextMenu: ExpoView, UIContextMenuInteractionDelegate {
     }
   }
 
+  func contextMenuInteraction(
+    _ interaction: UIContextMenuInteraction,
+    configuration: UIContextMenuConfiguration,
+    highlightPreviewForItemWithIdentifier identifier: any NSCopying
+  ) -> UITargetedPreview? {
+    onScreen()
+  }
+
+  func contextMenuInteraction(
+    _ interaction: UIContextMenuInteraction,
+    configuration: UIContextMenuConfiguration,
+    dismissalPreviewForItemWithIdentifier identifier: any NSCopying
+  ) -> UITargetedPreview? {
+    onScreen()
+  }
+
+  /// A long message taller than the screen would lift whole and shrink to a sliver: it lifts only
+  /// the part the person can see.
+  private func onScreen() -> UITargetedPreview? {
+    guard let window else { return nil }
+    let seen = bounds.intersection(
+      convert(window.bounds.inset(by: window.safeAreaInsets), from: window))
+    guard !seen.isNull, seen != bounds else { return nil }
+    let parameters = UIPreviewParameters()
+    parameters.visiblePath = UIBezierPath(roundedRect: seen, cornerRadius: layer.cornerRadius)
+    return UITargetedPreview(view: self, parameters: parameters)
+  }
+
   /// A link inside text keeps its own touch and hold, which shows its address. React Native's text
   /// tells where its links are only to accessibility.
   private func onLink(_ location: CGPoint) -> Bool {
