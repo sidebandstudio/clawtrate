@@ -805,7 +805,7 @@ test.describe("light and weather", () => {
                     }),
                   );
                 }),
-              [least, most],
+              [least, most] as const,
             );
             const shape = await besideTheColumn(page);
             expect({
