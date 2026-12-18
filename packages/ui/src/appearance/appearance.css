@@ -557,6 +557,8 @@
   white-space: nowrap;
 }
 
+/* A save can name both the original and its copy. Keep the end of the line visible. */
+.ap-notice > span:last-child,
 .ap-notice[data-refused] > span {
   white-space: normal;
   overflow-wrap: anywhere;

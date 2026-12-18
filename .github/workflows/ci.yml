@@ -128,6 +128,9 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The engine's page previews start the runner's Chrome within 30 s. A first start reads it
+      # from a cold disk, which on a shard busy with tests can take longer, so it starts once here.
+      - run: timeout 60 /usr/bin/google-chrome --headless --dump-dom about:blank > /dev/null || true
       - run: pnpm test --shard=${{ matrix.shard }}/8
       # Released apps' own engine clients against this engine (older-clients.connected.ts), once,
       # here alone: each pinned commit's four packages read on their own (older-releases.json),

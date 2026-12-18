@@ -184,7 +184,16 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
       );
       if ("refused" in kept) return kept;
       if (theme.artwork?.wallpaper) rememberGeneration(kept.theme.id, theme.artwork.wallpaper);
-      return { target: kept.theme.id, name: kept.theme.name, session: !kept.kept };
+      return {
+        target: kept.theme.id,
+        name: kept.theme.name,
+        session: !kept.kept,
+        reversal: {
+          name: kept.theme.name,
+          undo: () => (of().undoKeep(kept, true) ? undefined : { line: SESSION_LINE }),
+          live: of().savedVersion(kept.theme),
+        },
+      };
     },
     checkRefinement(theme, current = of().shownTheme()) {
       if (!current.wallpaper) return;

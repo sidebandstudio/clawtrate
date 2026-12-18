@@ -830,6 +830,9 @@ test.describe("ask about cells behaviour", () => {
     await expect(chips(page).nth(0)).toContainText(
       "trail-log.csv2 rows as shown, filteredstop km Ridge top 6.0 Summit 8.2",
     );
+    // The field takes focus once the quote is in: before that, it would take it from the filter
+    // while it is being cleared.
+    await expect(field(page)).toBeFocused();
     await filter(page).fill("");
     await heading(page, "km").getByRole("button").click();
     await heading(page, "km").getByRole("button").click();

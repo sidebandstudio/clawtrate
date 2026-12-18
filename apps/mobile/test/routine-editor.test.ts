@@ -183,7 +183,9 @@ const allById = (testID: string) =>
 const press = async (testID: string) =>
   act(async () => {
     const node = view!.root.find(
-      (each) => each.type === nativeType("Pressable") && each.props.testID === testID,
+      (each) =>
+        (each.type === nativeType("Pressable") || each.type === nativeType("Button")) &&
+        each.props.testID === testID,
     );
     await node.props.onPress({ nativeEvent: {} });
   });

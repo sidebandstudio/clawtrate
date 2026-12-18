@@ -87,7 +87,7 @@ export interface ThemeDesignerHost {
     theme: DesignedTheme,
     source?: Theme,
     pictureContrast?: ArtContrast,
-  ): { target: string; name: string; session: boolean } | { refused: string };
+  ): { target: string; name: string; session: boolean; reversal: KeptTheme } | { refused: string };
   /** Whether the theme in use is one the designer made, as the store keeps it. */
   designed?(): boolean;
   extended?(): boolean;
