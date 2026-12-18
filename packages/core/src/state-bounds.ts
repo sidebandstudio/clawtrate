@@ -265,6 +265,7 @@ import type {
   TaskStarter,
   TaskCreation,
   ToolResult,
+  TaskCall,
   Transcript,
   TranscriptBlock,
   TranscriptItem,
@@ -380,6 +381,11 @@ export const MAX_STEERS_PER_RUN = 8;
 export const MAX_ATTEMPT_ERROR_COUNT = 5;
 /** Items of a task's history page (`chat.history` limit) and blocks across them. */
 export const MAX_HISTORY_ITEMS = 200;
+/**
+ * The calls a task keeps (`Transcript.calls`), the newest: as many as a page of the engine's
+ * history carries, and as its messages are.
+ */
+export const MAX_TASK_CALLS = 200;
 /** As many as the page holds: a run of many actions keeps every block the page can, in one item. */
 /** The facts a history block keeps of its result's details (`ToolResult.facts`). */
 export const MAX_TOOL_FACTS_CHARS = 512;
@@ -702,6 +708,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   attachments: list(MAX_FILES_PER_MESSAGE, attachmentInfo),
   replyToId: ID,
   quotes: list(MAX_QUOTES, replyQuote),
+  callId: ID,
   sessionId: ID,
   steer: ENUM,
   earlierDelivery: ENUM,
@@ -976,6 +983,21 @@ const item = flagged<TranscriptItem>()({
   engineLine,
   followsCall: ID,
   answers: object<AnsweredQuestion>()({ id: ID, question: text(MAX_QUESTION_CHARS) }),
+  callId: ID,
+  heardUpTo: NUMBER,
+});
+const call = object<TaskCall>()({
+  id: ID,
+  botId: ID,
+  startedAt: NUMBER,
+  endedAt: NUMBER,
+  ended: ENUM,
+  incomplete: FLAG,
+  subject: text(MAX_REPLY_PREVIEW_CHARS),
+  speech: ENUM,
+  voice: NAME,
+  pace: NUMBER,
+  feedback: ENUM,
 });
 const reaction = object<MessageReaction>()({
   emoji: id(MAX_EMOJI_CHARS),
@@ -1048,6 +1070,7 @@ export const TRANSCRIPT: Bound = flagged<Transcript>()({
   startTasks: object<StartTasks>()({ can: FLAG, reason: text(MAX_START_TASKS_REASON_CHARS) }),
   reactions: map(MAX_REACTED_MESSAGES, MAX_ID_CHARS, list(MAX_REACTIONS_PER_MESSAGE, reaction)),
   loadedAt: NUMBER,
+  calls: list(MAX_TASK_CALLS, call),
   behind: FLAG,
 });
 
@@ -1090,6 +1113,7 @@ const connection = object<ConnectionState>()({
   pushKinds: FLAG,
   routineRestore: FLAG,
   macComputer: FLAG,
+  calls: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canAdmin: FLAG,
