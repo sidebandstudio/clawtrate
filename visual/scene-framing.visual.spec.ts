@@ -333,8 +333,13 @@ test("the focused message box keeps its ring under Etched and Luminous edges", a
   await press(page, "Save copy");
   await escapeSettings(page);
   const box = chat(page).locator(".composer-box");
+  const input = chat(page).locator(".composer-input");
+  // Settings, opened with nothing focused, gives focus to the message field as it closes (#3249).
+  await expect(input).toBeFocused();
+  await expect(box).toHaveCSS("box-shadow", /0px 0px 0px 2px inset/);
+  await input.blur();
   await expect(box).toHaveCSS("box-shadow", /0px 2px 23px/);
-  await chat(page).locator(".composer-input").focus();
+  await input.focus();
   await expect(box).toHaveCSS("box-shadow", /0px 0px 0px 2px inset/);
 });
 

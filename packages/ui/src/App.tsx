@@ -30,7 +30,7 @@ import { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { Shell } from "./Shell.tsx";
 import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
-import { OpenSettings } from "./settings-close.ts";
+import { OpenSettings, settingsReturn } from "./settings-close.ts";
 import { GetHelp } from "./GetHelp.tsx";
 import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton } from "./TitleBar.tsx";
@@ -158,18 +158,13 @@ export function App({
     requestAnimationFrame(() => {
       // Focus that went on somewhere (a chat opened from search) stays there.
       if (document.activeElement && document.activeElement !== document.body) return;
-      if (opener?.isConnected && opener.getClientRects().length && !opener.closest("[inert]"))
-        opener.focus();
-      // The control that opened it is gone (another gateway was chosen): the
-      // first control on the screen now showing.
-      else {
-        const gateway =
-          opener?.classList.contains("update-button") &&
-          [...document.querySelectorAll<HTMLElement>(".gateway-pill")].find(
-            (el) => el.getClientRects().length,
-          );
-        (gateway || firstControl())?.focus();
-      }
+      // What opened it, else the chat; with neither (the connection screen), the first control.
+      // The chat stays where it was read: its heading taking focus doesn't scroll it to the top.
+      (
+        settingsReturn(opener, (selector) => [
+          ...document.querySelectorAll<HTMLElement>(selector),
+        ]) ?? firstControl()
+      )?.focus({ preventScroll: true });
     });
   }, []);
   // A chat's line about a subscription's moved folder opens Providers on that subscription.
