@@ -45,6 +45,48 @@ export function movingKindOf(head: Uint8Array): MovingKind | null {
   return null;
 }
 
+/**
+ * How many frames a GIF or WebP holds, counted from its own structure without decoding any of
+ * them, up to `upTo`: one is a still picture, more a moving one. A file that ends early counts
+ * the frames it has; one with no frame found counts none.
+ */
+export function pictureFrames(bytes: Uint8Array, kind: "gif" | "webp", upTo = Infinity): number {
+  let frames = 0;
+  if (kind === "webp") {
+    // A plain WebP is one frame. An extended one says whether it is animated, and holds one
+    // frame chunk for each frame.
+    if (bytes.length < 21 || ascii(bytes, 12, 16) !== "VP8X") return bytes.length < 16 ? 0 : 1;
+    if (!(bytes[20]! & 0x02)) return 1;
+    for (let at = 30; at + 8 <= bytes.length && frames < upTo;) {
+      const size =
+        (bytes[at + 4]! | (bytes[at + 5]! << 8) | (bytes[at + 6]! << 16)) +
+        bytes[at + 7]! * 2 ** 24;
+      if (ascii(bytes, at, at + 4) === "ANMF") frames++;
+      at += 8 + size + (size % 2);
+    }
+    return frames;
+  }
+  // A GIF: its header and screen, the global colour table, then blocks until the trailer. Each
+  // image descriptor is one frame; extensions and image data are runs of sized sub-blocks.
+  if (bytes.length < 13) return 0;
+  const table = (flags: number) => (flags & 0x80 ? 3 * 2 ** ((flags & 7) + 1) : 0);
+  let at = 13 + table(bytes[10]!);
+  while (at < bytes.length && frames < upTo) {
+    const block = bytes[at];
+    if (block === 0x21) at += 2;
+    else if (block === 0x2c) {
+      frames++;
+      at += 10 + table(bytes[at + 9] ?? 0) + 1;
+    } else break;
+    while (at < bytes.length) {
+      const size = bytes[at]!;
+      at += 1 + size;
+      if (size === 0) break;
+    }
+  }
+  return frames;
+}
+
 /** The type a clip of `kind` is kept and played as, from what its bytes are. */
 export function movingType(kind: MovingKind, head: Uint8Array): string {
   if (kind === "gif") return "image/gif";
