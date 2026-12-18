@@ -1,24 +1,29 @@
 // Framing a scene: the page marks for each layout choice, the names a person reads, and the
 // contrast check for side crops that show the picture at the wallpaper's strength.
 import { describe, expect, it, vi } from "vitest";
-import { artStrength, sceneCover } from "../src/appearance/art-contrast.ts";
+import { artStrength, sceneCover, type ArtContrast } from "../src/appearance/art-contrast.ts";
 import { contrastOf, mix } from "../src/appearance/colour.ts";
 import { fills } from "../src/appearance/scene-cache.ts";
 import {
   changedLayout,
   DEFAULT_LAYOUT,
   framingOf,
-  adorned,
   INTERFACE_CHOICES,
   layoutNames,
   layoutValue,
   pictureUrl,
   SCENE_CHOICES,
   styleLayout,
+  type Framing,
 } from "../src/appearance/layout.ts";
 import { wallpaperColours, wallpaperContrast } from "../src/appearance/scene.ts";
 import { savedThemesText } from "../src/appearance/theme-file.ts";
-import { DEFAULT_LOOK, LAYOUT, themeSettings } from "../src/appearance/theme-settings.ts";
+import {
+  DEFAULT_LOOK,
+  LAYOUT,
+  themeSettings,
+  type Layout,
+} from "../src/appearance/theme-settings.ts";
 import { THEMES } from "../src/appearance/themes.ts";
 import { checkPixelsOverTheme } from "../src/appearance/wallpaper.ts";
 
@@ -292,60 +297,14 @@ describe("a drawn scene under any layout, Full included", () => {
   });
 });
 
-describe("light and weather over the scene", () => {
-  const full = { ...DEFAULT_LAYOUT, frame: "full" as const };
-  const black = new Uint8ClampedArray([0, 0, 0, 255]);
+describe("light and weather, beside the chat and never behind its text", () => {
+  const pixel = (hex: string) => {
+    const n = parseInt(hex.slice(1), 16);
+    return Uint8ClampedArray.of(n >> 16, (n >> 8) & 255, n & 255, 255);
+  };
 
-  it("counts only weather or light as drawn over the picture", () => {
-    expect(adorned(DEFAULT_LAYOUT)).toBe(false);
-    expect(adorned({ ...DEFAULT_LAYOUT, effect: "rain" })).toBe(true);
-    expect(adorned({ ...DEFAULT_LAYOUT, aura: "glints" })).toBe(true);
-    expect(adorned({ ...DEFAULT_LAYOUT, motion: "lively" })).toBe(false);
-  });
-
-  it("bounds light and weather wherever they are drawn: in the sides, over Full, a narrow or an empty chat", () => {
-    for (const depth of ["quiet", "balanced", "vivid"] as const)
-      for (const step of ["original", "quiet"] as const) {
-        const look = { ...DEFAULT_LOOK, depth };
-        const s = artStrength(look, step);
-        const haze =
-          step === "quiet" || depth === "quiet" ? 0.095 : depth === "vivid" ? 0.36 : 0.23;
-        const over = (beneath: number) => 1 - (1 - beneath) * (1 - s);
-        const empty = 1 - (1 - 0.64 * s) * (1 - 0.85 * s);
-        const sides = [over(haze), over(0.31 * s), over(0.47 * s)];
-        const fullDraws = [over(0.74 * s), over(0.47 * s)];
-        expect(sceneCover(look, step, "sides", false, true)).toBeCloseTo(Math.max(...sides), 9);
-        expect(sceneCover(look, step, "full", false, true)).toBeCloseTo(Math.max(...fullDraws), 9);
-        for (const framing of ["sides", "full"] as const) {
-          expect(sceneCover(look, step, framing, true, true)).toBeCloseTo(
-            Math.max(sceneCover(look, step, framing, false, true), over(empty)),
-            9,
-          );
-          // Never less than the picture alone.
-          expect(sceneCover(look, step, framing, true, true)).toBeGreaterThanOrEqual(
-            sceneCover(look, step, framing, true, false),
-          );
-        }
-      }
-  });
-
-  it("refuses weather framed Full that reads at the picture's 0.74 but not where the weather is drawn", () => {
-    const colours = ["#000000", "#000000", "#000000", "#7a7a7a"] as const;
-    const brightest = "#fffdff"; // the brightest channels of the weather's colours
-    const reply = (cover: number) =>
-      mix(mix(brightest, "#000000", 1 - cover), "#000000", fills.bubble);
-    // At Full's 0.74 × 0.87 the reply reads; at the weather's own cover it does not.
-    expect(contrastOf("#7a7a7a", reply(0.74 * 0.87))).toBeGreaterThanOrEqual(4.5);
-    expect(contrastOf("#7a7a7a", reply(1 - (1 - 0.74 * 0.87) * 0.13))).toBeLessThan(4.5);
-    expect(wallpaperContrast(black, "dark", colours, DEFAULT_LOOK, "full", false)).toMatchObject({
-      step: "original",
-    });
-    expect(wallpaperContrast(black, "dark", colours, DEFAULT_LOOK, "full", true)).not.toMatchObject(
-      { step: "original" },
-    );
-  });
-
-  it("checks text against the weather's and the light's colours over a dark scene", () => {
+  it("#3445: never counts them: they are drawn only beside the column, the message box and the header", () => {
+    // White weather over black art once pushed this reply down a step. It sits behind none now.
     const colours = [
       "#000000",
       "#000000",
@@ -355,21 +314,108 @@ describe("light and weather over the scene", () => {
       "#ffffff",
       "#00ff88",
     ] as const;
-    expect(wallpaperContrast(black, "dark", colours, DEFAULT_LOOK, "sides", false)).toMatchObject({
-      step: "original",
-    });
-    expect(wallpaperContrast(black, "dark", colours, DEFAULT_LOOK, "sides", true)).toMatchObject({
-      step: "quiet",
-    });
-    expect(framingOf(full)).toBe("full");
+    for (const framing of ["sides", "full"] as const)
+      expect(
+        wallpaperContrast(pixel("#000000"), "dark", colours, DEFAULT_LOOK, framing),
+      ).toMatchObject({ step: "original" });
+    const theme = { ...THEMES[0]!, id: "custom-1234567890abcdef" };
+    for (const effect of LAYOUT.effect)
+      for (const aura of LAYOUT.aura)
+        expect(
+          checkPixelsOverTheme(
+            { ...theme, layout: { ...DEFAULT_LAYOUT, effect, aura } },
+            pixel("#646464"),
+          ),
+        ).toBe("original");
   });
 
-  it("checks a local picture against the weather's colours too", () => {
-    const theme = { ...THEMES[0]!, id: "custom-1234567890abcdef" };
-    const grey = Uint8ClampedArray.of(100, 100, 100, 255);
-    expect(checkPixelsOverTheme({ ...theme, layout: DEFAULT_LAYOUT }, grey)).toBe("original");
-    expect(
-      checkPixelsOverTheme({ ...theme, layout: { ...DEFAULT_LAYOUT, effect: "snow" } }, grey),
-    ).not.toBe("original");
-  });
+  // The ten built-in scenes, each with the light or weather the plan proposes (Graphite stays still
+  // by ruling; its snow is here to show it would cost nothing either). Each bound is the scene's own
+  // drawing at 1440 as the check bounds it: channel by channel, its brightest in dark and darkest in
+  // light. Today none has a layout. With one the step is its framing's alone, proposal or not.
+  type Steps = readonly [bound: string, today: ArtContrast, sides: ArtContrast, full: ArtContrast];
+  const BUILT_INS: readonly [string, Partial<Layout>, dark: Steps, light: Steps][] = [
+    [
+      "clawtrate",
+      { aura: "glints" },
+      ["#fff6d5", "original", "original", "original"],
+      ["#113746", "original", "original", "original"],
+    ],
+    [
+      "sundown",
+      { aura: "lantern" },
+      ["#fff3c8", "original", "quiet", "quiet"],
+      ["#32243e", "original", "quiet", "original"],
+    ],
+    [
+      "downtown",
+      { effect: "rain" },
+      ["#fff38b", "original", "quiet", "quiet"],
+      ["#141234", "original", "quiet", "original"],
+    ],
+    [
+      "ocean",
+      { effect: "snow" },
+      ["#fff7fb", "quiet", "opaque", "quiet"],
+      ["#203c62", "original", "original", "original"],
+    ],
+    [
+      "iris",
+      { effect: "stars" },
+      ["#fff0fd", "quiet", "opaque", "quiet"],
+      ["#3a275e", "original", "original", "original"],
+    ],
+    [
+      "grove",
+      { effect: "pollen" },
+      ["#fff7cc", "original", "quiet", "quiet"],
+      ["#20463f", "original", "original", "original"],
+    ],
+    [
+      "blossom",
+      { effect: "petals" },
+      ["#fff4d1", "original", "quiet", "quiet"],
+      ["#502246", "original", "quiet", "original"],
+    ],
+    [
+      "ember",
+      { effect: "embers" },
+      ["#ffe59c", "original", "quiet", "quiet"],
+      ["#572327", "original", "original", "original"],
+    ],
+    [
+      "lagoon",
+      { aura: "glints" },
+      ["#fff8de", "quiet", "opaque", "quiet"],
+      ["#0d4255", "original", "original", "original"],
+    ],
+    [
+      "graphite",
+      { effect: "snow" },
+      ["#ffffff", "quiet", "quiet", "quiet"],
+      ["#2d3039", "original", "original", "original"],
+    ],
+  ];
+  for (const [id, proposal, dark, light] of BUILT_INS)
+    it(`#3445: keeps ${id}'s step in dark and light, with ${Object.values(proposal).join("")} or without`, () => {
+      const theme = THEMES.find((each) => each.id === id)!;
+      for (const [mode, [bound, ...steps]] of [
+        ["dark", dark],
+        ["light", light],
+      ] as const) {
+        const colours = wallpaperColours(theme, mode);
+        const step = (framing: Framing | null) =>
+          wallpaperContrast(pixel(bound), mode, colours, theme.look, framing).step;
+        expect([step(null), step("sides"), step("full")]).toEqual(steps);
+        for (const frame of ["wings", "full"] as const)
+          expect(
+            checkPixelsOverTheme(
+              { ...theme, layout: { ...DEFAULT_LAYOUT, frame, ...proposal } },
+              pixel(bound),
+            ),
+          ).toBe(
+            checkPixelsOverTheme({ ...theme, layout: { ...DEFAULT_LAYOUT, frame } }, pixel(bound)),
+          );
+      }
+    });
 });
