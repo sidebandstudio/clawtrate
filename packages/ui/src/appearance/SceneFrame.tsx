@@ -75,11 +75,14 @@ function Side({ side }: { side: "left" | "right" }) {
     <div className={"scene-side scene-" + side}>
       <i className="scene-portrait" />
       <i className="scene-ground" />
-      <i className="scene-light" />
-      <div className="scene-weather">
-        {PARTICLES.map((style, i) => (
-          <i key={i} style={style} />
-        ))}
+      {/* Masked away from the chat's column, message box and header: it moves only beside them. */}
+      <div className="scene-motion">
+        <i className="scene-light" />
+        <div className="scene-weather">
+          {PARTICLES.map((style, i) => (
+            <i key={i} style={style} />
+          ))}
+        </div>
       </div>
     </div>
   );
