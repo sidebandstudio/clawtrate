@@ -5643,7 +5643,12 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-arrange-sheet-ax5", "dark");
         await steps("engine-arrange-unhidden", [
-          tap("Unhide.*"),
+          // At this size Unhide is the menu's last row, below the screen: the menu scrolls to its
+          // end. Maestro counts a row the menu clips as visible, so no wait can tell when it's there.
+          ...Array.from({ length: 3 }, () => ({
+            swipe: { start: "50%,55%", end: "50%,25%", duration: 600 },
+          })),
+          tap(lit("Unhide, This device only")),
           waitGone({ id: "hidden-toggle" }, 10_000),
           // Back in the list, above where Hidden bots was.
           scrollTo(row!, "UP", LARGEST_TEXT_SCROLL_MS),
@@ -6764,6 +6769,10 @@ describe("the iOS app", () => {
       try {
         launch({ fresh: true, engine: true });
         await steps("engine-send-open", card());
+        await steps("engine-attach-menu", [tap({ id: "attach" }), waitFor("Files", 10_000)]);
+        await shoot("engine-attach-menu");
+        simctlOnce(["ui", env.device, "appearance", "dark"]);
+        await steps("engine-attach-menu-close", [closeMenu, waitGone("Files", 10_000)]);
         await steps("engine-send-picture", [
           ...fromFiles("garden"),
           // The row's name and size are its child's words.
@@ -7786,6 +7795,9 @@ describe("the iOS app", () => {
             notSee({ id: "reply-ellipsis" }),
             { longPressOn: { text: lit(ENGINE_LONG_END) } },
             waitFor("Reply", 10_000),
+          ]);
+          await shoot(`engine-profile-long-held-${tag}`, "dark");
+          await steps(`engine-profile-long-select-${tag}`, [
             // At the largest size the menu's last rows are below the screen: the menu scrolls.
             {
               repeat: {

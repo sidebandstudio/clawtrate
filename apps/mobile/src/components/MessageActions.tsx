@@ -790,7 +790,16 @@ function HeldBubble(props: Held) {
 
   return (
     <>
-      <HeldMenu context={context} style={{ alignSelf, maxWidth, backgroundColor, borderRadius }}>
+      <HeldMenu
+        context={context}
+        // A bot's words have no bubble: the radius only rounds the part of a long reply the menu lifts.
+        style={{
+          alignSelf,
+          maxWidth,
+          backgroundColor,
+          borderRadius: borderRadius ?? S["radius-lg"],
+        }}
+      >
         <Pressable
           testID={testID}
           style={inner}
