@@ -82,9 +82,13 @@ function call(id: string, startedAt: number, ended: Partial<TaskCall> = {}): Tas
   };
 }
 
-/** The words of the incomplete call's last reply, and how far the person heard them. */
-export const CUT_REPLY = "The oldest backups are from March. I can move them to the archive disk and";
-export const CUT_HEARD = CUT_REPLY.indexOf(" and") + 4;
+/**
+ * The incomplete call's last reply, kept whole, and how far the person heard it: its connection
+ * dropped mid-sentence, after "archive disk".
+ */
+export const CUT_REPLY =
+  "The oldest backups are from March. I can move them to the archive disk tonight, which frees about 300 GB.";
+export const CUT_HEARD = CUT_REPLY.indexOf(" tonight");
 
 /** The five calls and their messages, oldest first, ending `now`. */
 export function fixtureCalls(now: number): { calls: TaskCall[]; items: TranscriptItem[] } {
