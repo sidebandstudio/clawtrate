@@ -7,6 +7,8 @@ import { createElement, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NoticeLine } from "../src/appearance/AppearanceSection.tsx";
 import { NOTICE_MS, REFUSED_NOTICE_MS } from "../src/appearance/notice-time.ts";
+import { ThemePanelNotice } from "../src/appearance/ThemePanel.tsx";
+import { themePanel } from "../src/appearance/theme-panel.ts";
 import { runUndoOnOffer, undoOnOffer } from "../src/undo-shortcut.ts";
 import { useActionRunner, type RailNotice } from "../src/RailActions.tsx";
 import { RAIL_NOTICE_MS } from "../src/task-menu.ts";
@@ -82,7 +84,32 @@ const UNDO: RailNotice = {
   action: { label: "Undo", onSelect: () => {} },
 };
 
+/** The theme panel's notice in the sidebar, put up after mounting; none left from an earlier check. */
+function panelNotice(put: () => void): () => boolean {
+  const left = themePanel.get().notice;
+  if (left) themePanel.dismiss(left.at);
+  act(() => void create(createElement(ThemePanelNotice)));
+  act(put);
+  return () => themePanel.get().notice !== null;
+}
+
 const timers: Timer[] = [
+  {
+    name: "the theme panel's notice with Undo",
+    ms: RAIL_NOTICE_MS.action,
+    mount: () =>
+      panelNotice(() =>
+        themePanel.discard({ kind: "add" }, {
+          name: "Harbour",
+          changed: true,
+        } as Parameters<typeof themePanel.discard>[1]),
+      ),
+  },
+  {
+    name: "the theme panel's notice alone",
+    ms: RAIL_NOTICE_MS.alone,
+    mount: () => panelNotice(() => themePanel.tell("Saved Harbour.")),
+  },
   {
     name: "the sidebar's notice with Undo",
     ms: RAIL_NOTICE_MS.action,
