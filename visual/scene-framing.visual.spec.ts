@@ -854,7 +854,7 @@ test.describe("light and weather", () => {
     const shown = await area.screenshot();
     const hide = await page.addStyleTag({ content: ".scene-motion { visibility: hidden }" });
     const hidden = await area.screenshot();
-    await hide.evaluate((tag) => tag.remove());
+    await hide.evaluate((tag) => (tag as HTMLStyleElement).remove());
     const under = await page.evaluate(
       (covered) =>
         covered
