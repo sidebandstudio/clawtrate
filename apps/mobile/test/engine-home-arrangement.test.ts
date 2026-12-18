@@ -11,6 +11,7 @@ import { rowGesture, swipeRow } from "./row-gestures.ts";
 import { impactAsync, selectionAsync } from "expo-haptics";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bot } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
@@ -214,23 +215,23 @@ const where = (drawn: Drawn) => {
 const engineId = (chat: EngineChat) => chat.me.client.state.connection.gatewayId!;
 /** What this iPhone keeps for the engine, read again from its store. */
 const kept = (drawn: Drawn) => drawn.arrangements.get(engineId(drawn.chat));
-/** Touch and hold a bot's row: the sheet it opened. */
-async function hold(drawn: Drawn, id: string): Promise<Sheet> {
-  const before = native.sheets.length;
-  await act(async () => {
-    const target = one(drawn, id);
-    target.props.onPressIn?.({ nativeEvent: {} });
-    target.props.onLongPress?.({ nativeEvent: {} });
-  });
-  expect(native.sheets.length).toBe(before + 1);
-  return native.sheets.at(-1)!;
+/** Touch and hold a bot's row: the system's context menu it opened. */
+async function hold(drawn: Drawn, id: string): Promise<HeldMenuShown> {
+  const menu = heldMenu(one(drawn, id));
+  expect(menu).toBeDefined();
+  return menu!;
 }
-const choose = (sheet: Sheet, words: string) =>
-  act(async () => {
-    const index = sheet.options.options.indexOf(words);
-    expect(index, words).toBeGreaterThanOrEqual(0);
-    sheet.choose(index);
-  });
+const choose = (shown: HeldMenuShown | Sheet, words: string) =>
+  "titles" in shown
+    ? shown.choose(words)
+    : act(async () => {
+        const index = shown.options.options.indexOf(words);
+        expect(index, words).toBeGreaterThanOrEqual(0);
+        shown.choose(index);
+      });
+/** The rows a menu says are kept on this iPhone alone. */
+const deviceOnly = (menu: HeldMenuShown) =>
+  menu.menu.rows.filter((row) => row.subtitle === W.deviceOnly).map((row) => row.title);
 /** Nothing of the arrangement asked of the engine: no command and no frame. */
 function askedNothing(drawn: Drawn) {
   expect(drawn.chat.commands.filter((command) => command.type === "changeSidebar")).toEqual([]);
@@ -255,8 +256,7 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
   it("a bot's sheet offers Hide, Move and its section, said as this device's only, and never Pin", async () => {
     const drawn = await home(await engineWithBots());
     const sheet = await hold(drawn, "bot-otto");
-    expect(sheet.options.message).toBe(W.deviceOnly);
-    expect(sheet.options.options).toEqual([
+    expect(sheet.titles).toEqual([
       "New task",
       "Profile",
       "Move to…",
@@ -265,8 +265,8 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
       "Duplicate…",
       "Share…",
       "Hide from sidebar",
-      "Cancel",
     ]);
+    expect(deviceOnly(sheet)).toEqual(["Move to…", "Move down", "Hide from sidebar"]);
     // VoiceOver has the same choices, each saying where it is kept.
     expect(one(drawn, "bot-otto").props.accessibilityActions).toEqual([
       { name: "new", label: "New task" },
@@ -366,16 +366,15 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
     await press(toggle);
     expect(where(drawn)).toEqual({ pinned: [], rows: ["pip", "otto"] });
     const sheet = await hold(drawn, "bot-otto");
-    expect(sheet.options.options).toEqual([
+    expect(sheet.titles).toEqual([
       "New task",
       "Profile",
       "Copy link",
       "Duplicate…",
       "Share…",
       "Unhide",
-      "Cancel",
     ]);
-    expect(sheet.options.message).toBe(W.deviceOnly);
+    expect(deviceOnly(sheet)).toEqual(["Unhide"]);
     await press(one(drawn, "unhide-otto"));
     await settle(() => !has(drawn, "hidden-toggle"));
     expect(where(drawn)).toEqual({ pinned: [], rows: ["otto", "pip"] });

@@ -44,6 +44,7 @@ import {
 } from "@clawtrate/core";
 import {
   createContext,
+  memo,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -62,6 +63,7 @@ import {
   useStepHandover,
   type CardRef,
 } from "../cards/index.ts";
+import { scrollToMessage } from "../reading-line.ts";
 import { WithDrafts } from "../cards/DraftCard.tsx";
 import { fullDate } from "../format.ts";
 import { Markdown } from "../Markdown.tsx";
@@ -95,7 +97,6 @@ export type FeedRef =
   | {
       t: "text";
       text: string;
-      title?: string | undefined;
       messageId?: string | undefined;
       /** The bubble shows only the start of its words (#1257). */
       cut?: CutRef | undefined;
@@ -103,7 +104,7 @@ export type FeedRef =
       pictures?: ChatPicture[];
       /** The other files it carried, drawn under them (F-115). */
       files?: ChatFile[];
-      /** When the message that carried the files was sent, for the pane's "Sent by … at". */
+      /** The bubble's timestamp, also used by the pane for files it carried. */
       sentAt?: number | null;
     }
   | { t: "preamble"; preamble: Preamble }
@@ -391,7 +392,7 @@ function itemEntries(
           ref: {
             t: "text",
             text: block.text,
-            title: item.timestamp === null ? undefined : fullDate(item.timestamp),
+            sentAt: item.timestamp,
             messageId: block.messageId,
             cut: cutOf(item, i),
           },
@@ -1106,6 +1107,41 @@ function Bubble({
   );
 }
 
+// A new feed can carry the same text and attachments for hundreds of earlier replies.
+// Pass the fields separately so unchanged bubbles keep their Markdown and message tools.
+const HistoryBubble = memo(function HistoryBubble(ref: Extract<FeedRef, { t: "text" }>) {
+  const title = ref.sentAt == null ? undefined : fullDate(ref.sentAt);
+  return (
+    <MessageUnit
+      message={
+        ref.messageId
+          ? { messageId: ref.messageId, role: "assistant", text: ref.text, cut: ref.cut }
+          : null
+      }
+    >
+      {drawsDraftCard({ role: "assistant", text: ref.text, cut: ref.cut }) ? (
+        // Its drafts are cards between bubbles of the bot's own words.
+        <WithDrafts
+          text={ref.text}
+          messageId={ref.messageId ?? null}
+          bubble={(text, first) => (
+            <Bubble title={first ? title : undefined}>
+              <Markdown text={text} reply />
+            </Bubble>
+          )}
+        />
+      ) : (
+        <Bubble title={title}>
+          <CutMarkdown text={ref.text} cut={ref.cut} />
+        </Bubble>
+      )}
+      <CutNotice text={ref.text} cut={ref.cut} />
+      {ref.pictures && <BubblePictures pictures={ref.pictures} />}
+      {ref.files && <BubbleFiles files={ref.files} sentAt={ref.sentAt ?? null} />}
+    </MessageUnit>
+  );
+});
+
 function GroupView({
   group,
   revision,
@@ -1141,35 +1177,7 @@ function GroupView({
             </CardThoughtContext.Provider>
           );
         case "text":
-          return (
-            <MessageUnit
-              message={
-                ref.messageId
-                  ? { messageId: ref.messageId, role: "assistant", text: ref.text, cut: ref.cut }
-                  : null
-              }
-            >
-              {drawsDraftCard({ role: "assistant", text: ref.text, cut: ref.cut }) ? (
-                // Its drafts are cards between bubbles of the bot's own words.
-                <WithDrafts
-                  text={ref.text}
-                  messageId={ref.messageId ?? null}
-                  bubble={(text, first) => (
-                    <Bubble title={first ? ref.title : undefined}>
-                      <Markdown text={text} reply />
-                    </Bubble>
-                  )}
-                />
-              ) : (
-                <Bubble title={ref.title}>
-                  <CutMarkdown text={ref.text} cut={ref.cut} />
-                </Bubble>
-              )}
-              <CutNotice text={ref.text} cut={ref.cut} />
-              {ref.pictures && <BubblePictures pictures={ref.pictures} />}
-              {ref.files && <BubbleFiles files={ref.files} sentAt={ref.sentAt ?? null} />}
-            </MessageUnit>
-          );
+          return <HistoryBubble {...ref} />;
         case "preamble":
           return (
             <Bubble live={!ref.preamble.ended}>
@@ -1468,7 +1476,7 @@ export function showAction(callId: string, root: ParentNode = document): boolean
   openHolders(element);
   const fold = element.closest<HTMLDetailsElement>(".action[data-fold]");
   const line = fold && !fold.open ? fold : element;
-  line.scrollIntoView({ block: "nearest" });
+  scrollToMessage(line, "nearest");
   line.querySelector<HTMLElement>(":scope > summary")?.focus({ preventScroll: true });
   return true;
 }

@@ -70,16 +70,20 @@ const PARTICLES = Array.from(
     }) as CSSProperties,
 );
 
-function Side({ side }: { side: "left" | "right" }) {
+function Side({ side, picture }: { side: "left" | "right"; picture: CSSProperties }) {
   return (
     <div className={"scene-side scene-" + side}>
-      <i className="scene-portrait" />
-      <i className="scene-ground" />
-      <i className="scene-light" />
-      <div className="scene-weather">
-        {PARTICLES.map((style, i) => (
-          <i key={i} style={style} />
-        ))}
+      <i className="scene-middle" style={picture} />
+      <i className="scene-portrait" style={picture} />
+      <i className="scene-ground" style={picture} />
+      {/* Masked away from the chat's column, message box and header: it moves only beside them. */}
+      <div className="scene-motion">
+        <i className="scene-light" />
+        <div className="scene-weather">
+          {PARTICLES.map((style, i) => (
+            <i key={i} style={style} />
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -132,6 +136,9 @@ export const SceneFrame = memo(function SceneFrame({
     };
   }, [url, bridge]);
   if (!url) return null;
+  // Parse the data URL once per layer. Substituting it into the background shorthand
+  // alongside the changing crop makes the browser parse the whole picture on every move.
+  const image = { backgroundImage: url };
   return (
     <div
       ref={ref}
@@ -160,10 +167,12 @@ export const SceneFrame = memo(function SceneFrame({
           </feComponentTransfer>
         </filter>
       </svg>
-      <div className="scene-periphery" />
-      <div className="scene-horizon">{motion}</div>
-      <Side side="left" />
-      <Side side="right" />
+      <div className="scene-periphery" style={image} />
+      <div className="scene-horizon" style={motion ? undefined : image}>
+        {motion}
+      </div>
+      <Side side="left" picture={image} />
+      <Side side="right" picture={image} />
     </div>
   );
 });

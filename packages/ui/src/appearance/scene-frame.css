@@ -73,7 +73,7 @@
 /* Side crops narrow the column to keep them in view. Full keeps the app's own width. */
 :root[data-scene-frame]:not([data-scene-frame="full"])
   .conversation:has(> :is(.chat-landscape, .conversation-wallpaper) > .scene-frame)
-  :is(.transcript-inner, .composer-inner) {
+  :is(.transcript-inner, .composer-inner, .scene-frame) {
   --transcript-max: min(760px, max(500px, 74cqw));
 }
 
@@ -86,7 +86,7 @@
   inset: 0;
 }
 .scene-horizon {
-  background: var(--scene-picture) center top / 228% auto no-repeat;
+  background: center top / 228% auto no-repeat;
   opacity: var(--scene-haze);
   mask-image: linear-gradient(to bottom, #000, transparent 36%, transparent 73%, #000);
 }
@@ -114,7 +114,7 @@
   top: clamp(4cqh, calc(24cqh - var(--wing) * 0.45), 16cqh);
   bottom: auto;
   height: min(108cqh, calc(3.25 * var(--wing)));
-  background: var(--scene-picture) clamp(100%, var(--pos), 0px) center / auto 100% no-repeat;
+  background: clamp(100%, var(--pos), 0px) center / auto 100% no-repeat;
   transform: translateY(clamp(-26%, calc((40% - var(--scene-height)) * 0.72), 26%));
   mask-image: linear-gradient(180deg, transparent, #000 10%, #000 31%, #000c 41%, transparent 61%);
 }
@@ -129,7 +129,7 @@
   filter: var(--scene-water);
   top: auto;
   height: clamp(60cqh, calc(2.5 * var(--wing)), 88cqh);
-  background: var(--scene-picture) var(--leaf) bottom / auto 133% no-repeat;
+  background: var(--leaf) bottom / auto 133% no-repeat;
   mask-image: linear-gradient(0deg, #000 0 36%, #000d 48%, transparent 72%);
 }
 [data-scene-frame="left"] .scene-right :is(.scene-portrait, .scene-ground),
@@ -151,16 +151,20 @@
   :is(.scene-portrait, .scene-ground) {
   display: none;
 }
+.scene-middle,
+.scene-periphery {
+  display: none;
+}
 /* As a chat narrows its two crops get shorter. Carry the quiet middle of the same picture
    through the space between them. */
 @container scenery (min-width: 560px) and (max-aspect-ratio: 3/2) {
   :root[data-scene-shot="close"]:not([data-scene-frame="full"])
     .conversation:not(:has(.transcript-inner[data-empty]))
-    .scene-side::before {
-    content: "";
+    .scene-middle {
+    display: block;
     position: absolute;
     inset: 7% 0 2%;
-    background: var(--scene-picture) center center / auto 135% no-repeat;
+    background: center center / auto 135% no-repeat;
     mask-image: linear-gradient(transparent 6%, #000 31% 68%, transparent 95%);
     opacity: 0.5;
   }
@@ -290,10 +294,11 @@
 }
 @container scenery (max-aspect-ratio: 7/5) or (min-aspect-ratio: 9/5) {
   :root[data-scene-frame] .conversation:has(.transcript-inner[data-empty]) .scene-periphery {
+    display: block;
     position: absolute;
     inset: -36px;
     pointer-events: none;
-    background: var(--scene-picture) center / cover no-repeat;
+    background: center / cover no-repeat;
     filter: blur(24px);
     opacity: calc(var(--scene-strength) * 0.64);
   }
@@ -318,6 +323,32 @@
 :root[data-scene-motion="lively"] {
   --scene-pace: 0.5;
 }
+/* They move only beside the chat, never under its column, its message box or the controls and
+   strip across its top, so they never sit behind text and its contrast never counts them. The
+   column's own width and the frame's (the chat's) place the edge, so it follows the sidebar, the
+   work pane and the window. The edge stays 25 px from the column, so a scrollbar that takes up to
+   18 px (and moves the column half that) still leaves 16. With no room beside it, nothing moves. */
+@property --scene-clear {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+.scene-motion {
+  --scene-clear: max(0px, (100cqw - min(var(--transcript-max), 100cqw)) / 2 - 25px);
+  --scene-top: var(--header-height);
+  mask-image:
+    linear-gradient(
+      var(--flow),
+      #000 calc(var(--scene-clear) - 24px),
+      transparent var(--scene-clear)
+    ),
+    linear-gradient(transparent var(--scene-top), #000 calc(var(--scene-top) + 24px));
+  mask-composite: intersect;
+}
+.conversation[data-strip="true"] .scene-motion {
+  --scene-top: calc(var(--header-height) + var(--strip-band));
+}
+.scene-motion,
 .scene-light,
 .scene-weather {
   position: absolute;

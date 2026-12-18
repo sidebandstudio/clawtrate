@@ -65,10 +65,11 @@ export function ThemeColors({
   const query = filter.trim().toLowerCase();
   const rows = PAINT_TOKENS.map((row) => {
     const value = paintColor(paint[row.token]!);
-    const { line: source, chosen, reset } = describe(row);
+    const { line: source, derivedFrom, chosen, reset } = describe(row);
     return {
       row,
       source,
+      derivedFrom,
       value,
       chosen: chosen ?? value,
       reset: reset
@@ -80,6 +81,13 @@ export function ThemeColors({
       matches: [row.name, row.group, source].some((text) => text.toLowerCase().includes(query)),
     };
   });
+  // Follow worked-out rows only. For example, neutral messages follow Text
+  // only when Text itself comes from the two bases.
+  const derived = new Set<TokenName>(SIMPLE);
+  for (const key of derived)
+    for (const { row, derivedFrom } of rows)
+      if (derivedFrom.some((input) => input.token === key)) derived.add(row.token);
+  const chips = CHIPS.filter((key) => derived.has(key));
   const scrollToStart = () => {
     const body = tools.current?.parentElement;
     if (body) body.scrollTop = 0;
@@ -144,15 +152,19 @@ export function ThemeColors({
               );
             })}
           </div>
-          <p className="ap-dim">Worked out from these:</p>
-          <div className="tc-chips">
-            {CHIPS.map((key) => (
-              <span key={key}>
-                <i style={{ backgroundColor: paint[key] }} />
-                {paintToken(key)!.name}
-              </span>
-            ))}
-          </div>
+          {chips.length > 0 && (
+            <>
+              <p className="ap-dim">Worked out from these:</p>
+              <div className="tc-chips">
+                {chips.map((key) => (
+                  <span key={key}>
+                    <i style={{ backgroundColor: paint[key] }} />
+                    {paintToken(key)!.name}
+                  </span>
+                ))}
+              </div>
+            </>
+          )}
           {extraCount > 0 && (
             <p className="ap-dim">
               {extraCount} more {extraCount === 1 ? "color is" : "colors are"} set in Advanced.

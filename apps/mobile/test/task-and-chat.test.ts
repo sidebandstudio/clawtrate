@@ -24,6 +24,7 @@ import {
   type ReactElement,
 } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, plainBot, plainClient } from "./fixtures/plain-state.ts";
 import { run, said, task, transcript } from "./fixtures/run-model.ts";
@@ -503,14 +504,13 @@ const one = (drawn: Drawn, id: string) => {
   return found[0]!;
 };
 const settle = (check: () => boolean) => act(() => until(check));
-/** Touch and hold, as iOS reports it: the press-in, then the long press. */
-const hold = (node: ReactTestInstance) =>
-  act(async () => {
-    node.props.onPressIn?.({ nativeEvent: {} });
-    node.props.onLongPress?.({ nativeEvent: {} });
-  });
-const choose = (sheet: Sheet, words: string) =>
-  act(async () => sheet.choose(sheet.options.options.indexOf(words)));
+/** Touch and hold: the system's context menu it opens. */
+const hold = async (node: ReactTestInstance) => {
+  const menu = heldMenu(node);
+  expect(menu).toBeDefined();
+  return menu!;
+};
+const choose = (menu: HeldMenuShown, words: string) => menu.choose(words);
 const answer = (words: string) =>
   act(async () => native.alerts.at(-1)!.buttons.find((each) => each.text === words)!.onPress!());
 /** The question card's answer so far, where the chat's draft is kept. */
@@ -600,6 +600,135 @@ it("Recent waits for its saved row to arrive before asking the list to reach it"
   } finally {
     client.stop();
   }
+});
+
+/** The list's keys, in order, and each row's cell in the test's list, laid out at `y` with `height`. */
+function layRows(drawn: Drawn, boxes: Record<string, [y: number, height: number]>) {
+  const view = one(drawn, "transcript");
+  const keys = (view.props.data as unknown[]).map(
+    view.props.keyExtractor as (row: unknown) => string,
+  );
+  // The list's header, then a cell for each row.
+  const cells = view.children.slice(1) as ReactTestInstance[];
+  for (const [key, [y, height]] of Object.entries(boxes))
+    cells[keys.indexOf(key)]!.props.onLayout({
+      nativeEvent: { layout: { x: 0, y, width: 358, height } },
+    });
+}
+/** The list's header, around the loading view or above the conversation. */
+const layHeader = (drawn: Drawn, height: number) =>
+  (one(drawn, "transcript").children[0] as ReactTestInstance).props.onLayout({
+    nativeEvent: { layout: { x: 0, y: 0, width: 358, height } },
+  });
+const reportScroll = (drawn: Drawn, y: number, content: number, view = 700) =>
+  one(drawn, "transcript").props.onScroll({
+    nativeEvent: {
+      contentOffset: { y },
+      contentSize: { height: content },
+      layoutMeasurement: { height: view },
+    },
+  });
+
+describe("#3400: Recent opens a long task where the reader left it", () => {
+  const BOT = "bot:b1:t0";
+  it.each([
+    { name: "the start", saved: { key: "transcript-start", into: 0, height: 0 }, row: 48, to: 0 },
+    { name: "a middle message", saved: { key: BOT, into: 12, height: 48 }, row: 48, to: 912 },
+    {
+      name: "part of a long paragraph",
+      saved: { key: BOT, into: 120, height: 400 },
+      row: 800,
+      to: 1140,
+    },
+  ])(
+    "#3400: keeps $name once the conversation replaces the loading view",
+    async ({ saved, row, to }) => {
+      const { client } = await phone({ empty: true });
+      try {
+        const drawn = await draw(client, null, new Map([[KEY, saved]]));
+        const view = () => one(drawn, "transcript");
+        scroll.scrollTo.mockClear();
+        scroll.scrollToEnd.mockClear();
+        await act(async () => {
+          view().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+          one(drawn, "transcript-start").props.onLayout({
+            nativeEvent: { layout: { x: 0, y: 0, width: 358, height: 8 } },
+          });
+          layHeader(drawn, 224);
+          view().props.onContentSizeChange(390, 256);
+          reportScroll(drawn, 0, 256);
+        });
+        // The loading view isn't the conversation: the list doesn't follow its end meanwhile.
+        expect(view().props.maintainScrollAtEnd).toBe(false);
+        await act(async () => client.transcript(KEY, (now) => ({ ...now, items: HISTORY })));
+        expect(view().props.data.map(view().props.keyExtractor)).toContain(BOT);
+        // The list lays the conversation out over several frames, and reports offset 0 meanwhile.
+        await act(async () => {
+          view().props.onContentSizeChange(390, 455);
+          reportScroll(drawn, 0, 455);
+        });
+        expect(view().props.maintainScrollAtEnd).toBe(false);
+        await act(async () => {
+          layRows(drawn, { "user:u1": [16, 40], [BOT]: [900, row] });
+          view().props.onContentSizeChange(390, 2074);
+        });
+        // Still the loading view's header: no place is kept against it.
+        expect(scroll.scrollTo).not.toHaveBeenCalled();
+        await act(async () => {
+          layHeader(drawn, 8);
+          // The check waits two frames for the list's own move.
+          await new Promise<void>((done) => setTimeout(done, 10));
+        });
+        await act(async () => reportScroll(drawn, to, 2074));
+        expect(scroll.scrollTo.mock.calls.map(([at]) => at.y)).toEqual(to ? [to] : []);
+        expect(view().props.maintainScrollAtEnd).toBe(true);
+        expect(view().props.keyboardLiftBehavior).toBe("never");
+        expect(all(drawn, "jump-to-latest")).toHaveLength(1);
+        await act(async () => view().props.onContentSizeChange(390, 2200));
+        expect(scroll.scrollTo).toHaveBeenCalledTimes(to ? 1 : 0);
+        expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+      } finally {
+        client.stop();
+      }
+    },
+  );
+
+  it("#3400: a drag before the conversation arrives leaves the reader where they are", async () => {
+    const { client } = await phone({ empty: true });
+    try {
+      const drawn = await draw(client, null, new Map([[KEY, { key: BOT, into: 12, height: 48 }]]));
+      const view = () => one(drawn, "transcript");
+      scroll.scrollTo.mockClear();
+      scroll.scrollToKey.mockClear();
+      await act(async () => {
+        view().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+        view().props.onContentSizeChange(390, 256);
+        view().props.onScrollBeginDrag();
+      });
+      expect(view().props.maintainScrollAtEnd).toBe(true);
+      await act(async () => client.transcript(KEY, (now) => ({ ...now, items: HISTORY })));
+      await act(async () => {
+        layRows(drawn, { [BOT]: [900, 48] });
+        view().props.onContentSizeChange(390, 2074);
+      });
+      expect(scroll.scrollTo).not.toHaveBeenCalled();
+      expect(scroll.scrollToKey).not.toHaveBeenCalled();
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("#3400: a task with no saved place still opens at its latest message", async () => {
+    const { client } = await phone();
+    try {
+      const drawn = await draw(client, null, new Map());
+      const view = () => one(drawn, "transcript");
+      expect(view().props.initialScrollAtEnd).toBe(true);
+      expect(view().props.maintainScrollAtEnd).toBe(true);
+    } finally {
+      client.stop();
+    }
+  });
 });
 
 it("#3273: Jump to latest shows when the keyboard covers 240 points of a short transcript", async () => {
@@ -843,6 +972,94 @@ describe("#2284: a task with history before its latest page", () => {
     },
   );
 
+  it.each(["the viewport", "the content"])(
+    "#3400: a short first page reads the page before it when %s reports first",
+    async (first) => {
+      const page = Promise.withResolvers<void>();
+      const { client, sent } = await phone({ earlier: page.promise });
+      try {
+        const drawn = await draw(client);
+        const view = () => one(drawn, "transcript");
+        await act(async () => {
+          const viewport = () =>
+            view().props.onLayout({ nativeEvent: { layout: { width: 390, height: 600 } } });
+          const content = () => view().props.onContentSizeChange(390, 510);
+          if (first === "the viewport") {
+            viewport();
+            content();
+          } else {
+            content();
+            viewport();
+          }
+        });
+        expect(sent("loadEarlier")).toHaveLength(1);
+        await act(async () => view().props.onContentSizeChange(390, 520));
+        expect(sent("loadEarlier")).toHaveLength(1);
+        page.resolve();
+        await settle(() => words(client)[0] === "Pack the tent");
+      } finally {
+        client.stop();
+      }
+    },
+  );
+
+  it("#3400: an earlier page keeps the message being read at its place on screen", async () => {
+    const page = Promise.withResolvers<void>();
+    const { client, sent } = await phone({ earlier: page.promise });
+    try {
+      client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+      client.transcript(KEY, (now) => ({
+        ...now,
+        items: [{ ...HISTORY[0]!, timestamp: 2 }, HISTORY[1]!],
+      }));
+      const drawn = await draw(client);
+      const view = () => one(drawn, "transcript");
+      const header = (height: number) =>
+        one(drawn, "transcript-start").parent!.props.onLayout({
+          nativeEvent: { layout: { width: 390, height } },
+        });
+      const keys = () =>
+        (view().props.data as unknown[]).map(view().props.keyExtractor as (row: unknown) => string);
+      await act(async () => {
+        view().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+        view().props.onContentSizeChange(390, 1540);
+        header(8);
+      });
+      await act(async () => {
+        view().props.onScrollBeginDrag();
+        reportScroll(drawn, 0, 1540);
+      });
+      expect(sent("loadEarlier")).toHaveLength(1);
+      // The loading line shows above the first stamp, the message being read below it.
+      header(27);
+      const [stamp, message, reply] = keys();
+      expect(stamp).toMatch(/^stamp:/);
+      layRows(drawn, { [stamp!]: [27, 31], [message!]: [62, 40], [reply!]: [106, 60] });
+      await act(async () => reportScroll(drawn, 0, 1540));
+      scroll.setVisibleContentAnchorOffset.mockClear();
+      await act(async () => {
+        page.resolve();
+        await page.promise;
+      });
+      await settle(() => words(client)[0] === "Pack the tent");
+      // As the list lays the page out: the loading line goes, the list moves the reader by the
+      // rows above, and the message's margin grows as its stamp moves to the page's top.
+      await act(async () => {
+        header(8);
+        reportScroll(drawn, 513, 2050);
+        layRows(drawn, { [message!]: [565, 40] });
+        view().props.onContentSizeChange(390, 2050);
+      });
+      await act(() => new Promise((done) => setTimeout(done, 20)));
+      // 565 - 513 puts it at 52 on screen, 10 points above the 62 it was read at.
+      expect(
+        scroll.setVisibleContentAnchorOffset.mock.calls.map(([change]) => change(100)),
+      ).toEqual([90]);
+    } finally {
+      client.stop();
+    }
+  });
+
   it("reads it with no scroll when the end the task opens at is near the top", async () => {
     const page = Promise.withResolvers<void>();
     const { client, sent } = await phone({ earlier: page.promise });
@@ -992,18 +1209,14 @@ describe("a task deleted while its chat is open beside the list", () => {
     const { client, sent } = await phone({ archived: () => step.promise });
     const drawn = await draw(client);
     // Delete from the list; while its first step is on its way, a message's sheet opens.
-    await hold(one(drawn, `task-${KEY}`));
-    await choose(native.sheets.at(-1)!, "Delete…");
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
     await answer("Delete");
     await settle(() => sent("deleteTask").length === 1);
-    await hold(one(drawn, "turn-bot"));
-    const messageSheet = native.sheets.at(-1)!;
-    expect(messageSheet.options.options).toContain("Copy");
-    expect(native.dismissed).toBe(0);
+    const messageSheet = await hold(one(drawn, "turn-bot"));
+    expect(messageSheet.titles).toContain("Copy");
     expect(all(drawn, "transcript")).toHaveLength(1);
     step.resolve();
     await settle(() => all(drawn, "transcript").length === 0);
-    expect(native.dismissed).toBe(1);
     await settle(() => native.announced.includes("Deleted Saturday."));
     await choose(messageSheet, "Copy");
     expect(native.copied).toEqual([]);
@@ -1017,8 +1230,7 @@ describe("a task deleted while its chat is open beside the list", () => {
       },
     });
     const drawn = await draw(client);
-    await hold(one(drawn, `task-${KEY}`));
-    await choose(native.sheets.at(-1)!, "Delete…");
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
     await answer("Delete");
     await settle(() => all(drawn, "task-notice-text").length === 1);
     expect(all(drawn, "transcript")).toHaveLength(1);
@@ -1038,15 +1250,13 @@ describe("a task deleted while its chat is open beside the list", () => {
     // Back to the list: the card is gone from the screen, its answer so far is kept.
     await drawn.closeChat();
     expect(entryOf(drawn, client).choices).not.toEqual({});
-    await hold(one(drawn, `task-${KEY}`));
-    await choose(native.sheets.at(-1)!, "Delete…");
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
     await answer("Delete");
     await settle(() => all(drawn, "task-notice-text").length === 1);
     expect(entryOf(drawn, client).choices).not.toEqual({});
     refuse = false;
     await act(async () => one(drawn, "task-notice-dismiss").props.onPress({ nativeEvent: {} }));
-    await hold(one(drawn, `task-${KEY}`));
-    await choose(native.sheets.at(-1)!, "Delete…");
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
     await answer("Delete");
     await settle(() => native.announced.includes("Deleted Saturday."));
     expect(entryOf(drawn, client).choices).toEqual({});
@@ -1057,20 +1267,14 @@ describe("a task deleted while its chat is open beside the list", () => {
   });
 });
 
-describe("the list's sheet and the chat's share the system's one sheet", () => {
-  it("a newer sheet takes the older one's place, and the chat putting its own away never closes the list's", async () => {
+describe("the list's menus and the chat's", () => {
+  it("#3417: a message's menu does nothing once its chat has gone, and the list's beside it still acts", async () => {
     const { client, sent } = await phone();
     const drawn = await draw(client);
-    // The chat's sheet, then the list's in its place.
-    await hold(one(drawn, "turn-bot"));
-    const messageSheet = native.sheets.at(-1)!;
-    await hold(one(drawn, `task-${BACKUPS}`));
-    const taskSheet = native.sheets.at(-1)!;
-    expect(taskSheet.options.title).toBe("Backups");
-    expect(native.dismissed).toBe(1);
-    // The chat goes, which puts its own sheet away: the list's stays, and still acts.
+    const messageSheet = await hold(one(drawn, "turn-bot"));
+    const taskSheet = await hold(one(drawn, `task-${BACKUPS}`));
+    expect(taskSheet.menu.title).toBe("Backups");
     await drawn.closeChat();
-    expect(native.dismissed).toBe(1);
     await choose(messageSheet, "Copy");
     expect(native.copied).toEqual([]);
     await choose(taskSheet, "Archive");
@@ -1107,12 +1311,10 @@ const file = (name: string) => ({
   bytes: 12,
 });
 const picked = (name: string): Picked => ({ status: "picked", files: [file(name)] });
-/** "+" in the chat's composer, then Files in its sheet. */
+/** "+" in the chat's composer, then Files in its menu. */
 async function attach(drawn: Drawn) {
-  await act(async () => one(drawn, "attach").props.onPress({ nativeEvent: {} }));
-  const sheet = native.sheets.at(-1)!;
   await act(async () => {
-    sheet.choose(2);
+    one(drawn, "attach").props.onChoose({ nativeEvent: { id: "attach:files", offer: 0 } });
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   });
 }
@@ -1133,8 +1335,7 @@ describe("a deleted task's chosen files (#53, #56)", () => {
     drawn.picks.wait = late.promise;
     drawn.picks.next = picked("late.txt");
     await attach(drawn);
-    await hold(one(drawn, `task-${KEY}`));
-    await choose(native.sheets.at(-1)!, "Delete…");
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
     await answer("Delete");
     await settle(() => native.announced.includes("Deleted Saturday."));
     expect(drawn.runtime.attached.get(place)).toEqual([]);
@@ -1157,30 +1358,11 @@ describe("a deleted task's chosen files (#53, #56)", () => {
     const place = draftKey(gatewayStamp(client.state.connection), KEY);
     drawn.picks.next = picked("route.txt");
     await attach(drawn);
-    await hold(one(drawn, `task-${KEY}`));
-    await choose(native.sheets.at(-1)!, "Delete…");
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
     await answer("Delete");
     await settle(() => all(drawn, "task-notice-text").length === 1);
     expect(drawn.runtime.attached.get(place).map((chip) => chip.name)).toEqual(["route.txt"]);
     expect(drawn.picks.removed).toEqual([]);
-    client.stop();
-  });
-
-  it("\"+\"'s sheet shares the one sheet: the list's takes its place, and leaving the chat doesn't close the list's", async () => {
-    const { client, sent } = await phone();
-    const drawn = await draw(client);
-    await act(async () => one(drawn, "attach").props.onPress({ nativeEvent: {} }));
-    const plus = native.sheets.at(-1)!;
-    await hold(one(drawn, `task-${BACKUPS}`));
-    const taskSheet = native.sheets.at(-1)!;
-    expect(native.dismissed).toBe(1);
-    await drawn.closeChat();
-    expect(native.dismissed).toBe(1);
-    // The sheet "+" opened was put away: its choice opens no picker.
-    await act(async () => plus.choose(2));
-    expect(drawn.picks.opened).toBe(0);
-    await choose(taskSheet, "Archive");
-    await settle(() => sent("archiveTask").length === 1);
     client.stop();
   });
 

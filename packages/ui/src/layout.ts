@@ -9,17 +9,30 @@ export const ONE_PANE_BELOW = 688;
 /** At this width of `.main-pane` and above, Work docks (app.css: `@container main (min-width: 960px)`). */
 export const DOCK_FROM = 960;
 
-/** The content width of an element, kept current with a ResizeObserver. */
-export function useElementWidth(ref: RefObject<HTMLElement | null>): number | null {
-  const [width, setWidth] = useState<number | null>(null);
+/** Observe only the part of a width the caller uses. A drag within a layout
+ * shouldn't render the whole shell for every pixel the divider travels. */
+function useWidthValue<T>(ref: RefObject<HTMLElement | null>, select: (width: number) => T) {
+  const [value, setValue] = useState<T | null>(null);
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) setWidth(entry.contentRect.width);
+      if (entry) setValue(select(entry.contentRect.width));
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [ref]);
-  return width;
+  }, [ref, select]);
+  return value;
+}
+
+const pixels = (width: number) => width;
+const mainLayout = (width: number) =>
+  width < 520 ? "narrow" : width < DOCK_FROM ? "drawer" : "docked";
+
+export function useElementWidth(ref: RefObject<HTMLElement | null>): number | null {
+  return useWidthValue(ref, pixels);
+}
+
+export function useMainLayout(ref: RefObject<HTMLElement | null>) {
+  return useWidthValue(ref, mainLayout);
 }
