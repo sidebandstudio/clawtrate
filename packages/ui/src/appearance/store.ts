@@ -173,7 +173,7 @@ const COLOUR_NAMES = ["background", "sidebar", "accent", "messages", "text", "se
 const builtIn = (id: string) => THEMES.find((theme) => theme.id === id);
 
 /** A copy's name, as Duplicate gives one: "NAME copy", within the name limit. */
-const copyStem = (name: string) =>
+export const copyStem = (name: string) =>
   `${[...name]
     .slice(0, NAME_LIMIT - 5)
     .join("")
@@ -947,7 +947,8 @@ export function createAppearanceStore(host: AppearanceHost) {
       for (const listener of listeners) listener();
       return true;
     }
-    return change(result, { undo: true });
+    // Removing a gallery-only design leaves the current draft painted.
+    return change(result, choiceChanged(at, result) ? { undo: true } : { gallery: true });
   }
 
   return {
@@ -1157,13 +1158,13 @@ export function createAppearanceStore(host: AppearanceHost) {
     reversalRevision: () => reversalRevision,
     /** A refinement can be undone back to this version. An edit in another window ends
      * the original Undo permanently, even if it later puts the same colors back. */
-    savedVersion(theme: Theme) {
+    savedVersion(theme: Theme, trackSelection = true) {
       const choice = choiceElsewhere;
       const mark = elsewhere.get(theme.id);
       const record = recordOf(theme);
       return (sync = false) => {
         if (sync) follow(STAMP_KEY);
-        if (theme.wallpaper && choice !== choiceElsewhere) return false;
+        if (trackSelection && theme.wallpaper && choice !== choiceElsewhere) return false;
         if (elsewhere.get(theme.id) !== mark) return false;
         const current = read().saved.find((each) => each.id === theme.id);
         return current === theme || (current !== undefined && recordOf(current) === record);
