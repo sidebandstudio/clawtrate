@@ -1437,7 +1437,8 @@ export function Shell({
         });
       }
       // With reduced motion the ring stays until the next scroll or key.
-      const clear = () => {
+      const clear = (event: Event) => {
+        if (event.type === "keydown" && document.documentElement.dataset.inspect) return;
         for (const bubble of bubbles) bubble.classList.remove("search-hit");
         window.removeEventListener("keydown", clear, true);
         mainRef.current?.querySelector(".transcript")?.removeEventListener("wheel", clear);

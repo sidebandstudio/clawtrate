@@ -187,7 +187,7 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
     mask: {
       reason: "An alpha mask: only its opacity is used, and it is never painted.",
       literals: {
-        "#000": 16,
+        "#000": 17,
         "#0008": 2,
       },
     },

@@ -3,9 +3,11 @@
 // the bot its token stands for, stores the brief. Every source is checked there, in the commit
 // that stores it: one the run was handed, still held, and still one the brief may read.
 import { isClosedTo } from "../bots/bot.ts";
+import { clockTime, lineZone } from "../checkins/commands.ts";
 import type { Decider, Payload, StateView } from "../types.ts";
 import {
   BRIEF_SECTIONS,
+  endOfDay,
   MAX_BRIEF_LISTED,
   NOT_A_BRIEF_RUN,
   oneLine,
@@ -43,6 +45,7 @@ const WORDS: Record<GivenSource["kind"], string> = {
   message: "message",
   request: "question",
   file: "file",
+  routine: "routine",
 };
 const STALE_RUN = "That run is over: a brief is published only from the run it was handed to.";
 
@@ -71,6 +74,7 @@ const NOT_READ: Record<GivenSource["kind"], string> = {
   message: "This brief reads no messages: only overnight work has them.",
   request: "This brief reads no questions.",
   file: "This brief reads no files: only overnight work has them.",
+  routine: "This brief reads no routines.",
 };
 /** One refusal for a source that is missing and one of a bot closed to the brief's bot alike. */
 const NOT_HELD: Record<GivenSource["kind"], (id: string) => string> = {
@@ -78,8 +82,11 @@ const NOT_HELD: Record<GivenSource["kind"], (id: string) => string> = {
   message: (id) => `No message ${id} is one this brief may read.`,
   request: (id) => `No question ${id} is one this brief may read.`,
   file: (id) => `No file ${id} is one this brief may read.`,
+  routine: (id) => `No routine ${id} is one this brief may read.`,
 };
 const NOT_WAITING = (id: string) => `The question ${id} no longer waits on the person.`;
+const PAUSED = (id: string) => `The routine ${id} is paused.`;
+const NOT_DUE = (id: string) => `The routine ${id} is no longer due today.`;
 
 /** Which kinds a routine must read for a source of each kind. */
 const READ_BY: Record<GivenSource["kind"], readonly string[]> = {
@@ -87,6 +94,7 @@ const READ_BY: Record<GivenSource["kind"], readonly string[]> = {
   message: ["overnight"],
   request: ["questions"],
   file: ["overnight"],
+  routine: ["routines"],
 };
 
 /** How a brief is checked: its bot, what its routine reads now, and what its run was handed. */
@@ -96,6 +104,8 @@ interface Checking {
   handed: ReadonlyMap<string, HandedSource>;
   /** A source as given, its short id (for an id too long for a tool) mapped back to its own. */
   real(given: GivenSource): GivenSource;
+  /** The run's day: a routine is due when its next run is after `from` and before `to`. */
+  today: { from: number; to: number };
 }
 
 /**
@@ -104,7 +114,7 @@ interface Checking {
  */
 function sourceOf(
   state: StateView,
-  { briefBot, reads, handed, real }: Checking,
+  { briefBot, reads, handed, real, today }: Checking,
   shown: GivenSource,
 ): BriefSource | string {
   if (!READ_BY[shown.kind].some((kind) => reads.has(kind))) return NOT_READ[shown.kind];
@@ -112,13 +122,15 @@ function sourceOf(
   const was = handed.get(sourceKey(given));
   if (was === undefined) return NOT_HANDED(given);
   if (given.kind === "task" && !taskStillRead(was, reads)) return LIST_NOT_READ(given.id);
+  const openBot = (botId: string): boolean => {
+    const bot = state.bot(botId);
+    if (bot === undefined || bot.status === "removed") return false;
+    return bot.id === briefBot || !isClosedTo(bot.closedTo, briefBot);
+  };
   const open = (taskId: string | undefined): { taskId: string; botId: string } | undefined => {
     const task = taskId === undefined ? undefined : state.task(taskId);
-    const bot = task === undefined ? undefined : state.bot(task.botId);
-    if (task === undefined || task.archivedAt !== null) return undefined;
-    if (bot === undefined || bot.status === "removed") return undefined;
-    if (bot.id !== briefBot && isClosedTo(bot.closedTo, briefBot)) return undefined;
-    return { taskId: task.id, botId: bot.id };
+    if (task === undefined || task.archivedAt !== null || !openBot(task.botId)) return undefined;
+    return { taskId: task.id, botId: task.botId };
   };
   const refused = NOT_HELD[given.kind](given.id);
   switch (given.kind) {
@@ -142,6 +154,24 @@ function sourceOf(
       const file = state.storedFile(given.id);
       const at = file?.messageId == null ? undefined : open(file.taskId);
       return at === undefined ? refused : { kind: "file", fileId: given.id, ...at };
+    }
+    case "routine": {
+      // Deleted (`checkIn` holds none waiting for Undo) or of a bot removed or closed since.
+      const routine = state.checkIn(given.id);
+      if (routine === undefined || !openBot(routine.botId)) return refused;
+      if (!routine.enabled && routine.pausedReason !== null) return PAUSED(given.id);
+      // Still due today: its next run, as the record holds it now, inside the run's day.
+      const next = routine.enabled ? routine.nextRunAt : null;
+      if (next !== null && next > today.from && next < today.to) {
+        return { kind: "routine", checkInId: routine.id, botId: routine.botId, at: next };
+      }
+      // Or it has run at the time it was handed as due (its run kept at that slot, which only
+      // comes once that time has passed), even if that left it off, as a one-time routine is:
+      // cited at that time. One moved before then never ran then.
+      if (was.at !== undefined && state.ranAt(routine.id, was.at)) {
+        return { kind: "routine", checkInId: routine.id, botId: routine.botId, at: was.at };
+      }
+      return NOT_DUE(given.id);
     }
   }
 }
@@ -205,27 +235,38 @@ const joined = (parts: string[]) =>
 
 /**
  * What a brief read, in words, from its summary alone and never more than its run was handed:
- * "Read 3 bots' work since the last brief: 12 tasks, 2 questions waiting, 1 approval waiting and
- * 1 failed task." A part that is zero is left out; with every part zero, "Read nothing."
+ * "Read 3 bots' work since the last brief: 12 tasks, 2 questions waiting, 1 approval waiting,
+ * 1 failed task and 2 routines due today." A part that is zero is left out; the routines, which
+ * look ahead, come last, and alone they are "Read 2 routines due today."; with every part zero,
+ * "Read nothing."
  */
 export function readLine(read: BriefSummary): string {
   const part = (count: BriefCount | undefined, one: string, many: string) =>
     count === undefined || count.total === 0 ? undefined : counted(count, one, many);
+  const routines = part(read.routines, "routine due today", "routines due today");
   const parts = [
     part(read.overnight, "task", "tasks"),
     part(read.questions, "question waiting", "questions waiting"),
     part(read.approvals, "approval waiting", "approvals waiting"),
     part(read.failed, "failed task", "failed tasks"),
   ].filter((each) => each !== undefined);
-  if (parts.length === 0) return "Read nothing.";
+  if (parts.length === 0) return routines === undefined ? "Read nothing." : `Read ${routines}.`;
   const whose = read.bots === 1 ? "1 bot's" : `${read.bots} bots'`;
-  return `Read ${whose} work since the last brief: ${joined(parts)}.`;
+  const all = routines === undefined ? parts : [...parts, routines];
+  return `Read ${whose} work since the last brief: ${joined(all)}.`;
 }
 
-/** How a source is named in a brief's text, by what the record holds now. */
-function sourceLine(state: StateView, source: BriefSource): string {
+/**
+ * How a source is named in a brief's text, by what the record holds now; a routine's time in
+ * `timeZone`, the brief's.
+ */
+function sourceLine(state: StateView, source: BriefSource, timeZone: string): string {
   const quoted = (value: string) => `“${oneLine(value)}”`;
   const bot = oneLine(state.bot(source.botId)?.name ?? "A bot");
+  if (source.kind === "routine") {
+    const name = quoted(state.checkIn(source.checkInId)?.name ?? "");
+    return `${bot}'s routine ${name}, due ${clockTime(source.at, timeZone)}`;
+  }
   const task = quoted(state.task(source.taskId)?.title ?? "");
   switch (source.kind) {
     case "task":
@@ -243,10 +284,10 @@ function sourceLine(state: StateView, source: BriefSource): string {
 
 /**
  * A brief as a complete, readable markdown reply: its title, each section's rows with the numbers
- * of their sources, what it read, and the sources as numbered notes at the end. An app that reads
- * no `brief` shows this.
+ * of their sources, what it read, and the sources as numbered notes at the end, times in
+ * `timeZone`, the brief's. An app that reads no `brief` shows this.
  */
-export function briefText(state: StateView, brief: Brief): string {
+export function briefText(state: StateView, brief: Brief, timeZone: string): string {
   // Numbered by what each source is, its kind and id (and turn, for a question), never by how it
   // reads: two tasks of one name are two notes, and one cited twice keeps its number.
   const notes: string[] = [];
@@ -261,12 +302,14 @@ export function briefText(state: StateView, brief: Brief): string {
               ? source.taskId
               : source.kind === "message"
                 ? source.messageId
-                : source.fileId,
+                : source.kind === "file"
+                  ? source.fileId
+                  : source.checkInId,
           ],
     );
     const known = numbers.get(key);
     if (known !== undefined) return known;
-    notes.push(sourceLine(state, source));
+    notes.push(sourceLine(state, source, timeZone));
     numbers.set(key, notes.length);
     return notes.length;
   };
@@ -290,24 +333,30 @@ export function briefText(state: StateView, brief: Brief): string {
 }
 
 const NOTHING = { events: [], effects: [] };
-const KINDS: readonly string[] = ["task", "message", "request", "file"];
+const KINDS: readonly string[] = ["task", "message", "request", "file", "routine"];
 const LISTS: readonly string[] = ["overnight", "tasks"];
-/** A run is handed at most this many sources: each kind's entries, a task's reply and files. */
-const MAX_HANDED = MAX_BRIEF_LISTED * (2 + 3) + 2 * MAX_BRIEF_LISTED;
+/**
+ * A run is handed at most this many sources: each overnight task with its reply and files, each
+ * question, each task that needs the person and each routine.
+ */
+const MAX_HANDED = MAX_BRIEF_LISTED * (2 + 3) + 3 * MAX_BRIEF_LISTED;
 
 /** `value` as a hand-off's sources, or undefined when it is not one. */
 function handedOf(value: unknown): HandedSource[] | undefined {
   if (!Array.isArray(value) || value.length > MAX_HANDED) return undefined;
   const ok = value.every((each) => {
     if (typeof each !== "object" || each === null) return false;
-    const { kind, id, turnId, from } = each as HandedSource;
+    const { kind, id, turnId, from, at } = each as HandedSource;
     const lists =
       from === undefined || (Array.isArray(from) && from.every((list) => LISTS.includes(list)));
+    // A routine's due time, when it has one, is a finite number; no other kind has one.
+    const due = at === undefined || (kind === "routine" && Number.isFinite(at));
     return (
       KINDS.includes(kind) &&
       typeof id === "string" &&
       (kind !== "request" || typeof turnId === "string") &&
-      lists
+      lists &&
+      due
     );
   });
   return ok ? (value as HandedSource[]) : undefined;
@@ -377,11 +426,14 @@ export const BRIEF_DECIDERS: Record<string, Decider> = {
       return { refused: ALREADY_PUBLISHED };
     }
     // What the routine reads now narrows what the run was handed; it never widens it.
+    const timeZone = lineZone(checkIn.schedule);
+    const from = turn.startedAt ?? command.at;
     const checking: Checking = {
       briefBot: botId,
       reads: new Set((checkIn.reads ?? []).map((each) => each.kind)),
       handed: new Map(handoff.sources.map((source) => [sourceKey(source), source])),
       real: realOf(handoff.sources),
+      today: { from, to: endOfDay(from, timeZone) },
     };
     const checked = {} as Record<BriefSection, BriefItem[]>;
     for (const section of BRIEF_SECTIONS) {
@@ -402,7 +454,7 @@ export const BRIEF_DECIDERS: Record<string, Decider> = {
     const payload = {
       messageId: newId(),
       turnId: turn.id,
-      text: briefText(state, brief),
+      text: briefText(state, brief, timeZone),
       status: "whole",
       ordinal: (messages.at(-1)?.ordinal ?? 0) + 1,
       callsBefore: state.callCount(turn.id),

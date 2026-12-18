@@ -1,6 +1,6 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { Mode } from "../colour.ts";
-import type { PaintToken } from "../paint-tokens.ts";
+import { rowColor, type PaintToken } from "../paint-tokens.ts";
 import { useAppearance } from "../store.ts";
 import type { ThemePalette } from "../theme-overrides.ts";
 import { spotlightColors } from "./family.ts";
@@ -11,7 +11,9 @@ import "./inspect.css";
 export type Inspection = { on: boolean; row: PaintToken | null };
 export const OFF: Inspection = { on: false, row: null };
 
+export type InspectKeys = RefObject<((event: KeyboardEvent) => void) | null>;
 type Props = {
+  keysRef: InspectKeys;
   state: Inspection;
   set: (next: Inspection) => void;
   pick: (row: PaintToken) => void;
@@ -24,7 +26,17 @@ type Props = {
 
 type Spot = { row: PaintToken; boxes: Box[]; bottom: number };
 
-export function Inspect({ state, set, pick, panel, sheet, advanced, mode, palette }: Props) {
+export function Inspect({
+  keysRef,
+  state,
+  set,
+  pick,
+  panel,
+  sheet,
+  advanced,
+  mode,
+  palette,
+}: Props) {
   const { on, row } = state;
   const { bubbles } = useAppearance();
   const active = on || !!row;
@@ -62,12 +74,7 @@ export function Inspect({ state, set, pick, panel, sheet, advanced, mode, palett
     if (!active) return;
     const root = document.documentElement;
     root.dataset.inspect = row ? "spot" : "hover";
-    function escape(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      back();
-    }
+    const releaseKeys = holdKeyboard(panel.current!, keysRef, back);
     // Some menus listen for an outside press in document capture. The layer
     // owns even that press, before it can close the menu being inspected.
     function intercept(event: Event) {
@@ -82,14 +89,14 @@ export function Inspect({ state, set, pick, panel, sheet, advanced, mode, palett
     }
     window.addEventListener("pointerdown", intercept, true);
     window.addEventListener("click", intercept, true);
-    window.addEventListener("keydown", escape, true);
+
     return () => {
       delete root.dataset.inspect;
-      window.removeEventListener("keydown", escape, true);
+      releaseKeys();
       window.removeEventListener("pointerdown", intercept, true);
       window.removeEventListener("click", intercept, true);
     };
-  }, [active, back, row]);
+  }, [active, back, row, keysRef, panel]);
 
   useLayoutEffect(() => {
     const editor = panel.current;
@@ -160,6 +167,7 @@ export function Inspect({ state, set, pick, panel, sheet, advanced, mode, palett
   return (
     <div
       className="ti-layer"
+      onKeyDown={(event) => event.stopPropagation()}
       ref={layer}
       data-spot={row ? "" : undefined}
       style={{ bottom: innerHeight - bottom }}
@@ -207,6 +215,67 @@ export function Inspect({ state, set, pick, panel, sheet, advanced, mode, palett
   );
 }
 
+/** Keep the editor and its one extra button in a single keyboard loop. */
+function holdKeyboard(editor: HTMLElement, keysRef: InspectKeys, back: () => void) {
+  const inside = (target: EventTarget | null) =>
+    target instanceof Element &&
+    (editor.contains(target) || target.closest(".ti-chip:not([inert]), .ti-bar"));
+  let last: HTMLElement | null = null;
+  const focusEditor = () => {
+    const at = document.activeElement;
+    if (at instanceof HTMLElement && inside(at)) last = at;
+    else if (!document.querySelector("dialog:modal")) {
+      const fallback = editor.querySelector<HTMLButtonElement>(".tp-inspect");
+      (last?.isConnected && inside(last) ? last : fallback)?.focus({ preventScroll: true });
+    }
+  };
+  keysRef.current = (event) => {
+    if (document.querySelector("dialog:modal")) return;
+    const command = event.metaKey || event.ctrlKey;
+    const outside = !inside(event.target);
+    if (event.key === "Escape") {
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      back();
+    } else if (event.key === "Tab" && !command && !event.altKey) {
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      // The instruction or count is the one extra stop, beside the editor in DOM order.
+      const stops = [
+        ...document.querySelectorAll<HTMLElement>(
+          ".ti-chip, .ti-bar, .theme-panel :is(button, input, [tabindex])",
+        ),
+      ].filter(
+        (el) =>
+          el.tabIndex >= 0 &&
+          !el.closest("[inert]") &&
+          !el.matches(":disabled") &&
+          el.checkVisibility({ visibilityProperty: true }),
+      );
+      const at = stops.indexOf(document.activeElement as HTMLElement);
+      const next = at < 0 ? 0 : (at + (event.shiftKey ? -1 : 1) + stops.length) % stops.length;
+      stops[next]?.focus();
+    } else if (outside || command || event.altKey) {
+      // Menu actions target window itself. Keep native shortcuts (including text editing)
+      // with the host, but don't let a covered field type or a modified Enter submit.
+      event.stopImmediatePropagation();
+      if (
+        (outside && !command && !event.altKey) ||
+        event.key === "Enter" ||
+        (command && ["f", "k"].includes(event.key.toLowerCase()))
+      )
+        event.preventDefault();
+    }
+  };
+  // focus() can synchronously deliver focusin and a shortcut from a focus handler.
+  window.addEventListener("focusin", focusEditor, true);
+  focusEditor();
+  return () => {
+    keysRef.current = null;
+    window.removeEventListener("focusin", focusEditor, true);
+  };
+}
+
 function Tag({ part: { box, colors, note }, bottom }: { part: Part; bottom: number }) {
   const tag = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -228,7 +297,7 @@ function Tag({ part: { box, colors, note }, bottom }: { part: Part; bottom: numb
         {note ??
           colors.map((row) => (
             <span key={row.token} data-token={row.token}>
-              <i style={{ backgroundColor: `var(${row.token})` }} />
+              <i style={{ backgroundColor: rowColor(row.token) }} />
               {row.name}
             </span>
           ))}
@@ -249,7 +318,7 @@ function Spotlight({
   leaving: boolean;
 }) {
   const id = useId();
-  const color = `var(${row.token})`;
+  const color = rowColor(row.token);
   const rings = boxes.map(({ x, y, width, height }) => {
     const ground = width * height > (innerWidth * bottom) / 2;
     const pad = ground ? -3 : 3;

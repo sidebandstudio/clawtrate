@@ -1,6 +1,17 @@
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { test, type Page, type Locator } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { savedRecord } from "../packages/ui/src/appearance/theme-file.ts";
+import { THEMES } from "../packages/ui/src/appearance/themes.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  pressFileRow,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 import { withRecord, type ColorRecord } from "./color-record.ts";
 
 const editor = (page: Page) => page.getByTestId("theme-panel");
@@ -17,6 +28,16 @@ async function open(page: Page, scene = "main", theme: "dark" | "light" = "dark"
   await page.keyboard.press("ControlOrMeta+Shift+E");
   await expect(toggle(page)).toBeVisible();
   await editor(page).evaluate((e) => e.getAnimations({ subtree: true }).forEach((a) => a.finish()));
+}
+
+async function pauseBeforeOpening(page: Page) {
+  await page.clock.install({ time: new Date(NOW.getTime() - 60_000) });
+  await page.clock.pauseAt(NOW);
+}
+
+async function openForKeys(page: Page) {
+  await pauseBeforeOpening(page);
+  await open(page, "main&access=write&engine=on");
 }
 
 async function point(target: Locator) {
@@ -174,6 +195,223 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440")) {
 for (const size of SIZES.filter((s) => s.phone || s.name === "1440")) {
   test.describe("Inspect " + size.name, () => {
     test.use(contextFor(size));
+    test("#3481: Inspect keeps Tab out of a writable chat and Enter cannot send a message", async ({
+      page,
+    }) => {
+      await openForKeys(page);
+      const field = page.getByTestId("composer-input");
+      await expect(field).toBeEditable();
+      await toggle(page).click();
+      await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+      await toggle(page).focus();
+      const scope = ".theme-panel, .ti-bar, .ti-chip";
+      const outside: string[] = [];
+      const limit = await page.locator("button,input,textarea,select,a,[tabindex]").count();
+      let visited = false;
+      for (let i = 0; i <= limit; i++) {
+        await page.keyboard.press("Tab");
+        const at = await page.evaluate((selector) => {
+          const el = document.activeElement!;
+          return {
+            composer: el.matches('[data-testid="composer-input"]'),
+            start: el.matches(".tp-inspect"),
+            bar: el.matches(".ti-bar"),
+            outside: el.closest(selector) ? null : el.tagName,
+          };
+        }, scope);
+        if (at.outside) outside.push(at.outside);
+        visited ||= at.bar;
+        if (at.composer || at.start) break;
+      }
+      // Before the hold, Tab reaches the composer. Now it cycles back to Inspect.
+      // Also try to focus the composer from elsewhere, as a shortcut or redraw can do.
+      if (await toggle(page).evaluate((el) => el === document.activeElement)) {
+        await editor(page).getByRole("radio", { name: "Advanced" }).click();
+        await editor(page).getByRole("searchbox").focus();
+        await field.evaluate((el) => el.focus());
+      }
+      const note = "A message must not escape Inspect";
+      await page.keyboard.type(note);
+      await page.keyboard.press("Enter");
+      await page.clock.runFor(64);
+      await settle(page);
+      await expect(page.locator(".msg").filter({ hasText: note })).toHaveCount(0);
+      await expect(field).toHaveValue("");
+      await expect(editor(page).getByRole("searchbox")).toHaveValue(note);
+      expect(outside).toEqual([]);
+      expect(visited).toBe(true);
+      await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+    });
+
+    test("#3481: Inspect holds window and menu shortcuts but keeps editing and system keys", async ({
+      page,
+    }) => {
+      await openForKeys(page);
+      const field = page.getByTestId("composer-input");
+      await field.fill("Unsent");
+      await toggle(page).click();
+      await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+      const panel = editor(page);
+      const rail = page.locator("#bots-rail");
+      const width = await rail.evaluate((e) => e.getBoundingClientRect().width);
+      await page.keyboard.press("ControlOrMeta+b");
+      await settle(page);
+      expect(await rail.evaluate((e) => e.getBoundingClientRect().width)).toBe(width);
+      const name = panel.getByLabel("Theme name");
+      await name.focus();
+      await name.selectText();
+      await page.keyboard.type("Night sky");
+      await expect(name).toHaveValue("Night sky");
+      await panel.getByRole("radio", { name: "Simple" }).focus();
+      await page.keyboard.press("ArrowRight");
+      const filter = panel.getByLabel("Filter colors");
+      await filter.focus();
+      await page.keyboard.type("Accent");
+      await expect(filter).toHaveValue("Accent");
+      const failures = await filter.evaluate((input) => {
+        const escaped: string[] = [];
+        const heard = (e: KeyboardEvent) => escaped.push(e.key);
+        // Capture includes the sidebar, the screen and drag handlers. Desktop menu
+        // actions dispatch at window itself rather than bubbling from the field.
+        window.addEventListener("keydown", heard, true);
+        document.addEventListener("keydown", heard, true);
+        document.addEventListener("keydown", heard);
+        window.addEventListener("keydown", heard);
+        const press = (target: EventTarget, key: string, modifiers: KeyboardEventInit) => {
+          const event = new KeyboardEvent("keydown", {
+            key,
+            code: key === "t" ? "KeyT" : "",
+            cancelable: true,
+            bubbles: target !== window,
+            ...modifiers,
+          });
+          target.dispatchEvent(event);
+          return event.defaultPrevented;
+        };
+        for (const cmd of [{ metaKey: true }, { ctrlKey: true }]) {
+          for (const key of [",", "t", "n", "f", "k", "\\", "/", "Y"]) {
+            const mods = { ...cmd, shiftKey: key === "Y" };
+            press(window, key, mods);
+            press(input, key, mods);
+          }
+          for (const key of ["b", "[", "]", "j", "Enter", "i", "l", ".", "2", "z", "E", "F"])
+            press(input, key, { ...cmd, shiftKey: key === "E" || key === "F" });
+          for (const key of ["q", "h", "w"])
+            if (press(input, key, cmd)) escaped.push("prevented " + key);
+        }
+        for (const key of ["t", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"])
+          press(input, key, { altKey: true });
+        for (const shiftKey of [false, true]) press(input, "Tab", { ctrlKey: true, shiftKey });
+        window.removeEventListener("keydown", heard, true);
+        document.removeEventListener("keydown", heard, true);
+        document.removeEventListener("keydown", heard);
+        window.removeEventListener("keydown", heard);
+        return escaped;
+      });
+      expect(failures).toEqual([]);
+      await expect(field).toHaveValue("Unsent");
+      await expect(filter).toHaveValue("Accent");
+      await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+      await panel.getByRole("button", { name: "Show where Accent is used", exact: true }).click();
+      await expect(chip(page)).toBeVisible();
+      await filter.fill("Accent");
+      await toggle(page).focus();
+      await page.evaluate(() => {
+        const record = (event: KeyboardEvent) =>
+          (document.documentElement.dataset.escaped = event.key);
+        window.addEventListener(
+          "keydown",
+          (event) => {
+            if (event.key === "Tab" || event.key === "Escape") record(event);
+          },
+          true,
+        );
+      });
+      await page.keyboard.press("Shift+Tab");
+      await expect(chip(page)).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(toggle(page)).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+      await expect(filter).toHaveValue("Accent");
+      await page.keyboard.press("Escape");
+      await expect(root(page)).not.toHaveAttribute("data-inspect");
+      await expect(root(page)).not.toHaveAttribute("data-escaped");
+      await page.keyboard.press("ControlOrMeta+k");
+      await expect(page.locator("dialog:modal")).toBeVisible();
+    });
+
+    test("#3481: Inspect keeps the active run and dictation going through Stop, Done and Escape", async ({
+      page,
+    }) => {
+      await pauseBeforeOpening(page);
+      await openFixture(page, `scene=run-working&${OTTO_DISK}&panel=closed&speech=words`);
+      const bar = page.getByRole("group", { name: "Dictation" });
+      await expect(page.getByRole("button", { name: "Stop Otto" })).toBeVisible();
+      await page.getByRole("button", { name: "Dictate", exact: true }).click();
+      await page.clock.runFor(160);
+      await expect(bar).toHaveAttribute("data-phase", "listening");
+      await page.keyboard.press("ControlOrMeta+Shift+E");
+      await toggle(page).click();
+      await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+      await page.keyboard.press("ControlOrMeta+.");
+      await page.keyboard.press("ControlOrMeta+Enter");
+      await page.keyboard.press("Escape");
+      await expect(root(page)).not.toHaveAttribute("data-inspect");
+      const actions = await page.evaluate(() => {
+        const { clawtrateFixture, clawtrateSpeech } = window as unknown as {
+          clawtrateFixture: { sent: { type: string }[] };
+          clawtrateSpeech: { finishes: number; cancels: number };
+        };
+        return {
+          stops: clawtrateFixture.sent.filter((c) => c.type === "stopRun").length,
+          finishes: clawtrateSpeech.finishes,
+          cancels: clawtrateSpeech.cancels,
+        };
+      });
+      expect(actions).toEqual({ stops: 0, finishes: 0, cancels: 0 });
+      await expect(bar).toHaveAttribute("data-phase", "listening");
+      await bar.getByRole("button", { name: "Done", exact: true }).focus();
+      await page.keyboard.press("Escape");
+      await expect(bar).toBeHidden();
+    });
+
+    test("#3481: Inspect takes focus synchronously and lets a modal take it back", async ({
+      page,
+    }) => {
+      await openForKeys(page);
+      await toggle(page).click();
+      await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+      // focusin runs before focus() returns. A key sent back from the focus
+      // callback must already belong to Inspect, even on the first focus.
+      await toggle(page).focus();
+      const held = await toggle(page).evaluate((button) => {
+        let returned = false;
+        button.addEventListener(
+          "focus",
+          () => {
+            returned = true;
+            window.dispatchEvent(new KeyboardEvent("keydown", { ctrlKey: true, key: "i" }));
+          },
+          { once: true },
+        );
+        document.querySelector<HTMLElement>('[data-testid="composer-input"]')!.focus();
+        return returned && document.activeElement === button;
+      });
+      expect(held).toBe(true);
+      await page.evaluate(() => {
+        const dialog = document.createElement("dialog");
+        dialog.append(document.createElement("input"));
+        document.body.append(dialog);
+        dialog.showModal();
+      });
+      await page.clock.runFor(32);
+      await expect(root(page)).not.toHaveAttribute("data-inspect");
+      await expect(page.locator("dialog:modal input")).toBeFocused();
+      await page.keyboard.type("Ready");
+      await expect(page.locator("dialog:modal input")).toHaveValue("Ready");
+    });
+
     test("#3457: a part selects its row, rings hug visible text and the count agrees with the color record", async ({
       page,
     }) => {
@@ -509,3 +747,366 @@ for (const rate of [6, 30]) {
     }
   });
 }
+
+// Code's five colors (#3454): a part of a reply's code block or a file's code view names its Code
+// row, set by the theme or borrowed, and each row lights only its own code. While a Code row is
+// borrowed, the row it borrows lights that code too.
+const CODE_ROWS = [
+  {
+    token: "--code-comment",
+    name: "Comments",
+    borrowed: "Faint text",
+    spans: ".hljs-comment, .hljs-quote",
+  },
+  {
+    token: "--code-keyword",
+    name: "Keywords",
+    borrowed: "Accent",
+    spans: ".hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-meta, .hljs-section",
+  },
+  {
+    token: "--code-string",
+    name: "Strings",
+    borrowed: "Needs you",
+    spans: ".hljs-string, .hljs-regexp, .hljs-symbol, .hljs-template-variable, .hljs-addition",
+  },
+  {
+    token: "--code-literal",
+    name: "Numbers",
+    borrowed: "Error",
+    spans: ".hljs-number, .hljs-literal, .hljs-deletion, .hljs-variable",
+  },
+  {
+    token: "--code-name",
+    name: "Names",
+    borrowed: "Text",
+    spans: ".hljs-title, .hljs-name, .hljs-attr, .hljs-attribute, .hljs-type, .hljs-property",
+  },
+] as const;
+/** A color for each Code row, far from the theme's own, for each side. */
+const OWN_CODE: Record<"dark" | "light", Record<string, string>> = {
+  dark: {
+    "--code-comment": "#7f8c98",
+    "--code-keyword": "#ff9ac1",
+    "--code-string": "#a5e07a",
+    "--code-literal": "#f4b860",
+    "--code-name": "#7cc7ff",
+  },
+  light: {
+    "--code-comment": "#5f6670",
+    "--code-keyword": "#a3195b",
+    "--code-string": "#256b29",
+    "--code-literal": "#8f4700",
+    "--code-name": "#1d5fa8",
+  },
+};
+const CODE_SAMPLE = [
+  "Split the loop into legs of even effort:",
+  "",
+  "```ts",
+  "// Three legs, about 100 m of climb each",
+  "export function legs(stops: Stop[], parts = 3) {",
+  '  return split(stops, "effort", parts * 100, true);',
+  "}",
+  "```",
+].join("\n");
+
+/**
+ * The bot-pages scene with its Python answer swapped for a sample with all five groups, the
+ * reply's code at the top of the chat. `own`: in a saved theme that sets
+ * all five Code rows; otherwise in the default theme.
+ */
+async function openCode(page: Page, mode: "dark" | "light", own: boolean) {
+  if (own) {
+    const iris = THEMES.find((theme) => theme.id === "iris")!;
+    const id = "custom-c0dec0dec0dec0de";
+    const record = savedRecord({
+      ...iris,
+      id,
+      name: "Harbour",
+      saved: true,
+      dark: { ...iris.dark, tokens: OWN_CODE.dark },
+      light: { ...iris.light, tokens: OWN_CODE.light },
+    });
+    await page.addInitScript(
+      ({ record, id }) => {
+        localStorage.setItem("clawtrate.saved-themes", JSON.stringify([record]));
+        localStorage.setItem("clawtrate.themes", JSON.stringify({ dark: id, light: id }));
+      },
+      { record, id },
+    );
+  }
+  await openFixture(page, `scene=bot-pages&${OTTO_DISK}&panel=closed`, mode);
+  await page.evaluate((sample) => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { setState(update: (s: ClawtrateState) => ClawtrateState): void };
+      }
+    ).clawtrateFixture;
+    fixture.setState((state) => {
+      const transcripts = { ...state.transcripts };
+      for (const [task, transcript] of Object.entries(transcripts)) {
+        const items = transcript.items.map((item) => ({
+          ...item,
+          blocks: item.blocks?.map((block) =>
+            block.kind === "text" && block.text.includes("```python")
+              ? { ...block, text: sample }
+              : block,
+          ),
+        }));
+        transcripts[task] = { ...transcript, items } as typeof transcript;
+      }
+      return { ...state, transcripts };
+    });
+  }, CODE_SAMPLE);
+  const block = page.getByTestId("reply-code").filter({ hasText: "Three legs" });
+  await expect(block.locator(".hljs-keyword").first()).toHaveText("export");
+  await block.evaluate((element) => {
+    element.closest<HTMLElement>(".transcript")!.scrollTop +=
+      element.getBoundingClientRect().top - 120;
+  });
+  await settle(page);
+  return block.locator("pre");
+}
+
+async function openPanel(page: Page) {
+  await page.keyboard.press("ControlOrMeta+Shift+E");
+  await expect(toggle(page)).toBeVisible();
+  await editor(page).evaluate((e) => e.getAnimations({ subtree: true }).forEach((a) => a.finish()));
+}
+
+type Edges = [number, number, number, number];
+
+/**
+ * The spotlight over `code`, as it stands once drawn: how many rings touch it, the box around them
+ * less their 3px margin, and the box around the text of `spans` in it.
+ */
+async function lit(page: Page, code: Locator, spans: string) {
+  await expect(page.locator(".ti-chip")).toBeVisible();
+  await finish(page);
+  await settle(page);
+  return code.evaluate((code, spans) => {
+    type Rect = { left: number; top: number; right: number; bottom: number };
+    const around = (rects: Rect[]): Rect | null =>
+      rects.length === 0
+        ? null
+        : rects.reduce((a, b) => ({
+            left: Math.min(a.left, b.left),
+            top: Math.min(a.top, b.top),
+            right: Math.max(a.right, b.right),
+            bottom: Math.max(a.bottom, b.bottom),
+          }));
+    const edges = (rect: Rect | null, inset = 0) =>
+      rect &&
+      ([rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset] as Edges);
+    const box = code.getBoundingClientRect();
+    const rings = [...document.querySelectorAll(".ti-ring")]
+      .map((ring) => ring.getBoundingClientRect())
+      .filter(
+        (ring) =>
+          ring.right > box.left &&
+          ring.left < box.right &&
+          ring.bottom > box.top &&
+          ring.top < box.bottom,
+      );
+    // Only text the page shows: in the window and not under the panel, as Inspect counts it.
+    const shown = (span: Element, rect: Rect) => {
+      const y = (rect.top + Math.min(rect.bottom, innerHeight)) / 2;
+      if (y >= innerHeight) return false;
+      const front = document
+        .elementsFromPoint((rect.left + rect.right) / 2, y)
+        .find((element) => !element.closest(".ti-layer"));
+      return !!front && (span.contains(front) || front.contains(span));
+    };
+    const text = [...code.querySelectorAll(spans)].flatMap((span) =>
+      [...span.childNodes]
+        .filter((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim())
+        .map((node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const { left, top, right, bottom } = range.getBoundingClientRect();
+          return { left, top, right, bottom: Math.min(bottom, innerHeight) };
+        })
+        .filter((rect) => shown(span, rect)),
+    );
+    return {
+      rings: rings.length,
+      /** Whether every ring touching the code holds all of it: a fill, never a run of its text. */
+      filled: rings.every(
+        (ring) =>
+          ring.left <= box.left &&
+          ring.top <= box.top &&
+          ring.right >= box.right &&
+          ring.bottom >= box.bottom,
+      ),
+      lit: edges(around(rings), 3),
+      own: edges(around(text)),
+    };
+  }, spans);
+}
+
+/** The rings over `code` are around exactly the text of `spans`. */
+async function expectLit(page: Page, code: Locator, spans: string) {
+  const seen = await lit(page, code, spans);
+  expect(seen.rings, spans).toBeGreaterThan(0);
+  expect(seen.own, spans).not.toBeNull();
+  for (const [at, edge] of seen.lit!.entries()) expect(edge, spans).toBeCloseTo(seen.own![at]!, 0);
+}
+
+/** Leaves the spotlight in place of Inspect's hover, or closes it. */
+async function leave(page: Page) {
+  await page.keyboard.press("Escape");
+  await finish(page);
+  await expect(chip(page)).toHaveCount(0);
+}
+
+const show = (page: Page, name: string) =>
+  editor(page).getByRole("button", { name: "Show where " + name + " is used", exact: true });
+
+const WIDE = SIZES.find((size) => size.name === "1440")!;
+
+for (const mode of ["dark", "light"] as const) {
+  test.describe(`Inspect code ${mode} ${WIDE.name}`, () => {
+    test.use(contextFor(WIDE, mode));
+
+    for (const own of [false, true]) {
+      test(`#3454: pressing ${own ? "a theme's own" : "borrowed"} code colors selects each Code row, and each row lights only its code`, async ({
+        page,
+      }) => {
+        const code = await openCode(page, mode, own);
+        await openPanel(page);
+        await toggle(page).click();
+        for (const row of CODE_ROWS) {
+          await page.mouse.click(...(await point(code.locator(row.spans).first())));
+          await expect(chip(page)).toHaveAttribute("data-token", row.token);
+          // Its swatch shows the color, borrowed or not.
+          await expect(chip(page).locator("i")).not.toHaveCSS(
+            "background-color",
+            "rgba(0, 0, 0, 0)",
+          );
+          await expect(editor(page).getByRole("radio", { name: "Advanced" })).toBeChecked();
+          await expect(
+            editor(page).locator(`[data-color="${row.token}"] .tc-show`),
+          ).toHaveAttribute("aria-pressed", "true");
+          await expectLit(page, code, row.spans);
+          await leave(page);
+        }
+      });
+
+      test(`#3454: each Code row's button lights only its ${own ? "own" : "borrowed"} code`, async ({
+        page,
+      }) => {
+        const code = await openCode(page, mode, own);
+        await openPanel(page);
+        await editor(page).getByRole("radio", { name: "Advanced" }).click();
+        for (const row of CODE_ROWS) {
+          await show(page, row.name).click();
+          await expect(chip(page)).toHaveAttribute("data-token", row.token);
+          await expectLit(page, code, row.spans);
+          await leave(page);
+        }
+      });
+    }
+  });
+}
+
+test.describe(`Inspect code borrowed ${WIDE.name}`, () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  // Text draws the rest of the code as well, so Names is read from the resolver below.
+  for (const row of CODE_ROWS.filter((each) => each.token !== "--code-name"))
+    test(`#3454: ${row.borrowed} lights the ${row.name.toLowerCase()} until ${row.name} has its own color`, async ({
+      page,
+    }) => {
+      const code = await openCode(page, "dark", false);
+      await openPanel(page);
+      await editor(page).getByRole("radio", { name: "Advanced" }).click();
+      await show(page, row.borrowed).click();
+      await expectLit(page, code, row.spans);
+      await leave(page);
+      await editor(page)
+        .locator(`[data-color="${row.token}"]`)
+        .getByLabel(`${row.name} color`, { exact: true })
+        .fill(OWN_CODE.dark[row.token]!);
+      await expect(root(page)).toHaveCSS(row.token, OWN_CODE.dark[row.token]!);
+      await show(page, row.borrowed).click();
+      expect((await lit(page, code, row.spans)).rings, row.borrowed).toBe(0);
+      await leave(page);
+      await show(page, row.name).click();
+      await expectLit(page, code, row.spans);
+    });
+
+  test("#3454: Text draws the names until Names has its own color", async ({ page }) => {
+    const code = await openCode(page, "dark", false);
+    await openPanel(page);
+    await editor(page).getByRole("radio", { name: "Advanced" }).click();
+    const names = async () => {
+      await withRecord(page);
+      return code
+        .locator(".hljs-title")
+        .first()
+        .evaluate((span) => {
+          const { resolve } = (
+            window as unknown as {
+              colorRecord: { resolve: { paintsOf(e: Element, p: string): { token?: string }[] } };
+            }
+          ).colorRecord;
+          return resolve.paintsOf(span, "color").map((paint) => paint.token);
+        });
+    };
+    expect(await names()).toEqual(["--code-name", "--text"]);
+    await editor(page)
+      .locator('[data-color="--code-name"]')
+      .getByLabel("Names color", { exact: true })
+      .fill(OWN_CODE.dark["--code-name"]!);
+    await expect(root(page)).toHaveCSS("--code-name", OWN_CODE.dark["--code-name"]!);
+    expect(await names()).toEqual(["--code-name"]);
+  });
+
+  test("#3454: in Simple, Accent lights borrowed keywords, and no base lights comments or names", async ({
+    page,
+  }) => {
+    const code = await openCode(page, "dark", false);
+    await openPanel(page);
+    const keywords = CODE_ROWS[1].spans;
+    await show(page, "Accent").click();
+    await expectLit(page, code, keywords);
+    await leave(page);
+    await show(page, "Background").click();
+    expect((await lit(page, code, keywords)).filled).toBe(true);
+    await leave(page);
+    // Its own Keywords color, set in Advanced, no longer comes from Accent.
+    await editor(page).getByRole("radio", { name: "Advanced" }).click();
+    await editor(page)
+      .locator('[data-color="--code-keyword"]')
+      .getByLabel("Keywords color", { exact: true })
+      .fill(OWN_CODE.dark["--code-keyword"]!);
+    await expect(root(page)).toHaveCSS("--code-keyword", OWN_CODE.dark["--code-keyword"]!);
+    await editor(page).getByRole("radio", { name: "Simple" }).click();
+    await show(page, "Accent").click();
+    expect((await lit(page, code, keywords)).filled).toBe(true);
+  });
+
+  test("#3454: a file's code view names Strings, and Needs you lights its strings while Strings is borrowed", async ({
+    page,
+  }) => {
+    await openCode(page, "dark", false);
+    const ridge = page.getByTestId("handed-page").first();
+    await ridge.scrollIntoViewIfNeeded();
+    await expect(ridge).toHaveAttribute("data-state", "drawn");
+    await expect(page.getByTestId("handed-code").locator(".hljs-attr").first()).toBeVisible();
+    await pressFileRow(page, page.getByTestId("bot-file").filter({ hasText: "legs.json" }));
+    const view = page.getByTestId("artifact-reader").locator(".code-view[data-highlighted]");
+    await expect(view).toBeVisible();
+    await openPanel(page);
+    const strings = CODE_ROWS[2].spans;
+    await toggle(page).click();
+    await page.mouse.click(...(await point(view.locator(strings).first())));
+    await expect(chip(page)).toHaveAttribute("data-token", "--code-string");
+    await expectLit(page, view, strings);
+    await leave(page);
+    await leave(page);
+    await show(page, "Needs you").click();
+    await expectLit(page, view, strings);
+  });
+});

@@ -27,7 +27,7 @@ import { RailNoticeLine } from "../RailActions.tsx";
 import { RAIL_NOTICE_MS } from "../task-menu.ts";
 import type { Mode } from "./colour.ts";
 import { sameColors } from "./editor-colors.ts";
-import { Inspect, OFF, type Inspection } from "./inspect/Inspect.tsx";
+import { Inspect, OFF, type Inspection, type InspectKeys } from "./inspect/Inspect.tsx";
 import type { PaintToken } from "./paint-tokens.ts";
 import { ThemeColors } from "./ThemeColors.tsx";
 import { previewStyle } from "./preview.ts";
@@ -89,15 +89,32 @@ function useRoom(): Room {
 
 export function ThemePanel({ onSaved }: { onSaved?: (text: string) => boolean }) {
   const { open } = useThemePanel();
+  // Install before the shell's capture shortcuts. The editor only owns keys during Inspect.
+  const keysRef: InspectKeys = useRef(null);
+  useLayoutEffect(() => {
+    const route = (event: KeyboardEvent) => keysRef.current?.(event);
+    window.addEventListener("keydown", route, true);
+    return () => window.removeEventListener("keydown", route, true);
+  }, []);
   if (!open) return null;
-  return <Editor key={open.serial} view={open.view} draft={open.draft} onSaved={onSaved} />;
+  return (
+    <Editor
+      keysRef={keysRef}
+      key={open.serial}
+      view={open.view}
+      draft={open.draft}
+      onSaved={onSaved}
+    />
+  );
 }
 
 function Editor({
+  keysRef,
   view,
   draft: start,
   onSaved,
 }: {
+  keysRef: InspectKeys;
   view: PanelView;
   draft: PanelDraft | undefined;
   /** Says "Saved …" where Appearance is open; false when it isn't, so the rail says it. */
@@ -292,6 +309,7 @@ function Editor({
     <>
       {!minimized && (
         <Inspect
+          keysRef={keysRef}
           state={inspection}
           set={inspect}
           pick={pick}
@@ -327,6 +345,7 @@ function Editor({
               }
         }
         onKeyDown={(event) => {
+          if (inspection.on || inspection.row) event.stopPropagation();
           // An Escape meant for the app never throws an edit away, and never leaves the panel.
           if (event.key === "Escape") {
             // Inspect can leave focus on a different row from the open picker.
