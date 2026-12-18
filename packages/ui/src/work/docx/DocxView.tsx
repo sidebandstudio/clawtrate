@@ -32,6 +32,8 @@ import { bytesAddress } from "../artifact.ts";
 import type { Comment } from "./comments.ts";
 import type {
   Block,
+  Border,
+  Cell,
   DocxDocument,
   Inline,
   ListBlock,
@@ -267,27 +269,83 @@ function Passage({
   );
 }
 
-function List({ list, pictures }: { list: ListBlock; pictures: Array<string | null> }) {
+/**
+ * A list. Where every item has its indent (`ListIndent`) and the list sits at a known place, `base`
+ * points from the margin, each item's number is drawn where its indent puts it and its text after
+ * the number's hanging room; otherwise each level is a quarter inch further in, as before.
+ */
+function List({
+  list,
+  pictures,
+  base = 0,
+}: {
+  list: ListBlock;
+  pictures: Array<string | null>;
+  base?: number | null;
+}) {
   const Tag = list.ordered ? "ol" : "ul";
+  const placed = base !== null && list.items.length > 0 && list.items.every((item) => item.indent);
   return (
-    <Tag className="docx-list">
-      {list.items.map((item, index) => (
-        <li key={index}>
-          {item.label && <span className="docx-label">{item.label}</span>}
-          <Passage
-            tag="span"
-            className="docx-item"
-            content={item.content}
-            pictures={pictures}
-            split={item}
-          />
-          {item.lists.map((sub, at) => (
-            <List key={at} list={sub} pictures={pictures} />
-          ))}
-        </li>
-      ))}
+    <Tag className="docx-list" style={placed ? { paddingLeft: 0 } : undefined}>
+      {list.items.map((item, index) => {
+        const indent = placed ? item.indent! : null;
+        // Where its number starts, from the margin.
+        const at = indent ? indent.start - indent.hanging : null;
+        return (
+          <li key={index} style={at !== null ? { marginLeft: pt(at - base!) } : undefined}>
+            {(item.label || indent) && (
+              <span
+                className="docx-label"
+                style={indent ? { minWidth: pt(indent.hanging) } : undefined}
+              >
+                {item.label}
+              </span>
+            )}
+            <Passage
+              tag="span"
+              className="docx-item"
+              content={item.content}
+              pictures={pictures}
+              split={item}
+            />
+            {item.lists.map((sub, n) => (
+              <List key={n} list={sub} pictures={pictures} base={at} />
+            ))}
+          </li>
+        );
+      })}
     </Tag>
   );
+}
+
+/** A side of a cell as CSS: its line at the sheet's scale, never thinner than a pixel. */
+function sideStyle(border: Border | undefined): string {
+  if (!border || border.line === "none" || border.width <= 0) return "none";
+  const least = border.line === "double" ? "3px" : "1px";
+  return `max(${least}, ${pt(border.width)}) ${border.line} var(--text)`;
+}
+
+/**
+ * A cell's four sides, where its table draws borders: its own, else its table's outside edge or
+ * the line between rows or columns, as where it sits; none where neither gives one.
+ */
+function cellBorders(
+  table: Extract<Block, { kind: "table" }>,
+  row: number,
+  column: number,
+  cell: Cell,
+): CSSProperties {
+  const edges = table.borders ?? {};
+  const cells = table.rows[row]!.cells.length;
+  const own = cell.borders ?? {};
+  return {
+    borderTop: sideStyle(own.top ?? (row === 0 ? edges.top : edges.insideH)),
+    borderBottom: sideStyle(
+      own.bottom ?? (row === table.rows.length - 1 ? edges.bottom : edges.insideH),
+    ),
+    borderLeft: sideStyle(own.left ?? (column === 0 ? edges.left : edges.insideV)),
+    borderRight: sideStyle(own.right ?? (column === cells - 1 ? edges.right : edges.insideV)),
+  };
 }
 
 const HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
@@ -351,7 +409,11 @@ function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string 
       // sheet of its own (`sheetsOf`), so none reaches here.
       case "page":
         return <hr key={index} className="docx-page" />;
-      case "table":
+      case "table": {
+        // Its own borders where the file gives any; the grid of thin lines where it gives none.
+        const bordered =
+          block.borders !== undefined ||
+          block.rows.some((row) => row.cells.some((cell) => cell.borders));
         return (
           <div key={index} className="table-wrap">
             <table>
@@ -361,7 +423,11 @@ function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string 
                     {row.cells.map((cell, n) => {
                       const Cell = row.header ? "th" : "td";
                       return (
-                        <Cell key={n} colSpan={cell.span > 1 ? cell.span : undefined}>
+                        <Cell
+                          key={n}
+                          colSpan={cell.span > 1 ? cell.span : undefined}
+                          style={bordered ? cellBorders(block, at, n, cell) : undefined}
+                        >
                           <Blocks blocks={cell.blocks} pictures={pictures} />
                         </Cell>
                       );
@@ -372,6 +438,7 @@ function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string 
             </table>
           </div>
         );
+      }
     }
   });
 }

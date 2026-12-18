@@ -1,0 +1,203 @@
+// A Word document's preview reads what its styles set (#3343): bold and italic from paragraph and
+// character styles, each list level's indents from its numbering, and each table's borders, all as
+// bounded numbers and named choices. The documents are made up (docx-fixtures.ts).
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { readDocx, type Block, type ListBlock } from "../src/work/docx/docx.ts";
+import { DocxView } from "../src/work/docx/DocxView.tsx";
+import {
+  borderedTablesDocx,
+  docxFiles,
+  numberedListDocx,
+  para,
+  run,
+  stylesWith,
+  styledEssayDocx,
+  zip,
+} from "./docx-fixtures.ts";
+
+/** Each run of text's words and its bold and italic, in order, over every paragraph. */
+const runs = (blocks: Block[]) =>
+  blocks.flatMap((block) =>
+    block.kind === "paragraph" || block.kind === "heading"
+      ? block.content.flatMap((each) =>
+          each.kind === "text"
+            ? [
+                {
+                  text: each.text,
+                  ...(each.marks.bold ? { bold: true } : {}),
+                  ...(each.marks.italic ? { italic: true } : {}),
+                },
+              ]
+            : [],
+        )
+      : [],
+  );
+
+describe("#3343: bold and italic from styles", () => {
+  it("#3343: reads bold and italic from character and paragraph styles, and a style that turns bold off", async () => {
+    const doc = await readDocx(styledEssayDocx());
+    const all = runs(doc.blocks);
+    const find = (start: string) => all.find((each) => each.text.startsWith(start));
+    expect(find("Moss on the North Wall")).toEqual({ text: "Moss on the North Wall", bold: true });
+    expect(find("A season of counts")).toMatchObject({ italic: true });
+    expect(find("forty square metres")).toEqual({ text: "forty square metres", bold: true });
+    expect(find("as far as anyone remembers")).toEqual({
+      text: "as far as anyone remembers",
+      italic: true,
+    });
+    expect(find("What the counts show")).toEqual({
+      text: "What the counts show",
+      bold: true,
+      italic: true,
+    });
+    expect(find("A wall that stays damp")).toMatchObject({ italic: true });
+    expect(find("The crew's lead note")).toMatchObject({ bold: true });
+    expect(find("The same note")).toEqual({
+      text: "The same note in a style based on it that turns bold off.",
+    });
+  });
+
+  it("#3343: a run's own setting wins over its styles', on or off", async () => {
+    const styles = stylesWith(
+      "",
+      '<w:style w:type="paragraph" w:styleId="Loud"><w:name w:val="Loud"/><w:rPr><w:b/><w:i/></w:rPr></w:style>' +
+        '<w:style w:type="character" w:styleId="Quiet"><w:name w:val="Quiet"/><w:rPr><w:i w:val="false"/></w:rPr></w:style>',
+    );
+    const doc = await readDocx(
+      zip(
+        docxFiles({
+          styles,
+          body: para(
+            run("both ") +
+              '<w:r><w:rPr><w:rStyle w:val="Quiet"/></w:rPr><w:t xml:space="preserve">bold only </w:t></w:r>' +
+              '<w:r><w:rPr><w:b w:val="0"/></w:rPr><w:t xml:space="preserve">italic only</w:t></w:r>',
+            "Loud",
+          ),
+        }),
+      ),
+    );
+    expect(runs(doc.blocks)).toEqual([
+      { text: "both ", bold: true, italic: true },
+      { text: "bold only ", bold: true },
+      { text: "italic only", italic: true },
+    ]);
+  });
+});
+
+describe("#3343: list levels at their numbering's indents", () => {
+  it("#3343: reads each level's indent and hanging, and an item's own indent over its level's", async () => {
+    const doc = await readDocx(numberedListDocx());
+    const lists = doc.blocks.filter((block): block is ListBlock => block.kind === "list");
+    const [work, bring] = lists;
+    expect(work!.items.map((item) => item.indent)).toEqual([
+      { start: 36, hanging: 18 },
+      { start: 36, hanging: 18 },
+      { start: 72, hanging: 36 },
+    ]);
+    expect(work!.items[0]!.lists[0]!.items[0]!.indent).toEqual({ start: 72, hanging: 18 });
+    expect(work!.items[0]!.lists[0]!.items[1]!.lists[0]!.items[0]!.indent).toEqual({
+      start: 108,
+      hanging: 27,
+    });
+    expect(bring!.items[0]!.indent).toEqual({ start: 18, hanging: 18 });
+  });
+
+  it("#3343: draws an indented list's items where their numbers start, and the plain lists as before", async () => {
+    const html = renderToStaticMarkup(
+      createElement(DocxView, { doc: await readDocx(numberedListDocx()) }),
+    );
+    expect(html).toContain('<ol class="docx-list" style="padding-left:0">');
+    expect(html).toContain('<li style="margin-left:calc(18 * var(--docx-pt))">');
+    expect(html).toContain('<span class="docx-label" style="min-width:calc(18 * var(--docx-pt))">');
+    // A list whose numbering gives no indents keeps the quarter inch a level.
+    const plain = await readDocx(
+      zip(
+        docxFiles({
+          body: para(
+            run("one"),
+            undefined,
+            '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr>',
+          ),
+        }),
+      ),
+    );
+    const list = plain.blocks[0] as ListBlock;
+    expect(list.items[0]!.indent).toBeUndefined();
+    expect(renderToStaticMarkup(createElement(DocxView, { doc: plain }))).toContain(
+      '<ol class="docx-list"><li>',
+    );
+  });
+});
+
+describe("#3343: table borders", () => {
+  it("#3343: reads a table's borders from its style and its own settings, and a cell's own", async () => {
+    const doc = await readDocx(borderedTablesDocx());
+    const tables = doc.blocks.filter(
+      (block): block is Extract<Block, { kind: "table" }> => block.kind === "table",
+    );
+    const solid = { line: "solid", width: 0.5 };
+    expect(tables[0]!.borders).toEqual({
+      top: solid,
+      left: solid,
+      bottom: solid,
+      right: solid,
+      insideH: solid,
+      insideV: solid,
+    });
+    const none = { line: "none", width: 0 };
+    expect(tables[1]!.borders).toEqual({
+      top: { line: "solid", width: 2.25 },
+      bottom: { line: "solid", width: 2.25 },
+      left: none,
+      right: none,
+      insideH: none,
+      insideV: none,
+    });
+    expect(tables[1]!.rows[0]!.cells[0]!.borders).toEqual({ bottom: { line: "solid", width: 1 } });
+    expect(tables[3]!.borders).toMatchObject({
+      top: { line: "double", width: 0.75 },
+      insideH: { line: "dotted", width: 0.5 },
+    });
+  });
+
+  it("#3343: draws a table's borders where its file gives them, and the plain grid where it gives none", async () => {
+    const html = renderToStaticMarkup(
+      createElement(DocxView, { doc: await readDocx(borderedTablesDocx()) }),
+    );
+    expect(html).toContain("border-top:max(1px, calc(2.25 * var(--docx-pt))) solid var(--text)");
+    expect(html).toContain("border-top:max(3px, calc(0.75 * var(--docx-pt))) double var(--text)");
+    expect(html).toContain("border-left:none");
+    const plain = renderToStaticMarkup(
+      createElement(DocxView, {
+        doc: {
+          blocks: [
+            {
+              kind: "table",
+              rows: [{ header: false, cells: [{ span: 1, blocks: [] }] }],
+            },
+          ],
+          notes: [],
+          pictures: [],
+          left: [],
+          cut: false,
+          sections: [{ width: 612, height: 792, top: 72, right: 72, bottom: 72, left: 72 }],
+        },
+      }),
+    );
+    expect(plain).toContain("<td></td>");
+  });
+
+  it("#3343: reads a border's kind only from the kinds it knows and its width within twelve points", async () => {
+    const body =
+      '<w:tbl><w:tblPr><w:tblBorders><w:top w:val="&lt;script&gt;" w:sz="99999"/><w:bottom w:val="wave" w:sz="-4"/></w:tblBorders></w:tblPr><w:tr><w:tc>' +
+      para(run("cell")) +
+      "</w:tc></w:tr></w:tbl>";
+    const doc = await readDocx(zip(docxFiles({ body })));
+    expect((doc.blocks[0] as Extract<Block, { kind: "table" }>).borders).toEqual({
+      top: { line: "solid", width: 0.5 },
+      bottom: { line: "solid", width: 0.5 },
+    });
+  });
+});

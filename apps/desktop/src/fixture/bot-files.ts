@@ -37,14 +37,17 @@ import { cacheScreenshot } from "./bot-screenshot.ts";
 import { rotaAnswer, rotaRows, tableAnswer, tableRows } from "./bot-tables.ts";
 import {
   bookletDocx,
+  borderedTablesDocx,
   essayDocx,
   layoutReportDocx,
   letterDocx,
   longEssayDocx,
+  numberedListDocx,
   noticeDocx,
   reportDocx,
   reviewedDocx,
   siteNotesDocx,
+  styledEssayDocx,
 } from "../../../../packages/ui/test/docx-fixtures.ts";
 import { budgetXlsx, longXlsx } from "../../../../packages/ui/test/xlsx-fixtures.ts";
 import {
@@ -94,6 +97,9 @@ import { chartPicture, crewMark } from "./files.ts";
 // its pages, and again with "Page n of m" in its footer; a letter whose first page has its own, its
 // letterhead in a heading style; a booklet whose even pages have their own; and a notice with a
 // picture in its header and a text box the preview doesn't draw.
+// `artifact-word-styles` instead adds an answer with Word documents styled as their files style
+// them: an essay whose bold and italic come from its styles, lists at their numbering's indents,
+// tables with their own borders, and the crew rota, which still has what the preview leaves out.
 // `artifact-compare-long` instead adds two one-line logs at the comparison's bound (F-638).
 // `artifact-compare` instead adds answers with the same-named notes three times, a packing list
 // and a long camp log (`bot-compare.ts`), for "Compare with…" in the reader (F-638).
@@ -119,6 +125,7 @@ export const BOT_FILE_SCENES = [
   "artifact-outline",
   "artifact-word",
   "artifact-word-pages",
+  "artifact-word-styles",
   "artifact-word-frames",
   "artifact-sheet",
   "artifact-deck",
@@ -171,6 +178,9 @@ const WORD_ESSAY = "artifact_managed_media_d0c50a15-1b2c-4d3e-8f40-5a6b7c8d9e05"
 const WORD_SURVEY = "artifact_managed_media_d0c50a16-1b2c-4d3e-8f40-5a6b7c8d9e06";
 const WORD_RAVINE = "artifact_managed_media_d0c50a17-1b2c-4d3e-8f40-5a6b7c8d9e07";
 const WORD_RAVINE_UNMARKED = "artifact_managed_media_d0c50a18-1b2c-4d3e-8f40-5a6b7c8d9e08";
+const WORD_STYLED = "artifact_managed_media_d0c50a21-1b2c-4d3e-8f40-5a6b7c8d9e21";
+const WORD_LISTS = "artifact_managed_media_d0c50a22-1b2c-4d3e-8f40-5a6b7c8d9e22";
+const WORD_TABLES = "artifact_managed_media_d0c50a23-1b2c-4d3e-8f40-5a6b7c8d9e23";
 const WORD_HEADED = "artifact_managed_media_d0c50a19-1b2c-4d3e-8f40-5a6b7c8d9e09";
 const WORD_HEADED_UNMARKED = "artifact_managed_media_d0c50a1a-1b2c-4d3e-8f40-5a6b7c8d9e0a";
 const WORD_LETTER = "artifact_managed_media_d0c50a1b-1b2c-4d3e-8f40-5a6b7c8d9e0b";
@@ -445,6 +455,9 @@ const wordFile = (id: string) => {
     [WORD_SURVEY]: layoutReportDocx(),
     [WORD_RAVINE]: longEssayDocx(true),
     [WORD_RAVINE_UNMARKED]: longEssayDocx(false),
+    [WORD_STYLED]: styledEssayDocx(),
+    [WORD_LISTS]: numberedListDocx(),
+    [WORD_TABLES]: borderedTablesDocx(),
     [WORD_HEADED]: longEssayDocx(true, undefined, "course"),
     [WORD_HEADED_UNMARKED]: longEssayDocx(false, undefined, "course"),
     [WORD_COUNTED]: longEssayDocx(true, undefined, "count"),
@@ -1068,6 +1081,32 @@ function wordFrameRows(start: number) {
   ];
 }
 
+/** The Word styles scene's answer: an essay styled, lists at their indents, tables with borders. */
+function wordStyleRows(start: number) {
+  const word = (id: string, name: string) => attachment(id, name, DOCX_TYPE, wordFile(id)!.length);
+  return [
+    {
+      role: "user",
+      content: "Send the moss essay, the work list, the readings tables and the crew rota.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here they are." },
+        word(WORD_STYLED, "moss-essay.docx"),
+        word(WORD_LISTS, "work-list.docx"),
+        word(WORD_TABLES, "readings-tables.docx"),
+        word(WORD_ROTA, "crew-rota.docx"),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
 /** The Word scene's reads: each document's bytes as the host hands them over. */
 function wordAnswer(artifactId: string): ChatFileRead | null {
   const data = wordFile(artifactId);
@@ -1230,6 +1269,7 @@ export function botFileScene(
     ...(scene === "artifact-outline" ? outlineRows(start) : []),
     ...(scene === "artifact-word" ? wordRows(start) : []),
     ...(scene === "artifact-word-pages" ? wordPageRows(start) : []),
+    ...(scene === "artifact-word-styles" ? wordStyleRows(start) : []),
     ...(scene === "artifact-word-frames" ? wordFrameRows(start) : []),
     ...(scene === "artifact-sheet" ? sheetRows(start) : []),
     ...(scene === "artifact-deck" ? deckRows(start) : []),

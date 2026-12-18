@@ -106,9 +106,26 @@ export type Inline =
 /** The fields a header or footer draws from its sheets: its page's number, the count of pages. */
 export type PageField = "page" | "pages";
 
-export type ListItem = { label: string; content: Inline[]; lists: ListBlock[] } & Split;
+/**
+ * Where a list item sits, in points from the margin: its text at `start`, its number `hanging`
+ * points before it. As its numbering's level gives it, or the paragraph's own indent over that.
+ */
+export type ListIndent = { start: number; hanging: number };
+export type ListItem = {
+  label: string;
+  content: Inline[];
+  lists: ListBlock[];
+  indent?: ListIndent;
+} & Split;
 export type ListBlock = { kind: "list"; ordered: boolean; items: ListItem[] };
-export type Cell = { span: number; blocks: Block[] };
+
+/** A border's line, as one of the kinds drawn, and its width in points. */
+export type Border = { line: "solid" | "double" | "dashed" | "dotted" | "none"; width: number };
+export type Side = "top" | "bottom" | "left" | "right";
+/** A table's borders: its outside edges, and the lines between its rows and its columns. */
+export type TableBorders = Partial<Record<Side | "insideH" | "insideV", Border>>;
+/** A cell's own borders, over its table's. */
+export type Cell = { span: number; blocks: Block[]; borders?: Partial<Record<Side, Border>> };
 export type Row = { header: boolean; cells: Cell[] };
 
 export type Block =
@@ -117,7 +134,8 @@ export type Block =
   /** An empty `content`: an empty paragraph, drawn as one blank line. */
   | ({ kind: "paragraph"; content: Inline[] } & Split)
   | ListBlock
-  | { kind: "table"; rows: Row[] }
+  /** `borders` only where the table, its style or one of its cells gives any. */
+  | { kind: "table"; rows: Row[]; borders?: TableBorders }
   /** A new page; what follows it is on a page of `sections[section]`. */
   | { kind: "page"; section: number };
 
@@ -188,8 +206,64 @@ type Style = {
   /** Its paragraph and run settings, read when a paragraph or run in it is. */
   pPr: XmlNode | undefined;
   rPr: XmlNode | undefined;
+  /** A table style's table settings: its borders. */
+  tblPr: XmlNode | undefined;
 };
-type Level = { format: string; text: string; start: number };
+type Level = { format: string; text: string; start: number; indent?: ListIndent };
+
+/** Bold and italic as a style or a run sets them: on, off, or, where absent, as before. */
+type Emphasis = { bold?: boolean; italic?: boolean };
+
+/** `rPr`'s bold and italic over `into`: each one it sets, on or off, replaces the one before. */
+function setEmphasis(into: Emphasis, rPr: XmlNode | undefined) {
+  const bold = child(rPr, "w:b");
+  if (bold) into.bold = isOn(bold);
+  const italic = child(rPr, "w:i");
+  if (italic) into.italic = isOn(italic);
+}
+
+/** Each line kind a file may give, as the one drawn; a map, so no other name finds anything. */
+const LINES = new Map<string, Border["line"]>([
+  ["none", "none"],
+  ["nil", "none"],
+  ["single", "solid"],
+  ["thick", "solid"],
+  ["double", "double"],
+  ["triple", "double"],
+  ["thinThickSmallGap", "double"],
+  ["thickThinSmallGap", "double"],
+  ["dotted", "dotted"],
+  ["dashed", "dashed"],
+  ["dashSmallGap", "dashed"],
+  ["dotDash", "dashed"],
+  ["dotDotDash", "dashed"],
+]);
+
+/** A border of the file: its kind (solid for one not named here), its width within 12 points. */
+function borderOf(node: XmlNode | undefined): Border | undefined {
+  if (!node) return undefined;
+  const line = LINES.get(node.attrs["w:val"] ?? "") ?? "solid";
+  if (line === "none") return { line, width: 0 };
+  // Eighths of a point, at most 96 (12 points); half a point where it gives none.
+  const eighths = intIn(node.attrs["w:sz"], 0, 96);
+  return { line, width: eighths === null ? 0.5 : eighths / 8 };
+}
+
+/** Each border `borders` gives over `into`, by side: `start` and `end` as `left` and `right`. */
+function setBorders(into: TableBorders, borders: XmlNode | undefined) {
+  if (!borders) return;
+  for (const [side, names] of [
+    ["top", ["w:top"]],
+    ["bottom", ["w:bottom"]],
+    ["left", ["w:left", "w:start"]],
+    ["right", ["w:right", "w:end"]],
+    ["insideH", ["w:insideH"]],
+    ["insideV", ["w:insideV"]],
+  ] as const) {
+    const border = borderOf(names.map((name) => child(borders, name)).find(Boolean));
+    if (border) into[side] = border;
+  }
+}
 
 /** The last segment of a relationship's type: `image`, `styles`, `hyperlink`… */
 const relKind = (type: string) => type.slice(type.lastIndexOf("/") + 1);
@@ -530,6 +604,8 @@ class Builder {
   readonly standIns = new Map<Block, Block>();
   /** The pieces of a paragraph that start where Word last broke a page. */
   private readonly rendered = new Set<Inline[]>();
+  /** The bold and italic the paragraph being read sets for its runs, from its styles. */
+  private emphasis: Emphasis = {};
   /** The paragraph before, in the same body, cell or note: for contextual spacing. */
   private previous: { style: string; look: Look; contextual: boolean } | null = null;
 
@@ -619,6 +695,7 @@ class Builder {
                 content: piece.content,
                 lists: [],
                 ...(piece.look ? { look: piece.look } : {}),
+                ...(piece.indent ? { indent: piece.indent } : {}),
                 // Only an item's first part is an item: it may run on to the next page.
                 ...(piece.continues ? { continues: true as const } : {}),
               };
@@ -688,14 +765,21 @@ class Builder {
     // A cell's paragraphs are neighbours of each other only.
     this.previous = null;
     try {
-      return this.rows(node, depth);
+      const table = this.rows(node, depth);
+      // Its borders: its style's, base first, then its own, where any gives one.
+      const tblPr = child(node, "w:tblPr");
+      const borders: TableBorders = {};
+      for (const style of this.style(child(tblPr, "w:tblStyle")?.attrs["w:val"]).reverse())
+        setBorders(borders, child(style.tblPr, "w:tblBorders"));
+      setBorders(borders, child(tblPr, "w:tblBorders"));
+      return Object.keys(borders).length ? { ...table, borders } : table;
     } finally {
       this.inBody = inBody;
       this.previous = null;
     }
   }
 
-  private rows(node: XmlNode, depth: number): Block {
+  private rows(node: XmlNode, depth: number): Extract<Block, { kind: "table" }> {
     const rows: Row[] = [];
     // Rows and cells wrapped past the bound aren't read: those before them are, then it is cut.
     const trs: XmlNode[] = [];
@@ -726,7 +810,16 @@ class Builder {
         // A cell merged into the one above it shows nothing of its own.
         const continued = merge !== undefined && merge.attrs["w:val"] !== "restart";
         this.previous = null;
-        cells.push({ span, blocks: continued ? [] : this.blocksOf(tc, depth) });
+        const own: TableBorders = {};
+        setBorders(own, child(pr, "w:tcBorders"));
+        const { insideH: _h, insideV: _v, ...borders } = own;
+        void _h;
+        void _v;
+        cells.push({
+          span,
+          blocks: continued ? [] : this.blocksOf(tc, depth),
+          ...(Object.keys(borders).length ? { borders } : {}),
+        });
       }
       rows.push({ header, cells });
       if (!wholeRow) this.cut = true;
@@ -757,6 +850,7 @@ class Builder {
         label: string;
         ordered: boolean;
         content: Inline[];
+        indent?: ListIndent;
       } & Split)
   > {
     const pPr = child(p, "w:pPr");
@@ -768,10 +862,14 @@ class Builder {
     setParagraph(look, this.look.pPr);
     setRun(look, this.look.rPr, this.look.theme);
     const looks = styleId === undefined ? this.style(this.look.style ?? undefined) : chain;
+    const emphasis: Emphasis = {};
+    setEmphasis(emphasis, this.look.rPr);
     for (const style of [...looks].reverse()) {
       setParagraph(look, style.pPr);
       setRun(look, style.rPr, this.look.theme);
+      setEmphasis(emphasis, style.rPr);
     }
+    this.emphasis = emphasis;
     setParagraph(look, pPr);
     // Contextual spacing: no space between it and a neighbour of its own style, on its side.
     const toggle =
@@ -889,14 +987,32 @@ class Builder {
           ordered: label.ordered,
           content,
           ...split,
+          ...this.indentOf(pPr, look, label.indent),
         });
       else out.push({ kind: "paragraph", content, ...split });
     });
     return out;
   }
 
+  /**
+   * A list item's indent: the paragraph's own, where it sets one, over its numbering level's; none
+   * where neither does, and the item sits as a list's always has.
+   */
+  private indentOf(
+    pPr: XmlNode | undefined,
+    look: Look,
+    level: ListIndent | undefined,
+  ): { indent?: ListIndent } {
+    if (child(pPr, "w:ind") && look.start !== undefined)
+      return { indent: { start: look.start, hanging: Math.max(0, -(look.first ?? 0)) } };
+    return level ? { indent: level } : {};
+  }
+
   /** The number a list item shows, counted as Word counts it, and whether its list is ordered. */
-  private label(numId: string, level: number): { text: string; ordered: boolean } | null {
+  private label(
+    numId: string,
+    level: number,
+  ): { text: string; ordered: boolean; indent?: ListIndent } | null {
     const levels = this.levels(numId);
     if (!levels) return null;
     const counts = this.counters.get(numId) ?? [];
@@ -905,13 +1021,14 @@ class Builder {
     counts[level] = (counts[level] ?? startOf(level) - 1) + 1;
     for (let deeper = level + 1; deeper < 9; deeper += 1) counts[deeper] = undefined;
     const own = levels[level] ?? { format: "decimal", text: `%${level + 1}.`, start: 1 };
-    if (own.format === "bullet") return { text: BULLETS[level % 3]!, ordered: false };
-    if (own.format === "none") return { text: "", ordered: false };
+    const indent = own.indent ? { indent: own.indent } : {};
+    if (own.format === "bullet") return { text: BULLETS[level % 3]!, ordered: false, ...indent };
+    if (own.format === "none") return { text: "", ordered: false, ...indent };
     const text = own.text.replace(/%([1-9])/g, (_, which: string) => {
       const at = Number(which) - 1;
       return formatNumber(counts[at] ?? startOf(at), levels[at]?.format ?? "decimal");
     });
-    return { text, ordered: true };
+    return { text, ordered: true, ...indent };
   }
 
   /** `text`, counted against the document's characters: its first part when it meets the bound. */
@@ -1040,14 +1157,29 @@ class Builder {
     this.runContent(r, this.runMarks(r), pieces);
   }
 
-  /** A run's marks, with its size and family: its character style's, base first, then its own. */
+  /**
+   * A run's marks, with its size and family: its character style's, base first, then its own. Its
+   * bold and italic: its paragraph's styles', then its character style's, then its own.
+   */
   private runMarks(r: XmlNode): Marks {
     const rPr = child(r, "w:rPr");
     const own: { size?: number; family?: Family } = {};
-    for (const style of this.style(child(rPr, "w:rStyle")?.attrs["w:val"]).reverse())
+    const emphasis: Emphasis = { ...this.emphasis };
+    for (const style of this.style(child(rPr, "w:rStyle")?.attrs["w:val"]).reverse()) {
       setRun(own, style.rPr, this.look.theme);
+      setEmphasis(emphasis, style.rPr);
+    }
     setRun(own, rPr, this.look.theme);
-    return { ...marksOf(rPr), ...own };
+    setEmphasis(emphasis, rPr);
+    const { bold: _bold, italic: _italic, ...marks } = marksOf(rPr);
+    void _bold;
+    void _italic;
+    return {
+      ...marks,
+      ...(emphasis.bold ? { bold: true as const } : {}),
+      ...(emphasis.italic ? { italic: true as const } : {}),
+      ...own,
+    };
   }
 
   /**
@@ -1318,6 +1450,7 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
     styles.set(style.attrs["w:styleId"] ?? "", {
       pPr,
       rPr: child(style, "w:rPr"),
+      tblPr: child(style, "w:tblPr"),
       pageBefore: pageBefore ? isOn(pageBefore) : null,
       name: child(style, "w:name")?.attrs["w:val"] ?? "",
       basedOn: child(style, "w:basedOn")?.attrs["w:val"] ?? null,
@@ -1342,6 +1475,7 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
         format: child(lvl, "w:numFmt")?.attrs["w:val"] ?? "decimal",
         text: (child(lvl, "w:lvlText")?.attrs["w:val"] ?? "").slice(0, 40),
         start: intIn(child(lvl, "w:start")?.attrs["w:val"] ?? "1", 0, MAX_LIST_START) ?? 1,
+        ...levelIndent(child(child(lvl, "w:pPr"), "w:ind")),
       };
     }
     abstracts.set(abstract.attrs["w:abstractNumId"] ?? "", levels);
@@ -1550,6 +1684,13 @@ function shows(node: XmlNode): boolean {
     if (shows(each)) return true;
   }
   return false;
+}
+
+/** A numbering level's indent: its text's start and its number's hanging, where it gives a start. */
+function levelIndent(ind: XmlNode | undefined): { indent?: ListIndent } {
+  const start = points(ind?.attrs["w:start"] ?? ind?.attrs["w:left"], -MAX_TWIPS);
+  if (start === null) return {};
+  return { indent: { start, hanging: points(ind?.attrs["w:hanging"], 0) ?? 0 } };
 }
 
 /** The families of a theme's heading (major) and body (minor) fonts, from its Latin typefaces. */
