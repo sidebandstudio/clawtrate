@@ -14,7 +14,7 @@ export const PMSET_TIME_LIMIT_MS = 2_000;
 export const POWER_STATE_CHANGED = "NSProcessInfoPowerStateDidChangeNotification";
 
 /** The settings in use now: the lines of `pmset -g`'s "Currently in use" section. */
-function inUse(output: string): string[] {
+export function inUse(output: string): string[] {
   const lines = output.split(/\r?\n/);
   const start = lines.findIndex((line) => /^Currently in use:\s*$/.test(line));
   if (start < 0) return [];
@@ -30,8 +30,8 @@ function inUse(output: string): string[] {
 /**
  * Whether `pmset -g`'s output says Low Power Mode is on, from its "Currently in use" section only.
  * A Mac with High Power Mode says `powermode N` (0 automatic, 1 low power, 2 high power); any other
- * says `lowpowermode 0` or `1`. On when either says 1, whichever comes first; undefined when
- * neither line is there.
+ * says `lowpowermode 0` or `1`; some Macs print neither. On when either says 1, whichever comes
+ * first; undefined when neither line is there.
  */
 export function lowPowerIn(output: string): boolean | undefined {
   let found: boolean | undefined;
@@ -40,6 +40,21 @@ export function lowPowerIn(output: string): boolean | undefined {
     if (setting) found = found === true || setting[2] === "1";
   }
   return found;
+}
+
+/** A Low Power Mode line the app understands: each key with the values it is known to take. */
+const UNDERSTOOD = /^\s*(?:lowpowermode\s+[01]|powermode\s+[012])\s*$/;
+
+/**
+ * Each Low Power Mode line in the settings in use, and whether it is understood: the key, one
+ * space-separated value, and that value one the key is known to take. A line that names the key in
+ * another shape or with another value is listed as not understood, so a check can tell it from a
+ * section without the key at all. The app reads neither as on.
+ */
+export function lowPowerLines(output: string): { line: string; understood: boolean }[] {
+  return inUse(output)
+    .filter((line) => /^\s*(lowpowermode|powermode)\b/.test(line))
+    .map((line) => ({ line: line.trim(), understood: UNDERSTOOD.test(line) }));
 }
 
 /** How `pmset -g` is run: a test passes its own. */

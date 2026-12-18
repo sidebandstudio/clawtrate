@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   lowPowerIn,
+  lowPowerLines,
   PMSET,
   PMSET_TIME_LIMIT_MS,
   POWER_STATE_CHANGED,
@@ -65,6 +66,47 @@ describe("#3406: Low Power Mode in pmset's output", () => {
     expect(lowPowerIn(both(0, 0))).toBe(false);
   });
 
+  it("#3406: says nothing for settings in use that name neither line, as some Macs print them, and reads off", async () => {
+    const neither = `System-wide power settings:
+Currently in use:
+ standby              1
+ powernap             1
+ networkoversleep     0
+ disksleep            10
+ sleep                1
+ hibernatemode        3
+ displaysleep         10
+ tcpkeepalive         1
+ womp                 1
+`;
+    expect(lowPowerIn(neither)).toBeUndefined();
+    expect(lowPowerLines(neither)).toEqual([]);
+    expect(
+      await readLowPower("darwin", (_file, _args, _options, done) => done(null, neither)),
+    ).toBe(false);
+  });
+
+  it("#3406: tells a Low Power Mode line it doesn't understand from one it does, and reads neither strange one as on", () => {
+    const section = (line: string) => `Currently in use:\n sleep                1\n ${line}\n`;
+    expect(lowPowerLines(section("powermode            2"))).toEqual([
+      { line: "powermode            2", understood: true },
+    ]);
+    expect(lowPowerLines(section("lowpowermode         1"))).toEqual([
+      { line: "lowpowermode         1", understood: true },
+    ]);
+    for (const strange of [
+      "powermode            3",
+      "lowpowermode         2",
+      "powermode            1 (low power)",
+      "lowpowermode         on",
+    ]) {
+      expect(lowPowerLines(section(strange)), strange).toEqual([
+        { line: strange, understood: false },
+      ]);
+      expect(lowPowerIn(section(strange)) === true, strange).toBe(false);
+    }
+  });
+
   it("#3406: is read from the settings in use only, never from the Battery Power or AC Power sections", () => {
     const sections = `Battery Power:
  lowpowermode         1
@@ -92,6 +134,94 @@ Currently in use:
       "Currently in use:\n lowpowermode on\n",
     ])
       expect(lowPowerIn(output), JSON.stringify(output)).toBeUndefined();
+  });
+});
+
+/** The three shapes `pmset -g` is seen to print, as text. */
+const REAL_SHAPES = {
+  // A Mac with High Power Mode, as one printed it with a read-only `pmset -g`.
+  highPowerMode: `System-wide power settings:
+ SleepDisabled\t\t1
+Currently in use:
+ standby              1
+ Sleep On Power Button 1
+ hibernatefile        /var/vm/sleepimage
+ powernap             1
+ networkoversleep     0
+ disksleep            10
+ sleep                0 (sleep prevented by caffeinate, caffeinate, caffeinate, powerd)
+ hibernatemode        3
+ ttyskeepawake        1
+ displaysleep         0
+ tcpkeepalive         1
+ powermode            2
+ womp                 1
+`,
+  // A Mac that prints lowpowermode, in the same layout.
+  lowPowerMode: `System-wide power settings:
+Currently in use:
+ standby              1
+ Sleep On Power Button 1
+ hibernatefile        /var/vm/sleepimage
+ powernap             1
+ networkoversleep     0
+ disksleep            10
+ sleep                1
+ hibernatemode        3
+ lowpowermode         1
+ ttyskeepawake        1
+ displaysleep         10
+ tcpkeepalive         1
+`,
+  // A Mac that names neither, as the CI runner's does.
+  neither: `System-wide power settings:
+Currently in use:
+ standby              1
+ Sleep On Power Button 1
+ hibernatefile        /var/vm/sleepimage
+ powernap             1
+ networkoversleep     0
+ disksleep            10
+ sleep                1
+ hibernatemode        3
+ ttyskeepawake        1
+ displaysleep         10
+ tcpkeepalive         1
+`,
+};
+
+/** What the real-host check requires of what it reads: each Low Power Mode line understood. */
+const understood = (output: string) => lowPowerLines(output).every((line) => line.understood);
+
+describe("#3406: the three shapes pmset -g prints", () => {
+  it("#3406: reads High Power Mode's powermode 2 as off, lowpowermode 1 as on, and neither line as off", async () => {
+    const read = (output: string) =>
+      readLowPower("darwin", (_file, _args, _options, done) => done(null, output));
+    expect(lowPowerIn(REAL_SHAPES.highPowerMode)).toBe(false);
+    expect(await read(REAL_SHAPES.highPowerMode)).toBe(false);
+    expect(lowPowerIn(REAL_SHAPES.lowPowerMode)).toBe(true);
+    expect(await read(REAL_SHAPES.lowPowerMode)).toBe(true);
+    expect(lowPowerIn(REAL_SHAPES.neither)).toBeUndefined();
+    expect(await read(REAL_SHAPES.neither)).toBe(false);
+    for (const output of Object.values(REAL_SHAPES)) expect(understood(output)).toBe(true);
+  });
+
+  it("#3406: reports an unknown value in either line as not understood, failing the real-host check, and the app reads it as off", async () => {
+    for (const [from, to] of [
+      ["powermode            2", "powermode            7"],
+      ["lowpowermode         1", "lowpowermode         yes"],
+    ] as const) {
+      const output = (
+        from.startsWith("powermode") ? REAL_SHAPES.highPowerMode : REAL_SHAPES.lowPowerMode
+      ).replace(from, to);
+      expect(output).toContain(to);
+      expect(lowPowerLines(output), to).toEqual([{ line: to, understood: false }]);
+      expect(understood(output), to).toBe(false);
+      expect(
+        await readLowPower("darwin", (_file, _args, _options, done) => done(null, output)),
+        to,
+      ).toBe(false);
+    }
   });
 });
 
