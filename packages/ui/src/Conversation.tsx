@@ -1942,6 +1942,8 @@ export function Conversation({
   const [dismissedStops, setDismissedStops] = useState<Set<string>>(() => new Set());
   const [finding, setFinding] = useState(false);
   const findOpener = useRef<HTMLElement | null>(null);
+  // The control that last held focus in the conversation, for the recovery below.
+  const lastFocus = useRef<HTMLElement | null>(null);
   const canFind = task !== null && itemCount + (transcript?.live ? 1 : 0) > 0;
 
   // Cmd/Ctrl+F finds in the open conversation, while one is on screen.
@@ -2177,7 +2179,6 @@ export function Conversation({
   // A control that held focus and has gone (a failed message's Resend or
   // Delete, the status line when its run ends) leaves focus on nothing: it
   // moves to the message field, or else to the transcript.
-  const lastFocus = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const section = sectionRef.current;
     if (!section) return;
