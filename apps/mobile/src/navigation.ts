@@ -23,7 +23,7 @@ export type ProfileRoute = GatewayStamp & {
 
 export type RoutinesRoute = {
   name: "routines";
-  botId: string;
+  botId: string | null;
   target: number;
   gatewayId: string | null;
   id: string | null;
@@ -134,9 +134,8 @@ export function back(route: Route): Route {
       if (route.page !== "overview") return { ...route, page: "overview" };
       return route.fromChat ?? (route.fromHome ? HOME : { name: "bot", botId: route.botId });
     case "routines":
-      return route.id === null
-        ? (route.profile ?? { name: "bot", botId: route.botId })
-        : { ...route, id: null };
+      if (route.id !== null) return { ...route, id: null };
+      return route.botId === null ? HOME : (route.profile ?? { name: "bot", botId: route.botId });
     case "new":
       if (route.from) return { name: route.from };
       return { name: "bot", botId: route.botId };
@@ -156,7 +155,7 @@ export function sameRoutineGateway(route: GatewayStamp, connection: ClawtrateSta
 /** A route whose bot or task the gateway no longer lists falls back to what still exists. */
 export function current(route: Route, state: ClawtrateState): Route {
   if (route.name === "home" || route.name === "all") return route;
-  const botListed = state.bots.some((bot) => bot.id === route.botId);
+  const botListed = route.botId === null || state.bots.some((bot) => bot.id === route.botId);
   if (
     route.name === "task" &&
     route.from === "routines" &&
@@ -171,7 +170,7 @@ export function current(route: Route, state: ClawtrateState): Route {
     (route.name === "routines" || route.name === "profile") &&
     !sameRoutineGateway(route, state.connection)
   )
-    return { name: "bot", botId: route.botId };
+    return route.botId === null ? HOME : { name: "bot", botId: route.botId };
   // A new task is its task once the list has it.
   if (route.name === "new")
     return route.key && state.tasksByBot[route.botId]?.some((t) => t.key === route.key)
@@ -253,7 +252,7 @@ export function panesFor(
   searching = false,
   left?: LeftPage[],
 ): {
-  list: "home" | "search" | LeftPage["name"] | null;
+  list: "home" | "search" | "routines" | LeftPage["name"] | null;
   chat: "task" | "routines" | "profile" | "none" | null;
 } {
   const home = searching ? "search" : "home";
@@ -266,6 +265,11 @@ export function panesFor(
           ? home
           : "bot";
   const chat = route.name === "task" || route.name === "new";
+  if (route.name === "routines" && route.botId === null)
+    return {
+      list: split ? "routines" : null,
+      chat: split && route.id === null ? "none" : "routines",
+    };
   if (route.name === "routines" || route.name === "profile") {
     const profile = route.name === "profile" ? route : route.profile;
     const besideProfile = profile?.fromChat

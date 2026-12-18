@@ -82,6 +82,7 @@ const turn = (
           kind: "tool_call",
           status: "completed",
           title: "clawtrate: message_bot",
+          engineTool: "message_bot",
           detail: `Started task ${MARLOW_TASK} of Marlow.`,
           startedTaskId: MARLOW_TASK,
           startedTurnId: "marlow-u1",

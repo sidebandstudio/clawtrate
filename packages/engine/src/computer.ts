@@ -16,6 +16,7 @@ export type ComputerAction =
 
 export type ComputerResult =
   | { status: "ready" | "sent" | "confirmed" }
+  | { status: "capture-failed" | "confirmation" | "dialog" }
   | { status: "picture"; png: string; width: number; height: number }
   | { status: "locked" | "display" | "accessibility" | "recording" | "failed" | "stale" };
 
@@ -31,6 +32,10 @@ export interface ComputerSession {
 }
 
 export interface ComputerHost extends ComputerSession {
+  /** One status-only capture after the person grants Screen Recording. */
+  prepareCapture?(signal: AbortSignal): Promise<{
+    status: "ready" | "capture-failed" | "locked" | "display" | "accessibility" | "recording";
+  }>;
   preview?(full: boolean): Promise<ComputerPreview>;
   /** The standalone Mac gives a paired viewer its own driver, separate from any bot's turn. */
   controller?(): ComputerSession;

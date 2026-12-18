@@ -7,11 +7,10 @@ import {
   emptyActivity,
   type EngineLine,
   type InterSessionMessage,
-  isShownPictureType,
+  isDrawnPictureSize,
   isTerminal,
   type MessageReaction,
   MAX_HISTORY_ITEMS,
-  MAX_PICTURE_BYTES,
   parseThreadLinkMarkdown,
   type OutgoingMessage,
   type Run,
@@ -51,10 +50,10 @@ const linksOf = (message: Message): SentThreadLink[] =>
 
 /**
  * Whether a file a bot handed over is drawn as a picture: a type a conversation draws (the engine
- * gives an SVG as text, never as one), at a size it shows. Anything else is a file.
+ * gives an SVG as text, never as one), at a size it draws, whole or from a reduced copy. Anything
+ * else is a file.
  */
-export const isHandedPicture = (file: TaskFile) =>
-  isShownPictureType(file.type) && file.size <= MAX_PICTURE_BYTES;
+export const isHandedPicture = (file: TaskFile) => isDrawnPictureSize(file.type, file.size);
 
 /** The document a handed file is one format of, kept only in the shape the client bounds. */
 function documentOf(file: { document?: unknown }): { document?: ChatDocument } {

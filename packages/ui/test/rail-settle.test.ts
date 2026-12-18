@@ -115,7 +115,7 @@ it("keeps the confirmation that replaces a rail notice when Undo is pressed", as
     await press(notice(tree)!.findAllByProps({ children: "Undo" })[0]!);
     expect(notice(tree)).toBeDefined();
     expect(textOf(notice(tree)!)).toBe("Colors only");
-    await press(notice(tree)!.findAllByProps({ "aria-label": "Dismiss" })[0]!);
+    await press(notice(tree)!.findAllByProps({ "aria-label": "Dismiss notice" })[0]!);
     expect(notice(tree)).toBeUndefined();
   } finally {
     await act(() => tree.unmount());

@@ -451,13 +451,23 @@ test.describe("A task with hundreds of messages", () => {
       el.scrollTop -= 1500;
     });
     await settle(page);
-    const read = await transcript.evaluate((el) => {
-      const line = el.getBoundingClientRect().top + 200;
-      const at = [...el.querySelectorAll<HTMLElement>("[data-item]")].find(
-        (each) => each.getBoundingClientRect().top > line,
-      )!;
-      return { item: at.dataset.item!, top: at.getBoundingClientRect().top };
-    });
+    // Read as the next frame is drawn: a batch drawn since the last frame has moved the message
+    // until the transcript's own resize observer puts it back, and an observer made later runs
+    // after it.
+    const read = await transcript.evaluate(
+      (el) =>
+        new Promise<{ item: string; top: number }>((resolve) => {
+          const observer = new ResizeObserver(() => {
+            observer.disconnect();
+            const line = el.getBoundingClientRect().top + 200;
+            const at = [...el.querySelectorAll<HTMLElement>("[data-item]")].find(
+              (each) => each.getBoundingClientRect().top > line,
+            )!;
+            resolve({ item: at.dataset.item!, top: at.getBoundingClientRect().top });
+          });
+          observer.observe(el);
+        }),
+    );
     await allDrawn(page);
     await settle(page);
     const top = await transcript.evaluate(
