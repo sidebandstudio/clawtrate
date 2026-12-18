@@ -490,6 +490,67 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     15000,
   );
 
+  it.each([
+    { first: "type", permission: "accessibility", card: "accessibility" },
+    { first: "screenshot", permission: "accessibility", card: "accessibility" },
+    { first: "type", permission: "accessibility", card: "consent" },
+    { first: "type", permission: "recording", card: "consent" },
+  ] as const)(
+    "#3348: granting $permission last during $card only lets a screenshot continue ($first)",
+    async ({ first, permission, card }) => {
+      let granted = false;
+      const sent: string[] = [];
+      const prepareCapture = vi.fn<NonNullable<ComputerHost["prepareCapture"]>>(async () => ({
+        status: "ready",
+      }));
+      const host: ComputerHost = {
+        async perform({ action }) {
+          if (!granted) return { status: permission };
+          if (action === "check") return { status: "ready" };
+          sent.push(action);
+          if (action === "screenshot")
+            return { status: "picture", width: 160, height: 90, png: PNG.toString("base64") };
+          return { status: "confirmed" };
+        },
+        prepareCapture,
+        close: vi.fn(),
+      };
+      const e = await engine({ computerHost: host });
+      const { token, taskId } = await e.working();
+      if (card !== "consent") e.commit("computer.permission", { botId: "ada", on: true });
+      const { call } = await e.client(token);
+      const request = until(
+        e.record,
+        (ev) => ev.kind === "request.changed" && ev.payload.status === "open",
+      );
+      const shot = { action: "screenshot" };
+      const pending = call("computer", first === "type" ? { action: "type", text: "held" } : shot);
+      const { action, turnId, requestId } = (await request).payload;
+      expect(action).toMatchObject({ computer: card });
+      expect(prepareCapture).not.toHaveBeenCalled();
+      granted = true;
+      if (card === "consent")
+        e.commit("request.answer", { turnId, requestId, answer: { optionId: "allow_once" } });
+      if (first === "type") {
+        const dropped = { error: false, text: "Take a fresh screenshot before continuing." };
+        expect(await pending).toEqual(dropped);
+        expect(await call("computer", { action: "key", keys: "enter" })).toEqual(dropped);
+        expect(sent).toEqual([]);
+        expect((await call("computer", shot)).text).toContain("Screenshot");
+      } else {
+        expect((await pending).text).toContain("Screenshot");
+      }
+      expect(await call("computer", { action: "type", text: "fresh" })).toEqual({
+        error: false,
+        text: "Done.",
+      });
+      expect(sent).toEqual(["screenshot", "type"]);
+      expect(prepareCapture).toHaveBeenCalledTimes(permission === "recording" ? 1 : 0);
+      expect(e.record.view((s) => s.openRequests(taskId))).toEqual([]);
+    },
+    10000,
+  );
+
   it.each(["revoked", "interrupted", "failed", "ready"] as const)(
     "#3348: the Mac takes at most one setup frame when Screen Recording is %s",
     async (outcome) => {

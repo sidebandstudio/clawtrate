@@ -193,6 +193,8 @@ export function computerTool(host: ComputerHost | null) {
       const signal = AbortSignal.any([context.signal, run.stop.signal]);
       try {
         const allowed = () => record.view((state) => state.canUseMac(botId, taskId));
+        let missing: Permission | undefined;
+        let result: ComputerResult = { status: "ready" };
         if (!allowed()) {
           const state = await host.perform({ action: "check" }, signal);
           if (
@@ -211,9 +213,15 @@ export function computerTool(host: ComputerHost | null) {
             run.stop.abort();
             return refuse(stopped);
           }
+          // A Mac grant can change while the bot's own consent card is still open.
+          if (
+            host.prepareCapture &&
+            (state.status === "accessibility" || state.status === "recording")
+          ) {
+            missing = state.status;
+            result = await host.perform({ action: "check" }, signal);
+          }
         }
-        let prepare: ComputerHost["prepareCapture"];
-        let result: ComputerResult = { status: "ready" };
         while (!signal.aborted && allowed()) {
           if (result.status === "ready") {
             const held = view.held();
@@ -224,7 +232,11 @@ export function computerTool(host: ComputerHost | null) {
               );
               continue;
             }
-            // Never play a queued click or keystroke into a window the person may have changed.
+            // Either grant can change focus. Only a newly granted Screen Recording
+            // permission needs the discarded setup frame, which cannot authorize input.
+            if (missing && host.prepareCapture) run.needsPicture = "setup";
+            const prepare = missing === "recording" ? host.prepareCapture?.bind(host) : undefined;
+            missing = undefined;
             if (!prepare && run.needsPicture && action.action !== "screenshot") {
               if (run.needsPicture === "setup") return "Take a fresh screenshot before continuing.";
               return refuse("Control returned. Take a fresh screenshot before continuing.");
@@ -239,22 +251,13 @@ export function computerTool(host: ComputerHost | null) {
               if (dispatch === sent) dispatch = undefined;
             }
             if (prepare) {
-              prepare = undefined;
-              if (result.status === "ready") {
-                // The setup frame can arrive while Apple's dialog still has keyboard focus.
-                run.needsPicture = "setup";
-                continue;
-              }
+              if (result.status === "ready") continue;
               break;
             }
           }
           if (result.status !== "accessibility" && result.status !== "recording") break;
-          const permission: Permission = result.status;
-          result = await waitForGrant(context, turn.id, permission, signal);
-          // A permission poll alone must never take a picture. Only a live, approved
-          // request that just gained Screen Recording can prepare the Mac.
-          if (permission === "recording" && result.status === "ready")
-            prepare = host.prepareCapture?.bind(host);
+          missing = result.status;
+          result = await waitForGrant(context, turn.id, missing, signal);
         }
         if (signal.aborted) return refuse(stopped);
         if (
