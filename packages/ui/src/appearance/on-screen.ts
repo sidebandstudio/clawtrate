@@ -47,3 +47,44 @@ export function watchShown(element: HTMLElement, onChange: (shown: boolean) => v
     document.removeEventListener("visibilitychange", update);
   };
 }
+
+/** The page marks that change how wide a scene's column is, and so the room beside it. */
+const ROOM_MARKS = ["data-scene-frame", "data-scene-alive"];
+
+/**
+ * Whether a scene `frame`'s light and weather have room beside the column: their mask
+ * (`--scene-clear`, from each side's outer edge) leaves some of them at full strength, past the
+ * edge's fade (`--scene-feather`). With none they would move unseen, so they hold.
+ */
+export function roomBeside(frame: Element): boolean {
+  const motion = frame.querySelector(".scene-motion");
+  if (!motion) return false;
+  const style = getComputedStyle(motion);
+  const clear = parseFloat(style.getPropertyValue("--scene-clear"));
+  const feather = parseFloat(style.getPropertyValue("--scene-feather"));
+  return clear > (Number.isFinite(feather) ? feather : 0);
+}
+
+/**
+ * Calls `onChange` with `roomBeside(frame)`, now and whenever it changes: as the frame (the chat,
+ * or Adjust's sample) changes size, or a layout changes the column's width. Returns what stops
+ * watching.
+ */
+export function watchRoom(frame: HTMLElement, onChange: (room: boolean) => void): () => void {
+  let told: boolean | undefined;
+  const update = () => {
+    const room = roomBeside(frame);
+    if (room === told) return;
+    told = room;
+    onChange(room);
+  };
+  const size = new ResizeObserver(update);
+  size.observe(frame);
+  const marks = new MutationObserver(update);
+  marks.observe(document.documentElement, { attributes: true, attributeFilter: ROOM_MARKS });
+  update();
+  return () => {
+    size.disconnect();
+    marks.disconnect();
+  };
+}
