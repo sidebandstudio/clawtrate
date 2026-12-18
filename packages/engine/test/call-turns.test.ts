@@ -359,3 +359,36 @@ describe("#3340: a reply still being written when the call ends", () => {
     expect(restarted?.incomplete).toBe(false);
   });
 });
+
+describe("#3340: a call's subject counted as its cut counts it", () => {
+  /** `count` whole characters, each an "e" with a combining acute accent: two code points apiece. */
+  const accented = (count: number) => "é".repeat(count);
+
+  it("#3340: keeps a subject of exactly 60 characters with combining accents from the agent, and refuses 61", async () => {
+    const answer = accented(MAX_CALL_SUBJECT_CHARS);
+    expect([...answer]).toHaveLength(MAX_CALL_SUBJECT_CHARS * 2);
+    const { record, worker, taskId } = engine(
+      [[{ type: "say", pieces: ["Sure."] }]],
+      async () => answer,
+    );
+    const callId = startCall(record, taskId);
+    run(record, "message.send", { taskId, text: "Name this", call: { id: callId } });
+    await settled(record, taskId, worker);
+    run(record, "call.end", { callId });
+    await worker.drain();
+    expect(record.snapshot(taskId).calls[0]?.subject).toBe(answer);
+
+    // 61 such characters are past the bound: refused, as anything longer than the cut allows is.
+    const other = taskIdOf(createTask(record, "create-other"));
+    const second = startCall(record, other);
+    run(record, "call.end", { callId: second });
+    const longer = record.commit({
+      id: `effect:call-subject:${second}`,
+      kind: "call.subject",
+      payload: { callId: second, subject: accented(MAX_CALL_SUBJECT_CHARS + 1) },
+      at: 7000,
+    });
+    expect(longer.events).toEqual([]);
+    expect(record.snapshot(other).calls[0]?.subject).toBeNull();
+  });
+});
