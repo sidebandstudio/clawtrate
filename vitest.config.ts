@@ -24,6 +24,7 @@ export default defineConfig({
     // gets the stand-ins; a test can still mock them.
     alias: {
       "expo-haptics": new URL("apps/mobile/test/haptics.ts", import.meta.url).pathname,
+      "expo-symbols": new URL("apps/mobile/test/symbols.ts", import.meta.url).pathname,
       "react-native-gesture-handler": new URL("apps/mobile/test/gesture-native.ts", import.meta.url)
         .pathname,
       "react-native-reanimated": new URL("apps/mobile/test/reanimated-native.ts", import.meta.url)

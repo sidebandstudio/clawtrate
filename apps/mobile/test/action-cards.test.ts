@@ -636,7 +636,7 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
       (node) => typeof node.type === "string" && node.children.join("") === " cat notes/space.md",
     );
     expect(styleOf(object[0]!).fontFamily).toBe(FONTS.mono);
-    expect(sentence.findAll((node) => (node.type as string) === "Svg")).toHaveLength(1);
+    expect(sentence.findAll((node) => (node.type as string) === "SymbolView")).toHaveLength(1);
     // A command that returned, with no time recorded, has nothing at its right: no "Call made".
     expect(all(drawn, "action-state", ran)).toHaveLength(0);
     const fold = card(drawn, "Web search");
