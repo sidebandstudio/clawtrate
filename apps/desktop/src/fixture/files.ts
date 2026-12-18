@@ -204,6 +204,17 @@ export function chartPicture(): Uint8Array {
   });
 }
 
+/** A crew's mark: a white peak on a green disc, on white, 48 pixels square. */
+export function crewMark(): Uint8Array {
+  return png(48, 48, (x, y) => {
+    const [dx, dy] = [x - 23.5, y - 23.5];
+    if (dx * dx + dy * dy > 23 * 23) return [255, 255, 255];
+    // The peak: a triangle from the disc's lower third up to its middle's top.
+    if (y >= 12 && y <= 34 && Math.abs(dx) <= (y - 12) * 0.75) return [255, 255, 255];
+    return [10, 110, 92];
+  });
+}
+
 /** Half a second of a 440 Hz tone, as 8 kHz mono 16-bit WAV. */
 export function toneRecording(): Uint8Array {
   const rate = 8000;

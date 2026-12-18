@@ -7,13 +7,14 @@
 // of it (packages/engine-client/src/commands/extras.ts). A Codex bot's failed tool call carries
 // the reason the Codex adapter keeps (packages/agents/test/codex/failed-tool.test.ts); a failed
 // make_bot outside Otto's main chat offers to open it (packages/core/src/main-conversation.ts).
+import { pairedMac } from "./paired-mac.ts";
 import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState, Step, StepRead, Transcript } from "../packages/core/src/index.ts";
 import type { Message, RequestAction, Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
 import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts";
 import { withoutOwn, type TaskRecord } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
-import { contextFor, expect, NOW, openFixture, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, NOW, openFixture, picture, settle, SIZES } from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const COMMAND = "cat AGENTS.md";
@@ -314,6 +315,37 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             ),
           )
           .toMatchObject({ approvalId: `turn-1:${computer}`, decision: "allow-once" });
+        await pairedMac(page);
+        await expect(card.getByRole("heading")).toHaveText(
+          consent ? "Otto wants to use Studio Mac" : prompt,
+        );
+        await expect(card.getByRole("button")).toHaveText(
+          consent ? ["Allow for this task", "Always allow"] : ["Open Settings on Studio Mac"],
+        );
+        if (!consent)
+          await expect(
+            card.getByText("Use Screen Sharing if you’re away from Studio Mac."),
+          ).toBeVisible();
+        await picture(card, `mac-paired-${computer}-dark-${size.name}.png`);
+        await pairedMac(page, "manager", "A".repeat(100));
+        await expect
+          .poll(() => card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+          .toBe(true);
+        await pairedMac(page, "read");
+        await expect(card.getByRole("button")).toHaveCount(0);
+        await page.evaluate(() => {
+          const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+          fixture.setState((state) => ({
+            ...state,
+            connection: {
+              ...state.connection,
+              computer: "this Mac",
+              gatewayName: null,
+              macComputer: false,
+              scopes: ["read", "manage", "operate", "owner"],
+            },
+          }));
+        });
       }
     });
 
@@ -610,20 +642,27 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
  * after the read. A turn that is over ended just now, half a second before the page's held clock,
  * so its line fades.
  */
-type Scene = "rendering" | "ended" | "finished" | "single" | "single-running" | "failed";
+/** `failed-unsaid`: the turn fails on the call as `failed` does, with nothing said under the call. */
+type Scene =
+  | "rendering"
+  | "ended"
+  | "finished"
+  | "single"
+  | "single-running"
+  | "failed"
+  | "failed-unsaid";
 const FAILED_RENDER = "The page didn't load: a script on it threw an error.";
 const REPLIED_TIDES = "The tide tables are on the page, high and low water for tonight.";
 
 function titledTools(after: Scene = "rendering"): { held: TaskRecord; given: Given } {
-  const over = after === "finished" || after === "single" || after === "failed";
+  const failed = after === "failed" || after === "failed-unsaid";
+  const over = after === "finished" || after === "single" || failed;
   const held = record(over);
   const turn: Turn = {
     ...held.turns[0]!,
     startedAt: AT - 4_000,
     ...(over ? { endedAt: AT + 500 } : {}),
-    ...(after === "failed"
-      ? { status: "failed", failureKind: "other", failureMessage: FAILED_RENDER }
-      : {}),
+    ...(failed ? { status: "failed", failureKind: "other", failureMessage: FAILED_RENDER } : {}),
   };
   const read: WorkItem = {
     ...held.items[0]!,
@@ -641,7 +680,7 @@ function titledTools(after: Scene = "rendering"): { held: TaskRecord; given: Giv
     status:
       after === "rendering" || after === "single-running"
         ? "running"
-        : after === "failed"
+        : failed
           ? "failed"
           : "completed",
     ...(after === "failed" ? { detail: FAILED_RENDER } : {}),
@@ -830,6 +869,35 @@ for (const [size, theme] of [
       await expect(summary.locator(".clawtrate-mark")).toBeVisible();
       await expect(cardsInView(page)).toHaveCount(0);
       await shot(page, `engine-tool-row-single-${theme}-${size.name}.png`);
+    });
+
+    test("#3339: the failed call's reason in view above the card: the card points to no Details", async ({
+      page,
+    }) => {
+      const { held, given } = titledTools("failed");
+      await onTurn(page, held, "show", theme, given);
+      const failed = cardsInView(page);
+      await expect(failed.locator(":scope > summary")).toContainText(FAILED_RENDER);
+      const card = transcript(page).getByTestId("turn-error");
+      await expect(card).toContainText(`Otto couldn't finish this turn`);
+      await expect(card.getByRole("button", { name: "Details" })).toBeVisible();
+      await expect(card).not.toContainText("The reason is under Details.");
+    });
+
+    test("#3339: the failed call with nothing said under it: the card still points to Details", async ({
+      page,
+    }) => {
+      const { held, given } = titledTools("failed-unsaid");
+      await onTurn(page, held, "show", theme, given);
+      const failed = cardsInView(page);
+      await expect(failed).toHaveCount(1);
+      await expect(failed.locator(":scope > summary")).toContainText(
+        "Couldn't render an HTML page",
+      );
+      await expect(failed.locator(":scope > summary")).not.toContainText(FAILED_RENDER);
+      const card = transcript(page).getByTestId("turn-error");
+      await expect(card.getByRole("button", { name: "Details" })).toBeVisible();
+      await expect(card).toContainText("The reason is under Details.");
     });
 
     test("a run that ends on a failed call keeps that call in view with its error and Try again; the rest fold", async ({

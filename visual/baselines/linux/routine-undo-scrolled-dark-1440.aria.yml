@@ -61,7 +61,7 @@
   - status:
     - text: Resumed “Inbox tidy-up”
     - button "Undo"
-    - button "Dismiss"
+    - button "Dismiss notice"
   - group "Routine views":
     - button "Schedule" [pressed]
     - button "Calendar"

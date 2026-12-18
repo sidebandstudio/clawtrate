@@ -1688,6 +1688,8 @@ export type ServerFrame =
        * An app offers a call only after this welcome.
        */
       calls?: true;
+      /** A paired manager can watch this Mac and manage its computer use. */
+      macComputer?: true;
       protocol: number;
       engineId: string;
       startId: string;

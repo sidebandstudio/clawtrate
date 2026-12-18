@@ -147,17 +147,27 @@ A program that runs the engine in its own process calls `startEngine` (`start.ts
 
 It resolves with `{ port, engineId, close() }` once the socket listens.
 
+### On a standalone Mac
+
+Mac packages carry a background helper for standalone `serve`. It stays staged and inactive. The engine looks only beside its own program, under `lib/computer.noindex`. The helper checks the signed engine process, the `serve` command and a digest of this release’s engine script. A private, single-use socket passes the engine’s pipes to the background app after both ends check the other’s identity. The helper accepts only the permission probe, the two preview sizes and the bundled driver. Opening it by hand does nothing.
+
+When the standalone engine has an active Mac host, it sends `macComputer` in the welcome to a paired device with `manage`. That device can answer a bot’s request for Mac access, change its access, open the waiting privacy pane, watch the display and pause the bot. Only the Mac can confirm a privacy grant. Frames go straight to the requesting view and stay out of the record. The device keeps its existing scopes. The app checks the offer again on every connection.
+
+Take control pauses bot input across the Mac. When a second device takes control, the first returns to Watching and the bot stays paused. Each click, drag, scroll or keystroke must refer to a recent full picture sent to the controlling view on its connection. The engine checks the task and the Mac again and drops stale or overlapping input. It never replays a gesture. Watching, closing or hiding the controlling view, losing its connection or locking the Mac hands it back. A viewer that stops refreshing also loses control. The bot needs a new screenshot before it can act again.
+
 ### In the desktop app
 
 The desktop app runs its engine in an Electron utility process of its own, so an agent's work never stalls its windows.
 
-On macOS the packaged desktop app starts the computer driver and talks to it over a private socket. The app’s engine reaches the driver through its existing connection to the app. A standalone Mac engine offers the same `computer` tool, but a call there asks the person to open Clawtrate. It never launches the app.
+On macOS the packaged desktop app starts the computer driver and talks to it over a private socket. The app’s engine reaches the driver through its existing connection to the app. A Mac engine without a host reports that computer use is unavailable.
+
+The engine tells bots to try `computer` first for Mac apps and desktop actions. It allows for AppleScript or JXA from the shell only when the tool is unavailable or cannot do the job. The same instructions rule out working around a permission, refusal, stop or pause. This guides the agent. It does not change which commands its shell can run.
 
 The engine asks for access in the task before it sends input or takes a picture for a bot. Only the owner can grant access. “Allow for this task” applies to that task, including later runs. “Always allow” turns on “Can use this Mac” on the bot’s page. Turning it off cancels current use and clears all of that bot’s grants. A separate card opens the Mac’s privacy settings when needed. The app checks the permission again before continuing. Only the running turn can use the display. Stop, a lost connection during input or the end of that turn closes the driver. The app checks the active login, display and macOS permissions before dispatch. The agent gets the picture in the tool reply. The engine keeps it out of the task record.
 
 The Computer tab reads the main display over a separate, owner-only connection to the app’s capture stream. Frames never enter the record or the shared interface state. The stream ends when the view stops asking for pictures. Take control pauses all bots on that Mac, including a new run. Watching hands it back. The bot has to look again before it can send more input.
 
-The packaged app starts the driver directly so the person grants access to Clawtrate. The engine sends a fixed set of actions over its existing private port. Only the app knows the driver's socket, in a temporary folder accessible to the current user. Other programs running as that user share the same trust boundary. A standalone engine without the app reports that the person needs to open Clawtrate.
+The packaged app starts the driver directly so the person grants access to Clawtrate. The engine sends a fixed set of actions over its existing private port. Only the app knows the driver's socket, in a temporary folder accessible to the current user. Other programs running as that user share the same trust boundary.
 
 - `apps/desktop/src/engine/process.ts` is the main process's side. Each start makes a new owner's secret and hands it, with the home and, after the first start, the port the engine listened on, over the process's port alone: never in arguments, the environment or a file. An engine that ends unasked is started again after a wait that doubles from `RETRY_FIRST_MS` to `RETRY_MAX_MS`. On quit it asks the engine to stop, and ends the process only past `STOP_WAIT_MS`.
 - `apps/desktop/src/engine/utility.ts` is the process's side. It calls `startEngine` and answers `ready` with the port and the engine's id, or `PORT_TAKEN`.

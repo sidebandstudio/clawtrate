@@ -6,6 +6,49 @@ import { KEY, openTask } from "./client-harness.ts";
 import { deferred, GatewayError, until } from "./fake-gateway.ts";
 
 describe("parseBridgeCommand", () => {
+  it("#3348: Mac input carries only a bounded gesture with a task, a view and a frame", () => {
+    const key = "agent:otto:disk-space";
+    const stamp = { gatewayId: "engine", target: 1, hello: 2 };
+    const remote = { key, view: "desk" };
+    const command = { type: "inputMac", stamp, remote, frameId: "picture" };
+    const click = { action: "click", x: 0.25, y: 0.75 };
+    const inputs = [
+      click,
+      { ...click, action: "drag", to_x: 0, to_y: 0.2 },
+      { ...click, action: "scroll", direction: "down", amount: 3 },
+      { action: "type", text: "A" },
+      { action: "key", keys: "cmd+s" },
+    ];
+    for (const input of inputs) {
+      expect(parseBridgeCommand({ ...command, input: { ...input, unrelated: "value" } })).toEqual({
+        ...command,
+        input,
+      });
+    }
+    for (const input of [
+      { action: "settings" },
+      { action: "screenshot" },
+      { ...click, x: Infinity },
+      { ...click, x: -0.02 },
+      { ...click, y: 1 },
+      { ...click, action: "drag" },
+      { ...click, action: "scroll", amount: -1 },
+      { action: "key", keys: "a".repeat(81) },
+      { action: "type", text: "a".repeat(33) },
+    ]) {
+      expect(() => parseBridgeCommand({ ...command, input })).toThrow();
+    }
+    for (const missing of ["frameId", "remote", "stamp"]) {
+      expect(() =>
+        parseBridgeCommand({ ...command, input: click, [missing]: undefined }),
+      ).toThrow();
+    }
+    for (const value of [
+      { type: "viewMac", stamp, ...remote, full: true },
+      { type: "controlMac", stamp, remote, take: true },
+    ])
+      expect(parseBridgeCommand(value)).toEqual(value);
+  });
   it("accepts the known commands", () => {
     expect(parseBridgeCommand({ type: "connect", url: "ws://127.0.0.1:19001" })).toEqual({
       type: "connect",

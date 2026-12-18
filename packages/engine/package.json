@@ -9,6 +9,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./computer": "./src/computer.ts",
+    "./mac": "./src/mac/index.ts",
     "./wire": "./src/wire/frames.ts",
     "./version": "./src/version.ts"
   },

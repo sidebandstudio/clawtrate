@@ -1,0 +1,4 @@
+- region "Allow Accessibility for Clawtrate":
+  - heading "Allow Accessibility for Clawtrate" [level=2]
+  - paragraph: Use Screen Sharing if you’re away from Studio Mac.
+  - button "Open Settings on Studio Mac"

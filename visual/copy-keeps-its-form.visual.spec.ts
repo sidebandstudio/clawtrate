@@ -530,6 +530,9 @@ test.describe("copying a bot's messages keeps their form (#3089)", () => {
       getSelection()!.addRange(range);
     });
     await page.getByTestId("ask-about-this").click();
+    // The field takes focus two frames after the passage is added: blurred before then, it takes it
+    // back over the selections below, and a copy in a focused field is the browser's own.
+    await expect(page.getByTestId("composer-input")).toBeFocused();
     await page.getByTestId("composer-input").fill("What is taking the space?");
     await page.keyboard.press("Enter");
     const sent = page.getByTestId("outgoing").last();
