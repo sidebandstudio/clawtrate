@@ -2,7 +2,7 @@
 // chat's pane or a pane covers the whole window, never by Settings for what moves inside it. And a
 // scene's light and weather have room to show only past the fade at their mask's edge.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { covered, roomBeside } from "../src/appearance/on-screen.ts";
+import { covered, roomBeside, watchRoom } from "../src/appearance/on-screen.ts";
 
 /** An element whose `closest` finds an ancestor for each selector named in `matches`. */
 const inside = (...matches: string[]) => ({
@@ -50,5 +50,47 @@ describe("room beside the column", () => {
     expect(roomBeside(frame("24px", "24px") as unknown as Element)).toBe(false);
     expect(roomBeside(frame("0px", "24px") as unknown as Element)).toBe(false);
     expect(roomBeside({ querySelector: () => null } as unknown as Element)).toBe(false);
+  });
+});
+
+describe("following the room beside the column", () => {
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it("hears the window's own size, which can move the edge with nothing resized (Adjust's narrow sample)", () => {
+    let clear = "40px";
+    const motion = {};
+    const listeners = new Map<string, () => void>();
+    vi.stubGlobal("getComputedStyle", () => ({
+      getPropertyValue: (name: string) => (name === "--scene-clear" ? clear : "12px"),
+    }));
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.stubGlobal(
+      "MutationObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.stubGlobal("document", { documentElement: {} });
+    vi.stubGlobal("window", {
+      addEventListener: (type: string, listener: () => void) => listeners.set(type, listener),
+      removeEventListener: (type: string) => listeners.delete(type),
+    });
+    const heard: boolean[] = [];
+    const frame = { querySelector: () => motion } as unknown as HTMLElement;
+    const stop = watchRoom(frame, (room) => heard.push(room));
+    expect(heard).toEqual([true]);
+    // A media query on the window's width narrows the sample's margins; nothing changes size.
+    clear = "8px";
+    listeners.get("resize")!();
+    expect(heard).toEqual([true, false]);
+    stop();
+    expect(listeners.has("resize")).toBe(false);
   });
 });

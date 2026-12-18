@@ -67,8 +67,9 @@ export function roomBeside(frame: Element): boolean {
 
 /**
  * Calls `onChange` with `roomBeside(frame)`, now and whenever it changes: as the frame (the chat,
- * or Adjust's sample) changes size, or a layout changes the column's width. Returns what stops
- * watching.
+ * or Adjust's sample) changes size, a layout changes the column's width, or the window's own width
+ * crosses a media query that moves the edge with nothing resized (Adjust's sample narrows its
+ * margins below 510 px). Returns what stops watching.
  */
 export function watchRoom(frame: HTMLElement, onChange: (room: boolean) => void): () => void {
   let told: boolean | undefined;
@@ -82,9 +83,11 @@ export function watchRoom(frame: HTMLElement, onChange: (room: boolean) => void)
   size.observe(frame);
   const marks = new MutationObserver(update);
   marks.observe(document.documentElement, { attributes: true, attributeFilter: ROOM_MARKS });
+  window.addEventListener("resize", update);
   update();
   return () => {
     size.disconnect();
     marks.disconnect();
+    window.removeEventListener("resize", update);
   };
 }
