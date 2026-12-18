@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { MakeView } from "./bots/make.ts";
 import type { BotView } from "./bots/record.ts";
+import type { CallView } from "./calls/record.ts";
 import type { CheckInView } from "./checkins/state.ts";
 import type { ImportView } from "./import/record.ts";
 import type { SettingsView } from "./settings.ts";
@@ -9,6 +10,7 @@ import type { StoredFile } from "./tools/put.ts";
 import type { Retry } from "./turns/retry.ts";
 import type {
   AgentRequest,
+  Call,
   HandoffStop,
   LinkState,
   Message,
@@ -111,7 +113,7 @@ export interface TurnAttempt {
 }
 
 export interface StateView
-  extends BotView, MakeView, CheckInView, ImportView, SubscriptionView, SettingsView {
+  extends BotView, MakeView, CheckInView, CallView, ImportView, SubscriptionView, SettingsView {
   readonly engineId: string;
   task(id: string): Task | undefined;
   /** The bot's main task, if it has one. */
@@ -300,6 +302,8 @@ export interface Snapshot {
   requests: AgentRequest[];
   /** True when older messages were left out: `task.history` reads them. */
   earlier: boolean;
+  /** The calls of its messages, those started among them, and any call on (`pageCalls`). */
+  calls: Call[];
 }
 
 export interface FollowCursor {

@@ -982,6 +982,33 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE requests ADD COLUMN closed_by_restart INTEGER;
     `,
   },
+  {
+    version: 56,
+    // A call with a task's bot (`calls/record.ts`): never a sound, only what the call was.
+    // `started_by` is the device that started it, null for the owner's own app; `ended` is null
+    // while it is on, then `hung-up` or `disconnected`. One call on a task at a time. A message
+    // said in a call, or a reply to its words, names it (`messages.call_id`); null on every other.
+    sql: `
+      CREATE TABLE calls (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        bot_id TEXT NOT NULL,
+        started_by TEXT,
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        ended TEXT CHECK (ended IN ('hung-up', 'disconnected')),
+        incomplete INTEGER NOT NULL DEFAULT 0,
+        subject TEXT,
+        speech TEXT NOT NULL,
+        voice TEXT,
+        pace REAL NOT NULL,
+        feedback TEXT CHECK (feedback IN ('good', 'bad'))
+      );
+      CREATE INDEX calls_by_task ON calls (task_id, started_at);
+      CREATE UNIQUE INDEX calls_on_by_task ON calls (task_id) WHERE ended IS NULL;
+      ALTER TABLE messages ADD COLUMN call_id TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
