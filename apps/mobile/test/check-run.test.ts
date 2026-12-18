@@ -79,12 +79,21 @@ describe("what the Simulator check touches", () => {
   });
 
   it("keeps the driver's update check and error reports on a closed loopback port", () => {
-    expect(maestroEnv(1)).toEqual({
+    expect(maestroEnv(1, "/run-temp")).toEqual({
+      MAESTRO_OPTS: "-Djava.io.tmpdir=/run-temp",
+      CLAWTRATE_IOS_MAESTRO_TEMP: "/run-temp",
       MAESTRO_CLI_NO_ANALYTICS: "1",
       MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: "true",
       MAESTRO_DISABLE_UPDATE_CHECK: "true",
       MAESTRO_API_URL: "http://127.0.0.1:1",
       MAESTRO_DRIVER_STARTUP_TIMEOUT: "600000",
+    });
+  });
+
+  it("#3443: gives the driver's Java the run's own temp folder, after any options already set", () => {
+    expect(maestroEnv(1, "/run-temp", "-Xmx2g")).toMatchObject({
+      MAESTRO_OPTS: "-Xmx2g -Djava.io.tmpdir=/run-temp",
+      CLAWTRATE_IOS_MAESTRO_TEMP: "/run-temp",
     });
   });
 });
