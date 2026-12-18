@@ -154,6 +154,7 @@ async function capture(
     result: { objectId: string; value?: { height: number; errors: string[] } };
     exceptionDetails?: object;
     data: string;
+    frameTree: { frame: { url: string } };
   }
   const pipe = write;
   let seq = 0;
@@ -230,6 +231,10 @@ async function capture(
     clearTimeout(timer);
     timer = later(14000);
     sessionId = (await call("Target.attachToTarget", { targetId, flatten: true })).sessionId;
+    // The tab answers before its blank page commits. Run in the empty document it starts with,
+    // and the commit destroys the preview's context mid-run, which reads as a crash.
+    while (!(await call("Page.getFrameTree", {})).frameTree.frame.url.startsWith("data:"))
+      await new Promise((resolve) => setTimeout(resolve, 20));
     // And the tab's own word, which Chrome sends once its domain is on.
     await call("Inspector.enable", {});
     const { width } = input;
