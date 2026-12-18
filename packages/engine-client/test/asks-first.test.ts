@@ -1,7 +1,8 @@
 // "Ask before changes" on the engine: a bot's `permissions` folded from the record, and a press
 // that writes the one value pressed, against a real engine in this process.
 import { describe, expect, it } from "vitest";
-import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const permissionsOf = (me: Peer, botId: string) =>
   me.client.state.bots.find((each) => each.id === botId)?.permissions;
@@ -17,6 +18,55 @@ const press = (me: Peer, botId: string, permissions: "full" | "ask") =>
   me.apply({ type: "setBotPermissions", botId, permissions, stamp: stamp(me.client) });
 
 describe("asking before changes on the engine", () => {
+  it.skipIf(process.platform === "win32")(
+    "#3348: a paired manager sees a standalone Mac and manages access without owner scope",
+    async () => {
+      const { address } = await engine([[{ type: "say", pieces: ["Done"] }]], {
+        computer: { host: "Studio Mac", os: "macOS", arch: "arm64" },
+        // Keep the control socket under the Mac’s 104-byte limit.
+        home: tempDir("paired-mac-", "/tmp"),
+        control: { platform: "darwin" },
+        computerHost: {
+          async perform() {
+            return { status: "ready" };
+          },
+          async preview(full) {
+            return { status: "frame", jpeg: full ? "full-frame" : "small-frame" };
+          },
+          close() {},
+        },
+      });
+      const local = await peer(address);
+      const botId = await bot(local);
+      const { code } = (await local.client.call("device.code.create", {})) as { code: string };
+      const paired = await peer(address, { pair: { code, name: "Office" } });
+      await connected(paired.client);
+      expect(paired.client.state.connection).toMatchObject({
+        computer: "Studio Mac",
+        macComputer: true,
+        scopes: ["read", "operate", "manage"],
+      });
+      for (const on of [true, false]) {
+        await paired.apply({ type: "setBotComputer", botId, on, stamp: stamp(paired.client) });
+        await until(
+          local.client,
+          (state) => state.bots.find((b) => b.id === botId)?.canUseMac === on,
+        );
+      }
+      const { key } = await paired.apply({ type: "createTask", botId, text: "Hi", label: null });
+      const at = { ...stamp(paired.client), hello: paired.client.state.connection.hello };
+      for (const full of [false, true]) {
+        const frame = await paired.apply({ type: "viewMac", key, full, stamp: at });
+        expect(frame).toMatchObject({ jpeg: full ? "full-frame" : "small-frame", control: false });
+        expect(JSON.stringify(paired.client.state)).not.toContain("-frame");
+      }
+      await expect(paired.client.call("agent.sign-in", {})).rejects.toThrow("not allowed");
+      await expect(
+        paired.apply({ type: "viewMac", key, full: true, stamp: { ...at, hello: at.hello + 1 } }),
+      ).rejects.toThrow();
+    },
+  );
+
   it("F-140 a live frame belongs to the open task on this connection, never the shared state", async () => {
     const { address } = await engine([[{ type: "say", pieces: ["Done"] }]], {
       computerHost: {
