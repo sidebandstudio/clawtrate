@@ -42,6 +42,7 @@ import {
   inlineText,
   LINK_WORDS,
   parseMarkdown,
+  spokenText,
   type Block,
   type Inline,
 } from "../markdown.ts";
@@ -72,8 +73,8 @@ export function HeldContent({ style, children }: { style?: ViewStyle; children: 
 }
 
 /**
- * Leave the app for a link, at once: where it goes is beside its text, and opening a page
- * changes nothing of the person's. Never to an address that carries a credential learned since
+ * Leave the app for a link, at once: a link to this iPhone, the person's network or a look-alike
+ * says so beside its text, and opening a page changes nothing of the person's. Never to an address that carries a credential learned since
  * the link was drawn.
  */
 function openLink(url: string, redact: (text: string) => string) {
@@ -274,6 +275,11 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
   const held = useHeldText();
   const preview = useContext(FilePreview);
   const { redact } = useRuntime();
+  // The text's label names each link's host, which the screen doesn't show (`spokenText`).
+  const spoken = (nodes: Inline[]) => {
+    const label = preview ? null : spokenText(nodes, redact);
+    return label === null ? {} : { accessibilityLabel: label };
+  };
   return (
     <View style={{ gap: S["space-2"] }}>
       {blocks.map((block, index) => {
@@ -293,6 +299,7 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                   <Txt
                     size={TOUCH.bodyText}
                     {...(block.t === "h" ? { weight: "strong", accessibilityRole: "header" } : {})}
+                    {...spoken(nodes)}
                     {...held}
                     {...(tail ? busy : {})}
                   >
@@ -386,6 +393,7 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                               <Txt
                                 size={S["text-base"]}
                                 weight={r === 0 ? "medium" : "regular"}
+                                {...spoken(nodes)}
                                 {...held}
                               >
                                 <Inlines nodes={nodes} />

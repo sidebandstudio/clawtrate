@@ -103,6 +103,8 @@
   - definition: Find in this conversation
   - term: ⌘K
   - definition: Search bots, tasks, messages and more
+  - term: ⇧⌘Y
+  - definition: Change theme
   - term: ⇧⌘F
   - definition: Search bots in the sidebar
   - term: ⌘T

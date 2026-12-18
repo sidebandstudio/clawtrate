@@ -462,6 +462,7 @@ function notInPlace(
 
 /** A group's name, as its count of results is said. */
 export const GROUP_WORD = {
+  commands: ["command", "commands"],
   bots: ["bot", "bots"],
   tasks: ["task", "tasks"],
   messages: ["message", "messages"],
@@ -469,6 +470,7 @@ export const GROUP_WORD = {
   links: ["link", "links"],
   routines: ["routine", "routines"],
   settings: ["setting", "settings"],
+  themes: ["theme", "themes"],
 } as const satisfies Record<string, readonly [string, string]>;
 
 export type GroupId = keyof typeof GROUP_WORD;

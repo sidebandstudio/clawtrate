@@ -4,7 +4,7 @@
   - 'img "Studio palette #101828, #0b1220, #7d93c7, #d4a84b, #26334d, #f2ede1"'
   - button "Stop animation"
   - heading "Studio" [level=4]
-  - button "Undo"
+  - button "Undo new theme": Undo
   - group "Theme action":
     - button "Refine" [pressed]
     - button "New"
