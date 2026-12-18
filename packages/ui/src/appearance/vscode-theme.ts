@@ -462,9 +462,10 @@ function read(text: string): VscodeTheme {
         ? "dark"
         : undefined;
   const background = given.get("canvas");
+  // A background that shows nothing (`#rrggbb00`) suggests nothing, as if the file had none.
+  const shown = background?.length === 9 && background.endsWith("00") ? undefined : background;
   const side: Mode =
-    declared ??
-    (background && luminanceOf(background.slice(0, 7)) >= DARK_BELOW ? "light" : "dark");
+    declared ?? (shown && luminanceOf(shown.slice(0, 7)) >= DARK_BELOW ? "light" : "dark");
 
   // Roles are solid: a see-through one is laid on the background it is painted over.
   const canvas = background ? over(background, defaults(side).canvas) : undefined;
