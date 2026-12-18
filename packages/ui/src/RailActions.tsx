@@ -23,6 +23,7 @@ import type { ShownStamp } from "./stamp.ts";
 import { rowTime } from "./format.ts";
 import { CheckIcon, ChevronIcon, CloseIcon, RestoreIcon } from "./icons.tsx";
 import { couldnt, RAIL_NOTICE_MS, SETTLED_WORDS } from "./task-menu.ts";
+import { useWindowInFront } from "./window-front.ts";
 
 export { isActive, neighbour } from "./task-menu.ts";
 
@@ -590,12 +591,14 @@ export function useActionRunner(announce: (text: string) => void) {
   const dismiss = useCallback(() => {
     setNotice((current) => (current === notice ? null : current));
   }, [notice]);
+  // It waits while its window isn't in front, and starts its whole time again on return.
+  const front = useWindowInFront();
   useEffect(() => {
-    if (!notice || held) return;
+    if (!notice || held || !front) return;
     const ms = notice.action || notice.second ? RAIL_NOTICE_MS.action : RAIL_NOTICE_MS.alone;
     const timer = setTimeout(dismiss, ms);
     return () => clearTimeout(timer);
-  }, [notice, dismiss, held]);
+  }, [notice, dismiss, held, front]);
   const run = useCallback(
     async <T,>(what: string, action: () => Promise<T>): Promise<T | undefined> => {
       try {

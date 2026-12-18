@@ -39,6 +39,7 @@ import { themeFileName } from "./theme-file.ts";
 import { ThemeDialog, type ThemeDialogView } from "./ThemeDialog.tsx";
 import { THEMES, type Theme } from "./themes.ts";
 import { NOTICE_MS, REFUSED_NOTICE_MS } from "./notice-time.ts";
+import { useWindowInFront } from "../window-front.ts";
 import "./appearance.css";
 
 const MODE_NAMES: Record<ModeChoice, string> = { system: "System", light: "Light", dark: "Dark" };
@@ -400,13 +401,15 @@ function NoticeLine({
   onDone: (at: number) => void;
 }) {
   const [held, setHeld] = useState(false);
-  // Hovered or focused it stays; let go, its whole time starts again.
+  // Hovered or focused it stays, and it waits while its window isn't in front; let go or back, its
+  // whole time starts again.
+  const front = useWindowInFront();
   useEffect(() => {
-    if (held) return;
+    if (held || !front) return;
     const ms = notice.refused && notice.undo ? REFUSED_NOTICE_MS : NOTICE_MS;
     const timer = setTimeout(() => onDone(notice.at), ms);
     return () => clearTimeout(timer);
-  }, [notice, held, onDone]);
+  }, [notice, held, onDone, front]);
   return (
     <div
       className="ap-notice"
