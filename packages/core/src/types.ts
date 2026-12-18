@@ -1059,6 +1059,11 @@ export type EngineLine =
   | { kind: "fresh-start"; product: ImportProduct; at: number }
   | { kind: "skill-left"; reason: "in-the-way" | "place"; name: string | null; path: string }
   | { kind: "skills-left"; count: number }
+  /**
+   * `tools-shadowed`: the bot's program `agent` has another tool server under the engine's own
+   * tool server's name, so the bot can't use the engine's tools. Once an agent session.
+   */
+  | { kind: "tools-shadowed"; agent: "claude" | "codex" }
   | {
       kind: "bot-made";
       botId: string;

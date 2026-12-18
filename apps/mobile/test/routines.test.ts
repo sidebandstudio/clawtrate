@@ -134,6 +134,7 @@ async function render(
   state: ClawtrateState,
   id: string | null = active.id,
   back?: { onBack: () => void; covered: boolean },
+  owner: Bot | null = bot,
 ) {
   latest = state;
   const content = createElement(
@@ -141,7 +142,7 @@ async function render(
     { value: themeFor("dark") },
     createElement(Routines, {
       state,
-      bot,
+      bot: owner,
       id,
       now: NOW,
       onRoutine,
@@ -1019,4 +1020,45 @@ it("on a gateway, a failed read of the runs keeps its words and Try again", asyn
   await render(fixture(), active.id);
   expect(tree()).toContain("Couldn't load runs. Read failed.");
   expect(labels("Try again")).not.toHaveLength(0);
+});
+
+it("#3369: All bots names each owner, sorts by next run and lets a row pause its routine", async () => {
+  const state = fixture(true);
+  const other = { ...bot, id: "garden", name: "Fern" };
+  state.bots.push(other);
+  const soon = {
+    ...active,
+    botId: other.id,
+    id: "water",
+    name: "Water plants",
+    nextRunAt: NOW + 1000,
+  };
+  state.routines.routines.push(soon);
+  await render(state, null, undefined, null);
+  expect(routineRows().map((row) => row.props.accessibilityLabel)).toEqual([
+    expect.stringMatching(/^Fern, Water plants,/),
+    expect.stringMatching(/^Notes, Check notes,/),
+    expect.stringMatching(/^Notes, Read agenda, Paused,/),
+  ]);
+  expect(tree()).not.toContain("New routine");
+  await press(row("routine-water"));
+  expect(onRoutine).toHaveBeenCalledWith("water");
+  send.mockResolvedValue({ status: "saved" });
+  await act(async () =>
+    view!.root.findByProps({ testID: "routine-active-water" }).props.onValueChange(false),
+  );
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "setRoutineEnabled", id: "water", enabled: false }),
+  );
+});
+
+it("#3369: a scoped All bots list keeps the engine rows and explains omissions without reading one bot", async () => {
+  const state = fixture();
+  state.routines.omitted = 2;
+  await render(state, null, undefined, null);
+  expect(routineRows()).toHaveLength(2);
+  expect(tree()).toContain(
+    "2 more routines than Clawtrate keeps. Choose a bot to see all of its routines.",
+  );
+  expect(send).not.toHaveBeenCalled();
 });

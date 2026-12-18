@@ -25,12 +25,14 @@ struct ClawtrateBarItem: Record {
   @Field var hint: String?
   @Field var group: String = "trailing"
   @Field var quiet: Bool = false
+  @Field var selected: Bool = false
   @Field var enabled: Bool = true
   @Field var menu: ClawtrateMenuOffer?
 
   func hasSameButton(as other: Self) -> Bool {
     (id, symbol, title, label, value, hint)
       == (other.id, other.symbol, other.title, other.label, other.value, other.hint)
+      && selected == other.selected
       && (group, quiet, enabled, menu != nil) == (other.group, other.quiet, other.enabled, other.menu != nil)
   }
 }
@@ -130,6 +132,10 @@ private final class VerticalNavigationController: UINavigationController {
     if isNavigationBarHidden != hidden {
       setNavigationBarHidden(hidden, animated: false)
     }
+    let hideToolbar = hidden || topViewController?.toolbarItems == nil
+    if isToolbarHidden != hideToolbar {
+      setToolbarHidden(hideToolbar, animated: false)
+    }
   }
 
   func showItems(from view: ClawtrateBarView) {
@@ -138,6 +144,7 @@ private final class VerticalNavigationController: UINavigationController {
     var leading: [UIBarButtonItem] = []
     var pinned: [UIBarButtonItem] = []
     var trailing: [UIBarButtonItem] = []
+    var bottom: [UIBarButtonItem] = []
     for item in view.items {
       let image = item.quiet
         ? UIImage(systemName: item.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular))
@@ -167,11 +174,16 @@ private final class VerticalNavigationController: UINavigationController {
       button.accessibilityValue = item.value
       button.accessibilityHint = item.hint
       button.isEnabled = item.enabled
+      if item.selected {
+        button.isSelected = true
+        button.accessibilityTraits.insert(.selected)
+      }
       button.axisBehavior = .verticalPreferred
       button.hidesSharedBackground = item.quiet
       switch item.group {
       case "leading": leading.append(button)
       case "pinned": pinned.append(button)
+      case "bottom": bottom.append(button)
       default: trailing.append(button)
       }
     }
@@ -179,6 +191,8 @@ private final class VerticalNavigationController: UINavigationController {
     navigationItem.leadingItemGroups = leading.map { UIBarButtonItemGroup(barButtonItems: [$0], representativeItem: nil) }
     navigationItem.pinnedTrailingGroup = pinned.isEmpty ? nil : UIBarButtonItemGroup(barButtonItems: pinned, representativeItem: nil)
     navigationItem.trailingItemGroups = trailing.map { UIBarButtonItemGroup(barButtonItems: [$0], representativeItem: nil) }
+    // Navigation item groups stay together by the clock, even the pinned trailing group.
+    topViewController?.toolbarItems = bottom.isEmpty ? nil : [.flexibleSpace()] + bottom
     updateVisibility()
     if let id = view.focusItem {
       view.focusItem = nil
@@ -202,6 +216,7 @@ private final class VerticalNavigationController: UINavigationController {
     navigationItem?.leadingItemGroups = []
     navigationItem?.pinnedTrailingGroup = nil
     navigationItem?.trailingItemGroups = []
+    topViewController?.toolbarItems = nil
     updateVisibility()
   }
 }

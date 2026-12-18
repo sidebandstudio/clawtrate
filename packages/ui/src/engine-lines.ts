@@ -13,6 +13,12 @@ export const PRODUCT_NAMES: Readonly<Record<"openclaw" | "hermes", string>> = {
   hermes: "Hermes",
 };
 
+/** The programs a `tools-shadowed` line names, as a person knows them (`ENGINE_AGENT_NAMES`). */
+const SHADOWING_PROGRAMS: Readonly<Record<string, string>> = {
+  claude: "Claude Code",
+  codex: "Codex",
+};
+
 /** "7 Dec" in the reader's own order. */
 export const dayOf = (at: number): string =>
   new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
@@ -49,6 +55,14 @@ export function engineLineWords(
     }
     case "skills-left":
       return plain(`${line.count} more couldn't be set up.`);
+    case "tools-shadowed": {
+      const program = SHADOWING_PROGRAMS[line.agent];
+      if (program === undefined) return null;
+      return plain(
+        `${bot} can't use Clawtrate's tools: ${program} has another tool server named “clawtrate”. ` +
+          `Rename or remove that server in ${program}'s settings.`,
+      );
+    }
     case "bot-made":
       return plain(
         line.undone
