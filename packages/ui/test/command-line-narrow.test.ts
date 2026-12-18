@@ -213,10 +213,7 @@ describe("the engine's own tool rows", () => {
   );
 
   it("#3376: a row with no label of its own is named the same way, its words then Clawtrate", () => {
-    const row = drawn(
-      { ...call("read", "clawtrate: read_task", {}), details: { status: "blocked" } },
-      engine,
-    );
+    const row = drawn({ ...own("read", "read_task"), details: { status: "blocked" } }, engine);
     const summary = row.findAll((node) => node.type === "summary")[0]!;
     expect(summary.props["aria-label"]).toBe("Blocked by policy · Clawtrate");
     expect(summary.props["aria-description"]).toBe("not run");

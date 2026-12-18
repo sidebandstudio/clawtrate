@@ -678,7 +678,7 @@ test.describe("Calls the engine's record does not hold as its own", () => {
       await expect(summary(id)).not.toHaveAccessibleName(/Clawtrate|a task|a page/);
     }
     await expect(summary("own").getByRole("img", { name: "Clawtrate" })).toBeVisible();
-    await expect(summary("own")).toHaveAccessibleName(/^Read a task · Clawtrate, /);
+    await expect(summary("own")).toHaveAccessibleName("Read a task · Clawtrate");
   });
 });
 
