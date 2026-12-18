@@ -403,6 +403,21 @@ const summary = (list: Awaited<ReturnType<typeof moving>>) => ({
 const animationCount = (frame: Locator) =>
   frame.evaluate((element) => element.getAnimations({ subtree: true }).length);
 
+/**
+ * The CPU slowed `rate` times while `step` runs, and back to full speed after: only the holds and
+ * moves a check proves are slowed, never a save, the scene's first draw, Settings or a navigation.
+ */
+async function slowed(page: Page, rate: number, step: () => Promise<void>) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+  try {
+    await step();
+  } finally {
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    await cdp.detach();
+  }
+}
+
 test.describe("light and weather", () => {
   test("rain keeps its own quick period and follows both paces", async ({ page }) => {
     await start(page);
@@ -490,49 +505,67 @@ test.describe("light and weather", () => {
     }) => {
       // Drawing the scene itself takes many seconds at 30x.
       if (rate === 30) test.slow();
+      const frame = chat(page).locator(".scene-frame");
+      /** The saved scene's pace, kept with the rest of what was saved, and on the page. */
+      const paced = async (motion: string, mark: string) => {
+        expect(JSON.parse((await saved(page))!)[0].layout).toMatchObject({
+          frame: "left",
+          effect: "snow",
+          aura: "lantern",
+          motion,
+        });
+        await expect(html(page)).toHaveAttribute("data-scene-motion", mark);
+      };
+      /** The two breaths' durations, read under the slowed CPU with the scene drawn and moving. */
+      const breaths = (list: Awaited<ReturnType<typeof moving>>) =>
+        list.filter((each) => each.name === "scene-breathe").map((each) => each.duration);
+      // The saves and Settings run at full speed; only the scene drawn and moving is slowed.
       await start(page);
-      const cdp = await page.context().newCDPSession(page);
-      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
       await saveScene(page, [
         ["Framing", "Left"],
         ["Atmosphere", "Snow"],
         ["Light", "Warm"],
       ]);
       await escapeSettings(page);
-      const frame = chat(page).locator(".scene-frame");
-      await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
-      await expect(frame.locator(".scene-weather i")).toHaveCount(24);
-      const gentle = await moving(page);
-      expect(summary(gentle)).toEqual({
-        count: 26,
-        names: ["scene-breathe", "scene-fall"],
-        properties: ["opacity", "transform"],
+      await paced("slow", "slow");
+      await slowed(page, rate, async () => {
+        await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+        await expect(frame.locator(".scene-weather i")).toHaveCount(24);
+        const gentle = await moving(page);
+        expect(summary(gentle)).toEqual({
+          count: 26,
+          names: ["scene-breathe", "scene-fall"],
+          properties: ["opacity", "transform"],
+        });
+        // Gentle is an eight-second breath; each flake keeps its own pace around it.
+        expect(breaths(gentle)).toEqual([8000, 8000]);
+        const flakes = gentle
+          .filter((each) => each.name === "scene-fall")
+          .map((each) => each.duration);
+        expect(Math.min(...flakes)).toBe(8000);
+        expect(Math.max(...flakes)).toBe(14720);
       });
-      // Gentle is an eight-second breath; each flake keeps its own pace around it.
-      expect(
-        gentle.filter((each) => each.name === "scene-breathe").map((each) => each.duration),
-      ).toEqual([8000, 8000]);
-      const flakes = gentle
-        .filter((each) => each.name === "scene-fall")
-        .map((each) => each.duration);
-      expect(Math.min(...flakes)).toBe(8000);
-      expect(Math.max(...flakes)).toBe(14720);
 
       await appearance(page);
       await adjust(page).click();
       await saveScene(page, [["Motion", "Lively"]], "Save");
       await escapeSettings(page);
-      const lively = await moving(page);
-      expect(
-        lively.filter((each) => each.name === "scene-breathe").map((each) => each.duration),
-      ).toEqual([4000, 4000]);
+      await paced("lively", "lively");
+      await slowed(page, rate, async () => {
+        await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+        expect(breaths(await moving(page))).toEqual([4000, 4000]);
+      });
+
       await appearance(page);
       await adjust(page).click();
       await saveScene(page, [["Motion", "Off"]], "Save");
       await escapeSettings(page);
-      await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
-      expect(await animationCount(frame)).toBe(0);
-      await expect(frame.locator(".scene-left .scene-light")).toBeVisible();
+      await paced("still", "still");
+      await slowed(page, rate, async () => {
+        await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+        expect(await animationCount(frame)).toBe(0);
+        await expect(frame.locator(".scene-left .scene-light")).toBeVisible();
+      });
     });
 
   for (const rate of [6, 30])
@@ -541,9 +574,8 @@ test.describe("light and weather", () => {
     }) => {
       // Drawing the scene itself takes many seconds at 30x.
       if (rate === 30) test.slow();
+      // The save and Settings run at full speed; only the holds and moves are slowed.
       await start(page);
-      const cdp = await page.context().newCDPSession(page);
-      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
       await saveScene(page, [
         ["Framing", "Right"],
         ["Atmosphere", "Embers"],
@@ -551,46 +583,35 @@ test.describe("light and weather", () => {
       ]);
       const frame = chat(page).locator(".scene-frame");
       // Settings covers the chat: nothing of the frame moves while it is out of view.
-      await expect(chat(page).locator(".scene-frame[data-moving]")).toHaveCount(0);
+      await slowed(page, rate, () =>
+        expect(chat(page).locator(".scene-frame[data-moving]")).toHaveCount(0),
+      );
       await escapeSettings(page);
-      await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
-      expect(await animationCount(frame)).toBe(26);
+      await slowed(page, rate, async () => {
+        await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+        expect(await animationCount(frame)).toBe(26);
 
-      await page.evaluate(() => {
-        Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
-        document.dispatchEvent(new Event("visibilitychange"));
-      });
-      await expect(frame).not.toHaveAttribute("data-moving");
-      expect(await animationCount(frame)).toBe(0);
-      await page.evaluate(() => {
-        Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
-        document.dispatchEvent(new Event("visibilitychange"));
-      });
-      await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
-      expect(await animationCount(frame)).toBe(26);
+        await page.evaluate(() => {
+          Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await expect(frame).not.toHaveAttribute("data-moving");
+        expect(await animationCount(frame)).toBe(0);
+        await page.evaluate(() => {
+          Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+        expect(await animationCount(frame)).toBe(26);
 
-      await page.emulateMedia({ reducedMotion: "reduce" });
-      await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
-      expect(await animationCount(frame)).toBe(0);
-      await expect(frame.locator(".scene-right .scene-light")).toBeVisible();
-      await page.emulateMedia({ reducedMotion: "no-preference", contrast: "more" });
-      await expect(frame).toBeHidden();
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+        expect(await animationCount(frame)).toBe(0);
+        await expect(frame.locator(".scene-right .scene-light")).toBeVisible();
+        await page.emulateMedia({ reducedMotion: "no-preference", contrast: "more" });
+        await expect(frame).toBeHidden();
+      });
     });
-
-  /**
-   * The CPU slowed `rate` times while `step` runs, and back to full speed after: only the holds and
-   * moves a check proves are slowed, never the scene's first draw, Settings or a navigation.
-   */
-  const slowed = async (page: Page, rate: number, step: () => Promise<void>) => {
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send("Emulation.setCPUThrottlingRate", { rate });
-    try {
-      await step();
-    } finally {
-      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
-      await cdp.detach();
-    }
-  };
 
   // Read the flag and animations together. A paused flake still counts in the total.
   const snowState = (frame: Locator) =>
