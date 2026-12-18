@@ -763,7 +763,14 @@ for (const mode of ["dark", "light"] as const) {
           await expectLit(page, code, row.spans);
           await leave(page);
         }
-        await leave(page);
+      });
+
+      test(`#3454: each Code row's button lights only its ${own ? "own" : "borrowed"} code`, async ({
+        page,
+      }) => {
+        const code = await openCode(page, mode, own);
+        await openPanel(page);
+        await editor(page).getByRole("radio", { name: "Advanced" }).click();
         for (const row of CODE_ROWS) {
           await show(page, row.name).click();
           await expect(chip(page)).toHaveAttribute("data-token", row.token);
@@ -778,14 +785,14 @@ for (const mode of ["dark", "light"] as const) {
 test.describe(`Inspect code borrowed ${WIDE.name}`, () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("#3454: the row a Code row borrows lights its code until the Code row has its own color", async ({
-    page,
-  }) => {
-    const code = await openCode(page, "dark", false);
-    await openPanel(page);
-    await editor(page).getByRole("radio", { name: "Advanced" }).click();
-    // Text draws the rest of the code as well, so Names is read from the resolver below.
-    for (const row of CODE_ROWS.filter((each) => each.token !== "--code-name")) {
+  // Text draws the rest of the code as well, so Names is read from the resolver below.
+  for (const row of CODE_ROWS.filter((each) => each.token !== "--code-name"))
+    test(`#3454: ${row.borrowed} lights the ${row.name.toLowerCase()} until ${row.name} has its own color`, async ({
+      page,
+    }) => {
+      const code = await openCode(page, "dark", false);
+      await openPanel(page);
+      await editor(page).getByRole("radio", { name: "Advanced" }).click();
       await show(page, row.borrowed).click();
       await expectLit(page, code, row.spans);
       await leave(page);
@@ -799,8 +806,12 @@ test.describe(`Inspect code borrowed ${WIDE.name}`, () => {
       await leave(page);
       await show(page, row.name).click();
       await expectLit(page, code, row.spans);
-      await leave(page);
-    }
+    });
+
+  test("#3454: Text draws the names until Names has its own color", async ({ page }) => {
+    const code = await openCode(page, "dark", false);
+    await openPanel(page);
+    await editor(page).getByRole("radio", { name: "Advanced" }).click();
     const names = async () => {
       await withRecord(page);
       return code
