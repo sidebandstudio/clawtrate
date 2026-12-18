@@ -124,7 +124,7 @@ export interface StartEngineOptions {
   questionTimers?: Pick<AskerOptions, "after" | "firstReplyMs" | "longTotalMs">;
   /** The computer the engine runs on, which each bot is told; left out when unknown. */
   computer?: Computer;
-  /** The app's private channel to this Mac. */
+  /** The app or packaged engine’s private channel to this Mac. */
   computerHost?: ComputerHost;
   /**
    * The person's Trash, where a bot deleted for good goes. Without it, or where it has no Trash,
@@ -680,6 +680,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.allowedHosts === undefined ? {} : { allowedHosts: options.allowedHosts }),
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       ...(options.computer === undefined ? {} : { computer: options.computer }),
+      // The packaged Mac helper is the only standalone host. An embedded app keeps its local path.
+      ...(options.control?.platform === "darwin" &&
+        options.computerHost?.preview &&
+        tools.computer && { macComputer: true as const }),
       readers: {
         ...botReaders({ record, botsRoot }),
         ...taskFileReaders({ record, botsRoot }),

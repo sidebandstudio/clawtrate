@@ -9,7 +9,7 @@ static BOOL boolean(id value) {
            CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID();
 }
 
-static BOOL unlocked(void) {
+BOOL unlocked(void) {
     io_registry_entry_t root = IORegistryGetRootEntry(kIOMainPortDefault);
     if (!root) return NO;
     id users = CFBridgingRelease(IORegistryEntryCreateCFProperty(root, CFSTR("IOConsoleUsers"), NULL, 0));
@@ -39,6 +39,7 @@ const char *unavailable(CGDirectDisplayID display) {
     return NULL;
 }
 
+#ifndef ENGINE_HOST
 extern int watchDisplay(CGDirectDisplayID display, BOOL full) API_AVAILABLE(macos(13.0));
 
 int main(int argc, char *argv[]) {
@@ -57,3 +58,4 @@ int main(int argc, char *argv[]) {
     }
     return 0;
 }
+#endif

@@ -28,6 +28,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { packagedMac } from "../src/mac/packaged.ts";
 import { pushKindOf } from "../src/devices/push.ts";
 import {
   BOT_MIN_EVERY_MS,
@@ -36,6 +37,7 @@ import {
   createBotResolver,
   createToolEndpoint,
   createTurnRunner,
+  ENGINE_PROTOCOL,
   guardMark,
   Live,
   MAX_BOT_CHECKINS,
@@ -72,7 +74,7 @@ import {
   LATE_REPLIES_INTRO,
 } from "../src/turns/handoff.ts";
 import { browserPath } from "../src/tools/page-preview.ts";
-import { manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
+import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
 
 /** A turn that waits until the test lets it go, then says "Done". */
 const HOLD: ScriptStep[] = [
@@ -198,6 +200,7 @@ async function engine(
     clock,
     readers: endpoint.readers(),
     ...(endpoint.computer && { callers: endpoint.computer }),
+    ...(options.computerHost?.controller && { macComputer: true as const }),
     ...(options.allowedHosts === undefined ? {} : { allowedHosts: options.allowedHosts }),
   });
   if (options.listening === false) await server.close();
@@ -318,13 +321,30 @@ describe("tools for agents", () => {
     expect((await mcp.listTools()).tools.some((tool) => tool.name === "computer")).toBe(false);
   });
 
-  it("F-141 a standalone Mac asks for the app without opening a card or a driver", async () => {
+  it("#3348: the guide and tool both reserve shell automation for a fallback", async () => {
+    const e = await engine({ computerHost: null });
+    const { input, token } = await e.working();
+    const { mcp } = await e.client(token);
+    const listing = (await mcp.listTools()).tools.find((tool) => tool.name === "computer");
+    for (const words of [input.instructions, listing?.description]) {
+      expect(words).toContain("try the computer tool first");
+      expect(words).toContain(
+        "AppleScript or JXA from the shell only if computer is unavailable or cannot do the job",
+      );
+      expect(words).toContain(
+        "Never use a fallback to bypass a permission, a refusal, Stop or Take control",
+      );
+      expect(words).toContain("Do not retry or ask anyone to unlock it");
+    }
+  });
+
+  it("F-141 a Mac without a host reports computer use unavailable without opening a card", async () => {
     const e = await engine({ computerHost: null });
     const { token } = await e.working();
     const { call } = await e.client(token);
     expect(await call("computer", { action: "screenshot" })).toEqual({
       error: true,
-      text: "Open Clawtrate on this Mac to let Ada use it.",
+      text: "Computer use is unavailable on this Mac.",
     });
     expect(e.record.eventsAfter(0).some((event) => event.kind === "request.changed")).toBe(false);
   });
@@ -345,6 +365,95 @@ describe("tools for agents", () => {
       expect(perform).toHaveBeenCalledTimes(1);
       expect(perform.mock.calls[0]?.[0]).toEqual({ action: "check" });
     },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "#3348: a standalone Mac starts its packaged driver only after the task's approval",
+    async () => {
+      const lib = tempDir("packaged-engine-");
+      const node = join(lib, "node");
+      const entry = join(lib, "engine.mjs");
+      const bin = (name: string) => join(lib, name, "Clawtrate.app/Contents/MacOS");
+      const launched = join(lib, "launched");
+      const state = join(lib, "state");
+      const install = (name: string) => {
+        mkdirSync(bin(name), { recursive: true });
+        writeFileSync(
+          join(bin(name), "Clawtrate"),
+          `#!${process.execPath}
+const fs = require("node:fs");
+const [role, home] = process.argv.slice(2);
+if (role === "driver") {
+  fs.writeFileSync(${JSON.stringify(launched)}, home);
+  process.umask(0o177);
+  const server = require("node:net").createServer(socket => socket.end());
+  server.listen(home + "/driver.sock");
+  process.stdin.resume().once("end", () => server.close());
+} else {
+  process.stdin.on("data", command => {
+    const file = ${JSON.stringify(state)};
+    if (String(command) === "a") fs.writeFileSync(file, "ready");
+    console.log(role === "check" ? fs.readFileSync(file, "utf8") : "/9j/" + role);
+  });
+}`,
+          { mode: 0o700 },
+        );
+        writeFileSync(
+          join(bin(name), "cua-driver"),
+          `#!${process.execPath}
+if (process.argv[2] !== "mcp") process.exit(1);
+require("node:readline").createInterface({input:process.stdin}).on("line", line => {
+  const {id,method,params} = JSON.parse(line);
+  if (id === undefined) return;
+  const result = method === "tools/call" ? {
+    content:[{type:"image",mimeType:"image/png",data:"${PNG.toString("base64")}"}],
+    structuredContent:{screenshot_width:160,screenshot_height:90,screen_width:160,screen_height:90,scale_factor:1}
+  } : {protocolVersion:params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:"test",version:"1"}};
+  console.log(JSON.stringify({jsonrpc:"2.0",id,result}));
+});`,
+          { mode: 0o700 },
+        );
+      };
+      install("staged.noindex");
+      expect(packagedMac("darwin", node, entry)).toEqual({});
+      install("computer.noindex");
+      expect(packagedMac("linux", node, entry)).toEqual({});
+      expect(packagedMac("darwin", process.execPath, entry)).toEqual({});
+      const { computerHost: host } = packagedMac("darwin", node, entry);
+      const signal = new AbortController().signal;
+      writeFileSync(state, "accessibility");
+      expect(await host!.perform({ action: "check" }, signal)).toEqual({ status: "accessibility" });
+      await host!.perform({ action: "settings", permission: "recording" }, signal);
+      expect(readFileSync(state, "utf8")).toBe("accessibility");
+      await host!.perform({ action: "settings", permission: "accessibility" }, signal);
+      expect(await host!.preview!(true)).toEqual({ status: "frame", jpeg: "/9j/full" });
+      const e = await engine({ computerHost: host! });
+      const { token } = await e.working();
+      const { mcp, call } = await e.client(token);
+      const approval = until(e.record, (event) => event.kind === "request.changed");
+      const picture = mcp.callTool({ name: "computer", arguments: { action: "screenshot" } });
+      const { payload } = await approval;
+      expect(existsSync(launched)).toBe(false);
+      e.commit("request.answer", {
+        turnId: payload.turnId,
+        requestId: payload.requestId,
+        answer: { optionId: "allow_once" },
+      });
+      expect((await picture).content).toContainEqual({
+        type: "image",
+        mimeType: "image/png",
+        data: PNG.toString("base64"),
+      });
+      const home = readFileSync(launched, "utf8");
+      writeFileSync(state, "locked");
+      expect(await call("computer", { action: "key", keys: "enter" })).toEqual({
+        error: true,
+        text: "This Mac is locked.",
+      });
+      await vi.waitFor(() => expect(existsSync(home)).toBe(false), { timeout: 5000 });
+      host!.close();
+    },
+    15000,
   );
 
   it("F-143 one task's approval lets a bot see and use the desktop, until stopped", async () => {
@@ -544,6 +653,96 @@ describe("tools for agents", () => {
     expect((await b.call("computer", { action: "screenshot" })).error).toBe(false);
     expect((await b.call("computer", { action: "key", keys: "enter" })).error).toBe(false);
     expect(JSON.stringify(e.record.eventsAfter(0))).not.toContain("private-view");
+  });
+
+  it("#3348: a bot waits while a paired app has control and must look again after disconnect", async () => {
+    const bot = vi.fn<ComputerHost["perform"]>(async () => ({
+      status: "picture",
+      width: 160,
+      height: 90,
+      png: PNG.toString("base64"),
+    }));
+    const person = vi.fn<ComputerHost["perform"]>(async (action) =>
+      action.action === "screenshot"
+        ? { status: "picture", width: 160, height: 90, png: "bound" }
+        : { status: "confirmed" },
+    );
+    const e = await engine({
+      computerHost: {
+        perform: bot,
+        preview: async () => ({ status: "frame", jpeg: "private-picture" }),
+        close: vi.fn(),
+        controller: () => ({ perform: person, close: vi.fn() }),
+      },
+    });
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const { taskId, token } = await e.working();
+    const a = await e.client(token);
+    const pair = async (name: string) => {
+      const here = await owner(e.server.port);
+      here.send({ t: "call", kind: "device.code.create", id: "pair", payload: {} });
+      const { code } = (await here.next()).value as { code: string };
+      const desk = await connect(e.server.port);
+      desk.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name } });
+      expect(await desk.next()).toMatchObject({ t: "welcome", macComputer: true });
+      const call = async (kind: string, fields: Frame) => {
+        const id = randomUUID();
+        desk.send({ t: "call", id, kind, payload: { taskId, view: "window", ...fields } });
+        const answer = await desk.next();
+        expect(answer).toMatchObject({ t: "answer", id, ok: true });
+        return answer.value;
+      };
+      return { call, socket: desk.socket };
+    };
+    const { call: fromView, socket: first } = await pair("Desk");
+    const { call: secondView, socket: second } = await pair("Office");
+    await fromView("computer.view", { full: true });
+    expect(await fromView("computer.control", { take: true })).toBe(true);
+    let resumed = false;
+    const pending = a.call("computer", { action: "key", keys: "enter" }).finally(() => {
+      resumed = true;
+    });
+    await vi.waitFor(async () => {
+      expect(await fromView("computer.view", { full: true })).toMatchObject({
+        control: true,
+        working: true,
+      });
+    });
+    const { frameId } = (await fromView("computer.view", { full: true })) as { frameId: string };
+    expect(
+      await fromView("computer.input", {
+        frameId,
+        input: { action: "type", text: "private input" },
+      }),
+    ).toBe(true);
+    expect(person).toHaveBeenCalledTimes(2);
+    expect(bot).not.toHaveBeenCalled();
+    expect(await secondView("computer.view", { full: true })).toMatchObject({ occupied: true });
+    expect(await secondView("computer.control", { take: true })).toBe(true);
+    expect(await fromView("computer.view", { full: true })).toMatchObject({
+      occupied: true,
+      taken: true,
+      control: true,
+    });
+    first.terminate();
+    const screen = (await secondView("computer.view", { full: true })) as { frameId: string };
+    expect(
+      await secondView("computer.input", {
+        frameId: screen.frameId,
+        input: { action: "click", x: 0.2, y: 0.2 },
+      }),
+    ).toBe(true);
+    expect(resumed).toBe(false);
+    expect(bot).not.toHaveBeenCalled();
+    second.terminate();
+    expect(await pending).toMatchObject({
+      error: true,
+      text: expect.stringContaining("fresh screenshot"),
+    });
+    expect(bot).not.toHaveBeenCalled();
+    expect((await a.call("computer", { action: "screenshot" })).error).toBe(false);
+    expect(bot).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(e.record.eventsAfter(0))).not.toMatch(/private-picture|private input/);
   });
 
   it("answers only a live session's token, never a page, and keeps the token out of the record", async () => {

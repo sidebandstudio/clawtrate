@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { ComputerAction, ComputerHost, ComputerResult, Point } from "@clawtrate/engine";
+import type { ComputerAction, ComputerHost, ComputerResult, Point } from "../computer.ts";
 import { screenPreview } from "./preview.ts";
 import { startDriver, type Driver } from "./driver.ts";
 
 const target = { kind: "desktop", display_id: "primary" };
-type Availability = "ready" | "locked" | "display" | "accessibility" | "recording";
+type Availability = "failed" | "ready" | "locked" | "display" | "accessibility" | "recording";
 type Picture = {
   width: number;
   height: number;
@@ -58,7 +58,8 @@ const size = (n: unknown): n is number => typeof n === "number" && Number.isInte
 export function macComputer(
   check: () => Promise<Availability>,
   start: (signal: AbortSignal) => Promise<Driver>,
-  open?: (url: string) => Promise<void>,
+  open?: (permission: "recording" | "accessibility") => Promise<void>,
+  viewer = false,
 ): ComputerHost {
   let driver: Driver | undefined;
   let picture: Picture | undefined;
@@ -79,10 +80,7 @@ export function macComputer(
         const status = await check();
         stop.throwIfAborted();
         if (action.action === "settings") {
-          if (status === action.permission) {
-            const pane = status === "recording" ? "Privacy_ScreenCapture" : "Privacy_Accessibility";
-            await open?.(`x-apple.systempreferences:com.apple.preference.security?${pane}`);
-          }
+          if (status === action.permission) await open?.(status);
           return { status };
         }
         if (status !== "ready") close();
@@ -94,10 +92,10 @@ export function macComputer(
           return { status: "failed" };
         }
         driver = session;
-        if ("x" in action) {
+        if ("x" in action || (viewer && action.action !== "screenshot")) {
           if (
             !picture ||
-            !inside(action, picture) ||
+            ("x" in action && !inside(action, picture)) ||
             (action.action === "drag" && !inside(action.to, picture))
           )
             return { status: "stale" };
@@ -167,7 +165,9 @@ export function macComputer(
   };
 }
 
+/** The desktop app keeps its existing grants while the engine can also host a Mac by itself. */
 export function appComputer(
+  appId: string,
   helpers: string,
   accessible: () => boolean,
   open: (url: string) => Promise<void>,
@@ -183,8 +183,11 @@ export function appComputer(
       if (state !== "ready" && state !== "recording") return "locked";
       return accessible() ? state : "accessibility";
     },
-    (signal) => startDriver(join(helpers, "cua-driver"), signal),
-    open,
+    (signal) => startDriver(join(helpers, "cua-driver"), signal, { appId }),
+    (permission) => {
+      const pane = permission === "recording" ? "Privacy_ScreenCapture" : "Privacy_Accessibility";
+      return open(`x-apple.systempreferences:com.apple.preference.security?${pane}`);
+    },
   );
   return {
     perform: host.perform,

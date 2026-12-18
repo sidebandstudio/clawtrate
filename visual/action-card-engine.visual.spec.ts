@@ -7,13 +7,14 @@
 // of it (packages/engine-client/src/commands/extras.ts). A Codex bot's failed tool call carries
 // the reason the Codex adapter keeps (packages/agents/test/codex/failed-tool.test.ts); a failed
 // make_bot outside Otto's main chat offers to open it (packages/core/src/main-conversation.ts).
+import { pairedMac } from "./paired-mac.ts";
 import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState, StepRead, Transcript } from "../packages/core/src/index.ts";
 import type { Message, RequestAction, Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
 import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts";
 import { withoutOwn, type TaskRecord } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
-import { contextFor, expect, NOW, openFixture, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, NOW, openFixture, picture, settle, SIZES } from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const COMMAND = "cat AGENTS.md";
@@ -300,6 +301,37 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             ),
           )
           .toMatchObject({ approvalId: `turn-1:${computer}`, decision: "allow-once" });
+        await pairedMac(page);
+        await expect(card.getByRole("heading")).toHaveText(
+          consent ? "Otto wants to use Studio Mac" : prompt,
+        );
+        await expect(card.getByRole("button")).toHaveText(
+          consent ? ["Allow for this task", "Always allow"] : ["Open Settings on Studio Mac"],
+        );
+        if (!consent)
+          await expect(
+            card.getByText("Use Screen Sharing if you’re away from Studio Mac."),
+          ).toBeVisible();
+        await picture(card, `mac-paired-${computer}-dark-${size.name}.png`);
+        await pairedMac(page, "manager", "A".repeat(100));
+        await expect
+          .poll(() => card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+          .toBe(true);
+        await pairedMac(page, "read");
+        await expect(card.getByRole("button")).toHaveCount(0);
+        await page.evaluate(() => {
+          const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+          fixture.setState((state) => ({
+            ...state,
+            connection: {
+              ...state.connection,
+              computer: "this Mac",
+              gatewayName: null,
+              macComputer: false,
+              scopes: ["read", "manage", "operate", "owner"],
+            },
+          }));
+        });
       }
     });
 
