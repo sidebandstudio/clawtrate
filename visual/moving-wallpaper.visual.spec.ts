@@ -301,35 +301,63 @@ test.describe("moving wallpaper behaviour", () => {
     expect(request).not.toHaveProperty("images");
   });
 
-  for (const rate of [6, 30])
-    test(`#3353: a video holds while Settings covers the chat, in a hidden window and under less motion, more contrast or Motion Off, and plays again after, at ${rate}x`, async ({
+  /**
+   * The CPU slowed `rate` times while `step` runs, and back to full speed after: only the holds and
+   * plays a check proves are slowed, never the install, Settings or a save around them.
+   */
+  const slowed = async (page: Page, rate: number, step: () => Promise<void>) => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+    try {
+      await step();
+    } finally {
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+      await cdp.detach();
+    }
+  };
+
+  for (const rate of [6, 30]) {
+    test(`#3353: a video holds while Settings covers the chat and in a hidden window, and plays again after, at ${rate}x`, async ({
       page,
     }) => {
       if (rate === 30) test.slow();
       await install(page, "loop.webm");
-      const cdp = await page.context().newCDPSession(page);
-      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
-      await plays(page);
-
+      await slowed(page, rate, () => plays(page));
       await appearance(page);
-      await held(page);
+      await slowed(page, rate, () => held(page));
       await escapeSettings(page);
-      await plays(page);
+      await slowed(page, rate, () => plays(page));
+      await slowed(page, rate, async () => {
+        await hide(page, true);
+        await held(page);
+        await hide(page, false);
+        await plays(page);
+      });
+    });
 
-      await hide(page, true);
-      await held(page);
-      await hide(page, false);
-      await plays(page);
+    test(`#3353: a video holds under less motion and more contrast, and plays again after, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await install(page, "loop.webm");
+      await slowed(page, rate, async () => {
+        await plays(page);
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await held(page);
+        await page.emulateMedia({ reducedMotion: "no-preference", contrast: "more" });
+        await held(page);
+        // More contrast shows no wallpaper at all, as for a still one.
+        await expect(wall(page)).toBeHidden();
+        await page.emulateMedia({ reducedMotion: "no-preference", contrast: "no-preference" });
+        await plays(page);
+      });
+    });
 
-      await page.emulateMedia({ reducedMotion: "reduce" });
-      await held(page);
-      await page.emulateMedia({ reducedMotion: "no-preference", contrast: "more" });
-      await held(page);
-      // More contrast shows no wallpaper at all, as for a still one.
-      await expect(wall(page)).toBeHidden();
-      await page.emulateMedia({ reducedMotion: "no-preference", contrast: "no-preference" });
-      await plays(page);
-
+    test(`#3353: a video holds while the Mac runs hot, never for less, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await install(page, "loop.webm");
       // The Mac running hot holds it; a fair state, like battery, never does.
       const thermal = (state: string) =>
         page.evaluate(
@@ -337,27 +365,41 @@ test.describe("moving wallpaper behaviour", () => {
             (window as unknown as { clawtrateThermal(s: string): void }).clawtrateThermal(value),
           state,
         );
-      await thermal("serious");
-      await held(page);
-      await thermal("fair");
-      await plays(page);
-      await thermal("critical");
-      await held(page);
-      await thermal("nominal");
-      await plays(page);
+      await slowed(page, rate, async () => {
+        await plays(page);
+        await thermal("serious");
+        await held(page);
+        await thermal("fair");
+        await plays(page);
+        await thermal("critical");
+        await held(page);
+        await thermal("nominal");
+        await plays(page);
+      });
+    });
 
+    test(`#3353: Motion Off holds a video and Lively plays it at its own speed, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await install(page, "loop.webm");
       await adjustScene(page, "Motion", "Off");
       await expect(page.locator("html")).toHaveAttribute("data-scene-motion", "still");
-      await held(page);
+      // The wallpaper is read again after the save: back before its hold is checked.
+      await expect(wall(page).locator("video")).toBeAttached(READ);
+      await slowed(page, rate, () => held(page));
       // A video plays at its own speed whatever the pace: Lively plays it as Gentle does.
       await adjustScene(page, "Motion", "Lively");
-      await plays(page);
+      await expect(page.locator("html")).toHaveAttribute("data-scene-motion", "lively");
+      await expect(wall(page).locator("video")).toBeAttached(READ);
+      await slowed(page, rate, () => plays(page));
       expect(
         await wall(page)
           .locator("video")
           .evaluate((v: HTMLVideoElement) => v.playbackRate),
       ).toBe(1);
     });
+  }
 
   test("#3353: a video holds while a file in the whole window covers the chat", async ({
     page,
