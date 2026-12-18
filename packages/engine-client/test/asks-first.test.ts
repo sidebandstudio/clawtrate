@@ -1,6 +1,6 @@
 // "Ask before changes" on the engine: a bot's `permissions` folded from the record, and a press
 // that writes the one value pressed, against a real engine in this process.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -21,12 +21,23 @@ describe("asking before changes on the engine", () => {
   it.skipIf(process.platform === "win32")(
     "#3348: a paired manager sees a standalone Mac and manages access without owner scope",
     async () => {
+      const sent = vi.fn();
+      const closed = vi.fn();
       const { address } = await engine([[{ type: "say", pieces: ["Done"] }]], {
         computer: { host: "Studio Mac", os: "macOS", arch: "arm64" },
         // Keep the control socket under the Mac’s 104-byte limit.
         home: tempDir("paired-mac-", "/tmp"),
         control: { platform: "darwin" },
         computerHost: {
+          controller: () => ({
+            async perform(action) {
+              if (action.action === "screenshot")
+                return { status: "picture", width: 800, height: 500, png: "private" };
+              sent(action);
+              return { status: "sent" };
+            },
+            close: closed,
+          }),
           async perform() {
             return { status: "ready" };
           },
@@ -64,6 +75,42 @@ describe("asking before changes on the engine", () => {
       await expect(
         paired.apply({ type: "viewMac", key, full: true, stamp: { ...at, hello: at.hello + 1 } }),
       ).rejects.toThrow();
+      const remote = { key, view: "window" };
+      const watch = { type: "viewMac", ...remote, full: true, stamp: at } as const;
+      const take = { type: "controlMac", take: true, remote, stamp: at } as const;
+      const press = {
+        type: "inputMac",
+        remote,
+        stamp: at,
+        frameId: "old",
+        input: { action: "click", x: 0.75, y: 0.5 },
+      } as const;
+      await expect(paired.apply(press)).rejects.toThrow();
+      await paired.apply(watch);
+      expect(await paired.apply(take)).toBe(true);
+      const frame = await paired.apply(watch);
+      expect(frame).toMatchObject({ control: true, frameId: expect.any(String) });
+      const click = { ...press, frameId: frame.frameId! };
+      await expect(
+        paired.apply({ ...click, stamp: { ...at, hello: at.hello + 1 } }),
+      ).rejects.toThrow();
+      expect(await paired.apply(click)).toBe(true);
+      await expect(paired.apply(click)).rejects.toThrow();
+      expect(sent).toHaveBeenCalledExactlyOnceWith({ action: "click", x: 600, y: 250 });
+      expect(JSON.stringify(paired.client.state)).not.toContain(click.frameId);
+      expect(await paired.apply({ ...take, take: false })).toBe(false);
+      expect(closed).toHaveBeenCalledTimes(1);
+      await paired.apply(watch);
+      expect(await paired.apply(take)).toBe(true);
+      await paired.apply({ type: "closeSession", key });
+      await vi.waitFor(() => expect(closed).toHaveBeenCalledTimes(2));
+      await expect(paired.apply(click)).rejects.toThrow();
+      await paired.apply({ type: "openSession", key });
+      await paired.apply(watch);
+      expect(await paired.apply(take)).toBe(true);
+      paired.session.dispose();
+      await vi.waitFor(() => expect(closed).toHaveBeenCalledTimes(3));
+      expect(paired.client.state.connection.status).toBe("connected");
     },
   );
 
