@@ -11,8 +11,10 @@ import type {
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
-import { HELD_MARK, MAX_TASK_CALLS, scrubHeld, type ReplyQuote } from "@clawtrate/core";
-import { begin, commandIdOf, PROJECT } from "./events.ts";
+import { HELD_MARK, scrubHeld, type ReplyQuote } from "@clawtrate/core";
+import { begin, commandIdOf, keptCalls, PROJECT } from "./events.ts";
+
+export { keptCalls };
 
 export interface TaskRecord {
   /** The last event sequence this record reflects. */
@@ -66,14 +68,6 @@ const withCommandIds = (messages: readonly Message[]): Message[] =>
     const commandId = commandIdOf(message.commandId);
     return message.commandId === commandId ? message : { ...message, commandId };
   });
-
-/** The newest `MAX_TASK_CALLS` of `calls`, oldest first, by when each started. */
-export function keptCalls(calls: readonly Call[]): readonly Call[] {
-  const sorted = calls.every((call, i) => i === 0 || calls[i - 1]!.startedAt <= call.startedAt)
-    ? calls
-    : [...calls].sort((a, b) => a.startedAt - b.startedAt);
-  return sorted.length > MAX_TASK_CALLS ? sorted.slice(-MAX_TASK_CALLS) : sorted;
-}
 
 /**
  * A record from a snapshot; streamed text the snapshot does not hold yet is kept. Its calls are

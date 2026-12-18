@@ -18,7 +18,8 @@ import {
   type Turn,
   type WorkItem,
 } from "@clawtrate/engine/wire";
-import { keptCalls, type TaskRecord } from "./record.ts";
+import { MAX_TASK_CALLS } from "@clawtrate/core";
+import type { TaskRecord } from "./record.ts";
 
 type Projector = (record: TaskRecord, event: StoredEvent) => TaskRecord;
 
@@ -133,6 +134,14 @@ function answersOf(value: unknown): Pick<Message, "answers"> {
   return typeof turnId === "string" && typeof requestId === "string"
     ? { answers: { turnId, requestId } }
     : {};
+}
+
+/** The newest `MAX_TASK_CALLS` of `calls`, oldest first, by when each started. */
+export function keptCalls(calls: readonly Call[]): readonly Call[] {
+  const sorted = calls.every((call, i) => i === 0 || calls[i - 1]!.startedAt <= call.startedAt)
+    ? calls
+    : [...calls].sort((a, b) => a.startedAt - b.startedAt);
+  return sorted.length > MAX_TASK_CALLS ? sorted.slice(-MAX_TASK_CALLS) : sorted;
 }
 
 /** The call a message was said in, as the engine sent it (`Message.call`); nothing for none. */
