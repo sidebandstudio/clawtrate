@@ -865,6 +865,9 @@ test.describe("light and weather", () => {
   // capture with the moving layer shown and one with it hidden differ only by what it paints.
   // Counted, as pixels where any channel differs by 10 or more, in the outer 15% of each side
   // (leaving out a 12 px rim) and over each text surface or control, where it must paint nothing.
+  // A side crop's own inner edge, which its layer draws again when the moving layer inside it is
+  // hidden, is left out there (3 px either way): the moving layer's mask ends at least 16 px
+  // before the text, so anything it painted under text would show inside the surface too.
   type Area = { x: number; y: number; width: number; height: number };
   const paintOf = async (page: Page, area: Locator, covered: string[]) => {
     const box = (await area.boundingBox())!;
@@ -881,6 +884,12 @@ test.describe("light and weather", () => {
           .map((each) => ({ x: each.x, y: each.y, width: each.width, height: each.height })),
       covered,
     );
+    const edges = await area.evaluate((element) => {
+      const left = element.querySelector(".scene-left")?.getBoundingClientRect();
+      const right = element.querySelector(".scene-right")?.getBoundingClientRect();
+      return [left?.right, right?.left].filter((x): x is number => x !== undefined);
+    });
+    const sideEdges = edges.map((x) => Math.round(x - box.x));
     const inside = (each: Area): Area => {
       const x = Math.max(0, Math.floor(each.x - box.x));
       const y = Math.max(0, Math.floor(each.y - box.y));
@@ -899,7 +908,7 @@ test.describe("light and weather", () => {
       ...under.map(inside).filter((each) => each.width > 0 && each.height > 0),
     ];
     const counts = await page.evaluate(
-      async ([shown, hidden, regions]) => {
+      async ([shown, hidden, regions, sideEdges]) => {
         const read = async (png: string) => {
           const bytes = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
           const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
@@ -909,10 +918,11 @@ test.describe("light and weather", () => {
           return context.getImageData(0, 0, bitmap.width, bitmap.height);
         };
         const [a, b] = [await read(shown), await read(hidden)];
-        return regions.map(({ x, y, width, height }) => {
+        return regions.map(({ x, y, width, height }, index) => {
           let count = 0;
           for (let row = y; row < y + height; row++)
             for (let column = x; column < x + width; column++) {
+              if (index > 1 && sideEdges.some((edge) => Math.abs(column - edge) <= 3)) continue;
               const i = (row * a.width + column) * 4;
               if (
                 Math.abs(a.data[i]! - b.data[i]!) >= 10 ||
@@ -924,7 +934,7 @@ test.describe("light and weather", () => {
           return count;
         });
       },
-      [shown.toString("base64"), hidden.toString("base64"), regions] as const,
+      [shown.toString("base64"), hidden.toString("base64"), regions, sideEdges] as const,
     );
     return { left: counts[0]!, right: counts[1]!, under: counts.slice(2) };
   };
@@ -971,7 +981,10 @@ test.describe("light and weather", () => {
           test.slow();
           await start(page);
           await press(page, "Scene");
-          // From none: the default theme's Light starts at its own Glints.
+          // From none: the default theme's Light starts at its own Glints. Lively frames the preview
+          // throughout, so a row back at its starting value is still a layout; under reduced
+          // motion it changes nothing drawn.
+          await choose(page, "Motion", "Lively");
           await choose(page, "Light", "None");
           const sample = sheet(page).locator(".ap-sample");
           for (const [row, label, effect, aura] of EACH) {
