@@ -1,6 +1,6 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { Mode } from "../colour.ts";
-import type { PaintToken } from "../paint-tokens.ts";
+import { rowColor, type PaintToken } from "../paint-tokens.ts";
 import { useAppearance } from "../store.ts";
 import type { ThemePalette } from "../theme-overrides.ts";
 import { spotlightColors } from "./family.ts";
@@ -297,7 +297,7 @@ function Tag({ part: { box, colors, note }, bottom }: { part: Part; bottom: numb
         {note ??
           colors.map((row) => (
             <span key={row.token} data-token={row.token}>
-              <i style={{ backgroundColor: `var(${row.token})` }} />
+              <i style={{ backgroundColor: rowColor(row.token) }} />
               {row.name}
             </span>
           ))}
@@ -318,7 +318,7 @@ function Spotlight({
   leaving: boolean;
 }) {
   const id = useId();
-  const color = `var(${row.token})`;
+  const color = rowColor(row.token);
   const rings = boxes.map(({ x, y, width, height }) => {
     const ground = width * height > (innerWidth * bottom) / 2;
     const pad = ground ? -3 : 3;
