@@ -86,10 +86,10 @@ export const REFUSED: Array<[string, FileText]> = [
 ];
 
 /** The page with its clock installed and paused first, then the fixture loaded. */
-export async function start(page: Page, mode: Mode) {
+export async function start(page: Page, mode: Mode, more = "") {
   await page.clock.install({ time: NOW });
   await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
-  await page.goto(`/?${SCENE}&theme=${mode}`);
+  await page.goto(`/?${SCENE}${more}&theme=${mode}`);
   await page.locator(".app").waitFor();
   await page.evaluate(() => document.fonts.ready);
 }
@@ -203,46 +203,32 @@ for (const [size, mode] of [
       expect(await page.evaluate(() => localStorage.getItem("clawtrate.mode"))).toBeNull();
     });
 
-    test("#3454: two files are paired by their sides, and a file that names none is asked about", async ({
+    test("#3454: one file at a time; a file that names no side is set by its background, and can be changed", async ({
       page,
     }) => {
       await start(page, mode);
       let dialog = await importDialog(page);
-      await choose(dialog, [FILES.dark, FILES.light]);
-      const files = dialog.getByRole("list", { name: "Files to import" });
-      const sideOf = (file: string) => files.getByRole("radiogroup", { name: `${file} is` });
-      await expect(sideOf(FILES.dark.name).getByRole("radio", { name: "Dark" })).toBeChecked();
-      await expect(sideOf(FILES.light.name).getByRole("radio", { name: "Light" })).toBeChecked();
-      const go = dialog.getByRole("button", { name: "Preview" });
-      await expect(go).toBeEnabled();
-      // Two of one side ask.
-      await sideOf(FILES.light.name).getByRole("radio", { name: "Dark" }).click();
-      await expect(dialog.getByRole("status")).toHaveText(
-        "Both files are dark. Choose one for each side.",
-      );
-      await expect(go).toBeDisabled();
-      await sideOf(FILES.light.name).getByRole("radio", { name: "Light" }).click();
-      await expect(dialog.getByRole("status")).toHaveCount(0);
-      await go.click();
-      await importing(page, "Harbour · Dark");
-      await expect(panel(page).locator(".tp-made")).toHaveCount(0);
-      await sideButton(page, "Light").click();
-      await expect(panel(page).locator(".tp-made")).toHaveCount(0);
-      // Put back; then one file that names no side is asked about, and high contrast is not.
-      await panel(page).getByRole("button", { name: "Cancel" }).click();
+      // The chooser takes one file; two dropped are refused in one sentence.
+      await expect(dialog.locator('input[type="file"]')).not.toHaveAttribute("multiple");
+      await drop(dialog.getByTestId("theme-drop"), [FILES.dark, FILES.light]);
+      await expect(dialog.getByRole("alert")).toHaveText("Choose one theme file.");
       await expect(panel(page)).toHaveCount(0);
-      dialog = await importDialog(page);
-      await choose(dialog, [FILES.unsided]);
       // Its background is dark: the dark side is chosen, said, and Preview is ready.
+      await choose(dialog, [FILES.unsided]);
       await expect(dialog.getByRole("status")).toHaveText(
         "harbour.json doesn't say whether it's light or dark, so it's set by its background.",
       );
-      await expect(files.getByRole("radio", { name: "Dark" })).toBeChecked();
+      const file = dialog.getByRole("list", { name: "File to import" });
+      await expect(file.getByRole("radio", { name: "Dark" })).toBeChecked();
       await expect(dialog.getByRole("button", { name: "Preview" })).toBeEnabled();
-      await files.getByRole("radio", { name: "Light" }).click();
+      await file.getByRole("radio", { name: "Light" }).click();
       await dialog.getByRole("button", { name: "Preview" }).click();
       await importing(page, "Harbour · Light");
+      await expect(panel(page).locator(".tp-made")).toHaveCount(0);
+      await sideButton(page, "Dark").click();
+      await expect(panel(page).locator(".tp-made")).toHaveText("Made from the light version.");
       await panel(page).getByRole("button", { name: "Cancel" }).click();
+      // High contrast names its side: straight to the preview.
       dialog = await importDialog(page);
       await choose(dialog, [FILES.hc]);
       await importing(page, "Harbour High Contrast · Dark");
@@ -282,6 +268,15 @@ for (const [size, mode] of [
         await panel(page).getByRole("button", { name: "Import and apply" }).click();
         await expect(panel(page)).toHaveCount(0);
       }
+      expect(await saved()).toEqual(["Harbour Dark 2", "Harbour Dark"]);
+      // An install writes nothing about Extended.
+      expect(await page.evaluate(() => localStorage.getItem("clawtrate.extended"))).toBeNull();
+      // Undo is offered until anything follows: another theme picked takes it away.
+      const last = settings.locator(".ap-notice").filter({ hasText: "Imported Harbour Dark 2." });
+      await expect(last.getByRole("button", { name: "Undo" })).toBeVisible();
+      await settings.getByRole("button", { name: "Use Sundown" }).click();
+      await expect.poll(() => root(page, "palette")).toBe("sundown");
+      await expect(last.getByRole("button", { name: "Undo" })).toHaveCount(0);
       expect(await saved()).toEqual(["Harbour Dark 2", "Harbour Dark"]);
     });
 
@@ -325,6 +320,20 @@ for (const [size, mode] of [
       ]);
       await expect(dialog.getByRole("textbox", { name: "Theme JSON" })).toHaveValue(/"Tide"/);
       await expect(dialog.getByRole("alert")).toHaveCount(0);
+    });
+
+    test("#3454: the command palette's theme choice during an import is held", async ({ page }) => {
+      await start(page, mode, "&engine=on&search=on");
+      await choose(await importDialog(page), [FILES.dark]);
+      await importing(page, "Harbour Dark · Dark");
+      await page.keyboard.press("ControlOrMeta+Shift+y");
+      await page.getByRole("option", { name: "Ocean", exact: true }).click();
+      await expect(
+        panel(page)
+          .getByRole("status")
+          .filter({ hasText: /^Finish editing/ }),
+      ).toHaveText("Finish editing Harbour Dark first.");
+      await importing(page, "Harbour Dark · Dark");
     });
 
     test("#3454: with a changed edit open, Import theme says to finish it first", async ({
@@ -449,6 +458,30 @@ for (const rate of [6, 30]) {
         .filter({ hasText: "Imported Harbour Dark." });
       await notice.getByRole("button", { name: "Undo" }).click();
       await expect.poll(() => root(page, "palette")).toBe("clawtrate");
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    });
+
+    test("#3454: a side set by its background goes to the preview, and Undo goes once another theme is picked", async ({
+      page,
+    }) => {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      await start(page, "dark");
+      const dialog = await importDialog(page);
+      await choose(dialog, [FILES.unsided]);
+      await expect(dialog.getByRole("status")).toHaveText(
+        "harbour.json doesn't say whether it's light or dark, so it's set by its background.",
+      );
+      await dialog.getByRole("button", { name: "Preview" }).click();
+      await importing(page, "Harbour · Dark");
+      await panel(page).getByRole("button", { name: "Import and apply" }).click();
+      await expect(panel(page)).toHaveCount(0);
+      const settings = settingsPage(page);
+      const notice = settings.locator(".ap-notice").filter({ hasText: "Imported Harbour." });
+      await expect(notice.getByRole("button", { name: "Undo" })).toBeVisible();
+      await settings.getByRole("button", { name: "Use Sundown" }).click();
+      await expect.poll(() => root(page, "palette")).toBe("sundown");
+      await expect(notice.getByRole("button", { name: "Undo" })).toHaveCount(0);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
     });
   });
