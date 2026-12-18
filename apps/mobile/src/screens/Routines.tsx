@@ -495,7 +495,8 @@ function useRoutineToggle(
     !!change &&
     !!drawn &&
     change.drawn.target === drawn.target &&
-    change.drawn.gatewayId === drawn.gatewayId;
+    change.drawn.gatewayId === drawn.gatewayId &&
+    change.drawn.connectedAt === drawn.connectedAt;
   const asked = current ? change.enabled : null;
   const enabled = asked ?? routine.enabled;
   const saving = useRef(false);
@@ -508,6 +509,8 @@ function useRoutineToggle(
       client.store.get,
       send,
       (value, note) => {
+        // The hook outlives a reconnect: an answer from the connection before it is dropped.
+        if (!sameRoutineConnection(target.drawn, client.store.get())) return;
         if (value !== null && value !== enabled) void Haptics.selectionAsync().catch(() => {});
         setChange({ enabled: value, note, drawn: target.drawn });
         // SwiftUI text has no alert role, so the note is read out when it appears.
@@ -961,7 +964,8 @@ function useRunNow(
   const setNote = (value: Note | null) => {
     if (connection !== null) setKept(value && { on: connection, note: value });
   };
-  const sending = useRef(false);
+  // The connection a start is in flight on: one from an earlier connection never holds Run now.
+  const sending = useRef<string | null>(null);
   const running = routine.runningAt !== null;
   // Events may reach the phone before the queue acknowledgement, even for a finished run.
   if (note?.status === "queued" && (running || routine.lastRunAt !== note.lastRunAt)) setNote(null);
@@ -972,8 +976,10 @@ function useRunNow(
   }, [note]);
 
   const start = async () => {
-    if (sending.current || !target || !canActOnRoutine(target, client.store.get())) return;
-    sending.current = true;
+    if (sending.current === connection || !target || !canActOnRoutine(target, client.store.get()))
+      return;
+    const on = connection;
+    sending.current = on;
     setNote({ status: "starting" });
     let result: RoutineRunNow;
     try {
@@ -986,7 +992,7 @@ function useRunNow(
     } catch (error) {
       result = { status: "unknown", error: error instanceof Error ? error.message : String(error) };
     }
-    sending.current = false;
+    if (sending.current === on) sending.current = null;
     switch (result.status) {
       case "started":
         setNote({ status: "queued", lastRunAt: routine.lastRunAt });

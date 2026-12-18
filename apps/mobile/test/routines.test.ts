@@ -813,6 +813,42 @@ it("F-252: Active sends a stamped pause, flips immediately, and a refusal puts i
   expect(send).toHaveBeenCalledTimes(2);
 });
 
+it("F-252: a switch's answer from before a reconnect is neither shown nor read out", async () => {
+  const pending = deferred<unknown>();
+  send.mockResolvedValueOnce(EMPTY).mockReturnValueOnce(pending.promise);
+  const state = fixture(true);
+  await render(state);
+  await act(async () => switchNode().props.onIsOnChange(false));
+  expect(switchNode().props.isOn).toBe(false);
+  send.mockResolvedValue(EMPTY);
+  await render({
+    ...state,
+    connection: { ...state.connection, connectedAt: NOW + 1 },
+    routines: { ...state.routines, listedOn: 4 },
+  });
+  vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mockClear();
+  await act(async () => pending.resolve({ status: "refused", error: "The scheduler refused." }));
+  expect(switchNode().props.isOn).toBe(true);
+  expect(tree()).not.toContain("Couldn't pause");
+  expect(AccessibilityInfo.announceForAccessibilityWithOptions).not.toHaveBeenCalled();
+});
+
+it("F-351: a start still waiting on the connection before a reconnect doesn't hold Run now", async () => {
+  const state = fixture(true);
+  send.mockImplementation((command) =>
+    command.type === "runRoutineNow" ? new Promise(() => {}) : Promise.resolve(EMPTY),
+  );
+  await render(state);
+  await act(async () => labels("Run now")[0]!.props.onPress({ nativeEvent: {} }));
+  await render({
+    ...state,
+    connection: { ...state.connection, connectedAt: NOW + 1 },
+    routines: { ...state.routines, listedOn: 4 },
+  });
+  await act(async () => labels("Run now")[0]!.props.onPress({ nativeEvent: {} }));
+  expect(send.mock.calls.filter(([c]) => c.type === "runRoutineNow")).toHaveLength(2);
+});
+
 it("F-252: Active resumes through core and reads again after an unconfirmed answer", async () => {
   const state = fixture(true);
   send
