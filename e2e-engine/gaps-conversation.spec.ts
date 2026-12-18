@@ -1406,17 +1406,21 @@ test("F-649: a task dragged into another bot's chat is given to that bot as a li
   await expect.poll(() => own.turns.at(-1)?.links).toEqual([{ taskId: pond, name: "Pond notes" }]);
   await expect(said(page, SAID.readTask)).toBeVisible();
   // The run called a Clawtrate tool: its one action is folded under its finished row, which opens
-  // to it.
+  // to it, named by the task's title as the engine's record kept it.
   const fold = transcript(page).locator("details.run-line[data-fold]").last();
   await expect(fold.locator(":scope > summary")).toHaveAccessibleName(
-    /^Read a task · Clawtrate( · \d+:\d\d)?$/,
+    /^Read task “Pond notes” · Clawtrate( · \d+:\d\d)?$/,
   );
   const read = transcript(page).locator('details.card.action[data-call="read"]');
   await expect(read).toBeHidden();
   await fold.locator(":scope > summary").click();
   await expect(fold).toHaveAttribute("open", "");
+  // Its name is its status alone; its state is said after it, as its description (#3376).
   await expect(read.locator(":scope > summary")).toHaveAccessibleName(
-    /^Read a task · Clawtrate, (done|\S+ seconds)/,
+    "Read task “Pond notes” · Clawtrate",
+  );
+  await expect(read.locator(":scope > summary")).toHaveAccessibleDescription(
+    /(^|, )(done|\S+ seconds)$/,
   );
   expect(
     await recorded(key, (state) =>

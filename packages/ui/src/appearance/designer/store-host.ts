@@ -9,6 +9,7 @@ import { artworkPreview } from "./picture.ts";
 import { wasGenerated, rememberGeneration } from "./image-plan.ts";
 import { themeSettings, type ThemeSettings } from "../theme-settings.ts";
 import { loadWallpaper, saveWallpaper, photoFile } from "../wallpaper.ts";
+import { saveMoving } from "../moving-read.ts";
 import { landscape } from "../landscape.ts";
 import { SELECTION_CHANGED } from "./session.ts";
 import { NAME_LIMIT } from "../theme-file.ts";
@@ -42,7 +43,11 @@ function palettesOf(theme: DesignedTheme, source?: Theme) {
 // intact so Undo can restore the exact drawing.
 function inheritedSettings(source: ThemeSettings | undefined, replacement?: ThemeSettings) {
   const settings = source ? themeSettings(source, "read") : {};
-  if (replacement?.wallpaper) delete settings.art;
+  // A new picture replaces the drawing, and a moving wallpaper whose still frame it was.
+  if (replacement?.wallpaper) {
+    delete settings.art;
+    delete settings.wallpaperMotion;
+  }
   return settings;
 }
 
@@ -116,11 +121,13 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
         },
       );
     },
-    async wallpaper(url, active) {
+    async wallpaper(url, active, moving) {
       const store = of();
       const revision = store.themeRevision();
       const current = store.shownTheme();
-      const picture = await saveWallpaper(url, current);
+      const picture = moving
+        ? await saveMoving(moving, current)
+        : await saveWallpaper(url, current);
       if (!active()) return;
       if (revision !== store.themeRevision()) return { refused: SELECTION_CHANGED };
       const kept = store.saveTheme(
@@ -192,7 +199,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
     extended: () => of().get().extended,
     chooseExtended: (on) => of().chooseExtended(on),
     picks: () => of().picks(),
-    backTo: () => of().backTo(),
+    undoes: () => of().undoes(),
     undoPick() {
       const result = of().undoPick();
       if (typeof result !== "boolean") return { line: result.refused };

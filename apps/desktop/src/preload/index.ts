@@ -58,6 +58,12 @@ export type DesktopHostApi = {
   /** Each Clawtrate link the app receives, validated by the main process, once. */
   onChatLink(listener: (link: ChatLinkDelivery) => void): () => void;
   onMenuShortcut(listener: (shortcut: MenuShortcut) => void): () => void;
+  /** Edit › Undo, or Cmd/Ctrl+Z: run the Undo on offer, or else `undoInPage`. */
+  onMenuUndo(listener: () => void): () => void;
+  /** The page's own text undo, as the system's Undo would do it. */
+  undoInPage(): void;
+  /** The Mac's thermal state, now and as it changes; the main process reads it from the system. */
+  onThermalState(listener: (state: unknown) => void): () => void;
   /**
    * System notifications: each bot's switch, quiet hours, the tasks' own settings, the system's
    * answer, and the one chosen.
@@ -230,6 +236,25 @@ const api: DesktopHostApi = {
     const handler = (_event: IpcRendererEvent, shortcut: MenuShortcut) => listener(shortcut);
     ipcRenderer.on("clawtrate:shortcut", handler);
     return () => ipcRenderer.removeListener("clawtrate:shortcut", handler);
+  },
+  onMenuUndo(listener) {
+    const handler = () => listener();
+    ipcRenderer.on("clawtrate:menu-undo", handler);
+    return () => ipcRenderer.removeListener("clawtrate:menu-undo", handler);
+  },
+  undoInPage: () => ipcRenderer.send("clawtrate:undo-in-page"),
+  onThermalState(listener) {
+    let live = true;
+    const handler = (_event: IpcRendererEvent, state: unknown) => listener(state);
+    ipcRenderer.on("clawtrate:thermal", handler);
+    // The state now, then each change.
+    void ipcRenderer.invoke("clawtrate:thermal:get").then((state: unknown) => {
+      if (live) listener(state);
+    });
+    return () => {
+      live = false;
+      ipcRenderer.removeListener("clawtrate:thermal", handler);
+    };
   },
   // Only the kind word crosses; the main process checks it, the window and the time since the last.
   ...(process.platform === "darwin"

@@ -130,7 +130,7 @@ test("a saved copy styles the chat, composer and sidebar, survives reload, and C
   );
   await press(page, "Airy");
   await press(page, "Save");
-  await page.getByTitle("Undo theme edit").click();
+  await page.getByRole("button", { name: "Undo theme edit", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-look-density", "compact");
 });
 
@@ -360,6 +360,6 @@ test("Adjust previews and exports the local picture, saves its new strength and 
   await expect(layer).toHaveCSS("--picture-strength", "1");
   await expect(page.locator(".conversation > .chat-landscape")).toHaveCount(0);
   await appearance(page);
-  await page.getByTitle("Undo theme edit").click();
+  await page.getByRole("button", { name: "Undo theme edit", exact: true }).click();
   expect(JSON.parse((await saved(page))!)[0]).toEqual(before);
 });

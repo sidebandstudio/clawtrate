@@ -7,7 +7,8 @@ import type { DesktopHostApi } from "../src/preload/index.ts";
 function menu(platform = "darwin", packaged = true) {
   const run = vi.fn();
   const open = vi.fn();
-  const items = applicationMenu(platform, packaged, run, open);
+  const undo = vi.fn();
+  const items = applicationMenu(platform, packaged, run, open, undo);
   const group = (name: string) => items.find((item) => item.role === name)?.submenu as Item[];
   const labels = (name: string) => group(name).map((item) => item.label ?? item.role ?? item.type);
   const click = (name: string, label: string) => {
@@ -15,7 +16,7 @@ function menu(platform = "darwin", packaged = true) {
     expect(item.enabled).not.toBe(false);
     (item.click as () => void)();
   };
-  return { items, group, labels, click, run, open };
+  return { items, group, labels, click, run, open, undo };
 }
 
 it("F-735: the Mac menus offer the window's commands and their shortcuts", () => {
@@ -44,7 +45,7 @@ it("F-735: the Mac menus offer the window's commands and their shortcuts", () =>
   expect(labels("fileMenu")).toEqual(["New Task", "New Bot…", "separator", "close"]);
   expect(labels("editMenu")).toEqual(
     expect.arrayContaining([
-      "undo",
+      "Undo",
       "redo",
       "cut",
       "copy",
@@ -76,6 +77,67 @@ it("F-735: the Mac menus offer the window's commands and their shortcuts", () =>
   }
   click("help", "Clawtrate Help");
   expect(open.mock.calls).toEqual([["https://clawtrate.dev/docs/"]]);
+});
+
+it.each(["darwin", "win32", "linux"])(
+  "#3377: Change Theme follows Search and sends the shifted shortcut once on %s",
+  (platform) => {
+    const { group, labels, click, run } = menu(platform);
+    const mac = platform === "darwin";
+    const at = labels("editMenu").indexOf("Search…");
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(group("editMenu")[at + 1]).toMatchObject({
+      label: "Change Theme…",
+      accelerator: "CmdOrCtrl+Shift+Y",
+    });
+    click("editMenu", "Change Theme…");
+    expect(run.mock.calls).toEqual([
+      [{ key: "Y", code: "KeyY", metaKey: mac, ctrlKey: !mac, shiftKey: true }],
+    ]);
+    const chord = { key: "y", meta: mac, control: !mac, alt: false, shift: true };
+    expect(isMenuShortcut(chord)).toBe(true);
+    expect(isMenuShortcut({ ...chord, shift: false })).toBe(false);
+    expect(isMenuShortcut({ ...chord, alt: true })).toBe(false);
+  },
+);
+
+it.each(["darwin", "win32", "linux"])(
+  "#3355: %s Edit › Undo and Cmd/Ctrl+Z go to the window first, never straight to text undo",
+  (platform) => {
+    const { group, click, undo, run } = menu(platform);
+    const item = group("editMenu").find((each) => each.id === "undo")!;
+    expect(item.role).toBeUndefined();
+    expect(item.accelerator).toBe("CmdOrCtrl+Z");
+    click("editMenu", "Undo");
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
+    // Redo stays the system's: Shift+Cmd/Ctrl+Z redoes text as before.
+    expect(group("editMenu").some((each) => each.role === "redo")).toBe(true);
+    // The window still gets Cmd/Ctrl+Z itself, for its menu to answer: not one of its own keys.
+    expect(isMenuShortcut({ key: "z", meta: true, control: false, alt: false, shift: false })).toBe(
+      false,
+    );
+  },
+);
+
+it("#3355: the preload hands Edit › Undo to the page, and sends the page's text undo back", async () => {
+  const ipcRenderer = Object.assign(new EventEmitter(), { send: vi.fn() });
+  const exposeInMainWorld = vi.fn();
+  vi.resetModules();
+  vi.doMock("electron", () => ({ ipcRenderer, contextBridge: { exposeInMainWorld } }));
+  await import("../src/preload/index.ts");
+  const api: DesktopHostApi = exposeInMainWorld.mock.calls[0]![1];
+  const listener = vi.fn();
+  const stop = api.onMenuUndo(listener);
+  ipcRenderer.emit("clawtrate:menu-undo", {});
+  stop();
+  ipcRenderer.emit("clawtrate:menu-undo", {});
+  expect(listener).toHaveBeenCalledTimes(1);
+  api.undoInPage();
+  expect(ipcRenderer.send).toHaveBeenCalledWith("clawtrate:undo-in-page");
+  // The next check imports the preload afresh, with its own stand-in.
+  vi.doUnmock("electron");
+  vi.resetModules();
 });
 
 it("F-745: View offers Actual Size, Zoom In and Zoom Out without Shift", () => {

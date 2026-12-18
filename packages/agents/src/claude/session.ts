@@ -159,6 +159,8 @@ export class ClaudeSession implements AgentSession {
   #unheard: AgentEvent[] = [];
   /** By agent session, the tool servers said not to have started: each is said once. */
   readonly #failedServers = new Map<string, Set<string>>();
+  /** The agent sessions whose server under the engine's tool server's name was said to be up. */
+  readonly #engineToolsSaid = new Set<string>();
   /** The agent sessions whose model has been said: none is said again. */
   readonly #modelSaid = new Set<string>();
 
@@ -475,9 +477,17 @@ export class ClaudeSession implements AgentSession {
   /**
    * Says each tool server the first frame gives as `failed`, once per name in an agent session; not
    * one that needs a sign-in or is still starting. A resumed session says its own like any other:
-   * the engine's record keeps a name from being said twice for one session.
+   * the engine's record keeps a name from being said twice for one session. For a session given
+   * the engine's tool server, says once an agent session that the server under its name is
+   * connected: the engine knows whether that server is its own.
    */
   #toolServers(sessionId: string, servers: readonly ToolServer[]) {
+    const engine = engineServer(this.#input)?.name;
+    const up = servers.some(({ name, status }) => name === engine && status === "connected");
+    if (up && !this.#engineToolsSaid.has(sessionId)) {
+      this.#engineToolsSaid.add(sessionId);
+      this.#emit({ type: "notice", notice: { kind: "engine_tools_ready" } });
+    }
     const said = this.#failedServers.get(sessionId) ?? new Set<string>();
     this.#failedServers.set(sessionId, said);
     for (const { name, status } of servers) {

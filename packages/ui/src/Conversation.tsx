@@ -243,43 +243,46 @@ const Turn = memo(function Turn({
           {item.quotes && (
             <SentReplyQuotes messageKey={item.idempotencyKey ?? item.id} quotes={item.quotes} />
           )}
-          <SentLinksContext.Provider
-            value={{ links: item.links ?? [], messageId: item.messageId ?? null, taskKey }}
-          >
-            {item.blocks.map((block, i) => {
-              if (block.kind !== "text" || !block.text.trim()) return null;
-              const cut = cutOf(item, i);
-              return (
-                <Fragment key={i}>
-                  {/* Passages quoted with "Ask about this" above the words, drawn in part or whole. */}
-                  <PersonText
-                    text={block.text}
-                    cut={cut}
-                    bubble={(words) => (
-                      // Named for a screen reader by who wrote it; to the eye its side says it.
-                      <div
-                        className="msg"
-                        data-role={role}
-                        role="group"
-                        aria-label="You"
-                        tabIndex={-1}
-                      >
-                        <div className="bubble" title={time}>
-                          {words}
-                        </div>
-                      </div>
-                    )}
-                  />
-                  <CutNotice text={block.text} cut={cut} />
-                </Fragment>
-              );
-            })}
-          </SentLinksContext.Provider>
           <SentFiles
             taskKey={taskKey}
             messageKey={item.idempotencyKey ?? item.messageId ?? null}
             files={item.attachments ?? []}
-          />
+          >
+            {item.blocks.some((block) => block.kind === "text" && block.text.trim()) && (
+              <SentLinksContext.Provider
+                value={{ links: item.links ?? [], messageId: item.messageId ?? null, taskKey }}
+              >
+                {item.blocks.map((block, i) => {
+                  if (block.kind !== "text" || !block.text.trim()) return null;
+                  const cut = cutOf(item, i);
+                  return (
+                    <Fragment key={i}>
+                      {/* Passages quoted with "Ask about this" above the words, drawn in part or whole. */}
+                      <PersonText
+                        text={block.text}
+                        cut={cut}
+                        bubble={(words) => (
+                          // Named for a screen reader by who wrote it; to the eye its side says it.
+                          <div
+                            className="msg"
+                            data-role={role}
+                            role="group"
+                            aria-label="You"
+                            tabIndex={-1}
+                          >
+                            <div className="bubble" title={time}>
+                              {words}
+                            </div>
+                          </div>
+                        )}
+                      />
+                      <CutNotice text={block.text} cut={cut} />
+                    </Fragment>
+                  );
+                })}
+              </SentLinksContext.Provider>
+            )}
+          </SentFiles>
         </MessageUnit>
       )}
       {incomplete && <IncompleteCaption />}
