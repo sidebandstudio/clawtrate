@@ -573,6 +573,22 @@ test("#3345: with the keyboard on the notice's buttons it stays, and moving out 
   await expect(notice).toHaveCount(0);
 });
 
+test("#3345: Dismiss notice pressed from the keyboard gives the keyboard to Routines, not the page", async ({
+  page,
+}) => {
+  const notice = await settledWithUndo(page);
+  const close = notice.getByRole("button", { name: "Dismiss notice" });
+  await close.focus();
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(notice).toHaveCount(0);
+  // The keyboard moves on a frame later, on the page's held clock.
+  await page.clock.runFor(100);
+  await expect(
+    page.locator(".rail-routines").getByRole("button", { name: "Routines" }),
+  ).toBeFocused();
+});
+
 test("F-054: a double-click's second click creates nothing, however fast the first create was answered; a deliberate second New task creates one", async ({
   page,
 }) => {

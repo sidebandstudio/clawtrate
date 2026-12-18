@@ -477,6 +477,23 @@ export type RailNotice = {
   second?: { label: string; onSelect: () => void };
 };
 
+/** What can take the keyboard, for the control that follows a notice. */
+const FOCUSABLE =
+  "a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex='-1'])";
+
+/** The first control after an element, in the page's order, that is drawn and not covered. */
+function controlAfter(element: HTMLElement): HTMLElement | null {
+  for (const each of document.querySelectorAll<HTMLElement>(FOCUSABLE))
+    if (
+      !element.contains(each) &&
+      element.compareDocumentPosition(each) & Node.DOCUMENT_POSITION_FOLLOWING &&
+      each.getClientRects().length > 0 &&
+      !each.closest("[inert]")
+    )
+      return each;
+  return null;
+}
+
 export function RailNoticeLine({
   notice,
   dismiss,
@@ -500,8 +517,22 @@ export function RailNoticeLine({
   };
   // Gone while held (Dismiss pressed under the pointer): nothing holds the next notice.
   useEffect(() => () => onHold?.(false), [onHold]);
+  const line = useRef<HTMLDivElement>(null);
+  // A press that takes the notice away with the keyboard in it gives the keyboard to the control
+  // after it (Routines, in the rail), unless the press put it somewhere itself.
+  const leave = (press: () => void) => {
+    const at = line.current;
+    const next = at?.contains(document.activeElement) ? controlAfter(at) : null;
+    press();
+    if (next)
+      requestAnimationFrame(() => {
+        const now = document.activeElement;
+        if ((now === null || now === document.body) && next.isConnected) next.focus();
+      });
+  };
   return (
     <div
+      ref={line}
       className="rail-notice"
       role={notice.tone === "danger" ? "alert" : "status"}
       data-tone={notice.tone === "info" ? "info" : undefined}
@@ -525,10 +556,12 @@ export function RailNoticeLine({
               type="button"
               className="button"
               data-size="sm"
-              onClick={() => {
-                action.onSelect();
-                dismiss();
-              }}
+              onClick={() =>
+                leave(() => {
+                  action.onSelect();
+                  dismiss();
+                })
+              }
             >
               {action.label}
             </button>
@@ -539,7 +572,7 @@ export function RailNoticeLine({
         className="icon-button"
         data-variant="quiet"
         aria-label="Dismiss notice"
-        onClick={dismiss}
+        onClick={() => leave(dismiss)}
       >
         <CloseIcon />
       </button>
