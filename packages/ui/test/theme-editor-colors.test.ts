@@ -416,7 +416,7 @@ it("#3438: changing one surface at a time keeps every label readable on its fina
   }
 });
 
-it("#3438: each of the 46 overrides changes only its row and its declared dependents", () => {
+it("#3438: each override changes only its row and its declared dependents", () => {
   const unexpected: string[] = [];
   for (const theme of THEMES.filter((t) => t.id === "clawtrate" || t.id === "iris")) {
     for (const mode of ["dark", "light"] as const) {
@@ -433,12 +433,19 @@ it("#3438: each of the 46 overrides changes only its row and its declared depend
         for (const edited of PAINT_TOKENS) {
           const role = roleOf(edited.token);
           const allowed = new Set([edited.token]);
-          for (const { row, source, readable } of inputs) {
-            if (
-              ("rows" in source && source.rows.includes(edited)) ||
-              (role && readable.includes(role))
-            )
-              allowed.add(row.token);
+          // A row made from another row moves with whatever moves that row.
+          for (let grew = true; grew;) {
+            grew = false;
+            for (const { row, source, readable } of inputs) {
+              if (allowed.has(row.token)) continue;
+              if (
+                ("rows" in source && source.rows.some((from) => allowed.has(from.token))) ||
+                (role && readable.includes(role))
+              ) {
+                allowed.add(row.token);
+                grew = true;
+              }
+            }
           }
           for (const color of ["#ffffff", "#000000", "#767676", "#ab548c70"]) {
             const after = themeColors(

@@ -269,9 +269,9 @@ describe("#3454: the painter takes every result", () => {
       "list.hoverBackground": "#000000",
     },
   ];
-  it("gives all 46 colors in both appearances, each a color, and text stays readable", () => {
+  it("gives all 51 colors in both appearances, each a color, and text stays readable", () => {
     const tokens = PAINT_TOKENS.map((row) => row.token).sort();
-    expect(tokens).toHaveLength(46);
+    expect(tokens).toHaveLength(51);
     for (const [i, colors] of files.entries()) {
       for (const type of ["dark", "light", undefined]) {
         const read = ok(text({ type, colors }));

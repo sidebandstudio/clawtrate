@@ -15,8 +15,8 @@ const id = z.string().min(1).max(MAX_BRIEF_ID_CHARS);
 
 const source = z.object({
   kind: z
-    .enum(["task", "message", "request", "file"])
-    .describe("What it is: a task, a message, a question (request) or a file."),
+    .enum(["task", "message", "request", "file", "routine"])
+    .describe("What it is: a task, a message, a question (request), a file or a routine."),
   id: id.describe("Its id, as your run's list gives it."),
   turn_id: id.optional().describe("For a request: its turn_id, as the list gives it."),
 });
@@ -56,7 +56,8 @@ export const publishBrief = defineTool({
   description:
     "Publishes the person's brief, only in a run of a brief routine, whose message lists what " +
     "it may read. Give a title and three sections: needs_you (questions waiting on the person, " +
-    "and tasks that need them), today and overnight (work done since the last brief). Every row " +
+    "and tasks that need them), today (what is on today, routines due included) and overnight " +
+    "(work done since the last brief). Every row " +
     "names at least one source from that list, by its kind and id (and turn_id for a request); a " +
     "row or source that does not check out is refused with the reason, and nothing is stored. " +
     "A needs_you row may let the person answer a question it names as a source; never make up " +

@@ -279,7 +279,9 @@ export function domElements(document: Document): ShownElements<Element> {
       return names;
     },
     visible(token) {
-      return !seeThrough(view.getComputedStyle(document.documentElement).getPropertyValue(token));
+      const value = view.getComputedStyle(document.documentElement).getPropertyValue(token);
+      // Not set at all: drawn as its fallback, which the resolver names beside it.
+      return value.trim() === "" || !seeThrough(value);
     },
   };
 }
