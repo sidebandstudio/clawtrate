@@ -255,7 +255,7 @@ test("#3360: deleted with the mouse, the last theme's focus goes to the one befo
   await expect(notice).toHaveCount(0);
 });
 
-/** The import box's colour and the page's ground, in Add theme's Import JSON. */
+/** The import box's colour and the page's ground, in Import theme. */
 async function importBox(page: Page, pick: string | null) {
   const settings = await appearance(page);
   if (pick) {
@@ -264,9 +264,8 @@ async function importBox(page: Page, pick: string | null) {
       .poll(() => page.evaluate(() => document.documentElement.dataset.palette))
       .toBe(pick.toLowerCase());
   }
-  await settings.getByRole("button", { name: "Add theme" }).click();
-  const dialog = page.getByRole("dialog", { name: "Add theme" });
-  await dialog.getByRole("button", { name: "Import JSON" }).click();
+  await settings.getByRole("button", { name: "Import theme" }).click();
+  const dialog = page.getByRole("dialog", { name: "Import theme" });
   const box = dialog.getByRole("textbox", { name: "Theme JSON" });
   await expect(box).toBeVisible();
   return box.evaluate((el) => {

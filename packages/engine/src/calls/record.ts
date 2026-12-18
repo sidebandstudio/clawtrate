@@ -1,0 +1,295 @@
+// Calls with a task's bot. Speech runs on the person's device: it sends the engine the words as the
+// task's messages and speaks the bot's replies itself, so the engine keeps only what a call was,
+// never a sound. A call is on until a person hangs up, or until the device that started it has had
+// no connection for `CALL_DROP_MS` (`call.drop`, the engine's own).
+import type { DatabaseSync } from "node:sqlite";
+import { missingFolderLine } from "../bots/record.ts";
+import { ARCHIVED } from "../turns/commands.ts";
+import type { Decider, Projector, StoredEvent } from "../types.ts";
+import {
+  CALL_PACE_MAX,
+  CALL_PACE_MIN,
+  MAX_CALL_VOICE_CHARS,
+  MAX_PAGE_CALLS,
+  NOT_ONE_LINE,
+  type Call,
+  type CallEnd,
+  type CallFeedback,
+  type CallSpeech,
+} from "../wire/frames.ts";
+
+export const NO_CALL = "That call does not exist.";
+export const CALL_OVER = "That call has ended.";
+export const CALL_ON_IN_TASK = "This chat already has a call on.";
+export const CALL_ON_HERE = "This device is already on a call.";
+export const CALL_SPEECH = "A call's speech runs on the device only.";
+export const CALL_VOICE = `A call's voice is a name of up to ${MAX_CALL_VOICE_CHARS} characters, on one line.`;
+export const CALL_PACE = `A call's pace is from ${CALL_PACE_MIN} to ${CALL_PACE_MAX}.`;
+export const CALL_FEEDBACK = "A call's feedback is good, bad or none.";
+
+/** A call that is on, and who started it: a device's id, or null for the owner's own app. */
+export interface LiveCall {
+  id: string;
+  taskId: string;
+  startedBy: string | null;
+}
+
+export interface CallView {
+  call(id: string): Call | undefined;
+  /** The task's call that is on, if one is. */
+  liveCall(taskId: string): Call | undefined;
+  /** The call that is on that a device, or the owner's own app (null), started. */
+  liveCallBy(startedBy: string | null): LiveCall | undefined;
+  /** Every call that is on. */
+  liveCalls(): LiveCall[];
+  /**
+   * The call a turn's words came from: its message's, or the newest of the person's steers in it
+   * that came from one and was handed to the agent (`message.hand`). A steer never given to it, as
+   * one a turn ended before taking, is not the turn's words. Undefined for a turn no call's words
+   * reached.
+   */
+  turnCall(turnId: string): string | undefined;
+}
+
+type Row = Record<string, unknown>;
+
+/** The call an event's message names, as kept: its id, or null. */
+export function callOf(given: unknown): string | null {
+  if (typeof given !== "object" || given === null) return null;
+  const { id } = given as Record<string, unknown>;
+  return typeof id === "string" ? id : null;
+}
+
+export const toCall = (row: Row): Call => ({
+  id: String(row.id),
+  taskId: String(row.task_id),
+  botId: String(row.bot_id),
+  startedAt: Number(row.started_at),
+  endedAt: row.ended_at == null ? null : Number(row.ended_at),
+  ended: row.ended == null ? null : (String(row.ended) as CallEnd),
+  incomplete: row.incomplete === 1,
+  subject: row.subject == null ? null : String(row.subject),
+  speech: String(row.speech) as CallSpeech,
+  voice: row.voice == null ? null : String(row.voice),
+  pace: Number(row.pace),
+  feedback: row.feedback == null ? null : (String(row.feedback) as CallFeedback),
+});
+
+const toLive = (row: Row): LiveCall => ({
+  id: String(row.id),
+  taskId: String(row.task_id),
+  startedBy: row.started_by == null ? null : String(row.started_by),
+});
+
+export function callView(db: DatabaseSync): CallView {
+  return {
+    call(id) {
+      const row = db.prepare("SELECT * FROM calls WHERE id = ?").get(id);
+      return row === undefined ? undefined : toCall(row);
+    },
+    liveCall(taskId) {
+      const row = db.prepare("SELECT * FROM calls WHERE task_id = ? AND ended IS NULL").get(taskId);
+      return row === undefined ? undefined : toCall(row);
+    },
+    liveCallBy(startedBy) {
+      const row = db
+        .prepare("SELECT * FROM calls WHERE ended IS NULL AND started_by IS ? LIMIT 1")
+        .get(startedBy);
+      return row === undefined ? undefined : toLive(row);
+    },
+    liveCalls() {
+      return db.prepare("SELECT * FROM calls WHERE ended IS NULL ORDER BY rowid").all().map(toLive);
+    },
+    turnCall(turnId) {
+      const row = db
+        .prepare(
+          `SELECT call_id FROM messages WHERE call_id IS NOT NULL
+             AND (id = (SELECT message_id FROM turns WHERE id = ?)
+               OR (turn_id = ? AND role = 'person' AND handed_at IS NOT NULL))
+           ORDER BY ordinal DESC LIMIT 1`,
+        )
+        .get(turnId, turnId);
+      return row === undefined ? undefined : String(row.call_id);
+    },
+  };
+}
+
+/**
+ * The task's calls a page of its messages shows: each call its messages were said in, each call
+ * started from `from` and before `to`, and with `live`, the call on. The newest `MAX_PAGE_CALLS`,
+ * oldest first.
+ */
+export function pageCalls(
+  db: DatabaseSync,
+  taskId: string,
+  range: { said: readonly string[]; from: number; to: number; live: boolean },
+): Call[] {
+  return db
+    .prepare(
+      `SELECT * FROM calls WHERE task_id = ?
+         AND (id IN (SELECT value FROM json_each(?)) OR (started_at >= ? AND started_at < ?)
+           OR (? AND ended IS NULL))
+       ORDER BY started_at DESC, rowid DESC LIMIT ?`,
+    )
+    .all(
+      taskId,
+      JSON.stringify(range.said),
+      range.from,
+      range.to,
+      range.live ? 1 : 0,
+      MAX_PAGE_CALLS,
+    )
+    .map(toCall)
+    .reverse();
+}
+
+const text = (payload: Record<string, unknown>, key: string): string | undefined => {
+  const value = payload[key];
+  return typeof value === "string" && value !== "" ? value : undefined;
+};
+
+/** A voice as a call keeps it: a name on one line, null for the device's own; undefined when not one. */
+function voiceOf(given: unknown): string | null | undefined {
+  if (given === undefined || given === null) return null;
+  if (typeof given !== "string") return undefined;
+  const name = given.trim();
+  if (name === "" || name.length > MAX_CALL_VOICE_CHARS || NOT_ONE_LINE.test(name))
+    return undefined;
+  return name;
+}
+
+function paceOf(given: unknown): number | undefined {
+  if (given === undefined) return 1;
+  return typeof given === "number" && given >= CALL_PACE_MIN && given <= CALL_PACE_MAX
+    ? given
+    : undefined;
+}
+
+/** A call's end, the same for a person's hang-up and the engine's drop. */
+function ending(call: Call, ended: CallEnd, incomplete: boolean) {
+  return {
+    events: [
+      { kind: "call.ended", taskId: call.taskId, payload: { callId: call.id, ended, incomplete } },
+    ],
+    effects: [],
+  };
+}
+
+export const CALL_DECIDERS: Record<string, Decider> = {
+  /**
+   * A call with the task's bot, from the device the server names (`startedBy`; none is the
+   * owner's own app). One call on a task at a time, and one a device.
+   */
+  "call.start"(state, command, newId) {
+    const { payload } = command;
+    const task = state.task(text(payload, "taskId") ?? "");
+    if (task === undefined) return { refused: "That task does not exist." };
+    if (task.archivedAt !== null) return { refused: ARCHIVED };
+    const bot = state.bot(task.botId);
+    if (bot?.status !== "ready")
+      return { refused: missingFolderLine(bot) ?? "That bot is not ready." };
+    if (payload.speech !== "local") return { refused: CALL_SPEECH };
+    const voice = voiceOf(payload.voice);
+    if (voice === undefined) return { refused: CALL_VOICE };
+    const pace = paceOf(payload.pace);
+    if (pace === undefined) return { refused: CALL_PACE };
+    const startedBy = text(payload, "startedBy") ?? null;
+    if (state.liveCall(task.id) !== undefined) return { refused: CALL_ON_IN_TASK };
+    if (state.liveCallBy(startedBy) !== undefined) return { refused: CALL_ON_HERE };
+    return {
+      events: [
+        {
+          kind: "call.started",
+          taskId: task.id,
+          payload: { callId: newId(), botId: task.botId, speech: "local", voice, pace, startedBy },
+        },
+      ],
+      effects: [],
+    };
+  },
+
+  /** A person hangs up: `incomplete` when it ended mid-sentence. One already ended writes nothing. */
+  "call.end"(state, command) {
+    const call = state.call(text(command.payload, "callId") ?? "");
+    if (call === undefined) return { refused: NO_CALL };
+    if (call.ended !== null) return { events: [], effects: [] };
+    return ending(call, "hung-up", command.payload.incomplete === true);
+  },
+
+  /** The engine's own: the call's device has had no connection for `CALL_DROP_MS`. */
+  "call.drop"(state, command) {
+    const call = state.call(text(command.payload, "callId") ?? "");
+    if (call === undefined || call.ended !== null) return { events: [], effects: [] };
+    return ending(call, "disconnected", false);
+  },
+
+  /** Good call or Bad call, or null to take it back; the same as it has writes nothing. */
+  "call.feedback"(state, command) {
+    const call = state.call(text(command.payload, "callId") ?? "");
+    if (call === undefined) return { refused: NO_CALL };
+    const { feedback } = command.payload;
+    if (feedback !== "good" && feedback !== "bad" && feedback !== null)
+      return { refused: CALL_FEEDBACK };
+    if (call.feedback === feedback) return { events: [], effects: [] };
+    return {
+      events: [{ kind: "call.rated", taskId: call.taskId, payload: { callId: call.id, feedback } }],
+      effects: [],
+    };
+  },
+};
+
+const callId = (event: StoredEvent): string => {
+  const value = event.payload.callId;
+  if (typeof value !== "string") throw new Error(`${event.kind} has no callId`);
+  return value;
+};
+
+/** A call's change moves its task's sequence on, as a reaction does, and nothing else of it. */
+function touched(db: DatabaseSync, event: StoredEvent): void {
+  db.prepare("UPDATE tasks SET last_sequence = ? WHERE id = ?").run(event.sequence, event.taskId);
+}
+
+function changed(db: DatabaseSync, event: StoredEvent, sql: string, ...values: unknown[]): void {
+  const done = db.prepare(sql).run(...(values as never[]), callId(event));
+  if (done.changes !== 1) throw new Error(`${event.kind} names no call`);
+  touched(db, event);
+}
+
+export const CALL_PROJECTORS: Record<string, Projector> = {
+  "call.started"(db, event) {
+    const { botId, speech, voice, pace, startedBy } = event.payload;
+    db.prepare(
+      `INSERT INTO calls (id, task_id, bot_id, started_by, started_at, speech, voice, pace)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      callId(event),
+      event.taskId,
+      String(botId),
+      typeof startedBy === "string" ? startedBy : null,
+      event.occurredAt,
+      String(speech),
+      typeof voice === "string" ? voice : null,
+      Number(pace),
+    );
+    touched(db, event);
+  },
+  "call.ended"(db, event) {
+    changed(
+      db,
+      event,
+      "UPDATE calls SET ended = ?, ended_at = ?, incomplete = ? WHERE id = ?",
+      String(event.payload.ended),
+      event.occurredAt,
+      event.payload.incomplete === true ? 1 : 0,
+    );
+  },
+  "call.rated"(db, event) {
+    const { feedback } = event.payload;
+    changed(
+      db,
+      event,
+      "UPDATE calls SET feedback = ? WHERE id = ?",
+      typeof feedback === "string" ? feedback : null,
+    );
+  },
+};

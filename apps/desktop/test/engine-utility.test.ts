@@ -5,7 +5,7 @@ import { FILE_NOT_REMOVED_LINE, PUSH_FAILED_LINE, SCHEMA_VERSION } from "@clawtr
 import { createEngineClient, type EngineClient } from "@clawtrate/engine-client";
 import { createHash, randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import type * as NodeFs from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { createServer } from "node:net";
@@ -15,7 +15,8 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { CLOSED_MS } from "../../../packages/engine/src/record-switch.ts";
-import { BEFORE_QUOTES } from "../../../packages/engine/test/helpers.ts";
+import { openDatabase } from "../../../packages/engine/src/schema.ts";
+import { BEFORE_LAST_MIGRATION } from "../../../packages/engine/test/helpers.ts";
 import {
   fileNotRemovedTo,
   serveEngine,
@@ -421,12 +422,49 @@ function handClock() {
   };
 }
 
-/** `where`'s record as the release before the last migration left it: the next start migrates it. */
+/** Each table's columns and each index of the record at `path`. */
+function shapeOf(path: string) {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const names = (type: string) =>
+      db
+        .prepare("SELECT name FROM sqlite_master WHERE type = ? ORDER BY name")
+        .all(type)
+        .map((row) => String(row.name));
+    return {
+      tables: Object.fromEntries(
+        names("table").map((table) => [
+          table,
+          db
+            .prepare(`PRAGMA table_info("${table}")`)
+            .all()
+            .map((column) => `${column.name} ${column.type}`),
+        ]),
+      ),
+      indexes: names("index"),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * `where`'s record as the release before the last migration left it: the next start migrates it.
+ * It is held to that: a copy migrated by the last migration alone has exactly a new record's shape.
+ */
 function fromBefore(where: string): void {
-  const db = new DatabaseSync(join(where, "record.sqlite"));
-  db.exec(`${BEFORE_QUOTES} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';
+  const record = join(where, "record.sqlite");
+  const db = new DatabaseSync(record);
+  db.exec(`${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';
     UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'opened_for_schema';`);
   db.close();
+  const dir = tempDir("engine-utility-shape-");
+  const copy = join(dir, "before.sqlite");
+  copyFileSync(record, copy);
+  openDatabase(copy).close();
+  const fresh = join(dir, "new.sqlite");
+  openDatabase(fresh).close();
+  expect(shapeOf(copy)).toEqual(shapeOf(fresh));
 }
 
 /** Moves `clock` a second at a time until `main` is answered; how far it moved. */

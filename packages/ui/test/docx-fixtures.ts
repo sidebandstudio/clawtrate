@@ -157,6 +157,7 @@ export function docxFiles({
   extra = [],
   deflate,
   styles = STYLES,
+  numbering = NUMBERING,
   section = "<w:sectPr/>",
 }: {
   body: string;
@@ -164,6 +165,8 @@ export function docxFiles({
   styles?: string;
   /** The body's own section settings: its last section's page. */
   section?: string;
+  /** The numbering part, when not the plain one. */
+  numbering?: string;
   media?: Record<string, Uint8Array>;
   /** More relationships of the main part: `[id, type, target, external]`. */
   rels?: Array<[string, string, string, boolean?]>;
@@ -206,7 +209,7 @@ export function docxFiles({
         .join("")}</Relationships>`,
     },
     { name: "word/styles.xml", data: styles },
-    { name: "word/numbering.xml", data: NUMBERING },
+    { name: "word/numbering.xml", data: numbering },
     ...(footnotes
       ? [
           {
@@ -978,4 +981,154 @@ export function noticeDocx(logoPng: Uint8Array, deflate?: (bytes: Uint8Array) =>
       deflate,
     }),
   );
+}
+
+/** A character style's run in `style`: Strong, Emphasis… */
+const styled = (text: string, style: string) =>
+  `<w:r><w:rPr><w:rStyle w:val="${style}"/></w:rPr><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r>`;
+
+/**
+ * An essay whose bold and italic come from its styles, as Word applies them: Strong and Emphasis
+ * character styles in its text, a Subtitle and a Quote paragraph style that set italic, a heading
+ * style that sets italic over the bold headings have, and a paragraph style that turns bold off
+ * inside a bold style. Times New Roman at 12 points, double spaced, US Letter.
+ */
+export function styledEssayDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
+  const styles = stylesWith(
+    '<w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="24"/></w:rPr></w:rPrDefault>' +
+      '<w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="480" w:lineRule="auto"/></w:pPr></w:pPrDefault>',
+    '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:ind w:firstLine="720"/></w:pPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/><w:ind w:firstLine="0"/></w:pPr><w:rPr><w:b/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/><w:ind w:firstLine="0"/></w:pPr><w:rPr><w:i/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:firstLine="0"/></w:pPr><w:rPr><w:b/><w:i/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="720" w:right="720" w:firstLine="0"/></w:pPr><w:rPr><w:i/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Lead"><w:name w:val="Lead"/><w:basedOn w:val="Normal"/><w:rPr><w:b/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="LeadPlain"><w:name w:val="Lead Plain"/><w:basedOn w:val="Lead"/><w:rPr><w:b w:val="0"/></w:rPr></w:style>' +
+      '<w:style w:type="character" w:styleId="Strong"><w:name w:val="Strong"/><w:rPr><w:b/></w:rPr></w:style>' +
+      '<w:style w:type="character" w:styleId="Emphasis"><w:name w:val="Emphasis"/><w:rPr><w:i/></w:rPr></w:style>',
+  );
+  const body = [
+    para(run("Moss on the North Wall"), "Title"),
+    para(run("A season of counts on the old field station"), "Subtitle"),
+    para(
+      run("Moss grows where little else will. On the station's north wall it covers ") +
+        styled("forty square metres", "Strong") +
+        run(" of stone that the sun never reaches, and it has done so, ") +
+        styled("as far as anyone remembers", "Emphasis") +
+        run(", since the wall was built."),
+    ),
+    para(run("What the counts show"), "Heading2"),
+    para(
+      run(
+        "Each month we counted the cushions in four squares marked on the wall. The counts rose through the wet months and fell back only a little in the dry ones, which is ",
+      ) +
+        styled("not", "Emphasis") +
+        run(" what we expected."),
+    ),
+    para(
+      run(
+        "A wall that stays damp is a wall that stays green. The moss does not mind the cold; it minds the sun.",
+      ),
+      "Quote",
+    ),
+    para(run("The crew's lead note, bold by its style."), "Lead"),
+    para(run("The same note in a style based on it that turns bold off."), "LeadPlain"),
+  ].join("");
+  return zip(docxFiles({ body, styles, section: sectPr(12240, 15840, 1440), deflate }));
+}
+
+/**
+ * Lists whose levels sit where their numbering puts them: a numbered list three levels deep, each
+ * level further in with its number hanging before its text; a bulleted list whose bullets sit at
+ * the margin; and an item whose own indent moves it further in than its level.
+ */
+export function numberedListDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
+  const lvl = (at: number, format: string, text: string, left: number, hanging: number) =>
+    `<w:lvl w:ilvl="${at}"><w:start w:val="1"/><w:numFmt w:val="${format}"/><w:lvlText w:val="${text}"/><w:pPr><w:ind w:left="${left}" w:hanging="${hanging}"/></w:pPr></w:lvl>`;
+  const numbering = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:numbering ${W}>
+<w:abstractNum w:abstractNumId="0">${lvl(0, "decimal", "%1.", 720, 360)}${lvl(1, "lowerLetter", "%2)", 1440, 360)}${lvl(2, "lowerRoman", "%3.", 2160, 540)}</w:abstractNum>
+<w:abstractNum w:abstractNumId="1">${lvl(0, "bullet", "•", 360, 360)}${lvl(1, "bullet", "o", 1080, 360)}</w:abstractNum>
+<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+<w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>
+</w:numbering>`;
+  const body = [
+    para(run("Spring work on the ridge loop"), "Heading1"),
+    item("Clear the path below the cairn.", 1),
+    item("Cut back the bracken on both sides.", 1, 1),
+    item("Rake the cuttings off the path.", 1, 1),
+    item("Leave the rakes at the stile.", 1, 2),
+    item("Count them back in at the end of the day.", 1, 2),
+    item("Reset the steps by the fern gully.", 1),
+    item("Replace the two cracked boards on the bridge.", 1, 1),
+    para(
+      run("This item's own indent puts it further in than its level."),
+      undefined,
+      '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:ind w:left="1440" w:hanging="720"/>',
+    ),
+    para(run("What to bring"), "Heading1"),
+    item("Gloves and water.", 2),
+    item("A packed lunch.", 2),
+    item("Something to sit on at the top.", 2, 1),
+  ].join("");
+  return zip(docxFiles({ body, numbering, section: sectPr(12240, 15840, 1440), deflate }));
+}
+
+/**
+ * Tables drawn with their own borders: one in a grid style, one with only a thick top and bottom
+ * and a line under its header row, one whose borders are all none, one with a double outside
+ * border and dotted lines between its rows, and one that gives no border settings at all.
+ */
+export function borderedTablesDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
+  const edge = (name: string, val: string, sz: number) =>
+    `<w:${name} w:val="${val}" w:sz="${sz}" w:space="0" w:color="auto"/>`;
+  const all = (val: string, sz: number) =>
+    ["top", "left", "bottom", "right", "insideH", "insideV"]
+      .map((name) => edge(name, val, sz))
+      .join("");
+  const styles = stylesWith(
+    "",
+    '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="120"/></w:pPr></w:style>' +
+      `<w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:tblPr><w:tblBorders>${all("single", 4)}</w:tblBorders></w:tblPr></w:style>`,
+  );
+  /** A table of rows of cell texts, with `tblPr` inside its settings and `head` on header cells. */
+  const bordered = (rows: string[][], tblPr: string, head = "") =>
+    `<w:tbl><w:tblPr>${tblPr}</w:tblPr>${rows
+      .map(
+        (cells, index) =>
+          `<w:tr>${index === 0 ? "<w:trPr><w:tblHeader/></w:trPr>" : ""}${cells
+            .map(
+              (cell) =>
+                `<w:tc>${index === 0 && head ? `<w:tcPr><w:tcBorders>${head}</w:tcBorders></w:tcPr>` : ""}${para(index === 0 ? run(cell, ["b"]) : run(cell))}</w:tc>`,
+            )
+            .join("")}</w:tr>`,
+      )
+      .join("")}</w:tbl>`;
+  const readings = [
+    ["Site", "Temperature", "Nitrate"],
+    ["Footbridge", "14.2 °C", "0.8 mg/L"],
+    ["Orchard bend", "12.9 °C", "0.6 mg/L"],
+    ["Culvert", "16.4 °C", "2.1 mg/L"],
+  ];
+  const body = [
+    para(run("In the grid style"), "Heading1"),
+    bordered(readings, '<w:tblStyle w:val="TableGrid"/>'),
+    para(run("A thick top and bottom, a line under the header"), "Heading1"),
+    bordered(
+      readings,
+      `<w:tblBorders>${edge("top", "single", 18)}${edge("bottom", "single", 18)}${edge("left", "nil", 0)}${edge("right", "nil", 0)}${edge("insideH", "nil", 0)}${edge("insideV", "nil", 0)}</w:tblBorders>`,
+      edge("bottom", "single", 8),
+    ),
+    para(run("No borders"), "Heading1"),
+    bordered(readings, `<w:tblBorders>${all("none", 0)}</w:tblBorders>`),
+    para(run("A double edge and dotted rows"), "Heading1"),
+    bordered(
+      readings,
+      `<w:tblBorders>${edge("top", "double", 6)}${edge("left", "double", 6)}${edge("bottom", "double", 6)}${edge("right", "double", 6)}${edge("insideH", "dotted", 4)}${edge("insideV", "nil", 0)}</w:tblBorders>`,
+    ),
+    para(run("No border settings"), "Heading1"),
+    table(readings),
+  ].join("");
+  return zip(docxFiles({ body, styles, section: sectPr(12240, 15840, 1440), deflate }));
 }

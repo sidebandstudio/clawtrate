@@ -221,6 +221,9 @@ test.describe("F-786: two windows on one device", () => {
     expect(await visibleArt.count()).toBeLessThan(40);
     const last = settings.getByRole("button", { name: "Use Sky 200", exact: true });
     await last.scrollIntoViewIfNeeded();
+    // Scrolled to, it is drawn with every card now in view, together: work that takes the runner's
+    // time. So it waits for the canvas the app marks once drawn, as long as the test may run.
+    await last.locator("canvas[data-scene]").waitFor();
     await expect(last.locator("canvas")).toHaveAttribute("data-scene", "aurora");
     expect(await visibleArt.count()).toBeLessThan(40);
     const card = page.getByRole("region", { name: "Studio", exact: true });
@@ -237,9 +240,8 @@ test.describe("F-786: two windows on one device", () => {
       await where.getByRole("button", { name: `Options for ${name}`, exact: true }).click();
       await where.getByRole("menuitem", { name: action, exact: true }).click();
     };
-    await settings.getByRole("button", { name: "Add theme" }).click();
-    const dialog = page.getByRole("dialog", { name: "Add theme" });
-    await dialog.getByRole("button", { name: "Import JSON" }).click();
+    await settings.getByRole("button", { name: "Import theme" }).click();
+    const dialog = page.getByRole("dialog", { name: "Import theme" });
     await dialog.getByRole("textbox", { name: "Theme JSON" }).fill(
       JSON.stringify({
         version: 1,
