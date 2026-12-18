@@ -9,7 +9,10 @@ const key = "agent:otto:disk-space";
 describe("#3340: the call commands as the bridge takes them", () => {
   it("#3340: keeps each in its own shape, leaving out anything else", () => {
     const given: [Record<string, unknown>, BridgeCommand][] = [
-      [{ type: "startCall", key, other: 1 }, { type: "startCall", key }],
+      [
+        { type: "startCall", key, other: 1 },
+        { type: "startCall", key },
+      ],
       [
         { type: "startCall", key, voice: "Ava", pace: 1.25 },
         { type: "startCall", key, voice: "Ava", pace: 1.25 },

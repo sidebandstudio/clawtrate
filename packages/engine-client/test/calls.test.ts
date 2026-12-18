@@ -129,9 +129,10 @@ describe("#3340: a call through the session on an engine that keeps calls", () =
       return shown?.calls?.length === 1 && shown;
     });
     expect(seen.calls?.[0]).toMatchObject({ id: callId, ended: null });
-    expect(seen.items.filter((each) => each.callId === callId).map((each) => each.role)).toEqual(
-      ["user", "assistant"],
-    );
+    expect(seen.items.filter((each) => each.callId === callId).map((each) => each.role)).toEqual([
+      "user",
+      "assistant",
+    ]);
 
     // The connection drops; the call is ended from the other viewer meanwhile.
     me.sockets.at(-1)!.socket.terminate();

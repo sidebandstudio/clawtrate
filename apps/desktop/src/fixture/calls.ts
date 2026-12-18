@@ -171,7 +171,10 @@ export function callCommands() {
     if (held === undefined) return Promise.reject(new Error("That task does not exist."));
     const calls = held.calls ?? [];
     const put = (change: Partial<Transcript>) =>
-      set({ ...state, transcripts: { ...state.transcripts, [command.key]: { ...held, ...change } } });
+      set({
+        ...state,
+        transcripts: { ...state.transcripts, [command.key]: { ...held, ...change } },
+      });
     const one = (callId: string) => calls.find((each) => each.id === callId);
     const changed = (callId: string, edit: Partial<TaskCall>) =>
       put({ calls: calls.map((each) => (each.id === callId ? { ...each, ...edit } : each)) });

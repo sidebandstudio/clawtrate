@@ -593,9 +593,7 @@ describe("#3340: a turn's end, and the replies spoken on a call", () => {
     expect(ended.filter((event) => event.kind === "call.incomplete")).toHaveLength(1);
     const snapshot = record.snapshot(taskId);
     expect(snapshot.calls[0]).toMatchObject({ id: callId, incomplete: true });
-    expect(snapshot.messages.find((message) => message.id === "reply-typed")?.call).toBe(
-      undefined,
-    );
+    expect(snapshot.messages.find((message) => message.id === "reply-typed")?.call).toBe(undefined);
     expect(snapshot.messages.find((message) => message.id === "reply-spoken")).toMatchObject({
       call: { id: callId },
       status: "whole",

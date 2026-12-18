@@ -4,7 +4,13 @@
 import { callSubjectFloor } from "@clawtrate/engine/wire";
 import { enforceState, initialState, type Bot, type ClawtrateState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { callCommands, CUT_HEARD, CUT_REPLY, fixtureCalls, withCalls } from "../src/fixture/calls.ts";
+import {
+  callCommands,
+  CUT_HEARD,
+  CUT_REPLY,
+  fixtureCalls,
+  withCalls,
+} from "../src/fixture/calls.ts";
 import { fixtureTranscripts, OPEN_TASK } from "../src/fixture/data.ts";
 
 const NOW = Date.parse("2026-12-18T10:00:00-05:00");

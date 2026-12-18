@@ -175,9 +175,7 @@ describe("#3340: a task's calls in the client's record", () => {
       }),
     ]);
     const startedAt = record.calls![0]!.startedAt;
-    expect(record.calls).toEqual([
-      call("c1", startedAt, { voice: "Ava", pace: 1.5 }),
-    ]);
+    expect(record.calls).toEqual([call("c1", startedAt, { voice: "Ava", pace: 1.5 })]);
 
     record = applyEvents(record, [
       event("message.sent", {
@@ -311,7 +309,13 @@ describe("#3340: a task's calls in the client's record", () => {
     expect(kept.at(-1)!.id).toBe("c0");
     let record = fromSnapshot(snapshot({ calls: [...kept] }));
     record = applyEvents(record, [
-      event("call.started", { callId: "newest", botId: "ada", speech: "local", voice: null, pace: 1 }),
+      event("call.started", {
+        callId: "newest",
+        botId: "ada",
+        speech: "local",
+        voice: null,
+        pace: 1,
+      }),
     ]);
     expect(record.calls).toHaveLength(MAX_TASK_CALLS);
     expect(record.calls!.at(-1)!.id).toBe("newest");
