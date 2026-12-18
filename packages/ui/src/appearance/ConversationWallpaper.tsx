@@ -22,47 +22,67 @@ export function ConversationWallpaper({ sceneAllowed }: { sceneAllowed: boolean 
 const stronger = (a: ArtContrast, b: ArtContrast) =>
   ART_CONTRAST.indexOf(a) > ART_CONTRAST.indexOf(b) ? a : b;
 
-/** A moving wallpaper's file as an address to play, kept while the theme is shown. */
-type Clip = { url: string; video: boolean };
+/** A moving wallpaper's file and the address it plays from, read once while it is shown. */
+type Clip = { id: string; file: Blob; url: string; video: boolean };
+
+/** What is on screen: the still frame and its step, and the moving file once its loop's is known. */
+type Shown = { url: string; step: ArtContrast; clip?: Clip };
 
 function LocalPicture({ theme }: { theme: Theme }) {
-  const [drawing, setDrawing] = useState<{ theme: Theme; url: string; step: ArtContrast }>();
-  // A moving wallpaper (#3353): its file, once its loop's own step is known. Until then, and if it
-  // can't be read, its still frame shows.
-  const [clip, setClip] = useState<{ theme: Theme; clip: Clip }>();
+  // Kept until the next one is ready, so a change that leaves the files as they are, such as a save
+  // in Adjust, never takes the wallpaper down to read it again, and a new file never leaves a gap
+  // (#3413).
+  const [shown, setShown] = useState<Shown>();
+  const clips = useRef(new Map<string, Clip>());
   useEffect(() => {
     let current = true;
-    setDrawing(undefined);
-    setClip(undefined);
-    let address: string | undefined;
     if (theme.wallpaper) {
       void loadWallpaper(theme.wallpaper, theme)
-        .then(({ url, wallpaperContrast }) => {
+        .then(async ({ url, wallpaperContrast }) => {
           // Honour a saved adjustment, but never let a stale record weaken the check.
           const step = stronger(theme.wallpaperContrast ?? "original", wallpaperContrast);
-          if (current) setDrawing({ theme, url, step });
           const id = theme.wallpaperMotion;
+          const kept = id ? clips.current.get(id) : undefined;
+          // A moving wallpaper (#3353) shows its still frame until its loop's own step is known,
+          // and keeps it if its file can't be read. One already playing keeps playing meanwhile.
+          if (current && !kept) setShown({ url, step });
           if (!id) return;
-          return storedClip(id).then(async (file) => {
-            const loop = await loopContrast(id, file, theme);
-            if (!current) return;
-            address = URL.createObjectURL(file);
-            setDrawing({ theme, url, step: stronger(step, loop) });
-            setClip({ theme, clip: { url: address, video: file.type.startsWith("video/") } });
-          });
+          try {
+            const clip = kept ?? (await readClip(id, clips.current));
+            const loop = await loopContrast(id, clip.file, theme);
+            if (current) setShown({ url, step: stronger(step, loop), clip });
+          } catch {
+            if (current) setShown({ url, step });
+          }
         })
-        .catch(() => {}); // A missing asset always falls back to the theme's colours.
+        // A missing asset always falls back to the theme's colours.
+        .catch(() => current && setShown(undefined));
     }
     return () => {
       current = false;
-      if (address) URL.revokeObjectURL(address);
     };
   }, [theme]);
+  // A file's address lasts while it is shown or still the theme's.
+  const motion = theme.wallpaperMotion;
+  useEffect(() => {
+    for (const [id, clip] of clips.current)
+      if (id !== shown?.clip?.id && id !== motion) {
+        URL.revokeObjectURL(clip.url);
+        clips.current.delete(id);
+      }
+  }, [shown, motion]);
+  useEffect(() => {
+    const kept = clips.current;
+    return () => {
+      for (const clip of kept.values()) URL.revokeObjectURL(clip.url);
+      kept.clear();
+    };
+  }, []);
 
   const [holder, setHolder] = useState<HTMLDivElement | null>(null);
   const playing = usePlaying(holder);
-  if (drawing?.theme !== theme) return null;
-  const moving = clip?.theme === theme ? clip.clip : undefined;
+  if (!shown) return null;
+  const moving = shown.clip;
   // A video moves with no framing and in Full; the side framings show its still frame.
   const framing = framingOf(theme.layout);
   const video = moving?.video && (framing === null || framing === "full") ? moving.url : undefined;
@@ -73,7 +93,7 @@ function LocalPicture({ theme }: { theme: Theme }) {
       ref={setHolder}
       className="conversation-wallpaper"
       aria-hidden="true"
-      data-contrast={drawing.step}
+      data-contrast={shown.step}
       data-motion-wallpaper={moving ? (moving.video ? "video" : "picture") : undefined}
       // Held while its file is still being read: its still frame shows until then.
       data-playing={
@@ -81,23 +101,40 @@ function LocalPicture({ theme }: { theme: Theme }) {
           ? String(!!moving && playing && (moving.video ? !!video : true))
           : undefined
       }
-      style={{ "--picture-strength": artStrength(theme.look, drawing.step) } as CSSProperties}
+      style={{ "--picture-strength": artStrength(theme.look, shown.step) } as CSSProperties}
     >
       {video && framing === null ? (
-        <MovingVideo src={video} playing={playing} />
+        <MovingVideo src={video} still={shown.url} playing={playing} />
       ) : (
-        <img alt="" src={animated ?? drawing.url} />
+        <img alt="" src={animated ?? shown.url} />
       )}
       <SceneFrame
-        picture={animated ?? drawing.url}
-        motion={video && framing === "full" ? <MovingVideo src={video} playing={playing} /> : null}
+        picture={animated ?? shown.url}
+        motion={
+          video && framing === "full" ? (
+            <MovingVideo src={video} still={shown.url} playing={playing} />
+          ) : null
+        }
       />
     </div>
   );
 }
 
+/** `id`'s stored file, and an address to play it from, kept in `clips` by its id. */
+async function readClip(id: string, clips: Map<string, Clip>): Promise<Clip> {
+  const file = await storedClip(id);
+  const clip = clips.get(id) ?? {
+    id,
+    file,
+    url: URL.createObjectURL(file),
+    video: file.type.startsWith("video/"),
+  };
+  clips.set(id, clip);
+  return clip;
+}
+
 /** A muted, looping video that plays while `playing` and otherwise holds the frame it is on. */
-function MovingVideo({ src, playing }: { src: string; playing: boolean }) {
+function MovingVideo({ src, still, playing }: { src: string; still: string; playing: boolean }) {
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const video = ref.current;
@@ -112,6 +149,8 @@ function MovingVideo({ src, playing }: { src: string; playing: boolean }) {
       ref={ref}
       className="moving-video"
       src={src}
+      // Its still frame, until its own first frame is ready.
+      poster={still}
       muted
       loop
       playsInline

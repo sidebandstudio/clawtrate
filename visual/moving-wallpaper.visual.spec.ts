@@ -103,6 +103,30 @@ async function adjustScene(page: Page, row: string, value: string) {
   await escapeSettings(page);
 }
 
+/** Marks the wallpaper's `part`, its video or its picture, and notes if it ever leaves the page. */
+const mark = (page: Page, part: string) =>
+  wall(page)
+    .locator(part)
+    .evaluate((element) => {
+      const seen = window as unknown as { marked: Element; detached: boolean; watching?: true };
+      seen.marked = element;
+      seen.detached = false;
+      if (seen.watching) return;
+      seen.watching = true;
+      new MutationObserver(() => {
+        if (!seen.marked.isConnected) seen.detached = true;
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+
+/** Whether the wallpaper's `part` is still the marked element, which never left the page. */
+const marked = (page: Page, part: string) =>
+  wall(page)
+    .locator(part)
+    .evaluate((element) => {
+      const seen = window as unknown as { marked: Element; detached: boolean };
+      return element === seen.marked && !seen.detached;
+    });
+
 const hide = (page: Page, hidden: boolean) =>
   page.evaluate((value) => {
     Object.defineProperty(document, "hidden", { configurable: true, get: () => value });
@@ -383,15 +407,16 @@ test.describe("moving wallpaper behaviour", () => {
     }) => {
       if (rate === 30) test.slow();
       await install(page, "loop.webm");
+      await mark(page, "video");
       await adjustScene(page, "Motion", "Off");
       await expect(page.locator("html")).toHaveAttribute("data-scene-motion", "still");
-      // The wallpaper is read again after the save: back before its hold is checked.
-      await expect(wall(page).locator("video")).toBeAttached(READ);
+      // The wallpaper stays up across the save: the same video, held where it is (#3413).
+      expect(await marked(page, "video")).toBe(true);
       await slowed(page, rate, () => held(page));
       // A video plays at its own speed whatever the pace: Lively plays it as Gentle does.
       await adjustScene(page, "Motion", "Lively");
       await expect(page.locator("html")).toHaveAttribute("data-scene-motion", "lively");
-      await expect(wall(page).locator("video")).toBeAttached(READ);
+      expect(await marked(page, "video")).toBe(true);
       await slowed(page, rate, () => plays(page));
       expect(
         await wall(page)
@@ -463,6 +488,45 @@ test.describe("moving wallpaper behaviour", () => {
       await expect.poll(picture).toMatch(/^url\("data:image\//);
       await page.emulateMedia({ reducedMotion: "no-preference" });
       await expect.poll(picture).toMatch(/^url\("blob:/);
+    });
+
+  for (const rate of [6, 30])
+    test(`#3413: a save in Adjust keeps the moving wallpaper up, through two saves in a row, a held frame under less motion and a side framing's still, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      const html = page.locator("html");
+      await install(page, "loop.webm");
+      await slowed(page, rate, () => plays(page));
+      await mark(page, "video");
+      // A second save straight after the first: it plays on, still the same video.
+      await adjustScene(page, "Motion", "Off");
+      await adjustScene(page, "Motion", "Lively");
+      await expect(html).toHaveAttribute("data-scene-motion", "lively");
+      expect(await marked(page, "video")).toBe(true);
+      await slowed(page, rate, () => plays(page));
+      // Under less motion it holds one frame, and a save keeps that same frame.
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await slowed(page, rate, () => held(page));
+      const at = (await video(page)).time;
+      await adjustScene(page, "Motion", "Gentle");
+      await expect(html).toHaveAttribute("data-scene-motion", "slow");
+      expect(await marked(page, "video")).toBe(true);
+      await slowed(page, rate, async () => {
+        await held(page);
+        expect((await video(page)).time).toBe(at);
+      });
+      // A side framing shows the still frame, which stays up across a save the same way.
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await adjustScene(page, "Framing", "Left");
+      await expect(html).toHaveAttribute("data-scene-frame", "left");
+      await mark(page, ":scope > img");
+      await adjustScene(page, "Motion", "Off");
+      await expect(html).toHaveAttribute("data-scene-motion", "still");
+      await slowed(page, rate, async () => {
+        await expect(wall(page)).toHaveAttribute("data-playing", "false");
+        expect(await marked(page, ":scope > img")).toBe(true);
+      });
     });
 
   test("#3353: a moving wallpaper is still there after a reload, and plays", async ({ page }) => {
