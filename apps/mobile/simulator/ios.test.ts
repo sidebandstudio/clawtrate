@@ -1519,7 +1519,7 @@ describe("the iOS app", () => {
       // The navigation bar's New routine, not the empty list's own: folded, the bar stands at the
       // display's side.
       const newRoutine = duo
-        ? { text: "New routine", rightOf: { id: "new-routine-empty" } }
+        ? { text: "New routine", rightOf: { id: "routines-empty", text: "No routines yet" } }
         : { text: "New routine", above: { id: "routines-empty" } };
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
@@ -1969,10 +1969,8 @@ describe("the iOS app", () => {
       expect(once.routine.enabled).toBe(false);
       expect(once.runs[0]).toMatchObject({ status: "sent", turn: { state: "running" } });
       // The engine records a second run while the first goes on, and skips it.
-      const skipped = {
-        id: "routine-run-.*",
-        text: `.*${lit(", Skipped: Its last run has not finished.")}`,
-      };
+      // A skipped run opens no task: its row is not a button, and its id sits on its inner line.
+      const skipped = { text: `.*${lit(", Skipped: Its last run has not finished.")}` };
       await steps("engine-routine-run-again", [
         scrollTo(run, "UP"),
         tap(run),
