@@ -317,6 +317,7 @@ export function Routines({
                   reason={list.error.reason}
                   thing="Routines"
                   plural
+                  covered={covered}
                   onPress={list.error.scoped ? retryBot : refresh}
                 />
               )}
@@ -371,6 +372,7 @@ export function Routines({
               words={routineRow(row, now, redact, redactExcerpt, engineMachine(connection))}
               owner={bot ? null : redact(ownerOf(state.bots, row.botId).name)}
               target={!bot && confirmed ? routineActionTarget(state, row) : null}
+              covered={covered}
               onOpen={() => onRoutine(row.id)}
               onDelete={admin && confirmed ? () => openDelete(row) : undefined}
             />
@@ -480,6 +482,7 @@ type PageActions = { header?: ReactNode; bar?: BarAction[] };
 function useRoutineToggle(
   routine: Routine,
   target: RoutineActionTarget | null,
+  covered: boolean,
   rereadBot?: (() => void) | undefined,
 ) {
   const { client, send, redact } = useRuntime();
@@ -500,9 +503,12 @@ function useRoutineToggle(
   const asked = current ? change.enabled : null;
   const enabled = asked ?? routine.enabled;
   const saving = useRef(false);
+  // A save still unanswered after a reconnect keeps the switch busy, though its value is gone.
+  const [pending, setPending] = useState(false);
   const toggle = (next: boolean) => {
     if (!target || saving.current) return;
     saving.current = true;
+    setPending(true);
     void toggleRoutine(
       target,
       next,
@@ -513,16 +519,22 @@ function useRoutineToggle(
         if (!sameRoutineConnection(target.drawn, client.store.get())) return;
         if (value !== null && value !== enabled) void Haptics.selectionAsync().catch(() => {});
         setChange({ enabled: value, note, drawn: target.drawn });
-        // SwiftUI text has no alert role, so the note is read out when it appears.
-        if (note) AccessibilityInfo.announceForAccessibilityWithOptions(note, { queue: true });
       },
       rereadBot,
       redact,
     ).finally(() => {
       saving.current = false;
+      setPending(false);
     });
   };
-  return { enabled, busy: asked !== null, toggle, note: current ? change.note : null };
+  const shown = current ? change : null;
+  // SwiftUI text has no alert role, so the note is read out when it appears, or when its page
+  // comes back to the front.
+  useEffect(() => {
+    if (shown?.note && !covered)
+      AccessibilityInfo.announceForAccessibilityWithOptions(shown.note, { queue: true });
+  }, [shown, covered]);
+  return { enabled, busy: asked !== null || pending, toggle, note: shown?.note ?? null };
 }
 
 function RoutineRow({
@@ -530,6 +542,7 @@ function RoutineRow({
   words,
   owner,
   target,
+  covered,
   onOpen,
   onDelete,
 }: {
@@ -537,13 +550,14 @@ function RoutineRow({
   words: ReturnType<typeof routineRow>;
   owner: string | null;
   target: RoutineActionTarget | null;
+  covered: boolean;
   onOpen: () => void;
   onDelete: (() => void) | undefined;
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
   const hasNextTime = words.status === null && routine.nextRunAt !== null;
-  const { enabled, busy, toggle, note } = useRoutineToggle(routine, target);
+  const { enabled, busy, toggle, note } = useRoutineToggle(routine, target, covered);
   const pauseLabel = enabled ? "Pause" : "Resume";
   const actions = (
     <>
@@ -744,7 +758,7 @@ function RoutineDetail({
     const task = runTask(latest, run);
     if (task) onTask(task);
   };
-  const toggle = useRoutineToggle(routine, target, rereadBot);
+  const toggle = useRoutineToggle(routine, target, covered, rereadBot);
   const run = useRunNow(routine, gone ? null : target, covered, gone ? null : historyConnection);
   const runLabel = run.starting ? "Starting…" : routine.enabled ? "Run now" : "Run once now";
   const actions: PageActions =
@@ -875,6 +889,7 @@ function RoutineDetail({
             text="Couldn't load runs."
             reason={first.error}
             thing="Run history"
+            covered={covered}
             onPress={retry}
           />
         )}
@@ -927,6 +942,7 @@ function RoutineDetail({
               text="Couldn't load older runs."
               reason={page.error}
               thing="Run history"
+              covered={covered}
               onPress={loadOlder}
             />
           ) : (
@@ -1066,6 +1082,7 @@ function Retry({
   reason,
   thing,
   plural = false,
+  covered,
   onPress,
 }: {
   text: string;
@@ -1073,15 +1090,18 @@ function Retry({
   /** What the page calls what failed, for the engine's refusal (`not-available.ts`). */
   thing: string;
   plural?: boolean;
+  covered: boolean;
   onPress: () => void;
 }) {
   const { redact } = useRuntime();
   const quiet = notAvailable(thing, reason, plural);
   const said = reason ? `${text} ${redact(reason)}` : text;
-  // SwiftUI text has no alert role, so the failure is read out when it appears.
+  // SwiftUI text has no alert role, so the failure is read out when it appears, or when its page
+  // comes back to the front.
   useEffect(() => {
-    if (!quiet) AccessibilityInfo.announceForAccessibilityWithOptions(said, { queue: true });
-  }, [quiet, said]);
+    if (!quiet && !covered)
+      AccessibilityInfo.announceForAccessibilityWithOptions(said, { queue: true });
+  }, [quiet, said, covered]);
   if (quiet) return <Words color="text-muted">{quiet}</Words>;
   return (
     <>

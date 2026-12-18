@@ -826,11 +826,34 @@ it("F-252: a switch's answer from before a reconnect is neither shown nor read o
     connection: { ...state.connection, connectedAt: NOW + 1 },
     routines: { ...state.routines, listedOn: 4 },
   });
+  // The fresh value shows, but the unanswered pause still holds the switch.
+  expect(switchNode().props.isOn).toBe(true);
+  expect(modifierOf(switchNode().props, "disabled")).toBe(true);
   vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mockClear();
   await act(async () => pending.resolve({ status: "refused", error: "The scheduler refused." }));
   expect(switchNode().props.isOn).toBe(true);
+  expect(modifierOf(switchNode().props, "disabled")).toBe(false);
   expect(tree()).not.toContain("Couldn't pause");
   expect(AccessibilityInfo.announceForAccessibilityWithOptions).not.toHaveBeenCalled();
+});
+
+it("F-252: a switch's refusal that lands while a run's chat covers the page is read out on return", async () => {
+  const pending = deferred<unknown>();
+  send.mockResolvedValueOnce(EMPTY).mockReturnValueOnce(pending.promise);
+  const state = fixture(true);
+  const onBack = vi.fn();
+  await render(state, active.id, { onBack, covered: false });
+  await act(async () => switchNode().props.onIsOnChange(false));
+  await render(state, active.id, { onBack, covered: true });
+  vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mockClear();
+  await act(async () => pending.resolve({ status: "refused", error: "The scheduler refused." }));
+  expect(tree()).toContain("Couldn't pause: The scheduler refused.");
+  expect(AccessibilityInfo.announceForAccessibilityWithOptions).not.toHaveBeenCalled();
+  await render(state, active.id, { onBack, covered: false });
+  expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledWith(
+    "Couldn't pause: The scheduler refused.",
+    { queue: true },
+  );
 });
 
 it("F-351: a start still waiting on the connection before a reconnect doesn't hold Run now", async () => {
