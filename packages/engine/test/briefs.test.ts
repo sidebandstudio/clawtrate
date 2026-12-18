@@ -75,6 +75,8 @@ type Listed = {
   questions_total?: number;
   tasks?: { source: Frame; why: string }[];
   tasks_total?: number;
+  routines?: { bot: string; name: string; source: Frame; due: string }[];
+  routines_total?: number;
 };
 
 const listedIn = (context: string | undefined): Listed => {
@@ -534,8 +536,56 @@ describe("publish_brief", () => {
     const run = await e.brief([{ kind: "routines" }]);
     expect((await run.call({ title: "Routines", ...EMPTY })).error).toBe(false);
     const [message] = e.briefs(run.taskId);
-    expect(message!.brief?.read).toEqual({ since: expect.any(Number), bots: 0 });
+    expect(message!.brief?.read).toEqual({
+      since: expect.any(Number),
+      bots: 0,
+      routines: { handed: 0, total: 0 },
+    });
     expect(message!.text).toBe("# Routines\n\n## Needs you\n\nNothing needs you.\n\nRead nothing.");
+  });
+
+  it("#3365: lists the routines due today and a row of Today cites one through the tool, the read line counting their bots", async () => {
+    const e = await engine();
+    const make = (botId: string, name: string, expression: string) =>
+      e.commit("checkin.create", {
+        botId,
+        name,
+        text: "Go.",
+        schedule: { kind: "cron", expression, timeZone: "UTC" },
+      }).receipt.made[0]!;
+    const standup = make("bo", "Standup", "0 9 * * *");
+    const water = make("ada", "Water the plants", "0 15 * * *");
+    const party = make("cy", "Party", "0 11 * * *");
+    const run = await e.brief([{ kind: "overnight" }, { kind: "routines" }]);
+    expect(run.listed.routines).toEqual([
+      {
+        bot: "Bo",
+        name: "Standup",
+        source: { kind: "routine", id: standup },
+        due: "1970-01-01 09:00 (UTC)",
+      },
+      {
+        bot: "Ada",
+        name: "Water the plants",
+        source: { kind: "routine", id: water },
+        due: "1970-01-01 15:00 (UTC)",
+      },
+    ]);
+    expect(run.listed.routines_total).toBe(2);
+    expect(run.context).not.toContain(party);
+    expect(await run.call(row({ kind: "routine", id: party }, "today"))).toEqual({
+      text: `The routine ${party} was not handed to this run.`,
+      error: true,
+    });
+    expect((await run.call(row({ kind: "routine", id: standup }, "today"))).error).toBe(false);
+    const [message] = e.briefs(run.taskId);
+    expect(message!.brief?.sections.today[0]?.sources).toEqual([
+      { kind: "routine", checkInId: standup, botId: "bo", at: Date.parse("1970-01-01T09:00:00Z") },
+    ]);
+    expect(message!.text).toContain(
+      "Read 2 bots' work since the last brief: 1 task and 2 routines due today.",
+    );
+    expect(message!.text).toContain("1. Bo's routine “Standup”, due 1970-01-01 09:00 (UTC)");
   });
 
   it("#3365: a tasks-only brief refuses a task it was not handed, the successful build", async () => {
@@ -1229,6 +1279,60 @@ function desk() {
   };
   const file = (taskId: string, name: string) =>
     ok("file.send", { taskId, name, type: "text/plain", size: 1, hash: "a".repeat(64) });
+  /** A ready bot, closed to `closedTo` if given. */
+  const bot = (id: string, name: string, closedTo?: string[]) => {
+    const db = new DatabaseSync(path);
+    try {
+      db.prepare(
+        `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status,
+           subscription, closed_to_json) VALUES (?, ?, 'null', 'codex', 'full', 0, 'ready', 'codex', ?)`,
+      ).run(id, name, closedTo === undefined ? null : JSON.stringify(closedTo));
+    } finally {
+      db.close();
+    }
+    return id;
+  };
+  /** A brief routine of the bot reading `reads`, on a daily cron at `expression` in `timeZone`. */
+  const briefOn = (reads: Frame[], expression = "30 7 * * *", timeZone = "UTC") =>
+    ok("checkin.create", {
+      botId,
+      name: "Morning",
+      text: "Today",
+      purpose: "brief",
+      reads,
+      deliver: { chat: true, phone: false },
+      schedule: { kind: "cron", expression, timeZone },
+    }).receipt.made[0]!;
+  /** A plain routine of `owner` on a cron at `expression` in `timeZone`. */
+  const plain = (name: string, expression: string, timeZone = "UTC", owner = botId) =>
+    ok("checkin.create", {
+      botId: owner,
+      name,
+      text: "Go.",
+      schedule: { kind: "cron", expression, timeZone },
+    }).receipt.made[0]!;
+  /** A plain one-time routine of `owner` at `at`. */
+  const once = (name: string, at: number, owner = botId) =>
+    ok("checkin.create", {
+      botId: owner,
+      name,
+      text: "Go.",
+      schedule: { kind: "once", at },
+    }).receipt.made[0]!;
+  /** `brief.publish` of one Today row resting on `sources`, its receipt. */
+  const cite = (at: { taskId: string; turnId: string }, sources: Frame[]) =>
+    record.commit({
+      id: randomUUID(),
+      kind: "brief.publish",
+      payload: {
+        botId,
+        taskId: at.taskId,
+        turnId: at.turnId,
+        title: "Brief",
+        sections: { needsYou: [], today: [{ text: "Due.", sources }], overnight: [] },
+      },
+      at: now,
+    }).receipt;
   const reopen = () => {
     record.close();
     record = testRecord(path, { newId: randomUUID });
@@ -1244,6 +1348,12 @@ function desk() {
     end,
     work,
     file,
+    path,
+    bot,
+    briefOn,
+    plain,
+    once,
+    cite,
     reopen,
     now: () => now,
     advance: (ms: number) => (now += ms),
@@ -1411,6 +1521,37 @@ describe("what a brief's run reads, on the record", () => {
 });
 
 describe("a brief's run while its session opens", () => {
+  it("#3365: an earlier routine added while the session opens cannot displace the twentieth routine", async () => {
+    const e = await engine();
+    const make = (minute: number) =>
+      e.commit("checkin.create", {
+        botId: "bo",
+        name: `Routine ${minute}`,
+        text: "Go.",
+        schedule: { kind: "cron", expression: `${minute} 9 * * *`, timeZone: "UTC" },
+      }).receipt.made[0]!;
+    const original = Array.from({ length: MAX_BRIEF_LISTED }, (_, i) => make(i + 1));
+    const gate = e.holdNext();
+    const pending = e.brief([{ kind: "routines" }]);
+    await gate.opened;
+    let earlier: string;
+    try {
+      earlier = make(0);
+    } finally {
+      gate.release();
+    }
+    const run = await pending;
+    expect(run.listed.routines?.map((entry) => entry.source.id)).toEqual(original);
+    expect(run.listed.routines_total).toBe(original.length);
+    expect(await run.call(row({ kind: "routine", id: earlier }, "today"))).toEqual({
+      text: `The routine ${earlier} was not handed to this run.`,
+      error: true,
+    });
+    expect((await run.call(row({ kind: "routine", id: original.at(-1)! }, "today"))).error).toBe(
+      false,
+    );
+  });
+
   it("#3365: a plain run whose routine becomes a brief while its session opens is handed nothing and cannot publish", async () => {
     const e = await engine();
     const id = e.routine("plain");
@@ -1586,5 +1727,390 @@ describe("a brief's hand-off and its turn", () => {
     });
     expect(e.briefs(first.taskId)).toEqual([]);
     expect((await first.call({ title: "Now", ...EMPTY })).error).toBe(false);
+  });
+});
+
+describe("routines due today, as a brief's source", () => {
+  /** A routine as a brief's run lists it, by its id and when it runs. */
+  const due = (material: { routines?: { checkInId: string; at: number }[] } | undefined) =>
+    material?.routines?.map((entry) => [entry.checkInId, entry.at]);
+  const at = (iso: string) => Date.parse(iso);
+
+  it("#3365: lists the routines due later today by their next run; leaves out one due tomorrow, a paused one, the brief's own and one of a bot closed to it, and refuses each as it refuses a missing one", () => {
+    const e = desk();
+    e.bot("bot-2", "Bo");
+    e.bot("bot-3", "Cy", ["bot-1"]);
+    const brief = e.briefOn([{ kind: "routines" }]);
+    const standup = e.plain("Standup", "0 9 * * *", "UTC", "bot-2");
+    const water = e.plain("Water the plants", "0 15 * * *");
+    const tomorrow = e.plain("Pay rent", "0 9 5 * *", "UTC", "bot-2");
+    const paused = e.plain("Stretch", "0 10 * * *", "UTC", "bot-2");
+    e.ok("checkin.disable", { checkInId: paused });
+    const closed = e.plain("Party", "0 11 * * *", "UTC", "bot-3");
+    const run = e.run(brief);
+    expect(due(run.material)).toEqual([
+      [standup, at("2024-10-04T09:00:00Z")],
+      [water, at("2024-10-04T15:00:00Z")],
+    ]);
+    expect(run.material?.routines?.[0]).toEqual({
+      checkInId: standup,
+      name: "Standup",
+      botId: "bot-2",
+      bot: "Bo",
+      at: at("2024-10-04T09:00:00Z"),
+    });
+    expect(run.material?.read).toEqual({
+      since: e.now() - DAY,
+      bots: 2,
+      routines: { handed: 2, total: 2 },
+    });
+    for (const id of [tomorrow, paused, brief, closed, "nope"]) {
+      expect(e.cite(run, [{ kind: "routine", id }]).error).toBe(
+        `The routine ${id} was not handed to this run.`,
+      );
+    }
+    expect(e.cite(run, [{ kind: "routine", id: standup }]).error).toBeNull();
+    const [published] = e
+      .record()
+      .snapshot(run.taskId)
+      .messages.filter((each) => each.brief !== undefined);
+    expect(published!.brief!.sections.today).toEqual([
+      {
+        text: "Due.",
+        sources: [
+          { kind: "routine", checkInId: standup, botId: "bot-2", at: at("2024-10-04T09:00:00Z") },
+        ],
+      },
+    ]);
+    expect(published!.text).toBe(
+      [
+        "# Brief",
+        "## Needs you",
+        "Nothing needs you.",
+        "## Today",
+        "- Due. [1]",
+        "Read 2 routines due today.",
+        "**Sources**",
+        "1. Bo's routine “Standup”, due 2024-10-04 09:00 (UTC)",
+      ].join("\n\n"),
+    );
+  });
+
+  it("#3365: today ends at midnight in the brief's own time zone, not the computer's or UTC's", () => {
+    const e = desk();
+    // 05:30 in Kolkata as the run begins; midnight there is 18:30 UTC.
+    const brief = e.briefOn([{ kind: "routines" }], "30 7 * * *", "Asia/Kolkata");
+    const late = e.plain("Late", "30 23 * * *", "Asia/Kolkata");
+    const early = e.plain("Early", "30 0 * * *", "Asia/Kolkata");
+    const evening = e.plain("Evening in UTC", "30 20 * * *", "UTC");
+    const run = e.run(brief);
+    expect(due(run.material)).toEqual([[late, at("2024-10-04T18:00:00Z")]]);
+    for (const id of [early, evening]) {
+      expect(e.cite(run, [{ kind: "routine", id }]).error).toBe(
+        `The routine ${id} was not handed to this run.`,
+      );
+    }
+    expect(e.cite(run, [{ kind: "routine", id: late }]).error).toBeNull();
+    const published = e
+      .record()
+      .snapshot(run.taskId)
+      .messages.find((each) => each.brief !== undefined)!;
+    expect(published.text).toContain(
+      "1. Bot's routine “Late”, due 2024-10-04 23:30 (Asia/Kolkata)",
+    );
+  });
+
+  it("#3365: 21 routines due today: 20 handed, the 21st refused, and the line says 20 of 21", () => {
+    const e = desk();
+    const brief = e.briefOn([{ kind: "routines" }]);
+    const ids = Array.from({ length: 21 }, (_, n) => e.plain(`R${n + 1}`, `${n + 1} 9 * * *`));
+    const run = e.run(brief);
+    expect(run.material?.routines?.map((entry) => entry.checkInId)).toEqual(ids.slice(0, 20));
+    expect(run.material?.read.routines).toEqual({ handed: 20, total: 21 });
+    expect(e.cite(run, [{ kind: "routine", id: ids[20]! }]).error).toBe(
+      `The routine ${ids[20]} was not handed to this run.`,
+    );
+    expect(e.cite(run, [{ kind: "routine", id: ids[0]! }]).error).toBeNull();
+    const published = e
+      .record()
+      .snapshot(run.taskId)
+      .messages.find((each) => each.brief !== undefined)!;
+    expect(published.text).toContain("\n\nRead 20 of 21 routines due today.\n\n");
+  });
+
+  it("#3365: a routine narrowed mid-run to overnight is told no routines and refuses one, its summary as handed", () => {
+    const e = desk();
+    const brief = e.briefOn([{ kind: "overnight" }, { kind: "routines" }]);
+    const job = e.work();
+    const standup = e.plain("Standup", "0 9 * * *");
+    e.advance(100);
+    const run = e.run(brief);
+    expect(due(run.material)).toEqual([[standup, at("2024-10-04T09:00:00Z")]]);
+    e.ok("checkin.update", { checkInId: brief, reads: [{ kind: "overnight" }] });
+    expect(e.hand(run)?.routines).toBeUndefined();
+    expect(e.cite(run, [{ kind: "routine", id: standup }]).error).toBe(
+      "This brief reads no routines.",
+    );
+    const published = e.publish(run, [job]);
+    expect(published.brief?.read).toEqual({
+      since: expect.any(Number),
+      bots: 1,
+      overnight: { handed: 1, total: 1 },
+      routines: { handed: 1, total: 1 },
+    });
+    expect(published.text).toContain(
+      "Read 1 bot's work since the last brief: 1 task and 1 routine due today.",
+    );
+  });
+
+  it("#3365: rechecks at publish what it was handed: a routine paused, deleted, of a bot closed since or no longer due today is refused", () => {
+    const e = desk();
+    e.bot("bot-2", "Bo");
+    const brief = e.briefOn([{ kind: "routines" }]);
+    const paused = e.plain("Stretch", "0 9 * * *", "UTC", "bot-2");
+    const deleted = e.plain("Standup", "0 10 * * *", "UTC", "bot-2");
+    const moved = e.plain("Review", "0 11 * * *", "UTC", "bot-2");
+    const closed = e.plain("Plan", "0 12 * * *", "UTC", "bot-2");
+    const own = e.plain("Water the plants", "0 13 * * *");
+    const run = e.run(brief);
+    expect(run.material?.routines?.map((entry) => entry.checkInId)).toEqual([
+      paused,
+      deleted,
+      moved,
+      closed,
+      own,
+    ]);
+    e.ok("checkin.disable", { checkInId: paused });
+    expect(e.cite(run, [{ kind: "routine", id: paused }]).error).toBe(
+      `The routine ${paused} is paused.`,
+    );
+    e.ok("checkin.remove", { checkInId: deleted });
+    expect(e.cite(run, [{ kind: "routine", id: deleted }]).error).toBe(
+      `No routine ${deleted} is one this brief may read.`,
+    );
+    e.ok("checkin.update", {
+      checkInId: moved,
+      schedule: { kind: "cron", expression: "0 11 5 * *", timeZone: "UTC" },
+    });
+    expect(e.cite(run, [{ kind: "routine", id: moved }]).error).toBe(
+      `The routine ${moved} is no longer due today.`,
+    );
+    e.ok("bot.update", { botId: "bot-2", closedTo: ["bot-1"] });
+    // The same words as a routine deleted: which it was is not told.
+    expect(e.cite(run, [{ kind: "routine", id: closed }]).error).toBe(
+      `No routine ${closed} is one this brief may read.`,
+    );
+    expect(e.cite(run, [{ kind: "routine", id: own }]).error).toBeNull();
+  });
+
+  it("#3365: a routine due when the run was handed its list that runs before the brief publishes is cited at the time it was due", () => {
+    const e = desk();
+    e.bot("bot-2", "Bo");
+    const brief = e.briefOn([{ kind: "routines" }]);
+    const standup = e.plain("Standup", "0 9 * * *", "UTC", "bot-2");
+    const run = e.run(brief);
+    const nine = at("2024-10-04T09:00:00Z");
+    e.advance(nine + 60_000 - e.now());
+    e.ok("checkin.fire", { checkInId: standup, slot: nine });
+    expect(e.record().view((state) => state.checkIn(standup)?.nextRunAt)).toBe(
+      at("2024-10-05T09:00:00Z"),
+    );
+    expect(e.cite(run, [{ kind: "routine", id: standup }]).error).toBeNull();
+    const published = e
+      .record()
+      .snapshot(run.taskId)
+      .messages.find((each) => each.brief !== undefined)!;
+    expect(published.brief!.sections.today[0]!.sources).toEqual([
+      { kind: "routine", checkInId: standup, botId: "bot-2", at: nine },
+    ]);
+    expect(published.text).toContain("1. Bo's routine “Standup”, due 2024-10-04 09:00 (UTC)");
+  });
+
+  it("#3365: one moved to tomorrow before its time is refused, after its old time too; one paused or deleted after it ran is refused", () => {
+    const e = desk();
+    e.bot("bot-2", "Bo");
+    const brief = e.briefOn([{ kind: "routines" }]);
+    const nine = at("2024-10-04T09:00:00Z");
+    const moved = e.plain("Review", "0 9 * * *", "UTC", "bot-2");
+    const paused = e.plain("Stretch", "0 9 * * *", "UTC", "bot-2");
+    const deleted = e.plain("Standup", "0 9 * * *", "UTC", "bot-2");
+    const run = e.run(brief);
+    expect(run.material?.routines).toHaveLength(3);
+    e.ok("checkin.update", {
+      checkInId: moved,
+      schedule: { kind: "cron", expression: "0 9 5 * *", timeZone: "UTC" },
+    });
+    expect(e.cite(run, [{ kind: "routine", id: moved }]).error).toBe(
+      `The routine ${moved} is no longer due today.`,
+    );
+    e.advance(nine + 60_000 - e.now());
+    for (const id of [paused, deleted]) e.ok("checkin.fire", { checkInId: id, slot: nine });
+    // Its old time has passed, and it never ran then.
+    expect(e.cite(run, [{ kind: "routine", id: moved }]).error).toBe(
+      `The routine ${moved} is no longer due today.`,
+    );
+    e.ok("checkin.disable", { checkInId: paused });
+    expect(e.cite(run, [{ kind: "routine", id: paused }]).error).toBe(
+      `The routine ${paused} is paused.`,
+    );
+    e.ok("checkin.remove", { checkInId: deleted });
+    expect(e.cite(run, [{ kind: "routine", id: deleted }]).error).toBe(
+      `No routine ${deleted} is one this brief may read.`,
+    );
+  });
+
+  it("#3365: a one-time routine due when the run got its list that runs before the brief publishes is off with no reason, and cited at the time it was due", () => {
+    const e = desk();
+    e.bot("bot-2", "Bo");
+    const brief = e.briefOn([{ kind: "routines" }]);
+    const nine = at("2024-10-04T09:00:00Z");
+    const call = e.once("Call", nine, "bot-2");
+    const run = e.run(brief);
+    e.advance(nine + 60_000 - e.now());
+    e.ok("checkin.fire", { checkInId: call, slot: nine });
+    const off = e.record().view((state) => state.checkIn(call));
+    expect([off?.enabled, off?.pausedReason, off?.nextRunAt]).toEqual([false, null, null]);
+    expect(e.cite(run, [{ kind: "routine", id: call }]).error).toBeNull();
+    const published = e
+      .record()
+      .snapshot(run.taskId)
+      .messages.find((each) => each.brief !== undefined)!;
+    expect(published.brief!.sections.today[0]!.sources).toEqual([
+      { kind: "routine", checkInId: call, botId: "bot-2", at: nine },
+    ]);
+    expect(published.text).toContain("1. Bo's routine “Call”, due 2024-10-04 09:00 (UTC)");
+  });
+
+  it("#3365: a one-time routine the person turned off or deleted before its time is refused, and one put back after its time, never run then, is refused", () => {
+    const e = desk();
+    e.bot("bot-2", "Bo");
+    const brief = e.briefOn([{ kind: "routines" }]);
+    const nine = at("2024-10-04T09:00:00Z");
+    const off = e.once("Call", nine, "bot-2");
+    const deleted = e.once("Visit", nine, "bot-2");
+    const restored = e.once("Pick up", nine, "bot-2");
+    const run = e.run(brief);
+    expect(run.material?.routines).toHaveLength(3);
+    // Half an hour before its time, so it can still be put back after it.
+    e.advance(nine - 30 * 60_000 - e.now());
+    e.ok("checkin.disable", { checkInId: off });
+    e.ok("checkin.remove", { checkInId: deleted });
+    e.ok("checkin.remove", { checkInId: restored });
+    e.advance(nine + 60_000 - e.now());
+    e.ok("checkin.restore", { checkInId: restored });
+    const back = e.record().view((state) => state.checkIn(restored));
+    expect([back?.enabled, back?.pausedReason]).toEqual([false, null]);
+    expect(e.cite(run, [{ kind: "routine", id: off }]).error).toBe(`The routine ${off} is paused.`);
+    expect(e.cite(run, [{ kind: "routine", id: deleted }]).error).toBe(
+      `No routine ${deleted} is one this brief may read.`,
+    );
+    expect(e.cite(run, [{ kind: "routine", id: restored }]).error).toBe(
+      `The routine ${restored} is no longer due today.`,
+    );
+  });
+
+  it("#3365: a routine run since and of a bot closed since is refused as one deleted is", () => {
+    const e = desk();
+    e.bot("bot-2", "Bo");
+    const brief = e.briefOn([{ kind: "routines" }]);
+    const nine = at("2024-10-04T09:00:00Z");
+    const standup = e.plain("Standup", "0 9 * * *", "UTC", "bot-2");
+    const run = e.run(brief);
+    e.advance(nine + 60_000 - e.now());
+    e.ok("checkin.fire", { checkInId: standup, slot: nine });
+    e.ok("bot.update", { botId: "bot-2", closedTo: ["bot-1"] });
+    expect(e.cite(run, [{ kind: "routine", id: standup }]).error).toBe(
+      `No routine ${standup} is one this brief may read.`,
+    );
+  });
+
+  it("#3365: a hand-off stored with no due time for a routine is held to its next run, as before", () => {
+    const e = desk();
+    e.bot("bot-2", "Bo");
+    const brief = e.briefOn([{ kind: "routines" }]);
+    const nine = at("2024-10-04T09:00:00Z");
+    const standup = e.plain("Standup", "0 9 * * *", "UTC", "bot-2");
+    const water = e.plain("Water", "0 15 * * *", "UTC", "bot-2");
+    const run = e.run(brief);
+    const handed = e.record().view((state) => state.briefHandoff(run.turnId))!;
+    expect(handed.sources).toEqual([
+      { kind: "routine", id: standup, at: nine },
+      { kind: "routine", id: water, at: at("2024-10-04T15:00:00Z") },
+    ]);
+    const db = new DatabaseSync(e.path);
+    try {
+      db.prepare("UPDATE brief_handoffs SET sources_json = ? WHERE turn_id = ?").run(
+        JSON.stringify(handed.sources.map(({ at: _at, ...source }) => source)),
+        run.turnId,
+      );
+    } finally {
+      db.close();
+    }
+    e.advance(nine + 60_000 - e.now());
+    e.ok("checkin.fire", { checkInId: standup, slot: nine });
+    expect(e.cite(run, [{ kind: "routine", id: standup }]).error).toBe(
+      `The routine ${standup} is no longer due today.`,
+    );
+    expect(e.cite(run, [{ kind: "routine", id: water }]).error).toBeNull();
+  });
+
+  it("#3365: a hand-off whose routine due time is not a finite number is not a hand-off", () => {
+    const e = desk();
+    const brief = e.briefOn([{ kind: "routines" }]);
+    const standup = e.plain("Standup", "0 9 * * *");
+    const ids = e.begin(e.ok("checkin.run", { checkInId: brief }));
+    const hand = (due: unknown) =>
+      e.record().commit({
+        id: randomUUID(),
+        kind: "brief.hand",
+        payload: {
+          turnId: ids.turnId,
+          checkInId: brief,
+          sources: [{ kind: "routine", id: standup, at: due }],
+          read: { since: 0, bots: 1, routines: { handed: 1, total: 1 } },
+        },
+        at: e.now(),
+      }).receipt;
+    for (const due of ["9", Number.NaN, Number.POSITIVE_INFINITY, null]) {
+      expect(hand(due).error).toBe("Bad hand-off.");
+    }
+    expect(e.record().view((state) => state.briefHandoff(ids.turnId))).toBeUndefined();
+    expect(hand(at("2024-10-04T09:00:00Z")).error).toBeNull();
+  });
+});
+
+describe("routines in a brief's read line", () => {
+  const line = (read: Omit<BriefSummary, "since">) => readLine({ since: 0, ...read });
+  const all = (handed: number, total = handed) => ({ handed, total });
+
+  it("#3365: puts routines due today last, in the singular, the plural and as N of M, with the bots of every part", () => {
+    expect(line({ bots: 3, overnight: all(12), questions: all(2), routines: all(2) })).toBe(
+      "Read 3 bots' work since the last brief: 12 tasks, 2 questions waiting and 2 routines due today.",
+    );
+    expect(line({ bots: 1, overnight: all(1), routines: all(1) })).toBe(
+      "Read 1 bot's work since the last brief: 1 task and 1 routine due today.",
+    );
+    expect(line({ bots: 2, failed: all(1), routines: all(3, 5) })).toBe(
+      "Read 2 bots' work since the last brief: 1 failed task and 3 of 5 routines due today.",
+    );
+    expect(line({ bots: 1, overnight: all(1), routines: all(0) })).toBe(
+      "Read 1 bot's work since the last brief: 1 task.",
+    );
+  });
+
+  it("#3365: a brief that read only routines says how many are due today, with no bots", () => {
+    expect(line({ bots: 1, routines: all(1) })).toBe("Read 1 routine due today.");
+    expect(line({ bots: 2, routines: all(2) })).toBe("Read 2 routines due today.");
+    expect(line({ bots: 4, routines: all(3, 5) })).toBe("Read 3 of 5 routines due today.");
+    expect(line({ bots: 2, overnight: all(0), questions: all(0), routines: all(2) })).toBe(
+      "Read 2 routines due today.",
+    );
+  });
+
+  it("#3365: says Read nothing when every count is zero, routines included", () => {
+    expect(line({ bots: 0, routines: all(0) })).toBe("Read nothing.");
+    expect(line({ bots: 0, overnight: all(0), approvals: all(0), routines: all(0) })).toBe(
+      "Read nothing.",
+    );
   });
 });
