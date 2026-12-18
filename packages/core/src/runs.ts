@@ -977,6 +977,11 @@ export type OutgoingMessage = {
   replyToId?: string;
   quotes?: TranscriptItem["quotes"];
   /**
+   * On the engine, the call a spoken message is said in (`TranscriptItem.callId`), while it goes or
+   * waits for the turn before it. Absent on every other message.
+   */
+  callId?: string;
+  /**
    * The gateway's id of the session its task's history came from when it was written
    * (`TaskActivity.sessionId`), kept through this client's own sends of it, and set anew when the
    * person sends it again (`retryMessage`). Only history of that session settles it by its

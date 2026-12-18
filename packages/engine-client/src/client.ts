@@ -80,6 +80,8 @@ export type Shown = {
   /** The message it replies to, so its thread shows it while it goes. */
   replyToId?: string;
   quotes?: OutgoingMessage["quotes"];
+  /** The call it is said in, so its row shows in that call while it goes. */
+  callId?: string;
 };
 
 /** The row a message on its way shows in, which the command that sends it names (`command`). */
@@ -972,6 +974,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         attachments: shown.attachments,
         ...(shown.quotes?.length && { quotes: shownQuotes(shown.quotes, hideOwn) }),
         ...(shown.replyToId && { replyToId: shown.replyToId }),
+        ...(shown.callId && { callId: shown.callId }),
         onItsWay: true,
       };
       const went: Went = { id, sends: 0 };

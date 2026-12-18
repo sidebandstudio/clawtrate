@@ -2123,8 +2123,9 @@ export function Chat({
     });
   }
 
+  // Jump to latest and a send are newer than a Search result or card still to be brought in (#3401).
   const toEnd = () => {
-    rewrap.current.place = null;
+    cancelJump();
     pin.current = null;
     if (resumeAt.current) endRestore();
     places?.delete(task.key);
