@@ -28,7 +28,7 @@ import type { Mode } from "./colour.ts";
 import { sameColors } from "./editor-colors.ts";
 import { ThemeColors } from "./ThemeColors.tsx";
 import { previewStyle } from "./preview.ts";
-import { appearanceStore, NAME_LINE, SESSION_LINE } from "./store.ts";
+import { appearanceStore, copyStem, NAME_LINE, SESSION_LINE } from "./store.ts";
 import { cleanName, NAME_LIMIT } from "./theme-file.ts";
 import {
   clampPlace,
@@ -62,17 +62,13 @@ export function startingDraft(view: PanelView): PanelDraft {
       ? ""
       : view.theme.saved
         ? view.theme.name
-        : store.uniqueName(
-            `${[...view.theme.name]
-              .slice(0, NAME_LIMIT - 5)
-              .join("")
-              .trim()} copy`,
-          );
+        : store.uniqueName(copyStem(view.theme.name));
   return {
     name,
     side: store.shownMode(),
     palettes: { light: from.light, dark: from.dark },
     changed: false,
+    ...(view.kind === "edit" && from.saved ? { version: store.savedVersion(from, false) } : {}),
   };
 }
 
@@ -164,8 +160,8 @@ function Editor({
       return;
     }
     const next = draft();
+    const revision = editing?.wallpaper ? store.themeRevision() : undefined;
     if (editing?.wallpaper) {
-      const revision = store.themeRevision();
       const { wallpaperContrast } = await loadWallpaper(editing.wallpaper, {
         ...editing,
         ...palettes,
@@ -174,13 +170,28 @@ function Editor({
       if (editing.wallpaperMotion) next.wallpaperMotion = editing.wallpaperMotion;
       next.wallpaperContrast = wallpaperContrast;
       if (job.signal.aborted) return;
-      if (revision !== store.themeRevision())
-        return setError("The selection changed. I kept your latest theme.");
     }
-    const kept = store.saveTheme({ ...next, name: clean }, side);
+    // Follow even writes whose storage event has not arrived. A different selection
+    // alone is fine. A changed or missing original must never be written over.
+    const conflict =
+      editing && first.version && !first.version(true)
+        ? store.get().saved.some((theme) => theme.id === editing.id)
+          ? "changed"
+          : "removed"
+        : null;
+    if (!conflict && revision !== undefined && revision !== store.themeRevision())
+      return setError("The selection changed. I kept your latest theme.");
+    const kept = store.saveTheme(
+      conflict ? { ...editing, ...next, id: "", name: copyStem(clean) } : { ...next, name: clean },
+      side,
+    );
     if ("refused" in kept) return setError(kept.refused);
     themePanel.close();
-    const text = kept.kept ? `Saved ${kept.theme.name}` : SESSION_LINE;
+    const text = !kept.kept
+      ? SESSION_LINE
+      : conflict && editing
+        ? `${editing.name} was ${conflict} in another window, so this was saved as ${kept.theme.name}.`
+        : `Saved ${kept.theme.name}`;
     if (!onSaved?.(text)) themePanel.tell(text);
     haptic("confirm");
   };
@@ -201,7 +212,16 @@ function Editor({
   // Cancel and × alike: the saved theme is back, and a changed edit can come back with Undo.
   const cancel = () => {
     if (changed)
-      themePanel.discard(view, { name, side, palettes, underlying, changed, advanced, filter });
+      themePanel.discard(view, {
+        ...first,
+        name,
+        side,
+        palettes,
+        underlying,
+        changed,
+        advanced,
+        filter,
+      });
     else themePanel.close();
   };
 

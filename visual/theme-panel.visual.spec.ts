@@ -6,6 +6,8 @@
 // picking another theme. Pictures: dark and light at 1440, dark at phone width, each taken with the
 // panel's motion run to its end. Every behaviour check waits on a settled state, never on a time.
 import { THEMES } from "../packages/ui/src/appearance/themes.ts";
+import { MIDNIGHT } from "./theme-helpers.ts";
+import { interfaceDesign } from "../packages/ui/test/studio-design.ts";
 import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -14,6 +16,7 @@ import {
   expect,
   openFixture,
   OTTO_DISK,
+  NOW,
   settingsPage,
   SIZES,
 } from "./fixture.ts";
@@ -1077,4 +1080,283 @@ for (const mode of ["dark", "light"] as const) {
       });
     }
   });
+}
+
+const button = (where: Page | Locator, name: string) =>
+  where.getByRole("button", { name, exact: true });
+const studio = (page: Page) => page.getByRole("region", { name: "Studio", exact: true });
+const composer = (page: Page) => page.getByTestId("composer-input");
+const reply = (page: Page) => page.getByTestId("theme-exchange").last();
+const finishDesign = (page: Page, refine = false) =>
+  page.evaluate(
+    (value) =>
+      (
+        window as unknown as { clawtrateDesigner: { answer(value: unknown): void } }
+      ).clawtrateDesigner.answer(value),
+    refine
+      ? {
+          ...MIDNIGHT,
+          ...interfaceDesign,
+          art: undefined,
+          name: "Dawn",
+          dark: { ...MIDNIGHT.dark, sidebar: "#05080f" },
+        }
+      : MIDNIGHT,
+  );
+const sendTheme = async (page: Page, line: string) => {
+  await composer(page).fill(line);
+  await composer(page).press("Enter");
+};
+const savePanel = async (page: Page) => {
+  await button(panel(page), "Save theme").click();
+  await expect(panel(page)).toHaveCount(0);
+};
+async function saveTide(page: Page) {
+  await shortcut(page);
+  await panel(page).getByLabel("Theme name").fill("Tide");
+  await savePanel(page);
+}
+async function editTide(page: Page, minimized: boolean) {
+  await shortcut(page);
+  await panel(page).getByLabel("Theme name").fill("Tide");
+  await panel(page).getByLabel("Background color").fill("#203040");
+  if (minimized) await minimize(page);
+  await expect
+    .poll(() => paintedChoice(page))
+    .toMatchObject({ palette: "preview", background: "#203040" });
+  return paintedChoice(page);
+}
+
+for (const size of [
+  { ...WIDE, height: 720 },
+  { ...PHONE, height: 640 },
+]) {
+  for (const minimized of [false, true]) {
+    test.describe(`protecting a draft ${minimized ? "minimized" : "open"} at ${size.width}`, () => {
+      test.use(contextFor(size));
+      test("#3435: /theme keeps the command and refuses changes while read-only commands still work", async ({
+        page,
+      }) => {
+        await openFixture(page, SCENE);
+        await saveTide(page);
+        const settings = await appearance(page);
+        await button(settings, "Use Ocean").click();
+        await escapeSettings(page);
+        const before = await editTide(page, minimized);
+        for (const [words, answer] of [
+          ["list", "Tide"],
+          ["current", "Ocean uses"],
+        ] as const) {
+          await sendTheme(page, "/theme " + words);
+          await expect(composer(page)).toHaveValue("");
+          await expect(reply(page)).toContainText(answer);
+        }
+        await sendTheme(page, "/theme");
+        await expect(button(settings, "Add theme")).toBeVisible();
+        await escapeSettings(page);
+        for (const words of [
+          "reset",
+          "Tide",
+          "light",
+          "dark",
+          "system",
+          "undo",
+          "a midnight sky",
+        ]) {
+          const line = "/theme " + words;
+          const count = await page.getByTestId("theme-exchange").count();
+          await sendTheme(page, line);
+          await expect(page.getByTestId("theme-exchange")).toHaveCount(count + 1);
+          await expect(reply(page).getByRole("alert")).toHaveText("Finish editing Tide first.");
+          await expect(composer(page)).toHaveValue(line);
+          expect(await paintedChoice(page)).toEqual(before);
+        }
+        if (minimized) await pill(page).click();
+        await button(panel(page), "Cancel").click();
+        await shortcut(page);
+        if (minimized) await minimize(page);
+        await sendTheme(page, "/theme reset");
+        await expect(panel(page)).toHaveCount(0);
+        await expect(composer(page)).toHaveValue("");
+        await expect
+          .poll(() => paintedChoice(page))
+          .toMatchObject({ palette: "clawtrate", background: "#101112", saved: before.saved });
+        await appearance(page);
+        await button(settings, "Add theme").click();
+        await panel(page).getByLabel("Background color").fill("#203040");
+        if (minimized) await minimize(page);
+        await button(settings, "Add theme").focus();
+        await escapeSettings(page);
+        await sendTheme(page, "/theme Tide");
+        await expect(reply(page).getByRole("alert")).toHaveText(
+          "Finish editing your new theme first.",
+        );
+        await expect(composer(page)).toHaveValue("/theme Tide");
+        await expect
+          .poll(() => paintedChoice(page))
+          .toMatchObject({ palette: "preview", background: "#203040", saved: before.saved });
+      });
+
+      for (const kind of ["Studio", "refinement", "chat"] as const) {
+        test(`#3435: a late ${kind} answer saves separately and can be undone without losing the draft`, async ({
+          page,
+        }) => {
+          await openFixture(page, SCENE);
+          const chat = kind === "chat";
+          const refine = kind === "refinement";
+          const card = studio(page);
+          const ask = async () => {
+            const field = card.getByRole("textbox", { name: "Describe a theme" });
+            await field.fill("a midnight sky");
+            await field.press("Enter");
+            await expect(button(card, "Stop creating theme")).toBeVisible();
+          };
+          if (chat) {
+            await sendTheme(page, "/theme a midnight sky");
+            await expect(button(page, "Stop creating theme")).toBeVisible();
+          } else {
+            await appearance(page);
+            if (refine) {
+              await ask();
+              await finishDesign(page);
+              await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
+            }
+            await ask();
+          }
+          const before = await editTide(page, minimized);
+          await finishDesign(page, refine);
+          const name = refine ? "Dawn" : "Midnight Gold";
+          const result = chat ? reply(page) : card;
+          await expect(button(page, "Stop creating theme")).toHaveCount(0);
+          await expect(
+            result.getByText(`Saved ${name}. Finish editing Tide to switch to it.`, {
+              exact: true,
+            }),
+          ).toBeVisible();
+          const { saved, ...after } = await paintedChoice(page);
+          expect(after).toMatchObject({
+            selection: before.selection,
+            palette: "preview",
+            background: "#203040",
+          });
+          const [added, ...rest] = JSON.parse(saved!);
+          expect(added).toMatchObject({
+            name,
+            dark: { background: "#101828", sidebar: refine ? "#05080f" : "#0b1220" },
+          });
+          expect(rest).toEqual(JSON.parse(before.saved ?? "[]"));
+          const undo = button(result, chat ? "Undo creating " + name : "Undo new theme");
+          await expect(undo).toBeVisible();
+          // The floating panel can cover this button. Use the keyboard.
+          await undo.press("Enter");
+          await expect
+            .poll(() => paintedChoice(page))
+            .toMatchObject({
+              selection: before.selection,
+              palette: "preview",
+              background: "#203040",
+            });
+          expect(JSON.parse((await paintedChoice(page)).saved ?? "[]")).toEqual(rest);
+        });
+      }
+
+      test("#3435: a Studio design saved during an edit can be picked after closing the panel", async ({
+        page,
+      }) => {
+        await openFixture(page, SCENE);
+        const settings = await appearance(page);
+        const field = studio(page).getByRole("textbox", { name: "Describe a theme" });
+        await field.fill("a midnight sky");
+        await field.press("Enter");
+        await expect(button(studio(page), "Stop creating theme")).toBeVisible();
+        const before = await editTide(page, minimized);
+        await finishDesign(page);
+        const use = button(settings, "Use Midnight Gold");
+        await expect(use).toHaveAttribute("aria-pressed", "false");
+        expect(await paintedChoice(page)).toMatchObject({
+          selection: before.selection,
+          palette: "preview",
+          background: "#203040",
+        });
+        if (minimized) {
+          await pill(page).click();
+          await savePanel(page);
+        } else await button(panel(page), "Cancel").click();
+        await use.click();
+        await expect(use).toHaveAttribute("aria-pressed", "true");
+        await expect.poll(() => paintedChoice(page)).toMatchObject({ background: "#101828" });
+        const { selection, saved } = await paintedChoice(page);
+        const id = JSON.parse(saved!).find((t: { name: string }) => t.name === "Midnight Gold").id;
+        expect(JSON.parse(selection!)).toEqual({ dark: id, light: id });
+      });
+
+      for (const action of ["changed", "removed"] as const) {
+        test(`#3435: a theme ${action} in another window becomes a copy on Save, even after discard and Undo`, async ({
+          page,
+          context,
+        }) => {
+          await page.clock.install({ time: NOW });
+          await openFixture(page, SCENE);
+          await saveTide(page);
+          const other = await context.newPage();
+          await openFixture(other, SCENE);
+          const settings = await appearance(other);
+          if (!minimized) await appearance(page);
+          await editTide(page, false);
+          const editor = panel(page);
+          await editor.getByRole("radio", { name: "Advanced" }).click();
+          await editor.getByRole("searchbox").fill("Fields");
+          await editor.getByLabel("Fields color", { exact: true }).fill("#152535");
+          if (minimized) await minimize(page);
+          await button(settings, "Use Ocean").click();
+          const ocean = await paintedChoice(other);
+          await expect
+            .poll(() => paintedChoice(page))
+            .toEqual({ ...ocean, palette: "preview", background: "#203040" });
+          if (action === "changed") {
+            await button(settings, "Use Tide").click();
+            await shortcut(other);
+            await panel(other).getByLabel("Theme name").fill("Tide B");
+            await panel(other).getByLabel("Background color").fill("#302018");
+            await savePanel(other);
+          } else {
+            await button(settings, "Options for Tide").click();
+            await other.getByRole("menuitem", { name: "Delete theme", exact: true }).click();
+            await expect(button(settings, "Use Tide")).toHaveCount(0);
+          }
+          const previous = await paintedChoice(other);
+          await expect
+            .poll(() => paintedChoice(page))
+            .toEqual({ ...previous, palette: "preview", background: "#203040" });
+          if (minimized) await pill(page).click();
+          await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+          if (minimized) {
+            await button(panel(page), "Cancel").click();
+            await notice(page).getByRole("button", { name: "Undo" }).click();
+            await expect(editor.getByRole("radio", { name: "Advanced" })).toBeChecked();
+            await expect(editor.getByRole("searchbox")).toHaveValue("Fields");
+          }
+          await savePanel(page);
+          const { background, palette, selection, saved } = await paintedChoice(page);
+          const [copy, ...rest] = JSON.parse(saved!);
+          expect(copy).toMatchObject({
+            name: "Tide copy",
+            dark: { background: "#203040", tokens: { "--bg-inset": "#152535" } },
+          });
+          await expect(page.locator("html")).toHaveCSS("--bg-inset", "#152535");
+          expect(rest).toEqual(JSON.parse(previous.saved ?? "[]"));
+          expect(background).toBe("#203040");
+          expect(palette).toBe(copy.id);
+          expect(JSON.parse(selection!)).toEqual({ light: copy.id, dark: copy.id });
+          const line = page.getByText(
+            `Tide was ${action} in another window, so this was saved as Tide copy.`,
+            { exact: true },
+          );
+          await expect(line).toBeVisible();
+          expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+          await expect(button(settings, "Use Tide copy")).toHaveAttribute("aria-pressed", "true");
+        });
+      }
+    });
+  }
 }

@@ -21,6 +21,8 @@ export type PanelDraft = {
   palettes: Record<Mode, ThemePalette>;
   underlying?: Record<Mode, ThemePalette>;
   changed: boolean;
+  /** Carries the opening version through discard and Undo. */
+  version?: (sync?: boolean) => boolean;
 };
 
 /** A notice the panel leaves in the rail, with Undo where an edit can come back. */
@@ -117,6 +119,11 @@ export const themePanel = {
   },
   dismiss(at: number) {
     if (state.notice?.at === at) set({ notice: null });
+  },
+  changedEdit() {
+    return state.open && state.changed
+      ? { name: editName(state.name), serial: state.open.serial }
+      : null;
   },
   /** A changed edit is open: it comes forward and says to finish it first. */
   finishFirst() {
