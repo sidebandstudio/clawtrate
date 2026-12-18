@@ -3,6 +3,7 @@
 // never a sound. A call is on until a person hangs up, or until the device that started it has had
 // no connection for `CALL_DROP_MS` (`call.drop`, the engine's own).
 import type { DatabaseSync } from "node:sqlite";
+import { graphemes } from "@clawtrate/agents";
 import { missingFolderLine } from "../bots/record.ts";
 import { ARCHIVED } from "../turns/commands.ts";
 import type { Decider, Message, Projector, StateView, StoredEvent } from "../types.ts";
@@ -319,7 +320,8 @@ export const CALL_DECIDERS: Record<string, Decider> = {
     if (call === undefined || call.ended === null || call.subject !== null) return NOTHING;
     if (typeof given !== "string") return NOTHING;
     const subject = given.replace(new RegExp(NOT_ONE_LINE.source, "gu"), " ").trim();
-    if (subject === "" || [...subject].length > MAX_CALL_SUBJECT_CHARS) return NOTHING;
+    // Counted as the namer's cut counts it (`cutAtWord`): in whole characters as a person sees them.
+    if (subject === "" || graphemes(subject).length > MAX_CALL_SUBJECT_CHARS) return NOTHING;
     return {
       events: [{ kind: "call.named", taskId: call.taskId, payload: { callId: call.id, subject } }],
       effects: [],
