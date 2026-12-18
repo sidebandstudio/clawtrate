@@ -1175,3 +1175,54 @@ describe.each(ROWS)(
     });
   },
 );
+
+// A call is the task's messages, said instead of typed, with the call named on each. An app from
+// before calls reads it as any exchange: the person's words and the bot's replies, in order, in a
+// snapshot and live, and the call's own events pass it by.
+describe.each(ROWS)(
+  "$tag, following a task that holds a call",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3340: draws the call's messages as plain messages, in order, and throws nothing", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const callId = e.ok("call.start", { taskId: own, speech: "local" }).receipt.made[0]!;
+      /** The person's words in the call, and the bot's whole reply: their ids, in order. */
+      const exchange = (words: string, reply: string) => {
+        const sent = e.ok("message.send", { taskId: own, text: words, call: { id: callId } });
+        const asked = sent.events.find((event) => event.kind === "message.sent")!.payload;
+        const turnId = String(asked.startsTurn);
+        e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+        e.ok("turn.message", { turnId, messageId: reply, text: "Sure.", whole: true });
+        e.ok("turn.end", { turnId, status: "finished" });
+        return [String(asked.messageId), reply];
+      };
+      const kept = exchange("What's on today?", "reply-kept");
+      expect(
+        e
+          .record()
+          .snapshot(own)
+          .messages.map((message) => message.call?.id ?? null),
+      ).toEqual([callId, callId]);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      await holding(older);
+      const drawn = await older.look((seen) => kept.every((id) => seen.history.includes(id)));
+      expect(drawn.history.filter((id) => kept.includes(id))).toEqual(kept);
+
+      // Live, then the call's end and its feedback.
+      const live = exchange("And tomorrow?", "reply-live");
+      e.ok("call.end", { callId });
+      e.ok("call.feedback", { callId, feedback: "good" });
+      const all = [...kept, ...live];
+      const later = await older.look((seen) => all.every((id) => seen.history.includes(id)));
+      expect(later.history.filter((id) => all.includes(id))).toEqual(all);
+      expect(later.outbox).toEqual([]);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
