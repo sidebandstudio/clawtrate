@@ -88,7 +88,7 @@ import {
   type ActionEnv,
 } from "./ActionCards.tsx";
 import { useEngineMachine } from "../bridge.tsx";
-import { callsClawtrateTool } from "../live.ts";
+import { callsClawtrateTool, failedCallKept } from "../live.ts";
 
 /** What a non-action entry of a record is. */
 export type FeedRef =
@@ -133,9 +133,18 @@ type Feeds = {
    * for their live row and their run line with commands shown too, and the line is their fold.
    */
   toolRuns: ReadonlySet<string>;
+  /**
+   * The runs whose failed call they ended on stays in view with the reason its row shows: their
+   * failed-turn card points to no Details for it (#3339).
+   */
+  reasonsInView: ReadonlySet<string>;
 };
 
 const FeedsContext = createContext<Feeds | null>(null);
+
+/** Whether a run's failed call is in view with its reason (`Feeds.reasonsInView`). */
+export const useReasonInView = (runId: string): boolean =>
+  useContext(FeedsContext)?.reasonsInView.has(runId) ?? false;
 
 function useFeeds(): Feeds {
   const feeds = useContext(FeedsContext);
@@ -893,10 +902,12 @@ export function ActionScope({
       transcript.runs.filter((run) => callsClawtrateTool(run, ctx, onEngine)).map((r) => r.id),
     );
     const endedOn = new Map<string, string>();
+    const reasonsInView = new Set<string>();
     for (const run of transcript.runs) {
-      if (!toolRuns.has(run.id) || !isTerminal(run.state)) continue;
-      const last = run.steps.findLast((step) => step.kind === "tool" && step.toolCallId);
-      if (last?.status === "failed") endedOn.set(run.id, last.toolCallId!);
+      const kept = toolRuns.has(run.id) ? failedCallKept(run, ctx, onEngine) : null;
+      if (!kept) continue;
+      endedOn.set(run.id, kept.callId);
+      if (kept.reasonShown) reasonsInView.add(run.id);
     }
     // Without commands shown, each run's cards go to its run line, in order (7.11).
     const keep = (runId: string | undefined, groups: Groups, revision: number): Groups => {
@@ -935,7 +946,7 @@ export function ActionScope({
         groups: keep(each.id, groupFeed(each.entries, ctx), each.revision),
         revision: each.revision,
       });
-    return { items, runs, accounts, hidden, toolRuns } satisfies Feeds;
+    return { items, runs, accounts, hidden, toolRuns, reasonsInView } satisfies Feeds;
   }, [
     transcript,
     engineRuns,

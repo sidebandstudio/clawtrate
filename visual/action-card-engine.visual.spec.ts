@@ -610,20 +610,27 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
  * after the read. A turn that is over ended just now, half a second before the page's held clock,
  * so its line fades.
  */
-type Scene = "rendering" | "ended" | "finished" | "single" | "single-running" | "failed";
+/** `failed-unsaid`: the turn fails on the call as `failed` does, with nothing said under the call. */
+type Scene =
+  | "rendering"
+  | "ended"
+  | "finished"
+  | "single"
+  | "single-running"
+  | "failed"
+  | "failed-unsaid";
 const FAILED_RENDER = "The page didn't load: a script on it threw an error.";
 const REPLIED_TIDES = "The tide tables are on the page, high and low water for tonight.";
 
 function titledTools(after: Scene = "rendering"): { held: TaskRecord; given: Given } {
-  const over = after === "finished" || after === "single" || after === "failed";
+  const failed = after === "failed" || after === "failed-unsaid";
+  const over = after === "finished" || after === "single" || failed;
   const held = record(over);
   const turn: Turn = {
     ...held.turns[0]!,
     startedAt: AT - 4_000,
     ...(over ? { endedAt: AT + 500 } : {}),
-    ...(after === "failed"
-      ? { status: "failed", failureKind: "other", failureMessage: FAILED_RENDER }
-      : {}),
+    ...(failed ? { status: "failed", failureKind: "other", failureMessage: FAILED_RENDER } : {}),
   };
   const read: WorkItem = {
     ...held.items[0]!,
@@ -641,7 +648,7 @@ function titledTools(after: Scene = "rendering"): { held: TaskRecord; given: Giv
     status:
       after === "rendering" || after === "single-running"
         ? "running"
-        : after === "failed"
+        : failed
           ? "failed"
           : "completed",
     ...(after === "failed" ? { detail: FAILED_RENDER } : {}),
@@ -830,6 +837,35 @@ for (const [size, theme] of [
       await expect(summary.locator(".clawtrate-mark")).toBeVisible();
       await expect(cardsInView(page)).toHaveCount(0);
       await shot(page, `engine-tool-row-single-${theme}-${size.name}.png`);
+    });
+
+    test("#3339: the failed call's reason in view above the card: the card points to no Details", async ({
+      page,
+    }) => {
+      const { held, given } = titledTools("failed");
+      await onTurn(page, held, "show", theme, given);
+      const failed = cardsInView(page);
+      await expect(failed.locator(":scope > summary")).toContainText(FAILED_RENDER);
+      const card = transcript(page).getByTestId("turn-error");
+      await expect(card).toContainText(`Otto couldn't finish this turn`);
+      await expect(card.getByRole("button", { name: "Details" })).toBeVisible();
+      await expect(card).not.toContainText("The reason is under Details.");
+    });
+
+    test("#3339: the failed call with nothing said under it: the card still points to Details", async ({
+      page,
+    }) => {
+      const { held, given } = titledTools("failed-unsaid");
+      await onTurn(page, held, "show", theme, given);
+      const failed = cardsInView(page);
+      await expect(failed).toHaveCount(1);
+      await expect(failed.locator(":scope > summary")).toContainText(
+        "Couldn't render an HTML page",
+      );
+      await expect(failed.locator(":scope > summary")).not.toContainText(FAILED_RENDER);
+      const card = transcript(page).getByTestId("turn-error");
+      await expect(card.getByRole("button", { name: "Details" })).toBeVisible();
+      await expect(card).toContainText("The reason is under Details.");
     });
 
     test("a run that ends on a failed call keeps that call in view with its error and Try again; the rest fold", async ({
