@@ -34,6 +34,7 @@ import {
   endingPlace,
   stopNoteSaysCut,
   isActive,
+  isTerminal,
   nothingNewWords,
   runningRunId,
   questionPending,
@@ -243,6 +244,23 @@ export function callsClawtrateTool(run: Run, ctx: ReadingContext, engine: boolea
         clawtrateToolRow(callFromStep(step, run), ctx, true) !== null,
     )
   );
+}
+
+/**
+ * The failed call a finished run that called a Clawtrate tool ended on, which stays in view with
+ * its error while the rest fold: its id, and whether its row says why, as the record gives it
+ * (#3339). Null for any other run.
+ */
+export function failedCallKept(
+  run: Run,
+  ctx: ReadingContext,
+  engine: boolean,
+): { callId: string; reasonShown: boolean } | null {
+  if (!isTerminal(run.state) || !callsClawtrateTool(run, ctx, engine)) return null;
+  const last = run.steps.findLast((step) => step.kind === "tool" && step.toolCallId);
+  if (last?.status !== "failed") return null;
+  const reasonShown = Boolean(lineOf(callFromStep(last, run), ctx).detail);
+  return { callId: last.toolCallId!, reasonShown };
 }
 
 /** What a Clawtrate tool acts on, as the bold line of an opened tool row names it with no title. */
@@ -1233,6 +1251,9 @@ export type TurnErrorEnding = Exclude<
   { kind: "stopped" | "stop-unknown" | "finished-before-stop" }
 >;
 
+/** A failed turn's line when its reason is only in Details; left out where it is in view (#3339). */
+export const REASON_UNDER_DETAILS = "The reason is under Details.";
+
 /** The summary a failed turn shows on both clients. The gateway's or program's words are in Details. */
 function failedTurnReason(run: Run, reason: string, connection?: EngineConnection): string {
   const engine = connection?.engine === true;
@@ -1259,7 +1280,7 @@ function failedTurnReason(run: Run, reason: string, connection?: EngineConnectio
   if (/^(?:The connection dropped\b|Connection error\b)/i.test(reason))
     return "The connection to the model's provider dropped.";
   // A refusal is the gateway's own classification: the engine records none.
-  if (engine) return run.error?.message ? "The reason is under Details." : "No reason was given.";
+  if (engine) return run.error?.message ? REASON_UNDER_DETAILS : "No reason was given.";
   return "The model's provider refused the request.";
 }
 
