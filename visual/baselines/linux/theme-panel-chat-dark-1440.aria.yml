@@ -148,10 +148,10 @@
   - radiogroup "Color controls":
     - radio "Simple" [checked]
     - radio "Advanced"
-  - button "Show uses of Background": Background
+  - button "Show where Background is used": Background
   - textbox "Background color": "#101112"
   - code: "#101112"
-  - button "Show uses of Accent": Accent
+  - button "Show where Accent is used": Accent
   - textbox "Accent color": "#3ee6c1"
   - code: "#3ee6c1"
   - paragraph: "Worked out from these:"
