@@ -1,3 +1,4 @@
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { test, type Page, type Locator } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 import { withRecord, type ColorRecord } from "./color-record.ts";
@@ -7,8 +8,8 @@ const toggle = (page: Page) => editor(page).getByRole("button", { name: "Inspect
 const chip = (page: Page) => page.locator(".ti-chip");
 const root = (page: Page) => page.locator("html");
 
-async function open(page: Page, scene = "main") {
-  await openFixture(page, "scene=" + scene + "&" + OTTO_DISK + "&panel=closed");
+async function open(page: Page, scene = "main", theme: "dark" | "light" = "dark") {
+  await openFixture(page, "scene=" + scene + "&" + OTTO_DISK + "&panel=closed", theme);
   await page.getByTestId("task-context").evaluate((e) => {
     e.closest(".transcript")!.scrollTop = 0;
   });
@@ -27,6 +28,147 @@ async function finish(page: Page) {
   await page.locator(".ti-layer").evaluateAll((layers) => {
     for (const layer of layers) for (const a of layer.getAnimations({ subtree: true })) a.finish();
   });
+}
+
+for (const size of SIZES.filter((s) => s.phone || s.name === "1440")) {
+  for (const theme of ["dark", "light"] as const) {
+    test.describe(`Inspect records ${theme} ${size.name}`, () => {
+      test.use(contextFor(size, theme));
+
+      // Scope the words to the Inspect layer. The panel has its own records.
+      async function record(page: Page, state: string) {
+        await settle(page);
+        await finish(page);
+        await settle(page);
+        await expect(page.locator(".ti-layer")).toHaveScreenshot(
+          `theme-inspect-${state}-${theme}-${size.name}.png`,
+        );
+      }
+
+      test("#3457: Inspect names a part and shows its uses in Simple and Advanced", async ({
+        page,
+      }) => {
+        await open(page, "main", theme);
+        const panel = editor(page);
+        const context = await point(page.getByTestId("task-context"));
+        const choose = (name: string) =>
+          panel.getByRole("button", { name: "Show uses of " + name, exact: true });
+        const spotlight = async (state: string, name: string) => {
+          await expect(choose(name)).toHaveAttribute("aria-pressed", "true");
+          await expect(chip(page)).toContainText(name + " · ");
+          await finish(page);
+          await settle(page);
+          const count = await page.locator(".ti-ring").count();
+          expect(count).toBeGreaterThan(0);
+          await expect(chip(page).locator("span")).toHaveText(
+            name + " · " + count + (count === 1 ? " use" : " uses"),
+          );
+          await record(page, state);
+          await page.keyboard.press("Escape");
+          await finish(page);
+          await expect(chip(page)).toHaveCount(0);
+        };
+        await toggle(page).click();
+        await expect(page.locator(".ti-bar")).toBeVisible();
+        if (size.phone) {
+          await page.touchscreen.tap(38, 92);
+          await spotlight("tap-one", "Chat and side panel");
+          await page.touchscreen.tap(...context);
+          await spotlight("tap-two", "Faint text");
+          await panel.getByRole("radio", { name: "Simple" }).click();
+          await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+          const bubble = (await page
+            .locator('.msg[data-role="user"] .bubble')
+            .first()
+            .boundingBox())!;
+          await page.touchscreen.tap(bubble.x + 6, bubble.y + bubble.height / 2);
+        } else {
+          const tag = page.locator(".ti-tag");
+          await page.mouse.move(86, 605);
+          await expect(tag).toHaveText("Sidebar");
+          await record(page, "hover-one");
+          await page.mouse.move(...context);
+          await expect(tag.locator("span")).toHaveText(["Chat and side panel", "Faint text"]);
+          await record(page, "hover-two");
+          await page.mouse.click(...context);
+        }
+        await expect(panel.getByRole("radio", { name: "Advanced" })).toBeChecked();
+        await spotlight("switch", size.phone ? "Your messages" : "Faint text");
+        await page.keyboard.press("Escape");
+        await expect(root(page)).not.toHaveAttribute("data-inspect");
+        await panel.getByRole("radio", { name: "Simple" }).click();
+        await choose("Accent").click();
+        await spotlight("simple", "Accent");
+        await panel.getByRole("radio", { name: "Advanced" }).click();
+        const name = size.phone ? "Your messages" : "Accent";
+        await choose(name).click();
+        await spotlight("advanced", name);
+        await expect(page.locator(".ti-layer")).toHaveCount(0);
+      });
+
+      test("#3457: the document icon shows Fixed color and leaves Simple selected", async ({
+        page,
+      }) => {
+        await openFixture(
+          page,
+          "scene=artifact-word&" + OTTO_DISK + "&panel=closed&access=write",
+          theme,
+        );
+        const icon = page.locator('.bot-file-icon[data-kind="word"]').first();
+        await expect(icon).toBeVisible();
+        // Put the file earlier in a longer chat, where a phone can scroll it above the sheet.
+        if (size.phone) {
+          await page.evaluate(() => {
+            const fixture = (
+              window as unknown as {
+                clawtrateFixture: { setState(update: (s: ClawtrateState) => ClawtrateState): void };
+              }
+            ).clawtrateFixture;
+            fixture.setState((state) => {
+              const task = "agent:otto:disk-space";
+              const chat = state.transcripts[task]!;
+              const more = Array.from({ length: 12 }, (_, i) => ({
+                id: "follow-" + i,
+                role: i % 2 === 0 ? ("user" as const) : ("assistant" as const),
+                timestamp: chat.items.at(-1)!.timestamp! + (i + 1) * 60000,
+                blocks: [{ kind: "text" as const, text: "Trail note " + (i + 1) }],
+                model: null,
+                messageId: "follow-" + i,
+              }));
+              return {
+                ...state,
+                transcripts: {
+                  ...state.transcripts,
+                  [task]: { ...chat, items: [...chat.items, ...more] },
+                },
+              };
+            });
+          });
+          await expect(page.getByText("Trail note 12", { exact: true })).toBeVisible();
+          await settle(page);
+        }
+        await icon.evaluate((element) => {
+          element.closest<HTMLElement>(".transcript")!.scrollTop +=
+            element.getBoundingClientRect().top - 175;
+        });
+        await settle(page);
+        await page.keyboard.press("ControlOrMeta+Shift+E");
+        await expect(toggle(page)).toBeVisible();
+        await editor(page).evaluate((e) =>
+          e.getAnimations({ subtree: true }).forEach((a) => a.finish()),
+        );
+        await toggle(page).click();
+        const { x, y } = (await icon.boundingBox())!;
+        await expect(icon).toBeInViewport({ ratio: 1 });
+        if (size.phone) await page.touchscreen.tap(x + 8, y + 8);
+        else await page.mouse.click(x + 8, y + 8);
+        await expect(page.locator(".ti-tag")).toHaveText("Fixed color");
+        await expect(editor(page).getByRole("radio", { name: "Simple" })).toBeChecked();
+        await expect(chip(page)).toHaveCount(0);
+        await record(page, "fixed");
+      });
+    });
+  }
 }
 
 for (const size of SIZES.filter((s) => s.phone || s.name === "1440")) {
