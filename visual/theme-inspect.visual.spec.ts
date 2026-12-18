@@ -19,9 +19,13 @@ async function open(page: Page, scene = "main", theme: "dark" | "light" = "dark"
   await editor(page).evaluate((e) => e.getAnimations({ subtree: true }).forEach((a) => a.finish()));
 }
 
-async function openForKeys(page: Page) {
+async function pauseBeforeOpening(page: Page) {
   await page.clock.install({ time: new Date(NOW.getTime() - 60_000) });
   await page.clock.pauseAt(NOW);
+}
+
+async function openForKeys(page: Page) {
+  await pauseBeforeOpening(page);
   await open(page, "main&access=write&engine=on");
 }
 
@@ -324,6 +328,41 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440")) {
       await expect(root(page)).not.toHaveAttribute("data-escaped");
       await page.keyboard.press("ControlOrMeta+k");
       await expect(page.locator("dialog:modal")).toBeVisible();
+    });
+
+    test("#3481: Inspect keeps the active run and dictation going through Stop, Done and Escape", async ({
+      page,
+    }) => {
+      await pauseBeforeOpening(page);
+      await openFixture(page, `scene=run-working&${OTTO_DISK}&panel=closed&speech=words`);
+      const bar = page.getByRole("group", { name: "Dictation" });
+      await expect(page.getByRole("button", { name: "Stop Otto" })).toBeVisible();
+      await page.getByRole("button", { name: "Dictate", exact: true }).click();
+      await page.clock.runFor(160);
+      await expect(bar).toHaveAttribute("data-phase", "listening");
+      await page.keyboard.press("ControlOrMeta+Shift+E");
+      await toggle(page).click();
+      await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+      await page.keyboard.press("ControlOrMeta+.");
+      await page.keyboard.press("ControlOrMeta+Enter");
+      await page.keyboard.press("Escape");
+      await expect(root(page)).not.toHaveAttribute("data-inspect");
+      const actions = await page.evaluate(() => {
+        const { clawtrateFixture, clawtrateSpeech } = window as unknown as {
+          clawtrateFixture: { sent: { type: string }[] };
+          clawtrateSpeech: { finishes: number; cancels: number };
+        };
+        return {
+          stops: clawtrateFixture.sent.filter((c) => c.type === "stopRun").length,
+          finishes: clawtrateSpeech.finishes,
+          cancels: clawtrateSpeech.cancels,
+        };
+      });
+      expect(actions).toEqual({ stops: 0, finishes: 0, cancels: 0 });
+      await expect(bar).toHaveAttribute("data-phase", "listening");
+      await bar.getByRole("button", { name: "Done", exact: true }).focus();
+      await page.keyboard.press("Escape");
+      await expect(bar).toBeHidden();
     });
 
     test("#3481: Inspect takes focus synchronously and lets a modal take it back", async ({
