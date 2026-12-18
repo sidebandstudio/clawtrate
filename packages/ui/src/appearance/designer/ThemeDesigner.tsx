@@ -261,7 +261,7 @@ function LocalWallpaper({ host }: { host: ThemeDesignerHost }) {
   const refs = useReferences(session, studio, host);
   const last = usePicks(host).length ? undefined : undoable(studio).at(-1);
   // Cmd/Ctrl+Z runs the Undo shown here (#3355).
-  useUndoOffer(last ? () => session.undo() : null);
+  useUndoOffer(last ? () => session.undo() : null, last);
   return (
     <div className="td-card">
       <form className="td-composer" ref={refs.anchor} onSubmit={(event) => event.preventDefault()}>
@@ -306,7 +306,7 @@ function ExtendedSwitch({
     standalone && (picks.at(-1)?.kind === "extended" || picks.at(-1)?.kind === "adjust")
       ? () => setLine(host.undoPick?.()?.line ?? "")
       : null;
-  useUndoOffer(undoPick);
+  useUndoOffer(undoPick, picks.at(-1));
   const [adjusting, setAdjusting] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const studio = useSession(session);
@@ -463,9 +463,9 @@ export function DesignerCard({
     if (done) session.tell(done.line);
   };
   // Cmd/Ctrl+Z runs it while it is shown and can be pressed (#3355).
-  useUndoOffer(undoTitle !== null && !studio.asking ? undoHere : null);
+  useUndoOffer(undoTitle !== null && !studio.asking ? undoHere : null, lastPick ?? lastKept);
   const shown = turns.at(-1);
-  const replaced = studio.fresh && studio.replaced;
+  const replaced = studio.fresh ? studio.replaced : null;
   /** Kept with its subscription's name, and the level only where its model lists it. */
   const keep = (next: Choice) => {
     const name = askable.find((each) => each.subscription === next.subscription)?.name;
@@ -515,6 +515,12 @@ export function DesignerCard({
     });
   const artwork = artworkChoice(painter ?? undefined, plan ?? undefined, picture?.id, target);
   const refs = useReferences(session, studio, host, choice?.recipient, !!artwork?.edit);
+  const undoDraft = () => {
+    session.undoReuse();
+    field.current?.focus({ preventScroll: true });
+  };
+  const draftBusy = studio.asking || refs.reading;
+  useUndoOffer(replaced && !draftBusy ? undoDraft : null, replaced ?? undefined);
   const asked = designer && artwork ? { ...designer, artwork } : designer;
   const ready = !refs.reading && !refs.unsupported && (count > 0 || studio.question.trim() !== "");
   const send = () => {
@@ -683,11 +689,8 @@ export function DesignerCard({
                     type="button"
                     className="td-link"
                     aria-label="Undo replacing your draft"
-                    disabled={studio.asking || refs.reading}
-                    onClick={() => {
-                      session.undoReuse();
-                      field.current?.focus({ preventScroll: true });
-                    }}
+                    disabled={draftBusy}
+                    onClick={undoDraft}
                   >
                     Undo
                   </button>

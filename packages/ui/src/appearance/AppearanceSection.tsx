@@ -390,7 +390,7 @@ function NoticeLine({
       }
     : null;
   // Cmd/Ctrl+Z runs it too, while it is shown (#3355).
-  useUndoOffer(undoNow);
+  useUndoOffer(undoNow, notice);
   // Undo comes only with a delete, which took away the card and the menu the keyboard was on: it
   // goes to Undo.
   useEffect(() => {

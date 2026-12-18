@@ -491,6 +491,7 @@ export function RailNoticeLine({
   studio?: boolean;
 }) {
   // Its Undo, which Cmd/Ctrl+Z runs while the notice is shown, as a press of it does (#3355).
+  const line = useRef<HTMLDivElement>(null);
   const undo = [notice.action, notice.second].find((action) => action?.undo);
   useUndoOffer(
     undo
@@ -499,9 +500,12 @@ export function RailNoticeLine({
           dismiss();
         }
       : null,
+    undo?.onSelect,
+    line,
   );
   return (
     <div
+      ref={line}
       className="rail-notice"
       role={notice.tone === "danger" ? "alert" : "status"}
       data-tone={notice.tone === "info" ? "info" : undefined}

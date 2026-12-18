@@ -3,16 +3,17 @@
 // record, never the words on screen. With more than one on offer, the one offered last wins: it
 // goes with the last thing done, which is what Cmd/Ctrl+Z undoes. In a text field, an editor or a
 // dialog the key is theirs, as before.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
-type Offer = { run: () => void };
+type Anchor = RefObject<HTMLElement | null>;
+type Offer = { run: () => void; anchor: Anchor | undefined };
 
 /** The Undos on offer, oldest first. */
 const offers: Offer[] = [];
 
 /** Puts an Undo on offer; the returned function takes it back. */
-export function offerUndo(run: () => void): () => void {
-  const offer = { run };
+export function offerUndo(run: () => void, anchor?: Anchor): () => void {
+  const offer = { run, anchor };
   offers.push(offer);
   return () => {
     const at = offers.indexOf(offer);
@@ -20,23 +21,28 @@ export function offerUndo(run: () => void): () => void {
   };
 }
 
-/** The Undo Cmd/Ctrl+Z runs now: the one offered last, if any. */
-export const undoOnOffer = (): (() => void) | undefined => offers.at(-1)?.run;
+/** A notice can stay mounted under a hidden or inert rail. Keep its place until it returns. */
+export const undoOnOffer = (): (() => void) | undefined =>
+  offers.findLast(({ anchor }) => {
+    if (!anchor) return true;
+    const element = anchor.current;
+    return !!element?.getClientRects().length && !element.closest("[inert]");
+  })?.run;
 
-/**
- * Offers `run` while it isn't null. Its place among the offers is kept from the moment it was
- * offered: a new render with a new function doesn't make it the latest.
- */
-export function useUndoOffer(run: (() => void) | null): void {
+/** A new operation goes last. Redrawing the same operation only updates its callback. */
+export function useUndoOffer(run: (() => void) | null, operation?: object, anchor?: Anchor): void {
   const latest = useRef(run);
   latest.current = run;
   const on = run !== null;
-  useEffect(() => (on ? offerUndo(() => latest.current?.()) : undefined), [on]);
+  useEffect(
+    () => (on ? offerUndo(() => latest.current?.(), anchor) : undefined),
+    [on, operation, anchor],
+  );
 }
 
 /** Where the key belongs to what has the keyboard: a text field, an editor or a dialog. */
 const KEPT =
-  "input, textarea, select, [contenteditable]:not([contenteditable='false']), dialog, [role='dialog'], [role='alertdialog']";
+  "iframe, input, textarea, select, [contenteditable]:not([contenteditable='false']), dialog, [role='dialog'], [role='alertdialog']";
 
 /** Whether Cmd/Ctrl+Z pressed on `target` is left to it, as before. */
 export function keyKept(target: EventTarget | null, dialogOpen: boolean): boolean {
@@ -60,7 +66,8 @@ type Page = Pick<Document, "activeElement" | "querySelector">;
  * Cmd/Ctrl+Z. Whether it ran.
  */
 export function runUndoOnOffer(page: Page = document): boolean {
-  if (keyKept(page.activeElement, page.querySelector("dialog[open]") !== null)) return false;
+  const modal = page.querySelector("dialog[open], [aria-modal='true']:not(dialog, [hidden])");
+  if (keyKept(page.activeElement, modal !== null)) return false;
   const run = undoOnOffer();
   if (!run) return false;
   run();

@@ -2,7 +2,8 @@
 // and the theme designer's after a pick. In a text field it is the field's own undo, and in a
 // dialog it is the dialog's, as before. Each check waits for the state it reads.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
+import { contextFor, expect, NOW, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
+import { onEngine } from "./routines-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const RAIL = "scene=rail-write&bot=otto&task=agent:otto:disk-space";
@@ -16,14 +17,20 @@ const row = (page: Page, title: string) =>
 /** Settles Router firmware from its menu: the notice says so, with Undo. */
 async function settled(page: Page) {
   await openFixture(page, RAIL);
-  if (!(await row(page, "Router firmware").isVisible()))
+  return settleTask(page, "Router firmware");
+}
+
+async function settleTask(page: Page, title: string, clockPaused = false) {
+  if (!(await row(page, title).isVisible()))
     await page.locator(".show-all[aria-expanded=false]").click();
-  await row(page, "Router firmware").focus();
+  await row(page, title).focus();
   await page.keyboard.press("Shift+F10");
   await page.getByRole("menuitem", { name: "Settle", exact: true }).click();
-  const notice = page.getByTestId("rail-notice");
-  await expect(notice).toHaveText(/^Settled “Router firmware[^”]*”Undo/);
-  await expect(row(page, "Router firmware")).toHaveCount(0);
+  if (clockPaused) await page.clock.runFor(200);
+  const notice = page.getByRole("navigation", { name: "Bots" }).getByTestId("rail-notice");
+  await expect(notice).toContainText(`Settled “${title}`);
+  await expect(notice.getByRole("button", { name: "Undo" })).toBeVisible();
+  await expect(row(page, title)).toHaveCount(0);
   return notice;
 }
 
@@ -44,6 +51,68 @@ test("#3355: Cmd/Ctrl+Z on the sidebar's notice runs its Undo: the task is back"
   await page.keyboard.press("ControlOrMeta+z");
   await expect(row(page, "Router firmware")).toBeVisible();
   await expect(notice.filter({ hasText: "Settled “Router firmware" })).toHaveCount(0);
+});
+
+test("#3355: clicking the heading of a rail dialog keeps Undo from running behind it", async ({
+  page,
+}) => {
+  const notice = await settled(page);
+  await row(page, "Rotate the logs").press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Stop and settle…" }).click();
+  const dialog = page.getByTestId("rail-dialog");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await dialog.getByRole("heading").click();
+  await expect(page.locator("body")).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(dialog).toBeVisible();
+  await expect(notice.getByRole("button", { name: "Undo" })).toBeVisible();
+  await expect(row(page, "Router firmware")).toHaveCount(0);
+});
+
+test("#3355: a hidden or inert sidebar keeps its notice without taking Undo", async ({ page }) => {
+  const notice = await settled(page);
+  const rail = page.getByRole("navigation", { name: "Bots", includeHidden: true });
+  await rail.evaluate((element) => element.setAttribute("inert", ""));
+  await page.keyboard.press("ControlOrMeta+z");
+  await rail.evaluate((element) => element.removeAttribute("inert"));
+  await expect(notice).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(rail).toBeHidden();
+  const back = page.getByRole("button", { name: "Back to bots" });
+  await back.press("ControlOrMeta+z");
+  await back.click();
+  await expect(notice.getByRole("button", { name: "Undo" })).toBeVisible();
+  await expect(row(page, "Router firmware")).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(row(page, "Router firmware")).toBeVisible();
+});
+
+test("#3355: settling a second task after pausing a routine makes that task the newest Undo", async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await openFixture(page, RAIL + "&routines=on&access=admin");
+  await onEngine(page);
+  // Keep both notices alive while advancing through the fixture's task and routine replies.
+  await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+  await settleTask(page, "Router firmware", true);
+  await page.getByRole("button", { name: "Routines", exact: true }).click();
+  await page.clock.runFor(400);
+  const routines = page.getByTestId("routines-view");
+  const digest = routines.getByTestId("routine-row").filter({ hasText: "Morning digest" });
+  await digest.getByRole("switch").click();
+  await page.clock.runFor(400);
+  const paused = routines.getByTestId("rail-notice");
+  await expect(paused).toContainText("Paused “Morning digest”");
+  await settleTask(page, "Certificate renewal warning", true);
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.clock.runFor(400);
+  await expect(row(page, "Certificate renewal warning")).toBeVisible();
+  await expect(row(page, "Router firmware")).toHaveCount(0);
+  await expect(paused.getByRole("button", { name: "Undo" })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.clock.runFor(400);
+  await expect(digest.getByRole("switch")).toBeChecked();
 });
 
 test("#3355: in the message field Cmd/Ctrl+Z undoes the typing, and the notice's Undo stays unrun", async ({

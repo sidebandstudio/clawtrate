@@ -171,6 +171,17 @@ describe("the key, and its default", () => {
     expect(runUndoOnOffer(page(null))).toBe(false);
   });
 
+  it("#3355: Edit › Undo leaves a focused interactive page iframe to its own undo", () => {
+    const run = vi.fn();
+    const take = offerUndo(run);
+    try {
+      expect(runUndoOnOffer(page("iframe"))).toBe(false);
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      take();
+    }
+  });
+
   // Last: it holds for the rest of the module, as in the desktop app.
   it("#3355: in the desktop app the page leaves the key to Edit › Undo: it runs nothing itself", () => {
     const run = vi.fn();
