@@ -12,6 +12,10 @@ import {
   type NoticeTarget,
   type Transcript,
 } from "@clawtrate/core";
+import { sayInAppearance } from "./appearance/AppearanceSection.tsx";
+import { ThemePanel, ThemePanelNotice } from "./appearance/ThemePanel.tsx";
+import { themePanel } from "./appearance/theme-panel.ts";
+import { appearanceStore } from "./appearance/store.ts";
 import { canWrite } from "./access.ts";
 import { focusPending, OpenTaskContext } from "./cards/index.ts";
 import { cardDomId } from "./cards/placement.ts";
@@ -728,6 +732,24 @@ export function Shell({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [inert, dialogShown, mac, openPalette]);
+  useEffect(() => {
+    // ⇧⌘E (Ctrl+Shift+E elsewhere): the theme panel on the theme in use, or back from its pill.
+    if (inert || dialogShown) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (
+        (mac ? event.metaKey : event.ctrlKey) &&
+        event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "e"
+      ) {
+        event.preventDefault();
+        if (themePanel.get().open) themePanel.forward();
+        else themePanel.open({ kind: "edit", theme: appearanceStore().shownTheme() });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [inert, dialogShown, mac]);
   useEffect(() => {
     // A dialog of the shell's keeps ⌘N, as it keeps ⌘K: nothing opens over it.
     if (!interactive || inert || shellDialogOpen) return;
@@ -1786,7 +1808,12 @@ export function Shell({
     onePane && (settingsShown ? settingsShows === "section" : !cover && view === "detail");
   const aboveComposer = railHidden && !settingsShown && !routines;
   const noticeSlot = railHidden && !aboveComposer;
-  const studioNotice = <StudioNotice open={() => onOpenSettings("appearance")} />;
+  const studioNotice = (
+    <>
+      <StudioNotice open={() => onOpenSettings("appearance")} />
+      <ThemePanelNotice />
+    </>
+  );
   // The rail of pictures has no room for the sections' names: Settings shows it at its own width.
   const settingsWide = settingsShown && railWidth === RAIL_PICTURES;
   // A chat or Routines opened while Settings is shown (from search, a link or a shortcut) is
@@ -2122,6 +2149,8 @@ export function Shell({
           />
         )}
         {shortcuts && <ShortcutList onClose={() => setShortcuts(false)} />}
+        {/* Above every screen, so an edit survives moving between them. */}
+        <ThemePanel onSaved={sayInAppearance} />
         {searchOpen && (
           <SearchPalette
             state={state}

@@ -2,6 +2,7 @@
 // of the person's own agents, and put in use across the app at once, with Refine, New and Undo.
 // Without the question call, Appearance still offers the local wallpaper picker.
 
+import { useEditingTheme } from "../theme-panel.ts";
 import { ImageChoice } from "./ImageChoice.tsx";
 import { imagePlan, imagePreference, rememberImages } from "./image-plan.ts";
 import { painterFor, artworkChoice } from "./illustration.ts";
@@ -499,7 +500,13 @@ export function DesignerCard({
   const artwork = artworkChoice(painter ?? undefined, plan ?? undefined, picture?.id, target);
   const refs = useReferences(session, studio, host, choice?.recipient, !!artwork?.edit);
   const asked = designer && artwork ? { ...designer, artwork } : designer;
-  const ready = !refs.reading && !refs.unsupported && (count > 0 || studio.question.trim() !== "");
+  // While the theme panel has an edit open, Studio's send waits for it (#3384).
+  const editingTheme = useEditingTheme();
+  const ready =
+    editingTheme === null &&
+    !refs.reading &&
+    !refs.unsupported &&
+    (count > 0 || studio.question.trim() !== "");
   const send = () => {
     if (!asked || studio.asking || !ready) return;
     void askFromCard(session, progress, host, asked);
@@ -788,7 +795,11 @@ export function DesignerCard({
               )}
             </div>
           </form>
-          <p className="td-cost">{costLine(scale !== null)}</p>
+          <p className="td-cost">
+            {editingTheme !== null
+              ? `Finish editing ${editingTheme} first.`
+              : costLine(scale !== null)}
+          </p>
         </>
       )}
       <ExtendedSwitch

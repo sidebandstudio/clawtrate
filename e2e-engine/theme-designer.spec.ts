@@ -640,9 +640,8 @@ test("a wallpaper stays on the device, travels only in an export and comes back 
     photo: expect.stringMatching(/^data:image\/png;base64,/),
   });
   expect(file).not.toHaveProperty("wallpaper");
-  await settings.getByRole("button", { name: "Add theme" }).click();
-  const dialog = page.getByRole("dialog", { name: "Add theme" });
-  await dialog.getByRole("button", { name: "Import JSON" }).click();
+  await settings.getByRole("button", { name: "Import theme" }).click();
+  const dialog = page.getByRole("dialog", { name: "Import theme" });
   const json = dialog.getByRole("textbox", { name: "Theme JSON" });
   const apply = dialog.getByRole("button", { name: "Import and apply" });
   await json.fill(JSON.stringify({ ...file, photo: "data:image/png;base64,AAAA" }));
