@@ -1,15 +1,9 @@
 // Settings › Appearance: light, dark or the system's, a gallery of themes, and your messages' fill.
 // Everything applies at once and is kept on this device.
 
+import { Segments } from "./Segments.tsx";
 import { MOVING_LINES } from "./moving.ts";
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { haptic } from "../haptics.ts";
 import {
@@ -51,63 +45,6 @@ const MODE_ICONS: Record<ModeChoice, ReactNode> = {
   light: <SunIcon />,
   dark: <MoonIcon />,
 };
-
-/** Choices side by side, one of them on: arrows move between them, as in any radio group. */
-function Segments<T extends string>({
-  label,
-  choices,
-  value,
-  onChoose,
-  className,
-}: {
-  label: string;
-  choices: ReadonlyArray<{ id: T; name: string; mark?: ReactNode }>;
-  value: T;
-  onChoose: (id: T) => void;
-  className?: string;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const onKey = (event: KeyboardEvent) => {
-    const at = choices.findIndex((choice) => choice.id === value);
-    const last = choices.length - 1;
-    const to = {
-      ArrowRight: at === last ? 0 : at + 1,
-      ArrowDown: at === last ? 0 : at + 1,
-      ArrowLeft: at === 0 ? last : at - 1,
-      ArrowUp: at === 0 ? last : at - 1,
-      Home: 0,
-      End: last,
-    }[event.key];
-    if (to === undefined) return;
-    event.preventDefault();
-    onChoose(choices[to]!.id);
-    ref.current?.querySelectorAll<HTMLElement>('[role="radio"]')[to]?.focus();
-  };
-  return (
-    <div
-      className={className ? `ap-segments ${className}` : "ap-segments"}
-      role="radiogroup"
-      aria-label={label}
-      ref={ref}
-      onKeyDown={onKey}
-    >
-      {choices.map((choice) => (
-        <button
-          key={choice.id}
-          type="button"
-          role="radio"
-          aria-checked={choice.id === value}
-          aria-label={choice.name}
-          tabIndex={choice.id === value ? 0 : -1}
-          onClick={() => onChoose(choice.id)}
-        >
-          {choice.mark}
-          <span aria-hidden="true">{choice.name}</span>
-        </button>
-      ))}
-    </div>
-  );
-}
 
 /**
  * What a card's "…" menu and the dialog report: the words to show, and Undo when it applies.

@@ -181,8 +181,27 @@ export function domElements(document: Document): ShownElements<Element> {
       while (part.parentElement && INLINE.has(style(part).display)) part = part.parentElement;
       return part;
     },
-    box(element, hug) {
+    box(element, hug, pseudo) {
       if (!shown(element)) return null;
+      // A list marker occupies the gutter beside the first line. Ringing the
+      // whole item would light even paragraphs that use a different ink.
+      if (
+        pseudo === "marker" &&
+        element.parentElement &&
+        style(element).listStylePosition === "outside"
+      ) {
+        const { left, right, top } = element.getBoundingClientRect();
+        const item = style(element);
+        const list = style(element.parentElement);
+        const rtl = item.direction === "rtl";
+        const width =
+          parseFloat(rtl ? list.paddingRight : list.paddingLeft) ||
+          parseFloat(rtl ? list.marginRight : list.marginLeft) ||
+          0;
+        const x = rtl ? right : left - width;
+        const height = parseFloat(item.lineHeight) || parseFloat(item.fontSize);
+        return clipped(element, { left: x, right: x + width, top, bottom: top + height });
+      }
       // A filled field's value is drawn inside the field: its ring is the field.
       if (!hug || element instanceof view.SVGElement || filledField(element))
         return clipped(element, element.getBoundingClientRect());
@@ -241,7 +260,13 @@ export function domElements(document: Document): ShownElements<Element> {
           return false;
         }
       }
-      if (pseudo === "marker") return style(element).display === "list-item";
+      if (pseudo === "marker") {
+        const item = style(element);
+        if (item.display !== "list-item") return false;
+        // Explicit content replaces the list style, including a suppressed or empty marker.
+        if (own.content === "normal") return item.listStyleType !== "none";
+        return own.content !== "none" && !/^"\s*"$/.test(own.content);
+      }
       if (pseudo === "first-line" || pseudo === "first-letter") return true;
       return own.content !== "none" && own.content !== "normal" && own.display !== "none";
     },

@@ -1,14 +1,15 @@
 // The gallery's themes: each one a light and a dark palette. Clawtrate is the app's own colours,
 // which the stylesheet already holds; every other theme is painted over them.
 
-import { oklch, paletteFrom, type Mode, type Palette } from "./colour.ts";
+import { oklch, paletteFrom, type Mode } from "./colour.ts";
+import type { ThemePalette } from "./theme-overrides.ts";
 import type { ThemeSettings } from "./theme-settings.ts";
 
 export type Theme = ThemeSettings & {
   id: string;
   name: string;
-  light: Palette;
-  dark: Palette;
+  light: ThemePalette;
+  dark: ThemePalette;
   /** Made or imported on this device, not one of the gallery's own. */
   saved?: true;
   /** Made by the theme designer here, which refines it rather than starting a new one. */
