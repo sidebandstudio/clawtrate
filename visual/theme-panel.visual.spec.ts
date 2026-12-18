@@ -800,6 +800,45 @@ for (const size of [WIDE, PHONE]) {
       await shortcut(page);
       return panel(page);
     };
+    for (const id of ["clawtrate", "iris"]) {
+      test(`#3459: Simple follows edits and Reset on a copy of ${id}`, async ({ page }) => {
+        const editor = await openTheme(page, id);
+        const chips = editor.locator(".tc-chips span");
+        const heading = editor.getByText("Worked out from these:", { exact: true });
+        const iris = id === "iris";
+        const names = iris ? [] : ["Cards and menus", "Muted text", "Your messages"];
+        const advanced = () => editor.getByRole("radio", { name: "Advanced" }).click();
+        const simple = () => editor.getByRole("radio", { name: "Simple" }).click();
+        const check = async (labels: string[], count: number) => {
+          await expect(chips).toHaveText(labels);
+          await expect(heading).toHaveCount(labels.length ? 1 : 0);
+          await expect(editor.getByText(`${count} more colors are set in Advanced.`)).toBeVisible();
+        };
+        await check(names, iris ? 5 : 2);
+        await advanced();
+        await editor.getByRole("searchbox").fill("Muted text");
+        const row = editor.locator('[data-color="--text-muted"]');
+        const reset = row.getByRole("button", { name: "Reset Muted text" });
+        if (iris) await reset.click();
+        await expect(row.locator("p").first()).toHaveText("From Background + Accent");
+        await simple();
+        await check(iris ? ["Muted text"] : names, iris ? 4 : 2);
+        await advanced();
+        await row.getByLabel("Muted text color").fill("#375293");
+        await expect(row.locator("p").first()).toHaveText(
+          "Set here · was from Background + Accent",
+        );
+        await simple();
+        await check(
+          names.filter((name) => name !== "Muted text"),
+          iris ? 5 : 3,
+        );
+        await advanced();
+        await reset.click();
+        await simple();
+        await check(iris ? ["Muted text"] : names, iris ? 4 : 2);
+      });
+    }
     test("#3438: Iris resets Muted text first to its own value then to Background + Accent", async ({
       page,
     }) => {
@@ -867,13 +906,13 @@ for (const size of [WIDE, PHONE]) {
         (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim(),
         key,
       );
-    test("#3438: Simple shows two rows of three swatch bars and preserves added colors across an accent edit", async ({
+    test("#3438: Simple shows three swatch bars per full row and preserves added colors across an accent edit", async ({
       page,
     }) => {
       const editor = panel(page);
       const chips = editor.locator(".tc-chips span");
       await expect(editor.getByText("Worked out from these:", { exact: true })).toBeVisible();
-      await expect(chips).toHaveCount(6);
+      await expect(chips).toHaveCount(5);
       await expect(chips.first().locator("i")).toHaveCSS("height", "16px");
       await expect(chips.first().locator("i")).toHaveCSS("border-radius", "4px");
       const tops = await chips.evaluateAll((cells) =>
@@ -891,7 +930,7 @@ for (const size of [WIDE, PHONE]) {
         }),
       );
       expect(tops).not.toContain(null);
-      expect(tops).toEqual([tops[0], tops[0], tops[0], tops[3], tops[3], tops[3]]);
+      expect(tops).toEqual([tops[0], tops[0], tops[0], tops[3], tops[3]]);
       expect(tops[3]).toBeGreaterThan(tops[0]!);
       expect(
         await editor.locator(".ap-name").evaluate((label) => {
@@ -908,7 +947,6 @@ for (const size of [WIDE, PHONE]) {
         "Text",
         "Muted text",
         "Your messages",
-        "Border",
       ]);
       await expect(editor.getByText(/set in Advanced/)).toHaveCount(0);
       await editor.getByLabel("Accent color").fill("#bbddff");

@@ -22,6 +22,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -31,6 +32,7 @@ import {
 } from "react";
 import { useBridge } from "./bridge.tsx";
 import { NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
+import { rowAtEdge } from "./reading-line.ts";
 import { copyText } from "./clipboard.ts";
 import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
@@ -83,18 +85,47 @@ type MessageEnv = {
 };
 
 const MessageContext = createContext<MessageEnv | null>(null);
+// The toolbar and the speaker's name do not depend on the stream of text in this chat.
+// Only quotes and the open thread need the whole transcript.
+type MessageControls = Omit<MessageEnv, "transcript" | "connected"> & {
+  reactions: Transcript["reactions"];
+};
+const ControlsContext = createContext<MessageControls | null>(null);
+const RepliesContext = createContext<ReadonlyMap<string, Replies> | null>(null);
 
 export function MessageProvider({ env, children }: { env: MessageEnv; children: ReactNode }) {
-  return <MessageContext.Provider value={env}>{children}</MessageContext.Provider>;
+  const {
+    taskKey,
+    botName,
+    canWrite,
+    openThread,
+    announce,
+    transcript: { reactions },
+  } = env;
+  const controls = useMemo(
+    () => ({ taskKey, botName, canWrite, openThread, announce, reactions }),
+    [taskKey, botName, canWrite, openThread, announce, reactions],
+  );
+  // Most chats have no threads. Leave their links asleep as each token arrives.
+  const threads = threadsOf(env.transcript);
+  return (
+    <MessageContext.Provider value={env}>
+      <ControlsContext.Provider value={controls}>
+        <RepliesContext.Provider value={threads.size ? threads : null}>
+          {children}
+        </RepliesContext.Provider>
+      </ControlsContext.Provider>
+    </MessageContext.Provider>
+  );
 }
 
 const useMessages = () => useContext(MessageContext);
 
 /** The task a message is drawn in, and what may be done there; null outside a transcript. */
-export const useMessageEnv = useMessages;
+export const useMessageEnv = () => useContext(ControlsContext);
 
 /** The conversation's one polite live region, where a message is drawn in one; else null. */
-export const useConversationAnnounce = () => useContext(MessageContext)?.announce ?? null;
+export const useConversationAnnounce = () => useMessageEnv()?.announce ?? null;
 
 /**
  * A bubble with what can be done with it: its reactions under it, its replies link, and react,
@@ -198,6 +229,25 @@ const meets = (area: Area, other: Area, by = 0) =>
   area.right + by > other.left &&
   area.left - by < other.right;
 
+// Include a view on either side for controls outside their message's box.
+// Reading a rectangle for every button in the chat forces even offscreen
+// messages to lay out as the pointer passes over each reply.
+function* nearMessages(scroller: HTMLElement, shown: Area, selector: string) {
+  const column = scroller.querySelector(".transcript-inner");
+  if (!column) {
+    yield* scroller.querySelectorAll(selector);
+    return;
+  }
+  const extra = Math.max(TOUCH_REACH, shown.bottom - shown.top);
+  const rows = column.children;
+  for (let i = rowAtEdge(rows, shown.top - extra); i < rows.length; i++) {
+    const row = rows[i]!;
+    if (row.getBoundingClientRect().top > shown.bottom + extra) break;
+    if (row.matches(selector)) yield row;
+    yield* row.querySelectorAll(selector);
+  }
+}
+
 /**
  * What takes a touch where a transcript shows while a bar shows, the bar's own buttons apart: the
  * touch area of each control there that takes the pointer, and what is drawn over the transcript:
@@ -206,7 +256,9 @@ const meets = (area: Area, other: Area, by = 0) =>
 function takenIn(scroller: HTMLElement, shown: Area, toolbar: HTMLElement): Area[] {
   const conversation = scroller.closest(".conversation") ?? scroller;
   const taken: Area[] = [];
-  for (const each of conversation.querySelectorAll(`${CONTROLS}, iframe`)) {
+  const selector = `${CONTROLS}, iframe`;
+  const outside = conversation.querySelectorAll(`:is(${selector}):not(.transcript *)`);
+  for (const each of [...outside, ...nearMessages(scroller, shown, selector)]) {
     if (toolbar.contains(each) || each.closest("details:not([open]) > :not(summary)")) continue;
     const box = each.getBoundingClientRect();
     // Only a control whose touch area can reach where the transcript shows has its style read.
@@ -295,12 +347,13 @@ export function MessageActions({
 }) {
   const turnRef = unitRef;
   const role = message.role;
-  const env = useMessages();
+  const env = useMessageEnv();
   const reads = useWholeReadsContext();
   const bridge = useBridge();
   const [menu, setMenu] = useState<null | "react" | "more">(null);
   const [place, setPlace] = useState<Placement | null>(null);
   const [held, setHeld] = useState(false);
+  const [hovered, setHovered] = useState(false);
   /** A finger opened the bar, which keeps its buttons where a touch reaches them. */
   const touched = useRef(false);
   const bar = useRef<HTMLDivElement>(null);
@@ -358,7 +411,7 @@ export function MessageActions({
         : [];
     const blocked = [...controls];
     if (role !== "user" && scroller && shown) {
-      for (const each of scroller.querySelectorAll(".msg > .bubble, .bot-files")) {
+      for (const each of nearMessages(scroller, shown, ".msg > .bubble, .bot-files")) {
         const bounds = each.getBoundingClientRect();
         if (!meets(bounds, shown)) continue;
         if (each === bubble && words.length) {
@@ -415,8 +468,8 @@ export function MessageActions({
     );
   }, [turnRef, role]);
 
-  // What places the bar again, below, asks for one placement in the next frame, however many of
-  // them ask in this one: each placement walks every control in the conversation.
+  // Placing the bar measures nearby controls. Coalesce requests from the
+  // observers below so they measure those controls just once per frame.
   const frame = useRef<number | null>(null);
   const placeSoon = useCallback(() => {
     if (frame.current !== null) return;
@@ -436,7 +489,9 @@ export function MessageActions({
   // A bar is placed again while it shows when its width changes, as when write access comes or
   // goes, and when its message's size does, as when reactions come under the bubble. It shows
   // while the stylesheet lets it take the pointer.
+  const showing = hovered || inside || held || menu !== null;
   useEffect(() => {
+    if (!showing) return;
     const toolbar = bar.current;
     const turn = turnRef.current;
     if (!toolbar) return;
@@ -446,7 +501,7 @@ export function MessageActions({
     observer.observe(toolbar);
     if (turn) observer.observe(turn);
     return () => observer.disconnect();
-  }, [turnRef, placeSoon]);
+  }, [showing, turnRef, placeSoon]);
 
   // A finger's bar is placed again when what is drawn over the transcript comes, goes or changes
   // size: Jump to latest when a reply comes, and the status strip, which widens the transcript's
@@ -489,8 +544,10 @@ export function MessageActions({
     const hovering = (event: PointerEvent) =>
       event.pointerType === "mouse" || (event.pointerType === "pen" && event.buttons === 0);
     const onEnter = (event: PointerEvent) => {
+      if (!hovering(event)) return;
       measure();
-      if (hovering(event)) turn.dataset.hover = "true";
+      turn.dataset.hover = "true";
+      setHovered(true);
     };
     // A tap takes the hover away; the mouse moving on over the message brings it back.
     const onHover = (event: PointerEvent) => {
@@ -498,7 +555,9 @@ export function MessageActions({
     };
     // A finger lifting is no mouse leaving: a mouse still over the message keeps the actions.
     const onLeave = (event: PointerEvent) => {
-      if (event.pointerType !== "touch") delete turn.dataset.hover;
+      if (event.pointerType === "touch") return;
+      delete turn.dataset.hover;
+      setHovered(false);
     };
     turn.addEventListener("pointerenter", onEnter);
     turn.addEventListener("pointermove", onHover);
@@ -515,10 +574,13 @@ export function MessageActions({
       if (timer) clearTimeout(timer);
       timer = null;
     };
+    // Holding a reading line across a reflow can round the scroll offset by
+    // a fraction of a pixel without the message moving under the finger.
+    const moved = () => Math.abs(turn.getBoundingClientRect().top - start.top) >= 1;
     const open = () => {
       stop();
       // The transcript can scroll before its scroll event comes: a message that moved opens nothing.
-      if (turn.getBoundingClientRect().top !== start.top) return;
+      if (moved()) return;
       touched.current = true;
       measure();
       setHeld(true);
@@ -544,7 +606,7 @@ export function MessageActions({
     };
     // The message moving under the finger, as when the transcript scrolls, ends the wait.
     const onScroll = () => {
-      if (turn.getBoundingClientRect().top !== start.top) stop();
+      if (moved()) stop();
     };
     // Chromium's own long press, its contextmenu, can come while this one waits: it opens the
     // actions at once, and Chromium's menu, which would cover them, stays shut. A right-click
@@ -558,6 +620,7 @@ export function MessageActions({
     const onDown = (event: PointerEvent) => {
       if (event.pointerType !== "touch") return;
       delete turn.dataset.hover;
+      setHovered(false);
       // A second finger is no touch and hold, nor the start of one.
       if (owner !== null || !event.isPrimary) return;
       if ((event.target as Element).closest(".msg-actions, button, a, summary")) return;
@@ -625,9 +688,7 @@ export function MessageActions({
     onSelect: () => {
       setMenu(null);
       reactRef.current?.focus();
-      const mine = env.transcript.reactions?.[messageId]?.some(
-        (each) => each.emoji === emoji && each.mine,
-      );
+      const mine = env.reactions?.[messageId]?.some((each) => each.emoji === emoji && each.mine);
       void bridge
         .invoke({ type: "setReaction", key: env.taskKey, messageId, emoji, remove: mine === true })
         .then(
@@ -744,13 +805,13 @@ export function MessageActions({
 
 /** The reactions on a message, as small emoji badges under it. */
 function Reactions({ message, inside }: { message: MessageRef; inside: boolean }) {
-  const env = useMessages();
+  const env = useMessageEnv();
   const bridge = useBridge();
   if (!env) return null;
   const messageId = message.messageId;
   // A draft's card shows its discard reaction as its state, not as a badge; only where it draws.
   const card = drawsDraftCard(message);
-  const list = (env.transcript.reactions?.[messageId] ?? []).filter(
+  const list = (env.reactions?.[messageId] ?? []).filter(
     (reaction) => reaction.emoji !== DRAFT_DISCARD_EMOJI || !card,
   );
   if (list.length === 0) return null;
@@ -812,28 +873,48 @@ function Reactions({ message, inside }: { message: MessageRef; inside: boolean }
 const accepted = (message: OutgoingMessage) =>
   message.status === "sent" || message.status === "unconfirmed";
 
-/**
- * The replies to a message, in the order they were written: the rows history marks as replies to
- * it, and yours on their way. A bot's turn of several rows joins only by the bubbles whose own row
- * names the message. Only what the gateway has counts as a reply (`count`).
- */
-export function repliesTo(transcript: Transcript, messageId: string) {
-  const hidden = saidErrorRows(transcript);
+type Replies = {
   // Each with its cut mark (#1257): a reply drawn in part says so in the thread too.
-  const history: Array<{
+  history: Array<{
     key: string;
     role: "user" | "assistant";
     text: string;
     cut?: CutRef | undefined;
-  }> = [];
+  }>;
+  pending: OutgoingMessage[];
+  count: number;
+};
+
+// All the links under messages and the open thread read the same immutable snapshot.
+// Index it once, without keeping a chat alive after it closes.
+const repliesByTranscript = new WeakMap<Transcript, Map<string, Replies>>();
+
+function threadsOf(transcript: Transcript) {
+  const cached = repliesByTranscript.get(transcript);
+  if (cached) return cached;
+  const threads = new Map<string, Replies>();
+  const thread = (id: string) => {
+    let replies = threads.get(id);
+    if (!replies) {
+      replies = { history: [], pending: [], count: 0 };
+      threads.set(id, replies);
+    }
+    return replies;
+  };
+  const hidden = saidErrorRows(transcript);
   for (const item of transcript.items) {
     if (hidden.has(item.id)) continue;
-    if (item.role === "user" && item.replyTo?.id === messageId)
-      history.push({ key: item.id, role: "user", text: itemText(item), cut: userCut(item) });
+    if (item.role === "user" && item.replyTo)
+      thread(item.replyTo.id).history.push({
+        key: item.id,
+        role: "user",
+        text: itemText(item),
+        cut: userCut(item),
+      });
     if (item.role !== "assistant") continue;
     item.blocks.forEach((block, index) => {
-      if (block.kind === "text" && block.replyToId === messageId)
-        history.push({
+      if (block.kind === "text" && block.replyToId != null)
+        thread(block.replyToId).history.push({
           key: `${item.id}:${index}`,
           role: "assistant",
           text: block.text,
@@ -841,13 +922,18 @@ export function repliesTo(transcript: Transcript, messageId: string) {
         });
     });
   }
-  const pending = transcript.outbox.filter(
-    (message) =>
-      message.replyToId === messageId &&
-      message.status !== "cancelled" &&
-      message.status !== "handled",
-  );
-  return { history, pending, count: history.length + pending.filter(accepted).length };
+  for (const message of transcript.outbox)
+    if (message.replyToId != null && message.status !== "cancelled" && message.status !== "handled")
+      thread(message.replyToId).pending.push(message);
+  for (const replies of threads.values())
+    replies.count = replies.history.length + replies.pending.filter(accepted).length;
+  repliesByTranscript.set(transcript, threads);
+  return threads;
+}
+
+/** In writing order, only the bubbles that name this message. Only accepted sends count. */
+export function repliesTo(transcript: Transcript, messageId: string): Replies {
+  return threadsOf(transcript).get(messageId) ?? { history: [], pending: [], count: 0 };
 }
 
 /** "1 reply", "3 replies". */
@@ -914,10 +1000,9 @@ export function QuestionQuote({ item }: { item: TranscriptItem }) {
 
 /** Under a message that has replies: how many, opening its thread. */
 function RepliesLink({ message, inside }: { message: MessageRef; inside: boolean }) {
-  const env = useMessages();
-  if (!env) return null;
-  const { count } = repliesTo(env.transcript, message.messageId);
-  if (count === 0) return null;
+  const env = useMessageEnv();
+  const count = useContext(RepliesContext)?.get(message.messageId)?.count;
+  if (!env || !count) return null;
   const messageId = message.messageId;
   return (
     <button

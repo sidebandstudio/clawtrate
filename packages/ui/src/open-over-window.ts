@@ -7,6 +7,15 @@ export const OPEN_OVER_WINDOW = [
   "[data-covers-window]",
 ].join(", ");
 
+// A removed popover may already be closed when the observer runs.
+const COVER = `${OPEN_OVER_WINDOW}, [popover]`;
+function includesCover(nodes: NodeList): boolean {
+  for (const node of nodes) {
+    if (node instanceof Element && (node.matches(COVER) || node.querySelector(COVER))) return true;
+  }
+  return false;
+}
+
 function anythingOpen(doc: Document): boolean {
   if (doc.querySelector(OPEN_OVER_WINDOW)) return true;
   return [...doc.querySelectorAll("[popover]")].some((el) => {
@@ -27,7 +36,20 @@ function anythingOpen(doc: Document): boolean {
 export function watchOpenOverWindow(doc: Document): () => void {
   const root = doc.documentElement;
   const update = () => root.toggleAttribute("data-covered", anythingOpen(doc));
-  const observer = new MutationObserver(update);
+  const observer = new MutationObserver((changes) => {
+    // Ordinary message and document inserts should cost only the new nodes.
+    // While covered, only a removal or attribute change can uncover the window.
+    const covered = root.hasAttribute("data-covered");
+    for (const change of changes) {
+      if (
+        change.type === "attributes" ||
+        includesCover(covered ? change.removedNodes : change.addedNodes)
+      ) {
+        update();
+        return;
+      }
+    }
+  });
   observer.observe(doc, {
     subtree: true,
     childList: true,

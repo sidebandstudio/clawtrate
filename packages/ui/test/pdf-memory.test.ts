@@ -10,7 +10,7 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { ARTIFACT_WORDS, contentDigest } from "../src/work/artifact.ts";
-import { canvasSize, readText, releasePage } from "../src/work/pdf.ts";
+import { canvasSize, drawText, readText, releasePage } from "../src/work/pdf.ts";
 import { drawAfter, drawBudget, drawStart, pageLayout } from "../src/work/pdf-view.ts";
 import { keepPage, keepPlace, keptPage } from "../src/work/read-places.ts";
 
@@ -121,6 +121,17 @@ describe("#1370 F-307: the drawn pages share one budget", () => {
 });
 
 describe("#1370 F-307: a page's text is read in a stream, with limits", () => {
+  it("#3463: an unreadable page rejects its text task without throwing into the next frame", async () => {
+    const page = {
+      getViewport() {
+        throw new Error("No viewport");
+      },
+    } as unknown as Parameters<typeof drawText>[0];
+    const task = drawText(page, {} as HTMLElement, 600);
+    await expect(task.done).rejects.toThrow("No viewport");
+    task.cancel();
+  });
+
   it("F-307: it asks for no marked content, and gives the whole text when it fits", async () => {
     const { page, seen } = textPage([[{ str: "Lake" }, { str: "loop" }], [{ str: "ridge" }]]);
     const text = await readText(page).done;
