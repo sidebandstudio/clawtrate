@@ -438,6 +438,39 @@ test("#3471: ⌘↵ during a dictation is Done: nothing is sent, the words land,
   await expect.poll(() => sentMessages(page)).toEqual([`Draft ${HEARD}`]);
 });
 
+test("#3471: ⌘. during a dictation stops the bot's run and leaves the dictation as it is", async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await page.goto(`/?scene=run-working&${OTTO_DISK}&panel=closed&speech=words&theme=dark`);
+  await page.locator(".app").waitFor();
+  await page.clock.pauseAt(NOW.getTime() + 1_000);
+  await expect(page.getByRole("button", { name: "Stop Otto" })).toBeVisible();
+  const stops = () =>
+    page.evaluate(
+      () =>
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.filter(
+          (command) => command.type === "stopRun",
+        ).length,
+    );
+  await mic(page).click();
+  await run(page, 120 + 2 * 700 + 100);
+  await expect(words(page)).toHaveText("Clear the transcode cache");
+  await expect(done(page)).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+.");
+  await expect.poll(stops).toBe(1);
+  // The dictation goes on: the bar, its words and the microphone are as they were.
+  await expect(bar(page)).toHaveAttribute("data-phase", "listening");
+  await expect(words(page)).toHaveText("Clear the transcode cache");
+  expect(await scripted(page)).toMatchObject({ finishes: 0, cancels: 0, microphoneOn: true });
+  await run(page, 700);
+  await expect(words(page)).toHaveText(HEARD);
+  await done(page).click();
+  await run(page, SETTLE_MS);
+  await expect(field(page)).toHaveValue(SAID);
+  expect(await stops()).toBe(1);
+});
+
 for (const key of ["Enter", "ControlOrMeta+Enter"])
   test(`#3471: ${key.replace("ControlOrMeta+", "⌘")} while Done waits sends nothing, and the words go in once`, async ({
     page,

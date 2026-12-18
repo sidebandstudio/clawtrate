@@ -1203,12 +1203,19 @@ export function Composer({
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (!command(event) || event.defaultPrevented) return;
-      // While the bar is up, ⌘↵ is Done: the words land, and a second press sends.
+      // While the bar is up, ⌘. still stops the run and leaves the dictation as it is, and ⌘↵ is
+      // Done: the words land, and a second press sends.
       if (dictationOpen) {
-        if (event.key !== "Enter" || event.shiftKey || event.altKey) return;
         if (!reachable(doneRef.current)) return;
-        event.preventDefault();
-        dictation?.done();
+        if (event.key === "." && !event.shiftKey) {
+          if (view.stoppable) {
+            event.preventDefault();
+            stop(view.stoppable);
+          }
+        } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
+          event.preventDefault();
+          dictation?.done();
+        }
         return;
       }
       if (!reachable(focusRef.current)) return;
