@@ -1,8 +1,8 @@
 // Speech on the device: what a host offers the composer's Dictate (the bridge's `speech`). The
 // microphone and the recognizer are the device's own; the engine and the bot receive nothing from
 // it. A host with no on-device recognition offers no source, and the composer shows no microphone.
-// The scripted source below stands in for a real one in the tests, the web preview and the fixture
-// mode: no check ever runs a real recognizer or asks the system for the microphone.
+// The scripted source below stands in for a real one in the tests and the fixture mode: no check
+// ever runs a real recognizer or asks the system for the microphone.
 
 /** What the system was asked for and refused. */
 export type SpeechAccess = "microphone" | "speech";

@@ -144,7 +144,7 @@ export function elapsed(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-/** The words of the line under the composer. */
+/** Every word Dictate shows: the button, the bar and the line under the composer. */
 export const DICTATION_WORDS = {
   dictate: "Dictate",
   discard: "Discard",
