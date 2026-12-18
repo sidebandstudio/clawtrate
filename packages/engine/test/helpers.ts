@@ -4,8 +4,9 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
-/** Messages kept no brief before migration 58. Each earlier record builds on this one. */
-export const BEFORE_PUBLISHED_BRIEFS = "ALTER TABLE messages DROP COLUMN brief_json;";
+/** Messages kept no brief, nor runs what they were handed, before the brief's migration. */
+export const BEFORE_PUBLISHED_BRIEFS =
+  "ALTER TABLE messages DROP COLUMN brief_json; DROP TABLE brief_handoffs;";
 /** Routines had no purpose, reads or delivery before migration 57. */
 export const BEFORE_BRIEFS = `${BEFORE_PUBLISHED_BRIEFS} ALTER TABLE check_ins DROP COLUMN purpose; ALTER TABLE check_ins DROP COLUMN reads_json; ALTER TABLE check_ins DROP COLUMN deliver_json;`;
 /** A record from the release before the last migration: undoes that migration alone. */

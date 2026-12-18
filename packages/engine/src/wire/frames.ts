@@ -155,16 +155,23 @@ export interface BriefItem {
   actions?: BriefAction[];
 }
 
+/** How many entries of one kind a brief's run was handed, of how many the record held then. */
+export interface BriefCount {
+  handed: number;
+  total: number;
+}
+
 /**
- * What the brief read, counted by the engine from its record when it was published: since when,
- * how many bots, and for each kind its routine reads, how many entries there were.
+ * What the brief read: what the engine handed its run as the run's turn started, counted from the
+ * record then, never from the bot's words. Since when, how many bots were behind what it was
+ * handed, and for each kind its routine reads, how many entries it was handed of how many.
  */
 export interface BriefSummary {
   since: number;
   bots: number;
-  overnight?: number;
-  questions?: number;
-  tasks?: number;
+  overnight?: BriefCount;
+  questions?: BriefCount;
+  tasks?: BriefCount;
 }
 
 /**

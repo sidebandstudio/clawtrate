@@ -36,7 +36,7 @@ import type {
 } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
-import { briefRunText, type BriefMaterial } from "../briefs/state.ts";
+import { briefRunText, handBrief } from "../briefs/state.ts";
 import { missingFolderLine } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
 import {
@@ -1591,19 +1591,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
       const lateHandoff =
         late.length === 0 ? undefined : lateRepliesHandoff(record, { replies: late, timeZone });
-      // A brief routine's run is told what its brief may read, as the record holds it now.
-      const briefRead =
+      // A brief routine's run is handed what its brief may read, as the record holds it now, and
+      // told it: the hand-off is kept for the turn first, and what it is told is what was kept.
+      const briefRoutine =
         message.checkInId === null
           ? undefined
-          : record.readers()["brief.material"]?.({
-              botId: task.botId,
-              taskId: task.id,
-              turnId: turn.id,
-            });
-      const briefRoutine =
-        briefRead !== undefined && "value" in briefRead
-          ? briefRunText(briefRead.value as BriefMaterial)
-          : undefined;
+          : handBrief(record, { botId: task.botId, taskId: task.id, turnId: turn.id }, (payload) =>
+              mustCommit(turn.taskId, `${turn.prefix}:brief`, "brief.hand", payload),
+            );
       const started =
         task.startedBy?.botId === task.botId
           ? record.view((state) => state.handoffTo(turn.id))
@@ -1621,7 +1616,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         assignment,
         brief?.handoff,
         lateHandoff,
-        briefRoutine,
+        briefRoutine && briefRunText(briefRoutine),
         note?.context,
       ].filter((part) => part);
       await held.session.startTurn({

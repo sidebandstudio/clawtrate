@@ -1,26 +1,28 @@
-// `brief.publish`: the engine's own command, never in the scope table, that `publish_brief`
-// commits for the bot its token stands for. Every source is checked here, in the commit that
-// stores the brief, so nothing is stored that the record does not hold at that moment.
+// The engine's own commands for a brief, never in the scope table. `brief.hand` keeps what a brief
+// routine's run is handed as its turn starts; `brief.publish`, which `publish_brief` commits for
+// the bot its token stands for, stores the brief. Every source is checked there, in the commit
+// that stores it: one the run was handed, still held, and still one the brief may read.
 import { isClosedTo } from "../bots/bot.ts";
 import type { Decider, Payload, StateView } from "../types.ts";
 import {
   BRIEF_SECTIONS,
+  MAX_BRIEF_LISTED,
   NOT_A_BRIEF_RUN,
   oneLine,
+  sourceKey,
+  type BriefHandoff,
   type Brief,
   type BriefAction,
+  type BriefCount,
   type BriefItem,
   type BriefSection,
   type BriefSource,
   type BriefSummary,
+  type HandedSource,
 } from "./state.ts";
 
 /** What a row gives for a source, as the tool passes it on. */
-export interface GivenSource {
-  kind: "task" | "message" | "request" | "file";
-  id: string;
-  turnId?: string;
-}
+export type GivenSource = HandedSource;
 
 /** A row as the tool passes it on. */
 export interface GivenItem {
@@ -33,6 +35,16 @@ export const ALREADY_PUBLISHED = "This run has already published its brief.";
 export const NO_SOURCE = "Every row of a brief needs at least one source.";
 const ANSWER_ONLY_NEEDS_YOU = "Only a row of needs you answers a question.";
 const ANSWER_NAMES_SOURCE = "A row answers only a question it names as a source.";
+const ONLY_QUESTIONS = "Only a waiting question can be answered from a brief.";
+const WORDS: Record<GivenSource["kind"], string> = {
+  task: "task",
+  message: "message",
+  request: "question",
+  file: "file",
+};
+/** A source of a kind the brief reads that its run was not handed. */
+const NOT_HANDED = (given: GivenSource) =>
+  `The ${WORDS[given.kind]} ${given.id} was not handed to this run.`;
 const NOT_READ: Record<GivenSource["kind"], string> = {
   task: "This brief reads no tasks.",
   message: "This brief reads no messages: only overnight work has them.",
@@ -56,14 +68,24 @@ const READ_BY: Record<GivenSource["kind"], readonly string[]> = {
   file: ["overnight"],
 };
 
-/** The source `given` names, checked against the record for the brief of `briefBot`, or why not. */
+/** How a brief is checked: its bot, what its routine reads now, and what its run was handed. */
+interface Checking {
+  briefBot: string;
+  reads: ReadonlySet<string>;
+  handed: ReadonlySet<string>;
+}
+
+/**
+ * The source `given` names, or why not: of a kind the routine still reads, one its run was handed
+ * (by kind and id, and turn for a request), and still held and open to the brief's bot.
+ */
 function sourceOf(
   state: StateView,
-  briefBot: string,
-  reads: ReadonlySet<string>,
+  { briefBot, reads, handed }: Checking,
   given: GivenSource,
 ): BriefSource | string {
   if (!READ_BY[given.kind].some((kind) => reads.has(kind))) return NOT_READ[given.kind];
+  if (!handed.has(sourceKey(given))) return NOT_HANDED(given);
   const open = (taskId: string | undefined): { taskId: string; botId: string } | undefined => {
     const task = taskId === undefined ? undefined : state.task(taskId);
     const bot = task === undefined ? undefined : state.bot(task.botId);
@@ -101,8 +123,7 @@ function sourceOf(
 /** A row checked: its words, its sources and what it answers, or why it is refused. */
 function itemOf(
   state: StateView,
-  briefBot: string,
-  reads: ReadonlySet<string>,
+  checking: Checking,
   section: BriefSection,
   given: GivenItem,
 ): BriefItem | string {
@@ -111,7 +132,7 @@ function itemOf(
   if (given.sources.length === 0) return `${NO_SOURCE} “${text}” has none.`;
   const sources: BriefSource[] = [];
   for (const each of given.sources) {
-    const source = sourceOf(state, briefBot, reads, each);
+    const source = sourceOf(state, checking, each);
     if (typeof source === "string") return source;
     sources.push(source);
   }
@@ -119,6 +140,9 @@ function itemOf(
   if (answers.length > 0 && section !== "needsYou") return ANSWER_ONLY_NEEDS_YOU;
   const actions: BriefAction[] = [];
   for (const answer of answers) {
+    // An approval has no answer in a brief: only a question still waiting does.
+    const asked = state.request(answer.turnId, answer.id);
+    if (asked?.kind !== "question" || asked.status !== "open") return ONLY_QUESTIONS;
     const named = sources.find(
       (source) =>
         source.kind === "request" &&
@@ -144,19 +168,19 @@ const HEADINGS: Record<BriefSection, string> = {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** What a brief read, in words, from its summary alone. */
+/** "3 tasks", or "20 of 35 tasks" when the run was handed only some of them. */
+const counted = ({ handed, total }: BriefCount, one: string, many: string) =>
+  handed === total ? plural(total, one, many) : `${handed} of ${plural(total, one, many)}`;
+
+/** What a brief read, in words, from its summary alone: never more than its run was handed. */
 export function readLine(read: BriefSummary): string {
   const parts = [
-    read.overnight === undefined
-      ? undefined
-      : `${plural(read.overnight, "task", "tasks")} with work since the last brief`,
-    read.questions === undefined
-      ? undefined
-      : `${plural(read.questions, "question", "questions")} waiting on you`,
-    read.tasks === undefined
-      ? undefined
-      : `${plural(read.tasks, "task", "tasks")} whose last run failed`,
+    read.overnight && `${counted(read.overnight, "task", "tasks")} with work since the last brief`,
+    read.questions && `${counted(read.questions, "question", "questions")} waiting on you`,
+    read.tasks && `${counted(read.tasks, "task", "tasks")} that need you`,
   ].filter((part) => part !== undefined);
+  // A brief that reads only routines due: there is no source for them yet.
+  if (parts.length === 0) return "Read nothing: a brief can't read routines due yet.";
   return `Read the work of ${plural(read.bots, "bot", "bots")}: ${parts.join(", ")}.`;
 }
 
@@ -212,46 +236,106 @@ export function briefText(state: StateView, brief: Brief): string {
   return parts.join("\n\n");
 }
 
+const NOTHING = { events: [], effects: [] };
+const KINDS: readonly string[] = ["task", "message", "request", "file"];
+/** A run is handed at most this many sources: each kind's entries, a task's reply and files. */
+const MAX_HANDED = MAX_BRIEF_LISTED * (2 + 3) + 2 * MAX_BRIEF_LISTED;
+
+/** `value` as a hand-off's sources, or undefined when it is not one. */
+function handedOf(value: unknown): HandedSource[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_HANDED) return undefined;
+  const ok = value.every(
+    (each) =>
+      typeof each === "object" &&
+      each !== null &&
+      KINDS.includes((each as HandedSource).kind) &&
+      typeof (each as HandedSource).id === "string" &&
+      ((each as HandedSource).kind !== "request" ||
+        typeof (each as HandedSource).turnId === "string"),
+  );
+  return ok ? (value as HandedSource[]) : undefined;
+}
+
+/** The brief routine whose run the turn is now, of the task's bot, or undefined. */
+function runOf(state: StateView, turnId: string, botId?: string) {
+  const turn = state.turn(turnId);
+  if (turn?.status !== "running") return undefined;
+  const message = state.message(turn.messageId);
+  const checkIn = message?.checkInId == null ? undefined : state.checkIn(message.checkInId);
+  const task = state.task(turn.taskId);
+  if (checkIn?.purpose !== "brief" || task === undefined || checkIn.botId !== task.botId) {
+    return undefined;
+  }
+  if (botId !== undefined && botId !== task.botId) return undefined;
+  return { turn, checkIn };
+}
+
 export const BRIEF_DECIDERS: Record<string, Decider> = {
   /**
-   * `{ botId, taskId, title, sections, read }`: the brief of the brief routine's running turn of
-   * the task, stored as the bot's whole reply in that turn with its text and its `brief`. Refused
-   * for any other turn, a second brief in one run, and a row or source that does not check out.
+   * The runner's, as a brief routine's run starts: `{ turnId, checkInId, sources, read }`, the ids
+   * the run is handed and the counts, kept for that turn. The first one a turn is handed stays.
+   */
+  "brief.hand"(state, command) {
+    const { turnId, checkInId, read } = command.payload;
+    if (typeof turnId !== "string" || state.briefHandoff(turnId) !== undefined) return NOTHING;
+    const run = runOf(state, turnId);
+    const sources = handedOf(command.payload.sources);
+    if (run === undefined || run.checkIn.id !== checkInId) return { refused: NOT_A_BRIEF_RUN };
+    if (sources === undefined || typeof read !== "object" || read === null) {
+      return { refused: "Bad hand-off." };
+    }
+    const payload = { turnId, checkInId, sources, read };
+    return { events: [{ kind: "brief.handed", taskId: run.turn.taskId, payload }], effects: [] };
+  },
+
+  /**
+   * `{ botId, taskId, title, sections }`: the brief of the brief routine's running turn of the
+   * task, stored as the bot's whole reply in that turn with its text and its `brief`, its read
+   * summary the turn's hand-off's. Refused for a turn handed no brief, a second brief in one run,
+   * and a row or source that does not check out.
    */
   "brief.publish"(state, command, newId) {
-    const { botId, taskId, title, sections, read } = command.payload as Payload & {
+    const { botId, taskId, title, sections } = command.payload as Payload & {
       botId: string;
       taskId: string;
       title: string;
       sections: Record<BriefSection, GivenItem[]>;
-      read: BriefSummary;
     };
     const turn = state.runningTurn(taskId);
     if (turn === undefined) return { refused: "This task has no turn running." };
-    const message = state.message(turn.messageId);
-    const checkIn = message?.checkInId == null ? undefined : state.checkIn(message.checkInId);
-    if (
-      checkIn?.purpose !== "brief" ||
-      checkIn.botId !== botId ||
-      state.task(taskId)?.botId !== botId
-    ) {
+    // Only a turn handed a brief, still its routine's run, publishes: never one an edit since
+    // made a brief's.
+    const handoff: BriefHandoff | undefined = state.briefHandoff(turn.id);
+    const run = runOf(state, turn.id, botId);
+    if (handoff === undefined || run === undefined || run.checkIn.id !== handoff.checkInId) {
       return { refused: NOT_A_BRIEF_RUN };
     }
+    const { checkIn } = run;
     const messages = state.messages(taskId);
     if (messages.some((each) => each.turnId === turn.id && each.brief !== undefined)) {
       return { refused: ALREADY_PUBLISHED };
     }
-    const reads = new Set((checkIn.reads ?? []).map((each) => each.kind));
+    // What the routine reads now narrows what the run was handed; it never widens it.
+    const checking: Checking = {
+      briefBot: botId,
+      reads: new Set((checkIn.reads ?? []).map((each) => each.kind)),
+      handed: new Set(handoff.sources.map(sourceKey)),
+    };
     const checked = {} as Record<BriefSection, BriefItem[]>;
     for (const section of BRIEF_SECTIONS) {
       checked[section] = [];
       for (const given of sections[section] ?? []) {
-        const item = itemOf(state, botId, reads, section, given);
+        const item = itemOf(state, checking, section, given);
         if (typeof item === "string") return { refused: item };
         checked[section].push(item);
       }
     }
-    const brief: Brief = { checkInId: checkIn.id, title: oneLine(title), sections: checked, read };
+    const brief: Brief = {
+      checkInId: checkIn.id,
+      title: oneLine(title),
+      sections: checked,
+      read: handoff.read,
+    };
     if (brief.title === "") return { refused: "A brief needs a title." };
     const payload = {
       messageId: newId(),

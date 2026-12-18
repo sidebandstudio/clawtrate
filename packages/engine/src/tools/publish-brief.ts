@@ -5,7 +5,7 @@ import {
   MAX_BRIEF_ITEM_SOURCES,
   MAX_BRIEF_SECTION_ITEMS,
   MAX_BRIEF_TITLE_CHARS,
-  type BriefMaterial,
+  type Brief,
 } from "../briefs/state.ts";
 import type { GivenItem } from "../briefs/commands.ts";
 import { defineTool, refuse, runningTurn } from "./tool.ts";
@@ -59,7 +59,8 @@ export const publishBrief = defineTool({
     "names at least one source from that list, by its kind and id (and turn_id for a request); a " +
     "row or source that does not check out is refused with the reason, and nothing is stored. " +
     "A needs_you row may let the person answer a question it names as a source; never make up " +
-    "a decision. The engine counts what the brief read itself. The brief is stored as your " +
+    "a decision. Only what your run's list gives can be a source; the engine counts what the " +
+    "brief read from that list itself. The brief is stored as your " +
     "reply in this task, once a run: after it succeeds, end your turn without repeating it.",
   input: {
     title: z.string().min(1).max(MAX_BRIEF_TITLE_CHARS).describe("A short title of one line."),
@@ -69,10 +70,7 @@ export const publishBrief = defineTool({
   },
   run(input, context) {
     const { botId, taskId } = context;
-    const turnId = runningTurn(context);
-    const read = context.record.readers()["brief.material"]?.({ botId, taskId, turnId });
-    if (read === undefined || "refused" in read) return refuse(read?.refused ?? "Refused.");
-    const material = read.value as BriefMaterial;
+    runningTurn(context);
     const result = context.commit("brief.publish", {
       botId,
       taskId,
@@ -82,12 +80,12 @@ export const publishBrief = defineTool({
         today: given(input.today),
         overnight: given(input.overnight),
       },
-      read: material.read,
     });
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+    const brief = result.events[0]?.payload.brief as Brief;
     return {
       text: "Published the brief as your reply in this task. End your turn without repeating it.",
-      title: material.name,
+      title: brief.title,
     };
   },
 });

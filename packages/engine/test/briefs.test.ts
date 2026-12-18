@@ -159,7 +159,12 @@ async function engine() {
   };
 
   // Bo's work since the last brief: a reply and a file.
-  const build = await task("bo", "Fix the build.", [[{ type: "say", pieces: ["Fixed it."] }]], ended);
+  const build = await task(
+    "bo",
+    "Fix the build.",
+    [[{ type: "say", pieces: ["Fixed it."] }]],
+    ended,
+  );
   const said = record.snapshot(build).messages;
   const reply = said.find((each) => each.role === "bot")!;
   const asked = said.find((each) => each.role === "person")!;
@@ -206,7 +211,12 @@ async function engine() {
     ended,
   );
   // Cy's work, closed to Ada.
-  const secret = await task("cy", "Plan the party.", [[{ type: "say", pieces: ["Planned."] }]], ended);
+  const secret = await task(
+    "cy",
+    "Plan the party.",
+    [[{ type: "say", pieces: ["Planned."] }]],
+    ended,
+  );
 
   /** Runs routine `checkInId` now: its task, what it was told, and an MCP client of its session. */
   const run = async (checkInId: string) => {
@@ -338,8 +348,20 @@ describe("publish_brief", () => {
       ],
       questions_total: 1,
       tasks: expect.arrayContaining([
-        { bot: "Bo", title: expect.any(String), source: { kind: "task", id: approving }, why: "approval", prompt: "Merge the branch?" },
-        { bot: "Bo", title: expect.any(String), source: { kind: "task", id: failed }, why: "failed", failure: "The disk is full." },
+        {
+          bot: "Bo",
+          title: expect.any(String),
+          source: { kind: "task", id: approving },
+          why: "approval",
+          prompt: "Merge the branch?",
+        },
+        {
+          bot: "Bo",
+          title: expect.any(String),
+          source: { kind: "task", id: failed },
+          why: "failed",
+          failure: "The disk is full.",
+        },
       ]),
       tasks_total: 2,
     });
@@ -402,7 +424,12 @@ describe("publish_brief", () => {
               },
             ],
             actions: [
-              { kind: "answer", turnId: question.turnId, requestId: "deploy", taskId: e.ids.asking },
+              {
+                kind: "answer",
+                turnId: question.turnId,
+                requestId: "deploy",
+                taskId: e.ids.asking,
+              },
             ],
           },
           {
@@ -527,7 +554,12 @@ describe("publish_brief", () => {
   it("#3365: work that finishes after the run was handed its list changes neither what it may cite nor its summary", async () => {
     const e = await engine();
     const run = await e.brief([{ kind: "overnight" }]);
-    const later = await e.task("bo", "Sweep the porch.", [[{ type: "say", pieces: ["Swept."] }]], ended);
+    const later = await e.task(
+      "bo",
+      "Sweep the porch.",
+      [[{ type: "say", pieces: ["Swept."] }]],
+      ended,
+    );
     expect(await run.call(row({ kind: "task", id: later }))).toEqual({
       text: `The task ${later} was not handed to this run.`,
       error: true,
@@ -685,7 +717,10 @@ describe("publish_brief", () => {
     e.clock.advance(60_000);
     const passed = until(
       e.record,
-      (event) => event.kind === "turn.ended" && event.taskId === limited && event.payload.status === "finished",
+      (event) =>
+        event.kind === "turn.ended" &&
+        event.taskId === limited &&
+        event.payload.status === "finished",
     );
     expect(e.commit("turn.retry", { turnId: failedTurn }).receipt.error).toBeNull();
     await passed;
@@ -759,7 +794,11 @@ describe("publish_brief", () => {
     const request = { kind: "request", id: question.id, turn_id: question.turnId };
     const answers = [{ turn_id: question.turnId, id: question.id }];
     expect(
-      await run.call({ title: "Brief", ...EMPTY, today: [{ text: "Lunch at noon.", sources: [] }] }),
+      await run.call({
+        title: "Brief",
+        ...EMPTY,
+        today: [{ text: "Lunch at noon.", sources: [] }],
+      }),
     ).toEqual({
       text: "Every row of a brief needs at least one source. “Lunch at noon.” has none.",
       error: true,
