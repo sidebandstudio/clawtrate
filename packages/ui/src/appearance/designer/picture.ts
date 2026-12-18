@@ -1,4 +1,5 @@
 import type { MovingRead } from "../moving-read.ts";
+import { movingKindOf, pictureFrames } from "../moving.ts";
 import { ASK_IMAGE_CHARS, ASK_IMAGE_COUNT } from "@clawtrate/core";
 
 export const LIMIT_LINE = "Use up to four pictures. Remove one to add another.";
@@ -13,11 +14,38 @@ function checkPixels(width: number, height: number, maxPixels: number) {
     throw new Error("Choose a smaller image, up to 32 megapixels.");
 }
 
+/** A still GIF's or WebP's width and height, from its header; null when it has none to read. */
+function stillSize(bytes: Uint8Array, kind: "gif" | "webp"): [number, number] | null {
+  const word = (at: number) => bytes[at]! | (bytes[at + 1]! << 8);
+  if (kind === "gif") return bytes.length >= 10 ? [word(6), word(8)] : null;
+  if (bytes.length < 30) return null;
+  const chunk = String.fromCharCode(...bytes.subarray(12, 16));
+  if (chunk === "VP8X")
+    return [(word(24) | (bytes[26]! << 16)) + 1, (word(27) | (bytes[29]! << 16)) + 1];
+  if (chunk === "VP8 " && bytes[23] === 0x9d && bytes[24] === 0x01 && bytes[25] === 0x2a)
+    return [word(26) & 0x3fff, word(28) & 0x3fff];
+  if (chunk === "VP8L" && bytes[20] === 0x2f) {
+    const bits = (word(21) | (word(23) << 16)) >>> 0;
+    return [(bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1];
+  }
+  return null;
+}
+
 /** Check dimensions before asking the device to allocate a bitmap. */
 export function inspectPicture(bytes: ArrayBuffer, mime: string, maxPixels = 32_000_000) {
   const data = new DataView(bytes);
   const size = data.byteLength;
   if (!size) throw new Error(UNREADABLE);
+  // A GIF or WebP is read by what its bytes are, whatever type it claims, and is a picture only
+  // with one frame: a moving one is read as a moving wallpaper (`moving-read.ts`) or not at all.
+  const all = new Uint8Array(bytes);
+  const kind = movingKindOf(all.subarray(0, 16));
+  if (kind === "gif" || kind === "webp") {
+    const edges = pictureFrames(all, kind, 2) === 1 ? stillSize(all, kind) : null;
+    if (!edges) throw new Error(UNREADABLE);
+    checkPixels(edges[0], edges[1], maxPixels);
+    return `image/${kind}`;
+  }
   const type = mime || (data.getUint8(0) === 137 ? "image/png" : "image/jpeg");
   if (
     type === "image/png" &&

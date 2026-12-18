@@ -3,8 +3,9 @@
 // framing; each holds on one frame while Settings or a file in the whole window covers the chat,
 // the window is hidden, or less motion, more contrast or Motion Off is asked for, and plays again
 // after. A file over a limit is refused with its own line, and an exported theme says it carries a
-// still frame. Every check here waits on a mark (`data-playing`) and the video's own state, never
-// on a time. The media are made here from ffmpeg's gradients (visual/assets/moving/make.sh).
+// still frame. A GIF or WebP of one frame is an ordinary still picture (#3411). Every check here
+// waits on a mark (`data-playing`) and the video's own state, never on a time. The media are made
+// here from ffmpeg's gradients (visual/assets/moving/make.sh).
 import { test, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -53,13 +54,14 @@ async function install(page: Page, name: string, theme: Theme = "dark") {
   await setLocally(page);
 }
 
-async function setLocally(page: Page) {
+/** Set as the wallpaper and Settings closed; a moving one waited for until its loop plays. */
+async function setLocally(page: Page, moving = true) {
   await page.getByRole("button", { name: "Set wallpaper locally" }).click(READ);
   await expect(page.getByText("Saved My wallpaper on this device. No image was sent.")).toBeVisible(
     READ,
   );
   await escapeSettings(page);
-  await expect(wall(page)).toHaveAttribute("data-playing", "true", READ);
+  if (moving) await expect(wall(page)).toHaveAttribute("data-playing", "true", READ);
 }
 
 /** The video's own state: whether it is paused, and the moment it is at. */
@@ -600,6 +602,223 @@ test.describe("moving wallpaper behaviour", () => {
       await expect.poll(picture).toMatch(/^url\("data:image\//);
       await page.emulateMedia({ reducedMotion: "no-preference" });
       await expect.poll(picture).toMatch(/^url\("blob:/);
+    });
+
+  // A GIF or WebP of one frame is a picture like a PNG (#3411): its frames decide, never its
+  // name or the type it claims. Set, it neither moves nor holds.
+  const STILLS = [
+    ["still.gif", "still.gif", "image/gif"],
+    ["still.webp", "still.webp", "image/webp"],
+    ["still.gif", "still.png", "image/png"],
+    ["still.webp", "still.jpg", "image/jpeg"],
+  ] as const;
+  const stillFile = async (name: string, claims: string) => ({
+    mimeType: claims,
+    buffer: await (await import("node:fs/promises")).readFile(`${MEDIA}/${name}`),
+  });
+  /** Studio offers it as a picture: nothing about it says it moves or stays on this device. */
+  async function offeredStill(page: Page) {
+    const card = page.getByRole("region", { name: "Studio", exact: true });
+    await expect(card.locator(".td-reference img")).toBeVisible(READ);
+    await expect(card.getByText("Videos and animated pictures stay on this device.")).toHaveCount(
+      0,
+    );
+    await expect(card.getByText("Wallpaper preview", { exact: true })).toHaveCount(0);
+  }
+  /** The wallpaper as the page has it, read in one look. */
+  const drawn = (page: Page) =>
+    wall(page).evaluate((element) => ({
+      moving: element.getAttribute("data-motion-wallpaper"),
+      playing: element.getAttribute("data-playing"),
+      videos: element.querySelectorAll("video").length,
+      picture: element.querySelector("img")?.getAttribute("src")?.slice(0, 22) ?? null,
+    }));
+  const stillDrawn = {
+    moving: null,
+    playing: null,
+    videos: 0,
+    picture: expect.stringMatching(/^data:image\/(png|jpeg);/),
+  };
+
+  for (const rate of [6, 30])
+    for (const [name, as, claims] of STILLS)
+      test(`#3411: ${name} named ${as} and claiming ${claims} is set as a still wallpaper that neither moves nor holds, at ${rate}x`, async ({
+        page,
+      }) => {
+        if (rate === 30) test.slow();
+        await openFixture(page, scene);
+        await expect(page.locator(".conversation .chat-landscape canvas")).toBeAttached(READ);
+        await attach(page, as, await stillFile(name, claims));
+        await offeredStill(page);
+        await setLocally(page, false);
+        await slowed(page, rate, async () => {
+          await expect.poll(() => drawn(page)).toEqual(stillDrawn);
+          // Less motion has nothing to hold.
+          await page.emulateMedia({ reducedMotion: "reduce" });
+          expect(await drawn(page)).toEqual(stillDrawn);
+        });
+      });
+
+  // Sent with words, a still GIF or WebP goes to the model as any reference picture does: its
+  // one frame, drawn again as a PNG (#3411).
+  for (const [name, as, claims] of STILLS)
+    test(`#3411: ${name} named ${as} and claiming ${claims} goes with the words as a PNG reference`, async ({
+      page,
+    }) => {
+      await openFixture(page, scene);
+      await attach(page, as, await stillFile(name, claims));
+      await offeredStill(page);
+      const card = page.getByRole("region", { name: "Studio", exact: true });
+      const words = "midnight blue with soft gold accents";
+      const box = card.getByRole("textbox", { name: "Describe a theme" });
+      await box.fill(words);
+      await box.press("Enter");
+      await expect(card.getByRole("button", { name: "Stop creating theme" })).toBeVisible();
+      const request = (await page.evaluate(() =>
+        (
+          window as unknown as { clawtrateDesigner: { request(): unknown } }
+        ).clawtrateDesigner.request(),
+      )) as { type: string; prompt: string; images?: string[] };
+      expect(request).toMatchObject({ type: "askAgent", prompt: words });
+      // One picture, the reference: a PNG's own signature.
+      expect(request.images).toEqual([expect.stringMatching(/^iVBORw0KGgo/)]);
+    });
+
+  // An animated GIF or WebP is only ever a local wallpaper: nothing of it goes with the words,
+  // even to a model that takes pictures (#3411).
+  for (const name of ["loop.gif", "loop.webp"])
+    test(`#3411: words with an animated ${name} attached go without it`, async ({ page }) => {
+      await openFixture(page, scene);
+      await attach(page, name);
+      const card = page.getByRole("region", { name: "Studio", exact: true });
+      await expect(card.getByText("Wallpaper preview", { exact: true })).toBeVisible(READ);
+      const words = "midnight blue with soft gold accents";
+      const box = card.getByRole("textbox", { name: "Describe a theme" });
+      await box.fill(words);
+      await box.press("Enter");
+      await expect(card.getByRole("button", { name: "Stop creating theme" })).toBeVisible();
+      const request = await page.evaluate(() =>
+        (
+          window as unknown as { clawtrateDesigner: { request(): unknown } }
+        ).clawtrateDesigner.request(),
+      );
+      expect(request).toMatchObject({ type: "askAgent", prompt: words });
+      expect(request).not.toHaveProperty("images");
+    });
+
+  // A GIF or WebP is told still or moving a window at a time, before either limit, so a file over
+  // one is never read whole for that, and each gets its own line (#3411). The page records the size
+  // of every read of a file's bytes from the moment the file is chosen.
+  const MiB = 1024 * 1024;
+  const STILL_LARGE = "Choose an image under 12 MB.";
+  const MOVING_LARGE = "This picture is larger than 8 MB. Try another picture.";
+  const recordReads = () => {
+    const sizes: number[] = [];
+    const read = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = function (this: Blob) {
+      sizes.push(this.size);
+      return read.call(this);
+    };
+    Object.assign(window, { reads: () => sizes.splice(0) });
+  };
+  const reads = (page: Page) =>
+    page.evaluate(() => (window as unknown as { reads(): number[] }).reads());
+  /** `name` with bytes after its end, `total` bytes in all. */
+  const padded = async (name: string, total: number) => {
+    const bytes = await (await import("node:fs/promises")).readFile(`${MEDIA}/${name}`);
+    return {
+      mimeType: `image/${name.split(".")[1]}`,
+      buffer: Buffer.concat([bytes, Buffer.alloc(total - bytes.length)]),
+    };
+  };
+  for (const [name, total, line] of [
+    ["still.gif", 13 * MiB, STILL_LARGE],
+    ["still.webp", 13 * MiB, STILL_LARGE],
+    ["loop.gif", 13 * MiB, MOVING_LARGE],
+    ["loop.webp", 13 * MiB, MOVING_LARGE],
+    ["loop.webp", 9 * MiB, MOVING_LARGE],
+  ] as const)
+    test(`#3411: ${name} made ${total / MiB} MB is refused with its own line, read only a window at a time`, async ({
+      page,
+    }) => {
+      await page.addInitScript(recordReads);
+      await openFixture(page, scene);
+      const file = await padded(name, total);
+      await appearance(page);
+      await reads(page);
+      const picker = page.waitForEvent("filechooser");
+      await page.getByRole("button", { name: "Attach image" }).click();
+      await (await picker).setFiles({ name, ...file });
+      await expect(page.getByRole("alert")).toHaveText(line, READ);
+      const sizes = await reads(page);
+      expect(Math.max(...sizes)).toBeLessThanOrEqual(64 * 1024);
+      expect(sizes.reduce((sum, each) => sum + each, 0)).toBeLessThanOrEqual(2 * 64 * 1024 + 16);
+    });
+
+  // Between the two limits a still one is a picture like any other: it isn't held to the moving
+  // picture's 8 MB.
+  test("#3411: a still GIF of 9 MB is offered as a picture", async ({ page }) => {
+    await openFixture(page, scene);
+    await attach(page, "still.gif", await padded("still.gif", 9 * MiB));
+    await offeredStill(page);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+
+  // The model that takes words only counts a still GIF or WebP as it counts a PNG (#3411):
+  // nothing goes until the picture is removed.
+  for (const [name, from] of [
+    ["logo.png", "assets/brand"],
+    ["still.gif", MEDIA],
+    ["still.webp", MEDIA],
+  ] as const)
+    test(`#3411: a ${name} with words for a model that takes no pictures can't be sent`, async ({
+      page,
+    }) => {
+      await openFixture(page, `${scene}&designerimages=off`);
+      const { readFile } = await import("node:fs/promises");
+      const type = `image/${name.split(".")[1]}`;
+      await attach(page, name, { mimeType: type, buffer: await readFile(`${from}/${name}`) });
+      const card = page.getByRole("region", { name: "Studio", exact: true });
+      await expect(card.locator(".td-reference img")).toBeVisible(READ);
+      await card
+        .getByRole("textbox", { name: "Describe a theme" })
+        .fill("midnight blue with soft gold accents");
+      const send = card.getByRole("button", { name: /Apply and save theme|Create and save/ });
+      await expect(send).toBeDisabled();
+      await card.getByRole("button", { name: "Remove image" }).click();
+      await expect(send).toBeEnabled();
+    });
+
+  // An imported theme's photo may be a still GIF or WebP (#3411); a theme file never carries a
+  // moving one, so an animated photo is refused as before.
+  for (const [name, takes] of [
+    ["still.gif", true],
+    ["still.webp", true],
+    ["loop.gif", false],
+    ["loop.webp", false],
+  ] as const)
+    test(`#3411: a theme imported with ${name} as its photo ${takes ? "sets it as a still wallpaper" : "is refused"}`, async ({
+      page,
+    }) => {
+      await openFixture(page, scene);
+      await expect(page.locator(".conversation .chat-landscape canvas")).toBeAttached(READ);
+      await appearance(page);
+      const { readFile } = await import("node:fs/promises");
+      const type = `image/${name.split(".")[1]}`;
+      const photo = `data:${type};base64,${(await readFile(`${MEDIA}/${name}`)).toString("base64")}`;
+      await settingsPage(page).getByRole("button", { name: "Import theme" }).click();
+      const dialog = page.getByRole("dialog", { name: "Import theme" });
+      await dialog
+        .getByRole("textbox", { name: "Theme JSON" })
+        .fill(JSON.stringify({ version: 1, name: "Still sky", colors: { accent: "#abc" }, photo }));
+      await dialog.getByRole("button", { name: "Import and apply" }).click();
+      if (!takes) {
+        await expect(dialog.getByText("Choose a readable PNG or JPEG image.")).toBeVisible(READ);
+        return;
+      }
+      await expect(dialog).toHaveCount(0, READ);
+      await escapeSettings(page);
+      await expect.poll(() => drawn(page)).toEqual(stillDrawn);
     });
 
   for (const rate of [6, 30])
