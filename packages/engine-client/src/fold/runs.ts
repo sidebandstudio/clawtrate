@@ -160,6 +160,9 @@ export function stepOf(
           },
         }),
     ...(startedTask === null ? {} : { startedTask }),
+    // Only the engine's record says a call was its own: the fold kept it as the engine sent it.
+    ...(item.engineTool === undefined ? {} : { engineTool: item.engineTool }),
+    ...(item.engineTitle === undefined ? {} : { engineTitle: item.engineTitle }),
     ...(item.kind === "command" ? { commandBearing: true } : {}),
     ...filesOf(item),
   };

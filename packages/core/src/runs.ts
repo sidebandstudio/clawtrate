@@ -232,6 +232,14 @@ export type Step = {
    */
   startedTask?: string;
   /**
+   * On the engine, a call its own tool handler took, as its record says (`WorkItem.engineTool`):
+   * that tool's name, such as `read_task`. Never read from the tool's name: another server's tool
+   * of the same name, an imported row and a row from an engine before it kept them have none.
+   */
+  engineTool?: string;
+  /** With `engineTool`: the title of the record the call acted on, as the engine kept it. */
+  engineTitle?: string;
+  /**
    * The raw call and result as known so far, inline when its JSON form is at
    * most `RAW_INLINE_LIMIT` characters (set at the tool's start and again when
    * it finishes). Otherwise null; read it with the client's `stepRaw` (bridge

@@ -229,6 +229,16 @@ describe("the task record", () => {
       ["i4", undefined, undefined],
       ["i5", "read_task", undefined],
     ]);
+    // Its step and call carry the record as kept, and nothing for a call it does not name.
+    const run = { state: "completed", error: null, ending: null, origin: "gateway" } as const;
+    const calls = record.items.map((item) => callFromStep(stepOf(item), run));
+    expect(calls.map(({ engineTool, engineTitle }) => [engineTool, engineTitle])).toEqual([
+      ["read_task", "Harbour notes"],
+      [undefined, undefined],
+      [undefined, undefined],
+      [undefined, undefined],
+      ["read_task", undefined],
+    ]);
   });
 
   it("keeps the command a client's message was sent by, the same live as in a snapshot", () => {
