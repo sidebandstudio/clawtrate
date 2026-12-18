@@ -78,6 +78,28 @@ it("F-735: the Mac menus offer the window's commands and their shortcuts", () =>
   expect(open.mock.calls).toEqual([["https://clawtrate.dev/docs/"]]);
 });
 
+it.each(["darwin", "win32", "linux"])(
+  "#3377: Change Theme follows Search and sends the shifted shortcut once on %s",
+  (platform) => {
+    const { group, labels, click, run } = menu(platform);
+    const mac = platform === "darwin";
+    const at = labels("editMenu").indexOf("Search…");
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(group("editMenu")[at + 1]).toMatchObject({
+      label: "Change Theme…",
+      accelerator: "CmdOrCtrl+Shift+Y",
+    });
+    click("editMenu", "Change Theme…");
+    expect(run.mock.calls).toEqual([
+      [{ key: "Y", code: "KeyY", metaKey: mac, ctrlKey: !mac, shiftKey: true }],
+    ]);
+    const chord = { key: "y", meta: mac, control: !mac, alt: false, shift: true };
+    expect(isMenuShortcut(chord)).toBe(true);
+    expect(isMenuShortcut({ ...chord, shift: false })).toBe(false);
+    expect(isMenuShortcut({ ...chord, alt: true })).toBe(false);
+  },
+);
+
 it("F-745: View offers Actual Size, Zoom In and Zoom Out without Shift", () => {
   expect(menu().group("viewMenu").slice(0, 3)).toEqual([
     { role: "resetZoom", accelerator: "CmdOrCtrl+0" },

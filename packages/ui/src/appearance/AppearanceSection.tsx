@@ -29,7 +29,7 @@ import { downloadBytes } from "../work/download.ts";
 import type { Mode } from "./colour.ts";
 import type { Bubbles } from "./paint.ts";
 import { ThemeDesigner } from "./designer/ThemeDesigner.tsx";
-import { storeHost } from "./designer/store-host.ts";
+import { chooseTheme, DESIGNER_HOST, THEME_DOTS } from "./theme-choice.ts";
 import { Postcard } from "./ScenePreview.tsx";
 import { designerSession } from "./designer/session.ts";
 import { appearanceStore, SESSION_LINE, useAppearance, type ModeChoice } from "./store.ts";
@@ -328,12 +328,9 @@ function ThemeCard({
     at.mode === "system" && at.light !== at.dark
       ? (["light", "dark"] as const).find((side) => at[side] === theme.id)
       : undefined;
-  const session = designerSession(useBridge());
+  const bridge = useBridge();
   const apply = (side?: Mode) => {
-    if (!store.chooseTheme(theme.id, side)) onNotice(SESSION);
-    // Park New's draft, but a gallery pick must never interrupt a running design.
-    if (!session.get().asking) session.refine(DESIGNER_HOST);
-    haptic("align");
+    if (!chooseTheme(bridge, theme.id, side)) onNotice(SESSION);
   };
   return (
     <li
@@ -365,7 +362,7 @@ function ThemeCard({
           )}
         </span>
         <span className="ap-inks" aria-hidden="true">
-          {(["sidebar", "canvas", "second", "accent"] as const).map((role) => (
+          {THEME_DOTS.map((role) => (
             <i key={role} style={{ backgroundColor: palette[role] }} />
           ))}
         </span>
@@ -428,9 +425,6 @@ function NoticeLine({
     </div>
   );
 }
-
-/** The theme designer's way to the store. */
-const DESIGNER_HOST = storeHost();
 
 export function AppearanceSection() {
   const { bubbles, sidebarPictures, saved } = useAppearance();

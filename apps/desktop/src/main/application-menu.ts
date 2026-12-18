@@ -10,14 +10,19 @@ const codes = {
   "/": "Slash",
 };
 
-export type MenuShortcut = { key: string; code: string; metaKey: boolean; ctrlKey: boolean };
+export type MenuShortcut = {
+  key: string;
+  code: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  shiftKey?: true;
+};
 
 export function isMenuShortcut(input: Pick<Input, "key" | "meta" | "control" | "shift" | "alt">) {
   return (
     (input.meta || input.control) &&
-    !input.shift &&
     !input.alt &&
-    Object.hasOwn(codes, input.key.toUpperCase())
+    (input.shift ? input.key.toUpperCase() === "Y" : Object.hasOwn(codes, input.key.toUpperCase()))
   );
 }
 
@@ -69,6 +74,11 @@ export function applicationMenu(
     separator,
     shortcut("Find", "F"),
     shortcut("Search…", "K"),
+    {
+      label: "Change Theme…",
+      accelerator: "CmdOrCtrl+Shift+Y",
+      click: () => run({ key: "Y", code: "KeyY", metaKey: mac, ctrlKey: !mac, shiftKey: true }),
+    },
   );
   if (mac)
     edit.push(separator, {
