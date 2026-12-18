@@ -35,9 +35,8 @@ import { RailNoticeLine, useActionRunner } from "./RailActions.tsx";
 import { StudioNotice } from "./appearance/designer/StudioNotice.tsx";
 import { useBridge, useCommand } from "./bridge.tsx";
 import { Conversation } from "./Conversation.tsx";
-import { DOCK_FROM, ONE_PANE_BELOW, useElementWidth } from "./layout.ts";
+import { DOCK_FROM, ONE_PANE_BELOW, useElementWidth, useMainLayout } from "./layout.ts";
 import {
-  paneWidthNow,
   readPanelWidth,
   readReadingWidth,
   writePanelWidth,
@@ -332,7 +331,7 @@ export function Shell({
   const closeRef = useRef<HTMLButtonElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const shellWidth = useElementWidth(shellRef);
-  const mainWidth = useElementWidth(mainRef);
+  const layout = useMainLayout(mainRef);
   const onePane = shellWidth !== null && shellWidth < ONE_PANE_BELOW;
   // The sidebar's width (#792): the one this device keeps, else the default, fitted to the window.
   // At phone width the sidebar is the list pane and has no width of its own.
@@ -383,7 +382,7 @@ export function Shell({
 
   // Whether Work is a drawer is decided here, from the width of .main-pane, and
   // in the stylesheet by the same width (DOCK_FROM); nowhere else.
-  const overlay = mainWidth !== null && mainWidth < DOCK_FROM;
+  const overlay = layout !== null && layout !== "docked";
   // The Routines view takes the main pane, Work included: no drawer, scrim or inert rail behind it.
   // Settings takes the main pane too, Work included.
   const settingsShown = settings !== null;
@@ -1097,7 +1096,7 @@ export function Shell({
     drawerWasOpen.current = drawerNow;
     panelWasOpen.current = panelOpen;
     settingsWasShown.current = settingsShown;
-  }, [drawerOpen, panelOpen, mainWidth, settingsShown]);
+  }, [drawerOpen, panelOpen, layout, settingsShown]);
 
   // One pane at a time: moving between the list and a conversation hides the
   // control that was used, so focus goes to the destination. Into a
@@ -1776,10 +1775,10 @@ export function Shell({
   // The whole window is the pane's only while it shows a handed-over file in Files.
   const wideShown = workWide && panelOpen && !routines && !settingsShown && workTab === "files";
   const reading = readerOpen && workTab === "files";
-  const panelWidth =
-    mainWidth === null || onePane || overlay
-      ? null
-      : paneWidthNow(reading, { panel: panelKept, reading: readingKept }, mainWidth);
+  // CSS fits a kept width to the available space. A reader without one follows half
+  // of the main pane as it changes. Only the separator needs the exact pixels.
+  const docked = !onePane && layout === "docked";
+  const panelWidth = reading ? readingKept : panelKept;
   // The edge keeps whichever width shows: the reading width while a file is open, else the pane's.
   const keepPanelWidth = (width: number | null) => {
     if (reading) {
@@ -1873,9 +1872,12 @@ export function Shell({
             ...(railWidth === null || (railKept === null && railLive === null) || settingsWide
               ? {}
               : { [EDGE_WIDTHS.rail.kept]: `${railWidth}px` }),
-            ...(panelWidth === null || (panelKept === null && !reading)
+            ...(!docked || (panelWidth === null && !reading)
               ? {}
-              : { [EDGE_WIDTHS.panel.kept]: `${panelWidth}px` }),
+              : {
+                  [EDGE_WIDTHS.panel.kept]:
+                    panelWidth === null ? "round(nearest, 50%, 1px)" : `${panelWidth}px`,
+                }),
           } as CSSProperties
         }
         inert={inert}
@@ -1981,7 +1983,7 @@ export function Shell({
                   selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
                   openDetail();
                 }}
-                narrow={onePane || (mainWidth !== null && mainWidth < 520)}
+                narrow={onePane || layout === "narrow"}
                 phone={onePane}
                 openBot={bot?.id ?? null}
               />
@@ -2126,12 +2128,12 @@ export function Shell({
                   onMessageBot={messageFromPane}
                   drawer={drawerOpen}
                   edge={
-                    panelWidth !== null &&
+                    docked &&
                     !wideShown && (
                       <PanelEdge
-                        width={panelWidth}
-                        mainWidth={mainWidth}
-                        docked
+                        mainRef={mainRef}
+                        reading={reading}
+                        kept={{ panel: panelKept, reading: readingKept }}
                         shellRef={shellRef}
                         controls="work-panel"
                         onChange={keepPanelWidth}
