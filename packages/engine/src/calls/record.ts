@@ -194,10 +194,14 @@ export function finishedCut(state: StateView, messageId: string, callId: string,
   return [{ kind: "call.incomplete", taskId: call.taskId, payload: { callId } }];
 }
 
-/** Whether the call's last reply was cut before its end: it ended mid-sentence. */
+/**
+ * Whether the call's last reply was cut before its end: it ended mid-sentence. A reply still being
+ * written is not yet known to be cut: its whole text may still come shorter. It is decided once
+ * it is whole (`finishedCut`).
+ */
 const endedCut = (messages: readonly Message[]): boolean => {
   const last = messages.findLast((message) => message.role === "bot");
-  return last !== undefined && cutOff(last);
+  return last?.status === "whole" && cutOff(last);
 };
 
 /**
