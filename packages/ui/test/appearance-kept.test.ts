@@ -37,6 +37,7 @@ import {
 
 import { DEFAULT_LOOK } from "../src/appearance/theme-settings.ts";
 import { DEFAULT_LAYOUT } from "../src/appearance/layout.ts";
+import { THEMES } from "../src/appearance/themes.ts";
 const STAMP = "appearance-stamp";
 
 /** What a write does when the test says it fails: throws, or keeps something else. */
@@ -1736,6 +1737,101 @@ describe("a Studio design after leaving Appearance", () => {
     } finally {
       release();
     }
+  });
+});
+
+describe("a gallery theme's own light and weather", () => {
+  const MARKS = ["sceneAlive", "sceneEffect", "sceneAura", "sceneMotion", "sceneFrame"] as const;
+  const marks = (dataset: Record<string, string | undefined>) =>
+    Object.fromEntries(MARKS.map((key) => [key, dataset[key]]));
+  const none = Object.fromEntries(MARKS.map((key) => [key, undefined]));
+
+  it("is marked for the side shown, at Gentle and with no layout, only while Extended is on", () => {
+    const { store, dataset } = device().window();
+    store.chooseExtended(true);
+    for (const theme of THEMES)
+      for (const mode of ["dark", "light"] as const) {
+        store.chooseTheme(theme.id);
+        store.chooseMode(mode);
+        const alive = theme.alive?.[mode];
+        expect(marks(dataset), `${theme.id} in ${mode}`).toEqual(
+          alive
+            ? {
+                ...none,
+                sceneAlive: "",
+                sceneEffect: alive.effect,
+                sceneAura: alive.aura,
+                sceneMotion: "slow",
+              }
+            : none,
+        );
+      }
+    store.chooseTheme("ocean");
+    expect(dataset.sceneAlive).toBe("");
+    store.chooseExtended(false);
+    expect(marks(dataset)).toEqual(none);
+  });
+
+  it("gives way to a layout while Adjust tries one, and comes back on Cancel", () => {
+    const { store, dataset } = device().window();
+    store.chooseExtended(true);
+    store.chooseTheme("ocean");
+    const revision = store.themeRevision();
+    store.previewLook(DEFAULT_LOOK, revision, { ...DEFAULT_LAYOUT, frame: "left" });
+    expect(marks(dataset)).toEqual({
+      ...none,
+      sceneEffect: "none",
+      sceneAura: "none",
+      sceneMotion: "slow",
+      sceneFrame: "left",
+    });
+    // A look alone keeps the theme's own snow.
+    store.previewLook({ ...DEFAULT_LOOK, font: "mono" }, revision);
+    expect(dataset.sceneAlive).toBe("");
+    expect(dataset.sceneEffect).toBe("snow");
+    store.previewLook(null);
+    expect(marks(dataset)).toMatchObject({ sceneAlive: "", sceneEffect: "snow" });
+  });
+
+  it("is never stored: a copy keeps only its record, and saved records read and write unchanged", () => {
+    const here = device();
+    const { store } = here.window();
+    store.chooseExtended(true);
+    store.chooseTheme("clawtrate");
+    // A copy by Adjust with a new look, one with a framing, and a plain duplicate.
+    const look = { ...DEFAULT_LOOK, font: "mono" } as const;
+    expect(store.adjustTheme(look, store.themeRevision())).toMatchObject({ kept: true });
+    store.chooseTheme("ocean");
+    expect(
+      store.adjustTheme(look, store.themeRevision(), undefined, {
+        ...DEFAULT_LAYOUT,
+        frame: "left",
+      }),
+    ).toMatchObject({ kept: true });
+    expect(store.duplicateTheme("lagoon")).toMatchObject({ name: "Lagoon copy" });
+    const records = JSON.parse(here.storage.get("saved-themes")!) as Record<string, unknown>[];
+    expect(records.map((record) => Object.keys(record).sort())).toEqual([
+      ["dark", "id", "light", "name"],
+      ["dark", "id", "layout", "light", "look", "name", "scene"],
+      ["dark", "id", "light", "look", "name", "scene"],
+    ]);
+    expect(records[1]!.layout).toMatchObject({ effect: "none", aura: "none" });
+    const written = here.storage.get("saved-themes");
+
+    // Another window reads them as stored and shows each as stored: none moves on its own.
+    const { store: other, dataset } = here.window();
+    for (const record of records)
+      for (const mode of ["dark", "light"] as const) {
+        other.chooseTheme(record.id as string);
+        other.chooseMode(mode);
+        expect(dataset.sceneAlive, `${record.name as string} in ${mode}`).toBeUndefined();
+        expect(other.shownTheme().alive).toBeUndefined();
+        expect(dataset.sceneEffect ?? "none").toBe("none");
+        expect(dataset.sceneAura ?? "none").toBe("none");
+      }
+    other.chooseExtended(false);
+    other.chooseExtended(true);
+    expect(here.storage.get("saved-themes")).toBe(written);
   });
 });
 
