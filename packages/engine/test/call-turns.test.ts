@@ -392,3 +392,78 @@ describe("#3340: a call's subject counted as its cut counts it", () => {
     expect(record.snapshot(other).calls[0]?.subject).toBeNull();
   });
 });
+
+describe("#3340: a reply made whole by its turn's end, after its call ended", () => {
+  type Finish = "stopped" | "failed" | "finished" | "stop" | "recover";
+  /**
+   * A call whose reply streams "Hello", is heard to 5, the call ends (`end`), and the reply streams
+   * on to "Hello world." with no whole message; then its turn ends as `finish` says: `turn.end`
+   * with that status, a person's Stop and the program's stopped end, or `turns.recover` when the
+   * engine opens again after the process ended mid-turn. The record after that end, and again
+   * after a restart.
+   */
+  function madeWhole(end: "call.end" | "call.drop", finish: Finish) {
+    const path = recordPath();
+    let record = testRecord(path, { newId: randomUUID });
+    const taskId = taskIdOf(createTask(record));
+    const callId = startCall(record, taskId);
+    const sent = run(record, "message.send", { taskId, text: "Say hello", call: { id: callId } });
+    const turnId = String(
+      sent.events.find((each) => each.kind === "message.sent")?.payload.startsTurn,
+    );
+    run(record, "turn.begin", { turnId });
+    run(record, "turn.hand", { turnId, told: [] });
+    run(record, "turn.message", { turnId, messageId: "reply-partial", text: "Hello" });
+    expect(
+      refusal(run(record, "call.heard", { callId, messageId: "reply-partial", upTo: 5 })),
+    ).toBe("accepted");
+    record.commit({
+      id: end === "call.drop" ? `effect:call.drop:${callId}` : `person-${++n}`,
+      kind: end,
+      payload: { callId },
+      at: 6000,
+    });
+    run(record, "turn.message", { turnId, messageId: "reply-partial", text: "Hello world." });
+    let ending: string[];
+    if (finish === "recover") {
+      // The process ended mid-turn: the engine opens again and settles the turn it left running.
+      record.close();
+      record = testRecord(path, { newId: randomUUID });
+      ending = record
+        .commit({ id: `recover-${++n}`, kind: "turns.recover", payload: {}, at: 9000 })
+        .events.map((event) => event.kind);
+    } else if (finish === "stop") {
+      run(record, "turn.stop", { turnId });
+      ending = run(record, "turn.end", { turnId, status: "stopped" }).events.map(
+        (event) => event.kind,
+      );
+    } else {
+      const failure =
+        finish === "failed" ? { failureKind: "process-ended", failureMessage: "It ended." } : {};
+      ending = run(record, "turn.end", { turnId, status: finish, ...failure }).events.map(
+        (event) => event.kind,
+      );
+    }
+    const live = record.snapshot(taskId);
+    record.close();
+    record = testRecord(path, { newId: randomUUID });
+    const restarted = record.snapshot(taskId);
+    return { live, restarted, ending };
+  }
+
+  for (const end of ["call.end", "call.drop"] as const)
+    for (const finish of ["stopped", "failed", "finished", "stop", "recover"] as const)
+      it(`#3340: makes the call incomplete, once, when the turn's end (${finish}) makes its last reply whole longer than heard, after ${end}, live and after a restart`, () => {
+        const { live, restarted, ending } = madeWhole(end, finish);
+        expect(ending).toContain("turn.ended");
+        expect(ending.filter((kind) => kind === "call.incomplete")).toHaveLength(1);
+        for (const snapshot of [live, restarted]) {
+          const reply = snapshot.messages.find((message) => message.id === "reply-partial");
+          expect(reply).toMatchObject({ text: "Hello world.", status: "whole", heardUpTo: 5 });
+          expect(snapshot.calls[0]).toMatchObject({
+            ended: end === "call.end" ? "hung-up" : "disconnected",
+            incomplete: true,
+          });
+        }
+      });
+});
