@@ -10,6 +10,12 @@ export type AllowedLiterals = { reason: string; literals: Record<string, number>
 
 export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals>>> = {
   "appearance/adjust.css": {
+    mask: {
+      reason: "An alpha mask: only its opacity is used, and it is never painted.",
+      literals: {
+        "#000": 1,
+      },
+    },
     shadow: {
       reason: "The Adjust dialog's lift, the same in every theme.",
       literals: {

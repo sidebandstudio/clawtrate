@@ -314,11 +314,16 @@
 /* Light and weather move only beside the sample's column, by the chat's rule: never under its
    text. Its side padding is 19% of the dialog's width, and the frame is 30 px narrower than the
    dialog (the sample's margins and border), so the column starts 19% of (100cqw + 30px) - 1px into
-   the frame. The edge keeps 16 px from it. There is no header above the sample's text. */
+   the frame. The edge keeps 16 px from it, and fades over 12 px, half the chat's: the sample's
+   margins are a fraction of the chat's. There is no header above the sample's text. */
 .ap-sample[data-stage] .scene-motion {
   --sample-side: 0.19;
   --scene-clear: max(0px, var(--sample-side) * (100cqw + 30px) - 17px);
-  --scene-top: 0px;
+  mask-image: linear-gradient(
+    var(--flow),
+    #000 calc(var(--scene-clear) - 12px),
+    transparent var(--scene-clear)
+  );
 }
 .ap-sample[data-stage] .scene-portrait {
   display: block;
