@@ -116,7 +116,7 @@ export function createDictation(
       const mine: Current = { listening: null, ended: null, settled: false, timer: null };
       current = mine;
       const listening = source.listen((event) => {
-        if (current !== mine || view.phase === "off") return;
+        if (current !== mine || mine.ended === "cancel" || view.phase === "off") return;
         switch (event.kind) {
           case "ready":
             if (view.phase === "starting") set({ ...view, phase: "listening", since: now() });
@@ -164,10 +164,13 @@ export function createDictation(
         set(OFF);
         return;
       }
-      end("finish");
-      if (current.settled) return settle(view.words);
+      // The source may report its final words or a failure before finish returns.
+      const mine = current;
       set({ ...view, phase: "finishing", until: now() });
-      current.timer = setTimeout(() => settle(view.phase === "off" ? "" : view.words), finalWaitMs);
+      end("finish");
+      if (current !== mine) return;
+      if (mine.settled) return settle(view.words);
+      mine.timer = setTimeout(() => settle(view.phase === "off" ? "" : view.words), finalWaitMs);
     },
     leave() {
       if (view.phase === "off") return "";

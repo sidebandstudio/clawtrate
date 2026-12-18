@@ -221,6 +221,39 @@ describe("Done", () => {
   });
 });
 
+describe("a speech source that reports while it stops", () => {
+  it.each(["finish", "cancel"] as const)(
+    "#3471: a failure inside %s neither interrupts Done nor puts discarded words in the draft",
+    (how) => {
+      const endings: string[] = [];
+      const inserted: string[] = [];
+      const source: SpeechSource = {
+        listen(report) {
+          report({ kind: "ready" });
+          report({ kind: "words", text: "Clear the cache", final: false });
+          const stop = (way: string) => {
+            endings.push(way);
+            report({ kind: "failed", message: "The microphone disconnected." });
+          };
+          return { finish: () => stop("finish"), cancel: () => stop("cancel") };
+        },
+      };
+      const dictation = createDictation(
+        source,
+        () => {},
+        (words) => inserted.push(words),
+      );
+      dictation.start();
+      if (how === "finish") dictation.done();
+      else dictation.discard();
+      expect(dictation.view()).toEqual({ phase: "off", line: null });
+      vi.advanceTimersByTime(FINAL_WAIT_MS * 2);
+      expect(inserted).toEqual(how === "finish" ? ["Clear the cache"] : []);
+      expect(endings).toEqual([how]);
+    },
+  );
+});
+
 describe("leaving (another task or bot, the window hidden or closed)", () => {
   it("#3471: hands back the words heard so far at once and cancels; nothing later goes in", () => {
     const { source, dictation, hear, ends } = start(undefined, settledAfter(PIECES, 300));
