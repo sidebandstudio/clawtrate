@@ -339,7 +339,9 @@ export function briefMaterial(
            AND kind = 'approval' ORDER BY rowid LIMIT 1) AS prompt,
          (SELECT failure_message FROM turns WHERE task_id = tasks.id
            ORDER BY rowid DESC LIMIT 1) AS failure
-       ${NEEDING} ORDER BY tasks.updated_at DESC, tasks.id LIMIT :limit`,
+       ${NEEDING}
+       -- Approvals first, so failures never crowd one out of the list; then the newest.
+       ORDER BY (tasks.status = 'waiting') DESC, tasks.updated_at DESC, tasks.id LIMIT :limit`,
     ).map((row): NeedingEntry => {
       const base = {
         taskId: String(row.id),
