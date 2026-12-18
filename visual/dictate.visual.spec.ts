@@ -42,19 +42,24 @@ type Scripted = {
   settingsOpened: string | null;
 };
 
+// Hold the clock before navigation. Loading the app and its fonts can take more than a second.
+async function holdClock(page: Page) {
+  await page.clock.install({ time: new Date(NOW.getTime() - 60_000) });
+  await page.clock.pauseAt(NOW);
+}
+
 /**
  * Open the composer with the page clock held, so nothing moves until the check runs it. `speech`
  * names the fixture's scripted source, or none; `extra` adds to the address.
  */
 async function open(page: Page, theme: Theme, speech: string | null = "words", extra = "") {
-  await page.clock.install({ time: NOW });
+  await holdClock(page);
   await page.goto(`/?${SCENE}${speech ? `&speech=${speech}` : ""}${extra}&theme=${theme}`);
   await page.locator(".app").waitFor();
   await page.evaluate(() => document.fonts.ready);
   await expect
     .poll(() => page.evaluate(() => document.fonts.check('15px "Figtree Variable"')))
     .toBe(true);
-  await page.clock.pauseAt(NOW.getTime() + 1_000);
   await expect(field(page)).toBeVisible();
 }
 
@@ -441,10 +446,9 @@ test("#3471: ⌘↵ during a dictation is Done: nothing is sent, the words land,
 test("#3471: ⌘. during a dictation stops the bot's run and leaves the dictation as it is", async ({
   page,
 }) => {
-  await page.clock.install({ time: NOW });
+  await holdClock(page);
   await page.goto(`/?scene=run-working&${OTTO_DISK}&panel=closed&speech=words&theme=dark`);
   await page.locator(".app").waitFor();
-  await page.clock.pauseAt(NOW.getTime() + 1_000);
   await expect(page.getByRole("button", { name: "Stop Otto" })).toBeVisible();
   const stops = () =>
     page.evaluate(
