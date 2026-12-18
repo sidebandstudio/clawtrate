@@ -7,7 +7,9 @@ const modifier =
   (name: string) =>
   (...args: unknown[]): Modifier => ({ modifier: name, args });
 
+export const accessibilityAddTraits = modifier("accessibilityAddTraits");
 export const accessibilityElement = modifier("accessibilityElement");
+export const accessibilityHint = modifier("accessibilityHint");
 export const accessibilityLabel = modifier("accessibilityLabel");
 export const background = modifier("background");
 export const buttonStyle = modifier("buttonStyle");
@@ -20,8 +22,12 @@ export const ignoreSafeArea = modifier("ignoreSafeArea");
 export const labelStyle = modifier("labelStyle");
 export const labelsHidden = modifier("labelsHidden");
 export const listRowBackground = modifier("listRowBackground");
+export const listRowInsets = modifier("listRowInsets");
 export const listStyle = modifier("listStyle");
+export const navigationBarTitleDisplayMode = modifier("navigationBarTitleDisplayMode");
+export const navigationTitle = modifier("navigationTitle");
 export const scrollContentBackground = modifier("scrollContentBackground");
+export const textSelection = modifier("textSelection");
 export const tint = modifier("tint");
 export const shapes = { rectangle: () => ({ shape: "rectangle" }) };
 

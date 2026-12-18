@@ -1203,7 +1203,7 @@ describe("the iOS app", () => {
       expect(/five_hour|seven_day/i.test(await screenText())).toBe(false);
       await shoot("engine-usage-limit-words");
       await steps("engine-usage-limit-close", [
-        tap({ id: "usage-back" }),
+        navBack("Settings"),
         tap({ id: "settings-close" }),
         waitFor({ id: "home" }),
       ]);
@@ -3069,8 +3069,8 @@ describe("the iOS app", () => {
             tap({ id: "search-cancel" }),
             ...openSettings,
             see({
-              id: "settings-machine-line",
-              text: lit(MACHINE_WORDS.line(ENGINE_COMPUTER, true)),
+              id: "gateway-details-open",
+              text: `.*${lit(MACHINE_WORDS.line(ENGINE_COMPUTER, true))}`,
             }),
             notSee({ id: "disconnect" }),
             notSee({ id: "forget" }),
@@ -3316,9 +3316,9 @@ describe("the iOS app", () => {
         });
 
         await steps("value-open-tasks", [
-          tap({ id: "gateway-details-back" }),
+          navBack("Machines"),
           waitFor({ id: "machines" }),
-          tap({ id: "gateways-back" }),
+          navBack("Settings"),
           tap({ id: "settings-close" }),
           waitFor({ id: "home" }),
           homeRow({ id: `bot-${mallow}` }),
@@ -3758,9 +3758,9 @@ describe("the iOS app", () => {
           ]);
           await open("machine", [tap({ id: "machine-open" }), waitFor({ id: "gateway-details" })]);
           await steps("frame-return-home", [
-            tap({ id: "gateway-details-back" }),
+            navBack("Machines"),
             waitFor({ id: "machines" }),
-            tap({ id: "gateways-back" }),
+            navBack("Settings"),
             tap({ id: "settings-close" }),
             waitFor({ id: "home" }),
           ]);
@@ -3818,7 +3818,7 @@ describe("the iOS app", () => {
         await steps("frame-provider-rename-close", [
           tap({ id: "provider-rename-cancel" }),
           waitGone({ id: "provider-rename-field" }),
-          tap({ id: "providers-back" }),
+          navBack("Settings"),
           tap({ id: "settings-close" }),
           waitFor({ id: "home" }),
         ]);
@@ -4137,7 +4137,7 @@ describe("the iOS app", () => {
       ]);
       await shoot("notification-kinds-finished-off");
       await steps("notification-kinds-back", [
-        tap({ id: "notifications-back" }),
+        navBack("Settings"),
         waitFor(lit("Notifications, On"), 20_000),
       ]);
     },
@@ -8942,7 +8942,7 @@ describe("the iOS app", () => {
           ]);
           await steps(`engine-join-settings-${tag}`, [
             ...openSettings,
-            see({ id: "settings-machine-line", text: lit(MACHINE_WORDS.line(computer, true)) }),
+            see({ id: "gateway-details-open", text: `.*${lit(MACHINE_WORDS.line(computer, true))}` }),
             notSee({ id: "disconnect" }),
             notSee({ id: "forget" }),
           ]);
@@ -8956,7 +8956,7 @@ describe("the iOS app", () => {
             waitFor({ id: "machine-open", text: `.*${lit(computer)}.*` }, 20_000),
             tap({ id: "machine-open" }),
             waitFor({ id: "gateway-details" }, 20_000),
-            see({ id: "gateway-details-heading", text: lit(computer) }),
+            see({ text: lit(computer) }),
             notSee({ id: "gateways-open" }),
           ]);
           await shoot(`engine-settings-computer-page-${tag}`, "dark");
@@ -9223,7 +9223,7 @@ describe("the iOS app", () => {
           ]);
           await steps(`engine-machines-settings-${tag}`, [
             ...openSettings,
-            see({ id: "settings-machine-line", text: lit(MACHINE_WORDS.line(computer, true)) }),
+            see({ id: "gateway-details-open", text: `.*${lit(MACHINE_WORDS.line(computer, true))}` }),
           ]);
           await shoot(`engine-machines-settings-${tag}`, "dark");
           await steps(`engine-machines-list-${tag}`, [
@@ -9234,22 +9234,12 @@ describe("the iOS app", () => {
           await shoot(`engine-machines-list-${tag}`, "dark");
           await steps(`engine-machines-machine-${tag}`, [
             tap({ id: "machine-open" }),
-            waitFor({ id: "gateway-details-heading", text: lit(computer) }, 20_000),
-            // Close stays beside the title at every size.
+            waitFor({ text: lit(computer) }, 20_000),
+            // Close stays in the navigation bar at every size.
             see({ id: "settings-close" }),
             scrollTo({ id: "forget-computer", text: lit(MACHINE_WORDS.forget(computer)) }, "DOWN"),
           ]);
           await shoot(`engine-machines-machine-${tag}`, "dark");
-          if (tag === "ax5") {
-            // The name takes two lines here: Back and Close sit level with its first, not between.
-            const page = await layout();
-            const [title] = page.get("gateway-details-heading")!;
-            for (const id of ["settings-close", "gateway-details-back"]) {
-              const [button] = page.get(id)!;
-              expect(button!.y1, id).toBeGreaterThanOrEqual(title!.y1);
-              expect((button!.y1 + button!.y2) / 2, id).toBeLessThan((title!.y1 + title!.y2) / 2);
-            }
-          }
           // Forget asks first, naming this machine, with its whole explanation and both choices.
           const forgetTitle = MACHINE_WORDS.forgetTitle(computer);
           const forgetMessage = MACHINE_WORDS.forgetMessage(computer);

@@ -341,16 +341,18 @@ export function EmptyPane({
 export type DotTone = "connected" | "connecting" | "error" | "off";
 
 /** The connection's dot: accent line when connected, warn while connecting, danger when unreachable. */
+export const dotColor = (c: Palette, tone: DotTone) =>
+  tone === "connected"
+    ? c["accent-line"]
+    : tone === "connecting"
+      ? c.warn
+      : tone === "error"
+        ? c.danger
+        : c["text-faint"];
+
 export function Dot({ tone, size = 8, testID }: { tone: DotTone; size?: number; testID?: string }) {
   const { c } = useTheme();
-  const color =
-    tone === "connected"
-      ? c["accent-line"]
-      : tone === "connecting"
-        ? c.warn
-        : tone === "error"
-          ? c.danger
-          : c["text-faint"];
+  const color = dotColor(c, tone);
   return (
     <View
       testID={testID}
