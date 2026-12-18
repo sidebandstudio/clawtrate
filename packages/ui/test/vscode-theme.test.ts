@@ -300,7 +300,7 @@ describe("#3454: the painter takes every result", () => {
               ["--accent", "--accent-on"],
               ["--bubble-user", "--bubble-user-text"],
               ["--bg-inverse", "--text-inverse"],
-            ])
+            ] as const)
               expect(contrastOf(painted[fill]!, painted[label]!)).toBeGreaterThanOrEqual(4.5);
           }
         }

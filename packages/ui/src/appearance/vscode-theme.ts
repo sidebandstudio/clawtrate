@@ -132,7 +132,10 @@ const CODE_FLOORS: Readonly<Record<CodeGroup, number>> = {
 
 /** A refusal, carried out of the reading to the one place that returns it. */
 class Refused {
-  constructor(readonly line: string) {}
+  readonly line: string;
+  constructor(line: string) {
+    this.line = line;
+  }
 }
 
 type Json = string | number | boolean | null | Json[] | Map<string, Json>;
