@@ -94,6 +94,10 @@ export function editorColors(palette: ThemePalette, side: PaintSide, underlying 
     return Object.keys(tokens).length ? { ...next, tokens } : next;
   }
 
+  function showsThrough(key: TokenName, from: typeof current, color?: string) {
+    return color && opacity(color) < 1 ? from.flattened.get(key) : undefined;
+  }
+
   function describe(row: PaintToken) {
     const key = row.token;
     const role = roleOf(key);
@@ -106,8 +110,8 @@ export function editorColors(palette: ThemePalette, side: PaintSide, underlying 
     // File overrides sit above the ten stored roles the table describes.
     const source = sourceLine(row, side, changed ? underlying : palette);
     const suffix = (color: string | undefined, from: typeof current) => {
-      const fill = from.flattened.get(key);
-      return fill && color && opacity(color) < 1 ? " + " + paintToken(fill)!.name : "";
+      const fill = showsThrough(key, from, color);
+      return fill ? " + " + paintToken(fill)!.name : "";
     };
     const priorMix = suffix(previous, before);
     const base = seed && !priorMix;
@@ -141,7 +145,18 @@ export function editorColors(palette: ThemePalette, side: PaintSide, underlying 
     };
   }
 
-  return { extraCount: stored.size, edit, describe, roleOf, paint };
+  // Follow the same inputs as the row's source line, without parsing its words.
+  function inputs(row: PaintToken): readonly TokenName[] {
+    const pick = palette.tokens?.[row.token];
+    if (pick) {
+      const fill = showsThrough(row.token, current, pick);
+      return fill ? [fill] : [];
+    }
+    const source = sourceLine(row, side, palette);
+    return "rows" in source ? source.rows.map((input) => input.token) : [];
+  }
+
+  return { extraCount: stored.size, edit, describe, roleOf, paint, inputs };
 }
 
 export function paintColor(value: string) {

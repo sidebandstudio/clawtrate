@@ -181,8 +181,20 @@ export function domElements(document: Document): ShownElements<Element> {
       while (part.parentElement && INLINE.has(style(part).display)) part = part.parentElement;
       return part;
     },
-    box(element, hug) {
+    box(element, hug, pseudo) {
       if (!shown(element)) return null;
+      // A list marker occupies the gutter beside the first line. Ringing the
+      // whole item would light even paragraphs that use a different ink.
+      if (
+        pseudo === "marker" &&
+        element.parentElement &&
+        style(element).listStylePosition === "outside"
+      ) {
+        const { left, top } = element.getBoundingClientRect();
+        const width = parseFloat(style(element.parentElement).paddingLeft);
+        const height = parseFloat(style(element).lineHeight) || parseFloat(style(element).fontSize);
+        return clipped(element, { left: left - width, right: left, top, bottom: top + height });
+      }
       // A filled field's value is drawn inside the field: its ring is the field.
       if (!hug || element instanceof view.SVGElement || filledField(element))
         return clipped(element, element.getBoundingClientRect());
@@ -241,7 +253,8 @@ export function domElements(document: Document): ShownElements<Element> {
           return false;
         }
       }
-      if (pseudo === "marker") return style(element).display === "list-item";
+      if (pseudo === "marker")
+        return style(element).display === "list-item" && style(element).listStyleType !== "none";
       if (pseudo === "first-line" || pseudo === "first-letter") return true;
       return own.content !== "none" && own.content !== "normal" && own.display !== "none";
     },

@@ -343,6 +343,44 @@ describe("#3362: aliases", () => {
   });
 });
 
+it("#3457: the marker uses its own bounds and disappears when clipped", () => {
+  const record = sheet(".item::marker { color: var(--text-faint) }");
+  const item = part("item", { matches: [".item"], pseudo: ["marker"], text: true });
+  const elements = page(part("root", {}, item));
+  const marker = { x: 1, y: 4, width: 16, height: 20 };
+  const visible = (box: typeof marker | null) =>
+    usesOf(
+      record,
+      {
+        ...elements,
+        box: (element, hug, pseudo) => (pseudo === "marker" ? box : elements.box(element, hug)),
+      },
+      "--text-faint",
+    );
+  expect(visible(marker).map((use) => use.box)).toEqual([marker]);
+  expect(visible(null)).toEqual([]);
+});
+
+it("#3457: a color family counts a filled and labeled part once, ignoring invisible colors", () => {
+  const record = sheet(
+    ".label { color: var(--text); background: var(--fill) } .app { --fill: var(--accent) }",
+  );
+  const label = part("label", {
+    matches: [".label"],
+    text: true,
+    textBox: { x: 2, y: 0, width: 22, height: 18 },
+  });
+  const elements = page(part("root", {}, part("app", { matches: [".app"] }, label)));
+  const colors = new Set(["--accent", "--text"]);
+  const both = usesOf(record, elements, colors);
+  expect(both).toHaveLength(1);
+  expect(both[0]!.box).toEqual(BLOCK);
+  expect(both[0]!.properties).toEqual(["color", "background-color"]);
+  expect(
+    usesOf(record, { ...elements, visible: (name) => name !== "--accent" }, colors)[0]!.properties,
+  ).toEqual(["color"]);
+});
+
 describe("#3362: uses", () => {
   const record = sheet(`
     .app { color: var(--text) }
