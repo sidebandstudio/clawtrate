@@ -1312,6 +1312,106 @@ describe("the iOS app", () => {
     },
   );
 
+  const routineGarden = async () => {
+    const engine = env.engine;
+    if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+    const { url, credential } = engine;
+    const names = ["Fern", "Basil"];
+    onTestFinished(() => engineRemoveBots(url, credential, names));
+    const bots = await engineBots(url, credential, names);
+    const rows = [];
+    for (const [index, name] of ["Morning notes", "Check the garden"].entries()) {
+      const { made } = await engineCommand(url, credential, "checkin.create", {
+        botId: bots[index],
+        name,
+        text: "Read the latest notes.",
+        schedule: { kind: "every", ms: (index + 1) * 3_600_000, anchor: Date.now() },
+        target: "new-task",
+      });
+      const checkInId = made[0]!;
+      rows.push({ id: `routine-${checkInId}` });
+      onTestFinished(async () => {
+        await engineCommand(url, credential, "checkin.remove", { checkInId });
+      });
+    }
+    launch({ fresh: true, engine: true });
+    await steps("routine-home", [
+      waitFor({ id: "home" }, 120_000),
+      homeRow({ id: `bot-${bots[0]}` }),
+    ]);
+    return { bot: { id: `bot-${bots[0]}` }, first: rows[0]!, second: rows[1]! };
+  };
+
+  it(
+    "#3369: on the engine: Home opens All bots and a routine on the phone",
+    { tags: ["engine"] },
+    async () => {
+      const { first, second } = await routineGarden();
+      const link = { id: "home-routines" };
+      await steps("routine-home-link", [scrollTo(link, "DOWN"), see(link)]);
+      await shoot(`routine-home-${phonePosture}`);
+      await steps("routine-all-bots", [
+        tap(link),
+        waitFor({ ...first, text: "Fern, Morning notes, .+" }, 60_000),
+        see({ ...second, text: "Basil, Check the garden, .+" }),
+        notSee({ id: "new-routine" }),
+      ]);
+      await shoot(`routine-list-${phonePosture}`);
+      const active = { text: "Morning notes, Fern" };
+      await steps("routine-all-bots-page", [
+        tap(active),
+        waitFor({ ...first, text: "Fern, Morning notes, Paused, .+" }),
+        tap(active),
+        waitFor({ ...first, text: "Fern, Morning notes, Every hour, Next run, .+" }),
+        tap(first),
+        waitFor({ id: "routine-active" }),
+        see({ id: "routines-title", text: "Morning notes" }),
+        tap({ id: "back", text: "Back to routines" }),
+        waitFor(second),
+        tap({ id: "back", text: "Back to Home" }),
+        waitFor(link),
+      ]);
+    },
+  );
+
+  it(
+    "#3369: on the engine: open Duo switches sections and keeps the routine through a fold",
+    { tags: ["engine"] },
+    async ({ skip }) => {
+      if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
+      const { bot, first, second } = await routineGarden();
+      const bots = { id: "section-bots" };
+      const routines = { id: "section-routines" };
+      try {
+        await duoPosture("wide");
+        const bar = await waitForDuoLabels(bot, bots, routines);
+        await shoot("routine-bots-wide");
+        expect(bar.entries[1]!.frame.y).toBeGreaterThan(bar.screen.height / 2);
+        expect(bar.entries[2]!.frame.y).toBeGreaterThan(bar.entries[1]!.frame.y);
+        tapDuo(routines);
+        await waitForDuoLabels(first, second, /^All bots$/);
+        tapDuo(first);
+        const detail = { id: "routine-active" };
+        const { entries } = await waitForDuoLabels(second, detail, /^Morning notes$/);
+        expect(entries[0]!.frame.x).toBeLessThan(entries[1]!.frame.x);
+        await shoot("routine-detail-wide");
+        await duoPosture("folded");
+        await steps("routine-folded", [
+          waitFor(detail),
+          see({ id: "routines-title", text: "Morning notes" }),
+        ]);
+        await duoPosture("wide");
+        await waitForDuoLabels(first, detail, bots);
+        tapDuo(bots);
+        await waitForDuoLabels(bot, routines);
+        await waitForDuoGone(first);
+      } finally {
+        await duoPosture("folded");
+        stopDuoTouch();
+      }
+    },
+  );
+
   it(
     "on the engine: F-252: on iPhone, a bot's routines show the schedule, next run and live run history",
     { tags: ["engine"] },

@@ -678,6 +678,7 @@ export function Home({
   onNewTask,
   onSettings,
   onSearch,
+  onRoutines,
 }: {
   state: ClawtrateState;
   firstBot?: FirstBotFlow | undefined;
@@ -704,6 +705,7 @@ export function Home({
   onSettings: () => void;
   /** The round button at the top right: Search, pushed over Home. */
   onSearch: () => void;
+  onRoutines?: (() => void) | undefined;
 }) {
   const { redact, sample, drafts } = useRuntime();
   const reduceMotion = useReduceMotion(true);
@@ -1329,6 +1331,27 @@ export function Home({
               <Txt size={S["text-sm"]} color="text-faint" style={{ padding: 10 }}>
                 {LIST_WORDS.partial}
               </Txt>
+            )}
+            {!all && onRoutines && (
+              <Pressable
+                testID="home-routines"
+                accessibilityRole="button"
+                onPress={() => onRoutines()}
+                style={({ pressed }) => ({
+                  minHeight: TOUCH.taskRow,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: S["space-2"],
+                  paddingHorizontal: S["space-3"],
+                  borderRadius: S["radius-sm"],
+                  backgroundColor: pressed ? c["bg-hover"] : "transparent",
+                })}
+              >
+                <Txt weight="medium" style={{ flex: 1 }}>
+                  Routines
+                </Txt>
+                <ChevronIcon color={c["text-faint"]} />
+              </Pressable>
             )}
           </>
         }

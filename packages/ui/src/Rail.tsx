@@ -2839,7 +2839,9 @@ export const Rail = memo(function Rail({
       <p className="visually-hidden" role="status">
         {announcement}
       </p>
-      {runner.notice && <RailNoticeLine notice={runner.notice} dismiss={runner.dismiss} />}
+      {runner.notice && (
+        <RailNoticeLine notice={runner.notice} dismiss={runner.dismiss} onHold={runner.hold} />
+      )}
       {notice}
       {onOpenRoutines && !settings && (
         <div className="rail-routines">

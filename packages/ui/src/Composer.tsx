@@ -76,7 +76,7 @@ import {
   shown,
   TAG,
 } from "./menu-rows.ts";
-import { drawable, previewOf } from "./picture-preview.ts";
+import { drawable, tileOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
 import { isNotAvailable, notAvailableWords } from "./NotAvailable.tsx";
 import {
@@ -137,6 +137,8 @@ type Attached = {
   drawing: File | null;
   /** The picture itself, while its tile is shown: the thumbnail opens it larger (#1369). */
   picture: File | null;
+  /** For a picture over 5 MB, the reduced copy its tile opens larger instead of the file. */
+  opened?: string | null;
 };
 
 // Drafts are the person's unsent words: kept per gateway and task for this
@@ -1574,15 +1576,15 @@ export function Composer({
     if (!next?.drawing) return;
     const { key } = next;
     drawingOne.current = { count: drawn + 1 };
-    void previewOf(next.drawing)
-      .catch(() => null)
-      .then((preview) => {
+    void tileOf(next.drawing)
+      .catch(() => ({ preview: null, opened: null }))
+      .then(({ preview, opened }) => {
         setDrawn((count) => count + 1);
         setFiles((current) =>
           current.map((each) =>
             // One that can't be decoded is a chip, and has no picture to open.
             each.key === key
-              ? { ...each, preview, drawing: null, picture: preview ? each.picture : null }
+              ? { ...each, preview, opened, drawing: null, picture: preview ? each.picture : null }
               : each,
           ),
         );
@@ -2098,6 +2100,7 @@ export function Composer({
                             name={file.name}
                             mimeType={file.mimeType}
                             picture={file.picture}
+                            opened={file.opened ?? null}
                           >
                             <img
                               className="chip-preview"

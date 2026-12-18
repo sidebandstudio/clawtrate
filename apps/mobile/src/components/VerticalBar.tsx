@@ -22,6 +22,7 @@ export const VerticalBarHost = createContext<{
   ScrollHeaderGuide?: ComponentType<ScrollHeaderGuideProps>;
 } | null>(null);
 
+export const BarSections = createContext<BarAction[]>([]);
 const BarScope = createContext(true);
 // The bar is one native view: of the screens laid out around it, only one may fill it.
 const BarOwner = createContext(true);
@@ -56,7 +57,7 @@ export function useFoldedVerticalBar(active = true): boolean {
 }
 
 export function VerticalBar({
-  actions,
+  actions: screenActions,
   focusItem,
 }: {
   actions: BarAction[];
@@ -64,6 +65,7 @@ export function VerticalBar({
 }) {
   const host = useContext(VerticalBarHost);
   const owns = useContext(BarOwner);
+  const actions = [...screenActions, ...useContext(BarSections)];
   if (!host || !owns) return null;
   return (
     <host.BarView

@@ -1186,7 +1186,11 @@ export function RoutinesView({
       <div className="r-body">
         {notices.notice && (
           <div className="r-notice-band" data-testid="routine-notice-band">
-            <RailNoticeLine notice={notices.notice} dismiss={notices.dismiss} />
+            <RailNoticeLine
+              notice={notices.notice}
+              dismiss={notices.dismiss}
+              onHold={notices.hold}
+            />
           </div>
         )}
         {deleted && (

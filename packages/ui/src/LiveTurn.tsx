@@ -43,8 +43,10 @@ import {
   stoppedWithLines,
   type HandoffLine,
   turnErrorOf,
+  REASON_UNDER_DETAILS,
   type Resend,
 } from "./live.ts";
+import { useReasonInView } from "./actions/feed.tsx";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { WithDrafts } from "./cards/DraftCard.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -390,6 +392,8 @@ function RunEndingCard({
     }),
     shallowEqual,
   );
+  // The failed call the turn ended on stands above the card with its reason (#3339).
+  const reasonInView = useReasonInView(run.id);
   const [dismissed, setDismissed] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -918,8 +922,10 @@ function RunEndingCard({
             {run.error.message}
           </button>
         </p>
-      ) : (
-        <p className="turn-error-reason">{limited ? RUNS_ON_WORDS.turnUsageLimit : reason}</p>
+      ) : limited ? (
+        <p className="turn-error-reason">{RUNS_ON_WORDS.turnUsageLimit}</p>
+      ) : reasonInView && reason === REASON_UNDER_DETAILS ? null : (
+        <p className="turn-error-reason">{reason}</p>
       )}
       {limitResets !== null && (
         <p className="turn-error-reason">

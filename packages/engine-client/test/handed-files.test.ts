@@ -19,6 +19,8 @@ import type { EngineClient } from "../src/client.ts";
 import { HANDED_COMMANDS, handedForSave } from "../src/commands/handed.ts";
 import { EngineRefusal } from "../src/requests.ts";
 import type { Viewer } from "../src/session.ts";
+import { bigPicture } from "../../core/test/big-picture-fixture.ts";
+import { isHandedPicture } from "../src/fold/transcript.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 import { entryName, sentEntries, sentList } from "../../ui/src/work/sent-in-chat.ts";
 
@@ -123,7 +125,7 @@ describe("a file a bot hands over, on the engine", () => {
       stamp: stamp(me.client),
     });
     expect(read).toMatchObject({ status: "content", kind: "image", mimeType: "image/png" });
-    if (read.status !== "content") throw new Error(read.message);
+    if (read.status !== "content") throw new Error(read.status);
     expect(bytesOf(read.transfer)).toEqual(PNG);
   });
 
@@ -478,5 +480,38 @@ describe("a handed file read for a save, a piece at a time", () => {
     connection.gatewayId = "engine-b";
     await expect(pieces.next()).rejects.toThrow(CHANGED_WHILE_CHOOSING);
     expect(asked).toHaveLength(1);
+  });
+});
+
+describe("a picture a bot hands over that is larger than a viewer is handed whole", () => {
+  it("#3358: is folded as a picture, never a file, and read back a piece at a time as its own bytes", async () => {
+    const banner = Buffer.from(bigPicture("small"));
+    const { me, key } = await handedOver({ "out/banner.png": banner });
+    expect(files(me, key)).toEqual([]);
+    const [picture] = pictures(me, key);
+    expect(picture).toMatchObject({ mimeType: "image/png", sizeBytes: banner.length });
+    const parts: Buffer[] = [];
+    for (let offset = 0; ;) {
+      const read = await me.apply({
+        type: "readChatPicture",
+        key,
+        artifactId: picture!.artifactId,
+        stamp: stamp(me.client),
+        ...(offset === 0 ? {} : { offset }),
+      });
+      if (read.status !== "piece") throw new Error(`not a piece: ${read.status}`);
+      expect(read).toMatchObject({ bytes: banner.length, offset });
+      parts.push(Buffer.from(read.data, "base64"));
+      offset += parts.at(-1)!.byteLength;
+      if (read.done) break;
+    }
+    expect(Buffer.concat(parts)).toEqual(banner);
+  });
+
+  it("#3358: is a picture up to the most a person can send, and a file past it", () => {
+    const at = (size: number) => isHandedPicture({ type: "image/png", size } as never);
+    expect(at(5 * 1024 * 1024)).toBe(true);
+    expect(at(32 * 1024 * 1024)).toBe(true);
+    expect(at(32 * 1024 * 1024 + 1)).toBe(false);
   });
 });

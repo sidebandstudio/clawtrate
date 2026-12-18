@@ -146,7 +146,11 @@ test("#3355: in Appearance Cmd/Ctrl+Z brings a deleted theme back and says it wa
   await page.getByRole("menuitem", { name: "Delete theme" }).click();
   await expect(card).toHaveCount(0);
   const removed = settings.getByRole("status").filter({ hasText: "Removed Harbour" });
-  await expect(removed.getByRole("button", { name: "Undo" })).toBeFocused();
+  await expect(removed.getByRole("button", { name: "Undo" })).toBeVisible();
+  // The keyboard is on the theme beside the deleted one (#3360), where Cmd/Ctrl+Z runs the Undo.
+  await expect(
+    settings.getByRole("button", { name: /^Options for / }).and(page.locator(":focus")),
+  ).toHaveCount(1);
   await page.keyboard.press("ControlOrMeta+z");
   await expect(card.getByRole("img", { name: "Saved theme" })).toBeVisible();
   await expect(settings.getByRole("status").filter({ hasText: "Harbour restored" })).toBeVisible();
