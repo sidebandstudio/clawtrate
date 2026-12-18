@@ -26,6 +26,7 @@ export const SHORTCUTS: Array<[keys: string, does: string]> = [
   ["⌘\\", "Show or hide the work panel"],
   ["⌘N", "New bot"],
   ["⌘,", "Settings"],
+  ["⇧⌘E", "Edit the theme in use"],
   ["⌘/", "Show these shortcuts"],
 ];
 
