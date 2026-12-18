@@ -7,7 +7,7 @@
 // Appearance, and the moving light's frame loop, which runs only while it is seen and never after
 // the answer. A scene without `designer=on` answers none of its commands,
 // so its Appearance offers only the local wallpaper picker.
-import { fullDesign, interfaceDesign } from "../packages/ui/test/studio-design.ts";
+import { interfaceDesign } from "../packages/ui/test/studio-design.ts";
 import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -20,32 +20,11 @@ import {
   settingsPage,
   SIZES,
 } from "./fixture.ts";
-import { endThemeQuestion, THEME_ENDINGS, themeInUse } from "./theme-helpers.ts";
+import { endThemeQuestion, MIDNIGHT, THEME_ENDINGS, themeInUse } from "./theme-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
 const SCENE = `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`;
-
-const MIDNIGHT = {
-  ...fullDesign,
-  name: "Midnight Gold",
-  light: {
-    background: "#f7f3ea",
-    sidebar: "#ece4d3",
-    accent: "#9a6b12",
-    messages: "#e8dcc0",
-    text: "#1d2433",
-    secondary: "#53689c",
-  },
-  dark: {
-    background: "#101828",
-    sidebar: "#0b1220",
-    accent: "#d4a84b",
-    messages: "#26334d",
-    text: "#f2ede1",
-    secondary: "#7d93c7",
-  },
-};
 
 type Designer = {
   answer(value: unknown): void;
@@ -686,9 +665,9 @@ test("Studio accepts a picked, pasted or dropped reference and names the recipie
   await sendFiles("paste", 1);
   await expect(card.getByText("2 references")).toBeVisible();
   await sendFiles("dragover", 2);
-  await expect(page.getByText("Drop image references")).toBeVisible();
+  await expect(page.getByText("Drop a picture or a short video")).toBeVisible();
   await sendFiles("drop", 2);
-  await expect(page.getByText("Drop image references")).toHaveCount(0);
+  await expect(page.getByText("Drop a picture or a short video")).toHaveCount(0);
   await expect(card.getByText("4 references")).toBeVisible();
   await expect(card.getByRole("button", { name: "Add another image" })).toHaveCount(0);
   await sendFiles("paste", 1);

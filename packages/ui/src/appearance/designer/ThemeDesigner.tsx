@@ -487,7 +487,8 @@ export function DesignerCard({
   const setLevel = (effort: string) => {
     if (choice) keep({ subscription: choice.subscription, model: choice.model, effort });
   };
-  const count = studio.references.length;
+  // What a question can send: a moving wallpaper's reference is only ever local (#3353).
+  const count = studio.references.filter((reference) => !reference.moving).length;
   const [preference, prefer] = useState(imagePreference);
   const [needsPlan, showPlanHelp] = useState(false);
   const openSettings = useContext(OpenSettings);
