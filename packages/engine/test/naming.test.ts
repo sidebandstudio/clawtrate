@@ -677,3 +677,30 @@ describe("task.name.again", () => {
     await pressed;
   });
 });
+
+describe("#3340: a name that is the namer's own word", () => {
+  it('#3340: names a task "noModel" or "stopped", as any other name', async () => {
+    for (const word of ["noModel", "stopped"]) {
+      const { record, worker } = engine(async () => word);
+      const taskId = newTask(record);
+      send(record, taskId, "what should this be called?");
+      await worker.drain();
+      expect(titleOf(record, taskId)).toEqual({ title: word, source: "agent" });
+    }
+  });
+
+  it('#3340: names a call "noModel" or "stopped", as any other subject', async () => {
+    for (const word of ["noModel", "stopped"]) {
+      const { record, worker } = engine(async () => word);
+      const taskId = newTask(record);
+      const callId = String(
+        command(record, "call.start", { taskId, speech: "local" }).receipt.made[0],
+      );
+      command(record, "message.send", { taskId, text: "Name this call", call: { id: callId } });
+      await worker.drain();
+      command(record, "call.end", { callId });
+      await worker.drain();
+      expect(record.snapshot(taskId).calls[0]?.subject).toBe(word);
+    }
+  });
+});
