@@ -2,6 +2,7 @@
 // at phone width: what only a gateway answers is gone, a row the engine doesn't answer yet is one
 // grey line, and nothing empty is left. The fixture's state is made the engine's by its one flag;
 // the accounts are made up, as the engine's client folds them (packages/engine-client/src/fold).
+import { pairedMac } from "./paired-mac.ts";
 import { test, type Page } from "@playwright/test";
 import {
   NO_FAST_MODE,
@@ -611,9 +612,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     if (theme === "dark")
       test.describe(`Mac access at ${size.name}`, () => {
         test.use(contextFor(size, theme));
-        test("F-721 only a Mac with computer use offers a switch on the bot page", async ({
-          page,
-        }) => {
+        test.beforeEach(async ({ page }) => {
           await openFixture(page, PANE, theme);
           await onEngine(page, true);
           const tab = page.getByTestId("bot-settings");
@@ -631,21 +630,38 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
               ),
             }));
           });
+        });
+        const changes = (page: Page) =>
+          page.evaluate(() => {
+            const { clawtrateFixture } = window as unknown as {
+              clawtrateFixture: { sent: { type: string }[] };
+            };
+            return clawtrateFixture.sent.filter((command) => command.type === "setBotComputer");
+          });
+        const off = expect.objectContaining({ type: "setBotComputer", botId: "otto", on: false });
+        test("F-721 only a Mac with computer use offers a switch on the bot page", async ({
+          page,
+        }) => {
+          const toggle = page.getByRole("switch", { name: "Can use this Mac" });
           await expect(toggle).toBeChecked();
           await toggle.scrollIntoViewIfNeeded();
           await picture(page, `mac-switch-dark-${size.name}.png`);
           await toggle.press("Space");
-          await expect
-            .poll(() =>
-              page.evaluate(
-                () =>
-                  (window as unknown as { clawtrateFixture: { sent: unknown[] } }).clawtrateFixture
-                    .sent,
-              ),
-            )
-            .toContainEqual(
-              expect.objectContaining({ type: "setBotComputer", botId: "otto", on: false }),
-            );
+          await expect.poll(() => changes(page)).toEqual([off]);
+        });
+        test("#3348: a paired manager can turn a bot’s access off on the named Mac", async ({
+          page,
+        }) => {
+          const tab = page.getByTestId("bot-settings");
+          await pairedMac(page, "older");
+          await expect(tab.getByTestId("bot-computer")).toHaveCount(0);
+          await pairedMac(page);
+          const remote = tab.getByRole("switch", { name: "Can use Studio Mac" });
+          await expect(remote).toBeChecked();
+          await remote.scrollIntoViewIfNeeded();
+          await picture(page, `mac-paired-switch-dark-${size.name}.png`);
+          await remote.press("Space");
+          await expect.poll(() => changes(page)).toEqual([off]);
         });
       });
 

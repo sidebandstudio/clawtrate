@@ -79,7 +79,12 @@ describe("official credits and third-party notices", () => {
     const desktop = generated["apps/desktop/src/renderer/public/third-party-notices.txt"];
     expect(desktop).toContain("linkedom ");
     expect(desktop).toContain("sucrase ");
-    expect(generated["packages/engine/third-party-notices.txt"]).toContain("croner 10.0.1");
+    const engine = generated["packages/engine/third-party-notices.txt"];
+    expect(engine).toContain("croner 10.0.1");
+    expect(engine).toContain("packages/engine/src/mac/driver.ts");
+    expect(engine).toContain("Cua Driver (ported code)");
+    expect(engine).toContain("apps/desktop/packaging/mac/engine-host.m");
+    expect(desktop).not.toContain("apps/desktop/packaging/mac/engine-host.m");
   });
 
   it("ships a notice for every package version Vite bundles into engine.mjs", async () => {
