@@ -394,6 +394,10 @@ const summary = (list: Awaited<ReturnType<typeof moving>>) => ({
   properties: [...new Set(list.flatMap((each) => each.properties))].sort(),
 });
 
+/** Count in the frame without reading every keyframe while the CPU is slowed. */
+const animationCount = (frame: Locator) =>
+  frame.evaluate((element) => element.getAnimations({ subtree: true }).length);
+
 test.describe("light and weather", () => {
   test("rain keeps its own quick period and follows both paces", async ({ page }) => {
     await start(page);
@@ -455,7 +459,7 @@ test.describe("light and weather", () => {
     await escapeSettings(page);
     const frame = chat(page).locator(".scene-frame");
     await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
-    expect(summary(await moving(page)).count).toBe(26);
+    expect(await animationCount(frame)).toBe(26);
     await frame.evaluate((target) => {
       const kept = (
         window as unknown as {
@@ -472,7 +476,7 @@ test.describe("light and weather", () => {
         );
     });
     await expect(frame).toHaveAttribute("data-moving", "");
-    expect(summary(await moving(page)).count).toBe(26);
+    expect(await animationCount(frame)).toBe(26);
   });
 
   for (const rate of [6, 30])
@@ -522,7 +526,7 @@ test.describe("light and weather", () => {
       await saveScene(page, [["Motion", "Off"]], "Save");
       await escapeSettings(page);
       await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
-      expect(await moving(page)).toEqual([]);
+      expect(await animationCount(frame)).toBe(0);
       await expect(frame.locator(".scene-left .scene-light")).toBeVisible();
     });
 
@@ -545,24 +549,24 @@ test.describe("light and weather", () => {
       await expect(chat(page).locator(".scene-frame[data-moving]")).toHaveCount(0);
       await escapeSettings(page);
       await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
-      expect(summary(await moving(page)).count).toBe(26);
+      expect(await animationCount(frame)).toBe(26);
 
       await page.evaluate(() => {
         Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
         document.dispatchEvent(new Event("visibilitychange"));
       });
       await expect(frame).not.toHaveAttribute("data-moving");
-      expect(await moving(page)).toEqual([]);
+      expect(await animationCount(frame)).toBe(0);
       await page.evaluate(() => {
         Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
         document.dispatchEvent(new Event("visibilitychange"));
       });
       await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
-      expect(summary(await moving(page)).count).toBe(26);
+      expect(await animationCount(frame)).toBe(26);
 
       await page.emulateMedia({ reducedMotion: "reduce" });
       await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
-      expect(await moving(page)).toEqual([]);
+      expect(await animationCount(frame)).toBe(0);
       await expect(frame.locator(".scene-right .scene-light")).toBeVisible();
       await page.emulateMedia({ reducedMotion: "no-preference", contrast: "more" });
       await expect(frame).toBeHidden();
@@ -582,6 +586,33 @@ test.describe("light and weather", () => {
       await cdp.detach();
     }
   };
+
+  // Read the flag and animations together. A paused flake still counts in the total.
+  const snowState = (frame: Locator) =>
+    frame.evaluateAll((frames) => {
+      if (frames.length !== 1) return { frames: frames.length };
+      const element = frames[0]!;
+      const animations = element.getAnimations({ subtree: true });
+      const runningSnow = animations.filter(
+        (animation) =>
+          animation instanceof CSSAnimation &&
+          animation.animationName === "scene-fall" &&
+          animation.playState === "running" &&
+          animation.effect instanceof KeyframeEffect &&
+          animation.effect.target?.matches('[data-scene-effect="snow"] .scene-weather i'),
+      ).length;
+      return { moving: element.getAttribute("data-moving"), total: animations.length, runningSnow };
+    });
+
+  const snowHeld = async (frame: Locator) => {
+    await expect(frame).not.toHaveAttribute("data-moving");
+    await expect.poll(() => snowState(frame)).toEqual({ moving: null, total: 0, runningSnow: 0 });
+  };
+  const snowMoving = async (frame: Locator) => {
+    await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+    await expect.poll(() => snowState(frame)).toEqual({ moving: "", total: 24, runningSnow: 24 });
+  };
+
   /** A saved scene with snow, drawn and moving behind the chat of `scene`. */
   const snowing = async (page: Page, scene = "") => {
     await start(page);
@@ -595,8 +626,7 @@ test.describe("light and weather", () => {
         `/?scene=${scene}&${OTTO_DISK}&panel=closed&access=admin&engine=on&designer=on&theme=dark`,
       );
     const frame = chat(page).locator(".scene-frame");
-    await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
-    await expect.poll(async () => summary(await moving(page)).count).toBe(24);
+    await snowMoving(frame);
     return frame;
   };
 
@@ -611,16 +641,10 @@ test.describe("light and weather", () => {
       const reader = page.getByTestId("artifact-reader");
       await reader.getByRole("button", { name: "Show in the whole window" }).click();
       await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
-      await slowed(page, rate, async () => {
-        await expect(frame).not.toHaveAttribute("data-moving");
-        await expect.poll(() => moving(page)).toEqual([]);
-      });
+      await slowed(page, rate, () => snowHeld(frame));
       await page.keyboard.press("Escape");
       await expect(page.locator(".shell")).not.toHaveAttribute("data-wide", "true");
-      await slowed(page, rate, async () => {
-        await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
-        await expect.poll(async () => summary(await moving(page)).count).toBe(24);
-      });
+      await slowed(page, rate, () => snowMoving(frame));
     });
 
     test(`#3353: hold while Settings covers the chat, and move again after, at ${rate}x`, async ({
@@ -631,15 +655,9 @@ test.describe("light and weather", () => {
       // Settings over the chat: held while it stands there, moving again once it closes.
       await appearance(page);
       await expect(page.locator(".main-pane")).toHaveAttribute("data-settings", "true");
-      await slowed(page, rate, async () => {
-        await expect(frame).not.toHaveAttribute("data-moving");
-        await expect.poll(() => moving(page)).toEqual([]);
-      });
+      await slowed(page, rate, () => snowHeld(frame));
       await escapeSettings(page);
-      await slowed(page, rate, async () => {
-        await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
-        await expect.poll(async () => summary(await moving(page)).count).toBe(24);
-      });
+      await slowed(page, rate, () => snowMoving(frame));
     });
   }
 });
