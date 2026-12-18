@@ -240,9 +240,8 @@ test.describe("F-786: two windows on one device", () => {
       await where.getByRole("button", { name: `Options for ${name}`, exact: true }).click();
       await where.getByRole("menuitem", { name: action, exact: true }).click();
     };
-    await settings.getByRole("button", { name: "Add theme" }).click();
-    const dialog = page.getByRole("dialog", { name: "Add theme" });
-    await dialog.getByRole("button", { name: "Import JSON" }).click();
+    await settings.getByRole("button", { name: "Import theme" }).click();
+    const dialog = page.getByRole("dialog", { name: "Import theme" });
     await dialog.getByRole("textbox", { name: "Theme JSON" }).fill(
       JSON.stringify({
         version: 1,
