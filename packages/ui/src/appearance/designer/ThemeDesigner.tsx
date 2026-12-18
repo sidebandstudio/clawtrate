@@ -2,6 +2,7 @@
 // of the person's own agents, and put in use across the app at once, with Refine, New and Undo.
 // Without the question call, Appearance still offers the local wallpaper picker.
 
+import { themePanel, useEditingTheme } from "../theme-panel.ts";
 import { ImageChoice } from "./ImageChoice.tsx";
 import { imagePlan, imagePreference, rememberImages } from "./image-plan.ts";
 import { painterFor, artworkChoice } from "./illustration.ts";
@@ -48,6 +49,7 @@ import {
   turnsFor,
   QUESTION_MAX_CHARS,
   undoable,
+  savedDuringEdit,
   type AskOutcome,
   type DesignerSession,
 } from "./session.ts";
@@ -340,6 +342,7 @@ function ExtendedSwitch({
             aria-haspopup="dialog"
             disabled={studio.asking}
             onClick={() => {
+              if (!themePanel.allowsChoice()) return;
               setLine("");
               setAdjusting(true);
             }}
@@ -451,8 +454,9 @@ export function DesignerCard({
   const refiningName = session.refining(host) ? host.current().name : undefined;
   // Undo steps back through the last thing done here: a pick made after a theme was made comes
   // off first, since making a theme clears the picks before it. Its name says what it takes back.
-  const lastPick = picks.at(-1);
   const lastKept = undoable(studio).at(-1);
+  // A gallery-only save leaves earlier picks in the history.
+  const lastPick = lastKept?.aside?.after === picks.at(-1) ? undefined : picks.at(-1);
   const undoTitle = lastPick
     ? `Undo ${host.undoes?.()}`
     : lastKept !== undefined
@@ -526,13 +530,20 @@ export function DesignerCard({
   const draftBusy = studio.asking || refs.reading;
   useUndoOffer(replaced && !draftBusy ? undoDraft : null, replaced ?? undefined);
   const asked = designer && artwork ? { ...designer, artwork } : designer;
-  const ready = !refs.reading && !refs.unsupported && (count > 0 || studio.question.trim() !== "");
+  // While the theme panel has an edit open, Studio's send waits for it (#3384).
+  const editingTheme = useEditingTheme();
+  const ready =
+    editingTheme === null &&
+    !refs.reading &&
+    !refs.unsupported &&
+    (count > 0 || studio.question.trim() !== "");
   const send = () => {
     if (!asked || studio.asking || !ready) return;
     void askFromCard(session, progress, host, asked);
   };
   const surprise = () => {
-    if (!asked || !canSuggest(studio) || refs.reading) return;
+    // Surprise me asks too: it waits for an open edit, as send does (#3384).
+    if (!asked || !canSuggest(studio) || refs.reading || editingTheme !== null) return;
     haptic("align");
     const suggestion = asked.artwork
       ? { ...asked, artwork: { ...painter!, references: false } }
@@ -772,7 +783,7 @@ export function DesignerCard({
                 className="td-link td-surprise"
                 aria-label="Surprise me"
                 title="Generate a surprise theme"
-                disabled={!canSuggest(studio) || refs.reading}
+                disabled={!canSuggest(studio) || refs.reading || editingTheme !== null}
                 onClick={surprise}
               >
                 <DieMark />
@@ -808,7 +819,13 @@ export function DesignerCard({
               )}
             </div>
           </form>
-          <p className="td-cost">{costLine(scale !== null)}</p>
+          <p className="td-cost" aria-live="polite">
+            {editingTheme === null
+              ? costLine(scale !== null)
+              : lastKept?.aside && lastKept.aside.panel === themePanel.get().open?.serial
+                ? savedDuringEdit(lastKept.name, editingTheme)
+                : `Finish editing ${editingTheme} first.`}
+          </p>
         </>
       )}
       <ExtendedSwitch

@@ -12,6 +12,9 @@ import {
   type NoticeTarget,
   type Transcript,
 } from "@clawtrate/core";
+import { sayInAppearance } from "./appearance/AppearanceSection.tsx";
+import { ThemePanel, ThemePanelNotice } from "./appearance/ThemePanel.tsx";
+import { themePanel } from "./appearance/theme-panel.ts";
 import { canWrite } from "./access.ts";
 import { focusPending, OpenTaskContext } from "./cards/index.ts";
 import { cardDomId } from "./cards/placement.ts";
@@ -729,6 +732,15 @@ export function Shell({
       )
         return;
       const key = event.key.toLowerCase();
+      if (event.shiftKey && key === "e") {
+        // The floating panel cannot take focus through a modal, such as Import theme.
+        if (document.querySelector("dialog[open]")) return;
+        event.preventDefault();
+        if (event.repeat) return;
+        if (themePanel.get().open) themePanel.forward();
+        else themePanel.open({ kind: "edit", theme: appearanceStore().shownTheme() });
+        return;
+      }
       if (event.shiftKey ? key !== "y" : key !== "k") return;
       event.preventDefault();
       if (!event.repeat) openPalette(event.shiftKey ? "themes" : "search");
@@ -1322,9 +1334,11 @@ export function Shell({
         const store = appearanceStore();
         store.themeRevision();
         if (!store.catalog().some((theme) => theme.id === target.id)) return;
-        closePalette(true);
         if (target.id === store.shownTheme().id || themeEditor.current?.beforeSwitch() === false)
-          return;
+          return closePalette(true);
+        // A blocked pick gives focus to the panel, even if Search opened from another control.
+        if (!themePanel.allowsChoice()) return closePalette(false);
+        closePalette(true);
         if (!chooseTheme(bridge, target.id)) themeNotice.show({ text: SESSION_LINE, tone: "info" });
         return;
       }
@@ -1816,6 +1830,7 @@ export function Shell({
         />
       )}
       <StudioNotice open={() => onOpenSettings("appearance")} />
+      <ThemePanelNotice />
     </>
   );
   // The rail of pictures has no room for the sections' names: Settings shows it at its own width.
@@ -2153,6 +2168,8 @@ export function Shell({
           />
         )}
         {shortcuts && <ShortcutList onClose={() => setShortcuts(false)} />}
+        {/* Above every screen, so an edit survives moving between them. */}
+        <ThemePanel onSaved={sayInAppearance} />
         {searchOpen && (
           <SearchPalette
             themesFirst={palette === "themes"}

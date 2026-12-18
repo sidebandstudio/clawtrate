@@ -19,10 +19,16 @@ export default defineConfig({
     // A test that drives a real server or a child process can pass the default five seconds on
     // a loaded runner. A hung test still fails; it only takes longer to say so.
     testTimeout: 15_000,
-    // Reanimated and the gesture handler need the native UI runtime and don't load in Node. The
-    // iPhone app's components animate and take touches with them, so every test that draws one
-    // gets the stand-ins; a test can still mock them.
+    // Reanimated, the gesture handler and SwiftUI views need the native UI runtime and don't load
+    // in Node. The iPhone app's components draw, animate and take touches with them, so every test
+    // that draws one gets the stand-ins; a test can still mock them.
     alias: {
+      // Before the package's own entry, which would otherwise match the modifiers' path too.
+      "@expo/ui/swift-ui/modifiers": new URL(
+        "apps/mobile/test/expo-ui-modifiers.ts",
+        import.meta.url,
+      ).pathname,
+      "@expo/ui/swift-ui": new URL("apps/mobile/test/expo-ui-native.ts", import.meta.url).pathname,
       "expo-haptics": new URL("apps/mobile/test/haptics.ts", import.meta.url).pathname,
       "react-native-gesture-handler": new URL("apps/mobile/test/gesture-native.ts", import.meta.url)
         .pathname,

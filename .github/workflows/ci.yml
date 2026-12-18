@@ -142,8 +142,8 @@ jobs:
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/older-clients.json"
           node -e '
             const ran = require(process.argv[1]);
-            if (ran.numTotalTests !== 38 || ran.numPassedTests !== 38) {
-              console.error(`Expected 38 connected cases to pass; ${ran.numPassedTests} of ${ran.numTotalTests} did.`);
+            if (ran.numTotalTests !== 44 || ran.numPassedTests !== 44) {
+              console.error(`Expected 44 connected cases to pass; ${ran.numPassedTests} of ${ran.numTotalTests} did.`);
               process.exit(1);
             }
           ' "$RUNNER_TEMP/older-clients.json"
@@ -202,6 +202,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec vitest run apps/desktop/test/update/mac-inspection.test.ts
+      # The real `pmset -g` still names Low Power Mode in a shape the app reads (#3406).
+      - run: pnpm exec vitest run apps/desktop/test/mac/pmset-real.test.ts
+        env:
+          CLAWTRATE_REAL_PMSET: "1"
       # The iPhone notification extension's Swift opens what the engine's own sealBrief made.
       - run: pnpm exec vitest run apps/mobile/test/brief-open.test.ts
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.

@@ -9,6 +9,8 @@ import {
   type ReactNode,
 } from "react";
 import { pictureUrl } from "./layout.ts";
+import { useBridgeIfAny } from "../bridge.tsx";
+import { watchHostHold } from "./moving-play.ts";
 import { watchShown } from "./on-screen.ts";
 import "./scene-frame.css";
 
@@ -106,13 +108,29 @@ export const SceneFrame = memo(function SceneFrame({
     holder.style.setProperty("--scene-picture", url);
     return () => void holder.style.removeProperty("--scene-picture");
   }, [url]);
-  // Weather and light move only while the frame is seen: in view, in a visible window, its chat
-  // not covered by Settings or a pane over the whole window.
+  // Weather and light move only while the frame is seen (in view, in a visible window, its chat
+  // not covered by Settings or a pane over the whole window) and the host asks for no hold: the
+  // Mac running hot or in Low Power Mode (#3406), by the moving wallpaper's own rule.
+  const bridge = useBridgeIfAny();
   useEffect(() => {
     const frame = ref.current;
     if (!frame) return;
-    return watchShown(frame, (shown) => frame.toggleAttribute("data-moving", shown));
-  }, [url]);
+    let shown = false;
+    let held = false;
+    const update = () => frame.toggleAttribute("data-moving", shown && !held);
+    const stopWatching = watchShown(frame, (now) => {
+      shown = now;
+      update();
+    });
+    const stopHolding = watchHostHold(bridge, (now) => {
+      held = now;
+      update();
+    });
+    return () => {
+      stopWatching();
+      stopHolding();
+    };
+  }, [url, bridge]);
   if (!url) return null;
   return (
     <div

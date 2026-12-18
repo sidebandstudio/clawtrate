@@ -20,6 +20,16 @@ export type RunStatus =
   | "failed";
 export type MadeBy = "person" | "bot" | "import";
 
+/**
+ * What a brief may read, all of it from the engine's own record: `overnight`, the bots' work since
+ * its last run; `questions`, the questions and approvals bots asked that wait on the person;
+ * `routines`, the routines due; `tasks`, the tasks that need the person.
+ */
+export const BRIEF_READS = ["overnight", "questions", "routines", "tasks"] as const;
+export type BriefRead = { kind: (typeof BRIEF_READS)[number] };
+/** Where a brief goes: always its routine's chat; with `phone`, as a phone notification too. */
+export type BriefDelivery = { chat: true; phone: boolean };
+
 /** A message sent to a bot by itself at set times. */
 export interface CheckIn {
   id: string;
@@ -46,6 +56,12 @@ export interface CheckIn {
   startedByTask: string | null;
   /** How deep in a chain of started tasks the tasks its runs make are. */
   chainDepth: number;
+  /** `brief`: marked to write the person a brief. Absent on any other routine, as are the two below. */
+  purpose?: "brief";
+  /** A brief's: what it may read, each kind once. */
+  reads?: BriefRead[];
+  /** A brief's: where it goes. */
+  deliver?: BriefDelivery;
 }
 
 export interface CheckInRun {
@@ -117,6 +133,13 @@ export const toCheckIn = (row: Row): CheckIn => ({
   createdAt: Number(row.created_at),
   startedByTask: orNull(row.started_by_task, String),
   chainDepth: Number(row.chain_depth ?? 0),
+  ...(row.purpose === "brief"
+    ? {
+        purpose: "brief" as const,
+        reads: JSON.parse(String(row.reads_json)) as BriefRead[],
+        deliver: JSON.parse(String(row.deliver_json)) as BriefDelivery,
+      }
+    : {}),
 });
 
 export const toRun = (row: Row): CheckInRun => ({
@@ -286,6 +309,9 @@ const COLUMNS: Record<string, { column: string; json?: boolean; flag?: boolean }
   lastStatus: { column: "last_status" },
   lastError: { column: "last_error" },
   changeId: { column: "change_id" },
+  purpose: { column: "purpose" },
+  reads: { column: "reads_json", json: true },
+  deliver: { column: "deliver_json", json: true },
 };
 
 function setFields(db: DatabaseSync, checkInId: string, fields: Payload): void {
@@ -295,7 +321,7 @@ function setFields(db: DatabaseSync, checkInId: string, fields: Payload): void {
     const known = COLUMNS[key];
     if (known === undefined) throw new Error(`A check-in has no ${key}`);
     sets.push(`${known.column} = ?`);
-    if (known.json) values.push(JSON.stringify(value));
+    if (known.json) values.push(value === null ? null : JSON.stringify(value));
     else if (known.flag) values.push(value === true ? 1 : 0);
     else values.push((value ?? null) as string | number | null);
   }
@@ -318,8 +344,8 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `INSERT INTO check_ins (id, bot_id, name, text, schedule_json, target, enabled,
          paused_reason, next_run_at, made_by, source_id, created_at, task_id, started_by_task,
-         chain_depth)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         chain_depth, purpose, reads_json, deliver_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       made.id,
       made.botId,
@@ -336,6 +362,9 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       made.taskId ?? null,
       made.startedByTask ?? null,
       made.chainDepth ?? 0,
+      made.purpose ?? null,
+      made.reads === undefined ? null : JSON.stringify(made.reads),
+      made.deliver === undefined ? null : JSON.stringify(made.deliver),
     );
   },
   "checkin.changed"(db, event) {
