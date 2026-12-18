@@ -52,8 +52,9 @@ async function callEngine() {
       return SUBJECT;
     },
     async openSession(input) {
-      const turns: ScriptStep[][] = Array.from({ length: 4 }, () => [
-        { type: "say" as const, pieces: [REPLY] },
+      // The call's reply first; any turn after it, a plain "Noted."
+      const turns: ScriptStep[][] = [REPLY, "Noted.", "Noted.", "Noted."].map((words) => [
+        { type: "say" as const, pieces: [words] },
       ]);
       const session = await new ScriptedAgent({ turns }).openSession(input);
       return {
@@ -121,11 +122,13 @@ test("#3340: words said on a call run a turn told they were spoken, show as plai
   const engine = await callEngine();
   try {
     const { owner } = engine;
-    await owner.command("bot.create", { name: BOT, job: "Keeps the day's plan.", agent: "codex" });
-    await expect
-      .poll(() => owner.state.bots.find((bot) => bot.name === BOT)?.status, { timeout: 20_000 })
-      .toBe("ready");
-    const botId = owner.state.bots.find((bot) => bot.name === BOT)!.id;
+    const made = await owner.command("bot.create", {
+      name: BOT,
+      job: "Keeps the day's plan.",
+      agent: "codex",
+    });
+    const botId = made.made[0]!;
+    await expect.poll(() => owner.bot(botId)?.status, { timeout: 20_000 }).toBe("ready");
     const taskId = (await owner.command("task.create", { botId, title: "Today" })).made[0]!;
     const callId = (await owner.command("call.start", { taskId, speech: "local" })).made[0]!;
     await owner.command("message.send", { taskId, text: ASKED, call: { id: callId } });
