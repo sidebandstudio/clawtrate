@@ -30,13 +30,18 @@ export function Inspect({ state, set, pick, panel, sheet, advanced, mode, palett
   const active = on || !!row;
   const reader = useRef<ReturnType<typeof inspector> | null>(null);
   const [part, show] = useState<Part | null>(null);
+  const pointer = useRef<[number, number] | null>(null);
   const [bottom, limit] = useState(innerHeight);
   const [spot, draw] = useState<Spot | null>(null);
   const layer = useRef<HTMLDivElement>(null);
-  const back = useCallback(() => {
+  const clearHover = useCallback(() => {
+    pointer.current = null;
     show(null);
+  }, []);
+  const back = useCallback(() => {
+    clearHover();
     set(row && on ? { on, row: null } : OFF);
-  }, [on, row, set]);
+  }, [clearHover, on, row, set]);
 
   useLayoutEffect(() => {
     if (!active) return;
@@ -49,9 +54,9 @@ export function Inspect({ state, set, pick, panel, sheet, advanced, mode, palett
     return () => {
       reader.current = null;
       sheets.disconnect();
-      show(null);
+      clearHover();
     };
-  }, [active]);
+  }, [active, clearHover]);
 
   useLayoutEffect(() => {
     if (!active) return;
@@ -100,6 +105,11 @@ export function Inspect({ state, set, pick, panel, sheet, advanced, mode, palett
       const edge = sheet ? editor!.getBoundingClientRect().top : innerHeight;
       limit(edge);
       if (row && colors) draw({ row, bottom: edge, boxes: reader.current!.rings(colors, edge) });
+      // A scroll or a new message can move a different part under a still pointer.
+      else if (pointer.current) {
+        if (sheet) clearHover();
+        else show(reader.current!.at(...pointer.current));
+      }
     }
     const refresh = () => {
       frame ||= requestAnimationFrame(measure);
@@ -126,7 +136,7 @@ export function Inspect({ state, set, pick, panel, sheet, advanced, mode, palett
       changes.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [active, row, panel, set, sheet, advanced, palette, mode, bubbles]);
+  }, [active, row, panel, set, sheet, advanced, palette, mode, bubbles, clearHover]);
 
   // Keep the holes and rings for the reverse transition, even on a second Escape
   // partway through the first. Reduced motion has no transitions to wait for.
@@ -158,10 +168,11 @@ export function Inspect({ state, set, pick, panel, sheet, advanced, mode, palett
         <div
           className="ti-catcher"
           onPointerMove={(event) => {
-            if (!sheet && !row && event.pointerType !== "touch")
-              show(reader.current!.at(event.clientX, event.clientY));
+            if (sheet || row || event.pointerType === "touch") return;
+            pointer.current = [event.clientX, event.clientY];
+            show(reader.current!.at(...pointer.current));
           }}
-          onPointerLeave={() => show(null)}
+          onPointerLeave={clearHover}
           onContextMenu={(event) => event.preventDefault()}
           onClick={(event) => {
             event.preventDefault();
@@ -173,7 +184,7 @@ export function Inspect({ state, set, pick, panel, sheet, advanced, mode, palett
             const hit = reader.current!.at(event.clientX, event.clientY);
             if (!hit) return;
             if (hit.choice) {
-              show(null);
+              clearHover();
               pick(hit.choice);
             } else {
               set({ on, row: null });

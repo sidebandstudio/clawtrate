@@ -1,5 +1,5 @@
 import { paintToken, type PaintToken } from "../paint-tokens.ts";
-import { domElements } from "./elements.ts";
+import { domElements, seeThrough } from "./elements.ts";
 import { readRecord } from "./record.ts";
 import { resolver, usesOf, type Box, type Paint } from "./resolve.ts";
 
@@ -21,12 +21,13 @@ const MEDIA = "img, video, canvas, iframe, object, embed";
 export function inspector(doc: Document) {
   const record = readRecord(doc);
   const elements = domElements(doc);
-  const { paintOf } = resolver(record, elements);
+  const { paintOf, clearWinners } = resolver(record, elements);
   const hit = (x: number, y: number) =>
     doc.elementsFromPoint(x, y).find((part) => !part.closest(".ti-layer"));
 
   function at(x: number, y: number): Part | null {
     elements.scan?.();
+    clearWinners();
     const target = hit(x, y);
     if (!target || target.closest(EXCLUDE)) return null;
     const element = target.closest("svg") ?? target;
@@ -36,12 +37,14 @@ export function inspector(doc: Document) {
     if (element.matches(MEDIA) || getComputedStyle(element).backgroundImage.includes("url("))
       return { box, colors: [], note: "Picture" };
     const visible = (paint: Paint) =>
-      paint.kind !== "none" &&
-      (paint.kind !== "token" || elements.visible?.(paint.token) !== false);
-    const mark = element.matches(":placeholder-shown") ? box : elements.box(element, true);
-    const ink = mark
-      ? paintOf(element, "color", element.matches(":placeholder-shown") ? "placeholder" : "")
-      : undefined;
+      paint.kind === "token"
+        ? elements.visible?.(paint.token) !== false
+        : paint.kind === "fixed" && !seeThrough(paint.value);
+    const placeholder = element.matches(":placeholder-shown");
+    const text = placeholder ? box : elements.box(element, true);
+    const paint = text && paintOf(element, "color", placeholder ? "placeholder" : "");
+    const ink = paint && visible(paint) ? paint : undefined;
+    const mark = ink && text;
     // Pass through transparent wrappers. A text part without a fill selects its ink,
     // but its tag also shows the color behind it.
     for (let node: Element | null = element; node; node = node.parentElement) {

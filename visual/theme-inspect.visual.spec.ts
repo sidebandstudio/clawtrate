@@ -361,6 +361,70 @@ test("#3457: a see-through Code pick is named by the tag and chip until it becom
   await expect(page.locator('.ti-tag [data-token="--bg-code"]')).toHaveCount(0);
 });
 
+test("#3457: scrolling under a still pointer updates the color and outline together", async ({
+  page,
+}) => {
+  await open(page);
+  await page.evaluate(() => {
+    const list = document.body.appendChild(document.createElement("div"));
+    list.id = "inspect-list";
+    list.style.cssText =
+      "position:fixed;left:40px;top:150px;width:220px;height:60px;overflow:auto;z-index:12";
+    for (const [token, width] of [
+      ["--bg-pane", 190],
+      ["--bg-bubble", 155],
+    ] as const) {
+      const part = list.appendChild(document.createElement("div"));
+      part.style.cssText = `height:60px;width:${width}px;background:var(${token})`;
+    }
+  });
+  await toggle(page).click();
+  await page.mouse.move(86, 178);
+  const tag = page.locator(".ti-tag");
+  const outline = page.locator(".ti-hover");
+  await expect(tag).toHaveText("Chat and side panel");
+  await expect(outline).toHaveCSS("width", "190px");
+  const list = page.locator("#inspect-list");
+  await list.evaluate((el) => el.scrollBy(0, 60));
+  await expect(tag).toHaveText("Bot messages");
+  await expect(outline).toHaveCSS("width", "155px");
+  await list.evaluate((el) => {
+    el.style.opacity = "0";
+  });
+  await expect(tag).toHaveCount(0);
+  await expect(outline).toHaveCount(0);
+});
+
+test("#3457: transparent text leaves the visible fill to inspect and select", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    const part = document.body.appendChild(document.createElement("div"));
+    part.style.cssText =
+      "position:fixed;left:40px;top:150px;width:200px;height:64px;background:var(--bg-pane);z-index:12";
+    const text = part.appendChild(document.createElement("span"));
+    text.id = "inspect-ink";
+    text.textContent = "Sample text";
+    text.style.color = "#122334";
+    document.documentElement.style.setProperty("--chart-1", "#ffffff00");
+  });
+  await toggle(page).click();
+  const text = page.locator("#inspect-ink");
+  const pos = await point(text);
+  await page.mouse.move(...pos);
+  const tag = page.locator(".ti-tag");
+  await expect(tag).toHaveText("Fixed color");
+  for (const color of ["transparent", "var(--chart-1)"]) {
+    await text.evaluate((el, value) => (el.style.color = value), color);
+    await page.mouse.move(...pos);
+    await expect(tag).toHaveText("Chat and side panel");
+    await expect(page.locator(".ti-hover")).toHaveCSS("width", "200px");
+    await page.mouse.click(...pos);
+    await expect(chip(page)).toHaveAttribute("data-token", "--bg-pane");
+    await page.keyboard.press("Escape");
+    await finish(page);
+  }
+});
+
 test("#3457: an embedded picture and a literal color don't select a row", async ({ page }) => {
   await open(page);
   await page.evaluate(() => {
