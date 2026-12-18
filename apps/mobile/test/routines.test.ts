@@ -1298,8 +1298,9 @@ it("#3396: a bot's own list offers only Delete, to an admin, and a read-only lis
 it("#3396: a routine's page puts Run now and a menu of Edit and Delete in its header, or in the folded Duo's vertical bar", async () => {
   send.mockResolvedValue(EMPTY);
   await render(fixture(true));
-  const more = view!.root.findByProps({ testID: "routine-more" });
-  expect(more.type).toBe(nativeType("Menu"));
+  const more = view!.root.find(
+    (node) => node.type === nativeType("Menu") && node.props.testID === "routine-more",
+  );
   expect(words(more.findAllByType(nativeType("Button")))).toEqual(["Edit", "Delete"]);
   expect(view!.root.findByProps({ testID: "routine-delete" }).props.role).toBe("destructive");
   await press(view!.root.findByProps({ testID: "routine-edit" }));

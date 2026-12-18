@@ -8,15 +8,18 @@ export const Button = "Button";
 export const DatePicker = "DatePicker";
 export const DisclosureGroup = "DisclosureGroup";
 export const Form = "Form";
+export const Gauge = "Gauge";
 export const HStack = "HStack";
 export const Host = "Host";
+export const Image = "Image";
 export const LabeledContent = "LabeledContent";
 export const List = "List";
-export const Menu = "Menu";
 export const NavigationDestination = "NavigationDestination";
 export const NavigationLink = "NavigationLink";
 export const NavigationStack = "NavigationStack";
 export const Picker = "Picker";
+export const ProgressView = "ProgressView";
+export const Spacer = "Spacer";
 export const Text = "Text";
 export const TextField = "TextField";
 export const Toggle = "Toggle";
@@ -46,10 +49,8 @@ export const ContextMenu = Object.assign(host("ContextMenu"), {
 export const SwipeActions = Object.assign(host("SwipeActions"), {
   Actions: "SwipeActions.Actions",
 });
-export const Toolbar = Object.assign(host("Toolbar"), {
-  Content: "Toolbar.Content",
-});
-// A header and footer are drawn among the section's views, so a test finds the words in them.
+export const Toolbar = Object.assign(host("Toolbar"), { Content: "Toolbar.Content" });
+// A section's header and footer are views, drawn around its rows.
 export const Section = ({
   header,
   footer,
@@ -58,8 +59,11 @@ export const Section = ({
 }: {
   header?: ReactNode;
   footer?: ReactNode;
-  children?: ReactNode;
+  children: ReactNode;
 }) => createElement("Section", props, header, children, footer);
+// A menu's label may be views, drawn ahead of its items.
+export const Menu = ({ label, children, ...props }: { label: ReactNode; children: ReactNode }) =>
+  createElement("Menu", { label, ...props }, typeof label === "string" ? null : label, children);
 // The sheet's views are drawn while it is presented; taken down, it says it has gone, as the
 // system does once its animation ends.
 export function BottomSheet({
