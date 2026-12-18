@@ -150,6 +150,7 @@ function apart(
   socket: WebSocket,
   drop?: (frame: Record<string, unknown>) => boolean,
   hold?: Hold,
+  reshape?: (frame: Record<string, unknown>) => void,
 ): EngineSocket {
   const handlers: Record<"onopen" | "onmessage" | "onclose" | "onerror", Handler> = {
     onopen: null,
@@ -161,6 +162,10 @@ function apart(
     socket[name] = ((event: unknown) => {
       const frame = name === "onmessage" && JSON.parse(String((event as MessageEvent).data));
       if (frame && drop?.(frame)) return;
+      if (frame && reshape) {
+        reshape(frame);
+        event = { data: JSON.stringify(frame) };
+      }
       if (frame && hold?.when?.(frame)) {
         hold.frames.push({ frame, deliver: () => handlers[name]?.(event) });
         return void hold.onHeld?.();
@@ -203,6 +208,8 @@ export async function peer(
     recovery?: StartRecovery;
     /** Frames recorded as sent that never reach the engine. */
     withhold?: (frame: Record<string, unknown>) => boolean;
+    /** Changes each frame the client is sent before it reaches it, as another engine would send it. */
+    reshape?: (frame: Record<string, unknown>) => void;
   } = {},
 ): Promise<Peer> {
   const clock = manualClock();
@@ -234,7 +241,7 @@ export async function peer(
           socket.terminate();
         }
       }) as typeof socket.send;
-      return apart(socket, options.drop, hold);
+      return apart(socket, options.drop, hold, options.reshape);
     },
   });
   onTestFinished(() => client.stop());
