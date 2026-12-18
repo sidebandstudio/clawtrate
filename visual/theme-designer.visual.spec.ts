@@ -471,7 +471,10 @@ test.describe("theme designer header 1440 dark, during the reveal", () => {
       await expect(top).toHaveAttribute("data-phase", "arrived");
       await expect(top.getByRole("img")).toHaveAccessibleName(SWATCHES.dark);
 
-      await card.getByRole("button", { name: action, exact: true }).click();
+      // Undo names the change it takes back, here the new theme.
+      await card
+        .getByRole("button", { name: action === "Undo" ? "Undo new theme" : action, exact: true })
+        .click();
       await expect(top).toHaveAttribute("data-phase", "rest");
       await expect(top.getByRole("img")).toHaveCount(0);
       await expect(top.locator("canvas.td-moving")).toHaveCount(0);
@@ -811,9 +814,10 @@ for (const size of [WIDE, PHONE]) {
       await expect(history).toHaveAttribute("aria-pressed", "false");
       await page.getByRole("button", { name: "Use Ocean", exact: true }).click();
       await expect(log).toHaveCount(0);
-      await card.getByRole("button", { name: "Undo" }).click();
+      // Each Undo names the change it takes back: the pick, then the refinement.
+      await card.getByRole("button", { name: "Undo theme switch", exact: true }).click();
       await expect(history).toHaveAttribute("aria-pressed", "false");
-      await card.getByRole("button", { name: "Undo" }).click();
+      await card.getByRole("button", { name: "Undo theme edit", exact: true }).click();
       await expect(history).toHaveCount(0);
       await expect(inspect).toHaveText("Sonnet · High effort");
       // New still holds the earlier copy. A second copy can be undone separately.
@@ -827,7 +831,9 @@ for (const size of [WIDE, PHONE]) {
         .getByRole("status")
         .filter({ hasText: "Copied the prompt into New, replacing your draft." });
       await expect(notice).toBeVisible();
-      await expect(card.getByRole("button", { name: "Undo", exact: true })).toHaveCount(1);
+      await expect(card.getByRole("button", { name: "Undo new theme", exact: true })).toHaveCount(
+        1,
+      );
       const undoDraft = notice.getByRole("button");
       await expect(undoDraft).toHaveAccessibleName("Undo replacing your draft");
       await expect(undoDraft).toHaveText("Undo");
@@ -835,7 +841,9 @@ for (const size of [WIDE, PHONE]) {
       await expect(box).toHaveValue("save this draft");
       await expect(box).toBeFocused();
       await expect(notice).toHaveCount(0);
-      await expect(card.getByRole("button", { name: "Undo", exact: true })).toHaveCount(1);
+      await expect(card.getByRole("button", { name: "Undo new theme", exact: true })).toHaveCount(
+        1,
+      );
     });
   });
 }

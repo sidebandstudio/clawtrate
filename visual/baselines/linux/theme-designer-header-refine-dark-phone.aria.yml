@@ -3,7 +3,7 @@
   - timer: 0:00
   - strong: Midnight Gold
   - heading "Studio" [level=4]
-  - button "Undo" [disabled]
+  - button "Undo new theme" [disabled]: Undo
   - group "Theme action":
     - button "Refine" [disabled] [pressed]
     - button "New" [disabled]

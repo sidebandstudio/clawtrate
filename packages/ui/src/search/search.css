@@ -408,11 +408,37 @@
     font-size: 17px;
     line-height: 22px;
   }
-  .s-row-hint {
-    display: none !important;
+  .s-row:not([data-kind="command"], [data-kind="theme"]) .s-row-hint {
+    display: none;
   }
   .s-action {
     min-height: 44px;
     padding-left: 54px;
   }
+}
+
+.s-row:is([data-kind="command"], [data-kind="theme"]) .s-row-hint {
+  display: inline;
+  color: var(--text-muted);
+}
+.s-row[data-kind="theme"] {
+  /* Leave the list's inset around the row even when scrolling rounds to a whole pixel. */
+  scroll-margin-block: 4px;
+}
+.s-row[data-kind="theme"] .s-lead {
+  width: auto;
+}
+.s-colors {
+  display: flex;
+  gap: 3px;
+}
+.s-colors i {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.s-row[data-kind="theme"] .s-first {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

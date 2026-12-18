@@ -398,8 +398,12 @@ test("F-649: a task dragged into another bot's chat goes with the message, the b
   await expect(read).toBeHidden();
   await fold.locator(":scope > summary").click();
   await expect(fold).toHaveAttribute("open", "");
+  // Its name is its status alone; its state is said after it, as its description (#3376).
   await expect(read.locator(":scope > summary")).toHaveAccessibleName(
-    /^Read task “Pond log” · Clawtrate, (done|\S+ seconds)/,
+    "Read task “Pond log” · Clawtrate",
+  );
+  await expect(read.locator(":scope > summary")).toHaveAccessibleDescription(
+    /(^|, )(done|\S+ seconds)$/,
   );
   // The engine keeps the reply written from what was read, and no step of the run failed.
   const run = await recorded(key, (state) => {
