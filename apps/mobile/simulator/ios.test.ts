@@ -85,6 +85,7 @@ import {
   appLog,
   backInFront,
   backWhereItWas,
+  closeMenu,
   containerHits,
   countAttempts,
   displays,
@@ -4542,7 +4543,8 @@ describe("the iOS app", () => {
       ]);
       await shoot("engine-task-held");
       await steps("engine-task-swiped", [
-        tap("Cancel"),
+        closeMenu,
+        waitGone("Rename", 10_000),
         { swipe: { from: row, direction: "LEFT" } },
         waitFor({ ...archive, text: "Archive" }, 10_000),
       ]);
@@ -4939,7 +4941,11 @@ describe("the iOS app", () => {
           see("Rename"),
         ]);
         await shoot("engine-duo-list-held");
-        await steps("engine-duo-list-held-cancel", [tap("Cancel"), waitFor(row)]);
+        await steps("engine-duo-list-held-cancel", [
+          closeMenu,
+          waitGone("Rename", 10_000),
+          waitFor(row),
+        ]);
       } finally {
         await duoPosture("folded");
       }
@@ -5563,9 +5569,9 @@ describe("the iOS app", () => {
       const id = ids[0]!;
       const sheet = () => [
         ...holdUntilShown(row!, "Profile", `Hold ${names[0]}`),
-        see("This device only"),
-        see("Hide from sidebar"),
-        see("Move to…"),
+        see(".*This device only.*"),
+        see("Hide from sidebar.*"),
+        see("Move to….*"),
         notSee("Pin"),
         notSee("Unpin"),
       ];
@@ -5593,7 +5599,7 @@ describe("the iOS app", () => {
         await steps("engine-arrange-sheet", sheet());
         await shoot("engine-arrange-sheet", "dark");
         await steps("engine-arrange-hidden", [
-          tap("Hide from sidebar"),
+          tap("Hide from sidebar.*"),
           waitGone(row!, 10_000),
           scrollTo({ id: "hidden-toggle" }, "DOWN"),
           tap({ id: "hidden-toggle" }),
@@ -5607,13 +5613,18 @@ describe("the iOS app", () => {
         await shoot("engine-arrange-hidden-ax5", "dark");
         await steps("engine-arrange-sheet-ax5", [
           ...holdUntilShown(row!, "Profile", `Hold ${names[0]}`),
-          see("This device only"),
-          see("Unhide"),
+          see(".*This device only.*"),
+          see("Unhide.*"),
           notSee("Pin"),
         ]);
         await shoot("engine-arrange-sheet-ax5", "dark");
         await steps("engine-arrange-unhidden", [
-          tap("Unhide"),
+          // At this size Unhide is the menu's last row, below the screen: the menu scrolls to its
+          // end. Maestro counts a row the menu clips as visible, so no wait can tell when it's there.
+          ...Array.from({ length: 3 }, () => ({
+            swipe: { start: "50%,55%", end: "50%,25%", duration: 600 },
+          })),
+          tap(lit("Unhide, This device only")),
           waitGone({ id: "hidden-toggle" }, 10_000),
           // Back in the list, above where Hidden bots was.
           scrollTo(row!, "UP", LARGEST_TEXT_SCROLL_MS),
@@ -5910,18 +5921,17 @@ describe("the iOS app", () => {
         waitFor("Select Text", 10_000),
         see("React"),
         see("Copy"),
-        see("Cancel"),
       ]);
       await shoot("engine-held-menu");
 
       // Copy: the message's text, as it was written. A placeholder, read back first, makes a
       // Copy that did nothing fail the check.
-      await steps("engine-held-menu-close", [tap("Cancel"), waitGone("Select Text", 10_000)]);
+      await steps("engine-held-menu-close", [closeMenu, waitGone("Select Text", 10_000)]);
       await steps("engine-held-code", [
         ...scrollToChat({ text: lit(code) }, "DOWN", TRANSCRIPT_SCROLL_MS),
         { longPressOn: { text: lit(code) } },
         waitFor("Select Text", 10_000),
-        tap("Cancel"),
+        closeMenu,
         waitGone("Select Text", 10_000),
       ]);
       setPasteboard("engine-held-copy", "Clawtrate held message check: before Copy");
@@ -6340,7 +6350,7 @@ describe("the iOS app", () => {
         { longPressOn: { text: lit("Write to the team for a copy.") } },
         waitFor("Select Text", 10_000),
         notSee(lit(LINK_WORDS.outside)),
-        tap("Cancel"),
+        closeMenu,
         waitGone("Select Text", 10_000),
         see({ id: "transcript" }),
         scrollTo({ text: browserText }, "DOWN", TRANSCRIPT_SCROLL_MS),
@@ -6560,7 +6570,7 @@ describe("the iOS app", () => {
               see("Reply"),
               see("React"),
               see("Copy"),
-              tap("Cancel"),
+              closeMenu,
               waitGone("Select Text", 10_000),
             ]);
           await steps(`engine-hidden-task-${tag}`, [
@@ -6729,6 +6739,10 @@ describe("the iOS app", () => {
       try {
         launch({ fresh: true, engine: true });
         await steps("engine-send-open", card());
+        await steps("engine-attach-menu", [tap({ id: "attach" }), waitFor("Files", 10_000)]);
+        await shoot("engine-attach-menu");
+        simctlOnce(["ui", env.device, "appearance", "dark"]);
+        await steps("engine-attach-menu-close", [closeMenu, waitGone("Files", 10_000)]);
         await steps("engine-send-picture", [
           ...fromFiles("garden"),
           // The row's name and size are its child's words.
@@ -7750,7 +7764,18 @@ describe("the iOS app", () => {
             notSee({ id: "reply-show-all" }),
             notSee({ id: "reply-ellipsis" }),
             { longPressOn: { text: lit(ENGINE_LONG_END) } },
-            waitFor("Select Text", 10_000),
+            waitFor("Reply", 10_000),
+          ]);
+          await shoot(`engine-profile-long-held-${tag}`, "dark");
+          await steps(`engine-profile-long-select-${tag}`, [
+            // At the largest size the menu's last rows are below the screen: the menu scrolls.
+            {
+              repeat: {
+                times: 4,
+                while: { notVisible: "Select Text" },
+                commands: [{ swipe: { start: "50%,92%", end: "50%,72%", duration: 600 } }],
+              },
+            },
             tap("Select Text"),
             waitFor({ id: "select-text-field" }, 20_000),
           ]);
@@ -8109,11 +8134,10 @@ describe("the iOS app", () => {
           see("Rename"),
           see("Archive"),
           see(lit("Delete…")),
-          see("Cancel"),
         ]);
         await shoot("engine-task-actions-menu", "dark");
         await steps("engine-task-actions-menu-close", [
-          tap("Cancel"),
+          closeMenu,
           waitGone("Mark as unread", 10_000),
         ]);
 
@@ -8134,7 +8158,7 @@ describe("the iOS app", () => {
         await steps("engine-task-actions-read-offered", [
           { longPressOn: row },
           waitFor("Mark as read", 10_000),
-          tap("Cancel"),
+          closeMenu,
           waitGone("Mark as read", 10_000),
         ]);
 
@@ -9581,7 +9605,7 @@ describe("the iOS app", () => {
         see("Copy link"),
       ]);
       await shoot("home-held", "dark");
-      await steps("home-close-menu", [tap({ point: "5%,10%" }), waitGone("Profile")]);
+      await steps("home-close-menu", [closeMenu, waitGone("Profile")]);
       if (shots) {
         textSize("accessibility-extra-extra-extra-large");
         try {
@@ -11220,7 +11244,6 @@ describe("the iOS app", () => {
           { longPressOn: olderRow },
           waitFor("Pin", 10_000),
           see("Rename"),
-          see("Cancel"),
         ]);
         await shoot("engine-task-pin-menu", "dark");
         await steps("engine-task-pin-pinned", [

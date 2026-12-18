@@ -1336,12 +1336,14 @@ export function Composer({
             }
           >
             <AttachButton
-              onPress={() => {
-                setClosed(true);
-                if (answering) return;
-                onSeparate?.();
-                attach.open();
-              }}
+              menu={
+                answering
+                  ? { menu: { offer: 0, rows: [] }, choose: () => {} }
+                  : attach.menu(() => {
+                      setClosed(true);
+                      onSeparate?.();
+                    })
+              }
             />
           </View>
         )}
