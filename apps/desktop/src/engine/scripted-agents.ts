@@ -15,6 +15,8 @@ export const SEND_THE_REST = "Shall I send the other format?";
 export const STEER_ME = "Steer me when you like.";
 /** What a bot says of a steer it took, ahead of the steer's words. */
 export const STEERED = "Steered: ";
+/** What a bot says once its call of `publish_brief` has ended, however it ended. */
+export const BRIEF_TRIED = "I tried to publish a brief.";
 /** What a steered bot that narrates says after each of its two commands. */
 export const NARRATED = { middle: "Those are the notes.", last: "The oldest is from March." };
 
@@ -52,6 +54,18 @@ export function scriptFor(text: string): ScriptStep[] {
     return [
       { type: "say", pieces: ["Working on it."] },
       { type: "pause", ms: WAIT_MS },
+    ];
+  // "publish a brief": a brief with nothing in it, through the engine's `publish_brief`, which
+  // takes one only in a brief routine's run.
+  if (/\bpublish a brief\b/i.test(text))
+    return [
+      {
+        type: "tool",
+        id: "publish-brief",
+        tool: "publish_brief",
+        input: { title: "Quiet night", needs_you: [], today: [], overnight: [] },
+      },
+      { type: "say", pieces: [BRIEF_TRIED] },
     ];
   const page = /^publish page (\S+)$/i.exec(text)?.[1];
   if (page)

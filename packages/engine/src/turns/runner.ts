@@ -36,6 +36,7 @@ import type {
 } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
+import { briefRunText, freezeBrief, handedBrief } from "../briefs/state.ts";
 import { missingFolderLine } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
 import {
@@ -1491,6 +1492,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Its time limit counts from when it first began, whatever restarts came between.
     turn.startedAt = record.view((state) => state.firstAttempt(turn.id)?.startedAt) ?? clock.now();
     watchLimits();
+    // A brief routine's run: what it may read is frozen as its turn begins, before its session
+    // opens, so nothing that happens while it opens can widen it.
+    const briefIds = { botId: task.botId, taskId: task.id, turnId: turn.id };
+    if (message.checkInId !== null) {
+      freezeBrief(record, briefIds, (payload) =>
+        mustCommit(turn.taskId, `${turn.prefix}:brief`, "brief.hand", payload),
+      );
+    }
     try {
       checkHome(turn, bot);
       const held = (turn.session = await sessionFor(
@@ -1590,6 +1599,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
       const lateHandoff =
         late.length === 0 ? undefined : lateRepliesHandoff(record, { replies: late, timeZone });
+      // And told, as its input goes, what the record holds now of what was frozen: never more.
+      const briefRoutine = message.checkInId === null ? undefined : handedBrief(record, briefIds);
       const started =
         task.startedBy?.botId === task.botId
           ? record.view((state) => state.handoffTo(turn.id))
@@ -1609,6 +1620,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         assignment,
         brief?.handoff,
         lateHandoff,
+        briefRoutine && briefRunText(briefRoutine),
         note?.context,
         spoken,
       ].filter((part) => part);
