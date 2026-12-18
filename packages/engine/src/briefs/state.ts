@@ -92,11 +92,19 @@ export interface BriefMaterial {
   read: BriefSummary;
 }
 
-/** A source a run was handed, by its kind and id, and for a request its turn. */
+/** The lists a task can be handed on. */
+export type TaskList = "overnight" | "tasks";
+
+/**
+ * A source a run was handed, by its kind and id, and for a request its turn. A task keeps the list
+ * or lists it was handed on (`from`), so a routine narrowed since counts it only while it still
+ * reads one of them.
+ */
 export interface HandedSource {
   kind: "task" | "message" | "request" | "file";
   id: string;
   turnId?: string;
+  from?: TaskList[];
 }
 
 /** What a brief routine's run was handed as its turn started, kept for that turn. */
@@ -118,9 +126,14 @@ export const sourceKey = (source: HandedSource): string =>
 
 /** Every source the material hands its run. */
 export function handedSources(material: BriefMaterial): HandedSource[] {
+  // Each task once, with every list it is on.
+  const tasks = new Map<string, TaskList[]>();
+  const onList = (id: string, list: TaskList) => tasks.set(id, [...(tasks.get(id) ?? []), list]);
+  for (const entry of material.overnight ?? []) onList(entry.taskId, "overnight");
+  for (const entry of material.tasks ?? []) onList(entry.taskId, "tasks");
   return [
+    ...[...tasks].map(([id, from]): HandedSource => ({ kind: "task", id, from })),
     ...(material.overnight ?? []).flatMap((entry): HandedSource[] => [
-      { kind: "task", id: entry.taskId },
       ...(entry.reply ? [{ kind: "message" as const, id: entry.reply.messageId }] : []),
       ...entry.files.map((file) => ({ kind: "file" as const, id: file.fileId })),
     ]),
@@ -129,21 +142,27 @@ export function handedSources(material: BriefMaterial): HandedSource[] {
       id: entry.requestId,
       turnId: entry.turnId,
     })),
-    ...(material.tasks ?? []).map((entry): HandedSource => ({ kind: "task", id: entry.taskId })),
   ];
 }
 
+/** Whether a handed task still counts for a routine reading `reads`: one of its lists is read. */
+export const taskStillRead = (source: HandedSource, reads: ReadonlySet<string>): boolean =>
+  (source.from ?? ["overnight", "tasks"]).some((list) => reads.has(list));
+
 /** The material as the hand-off kept it: only what it holds, and its counts. */
 export function asHanded(material: BriefMaterial, handoff: BriefHandoff): BriefMaterial {
-  const keys = new Set(handoff.sources.map(sourceKey));
+  const handed = new Map(handoff.sources.map((source) => [sourceKey(source), source]));
   const has = (kind: HandedSource["kind"], id: string, turnId?: string) =>
-    keys.has(sourceKey({ kind, id, ...(turnId === undefined ? {} : { turnId }) }));
+    handed.has(sourceKey({ kind, id, ...(turnId === undefined ? {} : { turnId }) }));
+  // A task counts on a list only when it was handed on that list.
+  const on = (id: string, list: TaskList) =>
+    handed.get(sourceKey({ kind: "task", id }))?.from?.includes(list) ?? has("task", id);
   return {
     ...material,
     read: handoff.read,
     ...(material.overnight && {
       overnight: material.overnight
-        .filter((entry) => has("task", entry.taskId))
+        .filter((entry) => on(entry.taskId, "overnight"))
         .map(({ reply, ...entry }) => ({
           ...entry,
           ...(reply && has("message", reply.messageId) ? { reply } : {}),
@@ -156,7 +175,7 @@ export function asHanded(material: BriefMaterial, handoff: BriefHandoff): BriefM
       ),
     }),
     ...(material.tasks && {
-      tasks: material.tasks.filter((entry) => has("task", entry.taskId)),
+      tasks: material.tasks.filter((entry) => on(entry.taskId, "tasks")),
     }),
   };
 }
@@ -341,7 +360,13 @@ export function briefMaterial(
         ...(row.failure == null ? {} : { failure: cut(row.failure) }),
       };
     });
-    out.read.tasks = counted(out.tasks, count("*", NEEDING));
+    // Approvals waiting and failed tasks are counted apart, each of its own total.
+    const waiting = out.tasks.filter((entry) => entry.why === "approval");
+    out.read.approvals = counted(waiting, count("*", `${NEEDING} AND tasks.status = 'waiting'`));
+    out.read.failed = counted(
+      out.tasks.filter((entry) => entry.why === "failed"),
+      count("*", `${NEEDING} AND tasks.status = 'failed'`),
+    );
   }
   // The bots behind what was handed, each once, whatever the kinds.
   out.read.bots = new Set(
@@ -492,7 +517,7 @@ export function briefRunText(material: BriefMaterial): string {
         ...(entry.prompt === undefined ? {} : { prompt: entry.prompt }),
         ...(entry.failure === undefined ? {} : { failure: entry.failure }),
       })),
-      tasks_total: material.read.tasks?.total,
+      tasks_total: (material.read.approvals?.total ?? 0) + (material.read.failed?.total ?? 0),
     }),
   };
   return (

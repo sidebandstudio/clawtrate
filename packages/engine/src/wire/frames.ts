@@ -169,9 +169,14 @@ export interface BriefCount {
 export interface BriefSummary {
   since: number;
   bots: number;
+  /** Tasks with work since the last brief. */
   overnight?: BriefCount;
+  /** Questions waiting on the person's answer. */
   questions?: BriefCount;
-  tasks?: BriefCount;
+  /** Tasks waiting on the person's approval; with `failed`, what the routine's `tasks` reads. */
+  approvals?: BriefCount;
+  /** Tasks whose latest run failed and still shows it. */
+  failed?: BriefCount;
 }
 
 /**

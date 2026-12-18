@@ -10,6 +10,7 @@ import {
   NOT_A_BRIEF_RUN,
   oneLine,
   sourceKey,
+  taskStillRead,
   type BriefHandoff,
   type Brief,
   type BriefAction,
@@ -42,6 +43,8 @@ const WORDS: Record<GivenSource["kind"], string> = {
   request: "question",
   file: "file",
 };
+/** A task handed only on lists the routine reads no longer. */
+const LIST_NOT_READ = (id: string) => `The task ${id} came from a list this brief no longer reads.`;
 /** A source of a kind the brief reads that its run was not handed. */
 const NOT_HANDED = (given: GivenSource) =>
   `The ${WORDS[given.kind]} ${given.id} was not handed to this run.`;
@@ -72,7 +75,7 @@ const READ_BY: Record<GivenSource["kind"], readonly string[]> = {
 interface Checking {
   briefBot: string;
   reads: ReadonlySet<string>;
-  handed: ReadonlySet<string>;
+  handed: ReadonlyMap<string, HandedSource>;
 }
 
 /**
@@ -85,7 +88,9 @@ function sourceOf(
   given: GivenSource,
 ): BriefSource | string {
   if (!READ_BY[given.kind].some((kind) => reads.has(kind))) return NOT_READ[given.kind];
-  if (!handed.has(sourceKey(given))) return NOT_HANDED(given);
+  const was = handed.get(sourceKey(given));
+  if (was === undefined) return NOT_HANDED(given);
+  if (given.kind === "task" && !taskStillRead(was, reads)) return LIST_NOT_READ(given.id);
   const open = (taskId: string | undefined): { taskId: string; botId: string } | undefined => {
     const task = taskId === undefined ? undefined : state.task(taskId);
     const bot = task === undefined ? undefined : state.bot(task.botId);
@@ -238,21 +243,25 @@ export function briefText(state: StateView, brief: Brief): string {
 
 const NOTHING = { events: [], effects: [] };
 const KINDS: readonly string[] = ["task", "message", "request", "file"];
+const LISTS: readonly string[] = ["overnight", "tasks"];
 /** A run is handed at most this many sources: each kind's entries, a task's reply and files. */
 const MAX_HANDED = MAX_BRIEF_LISTED * (2 + 3) + 2 * MAX_BRIEF_LISTED;
 
 /** `value` as a hand-off's sources, or undefined when it is not one. */
 function handedOf(value: unknown): HandedSource[] | undefined {
   if (!Array.isArray(value) || value.length > MAX_HANDED) return undefined;
-  const ok = value.every(
-    (each) =>
-      typeof each === "object" &&
-      each !== null &&
-      KINDS.includes((each as HandedSource).kind) &&
-      typeof (each as HandedSource).id === "string" &&
-      ((each as HandedSource).kind !== "request" ||
-        typeof (each as HandedSource).turnId === "string"),
-  );
+  const ok = value.every((each) => {
+    if (typeof each !== "object" || each === null) return false;
+    const { kind, id, turnId, from } = each as HandedSource;
+    const lists =
+      from === undefined || (Array.isArray(from) && from.every((list) => LISTS.includes(list)));
+    return (
+      KINDS.includes(kind) &&
+      typeof id === "string" &&
+      (kind !== "request" || typeof turnId === "string") &&
+      lists
+    );
+  });
   return ok ? (value as HandedSource[]) : undefined;
 }
 
@@ -319,7 +328,7 @@ export const BRIEF_DECIDERS: Record<string, Decider> = {
     const checking: Checking = {
       briefBot: botId,
       reads: new Set((checkIn.reads ?? []).map((each) => each.kind)),
-      handed: new Set(handoff.sources.map(sourceKey)),
+      handed: new Map(handoff.sources.map((source) => [sourceKey(source), source])),
     };
     const checked = {} as Record<BriefSection, BriefItem[]>;
     for (const section of BRIEF_SECTIONS) {
