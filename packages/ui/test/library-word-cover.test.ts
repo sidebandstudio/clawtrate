@@ -6,8 +6,15 @@ import { createRequire } from "node:module";
 import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import { looksLikeZip } from "../src/work/artifact.ts";
-import { COVER_LINES, coverBlocks, wordCover, type WordFace } from "../src/work/docx/DocxCover.tsx";
+import {
+  COVER_LINES,
+  coverBlocks,
+  wordCover,
+  WordFaceView,
+  type WordFace,
+} from "../src/work/docx/DocxCover.tsx";
 import { readDocx, type Block } from "../src/work/docx/docx.ts";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   coverFormat,
   isWordName,
@@ -15,7 +22,7 @@ import {
   THUMB_MAX_BYTES,
   wantsThumb,
 } from "../src/work/Thumb.tsx";
-import { reportDocx } from "./docx-fixtures.ts";
+import { longEssayDocx, reportDocx } from "./docx-fixtures.ts";
 
 type Instance = {
   type: unknown;
@@ -119,11 +126,26 @@ describe("#3063: the first page a cover draws", () => {
     expect(words).toContain("Trail maintenance report");
     // The report's second page starts at "Next walk": not on its cover.
     expect(words).not.toContain("Next walk");
-    expect(face!.doc.blocks.some((block) => block.kind === "page")).toBe(false);
+    // Past the first page, only the breaks: nothing of the later pages is kept.
+    const after = face!.doc.blocks.findIndex((block) => block.kind === "page");
+    expect(face!.doc.blocks.slice(after).every((block) => block.kind === "page")).toBe(true);
     expect(face!.doc.notes).toEqual([]);
     expect(face!.doc.left).toEqual([]);
     expect(face!.doc.cut).toBe(false);
     expect(face!.doc.comments).toBeUndefined();
+  });
+
+  it("#3063: draws the first sheet alone with its header and footer, its page number and count the preview's", async () => {
+    const signal = new AbortController().signal;
+    const face = await wordCover(longEssayDocx(true, undefined, "count"), signal, (data) =>
+      readDocx(data),
+    );
+    const html = renderToStaticMarkup(createElement(WordFaceView, { face: face! }));
+    expect(html.match(/class="docx-sheet"/g)).toHaveLength(1);
+    // The file's stored count is 1; its sheets are 4, as the preview counts them.
+    expect(html).toMatch(/<div class="docx-header"[^>]*>.*?Quill 1.*?<\/div>/);
+    expect(html).toMatch(/<div class="docx-footer"[^>]*>.*?Page 1 of 4.*?<\/div>/);
+    expect(html).not.toContain("before the sun reached the slope");
   });
 
   it("#3063: makes nothing once its row is gone, and throws for a file that can't be read", async () => {

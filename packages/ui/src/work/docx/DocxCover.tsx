@@ -2,8 +2,10 @@
 // drawing (DocxView.tsx) at the cover's size. The file is read as the preview reads it, in a worker
 // of its own (`readInWorker`), but given `WORD_COVER_READ_MS`, not the preview's time. Of what it
 // reads, the cover keeps the first sheet only, at most `COVER_LINES` paragraphs, rows and list
-// items of it, without its notes or comments, and each picture on it drawn again at most
-// `JACKET_EDGE` pixels wide: a few kilobytes, kept as a PDF's cover is (Thumb.tsx). The sheet
+// items of it, with its header and footer as the preview draws them, without its notes or comments,
+// and each picture on it drawn again at most `COVER_PICTURE_EDGE` pixels wide: a few kilobytes,
+// kept as a PDF's cover is (Thumb.tsx). The pages after it are kept as their breaks alone, so a page
+// number or count in its header or footer is the one the preview shows. The sheet
 // scales to the box it is drawn in, as the preview's sheets scale to the pane; the drawing is
 // hidden from assistive technology and takes no focus or press, so the row's own button gets them.
 
@@ -136,7 +138,14 @@ export async function wordCover(
   const doc = await read(bytes, () => !signal.aborted);
   if (signal.aborted) return null;
   const used = new Set<number>();
-  const blocks = coverBlocks(sheetsOf(doc)[0]!.blocks, { left: COVER_LINES }, used);
+  // The first sheet's blocks, then each later page's break with nothing on it.
+  const after = doc.blocks.findIndex((block) => block.kind === "page");
+  const blocks = [
+    ...coverBlocks(sheetsOf(doc)[0]!.blocks, { left: COVER_LINES }, used),
+    ...(after === -1 ? [] : doc.blocks.slice(after).filter((block) => block.kind === "page")),
+  ];
+  // Headers and footers, as few lines as the page's, their pictures noted too.
+  const parts = doc.parts?.map((part) => coverBlocks(part, { left: COVER_LINES }, used));
   const pictures = await Promise.all(
     doc.pictures.map((picture, index) =>
       picture && used.has(index)
@@ -147,14 +156,25 @@ export async function wordCover(
   if (signal.aborted) return null;
   const { comments: _comments, ...rest } = doc;
   void _comments;
-  return { kind: "word", doc: { ...rest, blocks, notes: [], pictures, left: [], cut: false } };
+  return {
+    kind: "word",
+    doc: {
+      ...rest,
+      blocks,
+      notes: [],
+      pictures,
+      left: [],
+      cut: false,
+      ...(parts ? { parts } : {}),
+    },
+  };
 }
 
 /** A Word file's cover, drawn: its first sheet at the box's width, from its top. */
 export function WordFaceView({ face }: { face: WordFace }) {
   return (
     <span className="file-thumb file-word-face" aria-hidden="true" inert>
-      <DocxView doc={face.doc} />
+      <DocxView doc={face.doc} firstOnly />
     </span>
   );
 }
