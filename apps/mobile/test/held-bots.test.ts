@@ -21,6 +21,7 @@ import { FOLDED_KEY, UNFOLDED_KEY } from "../src/folded.ts";
 import type { NativeStackNavigationOptions } from "@react-navigation/native-stack";
 import { ConversationList } from "../src/screens/ConversationList.tsx";
 import { NavBarScreen } from "../src/components/NavBar.tsx";
+import { ScreenFrame } from "../src/components/ScreenFrame.tsx";
 import { homeWork } from "../src/lists.ts";
 import { LIGHT } from "../src/theme/tokens.ts";
 import { Home } from "../src/screens/Home.tsx";
@@ -783,6 +784,16 @@ describe("#3475: Home's top in the system's navigation bar", () => {
     expect(set()).toMatchObject({ title: "All tasks" });
     expect(set().unstable_headerLeftItems).toBeUndefined();
     expect(words(right())).toEqual([["New task", "square.and.pencil"]]);
+  });
+
+  it("#3475: on the folded Duo, where iOS draws the bar's items in the vertical bar, Home keeps clear of it and draws no bar of its own", async () => {
+    const { drawn, left } = await inBar({ shape: DUO_FOLDED });
+    expect(words(left())).toEqual([["Settings", "slider.horizontal.3"]]);
+    expect(drawn.renderer.root.findAllByType(NativeBar)).toEqual([]);
+    expect(drawn.renderer.root.findByType(ScreenFrame).props).toMatchObject({
+      rail: true,
+      top: false,
+    });
   });
 
   it("#3475: with no system bar, as beside the chat on the open Duo, Home's vertical bar keeps Settings, Search and New task", async () => {

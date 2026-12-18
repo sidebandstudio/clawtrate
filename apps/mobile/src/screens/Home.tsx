@@ -708,7 +708,10 @@ export function Home({
   const refresh = useHomeRefresh<Entry>(active);
   const actions = useBotActions({ state, kept, onNewTask, onProfile, onDuplicate, active });
   const navBar = useNavBar();
-  const vertical = useVerticalBar(!navBar);
+  // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
+  // either way, and the list keeps clear of it.
+  const rail = useVerticalBar();
+  const vertical = rail && !navBar;
   const settingsValue = settingsButtonValue(state);
   const model = homeModel(state, seen, now, kept, actions.arrangement);
   // The engine has no Main Bot: there Home starts with the list, as the sample bots' Home does.
@@ -1007,7 +1010,7 @@ export function Home({
   return (
     <ScreenFrame
       top={!navBar}
-      rail={vertical}
+      rail={rail}
       pane={besideChat ? "list" : undefined}
       bottom={!!work}
       style={{ flex: 1, backgroundColor: c.bg }}
