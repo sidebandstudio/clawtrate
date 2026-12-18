@@ -223,25 +223,22 @@ function briefOf(db: DatabaseSync, botId: string, taskId: string, turnId: string
 }
 
 /**
- * Since when a run reads: its routine's last run before it that was sent, else a day before it.
- * The run is found by its message, so a retry of it reads from the same time.
+ * Since when a run reads: when the routine's last run that published a brief began (its turn's
+ * start, even if that turn failed after publishing; a run that published nothing moves nothing),
+ * else a day before this run's own turn began. Undefined for a turn not begun: never the epoch.
  */
-function sinceOf(db: DatabaseSync, checkInId: string, turnId: string): number {
+function sinceOf(db: DatabaseSync, checkInId: string, turnId: string): number | undefined {
   const row = db
     .prepare(
-      `WITH run AS (
-         SELECT check_in_runs.fired_at FROM check_in_runs
-           JOIN turns ON turns.id = check_in_runs.turn_id
-         WHERE check_in_runs.check_in_id = :id
-           AND turns.message_id = (SELECT message_id FROM turns WHERE id = :turn))
-       SELECT
-         (SELECT MAX(fired_at) FROM check_in_runs WHERE check_in_id = :id AND status = 'sent'
-           AND fired_at < (SELECT fired_at FROM run)) AS last,
-         (SELECT fired_at FROM run) AS fired`,
+      `SELECT
+         (SELECT started_at FROM turns WHERE id = :turn) AS started,
+         (SELECT MAX(turns.started_at) FROM messages JOIN turns ON turns.id = messages.turn_id
+           WHERE messages.brief_json IS NOT NULL AND turns.id <> :turn
+             AND json_extract(messages.brief_json, '$.checkInId') = :id) AS last`,
     )
     .get({ id: checkInId, turn: turnId });
-  if (row?.last != null) return Number(row.last);
-  return Number(row?.fired ?? 0) - BRIEF_FIRST_SINCE_MS;
+  if (row?.started == null) return undefined;
+  return row.last != null ? Number(row.last) : Number(row.started) - BRIEF_FIRST_SINCE_MS;
 }
 
 /** What a brief's run may read now, by the kinds its routine reads. */
@@ -256,6 +253,7 @@ export function briefMaterial(
   const checkInId = String(checkIn.id);
   const reads = (JSON.parse(String(checkIn.reads_json)) as BriefRead[]).map((read) => read.kind);
   const since = sinceOf(db, checkInId, turnId);
+  if (since === undefined) return undefined;
   const params: Record<string, string | number> = {
     brief: botId,
     since,
