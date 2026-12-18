@@ -339,7 +339,7 @@ export function Shell({
       : (railLive ?? railWidthShown(railKept ?? railDefault(shellWidth), shellWidth));
   // The width kept before ⌘B folded the sidebar (F-626), kept beside the width itself.
   const [railBefore, setRailBefore] = useState(readRailUnfolded);
-  const fold = useRailFold(shellRef, railWidth === RAIL_PICTURES);
+  const fold = useRailFold(shellRef);
   const keepRailWidth = useCallback((width: number | null, before: number | null = null) => {
     setRailLive(null);
     setRailKept(width);
@@ -1906,6 +1906,7 @@ export function Shell({
             windowWidth={shellWidth}
             shellRef={shellRef}
             controls="bots-rail"
+            fold={fold}
             onLive={setRailLive}
             onChange={keepRailWidth}
           />
