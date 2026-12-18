@@ -49,6 +49,7 @@ import {
   turnsFor,
   QUESTION_MAX_CHARS,
   undoable,
+  savedDuringEdit,
   type AskOutcome,
   type DesignerSession,
 } from "./session.ts";
@@ -453,8 +454,9 @@ export function DesignerCard({
   const refiningName = session.refining(host) ? host.current().name : undefined;
   // Undo steps back through the last thing done here: a pick made after a theme was made comes
   // off first, since making a theme clears the picks before it. Its name says what it takes back.
-  const lastPick = picks.at(-1);
   const lastKept = undoable(studio).at(-1);
+  // A gallery-only save leaves earlier picks in the history.
+  const lastPick = lastKept?.aside?.after === picks.at(-1) ? undefined : picks.at(-1);
   const undoTitle = lastPick
     ? `Undo ${host.undoes?.()}`
     : lastKept !== undefined
@@ -817,10 +819,12 @@ export function DesignerCard({
               )}
             </div>
           </form>
-          <p className="td-cost">
-            {editingTheme !== null
-              ? `Finish editing ${editingTheme} first.`
-              : costLine(scale !== null)}
+          <p className="td-cost" aria-live="polite">
+            {editingTheme === null
+              ? costLine(scale !== null)
+              : lastKept?.aside && lastKept.aside.panel === themePanel.get().open?.serial
+                ? savedDuringEdit(lastKept.name, editingTheme)
+                : `Finish editing ${editingTheme} first.`}
           </p>
         </>
       )}

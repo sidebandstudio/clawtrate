@@ -407,3 +407,95 @@ describe("saying it understands retries gives nothing", () => {
     expect(e.turns(f.taskId)[0]?.retry).toBeUndefined();
   });
 });
+
+describe("#3145: a message's quotes, to a connection that hasn't said it reads them", () => {
+  const WORDS = "> Quoting Ada:\n> Got\n\nSlow down\n\nThanks";
+  const ONLY = "> Quoting Ada:\n> it\n\nKeep both";
+
+  /** Ada's task with her finished reply "Got it". */
+  function replied(e: ReturnType<typeof engine>) {
+    const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+    e.ok("message.send", { taskId, text: "Start" });
+    const turnId = e.turns(taskId)[0]!.id;
+    e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+    e.ok("turn.message", { turnId, messageId: "answer-1", text: "Got it", whole: true });
+    e.ok("turn.end", { turnId, status: "finished" });
+    return taskId;
+  }
+  /** The person's message quoting the reply with words of their own, and one that is only a quote. */
+  function quote(e: ReturnType<typeof engine>, taskId: string) {
+    const passage = { messageId: "answer-1", at: 0, text: "Got", comment: "Slow down" };
+    e.ok("message.send", { taskId, text: "Thanks", quotes: [passage] });
+    const only = { messageId: "answer-1", at: 4, text: "it", comment: "Keep both" };
+    e.ok("message.send", { taskId, quotes: [only] });
+  }
+  async function two(e: ReturnType<typeof engine>) {
+    const { port } = await serve(e.record());
+    const older = await owner(port);
+    const current = await owner(port);
+    expect((await understands(current, { quotes: true })).value).toEqual({
+      retries: false,
+      quotes: true,
+    });
+    return { older, current };
+  }
+  /** The two quoting messages, between the first message and any later one. */
+  const quoted = (messages: Frame[]) =>
+    messages.filter((each) => each.role === "person").slice(1, 3) as Frame[];
+
+  it("#3145: a live message with words and quotes, and one with quotes only, reach an older client as text", async () => {
+    const e = engine();
+    const taskId = replied(e);
+    const { older, current } = await two(e);
+    await follow(older, taskId);
+    await follow(current, taskId);
+    quote(e, taskId);
+    const sent = async (peer: Peer) => {
+      const found: Frame[] = [];
+      while (found.length < 2) {
+        for (const event of await events(peer))
+          if (event.kind === "message.sent") found.push(event.payload as Frame);
+      }
+      return found;
+    };
+    const [words, only] = await sent(older);
+    expect(words).toMatchObject({ text: WORDS });
+    expect(only).toMatchObject({ text: ONLY });
+    expect(words).not.toHaveProperty("quotes");
+    expect(only).not.toHaveProperty("quotes");
+    const [kept, keptOnly] = await sent(current);
+    expect(kept).toMatchObject({ text: "Thanks", quotes: [{ text: "Got", from: "Ada" }] });
+    expect(keptOnly).toMatchObject({ text: "", quotes: [{ text: "it", comment: "Keep both" }] });
+  });
+
+  it("#3145: a follow's snapshot and a page of history reach an older client as text; the record keeps the quotes", async () => {
+    const e = engine();
+    const taskId = replied(e);
+    quote(e, taskId);
+    e.ok("message.send", { taskId, text: "Next" });
+    const last = e.record().snapshot(taskId).messages.at(-1)!.id;
+    const { older, current } = await two(e);
+    const page = async (peer: Peer) => {
+      peer.send({
+        t: "read",
+        id: `h${++calls}`,
+        kind: "task.history",
+        payload: { taskId, before: last },
+      });
+      return quoted(((await next(peer, "answer")).value as { messages: Frame[] }).messages);
+    };
+    const plain = (messages: Frame[]) => {
+      expect(messages).toMatchObject([{ text: WORDS }, { text: ONLY }]);
+      for (const each of messages) expect(each).not.toHaveProperty("quotes");
+    };
+    const kept = [
+      { text: "Thanks", quotes: [{ text: "Got" }] },
+      { text: "", quotes: [{ text: "it" }] },
+    ];
+    plain(quoted((await follow(older, taskId)).messages as Frame[]));
+    plain(await page(older));
+    expect(quoted((await follow(current, taskId)).messages as Frame[])).toMatchObject(kept);
+    expect(await page(current)).toMatchObject(kept);
+    expect(quoted(e.record().snapshot(taskId).messages as unknown as Frame[])).toMatchObject(kept);
+  });
+});

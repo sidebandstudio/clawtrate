@@ -318,17 +318,33 @@ vi.mock("../src/screens/Search.tsx", () => ({
     });
   },
 }));
-vi.mock("../src/screens/Routines.tsx", () => ({
-  Routines: ({ id, bot, pane, onBack, onRoutine, onTask }: ComponentProps<typeof Routines>) =>
-    createElement("Routines", {
+vi.mock("../src/screens/Routines.tsx", async () => {
+  const { VerticalBar } = await import("../src/components/VerticalBar.tsx");
+  return {
+    // A routine's page on the open Duo fills the vertical bar with the items it is given.
+    Routines: ({
       id,
       bot,
       pane,
       onBack,
-      onPress: () => onRoutine("tidy"),
-      onTask: () => onTask?.(first),
-    }),
-}));
+      onRoutine,
+      onTask,
+      barActions,
+    }: ComponentProps<typeof Routines>) =>
+      createElement(
+        "Routines",
+        {
+          id,
+          bot,
+          pane,
+          onBack,
+          onPress: () => onRoutine("tidy"),
+          onTask: () => onTask?.(first),
+        },
+        barActions && createElement(VerticalBar, { actions: barActions }),
+      ),
+  };
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -1411,4 +1427,19 @@ it("#3369: the Duo keeps the chosen section and routine across a fold", async ()
   await select("section-bots");
   expect(selected()).toBe("Bots");
   expect(host(root, "Home")).toHaveLength(1);
+});
+
+it("#3396: on the open Duo a routine's page holds the vertical bar, with the list toggle and sections", async () => {
+  native.shape = { ...duo, nativeBar: true, verticalBarEdge: "right" };
+  const { root } = await engineHome();
+  const ids = () =>
+    host(root, "Bar").map((bar) => (bar.props as BarProps).items.map((item) => item.id));
+  const select = (id: string) =>
+    act(async () => (host(root, "Bar")[0]!.props as BarProps).onItemPress({ nativeEvent: { id } }));
+  await select("section-routines");
+  expect(ids()).toEqual([["section-bots", "section-routines"]]);
+  await press(host(root, "Routines")[0]!);
+  expect(shown(root, "Routines").props).toMatchObject({ pane: "detail", id: "tidy" });
+  // One bar, filled by the routine's page.
+  expect(ids()).toEqual([["conversation-list-toggle", "section-bots", "section-routines"]]);
 });
