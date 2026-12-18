@@ -149,10 +149,13 @@ class Numeral {
       /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(written)!;
     const digits = whole! + fraction;
     const lead = digits.search(/[1-9]/);
+    // The trailing zeros, found by one pass back from the end.
+    let end = digits.length;
+    while (end > lead && digits[end - 1] === "0") end--;
     this.value =
       lead < 0
         ? "0"
-        : `${sign}${digits.slice(lead).replace(/0+$/, "")}e${BigInt(power) + BigInt(whole!.length - lead)}`;
+        : `${sign}${digits.slice(lead, end)}e${BigInt(power) + BigInt(whole!.length - lead)}`;
   }
 }
 
