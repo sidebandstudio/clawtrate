@@ -136,6 +136,8 @@ export function editorColors(palette: ThemePalette, side: PaintSide, underlying 
     };
     return {
       line,
+      // A choice can still mix in Background without being worked out from the bases.
+      derivedFrom: !changed && !override && source.kind === "from" ? source.rows : [],
       chosen,
       reset: changed || (previous && !base) || source.kind === "theme" ? reset : undefined,
     };
