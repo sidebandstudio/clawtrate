@@ -1,7 +1,6 @@
 /* A Word document in the reader (F-650), drawn as its pages: white sheets one under another, each
    its page's size and margins scaled to the pane's width (DocxView.tsx). Every length on a sheet
-   is points times `--docx-pt`, so the scale is layout: text, selection, Find's marks and focus
-   rings stay where they are drawn. */
+   is points times `--docx-pt`. Text, selection, Find's marks and focus rings share that scale. */
 
 .docx .docx-pages {
   container-type: inline-size;
@@ -51,6 +50,27 @@
   line-height: 1.15;
   overflow-wrap: break-word;
   tab-size: calc(36 * var(--docx-pt));
+}
+
+/* While dragging, fit the entire stack to the new width using the same upper limit as the
+   sheet layout. The outer container measures the available room, the inner one still lays
+   out the text at the width where the drag started. */
+@supports (transform: scale(calc(1px / 1px))) {
+  .shell[data-resizing] .md.docx {
+    container-type: inline-size;
+  }
+
+  .shell[data-resizing] .docx .docx-pages {
+    --docx-limit: calc(var(--docx-widest) * 4px / 3);
+    transform-origin: center top;
+    transform: scale(
+      calc(min(100cqw, var(--docx-limit)) / min(var(--docx-held-width), var(--docx-limit)))
+    );
+  }
+
+  .shell[data-resizing] .docx .docx-sheet {
+    --docx-pt: min(var(--docx-held-width, 100cqw) / var(--docx-widest), 4px / 3);
+  }
 }
 
 /* A sheet that draws a header or a footer: the header from its distance to the page's top, the
