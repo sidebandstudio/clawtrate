@@ -4,7 +4,10 @@
 import { describe, expect, it } from "vitest";
 import {
   containerQueryHolds,
+  declaredIn,
   keyOf,
+  partOf,
+  pseudoOf,
   readStyleSheets,
   recordOf,
   specificityOf,
@@ -174,6 +177,48 @@ describe("#3362: the record", () => {
       [".phone", "--glyph", "var(--text-muted)", false],
     ]);
     expect(all[3]!.containers).toEqual([{ name: "app", query: "(max-width: 687px)" }]);
+  });
+});
+
+describe("#3362: shorthands and pseudo-elements", () => {
+  const style = (declared: Record<string, string>) =>
+    Object.assign(Object.keys(declared), {
+      getPropertyValue: (property: string) => declared[property] ?? "",
+      getPropertyPriority: () => "",
+    });
+
+  it("#3362: takes a background's color from its last layer and its gradients apart, inline too", () => {
+    const written = {
+      background: "linear-gradient(var(--diff-add), var(--diff-add)), var(--bg-bubble)",
+    };
+    expect(declaredIn(style(written), "background-color")?.value).toBe("var(--bg-bubble)");
+    expect(declaredIn(style(written), "background-image")?.value).toBe(
+      "linear-gradient(var(--diff-add), var(--diff-add))",
+    );
+    expect(declaredIn(style({ background: 'url("a.png") center' }), "background-image")).toBeNull();
+    expect(declaredIn(style({ background: "inherit" }), "background-color")?.value).toBe("inherit");
+    expect(partOf("border", "border-top-color", "0")).toBe("currentcolor");
+  });
+
+  it("#3362: records a pseudo-element's rule under its part, counted as specific as written", () => {
+    const record = recordOf([
+      {
+        selector: ".input::placeholder, .dot:before",
+        declarations: [{ property: "color", value: "var(--text-faint)" }],
+      },
+    ]);
+    expect(
+      record.byProperty
+        .get("color")!
+        .map(({ selector, pseudo, key, specificity }) => [selector, pseudo, key, specificity]),
+    ).toEqual([
+      [".input", "placeholder", ".input", [0, 1, 1]],
+      [".dot", "before", ".dot", [0, 1, 1]],
+    ]);
+    expect(pseudoOf(".a:hover")).toBeNull();
+    expect(pseudoOf(".a > ::selection")).toEqual({ host: ".a > *", pseudo: "selection" });
+    expect(pseudoOf(".a ::after")).toEqual({ host: ".a *", pseudo: "after" });
+    expect(pseudoOf("::selection")).toEqual({ host: "*", pseudo: "selection" });
   });
 });
 

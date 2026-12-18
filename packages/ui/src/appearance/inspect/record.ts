@@ -3,11 +3,19 @@
 // selector of a selector list, with what the cascade ranks it by. resolve.ts picks winners from it;
 // nothing here looks at a computed color. Read once when Inspect opens, and again when a sheet is
 // added.
+//
+// Limits, none of which the app's own stylesheets meet: an `@import`ed sheet that can't be read
+// stops the reading (the app imports none); a layer block is read as plain rules (it has none); a
+// container query is judged by `containerQueryHolds`' forms only; and an unnamed container query
+// is answered by the nearest size container whatever axes it measures (the app's unnamed queries
+// ask only for a width, and its one height query names a container of both axes).
 
 /** The properties a part is painted with, as longhands. */
 export const COLOR_PROPERTIES = [
   "color",
   "background-color",
+  // Only its gradients: a picture paints no theme color.
+  "background-image",
   "border-top-color",
   "border-right-color",
   "border-bottom-color",
@@ -31,8 +39,13 @@ export type Specificity = readonly [number, number, number];
 export type ContainerCondition = { name: string | null; query: string };
 
 export type Declaration = {
-  /** One complex selector: a selector list is recorded once per part. */
+  /**
+   * One complex selector: a selector list is recorded once per part. For a pseudo-element's rule,
+   * the selector of the part it belongs to (`.input` for `.input::placeholder`).
+   */
   selector: string;
+  /** The pseudo-element the rule paints (`placeholder`, `before`); none for the part itself. */
+  pseudo?: string;
   /** A color property's longhand, or a custom property. */
   property: string;
   value: string;
@@ -72,7 +85,7 @@ const LOGICAL: Readonly<Record<string, string>> = {
 
 /** The color longhands each shorthand sets. */
 const SHORTHANDS: Readonly<Record<string, readonly string[]>> = {
-  background: ["background-color"],
+  background: ["background-color", "background-image"],
   border: SIDES.map(side),
   "border-color": SIDES.map(side),
   ...Object.fromEntries(SIDES.map((each) => [`border-${each}`, [side(each)]])),
@@ -95,6 +108,7 @@ const SHORTHANDS: Readonly<Record<string, readonly string[]>> = {
  */
 const SET_BY: Readonly<Record<string, readonly string[]>> = {
   "background-color": ["background"],
+  "background-image": ["background"],
   ...Object.fromEntries(
     SIDES.map((each) => [side(each), [`border-${each}`, "border-color", "border"]]),
   ),
@@ -111,6 +125,137 @@ const SET_BY: Readonly<Record<string, readonly string[]>> = {
 };
 
 const COLOR = new Set<string>(COLOR_PROPERTIES);
+
+/** CSS's named colors (CSS Color 4), but `transparent` and `currentColor`. */
+export const NAMED_COLORS: ReadonlySet<string> = new Set(
+  (
+    "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue " +
+    "blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk " +
+    "crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki " +
+    "darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen " +
+    "darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue " +
+    "dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite " +
+    "gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki " +
+    "lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan " +
+    "lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen " +
+    "lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen " +
+    "magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen " +
+    "mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream " +
+    "mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid " +
+    "palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum " +
+    "powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown " +
+    "seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen " +
+    "steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen"
+  ).split(" "),
+);
+
+/** `value` split at its own commas: not those inside a function or quotes. */
+export function splitTop(value: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote = "";
+  let start = 0;
+  for (let at = 0; at < value.length; at += 1) {
+    const char = value[at]!;
+    if (quote) quote = char === quote ? "" : quote;
+    else if (char === '"' || char === "'") quote = char;
+    else if (char === "(") depth += 1;
+    else if (char === ")") depth -= 1;
+    else if (char === "," && depth === 0) {
+      parts.push(value.slice(start, at).trim());
+      start = at + 1;
+    }
+  }
+  parts.push(value.slice(start).trim());
+  return parts;
+}
+
+/** A picture in a background layer: what paints the image, not the color under it. */
+const IMAGE =
+  /(?<![\w-])(?:url|(?:repeating-)?(?:linear|radial|conic)-gradient|image|image-set|-webkit-image-set|cross-fade|element|paint)\(/gi;
+
+/** `layer` split into its pictures and the rest, each function whole. */
+function imagesIn(layer: string): { images: string[]; rest: string } {
+  const images: string[] = [];
+  let rest = "";
+  let from = 0;
+  IMAGE.lastIndex = 0;
+  for (let match = IMAGE.exec(layer); match; match = IMAGE.exec(layer)) {
+    let depth = 0;
+    let at = match.index + match[0].length - 1;
+    for (; at < layer.length; at += 1) {
+      if (layer[at] === "(") depth += 1;
+      else if (layer[at] === ")" && --depth === 0) break;
+    }
+    rest += layer.slice(from, match.index);
+    images.push(layer.slice(match.index, at + 1));
+    from = at + 1;
+    IMAGE.lastIndex = from;
+  }
+  return { images, rest: rest + layer.slice(from) };
+}
+
+/** Whether a value names a color at all: a custom property, a color function, a hex or a name. */
+const namesColor = (value: string) =>
+  /var\(|#[0-9a-f]{3,8}(?![\w-])|(?<![\w-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\(|(?<![\w-])(?:currentcolor|transparent)(?![\w-])/i.test(
+    value,
+  ) ||
+  value
+    .toLowerCase()
+    .split(/[\s,/()]+/)
+    .some((word) => NAMED_COLORS.has(word));
+
+/**
+ * The part of a shorthand's value that `longhand` takes: a background's color is in its last layer
+ * and its gradients are pictures; a border, outline or decoration that names no color takes its
+ * initial one. Null when the longhand takes nothing worth recording (a background with no
+ * gradient).
+ */
+export function partOf(written: string, longhand: string, value: string): string | null {
+  // A CSS-wide keyword is the whole of every longhand it sets.
+  if (/^(?:inherit|initial|unset|revert|revert-layer)$/i.test(value.trim())) return value;
+  if (written === "background") {
+    const layers = splitTop(value).map(imagesIn);
+    if (longhand === "background-image") {
+      const gradients = layers
+        .flatMap(({ images }) => images)
+        .filter((each) => !/^url\(/i.test(each));
+      return gradients.length ? gradients.join(", ") : null;
+    }
+    const last = layers.at(-1)!.rest;
+    return namesColor(last) ? last.trim() : "transparent";
+  }
+  if (written === longhand || written.startsWith("--") || longhand === "background-image")
+    return value;
+  if (SHORTHANDS[written] && !namesColor(value)) return "currentcolor";
+  return value;
+}
+
+/** Pseudo-elements a part draws that Inspect counts as the part's own. */
+export const PSEUDO_PARTS: ReadonlySet<string> = new Set([
+  "before",
+  "after",
+  "placeholder",
+  "marker",
+  "first-line",
+  "first-letter",
+]);
+
+/**
+ * A selector whose last compound ends in a pseudo-element, as the part's selector and the
+ * pseudo-element's name; null for a selector of the part itself.
+ */
+export function pseudoOf(selector: string): { host: string; pseudo: string } | null {
+  const found = /(::?)([\w-]+(?:\([^()]*\))?)$/.exec(selector);
+  if (!found) return null;
+  const name = found[2]!.toLowerCase();
+  if (found[1] === ":" && !OLD_PSEUDO_ELEMENTS.has(name)) return null;
+  const before = selector.slice(0, found.index);
+  const host = before.trim();
+  // A combinator just before it (`.a > ::before`, `.a ::before`) means any part there.
+  const any = host === "" || /[>+~]$/.test(host) || /\s$/.test(before);
+  return { host: any ? `${host} *`.trim() : host, pseudo: name };
+}
 
 /** The physical color longhands a written property sets; none for any other property. */
 function longhandsOf(property: string): readonly string[] {
@@ -137,10 +282,18 @@ export function declaredIn(
   property: string,
 ): { value: string; important: boolean } | null {
   const own = style.getPropertyValue(property).trim();
-  if (own) return { value: own, important: style.getPropertyPriority(property) === "important" };
+  if (own) {
+    const value = property === "background-image" ? partOf("background", property, own) : own;
+    return value === null
+      ? null
+      : { value, important: style.getPropertyPriority(property) === "important" };
+  }
   for (const shorthand of SET_BY[property] ?? []) {
-    const value = style.getPropertyValue(shorthand).trim();
-    if (value) return { value, important: style.getPropertyPriority(shorthand) === "important" };
+    const written = style.getPropertyValue(shorthand).trim();
+    if (!written) continue;
+    const value = partOf(shorthand, property, written);
+    if (value === null) return null;
+    return { value, important: style.getPropertyPriority(shorthand) === "important" };
   }
   return null;
 }
@@ -310,23 +463,31 @@ export function recordOf(rules: Iterable<RuleSource>): StyleRecord {
   let order = 0;
   let size = 0;
   for (const rule of rules) {
-    const selectors = splitSelectors(rule.selector).map((selector) => ({
-      selector,
-      specificity: specificityOf(selector),
-      key: keyOf(selector),
-    }));
+    const selectors = splitSelectors(rule.selector).map((selector) => {
+      const pseudo = pseudoOf(selector);
+      const host = pseudo?.host ?? selector;
+      return {
+        selector: host,
+        specificity: specificityOf(selector),
+        key: keyOf(host),
+        ...(pseudo ? { pseudo: pseudo.pseudo } : {}),
+      };
+    });
     for (const { property, value, important = false } of rule.declarations) {
       const longhands = longhandsOf(property);
       if (longhands.length === 0) continue;
       order += 1;
       for (const longhand of longhands) {
+        const part = partOf(property, longhand, value.trim());
+        if (part === null) continue;
         let list = byProperty.get(longhand);
         if (!list) byProperty.set(longhand, (list = []));
-        for (const { selector, specificity, key } of selectors) {
+        for (const { selector, specificity, key, pseudo } of selectors) {
           list.push({
             selector,
+            ...(pseudo ? { pseudo } : {}),
             property: longhand,
-            value: value.trim(),
+            value: part,
             important,
             specificity,
             key,
@@ -428,7 +589,9 @@ export function readRecord(document: Document): StyleRecord {
 /**
  * Whether a size container query holds for a container of `size`: `width`, `height` and
  * `aspect-ratio` in px, as ranges or with min- and max-, joined by `and`, `or` and `not`. Any
- * other query (scroll state, ems) is taken not to hold.
+ * other query (scroll state, ems) is taken not to hold. Not read, as the app's stylesheets write
+ * none of them: a value before the feature (`300px < width`), a chained range
+ * (`300px < width < 700px`), and `not` or brackets around a group (`not ((a) or (b))`).
  */
 export function containerQueryHolds(query: string, size: { width: number; height: number }) {
   const feature = (text: string): boolean | null => {

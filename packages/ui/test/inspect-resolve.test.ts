@@ -25,8 +25,16 @@ type Part = {
   textBox?: Box;
   /** Its id, classes and type, for the rule index. */
   keys?: string[];
+  /** The pseudo-elements it shows now. */
+  pseudo?: string[];
+  /** The color properties it doesn't draw (a side of no width). */
+  undrawn?: string[];
+  /** The block its text belongs to; itself when absent. */
+  block?: Part;
 };
-type Spec = Partial<Pick<Part, "inline" | "text" | "icon" | "box" | "textBox" | "keys">> & {
+type Spec = Partial<
+  Pick<Part, "inline" | "text" | "icon" | "box" | "textBox" | "keys" | "pseudo" | "undrawn">
+> & {
   matches?: string[];
 };
 
@@ -44,6 +52,8 @@ function part(name: string, spec: Spec = {}, ...children: Part[]): Part {
     ...(spec.box !== undefined ? { box: spec.box } : {}),
     ...(spec.textBox ? { textBox: spec.textBox } : {}),
     ...(spec.keys ? { keys: spec.keys } : {}),
+    ...(spec.pseudo ? { pseudo: spec.pseudo } : {}),
+    ...(spec.undrawn ? { undrawn: spec.undrawn } : {}),
   };
   for (const child of children) child.parent = made;
   return made;
@@ -55,6 +65,7 @@ function page(
   root: Part,
   holds: (part: Part, query: string) => boolean = () => false,
   indexed = false,
+  hidden: ReadonlySet<string> = new Set(),
 ) {
   const all = within(root);
   const elements: ShownElements<Part> = {
@@ -87,6 +98,11 @@ function page(
         : hug
           ? (element.textBox ?? element.box ?? BLOCK)
           : (element.box ?? BLOCK),
+    blockOf: (element) => element.block ?? element,
+    styled: () => all.filter((each) => Object.keys(each.inline).length > 0),
+    drawn: (element, property) => !element.undrawn?.includes(property),
+    showsPseudo: (element, pseudo) => element.pseudo?.includes(pseudo) ?? false,
+    visible: (token) => !hidden.has(token),
   };
   return elements;
 }
@@ -404,5 +420,193 @@ describe("#3362: uses", () => {
       usesOf(record, elements, "--accent").filter(({ element }) => element.name === "link"),
     ).toHaveLength(1);
     expect(named("--accent-on")).toEqual(["arrow"]);
+  });
+});
+
+describe("#3362: the colors that contribute", () => {
+  const record = sheet(`
+    .app { color: var(--text) }
+    .clawtrate-mark { color: color-mix(in srgb, var(--text-faint) 61%, var(--accent)) }
+    .fallback { color: var(--missing, var(--accent)) }
+    .none { color: color-mix(in srgb, var(--accent) 0%, transparent) }
+    .half { background: color-mix(in srgb, var(--accent), transparent) }
+    .loud { color: var(--danger) !important }
+  `);
+  const mark = part("mark", { matches: [".clawtrate-mark"], text: true });
+  const fallback = part("fallback", { matches: [".fallback"], text: true });
+  const inline = part("inline", { inline: { color: "var(--accent)" }, text: true });
+  const beaten = part("beaten", {
+    matches: [".loud"],
+    inline: { color: "var(--accent)" },
+    text: true,
+  });
+  const none = part("none", { matches: [".none"], text: true });
+  const half = part("half", { matches: [".half"] });
+  const app = part("app", { matches: [".app"] }, mark, fallback, inline, beaten, none, half);
+  const elements = page(part("root", {}, app));
+  const named = (token: string) =>
+    usesOf(record, elements, token).map(({ element }) => element.name);
+  const resolve = resolver(record, elements);
+
+  it("#3362: counts both colors of a mix as uses, as the app's own mark mixes faint text and the accent", () => {
+    expect(resolve.paintsOf(mark, "color")).toEqual([token("--text-faint"), token("--accent")]);
+    expect(named("--accent")).toContain("mark");
+    expect(named("--text-faint")).toEqual(["mark"]);
+  });
+
+  it("#3362: counts a color named only in a fallback that is taken", () => {
+    expect(resolve.paintOf(fallback, "color")).toEqual(token("--accent"));
+    expect(named("--accent")).toContain("fallback");
+  });
+
+  it("#3362: counts a part painted by its inline style alone, but not one an important rule overrides", () => {
+    expect(named("--accent")).toContain("inline");
+    expect(named("--accent")).not.toContain("beaten");
+    expect(named("--danger")).toEqual(["beaten"]);
+  });
+
+  it("#3362: counts no color mixed at 0%, and still one mixed into transparent at half", () => {
+    expect(resolve.paintsOf(none, "color")).toEqual([]);
+    expect(named("--accent")).not.toContain("none");
+    expect(named("--accent")).toContain("half");
+  });
+
+  it("#3362: counts no use of a theme color that is transparent now", () => {
+    const shown = page(part("root", {}, app), () => false, false, new Set(["--accent"]));
+    expect(usesOf(record, shown, "--accent")).toEqual([]);
+    expect(usesOf(record, shown, "--text-faint")).toHaveLength(1);
+  });
+});
+
+describe("#3362: what review found", () => {
+  it("#3362: takes a background's color from its last layer, and counts its gradients as drawn", () => {
+    const record = sheet(
+      `.line-number { background: linear-gradient(var(--diff-add), var(--diff-add)), var(--bg-bubble) }`,
+    );
+    const number = part("number", { matches: [".line-number"] });
+    const elements = page(part("root", {}, number));
+    expect(resolver(record, elements).paintOf(number, "background-color")).toEqual(
+      token("--bg-bubble"),
+    );
+    expect(usesOf(record, elements, "--diff-add")).toEqual([
+      expect.objectContaining({ element: number, properties: ["background-image"] }),
+    ]);
+  });
+
+  it("#3362: draws an inherited currentColor stroke in the color of the part that inherits it", () => {
+    const record = sheet(`
+      .group { color: var(--text); stroke: currentColor }
+      .group .warn { color: var(--danger) }
+    `);
+    const warn = part("warn", { matches: [".group .warn"] });
+    const group = part("group", { matches: [".group"] }, warn);
+    const resolve = resolver(record, page(part("root", {}, group)));
+    expect(resolve.paintOf(group, "stroke")).toEqual(token("--text"));
+    expect(resolve.paintOf(warn, "stroke")).toEqual(token("--danger"));
+  });
+
+  it("#3362: takes a value with nothing to take as unset: the parent's color, or a cycle's fallback", () => {
+    const record = sheet(`
+      .app { color: var(--text) }
+      .lost { color: var(--missing) }
+      .loop { --a: var(--b); --b: var(--a); color: var(--a, var(--accent)) }
+    `);
+    const lost = part("lost", { matches: [".lost"] });
+    const loop = part("loop", { matches: [".loop"] });
+    const resolve = resolver(
+      record,
+      page(part("root", {}, part("app", { matches: [".app"] }, lost, loop))),
+    );
+    expect(resolve.paintOf(lost, "color")).toEqual(token("--text"));
+    expect(resolve.paintOf(loop, "color")).toEqual(token("--accent"));
+  });
+
+  it("#3362: counts a side or outline only where the part draws one", () => {
+    // The browser hands over \`border: 0\` as sides in currentColor with no width.
+    const record = sheet(`
+      .input { border-color: currentColor; border-width: 0; color: var(--text) }
+      .chip { border: 1px solid currentColor; color: var(--text) }
+    `);
+    const input = part("input", {
+      matches: [".input"],
+      undrawn: [
+        "border-top-color",
+        "border-right-color",
+        "border-bottom-color",
+        "border-left-color",
+      ],
+    });
+    const chip = part("chip", { matches: [".chip"] });
+    const uses = usesOf(record, page(part("root", {}, input, chip)), "--text");
+    expect(uses.map(({ element, properties }) => [element.name, properties])).toEqual([
+      [
+        "chip",
+        ["border-top-color", "border-right-color", "border-bottom-color", "border-left-color"],
+      ],
+    ]);
+  });
+
+  it("#3362: counts a pseudo-element as its part's while it is shown, and never as the part's own color", () => {
+    const record = sheet(`
+      .input { color: var(--text) }
+      .input::placeholder { color: var(--text-faint) }
+      .dot::before { background: var(--accent) }
+    `);
+    const empty = part("empty", { matches: [".input"], pseudo: ["placeholder"] });
+    const filled = part("filled", { matches: [".input"] });
+    const dot = part("dot", { matches: [".dot"], pseudo: ["before"] });
+    const bare = part("bare", { matches: [".dot"] });
+    const elements = page(part("root", {}, empty, filled, dot, bare));
+    expect(usesOf(record, elements, "--text-faint").map(({ element }) => element.name)).toEqual([
+      "empty",
+    ]);
+    expect(usesOf(record, elements, "--accent").map(({ element }) => element.name)).toEqual([
+      "dot",
+    ]);
+    expect(resolver(record, elements).paintOf(empty, "color")).toEqual(token("--text"));
+    expect(resolver(record, elements).paintOf(empty, "color", "placeholder")).toEqual(
+      token("--text-faint"),
+    );
+  });
+
+  it("#3362: rings only a block's own text in the color: not hidden text, nor a child in another", () => {
+    const record = sheet(`
+      .app { color: var(--text) }
+      .red { color: var(--danger) }
+    `);
+    const own = { x: 0, y: 0, width: 80, height: 18 };
+    const more = { x: 0, y: 20, width: 60, height: 18 };
+    const para = part("para", { text: true, textBox: own });
+    const hidden = part("hidden", { text: true, box: null });
+    const red = part("red", {
+      matches: [".red"],
+      text: true,
+      textBox: { x: 200, y: 0, width: 300, height: 18 },
+    });
+    const same = part("same", { text: true, textBox: more });
+    for (const each of [hidden, red, same]) {
+      each.block = para;
+      each.parent = para;
+      para.children.push(each);
+    }
+    const elements = page(part("root", {}, part("app", { matches: [".app"] }, para)));
+    const uses = usesOf(record, elements, "--text");
+    expect(uses.map(({ element, box }) => [element.name, box])).toEqual([
+      ["para", { x: 0, y: 0, width: 80, height: 38 }],
+    ]);
+  });
+});
+
+describe("#3362: a scan", () => {
+  it("#3362: measures afresh each time, so a part a resize or a scroll brings in counts", () => {
+    const record = sheet(`.app { color: var(--text) }`);
+    const line = part("line", { text: true, box: null });
+    const elements = page(part("root", {}, part("app", { matches: [".app"] }, line)));
+    let scans = 0;
+    const counted = { ...elements, scan: () => (scans += 1) };
+    expect(usesOf(record, counted, "--text")).toEqual([]);
+    line.box = BLOCK;
+    expect(usesOf(record, counted, "--text").map(({ element }) => element.name)).toEqual(["line"]);
+    expect(scans).toBe(2);
   });
 });

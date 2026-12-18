@@ -1,10 +1,13 @@
 // Every color a theme sets: the tokens `themeTokens` (paint.ts) gives a value, each with the name a
-// person reads, the group it is shown in, and the palette roles it is worked out from. A token the
-// same in every theme (an ink or paper mix, or a fixed chart series) says so: the editor shows it
-// as a color and an opacity, never as eight-digit hex. A test holds this table to exactly
-// `themeTokens`' keys. Words a person reads say "color".
+// person reads, the group it is shown in, and the palette roles it is worked out from on the side
+// being shown: the appearance and the message style in use. A token no role moves on that side
+// says "Same in every theme". Whether a value has an opacity is the value's own: the editor shows
+// one as a color and an opacity, never as eight-digit hex. Tests hold this table to exactly
+// `themeTokens`' keys, and each line to what changing one palette role at a time changes in
+// `themeTokens` (colour-literals.test.ts). Words a person reads say "color".
 
-import type { Palette } from "./colour.ts";
+import type { Mode, Palette } from "./colour.ts";
+import type { Bubbles } from "./paint.ts";
 
 export type PaintGroup =
   | "Surfaces"
@@ -21,19 +24,22 @@ export type PaintGroup =
 /** The palette roles a token is worked out from (`Palette`, colour.ts). */
 export type PaintRole = Exclude<keyof Palette, "second">;
 
+/** The side being shown: the appearance, and the style of your messages (`themeTokens`). */
+export type PaintSide = { mode: Mode; bubbles: Bubbles };
+
 export type PaintToken = {
   /** The custom property the app paints with. */
   token: `--${string}`;
   /** The name a person reads. */
   name: string;
   group: PaintGroup;
-  /**
-   * The palette roles its value is worked out from: none for an ink or paper mix; for a chart
-   * series, the background it is made readable on; for a shadow, the text it is mixed from in light.
-   */
+  /** The palette roles its value is worked out from; none when no role moves it. */
   from: readonly PaintRole[];
-  /** The same in every theme: shown as a color and an opacity, said "Same in every theme". */
-  sameInEveryTheme?: true;
+  /**
+   * Where one side differs: in one appearance, or with your messages in the neutral style. The
+   * neutral style is read first.
+   */
+  on?: Partial<Record<Mode | "neutral", readonly PaintRole[]>>;
 };
 
 /** Each palette role as a person reads it, in "From Background". */
@@ -63,7 +69,7 @@ export const PAINT_GROUPS: readonly PaintGroup[] = [
   "Shadows",
 ];
 
-const same = { from: [], sameInEveryTheme: true } as const;
+const same = { from: [] } as const;
 
 /** The table, by group, in the order the editor shows it. */
 export const PAINT_TOKENS: readonly PaintToken[] = [
@@ -89,14 +95,16 @@ export const PAINT_TOKENS: readonly PaintToken[] = [
     token: "--bubble-user",
     name: "Your messages",
     group: "Your messages",
-    // The accent when the message color is too near the background.
+    // The accent when the message color is too near the background; the text in the neutral style.
     from: ["message", "accent"],
+    on: { neutral: ["text"] },
   },
   {
     token: "--bubble-user-text",
     name: "Text in your messages",
     group: "Your messages",
     from: ["message"],
+    on: { neutral: ["canvas"] },
   },
   { token: "--border", name: "Border", group: "Lines", ...same },
   { token: "--border-strong", name: "Strong border", group: "Lines", ...same },
@@ -129,9 +137,8 @@ export const PAINT_TOKENS: readonly PaintToken[] = [
     name: `Chart ${n}`,
     group: "Charts",
     from: ["canvas"],
-    sameInEveryTheme: true,
   })),
-  // Black in dark; in light, mixed from the text so a shadow keeps its hue.
+  // In light, mixed from the text so a shadow keeps its hue; black in dark.
   ...(
     [
       ["--shadow-button", "Button shadow"],
@@ -143,7 +150,7 @@ export const PAINT_TOKENS: readonly PaintToken[] = [
     name,
     group: "Shadows",
     from: ["text"],
-    sameInEveryTheme: true,
+    on: { dark: [] },
   })),
 ];
 
@@ -153,8 +160,18 @@ const BY_TOKEN = new Map(PAINT_TOKENS.map((each) => [each.token, each]));
 export const paintToken = (token: string): PaintToken | undefined =>
   BY_TOKEN.get(token as `--${string}`);
 
-/** Where a token's value comes from, as a person reads it: "From Background", "Same in every theme". */
-export function fromWords(token: PaintToken): string {
-  if (token.sameInEveryTheme) return "Same in every theme";
-  return `From ${token.from.map((role) => ROLE_NAMES[role]).join(" and ")}`;
+/** The palette roles a token is worked out from on `side`. */
+export const rolesOn = (token: PaintToken, side: PaintSide): readonly PaintRole[] =>
+  (side.bubbles === "neutral" ? token.on?.neutral : undefined) ??
+  token.on?.[side.mode] ??
+  token.from;
+
+/**
+ * Where a token's value comes from on `side`, as a person reads it: "From Background", "Same in
+ * every theme".
+ */
+export function fromWords(token: PaintToken, side: PaintSide): string {
+  const roles = rolesOn(token, side);
+  if (roles.length === 0) return "Same in every theme";
+  return `From ${roles.map((role) => ROLE_NAMES[role]).join(" and ")}`;
 }
