@@ -1408,6 +1408,12 @@ describe("the iOS app", () => {
         const { entries } = await waitForDuoLabels(second, detail, /^Morning notes$/);
         expect(entries[0]!.frame.x).toBeLessThan(entries[1]!.frame.x);
         await shoot("routine-detail-wide");
+        // Edit opens the routine editor as a system sheet over both panes; Cancel closes it.
+        tapDuo({ label: "Edit" });
+        await waitForDuoLabels({ id: "routine-name" }, /^Edit routine$/, /^Cancel$/);
+        await shoot("routine-editor-wide");
+        tapDuo({ label: "Cancel" });
+        await waitForDuoGone({ id: "routine-name" });
         await duoPosture("folded");
         await steps("routine-folded", [waitFor(detail), see({ text: "Morning notes" })]);
         await duoPosture("wide");
@@ -1536,52 +1542,42 @@ describe("the iOS app", () => {
         ]);
         await shoot(`engine-routine-empty-${form}`, "dark");
 
-        // Tapping the sheet title outside the form fields dismisses any open keyboard, including
-        // multiline and number-pad keyboards that have no Done key.
-        const dismissKeyboard: Step[] = [tap({ id: "routine-editor-title" }), still];
+        // A drag on the form puts the keyboard away, as a person scrolls past it.
+        const dismissKeyboard: Step[] = [
+          { swipe: { start: "50%,35%", end: "50%,50%", duration: 400 } },
+          still,
+        ];
+        const pickWhen = (words: string): Step[] => [
+          scrollTo({ id: "routine-when" }, "DOWN"),
+          tap({ id: "routine-when" }),
+          tap({ text: words }),
+          still,
+        ];
 
-        // Open New routine and pick "Every few hours or minutes"; its fields and preview scroll
-        // into the form body above the Cancel/Save footer on their own.
+        // New routine opens as a system sheet: its title in its own bar, with Cancel and a Save
+        // that waits for a name and an instruction.
         await steps("engine-routine-every", [
           tap(newRoutine),
-          waitFor({ id: "routine-editor" }, 30_000),
-          see({ id: "routine-editor-title", text: "New routine" }),
+          waitFor({ id: "routine-name" }, 30_000),
+          see("New routine"),
+          see("Cancel"),
+          see({ text: "Save", enabled: false }),
           see({ id: "routine-bot-picker" }),
           typeInto("routine-name", initialName),
           ...dismissKeyboard,
           scrollTo({ id: "routine-instruction" }, "DOWN"),
           typeInto("routine-instruction", instruction),
           ...dismissKeyboard,
-          scrollTo({ id: "routine-when-every" }, "DOWN"),
-          tap({ id: "routine-when-every" }),
-          still,
+          ...pickWhen("Every few hours or minutes"),
+          scrollTo({ id: "routine-count" }, "DOWN"),
         ]);
-        await waitForLayout(
-          "routine-count and preview inside the editor body above the footer",
-          (at) => {
-            const body = at.get("routine-editor-body")?.[0];
-            const count = at.get("routine-count")?.[0];
-            const preview = at.get("routine-preview")?.[0];
-            if (!body || !count || !preview) return null;
-            return count.y1 >= body.y1 && count.y2 <= body.y2 && preview.y2 <= body.y2
-              ? { body, count, preview }
-              : null;
-          },
-          {
-            describe: (at) =>
-              `${whereAre(at, "routine-editor-body", "routine-count")}; ${whereAre(at, "routine-editor-body", "routine-preview")}`,
-            ms: 15_000,
-          },
-        );
 
-        // Verify the 5-minute floor refuses a 2-minute interval.
+        // The 5-minute floor refuses a 2-minute interval, and Save waits for a fix.
         await steps("engine-routine-floor", [
           typeInto("routine-count", "2"),
           ...dismissKeyboard,
-          tap({ id: "routine-editor-save" }),
-          scrollTo({ id: "routine-when-error" }, "DOWN"),
-          see({ id: "routine-when-error", text: lit("Routines run at least 5 minutes apart.") }),
-          still,
+          scrollTo({ text: lit("Routines run at least 5 minutes apart.") }, "DOWN"),
+          see({ text: "Save", enabled: false }),
         ]);
         await shoot(`engine-routine-floor-${form}`, "dark");
 
@@ -1590,18 +1586,18 @@ describe("the iOS app", () => {
           scrollTo({ id: "routine-count" }, "UP"),
           typeInto("routine-count", "15"),
           ...dismissKeyboard,
-          scrollTo({ id: "routine-preview" }, "DOWN"),
-          see({
-            id: "routine-preview",
-            text: "Runs every 15 minutes\\. Next: .+, then .+:\\d{2}.*, .+:\\d{2}.*\\.",
-          }),
+          scrollTo(
+            { text: "Runs every 15 minutes\\. Next: .+, then .+:\\d{2}.*, .+:\\d{2}.*\\." },
+            "DOWN",
+          ),
+          see({ text: "Save", enabled: true }),
           still,
         ]);
         await shoot(`engine-routine-editor-${form}`, "dark");
 
         await steps("engine-routine-created", [
-          tap({ id: "routine-editor-save" }),
-          waitGone({ id: "routine-editor" }, 30_000),
+          tap({ text: "Save" }),
+          waitGone({ id: "routine-name" }, 30_000),
           waitFor({ text: lit(initialName) }, 60_000),
           // The navigation bar holds Run now and a menu of Edit and Delete; folded, at the side.
           see({ text: "Run now" }),
@@ -1630,24 +1626,20 @@ describe("the iOS app", () => {
         await steps("engine-routine-edit", [
           tap({ text: "More" }),
           tap("Edit"),
-          waitFor({ id: "routine-editor" }, 30_000),
-          see({ id: "routine-editor-title", text: "Edit routine" }),
+          waitFor({ id: "routine-name" }, 30_000),
+          see("Edit routine"),
           see({ id: "routine-name", text: lit(initialName) }),
           typeInto("routine-name", editedName),
           ...dismissKeyboard,
         ]);
         await shoot(`engine-routine-edit-${form}`, "dark");
 
+        // Weekdays keeps the time the system picker shows, 8:00 in the morning.
         await steps("engine-routine-edited", [
-          scrollTo({ id: "routine-when-every" }, "DOWN"),
-          tap({ id: "routine-when-weekdays" }),
-          still,
-          waitFor({ id: "routine-time-scale" }),
-          // A tap at the centre selects noon at any screen width.
-          tap({ id: "routine-time-scale" }),
-          waitFor({ id: "routine-time", text: "12:00" }),
-          tap({ id: "routine-editor-save" }),
-          waitGone({ id: "routine-editor" }, 30_000),
+          ...pickWhen("Weekdays"),
+          waitFor({ id: "routine-time" }),
+          tap({ text: "Save" }),
+          waitGone({ id: "routine-name" }, 30_000),
           waitFor({ text: lit(editedName) }, 60_000),
           still,
         ]);
@@ -1662,7 +1654,7 @@ describe("the iOS app", () => {
         );
         expect(edited).toMatchObject({
           name: editedName,
-          schedule: { kind: "cron", expression: "0 12 * * 1-5" },
+          schedule: { kind: "cron", expression: "0 8 * * 1-5" },
         });
 
         // Delete the routine with confirmation.

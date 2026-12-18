@@ -46,6 +46,7 @@ import {
   interactiveDismissDisabled,
   keyboardType,
   lineLimit,
+  multilineTextAlignment,
   listRowBackground,
   navigationBarTitleDisplayMode,
   navigationTitle,
@@ -668,7 +669,7 @@ export function RoutineEditor({
       </Text>
     </Section>
   ) : (
-    <Section title="When" {...(whenFooter && { footer: whenFooter })}>
+    <Section {...(whenFooter && { footer: whenFooter })}>
       {draft.cron.trim() ? (
         <Text modifiers={muted}>Set by the cron expression under More.</Text>
       ) : (
@@ -715,7 +716,7 @@ export function RoutineEditor({
                   placeholder="30"
                   value={draft.count}
                   onChange={(count) => set({ count })}
-                  modifiers={[keyboardType("numeric"), ...off]}
+                  modifiers={[keyboardType("numeric"), multilineTextAlignment("trailing"), ...off]}
                 />
               </LabeledContent>
               <Picker
@@ -876,7 +877,7 @@ export function RoutineEditor({
               modifiers={[
                 navigationTitle(mode.mode === "new" ? "New routine" : "Edit routine"),
                 navigationBarTitleDisplayMode("inline"),
-                scrollDismissesKeyboard("interactively"),
+                scrollDismissesKeyboard("immediately"),
                 ...look,
               ]}
             >
@@ -914,16 +915,7 @@ export function RoutineEditor({
                   </LabeledContent>
                 )}
               </Section>
-              <Section
-                title="Name"
-                {...(errors.name && {
-                  footer: (
-                    <Text testID="routine-name-error" modifiers={danger}>
-                      {errors.name}
-                    </Text>
-                  ),
-                })}
-              >
+              <Section title="Name">
                 <Field
                   key={`name-${written}`}
                   testID="routine-name"
@@ -939,17 +931,15 @@ export function RoutineEditor({
                     ...off,
                   ]}
                 />
+                {/* A row, not a footer: a footer coming and going rebuilds the section, and the
+                field being typed in loses the keyboard. */}
+                {errors.name && (
+                  <Text testID="routine-name-error" modifiers={danger}>
+                    {errors.name}
+                  </Text>
+                )}
               </Section>
-              <Section
-                title="Instruction"
-                {...(errors.text && {
-                  footer: (
-                    <Text testID="routine-instruction-error" modifiers={danger}>
-                      {errors.text}
-                    </Text>
-                  ),
-                })}
-              >
+              <Section title="Instruction">
                 <Field
                   key={`text-${written}`}
                   ref={textRef}
@@ -960,6 +950,11 @@ export function RoutineEditor({
                   onChange={(text) => set({ text })}
                   modifiers={[lineLimit({ min: 3, max: 12 }), ...off]}
                 />
+                {errors.text && (
+                  <Text testID="routine-instruction-error" modifiers={danger}>
+                    {errors.text}
+                  </Text>
+                )}
               </Section>
               {when}
               {zone}
