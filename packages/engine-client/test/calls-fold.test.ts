@@ -151,13 +151,13 @@ describe("#3340: a task's calls in the client's record", () => {
     expect(Object.hasOwn(item(record, "m1")!, "callId")).toBe(false);
 
     const welcome = {
-      t: "welcome",
+      t: "welcome" as const,
       protocol: 1,
       engineId: "e",
       startId: "s",
       version: "1",
-      scopes: ["owner", "manage", "operate", "read"],
-    } as const;
+      scopes: ["owner" as const, "manage" as const, "operate" as const, "read" as const],
+    };
     expect(welcomed(initialState.connection, welcome, 0).calls).toBe(false);
     expect(welcomed(initialState.connection, { ...welcome, calls: true }, 0).calls).toBe(true);
   });
@@ -290,7 +290,8 @@ describe("#3340: a task's calls in the client's record", () => {
     ]);
     expect(item(joined, "m1")?.callId).toBe("c1");
     // A page from an engine before calls changes none.
-    const plain = withEarlier(held, { ...page, calls: undefined });
+    const { calls: _, ...before } = page;
+    const plain = withEarlier(held, before);
     expect(plain.calls).toBe(held.calls);
   });
 
@@ -308,7 +309,7 @@ describe("#3340: a task's calls in the client's record", () => {
     expect(kept).toHaveLength(MAX_TASK_CALLS);
     expect(kept[0]!.startedAt).toBe(-(MAX_TASK_CALLS - 1));
     expect(kept.at(-1)!.id).toBe("c0");
-    let record = fromSnapshot(snapshot({ calls: kept }));
+    let record = fromSnapshot(snapshot({ calls: [...kept] }));
     record = applyEvents(record, [
       event("call.started", { callId: "newest", botId: "ada", speech: "local", voice: null, pace: 1 }),
     ]);
