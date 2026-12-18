@@ -1906,6 +1906,7 @@ export function Shell({
             windowWidth={shellWidth}
             shellRef={shellRef}
             controls="bots-rail"
+            fold={fold}
             onLive={setRailLive}
             onChange={keepRailWidth}
           />

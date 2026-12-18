@@ -3,12 +3,16 @@
 // it was and moved to where it now is, by transform and opacity alone: the rail's edge slides, each
 // bot's picture travels to its new place, the conversation glides over by half the change, and
 // the rest of the rail fades out and in. Pressed again mid-way, it turns round from where it is
-// drawn. Under reduced motion it changes at once.
+// drawn. Under reduced motion it changes at once. Dragged by its edge, the same move is held by the
+// pointer: each step of the drag puts it where the edge is under the pointer, and letting go plays
+// the rest of it.
 
 import { useLayoutEffect, useRef, type RefObject } from "react";
+import type { RailMove } from "./rail-width.ts";
 
 /** The rail's edge and the conversation: one move, eased to rest. */
-const EDGE_EASE = "cubic-bezier(.32,.74,.2,1)";
+const EDGE_CURVE = [0.32, 0.74, 0.2, 1] as const;
+const EDGE_EASE = `cubic-bezier(${EDGE_CURVE.join(",")})`;
 /** A bot's picture travelling to its new place, landing with the least overshoot. */
 const PICTURE_EASE = "cubic-bezier(.16,.85,.23,1.015)";
 /** The rail's names and rows as they were, fading as the edge passes them. */
@@ -19,7 +23,7 @@ const PICTURE_STEP_MS = 6;
 const PICTURE_STAGGER_MAX_MS = 42;
 
 /** Whether the person asked for less motion, in the system or the app's own setting. */
-function stillMotion(): boolean {
+export function stillMotion(): boolean {
   if (globalThis.document?.documentElement.dataset.motion === "reduce") return true;
   return globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? true;
 }
@@ -30,6 +34,23 @@ const boxOf = (element: Element): Box => {
   return { x: at.left, y: at.top, width: at.width, height: at.height };
 };
 const shift = (x: number, y = 0) => `translate3d(${x}px, ${y}px, 0)`;
+
+/** How far through the move, from 0 to 1, the edge has come `part` of its way on its curve. */
+export function edgeTimeAt(part: number): number {
+  const [x1, y1, x2, y2] = EDGE_CURVE;
+  const at = (a: number, b: number, s: number) =>
+    3 * a * s * (1 - s) ** 2 + 3 * b * s * s * (1 - s) + s ** 3;
+  const wanted = Math.min(1, Math.max(0, part));
+  // The curve rises the whole way, so halving finds the point on it.
+  let low = 0;
+  let high = 1;
+  for (let step = 0; step < 32; step++) {
+    const middle = (low + high) / 2;
+    if (at(y1, y2, middle) < wanted) low = middle;
+    else high = middle;
+  }
+  return at(x1, x2, (low + high) / 2);
+}
 
 /** Each bot's picture in the rail's list, by bot, where it is drawn and in the list's view. */
 function pictures(rail: HTMLElement): Map<string, { node: HTMLElement; box: Box }> {
@@ -62,6 +83,8 @@ function drawnOnly<T extends HTMLElement>(node: T): T {
 /** The rail as it is drawn, to fade: the rows below the list's view are left out of the copy. */
 function copyAsDrawn(rail: HTMLElement): HTMLElement {
   const copy = drawnOnly(rail.cloneNode(true) as HTMLElement);
+  // Copied mid-way: the copy is the rail at rest.
+  delete copy.dataset.folding;
   const roster = rail.querySelector(".rail-roster");
   const copied = copy.querySelector(".rail-roster");
   if (roster && copied) {
@@ -78,15 +101,36 @@ function copyAsDrawn(rail: HTMLElement): HTMLElement {
 type Before = {
   /** The rail's right edge, as drawn, from the shell's left. */
   edge: number;
+  /** The rail's own width, without its move. */
+  laid: number;
+  /** How much the rail's names are drawn, 0 to 1: all of them at rest open, none folded. */
+  names: number;
   /** Each picture where it was drawn. */
   places: Map<string, { node: HTMLElement; box: Box }>;
-  /** The rail as it was, to fade as the edge passes it: only from a rail at rest. */
+  /** The rail with its names, to fade as the edge passes it: only folding. */
   trail: HTMLElement | null;
   /** Whether it folds to pictures, or unfolds from them. */
   folding: boolean;
 };
 
-type Running = { stop: () => void; flying: Map<string, HTMLElement> };
+type Running = {
+  stop: () => void;
+  flying: Map<string, HTMLElement>;
+  /** How much the rail's names are drawn now. */
+  names: () => number;
+  /** The edge where the move began and where it ends, from the shell's left. */
+  from: number;
+  to: number;
+  folding: boolean;
+  /** Held with its edge drawn at this place (between `from` and `to`). */
+  seek: (edge: number) => void;
+  /** Held where it is. */
+  hold: () => void;
+  /** Played on from where it is held. */
+  resume: () => void;
+  /** The edge as drawn now, from the shell's left. */
+  drawn: () => number;
+};
 
 function measure(shell: HTMLElement, running: Running | null): Before | null {
   const rail = shell.querySelector<HTMLElement>(":scope > .rail");
@@ -101,12 +145,14 @@ function measure(shell: HTMLElement, running: Running | null): Before | null {
       const box = boxOf(node);
       if (box.width) places.set(bot, { node, box });
     }
-  const trail = folding && !running ? copyAsDrawn(rail) : null;
+  // The rail's names fade out from as much as they are drawn: all of them at rest.
+  const names = running ? running.names() : folding ? 1 : 0;
+  const trail = folding ? copyAsDrawn(rail) : null;
   running?.stop();
-  return { edge, places, trail, folding };
+  return { edge, laid: rail.offsetWidth, names, places, trail, folding };
 }
 
-function play(shell: HTMLElement, before: Before, done: () => void): Running | null {
+function play(shell: HTMLElement, before: Before, done: () => void, held: boolean): Running | null {
   const rail = shell.querySelector<HTMLElement>(":scope > .rail");
   if (!rail || !rail.isConnected) return null;
   const left = shell.getBoundingClientRect().left;
@@ -128,20 +174,17 @@ function play(shell: HTMLElement, before: Before, done: () => void): Running | n
   stage.className = "rail-fold-stage";
   const flying = new Map<string, HTMLElement>();
   let stopped = false;
+  let backup: ReturnType<typeof setTimeout> | undefined;
   const stop = () => {
     if (stopped) return;
     stopped = true;
     clearTimeout(backup);
     window.removeEventListener("resize", stop);
-    shell.removeEventListener("pointerdown", grabbed, true);
     for (const animation of animations) animation.cancel();
     stage.remove();
     delete rail.dataset.folding;
     delete shell.dataset.folding;
     done();
-  };
-  const grabbed = (event: PointerEvent) => {
-    if ((event.target as Element | null)?.closest(".rail-edge")) stop();
   };
   rail.dataset.folding = before.folding ? "in" : "out";
   shell.dataset.folding = "";
@@ -151,12 +194,12 @@ function play(shell: HTMLElement, before: Before, done: () => void): Running | n
     const mask = document.createElement("div");
     mask.className = "rail-fold-mask";
     mask.style.width = `${before.edge}px`;
-    before.trail.style.width = `${before.edge}px`;
+    before.trail.style.width = `${before.laid}px`;
     mask.append(before.trail);
     stage.append(mask);
     animate(mask, [{ transform: "none" }, { transform: shift(-delta) }], FOLD_MS, EDGE_EASE);
     animate(before.trail, [{ transform: "none" }, { transform: shift(delta) }], FOLD_MS, EDGE_EASE);
-    animate(before.trail, [{ opacity: 1 }, { opacity: 0 }], FOLD_MS * 0.34, TRAIL_EASE);
+    animate(before.trail, [{ opacity: before.names }, { opacity: 0 }], FOLD_MS * 0.34, TRAIL_EASE);
   }
 
   // Each bot's picture travels from where it was drawn to where it now is.
@@ -228,9 +271,10 @@ function play(shell: HTMLElement, before: Before, done: () => void): Running | n
   animate(shell.querySelector(":scope > .rail-edge"), edge, FOLD_MS, EDGE_EASE);
   for (const part of rail.children) {
     animate(part, [{ transform: shift(-delta) }, { transform: "none" }], FOLD_MS, EDGE_EASE);
+    // Unfolding, the names come in from as much as they were drawn.
     animate(
       part,
-      [{ opacity: 0 }, { opacity: 1 }],
+      [{ opacity: before.folding ? 0 : before.names }, { opacity: 1 }],
       FOLD_MS * (before.folding ? 0.42 : 0.48),
       "ease-out",
       FOLD_MS * (before.folding ? 0.48 : 0.39),
@@ -240,39 +284,99 @@ function play(shell: HTMLElement, before: Before, done: () => void): Running | n
   const center = shell.querySelector(":scope > .main-pane > .conversation");
   animate(center, [{ transform: shift(delta * 0.5) }, { transform: "none" }], FOLD_MS, EDGE_EASE);
   wall.onfinish = stop;
-  const backup = setTimeout(stop, FOLD_MS + 180);
   window.addEventListener("resize", stop, { once: true });
-  // The edge taken in hand mid-way: the fold ends where it was going, and the pointer has the width.
-  shell.addEventListener("pointerdown", grabbed, true);
-  return { stop, flying };
+  const hold = () => {
+    clearTimeout(backup);
+    for (const animation of animations) animation.pause();
+  };
+  const resume = () => {
+    const at = Number(wall.currentTime ?? 0);
+    if (at >= FOLD_MS) return stop();
+    // Each from where it is held: a start time set plays it on, where play() would begin a
+    // finished one again.
+    const start = Number(document.timeline.currentTime) - at;
+    for (const animation of animations) animation.startTime = start;
+    backup = setTimeout(stop, FOLD_MS - at + 180);
+  };
+  if (held) hold();
+  else backup = setTimeout(stop, FOLD_MS + 180);
+  const trail = before.trail;
+  const firstPart = rail.firstElementChild;
+  return {
+    stop,
+    flying,
+    names: () => {
+      const drawn = before.folding ? trail : firstPart;
+      return drawn ? Number(getComputedStyle(drawn).opacity) : before.folding ? 0 : 1;
+    },
+    from: before.edge,
+    to: width,
+    folding: before.folding,
+    seek: (edge) => {
+      hold();
+      const at = FOLD_MS * edgeTimeAt((before.edge - edge) / delta);
+      for (const animation of animations) animation.currentTime = at;
+    },
+    hold,
+    resume,
+    drawn: () => rail.getBoundingClientRect().right - shell.getBoundingClientRect().left,
+  };
 }
 
-/**
- * The rail's fold, moved. `prepare` goes just before the width changes for a fold or an unfold: it
- * notes where everything is drawn, and the render that changes `folded` moves it from there.
- */
-export function useRailFold(
-  shell: RefObject<HTMLElement | null>,
-  folded: boolean,
-): { prepare: () => void } {
-  const pending = useRef<Before | null>(null);
+export type RailFold = {
+  /**
+   * Just before the width changes for a fold or an unfold: notes where everything is drawn, and
+   * the render that changes `folded` moves it from there. `held`: the move waits at its start for
+   * `seek`, as the pointer holds it.
+   */
+  prepare: (held?: boolean) => void;
+  /** The move under way, or null. */
+  underWay: () => RailMove | null;
+  /** Taken in hand: a move under way is held where it is; the edge as drawn, or null for none. */
+  grab: () => number | null;
+  /** The move held with its edge drawn here. */
+  seek: (edge: number) => void;
+  /** The move played on from where it is held, to its end. */
+  release: () => void;
+  /** The move ended where it was going, at once. */
+  drop: () => void;
+};
+
+/** The rail's fold, moved, by a press of the key or button, or held by its edge's drag. */
+export function useRailFold(shell: RefObject<HTMLElement | null>, folded: boolean): RailFold {
+  const pending = useRef<{ before: Before; held: boolean } | null>(null);
   const running = useRef<Running | null>(null);
-  const prepare = () => {
+  const prepare = (held = false) => {
     const element = shell.current;
     if (!element) return;
     if (stillMotion()) running.current?.stop();
-    else pending.current = measure(element, running.current);
+    else {
+      const before = measure(element, running.current);
+      pending.current = before && { before, held };
+    }
   };
   useLayoutEffect(() => {
-    const before = pending.current;
+    const next = pending.current;
     pending.current = null;
     const element = shell.current;
     const rail = element?.querySelector<HTMLElement>(":scope > .rail");
     // Only the turn it was measured for: the rail as drawn now is the other way round.
-    if (!before || !element || !rail || (rail.dataset.width === "pictures") !== before.folding)
+    if (!next || !element || !rail || (rail.dataset.width === "pictures") !== next.before.folding)
       return;
-    running.current = play(element, before, () => (running.current = null));
+    running.current = play(element, next.before, () => (running.current = null), next.held);
   }, [shell, folded]);
   useLayoutEffect(() => () => running.current?.stop(), []);
-  return { prepare };
+  return {
+    prepare,
+    underWay: () => running.current,
+    grab: () => {
+      const now = running.current;
+      if (!now) return null;
+      now.hold();
+      return now.drawn();
+    },
+    seek: (edge) => running.current?.seek(edge),
+    release: () => running.current?.resume(),
+    drop: () => running.current?.stop(),
+  };
 }

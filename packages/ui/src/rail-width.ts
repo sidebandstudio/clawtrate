@@ -25,11 +25,63 @@ const KEY = "railWidth";
 /**
  * A width the sidebar can take, from where the pointer is: under halfway between the rail and the
  * narrowest width with names it is the rail; above it, at least that narrowest width. There is no
- * width in between, where names would be cut to a letter or two.
+ * width in between, where names would be cut to a letter or two. It is where a drag let go there
+ * comes to rest.
  */
 export function railWidthAt(x: number): number {
   if (!Number.isFinite(x) || x < (RAIL_PICTURES + RAIL_NARROWEST) / 2) return RAIL_PICTURES;
   return Math.min(RAIL_WIDEST, Math.max(RAIL_NARROWEST, Math.round(x)));
+}
+
+/** Where the sidebar's edge is drawn while the pointer drags it: under the pointer, every pixel. */
+export function railWidthDragged(x: number): number {
+  if (!Number.isFinite(x)) return RAIL_PICTURES;
+  return Math.min(RAIL_WIDEST, Math.max(RAIL_PICTURES, Math.round(x)));
+}
+
+/** The fold under way, as the drag holds it: the edge where it began and where it ends. */
+export type RailMove = { from: number; to: number; folding: boolean };
+
+/**
+ * A step of the edge's drag, with motion: at the narrowest width with names and above, the width
+ * is the one under the pointer (`lay`). Below it the fold to the rail of pictures is held with its
+ * edge under the pointer (`seek`), begun from where it is drawn, or turned round (`begin`, to the
+ * width it moves to).
+ */
+export type RailStep =
+  | { kind: "lay"; width: number }
+  | { kind: "seek" }
+  | { kind: "begin"; toward: number };
+
+/** What a step of the drag to `edge` does, with `move` held and `laid` the width laid out. */
+export function railDragStep(edge: number, move: RailMove | null, laid: number): RailStep {
+  if (!move) {
+    if (edge >= RAIL_NARROWEST || (laid === RAIL_PICTURES && edge <= RAIL_PICTURES))
+      return { kind: "lay", width: edge };
+    return { kind: "begin", toward: laid === RAIL_PICTURES ? RAIL_NARROWEST : RAIL_PICTURES };
+  }
+  const low = Math.min(move.from, move.to);
+  const high = Math.max(move.from, move.to);
+  if (edge >= low && edge <= high) return { kind: "seek" };
+  // Past the rail, folded it stays; past where an unfold ends, the width follows the pointer.
+  if (move.folding ? edge < low : edge > high)
+    return move.folding ? { kind: "seek" } : { kind: "lay", width: edge };
+  // Back past where it began.
+  if (edge >= RAIL_NARROWEST) return { kind: "lay", width: edge };
+  return { kind: "begin", toward: move.folding ? RAIL_NARROWEST : RAIL_PICTURES };
+}
+
+/**
+ * Let go at `edge` with `move` held: it plays on to its end (`release`), or turns round to the width
+ * a drag let go there comes to rest at (`begin`).
+ */
+export function railLetGo(
+  edge: number,
+  move: RailMove,
+): { kind: "release" } | { kind: "begin"; toward: number } {
+  const rest = railWidthAt(edge);
+  const folds = rest === RAIL_PICTURES;
+  return folds === move.folding ? { kind: "release" } : { kind: "begin", toward: rest };
 }
 
 /** The width shown in a window this wide: the conversation keeps its room; the rail always fits. */
