@@ -309,6 +309,12 @@ const NEAR_END = 96;
 /** Within this distance of the top, the page before what is shown is read: the desktop's. */
 const EARLIER_AT = 400;
 
+/**
+ * How long a page above keeps the message being read pinned. The list measures the new rows and
+ * drops the old top stamp over several layouts, the last some way past half a second (#3400).
+ */
+const PIN_MS = 1000;
+
 /** The transcript's start: the first of the rows whose places are kept, and where the checks scroll up to. */
 const TRANSCRIPT_START = "transcript-start";
 const rowId = (row: ConversationRow) => `${row.kind}:${row.id}`;
@@ -998,7 +1004,14 @@ export function Chat({
   // A touch on the chat above the composer closes its "/" or "@" menu.
   const outside = useOutside();
   const savedPlace = resume && !at && !arrive ? places?.get(task.key) : undefined;
+  // Pending until the saved passage is in place in the loaded conversation, not the loading view
+  // (#3400). Meanwhile the list follows no end, and offsets it reports on the way say nothing.
   const resumeAt = useRef(savedPlace);
+  const [restoring, setRestoring] = useState(savedPlace !== undefined);
+  const endRestore = () => {
+    resumeAt.current = undefined;
+    setRestoring(false);
+  };
   const [startAtEnd] = useState(() => !savedPlace && !question && opensAtLatest(at, arrive));
   // The list owns following, even during a jump: a scroll event can include a new
   // reply before its size change (#1286). Only a reader's drag interrupts the jump.
@@ -1043,6 +1056,13 @@ export function Chat({
   const askedEarlierFor = useRef<string | null>(null);
   // An item's id ends in its place in the history, which rows added above change.
   const firstItem = transcript?.items[0]?.id.replace(/:\d+$/, "") ?? "";
+  /** With no scroll, once the view, the content and where the chat opens are known, in any order. */
+  const earlierByItself = () => {
+    const { view, content } = extent.current;
+    if (showingInfo || !view || !content || resumeAt.current) return;
+    // A prepend still reports the old offset until the list moves the reader with the page.
+    if (content - visibleHeight() < EARLIER_AT) askEarlier(true);
+  };
   const askEarlier = (byItself: boolean) => {
     if (askingEarlier.current || !transcript || !wantsEarlier(transcript)) return;
     if (byItself && askedEarlierFor.current === firstItem) return;
@@ -1380,8 +1400,11 @@ export function Chat({
   const hasMessages =
     items > 0 || shownRows.some((row) => row.kind === "bot" || row.kind === "outgoing");
   // The large creature is the face of an empty task; once there are messages, they get the room.
+  // A saved place is in a conversation: the loading view before it keeps the compact header, so
+  // the content's top doesn't move under the list as the conversation comes (#3400).
   const compactHeader =
     hasMessages ||
+    restoring ||
     tightChat ||
     (chatHeight > 0 &&
       compactChatHeader(Math.max(1, chatHeight - keyboardInset - noticeHeight), headerHeight));
@@ -1398,6 +1421,10 @@ export function Chat({
   // it says it is.
   const contentTop = compactHeader ? 0 : readingTop + S["space-2"];
   const headerSize = useRef(0);
+  // The list's header has been laid out with the conversation, not the loading view. Until then
+  // its height and the content's top padding are still to change, and the list moves the reader
+  // with them.
+  const headerReady = useRef(false);
   const boxOf = (key: string) => {
     const box = boxes.current.get(key);
     const cell = scroller.current?.getState().positionByKey(key);
@@ -1410,12 +1437,79 @@ export function Chat({
       const box = boxOf(key);
       return box ? [{ key, ...box }] : [];
     });
+  // A page above comes in: the message being read and where it was on screen, from the last
+  // layout. The list anchors rows by their cells, but the loading line, a stamp moving to the new
+  // top and the margin that follows also move it (#3400).
+  const pin = useRef<{ key: string; screen: number } | null>(null);
+  const shownFirst = useRef(firstItem);
+  const shownLoading = useRef(loadingEarlier);
+  const loadingGone = shownLoading.current && !loadingEarlier;
+  shownLoading.current = loadingEarlier;
+  if (shownFirst.current !== firstItem || loadingGone) {
+    const had = shownFirst.current;
+    // Only the page asked for: a first row that changes otherwise pins nothing, or the pin
+    // would fight the list following the end (#3400).
+    const paged = had !== firstItem && askedEarlierFor.current === had;
+    shownFirst.current = firstItem;
+    const top = scrollY.current + readingTop;
+    const row =
+      (paged || loadingGone) && had && !following.current && !resumeAt.current
+        ? laidOut().find(
+            (box) =>
+              box.key !== TRANSCRIPT_START &&
+              !box.key.startsWith("stamp:") &&
+              box.y + box.height > top,
+          )
+        : undefined;
+    // The loading line can go a render before its page comes: the place pinned then waits for
+    // the page, as a new pin so a settle queued for the line alone passes it by.
+    if (paged && pin.current) pin.current = { ...pin.current };
+    else pin.current = row ? { key: row.key, screen: row.y - scrollY.current } : null;
+  }
+  // After each layout of the page, whatever the list left of the move. Relative, so a fling goes on.
+  const settlePin = () => {
+    const at = pin.current;
+    const box = at && boxOf(at.key);
+    const moved = box ? box.y - scrollY.current - at.screen : 0;
+    if (Math.abs(moved) >= 0.5)
+      scroller.current?.setVisibleContentAnchorOffset((offset) => offset + moved);
+  };
+  // The list's own move comes as a scroll a frame later. One a pin: two in the same frame would
+  // each add the whole move, as the first has yet to show in the offset.
+  const pinSettling = useRef<typeof pin.current>(null);
+  const settlePinSoon = () => {
+    const pinned = pin.current;
+    if (pinSettling.current === pinned) return;
+    pinSettling.current = pinned;
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (pinSettling.current === pinned) pinSettling.current = null;
+        if (pin.current === pinned) settlePin();
+      }),
+    );
+  };
   const restore = (saved: ReadingPlace) => {
     const y = offsetFor(saved, laidOut(), extent.current.content - visibleHeight(), readingTop);
     if (y === null) return false;
     void scroller.current?.scrollToOffset({ offset: y, animated: false });
     scrollY.current = y;
     return true;
+  };
+  /**
+   * Moves toward the saved place, from `offset` with `maxScroll` to go to; true once the list is
+   * there in the conversation, clear of its end. A saved place is never at the end: there the
+   * chat follows it and nothing is saved.
+   */
+  const resumed = (offset: number, maxScroll: number) => {
+    const saved = resumeAt.current;
+    if (!saved || !headerReady.current || !extent.current.view || maxScroll <= 0) return false;
+    if (saved.key === TRANSCRIPT_START ? !hasMessages : !boxes.current.has(saved.key)) return false;
+    const y = offsetFor(saved, laidOut(), maxScroll, readingTop);
+    if (y === null) return false;
+    if (Math.abs(y - offset) <= 1) return maxScroll - offset > NEAR_END;
+    void scroller.current?.scrollToOffset({ offset: y, animated: false });
+    scrollY.current = y;
+    return false;
   };
   const measured = (at: Rewrap) => {
     const box = at.place && boxes.current.get(at.place.key);
@@ -1566,14 +1660,10 @@ export function Chat({
   const bringIntoView = () => {
     const saved = resumeAt.current;
     if (saved && !boxes.current.has(saved.key) && saved.key !== TRANSCRIPT_START) reach(saved.key);
-    if (
-      saved &&
-      extent.current.content &&
-      extent.current.view &&
-      boxes.current.has(saved.key) &&
-      restore(saved)
-    )
-      resumeAt.current = undefined;
+    if (resumed(scrollY.current, extent.current.content - visibleHeight())) {
+      endRestore();
+      if (scrollY.current < EARLIER_AT) askEarlier(false);
+    }
     const key = shownCard;
     if (!bringCard.current || key === null || extent.current.view === 0) return;
     if (!boxes.current.has(key)) return reach(key);
@@ -2030,7 +2120,8 @@ export function Chat({
 
   const toEnd = () => {
     rewrap.current.place = null;
-    resumeAt.current = undefined;
+    pin.current = null;
+    if (resumeAt.current) endRestore();
     places?.delete(task.key);
     setUnseenAt(null);
     openedEvent.current = null;
@@ -2200,7 +2291,7 @@ export function Chat({
           // A mounted row never takes another row's state. Offscreen rows can still unmount.
           recycleItems={false}
           initialScrollAtEnd={startAtEnd}
-          maintainScrollAtEnd={!showingInfo && !holding && unseenAt === null}
+          maintainScrollAtEnd={!showingInfo && !holding && unseenAt === null && !restoring}
           maintainScrollAtEndThreshold={viewHeight > 0 ? NEAR_END / viewHeight : 0}
           // A page can push the old viewport offscreen and replace its first stamp. The list
           // anchors by surviving keys, also when Raw or streaming output grows a row above
@@ -2227,7 +2318,15 @@ export function Chat({
                 const previous = headerSize.current;
                 const height = nativeEvent.layout.height;
                 headerSize.current = height;
+                headerReady.current = listRows.length > 0;
+                // Then the saved place is checked again, once the list's own move for the new
+                // header has come as a scroll a frame later.
+                if (resumeAt.current)
+                  requestAnimationFrame(() => requestAnimationFrame(bringIntoView));
+                // The loading line going moves the reader at once, not at the next size change.
+                if (pin.current && height !== previous) settlePinSoon();
                 if (
+                  !pin.current &&
                   previous &&
                   height !== previous &&
                   !following.current &&
@@ -2280,6 +2379,11 @@ export function Chat({
             if (layoutMeasurement.height === 0) return;
             const inset = nativeEvent.contentInset?.bottom ?? keyboardInset;
             const left = contentSize.height + inset - (contentOffset.y + layoutMeasurement.height);
+            if (resumeAt.current) {
+              scrollY.current = contentOffset.y;
+              if (!resumed(contentOffset.y, left + contentOffset.y)) return;
+              endRestore();
+            }
             const held = openedEvent.current;
             // Content that came in under a held event isn't followed, so the near-end
             // margin doesn't count there: the hold lasts until the reader is within a
@@ -2306,9 +2410,10 @@ export function Chat({
           onScrollBeginDrag={() => {
             // A drag takes over even if a jump to the end is still in flight.
             openedEvent.current = null;
+            pin.current = null;
             setHolding(false);
             bringCard.current = false;
-            resumeAt.current = undefined;
+            if (resumeAt.current) endRestore();
             // A message opened from Search that hasn't been brought in yet stays where it is.
             cancelJump();
             drags.current += 1;
@@ -2324,6 +2429,7 @@ export function Chat({
             bringIntoView();
             bringTarget();
             revealField();
+            earlierByItself();
           }}
           onContentSizeChange={(width, height) => {
             setContentHeight(height);
@@ -2356,6 +2462,13 @@ export function Chat({
             // A reply can grow without scrolling. Once its rows report, remember the new
             // share already read for the next fold or return from Recent.
             const opened = openedEvent.current;
+            const pinned = pin.current;
+            if (pinned) {
+              settlePinSoon();
+              setTimeout(() => {
+                if (pin.current === pinned) pin.current = null;
+              }, PIN_MS);
+            }
             requestAnimationFrame(() => {
               if (opened !== null) showOpenedEvent(opened);
               if (rewrap.current.place && !rewrap.current.fallback) return;
@@ -2366,9 +2479,7 @@ export function Chat({
             });
             bringIntoView();
             bringTarget();
-            // Ask without a scroll when even the end is near the top. A prepend still
-            // reports the old offset until the list moves the reader with the page.
-            if (!showingInfo && height - visibleHeight() < EARLIER_AT) askEarlier(true);
+            earlierByItself();
           }}
         />
         {/* Beside the card the run waits on, the pill only says so again, over its choices (#3222). */}
