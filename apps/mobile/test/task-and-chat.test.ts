@@ -615,6 +615,11 @@ function layRows(drawn: Drawn, boxes: Record<string, [y: number, height: number]
       nativeEvent: { layout: { x: 0, y, width: 358, height } },
     });
 }
+/** The list's header, around the loading view or above the conversation. */
+const layHeader = (drawn: Drawn, height: number) =>
+  (one(drawn, "transcript").children[0] as ReactTestInstance).props.onLayout({
+    nativeEvent: { layout: { x: 0, y: 0, width: 358, height } },
+  });
 const reportScroll = (drawn: Drawn, y: number, content: number, view = 700) =>
   one(drawn, "transcript").props.onScroll({
     nativeEvent: {
@@ -649,6 +654,7 @@ describe("#3400: Recent opens a long task where the reader left it", () => {
           one(drawn, "transcript-start").props.onLayout({
             nativeEvent: { layout: { x: 0, y: 0, width: 358, height: 8 } },
           });
+          layHeader(drawn, 224);
           view().props.onContentSizeChange(390, 256);
           reportScroll(drawn, 0, 256);
         });
@@ -665,6 +671,13 @@ describe("#3400: Recent opens a long task where the reader left it", () => {
         await act(async () => {
           layRows(drawn, { "user:u1": [16, 40], [BOT]: [900, row] });
           view().props.onContentSizeChange(390, 2074);
+        });
+        // Still the loading view's header: no place is kept against it.
+        expect(scroll.scrollTo).not.toHaveBeenCalled();
+        await act(async () => {
+          layHeader(drawn, 8);
+          // The check waits two frames for the list's own move.
+          await new Promise<void>((done) => setTimeout(done, 10));
         });
         await act(async () => reportScroll(drawn, to, 2074));
         expect(scroll.scrollTo.mock.calls.map(([at]) => at.y)).toEqual(to ? [to] : []);

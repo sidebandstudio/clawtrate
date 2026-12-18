@@ -309,6 +309,12 @@ const NEAR_END = 96;
 /** Within this distance of the top, the page before what is shown is read: the desktop's. */
 const EARLIER_AT = 400;
 
+/**
+ * How long a page above keeps the message being read pinned. The list measures the new rows and
+ * drops the old top stamp over several layouts, the last some way past half a second (#3400).
+ */
+const PIN_MS = 1000;
+
 /** The transcript's start: the first of the rows whose places are kept, and where the checks scroll up to. */
 const TRANSCRIPT_START = "transcript-start";
 const rowId = (row: ConversationRow) => `${row.kind}:${row.id}`;
@@ -1394,8 +1400,11 @@ export function Chat({
   const hasMessages =
     items > 0 || shownRows.some((row) => row.kind === "bot" || row.kind === "outgoing");
   // The large creature is the face of an empty task; once there are messages, they get the room.
+  // A saved place is in a conversation: the loading view before it keeps the compact header, so
+  // the content's top doesn't move under the list as the conversation comes (#3400).
   const compactHeader =
     hasMessages ||
+    restoring ||
     tightChat ||
     (chatHeight > 0 &&
       compactChatHeader(Math.max(1, chatHeight - keyboardInset - noticeHeight), headerHeight));
@@ -1412,6 +1421,10 @@ export function Chat({
   // it says it is.
   const contentTop = compactHeader ? 0 : readingTop + S["space-2"];
   const headerSize = useRef(0);
+  // The list's header has been laid out with the conversation, not the loading view. Until then
+  // its height and the content's top padding are still to change, and the list moves the reader
+  // with them.
+  const headerReady = useRef(false);
   const boxOf = (key: string) => {
     const box = boxes.current.get(key);
     const cell = scroller.current?.getState().positionByKey(key);
@@ -1429,8 +1442,12 @@ export function Chat({
   // top and the margin that follows also move it (#3400).
   const pin = useRef<{ key: string; screen: number } | null>(null);
   const shownFirst = useRef(firstItem);
-  if (shownFirst.current !== firstItem) {
+  const shownLoading = useRef(loadingEarlier);
+  const loadingGone = shownLoading.current && !loadingEarlier;
+  shownLoading.current = loadingEarlier;
+  if (shownFirst.current !== firstItem || loadingGone) {
     const had = shownFirst.current;
+    const paged = had !== firstItem;
     shownFirst.current = firstItem;
     const top = scrollY.current + readingTop;
     const row =
@@ -1442,12 +1459,14 @@ export function Chat({
               box.y + box.height > top,
           )
         : undefined;
-    pin.current = row ? { key: row.key, screen: row.y - scrollY.current } : null;
+    // The loading line can go a render before its page comes: the place pinned then waits for
+    // the page, as a new pin so a settle queued for the line alone passes it by.
+    if (paged && pin.current) pin.current = { ...pin.current };
+    else pin.current = row ? { key: row.key, screen: row.y - scrollY.current } : null;
   }
-  // Once the page is laid out, whatever the list left of the move. Relative, so a fling goes on.
+  // After each layout of the page, whatever the list left of the move. Relative, so a fling goes on.
   const settlePin = () => {
     const at = pin.current;
-    pin.current = null;
     const box = at && boxOf(at.key);
     const moved = box ? box.y - scrollY.current - at.screen : 0;
     if (Math.abs(moved) >= 0.5)
@@ -1467,7 +1486,7 @@ export function Chat({
    */
   const resumed = (offset: number, maxScroll: number) => {
     const saved = resumeAt.current;
-    if (!saved || !extent.current.view || maxScroll <= 0) return false;
+    if (!saved || !headerReady.current || !extent.current.view || maxScroll <= 0) return false;
     if (saved.key === TRANSCRIPT_START ? !hasMessages : !boxes.current.has(saved.key)) return false;
     const y = offsetFor(saved, laidOut(), maxScroll, readingTop);
     if (y === null) return false;
@@ -2085,6 +2104,7 @@ export function Chat({
 
   const toEnd = () => {
     rewrap.current.place = null;
+    pin.current = null;
     if (resumeAt.current) endRestore();
     places?.delete(task.key);
     setUnseenAt(null);
@@ -2282,6 +2302,11 @@ export function Chat({
                 const previous = headerSize.current;
                 const height = nativeEvent.layout.height;
                 headerSize.current = height;
+                headerReady.current = listRows.length > 0;
+                // Then the saved place is checked again, once the list's own move for the new
+                // header has come as a scroll a frame later.
+                if (resumeAt.current)
+                  requestAnimationFrame(() => requestAnimationFrame(bringIntoView));
                 if (
                   !pin.current &&
                   previous &&
@@ -2367,6 +2392,7 @@ export function Chat({
           onScrollBeginDrag={() => {
             // A drag takes over even if a jump to the end is still in flight.
             openedEvent.current = null;
+            pin.current = null;
             setHolding(false);
             bringCard.current = false;
             if (resumeAt.current) endRestore();
@@ -2420,10 +2446,14 @@ export function Chat({
             const opened = openedEvent.current;
             const pinned = pin.current;
             // The list's own move comes as a scroll a frame later.
-            if (pinned)
+            if (pinned) {
               requestAnimationFrame(() =>
                 requestAnimationFrame(() => pin.current === pinned && settlePin()),
               );
+              setTimeout(() => {
+                if (pin.current === pinned) pin.current = null;
+              }, PIN_MS);
+            }
             requestAnimationFrame(() => {
               if (opened !== null) showOpenedEvent(opened);
               if (rewrap.current.place && !rewrap.current.fallback) return;
