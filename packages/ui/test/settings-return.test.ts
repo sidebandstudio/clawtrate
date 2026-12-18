@@ -39,37 +39,55 @@ const CHAT = [
   { name: "heading", found: ".conversation h1" },
 ];
 
+const TASK = '[data-testid="bot-list"] .task[aria-current="true"]';
+const BOT = '[data-testid="bot-list"] :is(.bot, .pin)[aria-current="true"]';
+
 describe("focus as Settings closes", () => {
-  it("goes back to the gear that opened it", () => {
+  it("#3249: goes back to the gear that opened it", () => {
     expect(returned({ name: "gear", found: ".settings-gear" }, CHAT)).toBe("gear");
   });
 
-  it("goes back to the message field Cmd/Ctrl+, was pressed in", () => {
+  it("#3249: goes back to the message field Cmd/Ctrl+, was pressed in", () => {
     expect(returned({ name: "field", found: ".composer-input" }, CHAT)).toBe("field");
   });
 
-  it("goes to the chat's message field when nothing had focus as it opened", () => {
+  it("#3249: goes to the chat's message field when nothing had focus as it opened", () => {
     expect(returned(null, CHAT)).toBe("composer");
   });
 
-  it("goes to the chat when what opened it is gone, hidden or behind a cover", () => {
+  it("#3249: goes to the chat when what opened it is gone, hidden or behind a cover", () => {
     expect(returned({ name: "link", connected: false }, CHAT)).toBe("composer");
     expect(returned({ name: "row", shown: false }, CHAT)).toBe("composer");
     expect(returned({ name: "pill", covered: true }, CHAT)).toBe("composer");
   });
 
-  it("goes to the chat's heading when it has no message field shown", () => {
+  it("#3249: goes to the chat's heading when it has no message field shown", () => {
     const readOnly = [CHAT[0]!, { ...CHAT[1]!, shown: false }, CHAT[2]!];
     expect(returned(null, readOnly)).toBe("heading");
   });
 
-  it("goes to the gateway's button when the update button that opened it is gone", () => {
+  it("#3249: goes to the gateway's button when the update button that opened it is gone", () => {
     const page = [{ name: "gateway", found: ".gateway-pill" }, ...CHAT];
     const update = { name: "update", found: ".update-button", connected: false };
     expect(returned(update, page)).toBe("gateway");
   });
 
-  it("leaves the choice to the screen when no chat is shown", () => {
-    expect(returned(null, [CHAT[0]!])).toBeUndefined();
+  it("#3249: goes to the open task's row when no chat is shown, as with the bots' list alone", () => {
+    const list = [
+      CHAT[0]!,
+      { ...CHAT[1]!, shown: false },
+      { ...CHAT[2]!, shown: false },
+      { name: "bot", found: BOT },
+      { name: "task", found: TASK },
+    ];
+    expect(returned(null, list)).toBe("task");
+  });
+
+  it("#3249: goes to the open bot's row when no chat is shown and no task is open", () => {
+    expect(returned(null, [CHAT[0]!, { name: "bot", found: BOT }])).toBe("bot");
+  });
+
+  it("#3249: leaves the choice to the screen when no chat or open row is shown", () => {
+    expect(returned(null, [CHAT[0]!, { name: "task", found: TASK, shown: false }])).toBeUndefined();
   });
 });

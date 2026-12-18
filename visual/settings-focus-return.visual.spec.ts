@@ -150,6 +150,27 @@ test.describe("phone dark", () => {
     await expect(gear(page)).toBeFocused();
   });
 
+  test("#3249: the bots' list with nothing focused, then Escape out: focus goes to the open task's row, not Search", async ({
+    page,
+  }) => {
+    await openFixture(page, SCENE);
+    await page.getByRole("button", { name: "Back to bots" }).click();
+    const list = page.getByTestId("bot-list");
+    await expect(list).toBeVisible();
+    const row = list.locator('.task[aria-current="true"]');
+    await expect(row).toHaveAccessibleName(/^Disk almost full/);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = await opened(page);
+    await expect(settings.locator(".b-nav-item[aria-current]").first()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(settings).toHaveCount(0);
+    await expect(list).toBeVisible();
+    await expect(row).toBeFocused();
+    await expect(search(page)).not.toBeFocused();
+  });
+
   test("#3249: Cmd/Ctrl+, from the message field, then Escape out: focus is back in it", async ({
     page,
   }) => {

@@ -19,7 +19,8 @@ const canTake = (element: HTMLElement | null): boolean =>
  * Where focus goes as Settings closes (#3249): back to what opened it, the gear or whatever had
  * focus when Cmd/Ctrl+, was pressed, while it is still on screen. A gateway's update button that is
  * gone (another gateway chosen) gives way to the gateway's button. With nothing to return to, the
- * chat: its message field, else its heading. Undefined with no chat shown either.
+ * chat: its message field, else its heading. With no chat shown (the bots' list alone at phone
+ * width), the rail's row of the task open, else of the bot open. Undefined with none of these.
  */
 export function settingsReturn(
   opener: HTMLElement | null,
@@ -30,6 +31,8 @@ export function settingsReturn(
   return (
     (opener?.classList.contains("update-button") ? first(".gateway-pill") : undefined) ??
     first(".composer-input") ??
-    first(".conversation h1")
+    first(".conversation h1") ??
+    first('[data-testid="bot-list"] .task[aria-current="true"]') ??
+    first('[data-testid="bot-list"] :is(.bot, .pin)[aria-current="true"]')
   );
 }
