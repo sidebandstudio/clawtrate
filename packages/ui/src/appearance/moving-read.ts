@@ -9,7 +9,7 @@ import { sha256Hex, utf8Bytes } from "@clawtrate/core";
 import type { ArtContrast } from "./art-contrast.ts";
 import { ART_CONTRAST } from "./art-contrast.ts";
 import { encodeWallpaper, UNREADABLE } from "./designer/picture.ts";
-import { adorned, framingOf } from "./layout.ts";
+import { framingOf } from "./layout.ts";
 import {
   movingKindOf,
   movingType,
@@ -204,7 +204,6 @@ export function checkKey(clip: string, theme: Paint) {
     theme.look?.depth,
     theme.look?.finish,
     framingOf(theme.layout),
-    adorned(theme.layout),
   ]);
   return `${clip}:${sha256Hex(utf8Bytes(against))}`;
 }
