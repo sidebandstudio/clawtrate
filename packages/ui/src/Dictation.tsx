@@ -1,0 +1,145 @@
+// The composer's dictation bar and the line under the composer after one that couldn't go on.
+// Only the level moves with the voice, by transform alone; under reduced motion it is still.
+import type { SpeechAccess } from "@clawtrate/core";
+import { useEffect, useState, type KeyboardEvent, type RefObject } from "react";
+import { CheckIcon, CloseIcon } from "./icons.tsx";
+import {
+  DICTATION_WORDS,
+  elapsed,
+  LEVEL_BARS,
+  type DictationLine,
+  type DictationView,
+} from "./dictation.ts";
+import { stillMotion } from "./rail-motion.ts";
+
+/** A bar with no voice yet: a dot. */
+const REST = 0.1;
+
+/** The still level under reduced motion: a voice's shape, held. */
+const STILL = Array.from(
+  { length: LEVEL_BARS },
+  (_, index) => REST + 0.5 * Math.sin((Math.PI * (index + 1)) / (LEVEL_BARS + 1)) ** 2,
+);
+
+/** The bar's levels, newest at the right, dots where none has come yet. */
+function bars(levels: readonly number[]): number[] {
+  const shown = levels.map((level) => Math.max(REST, level));
+  return [...Array<number>(LEVEL_BARS - shown.length).fill(REST), ...shown];
+}
+
+/** Re-render every quarter second while `on`, for the elapsed time. */
+function useTicking(on: boolean): void {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!on) return;
+    const timer = setInterval(() => tick((count) => count + 1), 250);
+    return () => clearInterval(timer);
+  }, [on]);
+}
+
+export function DictationBar({
+  view,
+  doneRef,
+  onDone,
+  onDiscard,
+}: {
+  view: Exclude<DictationView, { phase: "off" }>;
+  doneRef: RefObject<HTMLButtonElement | null>;
+  onDone: () => void;
+  onDiscard: () => void;
+}) {
+  useTicking(view.since !== null);
+  const still = stillMotion();
+  const shown = still ? STILL : bars(view.levels);
+  return (
+    <div
+      className="composer-row dictation"
+      role="group"
+      aria-label={DICTATION_WORDS.bar}
+      data-testid="dictation"
+      data-phase={view.phase}
+      onKeyDown={(event: KeyboardEvent) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        onDiscard();
+      }}
+    >
+      <button
+        type="button"
+        className="icon-button"
+        data-variant="quiet"
+        aria-label={DICTATION_WORDS.discard}
+        title={`${DICTATION_WORDS.discard} (Esc)`}
+        onClick={onDiscard}
+      >
+        <CloseIcon />
+      </button>
+      <span className="dictation-state">
+        <span className="dictation-dot" aria-hidden="true" />
+        {view.phase === "listening" ? DICTATION_WORDS.dictating : DICTATION_WORDS.starting}
+      </span>
+      <span className="dictation-words" data-testid="dictation-words">
+        <span>{view.words}</span>
+      </span>
+      <span
+        className="dictation-level"
+        aria-hidden="true"
+        data-testid="dictation-level"
+        data-still={still ? "" : undefined}
+      >
+        {shown.map((level, index) => (
+          <span key={index} style={{ transform: `scaleY(${level.toFixed(3)})` }} />
+        ))}
+      </span>
+      <span className="dictation-time" data-testid="dictation-time">
+        {elapsed(view.since === null ? 0 : Date.now() - view.since)}
+      </span>
+      <button
+        ref={doneRef}
+        type="button"
+        className="icon-button send-button"
+        aria-label={DICTATION_WORDS.done}
+        title={DICTATION_WORDS.done}
+        data-testid="dictation-done"
+        onClick={onDone}
+      >
+        <CheckIcon />
+      </button>
+    </div>
+  );
+}
+
+/** The one line under the composer after a refusal or a stop, with the way to settings. */
+export function DictationNote({
+  line,
+  openSettings,
+}: {
+  line: DictationLine;
+  /** The source's way to the system's settings, where it has one. */
+  openSettings: ((what: SpeechAccess) => void) | undefined;
+}) {
+  return (
+    <p className="dictation-line" role="status" data-testid="dictation-line">
+      {line.kind === "refused" ? (
+        <>
+          {DICTATION_WORDS.refused[line.what]}
+          {openSettings && (
+            <>
+              {" "}
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => openSettings(line.what)}
+              >
+                {DICTATION_WORDS.openSettings}
+              </button>
+            </>
+          )}
+        </>
+      ) : (
+        DICTATION_WORDS.failed(line.message)
+      )}
+    </p>
+  );
+}

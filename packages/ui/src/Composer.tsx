@@ -49,7 +49,9 @@ import { useBridge } from "./bridge.tsx";
 import { keepFiles, keptFilesOf } from "./kept-files.ts";
 import { holdFiles } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
-import { ArrowUpIcon, ChevronIcon, CloseIcon, FileIcon, PlusIcon } from "./icons.tsx";
+import { ArrowUpIcon, ChevronIcon, CloseIcon, FileIcon, MicIcon, PlusIcon } from "./icons.tsx";
+import { createDictation, DICTATION_WORDS, OFF, placeWords, type DictationView } from "./dictation.ts";
+import { DictationBar, DictationNote } from "./Dictation.tsx";
 import {
   composerFor,
   couldNotStart,
@@ -678,6 +680,52 @@ export function Composer({
   const [threadOver, setThreadOver] = useState(false);
   const modeRef = useRef<HTMLButtonElement>(null);
   const sendRef = useRef<HTMLButtonElement>(null);
+  // Dictate, where the host turns speech into text on this device: the bar stands in for the row
+  // until Done puts the words where the caret was, or Discard or Esc drops them. Nothing is sent.
+  const speech = bridge.speech;
+  const [dictating, setDictating] = useState<DictationView>(OFF);
+  const dictation = useMemo(() => (speech ? createDictation(speech, setDictating) : null), [speech]);
+  // Another task or bot, or the conversation left: the words go and the microphone is let go.
+  useEffect(() => () => dictation?.discard(), [dictation]);
+  const doneRef = useRef<HTMLButtonElement>(null);
+  /** Where the caret was in the field when the microphone was pressed. */
+  const dictatedAt = useRef({ start: 0, end: 0 });
+  const listening = dictating.phase !== "off";
+  // A window hidden or closed lets go of the microphone; one only behind another keeps listening.
+  useEffect(() => {
+    if (!listening || !dictation) return;
+    const hidden = () => {
+      if (document.visibilityState === "hidden") dictation.discard();
+    };
+    document.addEventListener("visibilitychange", hidden);
+    return () => document.removeEventListener("visibilitychange", hidden);
+  }, [listening, dictation]);
+  // Focus is on Done while the bar is up, and back in the field after it.
+  const wasListening = useRef(false);
+  useLayoutEffect(() => {
+    if (listening && !wasListening.current) doneRef.current?.focus();
+    if (!listening && wasListening.current) focusRef.current?.focus();
+    wasListening.current = listening;
+  }, [listening, focusRef]);
+  const startDictation = () => {
+    if (!dictation) return;
+    const field = focusRef.current;
+    dictatedAt.current = {
+      start: field?.selectionStart ?? text.length,
+      end: field?.selectionEnd ?? text.length,
+    };
+    setMenu(null);
+    dictation.clearLine();
+    dictation.start();
+  };
+  const finishDictation = () => {
+    if (!dictation) return;
+    const words = dictation.done();
+    if (!words) return;
+    const placed = placeWords(text, dictatedAt.current.start, dictatedAt.current.end, words);
+    setText(placed.text);
+    caretAt.current = placed.caret;
+  };
 
   const runId = transcript?.runs.find((run) => run.state !== "queued" && isLive(run))?.id ?? null;
   const view: ComposerView = composerFor(transcript, {
@@ -1948,6 +1996,7 @@ export function Composer({
         <div
           className="composer-box"
           data-drop={threadOver ? "thread" : undefined}
+          data-dictating={dictating.phase !== "off" || undefined}
           onDragOver={onDragOver}
           onDragLeave={onDragLeave}
           onDrop={onDrop}
@@ -2147,7 +2196,15 @@ export function Composer({
             </div>
           )}
           {readingRefused && <p className="attachments-note">{readingRefused}</p>}
-          <div className="composer-row">
+          {dictating.phase !== "off" && (
+            <DictationBar
+              view={dictating}
+              doneRef={doneRef}
+              onDone={finishDictation}
+              onDiscard={() => dictation?.discard()}
+            />
+          )}
+          <div className="composer-row" hidden={dictating.phase !== "off" || undefined}>
             <button
               type="button"
               className="icon-button"
@@ -2261,6 +2318,19 @@ export function Composer({
                 onClick={() => act(() => stop(view.stoppable!))}
               />
             )}
+            {dictation && !themeCommand.asking && (
+              <button
+                type="button"
+                className="icon-button"
+                data-variant="quiet"
+                aria-label={DICTATION_WORDS.dictate}
+                title={DICTATION_WORDS.dictate}
+                data-testid="dictate"
+                onClick={startDictation}
+              >
+                <MicIcon />
+              </button>
+            )}
             <button
               ref={sendRef}
               type="button"
@@ -2313,6 +2383,9 @@ export function Composer({
             <Menu label="How to send" entries={menuEntries} onClose={closeMenu} trigger={trigger} />
           )}
         </div>
+        {dictating.phase === "off" && dictating.line && (
+          <DictationNote line={dictating.line} openSettings={speech?.openSettings?.bind(speech)} />
+        )}
       </div>
       {menu && touch && (
         <>
