@@ -118,6 +118,54 @@ export interface Message {
    * (schema 42).
    */
   callsBefore?: number;
+  /**
+   * The call it was said in: a person's words sent during a call, and a bot's reply in a turn a
+   * call's words began or steered. Absent on every other message. An app from before calls reads
+   * such a message as any other.
+   */
+  call?: MessageCall;
+}
+
+/** A message's call, by its id. */
+export interface MessageCall {
+  id: string;
+}
+
+/**
+ * How a call ended: `hung-up` by a person, or `disconnected` when the device that started it had
+ * no connection to the engine for `CALL_DROP_MS`.
+ */
+export type CallEnd = "hung-up" | "disconnected";
+
+/** Where a call's speech ran. `local`: on the person's device, which sends the engine only text. */
+export type CallSpeech = "local";
+
+/** A person's word on a call, once given: Good call or Bad call. */
+export type CallFeedback = "good" | "bad";
+
+/**
+ * A call with a task's bot: what a person says is turned into text on their device and sent as
+ * the task's messages, and the bot's replies are spoken there. No audio reaches the engine, and
+ * none is kept.
+ */
+export interface Call {
+  id: string;
+  taskId: string;
+  botId: string;
+  startedAt: number;
+  /** Null while the call is on. */
+  endedAt: number | null;
+  ended: CallEnd | null;
+  /** It ended mid-sentence: the person's last words or the bot's reply were cut off. */
+  incomplete: boolean;
+  /** A few words about the call; null until it is named. */
+  subject: string | null;
+  speech: CallSpeech;
+  /** The voice its replies were spoken in, by the device's name for it; null for the device's own. */
+  voice: string | null;
+  /** How fast its replies were spoken, 1 being the voice's own pace. */
+  pace: number;
+  feedback: CallFeedback | null;
 }
 
 export interface MessageQuote {
@@ -297,6 +345,16 @@ export const QUOTE_COMMENT_TOO_LONG = `Shorten the comment to ${MAX_QUOTE_CHARS.
 /** A message links at most this many tasks. */
 export const MAX_MESSAGE_LINKS = 8;
 
+/** How long a call stays on after the device that started it has lost its connection. */
+export const CALL_DROP_MS = 30_000;
+/** A call's voice is a name of at most this many characters. */
+export const MAX_CALL_VOICE_CHARS = 100;
+/** The slowest and fastest pace a call's replies are spoken at. */
+export const CALL_PACE_MIN = 0.5;
+export const CALL_PACE_MAX = 2;
+/** A snapshot or a page of history carries at most this many calls, the newest. */
+export const MAX_PAGE_CALLS = 200;
+
 // Why a message's links are refused, in the engine's words: a client that checks a message before
 // sending it says what the engine would.
 /** The links are not a list of ids. */
@@ -414,6 +472,17 @@ export type TaskLine =
   | {
       kind: "tool-server-failed";
       name: string;
+    }
+  /**
+   * `tools-shadowed`: the program of the agent `agent` (Claude Code or Codex, the two that say
+   * their tool servers' state) said the tool server under the engine's tool server's name is up,
+   * and the engine never heard from that session: another server has the name, so the bot can't
+   * use the engine's tools, and none of that session's calls is recorded as the engine's. Once an
+   * agent session. The sentence is `toolsShadowedText`.
+   */
+  | {
+      kind: "tools-shadowed";
+      agent: "claude" | "codex";
     };
 
 /** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */
@@ -930,6 +999,15 @@ export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
   kiro: "Kiro",
   copilot: "GitHub Copilot",
 };
+
+/**
+ * A `tools-shadowed` line's sentence: `bot` can't use the engine's tools, as the program `program`
+ * (by `AGENT_NAMES`) has another tool server under their server's name, and what to change.
+ */
+export const toolsShadowedText = (bot: string, program: string): string =>
+  `${bot} can't use Clawtrate's tools: ${program} has another tool server named “clawtrate”. ` +
+  `Rename or remove that server in ${program}'s settings.`;
+
 /** `full`: the bot never asks. `ask`: it asks before acting. */
 export const PERMISSIONS = ["full", "ask"] as const;
 export type BotPermissions = (typeof PERMISSIONS)[number];
@@ -1626,6 +1704,11 @@ export type ServerFrame =
        */
       routineRestore?: true;
       /**
+       * It keeps calls: `call.start`, `call.end` and `call.feedback`, and `call` on `message.send`.
+       * An app offers a call only after this welcome.
+       */
+      calls?: true;
+      /**
        * `checkin.create` and `checkin.update` take a brief's `purpose`, `reads` and `deliver`, and
        * routines carry them. An engine without it ignores them and makes a plain routine, so an app
        * offers a brief only after this.
@@ -1682,6 +1765,8 @@ export type ServerFrame =
       items: WorkItem[];
       requests: AgentRequest[];
       earlier: boolean;
+      /** The calls of the messages it carries, and any call on; absent from an engine before calls. */
+      calls?: Call[];
     }
   | ({ t: "task.live" } & LivePiece)
   /**

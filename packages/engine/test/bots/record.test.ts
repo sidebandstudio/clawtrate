@@ -1049,7 +1049,9 @@ describe("bots in the record", () => {
     let runs = 0;
     handlers["bot.change"] = async (effect) => {
       // Between the two writes, after the first has found the folder gone.
-      if (++runs === 2 && putBack) mkdirSync(join(botsRoot, botId));
+      if (++runs === 2 && putBack) {
+        createBot(botsRoot, { id: botId, name: "Bot", agent: "codex", at: 0 });
+      }
       return change(effect);
     };
     await record.startWorker({ handlers }).drain();

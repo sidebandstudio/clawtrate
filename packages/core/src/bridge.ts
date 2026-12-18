@@ -1793,7 +1793,28 @@ export type ClawtrateBridge = {
    * only to the window in front and never in quick succession. Absent everywhere else.
    */
   haptic?(kind: HapticKind): void;
+  /**
+   * The Mac's thermal state, now and as it changes (#3353): a moving wallpaper holds while it is
+   * serious or critical. Absent where the host has none to give: the web preview and the iPhone app.
+   */
+  onThermalState?(listener: (state: ThermalState) => void): () => void;
 };
+
+/** The Mac's thermal state, as the system reports it. */
+export type ThermalState = "unknown" | "nominal" | "fair" | "serious" | "critical";
+
+const THERMAL_STATES: readonly ThermalState[] = [
+  "unknown",
+  "nominal",
+  "fair",
+  "serious",
+  "critical",
+];
+
+/** A thermal state from the host, checked: anything that isn't one is unknown. */
+export function thermalStateOf(raw: unknown): ThermalState {
+  return THERMAL_STATES.find((state) => state === raw) ?? "unknown";
+}
 
 /**
  * How a save ended. A failed write is read back before anything is said about

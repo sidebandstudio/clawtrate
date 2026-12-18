@@ -474,6 +474,12 @@ const WIDE_TABLE = [
 ].join("\n");
 const HIDDEN_LINK_TEXT = "the quarterly report on heating costs";
 const HIDDEN_LINK = `[${HIDDEN_LINK_TEXT}](https://example.com/report)`;
+/** A list of links, two to one site and one to another (#3398). */
+const LINK_LIST = [
+  "- [#3214](https://example.com/issues/3214)",
+  "- [#3215](https://example.com/issues/3215)",
+  "- [the guide](https://docs.example/guide)",
+].join("\n");
 /** An address on the person's own network, built from its parts (test/addresses.test.ts). */
 const ROUTER = [192, 168, 1, 1].join(".");
 const LOCAL_LINE = `Check [the router's settings](http://${ROUTER}/) first.`;
@@ -1309,6 +1315,111 @@ describe("the iOS app", () => {
         appLog(Math.ceil((Date.now() - since) / 1000) + 30, APP_LOG_TOTAL_MS),
         engine.credential,
       );
+    },
+  );
+
+  const routineGarden = async () => {
+    const engine = env.engine;
+    if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+    const { url, credential } = engine;
+    const names = ["Fern", "Basil"];
+    onTestFinished(() => engineRemoveBots(url, credential, names));
+    const bots = await engineBots(url, credential, names);
+    const rows = [];
+    for (const [index, name] of ["Morning notes", "Check the garden"].entries()) {
+      const { made } = await engineCommand(url, credential, "checkin.create", {
+        botId: bots[index],
+        name,
+        text: "Read the latest notes.",
+        schedule: { kind: "every", ms: (index + 1) * 3_600_000, anchor: Date.now() },
+        target: "new-task",
+      });
+      const checkInId = made[0]!;
+      rows.push({ id: `routine-${checkInId}` });
+      onTestFinished(async () => {
+        await engineCommand(url, credential, "checkin.remove", { checkInId });
+      });
+    }
+    launch({ fresh: true, engine: true });
+    await steps("routine-home", [
+      waitFor({ id: "home" }, 120_000),
+      homeRow({ id: `bot-${bots[0]}` }),
+    ]);
+    return { bot: { id: `bot-${bots[0]}` }, first: rows[0]!, second: rows[1]! };
+  };
+
+  it(
+    "#3369: on the engine: Home opens All bots and a routine on the phone",
+    { tags: ["engine"] },
+    async () => {
+      const { first, second } = await routineGarden();
+      const link = { id: "home-routines" };
+      await steps("routine-home-link", [scrollTo(link, "DOWN"), see(link)]);
+      await shoot(`routine-home-${phonePosture}`);
+      await steps("routine-all-bots", [
+        tap(link),
+        waitFor({ ...first, text: "Fern, Morning notes, .+" }, 60_000),
+        see({ ...second, text: "Basil, Check the garden, .+" }),
+        notSee({ id: "new-routine" }),
+      ]);
+      await shoot(`routine-list-${phonePosture}`);
+      const active = { text: "Morning notes, Fern" };
+      await steps("routine-all-bots-page", [
+        tap(active),
+        waitFor({ ...first, text: "Fern, Morning notes, Paused, .+" }),
+        tap(active),
+        waitFor({ ...first, text: "Fern, Morning notes, Every hour, Next run, .+" }),
+        tap(first),
+        waitFor({ id: "routine-active" }),
+        see({ id: "routines-title", text: "Morning notes" }),
+        tap({ id: "back", text: "Back to routines" }),
+        waitFor(second),
+        tap({ id: "back", text: "Back to Home" }),
+        waitFor(link),
+      ]);
+    },
+  );
+
+  it(
+    "#3369: on the engine: open Duo switches sections and keeps the routine through a fold",
+    { tags: ["engine"] },
+    async ({ skip }) => {
+      if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
+      const { bot, first, second } = await routineGarden();
+      const bots = { tab: "Bots" };
+      const routines = { tab: "Routines" };
+      try {
+        await duoPosture("wide");
+        const bar = await waitForDuoLabels(
+          bot,
+          { ...bots, selected: true },
+          { ...routines, selected: false },
+        );
+        await shoot("routine-bots-wide");
+        expect(bar.entries[1]!.frame.y).toBeGreaterThan(bar.screen.height / 2);
+        expect(bar.entries[2]!.frame.y).toBeGreaterThan(bar.entries[1]!.frame.y);
+        tapDuo(routines);
+        await waitForDuoLabels(first, second, /^All bots$/, { ...routines, selected: true });
+        await shoot("routine-routines-wide");
+        tapDuo(first);
+        const detail = { id: "routine-active" };
+        const { entries } = await waitForDuoLabels(second, detail, /^Morning notes$/);
+        expect(entries[0]!.frame.x).toBeLessThan(entries[1]!.frame.x);
+        await shoot("routine-detail-wide");
+        await duoPosture("folded");
+        await steps("routine-folded", [
+          waitFor(detail),
+          see({ id: "routines-title", text: "Morning notes" }),
+        ]);
+        await duoPosture("wide");
+        await waitForDuoLabels(first, detail, { ...routines, selected: true });
+        tapDuo(bots);
+        await waitForDuoLabels(bot, { ...bots, selected: true });
+        await waitForDuoGone(first);
+      } finally {
+        await duoPosture("folded");
+        stopDuoTouch();
+      }
     },
   );
 
@@ -5361,6 +5472,7 @@ describe("the iOS app", () => {
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const { url, credential } = engine;
       const labels: Record<string, string> = {
+        // The longest name: beside it a job shows only when it fits whole (`PriorityRow`'s `whole`).
         "Clawtrate Main Bot": "Chores",
         Clover: "Lawn",
         Basil: "Kitchen",
@@ -5408,11 +5520,17 @@ describe("the iOS app", () => {
       launch({ fresh: true, engine: true });
       await steps("engine-home-rows", [
         waitFor({ id: "home" }, 120_000),
-        // Each row counts its main conversation among its tasks, and shows its line (#2807).
+        // Each row counts its main conversation among its tasks, says its job, and shows its line
+        // (#2807). The job is drawn beside a shorter name; the longest's is checked below.
         ...order.flatMap((bot) => [
-          homeRow({ id: `bot-${bot.id}`, text: `${lit(bot.name)}, 2 tasks.*` }),
+          homeRow({
+            id: `bot-${bot.id}`,
+            text: `${lit(bot.name)}, 2 tasks.*, ${lit(bot.label)}${ROW_TIME}`,
+          }),
           notSee({ id: `bot-${bot.id}`, text: ".*, primary bot.*" }),
-          see({ id: `bot-label-${bot.id}`, text: lit(bot.label) }),
+          ...(bot.id === MAIN_BOT
+            ? []
+            : [see({ id: `bot-label-${bot.id}`, text: lit(bot.label) })]),
           see({ id: `bot-preview-${bot.id}`, text: lit(bot.line) }),
           see({ id: `bot-time-${bot.id}`, text: ".+" }),
         ]),
@@ -5435,6 +5553,12 @@ describe("the iOS app", () => {
         );
         const time = positions.get(`bot-time-${bot.id}`)?.[0]?.text.replace(/\s+/g, " ");
         expect(expectedTimes, `latest activity for ${bot.name}`).toContain(time);
+        // A job shows whole or not at all: beside the longest name, where it may not fit, it is
+        // left out or drawn in full, and the row says it either way.
+        const tag = positions.get(`bot-label-${bot.id}`)?.[0]?.text;
+        if (bot.id === MAIN_BOT)
+          expect([undefined, bot.label], `job for ${bot.name}`).toContain(tag);
+        else expect(tag, `job for ${bot.name}`).toBe(bot.label);
         // Its main conversation, with nothing said in it, gives no line: the task's reply gives it.
         expect(plainPreview(newest(bot.tasks.filter((task) => !task.isMain)).preview)).toBe(
           bot.line,
@@ -6031,6 +6155,7 @@ describe("the iOS app", () => {
           "Here are the notes.",
           WIDE_TABLE,
           HIDDEN_LINK,
+          LINK_LIST,
           LOCAL_LINE,
           LOOKALIKE_HOST_LINE,
           MAIL_LINE,
@@ -6150,9 +6275,10 @@ describe("the iOS app", () => {
       await engineSend(url, credential, key, LATER);
       const laterTo = Date.now();
       await answered("Here are the notes");
-      // What a link shows beside its text is part of the link's own text. The listener is on
-      // loopback, so each link to it says "this iPhone" there.
-      const hiddenText = `${lit(HIDDEN_LINK_TEXT)}${beside("example\\.com")}`;
+      // A link to an ordinary site shows only its words, and its text's accessible name reads
+      // its host after them (#3398). What a link to this iPhone shows beside its text is part of
+      // the link's own text: the listener is on loopback, so each link to it says so there.
+      const hiddenText = lit(HIDDEN_LINK_TEXT);
       const browserText = `${lit(browserUrl)}${beside("this iPhone")}`;
       await steps("engine-read-own", [
         ...openTask,
@@ -6188,10 +6314,15 @@ describe("the iOS app", () => {
         notSee("Select Text"),
       ]);
       await shoot("engine-transcript-table");
-      // A link whose text is not its address names the host beside it, as part of the link.
       await steps("engine-read-own-rest", [
         scrollTo({ text: hiddenText }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        see({ text: `${hiddenText}${beside("example\\.com")}` }),
+        see({ text: lit("#3214") }),
+        see({ text: `${lit("#3215")}${beside("example\\.com")}` }),
+        see({ text: lit("the guide") }),
+        see({ text: `${lit("the guide")}${beside("docs\\.example")}` }),
       ]);
+      await shoot("engine-transcript-link-list");
       // Touch and hold shows the full address, with Copy, and opens nothing.
       await steps("engine-hidden-link", [
         await transcriptLinkTap(new RegExp(`^${hiddenText}$`), "hold"),

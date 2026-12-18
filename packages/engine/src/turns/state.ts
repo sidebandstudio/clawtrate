@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { callOf } from "../calls/record.ts";
 import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
 import { TASK_ONLY } from "./task-result.ts";
 import type {
@@ -759,8 +760,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   "bot.message"(db, event) {
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal,
-         calls_before)
-       VALUES (?, ?, 'bot', ?, ?, ?, ?, ?, ?)
+         calls_before, call_id)
+       VALUES (?, ?, 'bot', ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET text = excluded.text, status = excluded.status
          WHERE messages.status <> 'whole'`,
     ).run(
@@ -772,6 +773,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       event.occurredAt,
       Number(event.payload.ordinal),
       typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
+      callOf(event.payload.call),
     );
     attemptTo(db, value(event, "turnId"), "accepted", event.occurredAt);
   },

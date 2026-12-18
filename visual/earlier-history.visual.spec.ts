@@ -124,6 +124,38 @@ test.describe("reaching the top (#1670)", () => {
     expect(await transcript.evaluate((element) => element.scrollTop)).toBeGreaterThan(100);
   });
 
+  test("#3399: earlier messages read while the last message grows keep the reader's place", async ({
+    page,
+  }) => {
+    await holdFromStart(page);
+    await openFixture(page, `scene=history-load-earlier&${OTTO_DISK}&panel=closed`);
+    const transcript = page.getByTestId("transcript");
+    const second = transcript.locator(".msg .bubble", { hasText: "Which of the six are shaded?" });
+    await expect(second).toBeVisible();
+    await transcript.evaluate((element) => (element.scrollTop = 0));
+    await expect(page.getByTestId("earlier-loading")).toHaveText("Loading earlier messages…");
+    await settle(page);
+    // The drawing that brings the page before also makes the last message 186 px taller: every
+    // row's id names its place on the page, so the first row's id changing marks that drawing.
+    await transcript.evaluate((element) => {
+      const ids = [...element.querySelectorAll<HTMLElement>("[data-item]")].map(
+        (each) => each.dataset.item!,
+      );
+      const last = ids.at(-1)!.replace(/:\d+$/, ":");
+      const style = document.createElement("style");
+      style.textContent = `.transcript:not(:has([data-item="${ids[0]}"])) [data-item^="${last}"] { padding-bottom: 186px; }`;
+      document.head.append(style);
+    });
+    const before = (await second.boundingBox())!.y;
+    await release(page);
+    await expect(
+      transcript.locator(".msg .bubble", { hasText: "Please look through all the trail notes" }),
+    ).toHaveCount(1);
+    await expect(page.getByTestId("earlier-loading")).toHaveCount(0);
+    await settle(page);
+    expect(Math.abs((await second.boundingBox())!.y - before)).toBeLessThanOrEqual(1);
+  });
+
   test("#1670: no time is drawn over an item that draws nothing", async ({ page }) => {
     await openFixture(page, `scene=history-actions-first&${OTTO_DISK}&panel=closed`);
     const transcript = page.getByTestId("transcript");

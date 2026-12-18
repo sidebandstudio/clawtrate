@@ -16,7 +16,8 @@ import {
   type ShownCheckIn,
   type Message,
 } from "../src/index.ts";
-import { BEFORE_BRIEFS, BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
+import { BEFORE_LAST_MIGRATION, BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
+import { SCHEMA_VERSION } from "../src/schema.ts";
 import { connect, serve, SECRET } from "./socket.ts";
 
 const MINUTE = 60_000;
@@ -1639,25 +1640,56 @@ describe("#3365: a routine that writes a brief", () => {
     expect(list(e.record).map((each) => each.id)).toEqual([id]);
   });
 
-  it("#3365: a record from before keeps its routines as plain ones, which can then become briefs", () => {
+  it("#3365: a record from the release before keeps its routines plain; a brief made after keeps its reads and delivery through an edit, a delete and Undo, and a restart", () => {
     const path = recordPath();
     const first = engine(path);
-    const id = create(first, WEEKDAYS);
+    const plain = create(first, WEEKDAYS);
     first.record.close();
     const db = new DatabaseSync(path);
-    db.exec(`${BEFORE_BRIEFS} UPDATE meta SET value = '55' WHERE key = 'schema_version';`);
+    db.exec(
+      `${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
+    );
     db.close();
     const again = engine(path);
-    const kept = checkIn(again.record, id)!;
-    expect(kept).toMatchObject({ name: "Morning", schedule: WEEKDAYS });
+    const kept = checkIn(again.record, plain)!;
+    expect(kept).toMatchObject({ name: "Morning", text: "Plan the day.", schedule: WEEKDAYS });
     expect(["purpose", "reads", "deliver"].filter((key) => key in kept)).toEqual([]);
-    const made = again.record.commit({
-      id: "brief-again",
-      kind: "checkin.update",
-      payload: { checkInId: id, ...BRIEF },
-      at: T0,
+
+    // Commands of their own after the upgrade: the helper's ids start again with each engine.
+    let n = 0;
+    const after = (kind: string, payload: Record<string, unknown>) =>
+      again.record.commit({ id: `upgraded-${++n}`, kind, payload, at: again.clock.now() });
+    // A brief, to the chat only, made once the record is upgraded.
+    const quiet = {
+      ...BRIEF,
+      reads: [{ kind: "questions" }],
+      deliver: { chat: true, phone: false },
+    };
+    const made = after("checkin.create", {
+      botId: "bot-1",
+      name: "Brief",
+      text: "Write my brief.",
+      schedule: WEEKDAYS,
+      ...quiet,
     });
     expect(made.receipt.error).toBeNull();
-    expect(checkIn(again.record, id)).toMatchObject(BRIEF);
+    const id = made.receipt.made[0]!;
+    const asMade = { purpose: "brief", reads: quiet.reads, deliver: quiet.deliver };
+    expect(checkIn(again.record, id)).toMatchObject(asMade);
+    // An edit of its time alone, as an app that knows nothing of briefs sends it.
+    const later = { ...WEEKDAYS, expression: "0 8 * * 1-5" };
+    expect(after("checkin.update", { checkInId: id, schedule: later }).receipt.error).toBeNull();
+    expect(checkIn(again.record, id)).toMatchObject({ ...asMade, schedule: later });
+    // Deleted, then put back with Undo.
+    expect(after("checkin.remove", { checkInId: id }).receipt.error).toBeNull();
+    expect(checkIn(again.record, id)).toBeUndefined();
+    expect(after("checkin.restore", { checkInId: id }).receipt.error).toBeNull();
+    expect(checkIn(again.record, id)).toMatchObject({ ...asMade, schedule: later });
+    again.record.close();
+    // And after a restart, the plain routine still plain.
+    const reopened = engine(path);
+    expect(checkIn(reopened.record, id)).toMatchObject({ ...asMade, schedule: later });
+    const still = checkIn(reopened.record, plain)!;
+    expect(["purpose", "reads", "deliver"].filter((key) => key in still)).toEqual([]);
   });
 });

@@ -130,6 +130,10 @@ export type ActionCall = {
    * beside it: its line leaves the text out, so it is not shown twice (7.11).
    */
   repeatsReply?: boolean;
+  /** On the engine, the engine's own tool its record says the call was (`Step.engineTool`). */
+  engineTool?: string;
+  /** With `engineTool`: the title of the record the call acted on (`Step.engineTitle`). */
+  engineTitle?: string;
 };
 
 /** What the reading needs to know beyond the call. */

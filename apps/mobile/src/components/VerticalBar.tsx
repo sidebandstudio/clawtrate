@@ -1,12 +1,15 @@
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
 import type { ViewProps } from "react-native";
 import type { WindowShape } from "../presentation/panes.ts";
+import { useTheme } from "../theme/index.ts";
 import { barHoldsItems, type BarAction, type BarItem } from "../presentation/vertical-bar.ts";
 import type { ChatMenuChoice } from "../presentation/chat-menu.ts";
 
 export type BarProps = ViewProps & {
   items: BarItem[];
   focusItem?: string | undefined;
+  /** The chosen section's colour. */
+  tint: string;
   onItemPress: (event: { nativeEvent: { id: string; choice?: ChatMenuChoice } }) => void;
 };
 
@@ -22,6 +25,7 @@ export const VerticalBarHost = createContext<{
   ScrollHeaderGuide?: ComponentType<ScrollHeaderGuideProps>;
 } | null>(null);
 
+export const BarSections = createContext<BarAction[]>([]);
 const BarScope = createContext(true);
 // The bar is one native view: of the screens laid out around it, only one may fill it.
 const BarOwner = createContext(true);
@@ -56,7 +60,7 @@ export function useFoldedVerticalBar(active = true): boolean {
 }
 
 export function VerticalBar({
-  actions,
+  actions: screenActions,
   focusItem,
 }: {
   actions: BarAction[];
@@ -64,6 +68,8 @@ export function VerticalBar({
 }) {
   const host = useContext(VerticalBarHost);
   const owns = useContext(BarOwner);
+  const { c } = useTheme();
+  const actions = [...screenActions, ...useContext(BarSections)];
   if (!host || !owns) return null;
   return (
     <host.BarView
@@ -72,6 +78,7 @@ export function VerticalBar({
       collapsable={false}
       accessibilityElementsHidden
       focusItem={focusItem}
+      tint={c.accent}
       items={actions.map((action) => {
         const { choose: _choose, ...rest } = action;
         if (!("press" in rest)) return rest;

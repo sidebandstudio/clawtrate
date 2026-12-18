@@ -10,6 +10,19 @@ function executable(path: string) {
   return entry?.isFile() && (entry.mode & 0o111) !== 0;
 }
 
+function availability(reply: string) {
+  switch (reply) {
+    case "ready":
+    case "accessibility":
+    case "recording":
+    case "locked":
+    case "display":
+      return reply;
+    default:
+      return "failed" as const;
+  }
+}
+
 /** Only the packaged serve command. No PATH lookup, user setting or client-supplied location. */
 export function packagedMac(
   platform: NodeJS.Platform,
@@ -33,20 +46,12 @@ export function packagedMac(
   function session(viewer: boolean): ComputerSession {
     const probe = macPipe(helper, "check");
     const host = macComputer(
-      async () => {
-        const result = await probe.read("?");
+      async (botInput) => {
+        const reply = await probe.read(botInput ? "i" : "?");
+        const result = botInput && reply === "dialog" ? reply : availability(reply);
         // Reopen after a missed grant. The old process can cache an earlier denial.
         if (result !== "ready") probe.close();
-        switch (result) {
-          case "ready":
-          case "accessibility":
-          case "recording":
-          case "locked":
-          case "display":
-            return result;
-          default:
-            return "failed";
-        }
+        return result;
       },
       (signal) => startDriver(driver, signal, { helper }),
       viewer
@@ -66,13 +71,33 @@ export function packagedMac(
     };
   }
   const host = session(false);
+  const setup = macPipe(helper, "check");
   return {
     computerHost: {
       controller: () => session(true),
-      perform: host.perform,
+      async perform(action, signal) {
+        const result = await host.perform(action, signal);
+        if (action.action === "screenshot" && result.status === "failed")
+          return { status: "capture-failed" };
+        return result;
+      },
+      async prepareCapture(signal) {
+        if (signal.aborted) return { status: "capture-failed" };
+        signal.addEventListener("abort", setup.close, { once: true });
+        try {
+          const status = availability(await setup.read("s"));
+          return { status: status === "failed" ? "capture-failed" : status };
+        } finally {
+          signal.removeEventListener("abort", setup.close);
+          setup.close();
+        }
+      },
       preview: preview.read,
       closePreview: preview.close,
-      close: host.close,
+      close() {
+        setup.close();
+        host.close();
+      },
     },
   };
 }

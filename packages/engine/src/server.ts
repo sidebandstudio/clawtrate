@@ -18,6 +18,7 @@ import { viewEvent, viewTurns } from "./older-view.ts";
 import type { FollowResult, Payload, StoredEvent } from "./types.ts";
 import {
   AGENTS,
+  CALL_DROP_MS,
   isKnown,
   isSettleId,
   isStartId,
@@ -451,6 +452,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const command = (
     scopes: readonly Scope[],
     frame: ClientFrame & { t: "command" },
+    deviceId: string | undefined,
   ): ServerFrame => {
     const { id, kind, payload } = frame;
     if (id.startsWith(REPORT_ID_PREFIX))
@@ -491,7 +493,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             return { t: "result", id, ok: false, reason: "not allowed" };
         }
       }
-      const { committed, receipt } = record.commit({ id, kind, payload, at: clock.now() });
+      // A call is started by the device that sends it, or the owner's own app: the server says
+      // which, whatever the payload says.
+      const given = kind === "call.start" ? { ...payload, startedBy: deviceId ?? null } : payload;
+      const { committed, receipt } = record.commit({ id, kind, payload: given, at: clock.now() });
       // A start, under any id, or a settle answers only from its own kind's receipt, or a start
       // from a settle made before it came: one of another kind kept under the id, as a record from
       // before these formats may hold, is never given back, nor any of its words or ids.
@@ -802,6 +807,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     raisePayloadLimit(connection.socket);
     connection.scopes = scopes;
     connection.deviceId = deviceId;
+    // Back in time: its calls stay on.
+    cancelDrop(deviceId ?? null);
     const { engineId } = record;
     const welcomed = { protocol: ENGINE_PROTOCOL, engineId, startId, version: ENGINE_VERSION };
     const { computer } = options;
@@ -812,6 +819,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       replyQuotes: true,
       pushKinds: true,
       routineRestore: true,
+      calls: true,
       briefs: true,
       ...(options.macComputer && scopes.includes("manage") && { macComputer: true as const }),
       ...welcomed,
@@ -821,6 +829,52 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(lanShown && { lan: lanShown }),
     });
   };
+
+  /** Whether the device (or, for null, the owner's own app) has a connection it said hello on. */
+  const partyConnected = (startedBy: string | null): boolean =>
+    [...connections].some(
+      (connection) =>
+        !connection.refused &&
+        connection.scopes !== undefined &&
+        (connection.deviceId ?? null) === startedBy,
+    );
+  /** By who started them: the time that ends their calls, running while they have no connection. */
+  const drops = new Map<string | null, () => void>();
+  const cancelDrop = (startedBy: string | null): void => {
+    drops.get(startedBy)?.();
+    drops.delete(startedBy);
+  };
+  /**
+   * A device (or the owner's own app) with a call on has no connection: its calls end, as
+   * `disconnected`, once `CALL_DROP_MS` passes without one again.
+   */
+  const watchDrop = (startedBy: string | null): void => {
+    if (closing !== undefined || drops.has(startedBy) || partyConnected(startedBy)) return;
+    if (record.view((state) => state.liveCallBy(startedBy)) === undefined) return;
+    const cancel = clock.after(CALL_DROP_MS, () => {
+      drops.delete(startedBy);
+      if (closing !== undefined || partyConnected(startedBy)) return;
+      try {
+        const live = record.view((state) => state.liveCalls());
+        for (const call of live.filter((each) => each.startedBy === startedBy)) {
+          record.commit({
+            id: `${REPORT_ID_PREFIX}call.drop:${call.id}`,
+            kind: "call.drop",
+            payload: { callId: call.id },
+            at: clock.now(),
+          });
+        }
+      } catch (error) {
+        lastError = error;
+      }
+    });
+    drops.set(startedBy, cancel);
+  };
+  // Calls on when the engine stopped: no device has come back to them yet.
+  for (const startedBy of new Set(
+    record.view((state) => state.liveCalls()).map((each) => each.startedBy),
+  ))
+    watchDrop(startedBy);
 
   const receive = (connection: Connection, data: RawData, isBinary: boolean): void => {
     if (connection.socket.readyState !== WebSocket.OPEN) return;
@@ -841,7 +895,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       case "hello":
         return refuse(connection, "malformed");
       case "command":
-        return send(connection, command(scopes, frame));
+        return send(connection, command(scopes, frame, deviceId));
       case "read":
       case "call": {
         if (frame.t === "call" && frame.kind === UNDERSTANDS) {
@@ -945,6 +999,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       for (const taskId of [...connection.live.keys()]) unfollowTask(connection, taskId);
       connections.delete(connection);
       const { deviceId } = connection;
+      if (connection.scopes !== undefined) {
+        try {
+          watchDrop(deviceId ?? null);
+        } catch {
+          // The record was closed first: nothing more is ended.
+        }
+      }
       if (deviceId === undefined || deviceConnected(deviceId)) return;
       try {
         devices.flush(deviceId);
@@ -1222,6 +1283,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const shutDown = async (): Promise<void> => {
     unsubscribe();
     cancelPing();
+    for (const cancel of drops.values()) cancel();
+    drops.clear();
     if (deciding !== undefined) clearImmediate(deciding);
     notifier?.close();
     unsubscribePrograms?.();

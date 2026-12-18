@@ -56,7 +56,7 @@ export interface CheckIn {
   startedByTask: string | null;
   /** How deep in a chain of started tasks the tasks its runs make are. */
   chainDepth: number;
-  /** `brief`: its runs write the person a brief. Absent on any other routine, as are the two below. */
+  /** `brief`: marked to write the person a brief. Absent on any other routine, as are the two below. */
   purpose?: "brief";
   /** A brief's: what it may read, each kind once. */
   reads?: BriefRead[];

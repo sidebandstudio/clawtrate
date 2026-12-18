@@ -477,6 +477,52 @@ test.describe("A task with hundreds of messages", () => {
     expect(Math.abs(top - read.top)).toBeLessThanOrEqual(4);
   });
 
+  for (const [count, tracked] of [
+    [100, 91],
+    [200, 191],
+  ] as const) {
+    test(`#3399: at ${count} messages, a scroll between a batch's drawing and its correction moves the reader by the scroll alone`, async ({
+      page,
+    }) => {
+      // Opened from another task once the fonts are in, so the batches come after the scroll is set up.
+      await openFixture(page, `scene=main&bot=otto&task=agent:otto:rotate-logs&long=${count}`);
+      const moved = page.evaluate(
+        (item) =>
+          new Promise<{ before: number; scrolled: number }>((resolve) => {
+            const top = () =>
+              document.querySelector(`[data-item="${item}"]`)?.getBoundingClientRect().top;
+            // Read each frame before it is laid out again: the place as last painted.
+            let painted: number | undefined;
+            let frame = requestAnimationFrame(function read() {
+              painted = top() ?? painted;
+              frame = requestAnimationFrame(read);
+            });
+            // A batch's rows are in, its correction not yet run: the reader scrolls up.
+            const observer = new MutationObserver(() => {
+              const element = document.querySelector<HTMLElement>(".transcript");
+              if (!element || element.querySelectorAll("[data-item]").length < 80) return;
+              observer.disconnect();
+              cancelAnimationFrame(frame);
+              const before = element.scrollTop;
+              element.scrollTop -= 750;
+              resolve({ before: painted!, scrolled: before - element.scrollTop });
+            });
+            observer.observe(document.body, { childList: true, subtree: true });
+          }),
+        `long-${tracked}`,
+      );
+      await page.getByTestId("task").filter({ hasText: "Disk almost full" }).click();
+      const { before, scrolled } = await moved;
+      expect(scrolled).toBe(750);
+      await expect(page.getByTestId("transcript-turn")).toHaveCount(count, { timeout: 20_000 });
+      await settle(page);
+      const after = await page
+        .locator(`[data-item="long-${tracked}"]`)
+        .evaluate((el) => el.getBoundingClientRect().top);
+      expect(Math.abs(after - (before + 750))).toBeLessThanOrEqual(1);
+    });
+  }
+
   test("#3090: Find reaches its first message as it opens, and Jump to latest goes back to the end", async ({
     page,
   }) => {

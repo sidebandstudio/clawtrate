@@ -104,6 +104,103 @@ jobs:
         with:
           node-version: 26
           cache: pnpm
+      # A disconnected runner can leave no job log (#3430). Keep readings through the
+      # post steps too. The sampler uses the job's artifact service, with no write access
+      # to the repository. It runs outside the checkout and never changes a test's result.
+      - name: Prepare the Simulator runner readings
+        id: readings
+        working-directory: ${{ runner.temp }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          mkdir ios-readings
+          cd ios-readings
+          npm install --prefix . --ignore-scripts --no-audit --no-fund --fetch-retries=1 @actions/artifact@6.3.1
+          cat > publish.mjs <<'JS'
+          import artifact from "@actions/artifact";
+          import { resolve } from "node:path";
+
+          // Keep the last good copy until its replacement has finished uploading.
+          const [name, previous] = process.argv.slice(2);
+          const { id } = await artifact.uploadArtifact(name, [resolve("readings.json")], process.cwd(),
+            { retentionDays: 3 });
+          if (!id) process.exit(1);
+          if (previous) await artifact.deleteArtifact(previous).catch(() => {});
+          JS
+          cat > sample.mjs <<'JS'
+          import { execFileSync } from "node:child_process";
+          import { statfsSync, writeFileSync } from "node:fs";
+
+          // An unavailable reading is a gap. Never include a tool's output or errors.
+          function read(probe) {
+            try { return probe() ?? null; } catch { return null; }
+          }
+          const run = (file, ...args) => execFileSync(file, args, {
+            encoding: "utf8", env: { LC_ALL: "C" }, timeout: 5000, killSignal: "SIGKILL",
+          });
+          const sysctl = key => run("/usr/sbin/sysctl", "-n", key);
+          function sample() {
+            // BSD ps -c gives executable names only. Keep counts only. Each booted device
+            // has a launchd_sim. Java includes Maestro, and can include other JVMs too.
+            const names = read(() => run("/bin/ps", "-Aco", "comm=").trim().split(/\s*\n\s*/));
+            const count = pattern => names ? names.filter(name => pattern.test(name)).length : null;
+            return {
+              utc: new Date().toISOString(),
+              freeMiB: read(() => {
+                const disk = statfsSync(process.env.GITHUB_WORKSPACE);
+                return Math.floor(disk.bavail * disk.bsize / 1048576);
+              }),
+              pressureLevel: read(() => Number(sysctl("kern.memorystatus_vm_pressure_level"))),
+              swapUsedMiB: read(() => Number(/used\s*=\s*([\d.]+)M/.exec(sysctl("vm.swapusage"))[1])),
+              simulators: count(/^launchd_sim$/),
+              simulatorServices: count(/CoreSimulator|SimulatorBridge|^Simulator$/),
+              testRunners: count(/-Runner$|^xctest$|maestro/i),
+              java: count(/^java$/),
+              xcodebuild: count(/^xcodebuild$/),
+            };
+          }
+
+          // At most three hours. Run one bounded upload at a time so a stalled connection
+          // cannot stop the next sample or leave a growing queue of uploaders.
+          const rows = [];
+          let previous = "";
+          const prefix = "ios-readings-" + process.env.SHARD + "-" + process.env.GITHUB_RUN_ATTEMPT;
+          for (let i = 0; i < 90; i++) {
+            const next = performance.now() + 120_000;
+            const name = prefix + "-" + String(i + 1).padStart(3, "0");
+            rows.push(sample());
+            try {
+              writeFileSync("readings.json", JSON.stringify(rows));
+              execFileSync(process.execPath, ["publish.mjs", name, previous], {
+                stdio: "ignore", timeout: 35_000, killSignal: "SIGKILL",
+              });
+              previous = name;
+            } catch {
+              // The next sample includes this row too.
+            }
+            await new Promise(done => setTimeout(done, Math.max(0, next - performance.now())));
+          }
+          JS
+      - name: Save runner readings every two minutes
+        if: steps.readings.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          SHARD: ${{ matrix.job }}
+        with:
+          script: |
+            const { spawn } = require("node:child_process");
+            // Keep the runner's job-end cleanup, and only the environment needed to upload.
+            const keys = ["RUNNER_TRACKING_ID", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_RESULTS_URL",
+              "GITHUB_WORKSPACE", "GITHUB_RUN_ATTEMPT", "SHARD"];
+            const sampler = spawn(process.execPath, ["sample.mjs"], {
+              cwd: process.env.RUNNER_TEMP + "/ios-readings",
+              detached: true, stdio: "ignore",
+              env: Object.fromEntries(keys.map(key => [key, process.env[key]])),
+            });
+            sampler.on("error", () => core.warning("The runner sampler could not start."));
+            sampler.unref();
       - run: pnpm install --frozen-lockfile
       - name: Select iPhone Duo on iOS 27.1
         if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)

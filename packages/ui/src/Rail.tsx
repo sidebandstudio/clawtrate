@@ -1223,6 +1223,7 @@ export const Rail = memo(function Rail({
         text: stoppedRun ? SETTLE_SAID.stoppedByArchive : SETTLE_SAID.archived(task.title),
         action: {
           label: UNDO_SETTLE,
+          undo: true,
           // The task that was open opens again.
           onSelect: () => restore({ key: task.key, title: task.title, botId: bot.id }, wasOpen),
         },
@@ -2888,7 +2889,12 @@ export const Rail = memo(function Rail({
           data-variant="quiet"
           aria-label="Settings"
           title={`Settings (${settingsKeys})`}
-          onClick={() => onOpenSettings()}
+          onClick={(event) => {
+            // The gear is what opened Settings, so focus returns to it as Settings closes (#3249),
+            // also where a press doesn't focus the button it presses (Safari).
+            event.currentTarget.focus();
+            onOpenSettings();
+          }}
         >
           <GearIcon />
         </button>

@@ -1,5 +1,6 @@
 import { cleanText, COPILOT, ownCommandIn } from "@clawtrate/agents";
 import { runsCommand } from "../bots/agent-commands.ts";
+import { CALL_OVER, NO_CALL } from "../calls/record.ts";
 import { messageQuotes } from "./quotes.ts";
 import { taskResult } from "./task-result.ts";
 import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
@@ -31,6 +32,7 @@ import {
   LINK_UNLINKED,
   MAX_MESSAGE_LINKS,
   MAX_MESSAGE_REACTIONS,
+  type MessageCall,
   type MessageReply,
   type MessageQuote,
   REACTION_NOT_ONE,
@@ -39,6 +41,7 @@ import {
   TOO_MUCH_WAITING,
   isReaction,
   type TaskLine,
+  toolsShadowedText,
 } from "../wire/frames.ts";
 import type { BotRow } from "../bots/record.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
@@ -123,12 +126,16 @@ export function skillLineText(line: SkillLine): string {
 
 type NoticeLine = Extract<
   TaskLine,
-  { kind: "agent-warning" | "agent-warnings" | "tool-server-failed" }
+  { kind: "agent-warning" | "agent-warnings" | "tool-server-failed" | "tools-shadowed" }
 >;
 
 /** The line a `turn.notice` report gives, cut; undefined for one that is not. */
 function noticeLine(payload: Payload): NoticeLine | undefined {
-  const { warning, more, toolServer, agent } = payload;
+  const { warning, more, toolServer, agent, toolsShadowed } = payload;
+  // Only the two programs that say their servers' state: another server has the engine's name.
+  if (toolsShadowed === "claude" || toolsShadowed === "codex") {
+    return { kind: "tools-shadowed", agent: toolsShadowed };
+  }
   const shown = (value: unknown, max: number) =>
     typeof value === "string" ? cleanText(value, max) : "";
   const name = shown(toolServer, LINE_TOOL_SERVER_CHARS);
@@ -145,8 +152,11 @@ function noticeLine(payload: Payload): NoticeLine | undefined {
   return said === "" ? undefined : { kind: "agent-warning", agent: from, text: said };
 }
 
-/** The one sentence of a notice's line, for each of its kinds, naming the program by `AGENT_NAMES`. */
-export function noticeLineText(line: NoticeLine): string {
+/**
+ * The one sentence of a notice's line, for each of its kinds, naming the program by `AGENT_NAMES`
+ * and the task's bot by `bot`, its name now.
+ */
+export function noticeLineText(line: NoticeLine, bot: string): string {
   switch (line.kind) {
     case "agent-warning":
       return `${AGENT_NAMES[line.agent]} warned: ${line.text}`;
@@ -156,6 +166,8 @@ export function noticeLineText(line: NoticeLine): string {
         : `${AGENT_NAMES[line.agent]} gave ${line.count} more warnings.`;
     case "tool-server-failed":
       return `The tool server "${line.name}" didn't start.`;
+    case "tools-shadowed":
+      return toolsShadowedText(bot, AGENT_NAMES[line.agent]);
   }
 }
 
@@ -221,6 +233,8 @@ export function sendToTask(
     byClient?: true;
     replyTo?: MessageReply;
     quotes?: MessageQuote[];
+    /** The call it was said in. */
+    call?: MessageCall;
   } = {},
   task: Pick<Task, "id" | "titleSource"> | undefined = state.task(taskId),
 ): Decided {
@@ -692,6 +706,22 @@ function repliedTo(state: StateView, task: Task, id: unknown): MessageReply | nu
   return { messageId: message.id, text: cleanText(words, REPLY_PREVIEW_CHARS), from };
 }
 
+/**
+ * The call a message is said in, as `message.send` names it (`{ id }`): one of its task's, and on.
+ * Undefined when it names none; the refusal when it names one it can't be said in.
+ */
+function saidIn(state: StateView, task: Task, given: unknown): MessageCall | undefined | string {
+  if (given === undefined) return undefined;
+  const named =
+    typeof given === "object" && given !== null && Object.keys(given).join() === "id"
+      ? (given as { id: unknown }).id
+      : undefined;
+  const call = typeof named === "string" ? state.call(named) : undefined;
+  if (call === undefined || call.taskId !== task.id) return NO_CALL;
+  if (call.ended !== null) return CALL_OVER;
+  return { id: call.id };
+}
+
 /** A message's turn, message, files and links removed in one write, as a cancel removes them. */
 const removed = (turn: Turn): NewEvent => ({
   kind: "turn.cancelled",
@@ -719,8 +749,15 @@ const PERSON: Record<string, Decider> = {
       };
     const replyTo = repliedTo(state, task, command.payload.replyTo);
     if (replyTo === null) return { refused: NOT_IN_TASK };
+    const call = saidIn(state, task, command.payload.call);
+    if (typeof call === "string") return { refused: call };
     // Sent by a client: the one kind of message that can run one of the agent's commands.
-    const carries = { byClient: true as const, ...checked.carries, ...(replyTo && { replyTo }) };
+    const carries = {
+      byClient: true as const,
+      ...checked.carries,
+      ...(replyTo && { replyTo }),
+      ...(call && { call }),
+    };
     const running = state.runningTurn(taskId);
     if (running === undefined || !running.canSteer || running.stopRequested) {
       return sendToTask(state, taskId, body, newId, carries);
@@ -1203,6 +1240,8 @@ const RUNNER: Record<string, Decider> = {
     if (known?.status === "whole") return NOTHING;
     // Where it came into its turn among the calls, fixed by its first piece.
     const callsBefore = known === undefined ? state.callCount(turn.id) : known.callsBefore;
+    // A reply to a call's words is the call's too, fixed by its first piece.
+    const call = known === undefined ? state.turnCall(turn.id) : known.call?.id;
     const payload = {
       messageId,
       turnId: turn.id,
@@ -1210,6 +1249,7 @@ const RUNNER: Record<string, Decider> = {
       status: command.payload.whole === true ? "whole" : "streaming",
       ordinal: known?.ordinal ?? nextOrdinal(state, turn.taskId),
       ...(callsBefore === undefined ? {} : { callsBefore }),
+      ...(call === undefined ? {} : { call: { id: call } }),
     };
     return {
       events: [
@@ -1397,10 +1437,11 @@ const RUNNER: Record<string, Decider> = {
     if (taskId === undefined || !state.task(taskId)) return NOTHING;
     const line = noticeLine(command.payload);
     if (line === undefined) return NOTHING;
+    const bot = state.bot(state.task(taskId)!.botId)?.name ?? "The bot";
     const payload = {
       messageId: newId(),
       role: "system",
-      text: noticeLineText(line),
+      text: noticeLineText(line, bot),
       status: "whole",
       ordinal: nextOrdinal(state, taskId),
       line,

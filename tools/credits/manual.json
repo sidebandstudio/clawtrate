@@ -135,6 +135,11 @@
           "repoPath": "apps/desktop/packaging/mac/preview.m",
           "upstream": "libs/cua-driver/rust/crates/platform-macos/src/capture.rs (main display filtering and sizing)",
           "shipsIn": ["desktop", "engine"]
+        },
+        {
+          "repoPath": "apps/desktop/packaging/mac/engine-host.m",
+          "upstream": "libs/cua-driver/rust/crates/platform-macos/src/capture.rs (single setup frame)",
+          "shipsIn": ["engine"]
         }
       ]
     },

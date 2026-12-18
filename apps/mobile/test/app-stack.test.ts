@@ -7,15 +7,22 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
+import { selectionAsync } from "expo-haptics";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EngineSocket } from "@clawtrate/engine-client";
 import { createDrafts } from "../src/drafts.ts";
 import { engineCodes } from "../src/engine-join.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
+import { DARK, LIGHT } from "../src/theme/tokens.ts";
 import { App } from "../src/App.tsx";
 import { SwipeBack } from "../src/components/SwipeBack.tsx";
-import { VerticalBarHost, useVerticalBar } from "../src/components/VerticalBar.tsx";
+import {
+  VerticalBar,
+  VerticalBarHost,
+  useVerticalBar,
+  type BarProps,
+} from "../src/components/VerticalBar.tsx";
 import { ThreadLinksContext } from "../src/thread-links.ts";
 import type { Tap } from "../src/host/push.ts";
 import type { WindowShape } from "../src/presentation/panes.ts";
@@ -35,6 +42,7 @@ const client = { store: createStore(initialState) };
 
 const native = vi.hoisted(() => ({
   shape: null as WindowShape | null,
+  scheme: "light" as "light" | "dark",
   read: vi.fn(),
   appChanged: null as ((status: string) => void) | null,
   /** The runtime's cancel: true when the code page stays to say the code went. */
@@ -69,7 +77,7 @@ vi.mock("react-native", async () => ({
       };
     },
   },
-  useColorScheme: () => "light",
+  useColorScheme: () => native.scheme,
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => true,
@@ -116,7 +124,7 @@ vi.mock("../src/window-shape.tsx", () => ({
   WindowShapeProvider: ({ children }: { children: ReactNode }) =>
     createElement(
       VerticalBarHost.Provider,
-      { value: { shape: native.shape, BarView: () => null } },
+      { value: { shape: native.shape, BarView: (props: BarProps) => createElement("Bar", props) } },
       children,
     ),
   useWindowShape: () => native.shape,
@@ -136,7 +144,7 @@ vi.mock("../src/components/BotCopy.tsx", async (load) => ({
     return createElement("DuplicateSheet", { bot });
   },
 }));
-vi.mock("../src/components/ui.tsx", () => ({ Button: "Button" }));
+vi.mock("../src/components/ui.tsx", () => ({ Button: "Button", EmptyPane: "EmptyPane" }));
 vi.mock("../src/components/icons.tsx", () => ({ ChevronIcon: "ChevronIcon" }));
 vi.mock("../src/screens/Home.tsx", () => ({
   Home: ({
@@ -150,27 +158,33 @@ vi.mock("../src/screens/Home.tsx", () => ({
     onOpenChat,
     onNewBot,
     onSearch,
+    onRoutines,
     onNewTask,
     onProfile,
     onSettings,
   }: ComponentProps<typeof Home>) => {
     const rail = useVerticalBar();
-    return createElement("Home", {
-      rail,
-      onPress: () => onOpenBot("spruce"),
-      onDuplicate: () => onDuplicate(bot),
-      work,
-      firstBot,
-      besideChat,
-      selectedKey,
-      onOpenBeside,
-      onOpenChat,
-      onNewBot,
-      onSearch,
-      onSettings,
-      onNew: () => onNewTask("spruce"),
-      onProfile: () => onProfile("spruce"),
-    });
+    return createElement(
+      "Home",
+      {
+        rail,
+        onPress: () => onOpenBot("spruce"),
+        onDuplicate: () => onDuplicate(bot),
+        work,
+        firstBot,
+        besideChat,
+        selectedKey,
+        onOpenBeside,
+        onOpenChat,
+        onNewBot,
+        onSearch,
+        onRoutines,
+        onSettings,
+        onNew: () => onNewTask("spruce"),
+        onProfile: () => onProfile("spruce"),
+      },
+      rail && createElement(VerticalBar, { actions: [] }),
+    );
   },
 }));
 vi.mock("../src/screens/BotTasks.tsx", () => ({
@@ -305,12 +319,14 @@ vi.mock("../src/screens/Search.tsx", () => ({
   },
 }));
 vi.mock("../src/screens/Routines.tsx", () => ({
-  Routines: ({ id, onBack, onRoutine, onTask }: ComponentProps<typeof Routines>) =>
+  Routines: ({ id, bot, pane, onBack, onRoutine, onTask }: ComponentProps<typeof Routines>) =>
     createElement("Routines", {
       id,
+      bot,
+      pane,
       onBack,
       onPress: () => onRoutine("tidy"),
-      onTask: () => onTask(first),
+      onTask: () => onTask?.(first),
     }),
 }));
 
@@ -384,6 +400,7 @@ async function back(root: ReactTestInstance) {
 afterEach(async () => {
   await act(async () => trees.splice(0).forEach((tree) => tree.unmount()));
   native.shape = null;
+  native.scheme = "light";
   client.store.set(initialState);
   native.cancelSetup.mockClear();
   native.send.mockClear();
@@ -1330,4 +1347,68 @@ it("#3321: unfolding and folding back keeps the Duplicate sheet open", async () 
   await act(async () => renderer.update(createElement(App, {})));
   expect(host(root, "DuplicateSheet")[0]!.props.bot).toBe(bot);
   expect(native.duplicateSheets).toBe(1);
+});
+
+it("#3369: Home opens All bots on the phone and Back returns through the list", async () => {
+  const { root } = await engineHome();
+  await press(shown(root, "Home"), "onRoutines");
+  expect(shown(root, "Routines").props).toMatchObject({ bot: null, id: null });
+  await press(shown(root, "Routines"));
+  expect(shown(root, "Routines").props.id).toBe("tidy");
+  await back(root);
+  expect(shown(root, "Routines").props.id).toBeNull();
+  await back(root);
+  expect(shown(root, "Home")).toBeDefined();
+});
+
+it("#3395: the open Duo's sections are tabs in the app's accent, one chosen", async () => {
+  native.shape = { ...duo, nativeBar: true, verticalBarEdge: "right" };
+  const renderer = await engineHome();
+  const bar = () => host(renderer.root, "Bar")[0]!.props as BarProps;
+  const tabs = () =>
+    bar()
+      .items.filter((item) => item.group === "bottom")
+      .map(({ id, symbol, selected }) => ({ id, symbol, selected }));
+  expect(tabs()).toEqual([
+    { id: "section-bots", symbol: "person.2", selected: true },
+    { id: "section-routines", symbol: "clock", selected: false },
+  ]);
+  expect(bar().tint).toBe(LIGHT.accent);
+  native.scheme = "dark";
+  await act(async () => renderer.update(createElement(App, {})));
+  expect(bar().tint).toBe(DARK.accent);
+  await act(async () => bar().onItemPress({ nativeEvent: { id: "section-routines" } }));
+  expect(tabs().map((tab) => tab.selected)).toEqual([false, true]);
+});
+
+it("#3369: the Duo keeps the chosen section and routine across a fold", async () => {
+  const open = { ...duo, nativeBar: true, verticalBarEdge: "right" } as const;
+  native.shape = open;
+  const renderer = await engineHome();
+  const { root } = renderer;
+  const bar = () => host(root, "Bar")[0]!.props as BarProps;
+  const select = (id: string) => act(async () => bar().onItemPress({ nativeEvent: { id } }));
+  const selected = () => bar().items.find((item) => item.selected)?.title;
+  expect(host(root, "Home")[0]!.props.onRoutines).toBeUndefined();
+  expect(selected()).toBe("Bots");
+  vi.mocked(selectionAsync).mockClear();
+  await select("section-routines");
+  await select("section-routines");
+  expect(selectionAsync).toHaveBeenCalledTimes(1);
+  expect(selected()).toBe("Routines");
+  const list = () => host(front(root, "left"), "Routines")[0]!;
+  expect(list().props).toMatchObject({ pane: "list", bot: null });
+  await press(list());
+  expect(shown(root, "Routines").props).toMatchObject({ pane: "detail", id: "tidy" });
+  native.shape = { ...open, sizeClass: "compact", width: 466 };
+  await act(async () => renderer.update(createElement(App, {})));
+  expect(shown(root, "Routines").props.id).toBe("tidy");
+  expect(host(root, "Bar").flatMap((node) => node.props.items)).toEqual([]);
+  native.shape = open;
+  await act(async () => renderer.update(createElement(App, {})));
+  expect(selected()).toBe("Routines");
+  expect(shown(root, "Routines").props.id).toBe("tidy");
+  await select("section-bots");
+  expect(selected()).toBe("Bots");
+  expect(host(root, "Home")).toHaveLength(1);
 });
