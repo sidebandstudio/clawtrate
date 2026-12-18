@@ -224,7 +224,7 @@ export function StatusStrip({
     >
       {/* Down while closed, up while the message shows under the strip. */}
       <View style={{ transform: [{ rotate: open ? "-90deg" : "90deg" }] }}>
-        <ChevronIcon color={c.text} size={large ? 14 * fontScale : 14} />
+        <ChevronIcon color={c.text} size={14} />
       </View>
     </Pressable>
   );
