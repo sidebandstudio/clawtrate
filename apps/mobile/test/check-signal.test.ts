@@ -2,6 +2,7 @@
 // spawned, and only its own device and instance are removed. Every subprocess,
 // file and socket is a mock; no Simulator, gateway or process is touched.
 import { EventEmitter } from "node:events";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -78,7 +79,7 @@ const io = vi.hoisted(() => {
       stderr: "",
     })),
     writeFileSync: vi.fn((_path: string, _data: string) => {}),
-    rmSync: vi.fn(),
+    rmSync: vi.fn((_path: string, _options?: object) => {}),
     saveDevLogs: vi.fn(),
   };
 });
@@ -90,6 +91,7 @@ vi.mock("node:child_process", () => ({
 }));
 vi.mock("node:fs", () => ({
   existsSync: () => true,
+  mkdtempSync: (prefix: string) => `${prefix}check-signal`,
   readdirSync: () => [],
   readFileSync: () => {
     throw new Error("No earlier run");
@@ -325,7 +327,10 @@ describe("the Simulator check stopped early", () => {
       ["xcrun", ["simctl", "delete", io.device]],
       gatewayCommand("reset"),
     ]);
-    expect(io.rmSync).toHaveBeenCalledOnce();
+    expect(io.rmSync.mock.calls.map(([path]) => path)).toEqual([
+      "/check-signal/build/check-run.json",
+      join(tmpdir(), "clawtrate-maestro-check-signal"),
+    ]);
   });
 
   it("keeps the run record and leaves both devices alone if the name is ambiguous", async () => {
@@ -333,7 +338,9 @@ describe("the Simulator check stopped early", () => {
     io.simulator.duplicate = true;
     await expect(main([])).rejects.toThrow("Interrupted while creating the device");
     expect(calls()).toEqual([gatewayCommand("reset")]);
-    expect(io.rmSync).not.toHaveBeenCalled();
+    expect(io.rmSync.mock.calls.map(([path]) => path)).toEqual([
+      join(tmpdir(), "clawtrate-maestro-check-signal"),
+    ]);
   });
 
   it.each([

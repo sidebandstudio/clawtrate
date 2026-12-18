@@ -12,7 +12,7 @@ import type { Payload } from "../src/types.ts";
 import { fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { resolvedView } from "../../ui/src/cards/model.ts";
-import { viewTurns } from "../src/older-view.ts";
+import { viewHeld } from "../src/older-view.ts";
 import {
   BEFORE_TURN_ATTEMPTS,
   createTask,
@@ -347,7 +347,7 @@ describe("an engine from before attempts", () => {
       recovery: { generation: 1, outcome: "unknown", action: true, boundary: { item: 1 } },
     });
     const runFor = (recovery: boolean) =>
-      folded(taskId, viewTurns(source, { retries: true, recovery }));
+      folded(taskId, viewHeld(source, { retries: true, recovery, quotes: true }));
     // This app: it couldn't continue, with the action to review; never Try again.
     expect(runFor(true).runs[0]).toMatchObject({
       restarted: true,

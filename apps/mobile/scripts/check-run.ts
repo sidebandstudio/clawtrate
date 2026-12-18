@@ -97,9 +97,17 @@ export function runnerAlive(
  * Maestro 2.12.1 asks its servers for a newer version and can send them an
  * error report, whatever its analytics setting says. For the checks it is
  * pointed at a loopback port nothing listens on, so neither leaves this machine.
+ * Its Java temp folder is the run's own `temp`, which the run removes when it ends:
+ * Java on macOS ignores TMPDIR, and Maestro leaves its iOS runner's output there (#3443).
  */
-export function maestroEnv(closedPort: number): Record<string, string> {
+export function maestroEnv(
+  closedPort: number,
+  temp: string,
+  opts?: string,
+): Record<string, string> {
   return {
+    MAESTRO_OPTS: [opts, `-Djava.io.tmpdir=${temp}`].filter(Boolean).join(" "),
+    CLAWTRATE_IOS_MAESTRO_TEMP: temp,
     MAESTRO_CLI_NO_ANALYTICS: "1",
     MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: "true",
     MAESTRO_DISABLE_UPDATE_CHECK: "true",

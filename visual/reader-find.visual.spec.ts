@@ -370,6 +370,57 @@ test.describe("reader find behaviour", () => {
     expect(both.all).toBeGreaterThan(0);
   });
 
+  test("#3433: focus moved into the reader as the conversation's Find closes stays there, and ⌘F (Ctrl+F) finds in the file", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "trail_stats.py", "code", true);
+    await page.locator(".transcript").focus();
+    await page.keyboard.press("ControlOrMeta+F");
+    await expect(page.getByRole("textbox", { name: "Find in conversation" })).toBeFocused();
+    // The next frame is held, as on a busy machine, so the keyboard moves into the reader before it.
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        held: FrameRequestCallback[];
+        own: typeof requestAnimationFrame;
+      };
+      w.held = [];
+      w.own = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (run) => (w.held.push(run), 0);
+    });
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("find-bar")).toHaveCount(0);
+    const body = reader(page).locator(".reader-body");
+    await body.focus();
+    // The frame comes: focus that moved on stays where it went.
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        held: FrameRequestCallback[];
+        own: typeof requestAnimationFrame;
+      };
+      window.requestAnimationFrame = w.own;
+      for (const run of w.held.splice(0)) run(performance.now());
+    });
+    await expect(body).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+F");
+    await expect(field(page)).toBeFocused();
+    await expect(page.getByRole("textbox", { name: "Find in conversation" })).toHaveCount(0);
+  });
+
+  test("#3433: Escape in the conversation's Find with the keyboard left nowhere gives it back to what opened it", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "trail_stats.py", "code", true);
+    const transcript = page.locator(".transcript");
+    await transcript.focus();
+    await page.keyboard.press("ControlOrMeta+F");
+    await expect(page.getByRole("textbox", { name: "Find in conversation" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("find-bar")).toHaveCount(0);
+    await expect(transcript).toBeFocused();
+  });
+
   test("F-629 F-630: neither Find nor Wrap lines is offered for a picture or a page, and ⌘F there finds in the conversation; a PDF has Find over its pages and no Wrap lines", async ({
     page,
   }) => {
