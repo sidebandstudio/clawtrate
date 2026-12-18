@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { ComputerPreview } from "../computer.ts";
 
+type Probe = "?" | "a" | "r" | "s" | "i";
+
 // Only one question can be outstanding on a pipe. Stop on EOF, a late reply or an idle viewer.
 export function macPipe(binary: string, role: "full" | "mini" | "check") {
   function begin() {
@@ -34,7 +36,7 @@ export function macPipe(binary: string, role: "full" | "mini" | "check") {
     });
     return {
       stop,
-      read(command: "?" | "a" | "r"): Promise<string> {
+      read(command: Probe): Promise<string> {
         if (pending) return Promise.resolve("failed");
         return new Promise((resolve) => {
           pending = resolve;
@@ -47,7 +49,7 @@ export function macPipe(binary: string, role: "full" | "mini" | "check") {
   }
   let active: ReturnType<typeof begin> | undefined;
   return {
-    read(command: "?" | "a" | "r") {
+    read(command: Probe) {
       return (active ??= begin()).read(command);
     },
     close() {

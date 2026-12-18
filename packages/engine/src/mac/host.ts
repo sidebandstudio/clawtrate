@@ -3,10 +3,17 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { ComputerAction, ComputerHost, ComputerResult, Point } from "../computer.ts";
 import { screenPreview } from "./preview.ts";
-import { startDriver, type Driver } from "./driver.ts";
+import { CaptureConfirmationRequired, startDriver, type Driver } from "./driver.ts";
 
 const target = { kind: "desktop", display_id: "primary" };
-type Availability = "failed" | "ready" | "locked" | "display" | "accessibility" | "recording";
+type Availability =
+  | "failed"
+  | "dialog"
+  | "ready"
+  | "locked"
+  | "display"
+  | "accessibility"
+  | "recording";
 type Picture = {
   width: number;
   height: number;
@@ -56,7 +63,7 @@ const inside = (p: Point, frame: Picture) =>
 const size = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n > 0;
 
 export function macComputer(
-  check: () => Promise<Availability>,
+  check: (botInput?: boolean) => Promise<Availability>,
   start: (signal: AbortSignal) => Promise<Driver>,
   open?: (permission: "recording" | "accessibility") => Promise<void>,
   viewer = false,
@@ -77,7 +84,12 @@ export function macComputer(
       const stop = AbortSignal.any([signal, active.signal]);
       signal.addEventListener("abort", close, { once: true });
       try {
-        const status = await check();
+        const botInput =
+          !viewer &&
+          action.action !== "check" &&
+          action.action !== "settings" &&
+          action.action !== "screenshot";
+        const status = await check(botInput);
         stop.throwIfAborted();
         if (action.action === "settings") {
           if (status === action.permission) await open?.(status);
@@ -107,8 +119,9 @@ export function macComputer(
           )
             return { status: "stale" };
         }
-        // A start or a geometry check may have spanned a lock or a permission change.
-        const now = await check();
+        // Starting the driver or checking geometry can span a lock, revocation or new dialog.
+        // Check focus again at the last await before sending bot input.
+        const now = await check(botInput);
         stop.throwIfAborted();
         if (now !== "ready") {
           close();
@@ -154,8 +167,9 @@ export function macComputer(
         if (details.effect === "unverifiable" || details.effect === "partial")
           return { status: "sent" };
         return { status: "failed" };
-      } catch {
+      } catch (error) {
         close();
+        if (error instanceof CaptureConfirmationRequired) return { status: "confirmation" };
         return { status: "failed" };
       } finally {
         signal.removeEventListener("abort", close);
