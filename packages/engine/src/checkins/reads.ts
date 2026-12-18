@@ -242,13 +242,17 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     if (!Number.isSafeInteger(now)) return { refused: "Bad read." };
     const rows = db
       .prepare(
-        `SELECT id, next_run_at FROM check_ins
+        `SELECT id, bot_id, next_run_at FROM check_ins
          WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? AND removed_at IS NULL
          ORDER BY next_run_at, id`,
       )
       .all(now as number);
     return {
-      value: rows.map((row) => ({ id: String(row.id), nextRunAt: Number(row.next_run_at) })),
+      value: rows.map((row) => ({
+        id: String(row.id),
+        botId: String(row.bot_id),
+        nextRunAt: Number(row.next_run_at),
+      })),
     };
   },
 };

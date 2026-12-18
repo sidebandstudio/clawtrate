@@ -104,7 +104,7 @@ describe("bot folders", () => {
     );
     expect(readFileSync(join(folder, "CLAUDE.md"), "utf8")).toBe("@AGENTS.md\n");
 
-    const renamed = writeBot(root, bot.id, {
+    const { bot: renamed } = writeBot(root, bot.id, {
       ...bot,
       name: "Ada Two",
       model: "a-model",
@@ -130,12 +130,12 @@ describe("bot folders", () => {
     const json = join(root, bot.id, "bot.json");
     const many = Array.from({ length: CLOSED_TO_MAX_BOTS }, (_, i) => `bot-${i}`);
     for (const closedTo of [["bo", "cy"], "all", many] as const) {
-      expect(writeBot(root, bot.id, { ...bot, closedTo })).toEqual({ ...bot, closedTo });
+      expect(writeBot(root, bot.id, { ...bot, closedTo }).bot).toEqual({ ...bot, closedTo });
       expect(readBot(root, bot.id)).toEqual({ ...bot, closedTo });
       expect(JSON.parse(readFileSync(json, "utf8"))).toMatchObject({ closedTo });
     }
     // An empty list is everyone: nothing is kept.
-    expect(writeBot(root, bot.id, { ...bot, closedTo: [] })).toEqual(bot);
+    expect(writeBot(root, bot.id, { ...bot, closedTo: [] }).bot).toEqual(bot);
     expect(readFileSync(json, "utf8")).not.toContain("closedTo");
 
     const wrong = [
@@ -337,9 +337,9 @@ describe("bot folders", () => {
     expect(readFileSync(join(root, id, "picture.png"))).toEqual(Buffer.from(PNG));
 
     const kept = readBot(root, id);
-    expect(setPicture(root, id, { bytes: JPEG }, kept).picture).toBe("picture.jpg");
+    expect(setPicture(root, id, { bytes: JPEG }, kept).bot.picture).toBe("picture.jpg");
     expect(existsSync(join(root, id, "picture.png"))).toBe(false);
-    expect(setPicture(root, id, { creature: "owl", colour: "teal" }, kept).picture).toEqual({
+    expect(setPicture(root, id, { creature: "owl", colour: "teal" }, kept).bot.picture).toEqual({
       creature: "owl",
       colour: "teal",
     });
