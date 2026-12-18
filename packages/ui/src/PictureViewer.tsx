@@ -626,11 +626,14 @@ export function OpenableAttachment({
   name,
   mimeType,
   picture,
+  opened = null,
   children,
 }: {
   name: string;
   mimeType: string;
   picture: File | null;
+  /** A reduced copy to open instead of reading the file: one over 5 MB. */
+  opened?: string | null;
   /** The thumbnail. */
   children: ReactNode;
 }) {
@@ -645,11 +648,13 @@ export function OpenableAttachment({
         aria-label={`Open ${name} larger`}
         aria-haspopup="dialog"
         onClick={() =>
-          void picture?.arrayBuffer().then(
-            (data) => setUrl(`data:${mimeType};base64,${toBase64(new Uint8Array(data))}`),
-            // A file gone from the disk since it was attached opens nothing.
-            () => {},
-          )
+          opened !== null
+            ? setUrl(opened)
+            : void picture?.arrayBuffer().then(
+                (data) => setUrl(`data:${mimeType};base64,${toBase64(new Uint8Array(data))}`),
+                // A file gone from the disk since it was attached opens nothing.
+                () => {},
+              )
         }
       >
         {children}
