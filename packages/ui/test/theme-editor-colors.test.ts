@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contrastOf, luminanceOf, paletteFrom } from "../src/appearance/colour.ts";
+import { contrastOf, luminanceOf, mix, paletteFrom } from "../src/appearance/colour.ts";
 import { editorColors, paintColor, sameColors } from "../src/appearance/editor-colors.ts";
 import { PAINT_TOKENS, paintToken, sourceLine } from "../src/appearance/paint-tokens.ts";
 import {
@@ -334,3 +334,62 @@ for (const mode of ["dark", "light"] as const) {
     });
   });
 }
+
+it("#3438: Bot messages #ffffff alone leaves dark Button and Button, hovered on Background + Text", () => {
+  const dark = THEMES.find((theme) => theme.id === "clawtrate")!.dark;
+  const before = themeColors(dark, "dark", "accent");
+  const after = themeColors({ ...dark, tokens: { "--bg-bubble": "#ffffff" } }, "dark", "accent");
+  expect(after["--bg-bubble"]).not.toBe(before["--bg-bubble"]);
+  for (const fill of ["--button-fill", "--button-fill-hover"]) {
+    expect.soft(after[fill]).toBe(before[fill]);
+    expect.soft(contrastOf(after["--text"]!, after[fill]!)).toBeGreaterThanOrEqual(6.3);
+  }
+});
+
+it("#3438: changing one surface at a time keeps every label readable on its final fill", () => {
+  const theme = THEMES.find((theme) => theme.id === "clawtrate")!;
+  for (const mode of ["dark", "light"] as const) {
+    for (const bubbles of ["accent", "neutral"] as const) {
+      const original = themeColors(theme[mode], mode, bubbles);
+      for (const row of PAINT_TOKENS.filter((row) => row.group === "Surfaces")) {
+        const color = mode === "dark" ? "#ffffff" : "#000000";
+        const t = themeColors({ ...theme[mode], tokens: { [row.token]: color } }, mode, bubbles);
+        const check = (fg: string, bg: string, floor: number, fill = t[bg]!) =>
+          expect
+            .soft(contrastOf(t[fg]!, fill), `${mode} ${bubbles}, ${row.name}: ${fg} on ${bg}`)
+            .toBeGreaterThanOrEqual(floor);
+        for (const bg of [
+          "--bg",
+          "--bg-pane",
+          "--bg-rail",
+          "--bg-raised",
+          "--bg-bubble",
+          "--bg-inset",
+        ]) {
+          for (const [fg, floor] of Object.entries({
+            "--text": 6.3,
+            "--text-muted": 5.15,
+            "--text-faint": 4.62,
+            "--accent": 4.66,
+            "--warn": 4.6,
+            "--danger": 4.6,
+          })) {
+            check(fg, bg, floor);
+            if (["--bg-code", "--bg-hover", "--bg-selected"].includes(row.token))
+              check(fg, row.token, floor, over(t[row.token]!, t[bg]!));
+          }
+        }
+        for (const fill of ["--button-fill", "--button-fill-hover"]) {
+          check("--text", fill, 6.3);
+          if (row.token === "--bg-raised" && mode === "light")
+            expect(t[fill]).not.toBe(original[fill]);
+          if (row.token === "--bg-bubble") expect.soft(t[fill]).toBe(original[fill]);
+        }
+        check("--text-muted", "disabled button", 4.5, mix(t["--bg-bubble"]!, t["--text"]!, 0.1));
+        check("--text-inverse", "--bg-inverse", 6.3);
+        check("--accent-on", "--accent", 4.5);
+        check("--bubble-user-text", "--bubble-user", bubbles === "neutral" ? 6.3 : 4.5);
+      }
+    }
+  }
+});

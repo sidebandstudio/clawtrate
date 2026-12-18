@@ -1007,3 +1007,74 @@ test.describe("Advanced on a phone", () => {
     expect(await height()).toBe(before);
   });
 });
+
+for (const mode of ["dark", "light"] as const) {
+  test.describe(`main button contrast in ${mode}`, () => {
+    test.use(contextFor(WIDE, mode));
+    for (const choice of ["fill", "label", "fill and label"] as const) {
+      test(`#3438: Save theme keeps its custom ${choice} readable at rest, focused, hovered and pressed`, async ({
+        page,
+      }) => {
+        await openFixture(page, SCENE, mode);
+        await shortcut(page);
+        const editor = panel(page);
+        await editor.getByRole("radio", { name: "Advanced" }).click();
+        await editor.getByRole("searchbox").fill("main buttons");
+        if (choice !== "label") {
+          await editor
+            .getByLabel("Main buttons color", { exact: true })
+            .fill(mode === "dark" ? "#767676" : "#737373");
+        }
+        if (choice !== "fill") {
+          await editor
+            .getByLabel("Text on main buttons color", { exact: true })
+            .fill(choice === "label" ? "#777777" : mode === "dark" ? "#000000" : "#ffffff");
+        }
+        const save = editor.getByRole("button", { name: "Save theme" });
+        await expect(save).toBeEnabled();
+        await expect.poll(() => palette(page)).toBe("preview");
+        await page.mouse.move(0, 0);
+        const check = async (state: string) => {
+          const result = await save.evaluate((button) => {
+            // Resolve computed color-mix() and rgb() to the same eight-bit sRGB channels.
+            const ctx = document.createElement("canvas").getContext("2d")!;
+            const luminance = (color: string) => {
+              ctx.fillStyle = color;
+              ctx.fillRect(0, 0, 1, 1);
+              const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, (channel) => {
+                const c = channel / 255;
+                return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+              });
+              return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+            };
+            const { color, backgroundColor } = getComputedStyle(button);
+            const a = luminance(color);
+            const b = luminance(backgroundColor);
+            return {
+              color,
+              backgroundColor,
+              ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+              hover: button.matches(":hover"),
+              pressed: button.matches(":active"),
+            };
+          });
+          expect(result.hover).toBe(state === "hovered" || state === "pressed");
+          expect(result.pressed).toBe(state === "pressed");
+          expect
+            .soft(result.ratio, `${state}: ${result.color} on ${result.backgroundColor}`)
+            .toBeGreaterThanOrEqual(4.5);
+        };
+        await check("at rest");
+        await save.focus();
+        await expect(save).toBeFocused();
+        await check("focused");
+        await save.hover();
+        await check("hovered");
+        await page.mouse.down();
+        await check("pressed");
+        await page.mouse.move(0, 0);
+        await page.mouse.up();
+      });
+    }
+  });
+}

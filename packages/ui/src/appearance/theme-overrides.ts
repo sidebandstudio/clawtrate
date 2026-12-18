@@ -62,9 +62,30 @@ export function themeColors(
 ): Record<string, string> {
   const picks = palette.tokens;
   if (!picks) return themeTokens(palette, mode, bubbles);
+  // Charts and shadows have no dependents. Editing just those leaves other colors alone.
+  const result = Object.keys(picks).every(
+    (key) => key.startsWith("--chart-") || key.startsWith("--shadow-"),
+  )
+    ? themeTokens(palette, mode, bubbles)
+    : withOverrides(palette, mode, bubbles, picks);
+  const canvas = result["--bg"]!;
+  for (const [key, color] of Object.entries(picks)) {
+    if (color === undefined) continue;
+    if (key.startsWith("--chart-")) result[key] = readableOn(over(color, canvas), canvas, 3);
+    // Replace only the last shadow's color. Keep the geometry and any inset rim.
+    if (key.startsWith("--shadow-")) result[key] = result[key]!.replace(/#[0-9a-f]+$/, color);
+  }
+  return result;
+}
+
+function withOverrides(palette: Palette, mode: Mode, bubbles: Bubbles, picks: Overrides) {
   const pick = (key: TokenName, fallback: string, base = fallback) =>
     picks[key] ? over(picks[key], base) : fallback;
-  const roles = { ...palette, canvas: pick("--bg", palette.canvas) };
+  const roles = {
+    ...palette,
+    canvas: pick("--bg", palette.canvas),
+    text: pick("--text", palette.text),
+  };
   const base = themeTokens(roles, mode, bubbles);
   const canvas = base["--bg"]!;
   const dark = mode === "dark";
@@ -93,15 +114,24 @@ export function themeColors(
   const bubble = surface("--bg-bubble", 0.084, 0.67);
   const inset = surface("--bg-inset", 0.082, 0.68);
   const selected = mix(canvas, ink, dark ? 0.092 : 0.085);
+  // Dark buttons use the painter’s Background + Text mix, never the edited Bot
+  // messages surface. Light buttons do take the final Cards and menus color.
+  const buttonFill = (key: TokenName, fallback: string) => {
+    // Only a new fill or a change to one of its sources can move a readable button.
+    const changed =
+      picks[key] || picks["--bg"] || picks["--text"] || (!dark && picks["--bg-raised"]);
+    if (!changed && contrastOf(base[key]!, base["--text"]!) >= 4.5) return base[key]!;
+    return limit(pick(key, fallback, canvas), 0.105, 0.63);
+  };
+  const button = buttonFill("--button-fill", dark ? base["--button-fill"]! : raised);
+  const hover = buttonFill(
+    "--button-fill-hover",
+    dark ? base["--button-fill-hover"]! : mix(raised, base["--text"]!, 0.08),
+  );
   const surfaces = [raised, bubble, inset, selected, sidebar, canvas, pane];
+  if (picks["--button-fill"]) surfaces.push(button);
+  if (picks["--button-fill-hover"]) surfaces.push(hover);
   const overlays: Partial<Record<TokenName, string>> = {};
-  for (const key of ["--button-fill", "--button-fill-hover"] as const) {
-    if (picks[key]) {
-      const fill = limit(over(picks[key], canvas), 0.105, 0.63);
-      overlays[key] = fill;
-      surfaces.push(fill);
-    }
-  }
   // Include the actual composite in the contrast calculation. A fully opaque tint must
   // not turn a dark surface light (or the reverse), even on cards and fields.
   const bases = surfaces.slice();
@@ -126,6 +156,9 @@ export function themeColors(
     overlays[key] = safe;
     surfaces.push(...bases.map((base) => over(safe, base)));
   }
+  // Ordinary buttons carry Text. A tint on a row never covers a button.
+  if (!picks["--button-fill"]) surfaces.push(button);
+  if (!picks["--button-fill-hover"]) surfaces.push(hover);
   // The surface text has the least contrast on: the lightest in dark, the darkest in light.
   const hardest = surfaces.sort((a, b) => (dark ? -1 : 1) * (luminanceOf(a) - luminanceOf(b)))[0]!;
   const legible = (color: string, min: number) => {
@@ -135,7 +168,12 @@ export function themeColors(
       : ink;
   };
   const text = legible(pick("--text", palette.text, hardest), 6.3);
-  const muted = legible(pick("--text-muted", palette.muted, hardest), 5.15);
+  // Disabled buttons mix ten percent of the final text into Bot messages.
+  const muted = readableOn(
+    legible(pick("--text-muted", palette.muted, hardest), 5.15),
+    mix(bubble, text, 0.1),
+    4.5,
+  );
   const faint = legible(pick("--text-faint", palette.muted, hardest), 4.62);
   const accent = legible(pick("--accent", palette.accent, hardest), 4.66);
   const warn = legible(pick("--warn", palette.warning, hardest), 4.6);
@@ -154,8 +192,8 @@ export function themeColors(
       "--bg-bubble": bubble,
       "--bg-inset": inset,
       "--text-faint": faint,
-      "--button-fill": dark ? mix(bubble, text, 0.16) : raised,
-      "--button-fill-hover": dark ? mix(bubble, text, 0.24) : mix(raised, text, 0.08),
+      "--button-fill": button,
+      "--button-fill-hover": hover,
     },
     overlays,
   );
@@ -171,12 +209,6 @@ export function themeColors(
   }
   for (const key of ["--accent-strong", "--accent-line"] as const) {
     if (picks[key]) result[key] = legible(over(picks[key], hardest), 4.66);
-  }
-  for (const [key, color] of Object.entries(picks)) {
-    if (color === undefined) continue;
-    if (key.startsWith("--chart-")) result[key] = readableOn(over(color, canvas), canvas, 3);
-    // Replace only the last shadow's color. Keep the geometry and any inset rim.
-    if (key.startsWith("--shadow-")) result[key] = result[key]!.replace(/#[0-9a-f]+$/, color);
   }
   for (const [fill, label] of [
     ["--bubble-user", "--bubble-user-text"],
@@ -196,4 +228,14 @@ export function themeColors(
     }
   }
   return result;
+}
+
+/** Primary buttons usually move 14% toward the canvas on hover. If that loses
+ * contrast with the label, move the fill away from the label instead. */
+export function primaryHover(colors: Record<string, string>): string {
+  const fill = colors["--bg-inverse"]!;
+  const label = colors["--text-inverse"]!;
+  const hover = mix(fill, colors["--bg"]!, 0.14);
+  if (contrastOf(hover, label) >= 4.5) return hover;
+  return mix(fill, luminanceOf(fill) > luminanceOf(label) ? "#ffffff" : "#000000", 0.14);
 }

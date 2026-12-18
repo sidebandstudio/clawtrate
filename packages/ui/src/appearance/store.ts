@@ -15,7 +15,7 @@
 
 import { useSyncExternalStore } from "react";
 import { paletteFrom, type Mode, type Palette } from "./colour.ts";
-import { themeColors, readOverrides, type ThemePalette } from "./theme-overrides.ts";
+import { primaryHover, themeColors, readOverrides, type ThemePalette } from "./theme-overrides.ts";
 import type { Bubbles } from "./paint.ts";
 import {
   FILE_COLOURS,
@@ -473,7 +473,12 @@ export function createAppearanceStore(host: AppearanceHost) {
 
   /** The colours painted over the stylesheet for one appearance; none for the default theme. */
   function tokensFor(at: Appearance, side: Mode, theme = themeOf(at, side)) {
-    return theme.id === DEFAULT_THEME_ID ? {} : themeColors(theme[side], side, at.bubbles);
+    if (theme.id === DEFAULT_THEME_ID) return {};
+    const colors = themeColors(theme[side], side, at.bubbles);
+    const picks = theme[side].tokens;
+    if (picks?.["--bg-inverse"] || picks?.["--text-inverse"])
+      colors["--primary-hover"] = primaryHover(colors);
+    return colors;
   }
 
   function background(): string {

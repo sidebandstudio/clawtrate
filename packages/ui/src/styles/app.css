@@ -229,7 +229,7 @@ textarea {
 }
 
 .button[data-variant="primary"]:hover {
-  background: color-mix(in srgb, var(--bg-inverse) 86%, var(--bg));
+  background: var(--primary-hover, color-mix(in srgb, var(--bg-inverse) 86%, var(--bg)));
 }
 
 .button[data-variant="quiet"] {
