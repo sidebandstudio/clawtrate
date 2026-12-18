@@ -37,6 +37,7 @@ import { exportTheme, RENDER_ERROR } from "./wallpaper.ts";
 import { themeFileName } from "./theme-file.ts";
 import { ThemeDialog, type ThemeDialogView } from "./ThemeDialog.tsx";
 import { THEMES, type Theme } from "./themes.ts";
+import { useUndoOffer } from "../undo-shortcut.ts";
 import "./appearance.css";
 
 const MODE_NAMES: Record<ModeChoice, string> = { system: "System", light: "Light", dark: "Dark" };
@@ -237,7 +238,7 @@ function ThemeMenu({
           const result = store.restoreTheme(undo);
           if (typeof result !== "boolean")
             return onNotice({ text: result.refused, refused: true, undo: restore });
-          if (!result) onNotice(SESSION);
+          onNotice(result ? { text: `${theme.name} restored` } : SESSION);
           haptic("return");
           // The keyboard goes back to the theme it brought back.
           requestAnimationFrame(() =>
@@ -381,6 +382,15 @@ function NoticeLine({
 }) {
   const [held, setHeld] = useState(false);
   const undo = useRef<HTMLButtonElement>(null);
+  /** Undo: cleared first, since what Undo says (that it lasts for this session) is the next notice. */
+  const undoNow = notice.undo
+    ? () => {
+        onDone(notice.at);
+        notice.undo?.();
+      }
+    : null;
+  // Cmd/Ctrl+Z runs it too, while it is shown (#3355).
+  useUndoOffer(undoNow);
   // Undo comes only with a delete, which took away the card and the menu the keyboard was on: it
   // goes to Undo.
   useEffect(() => {
@@ -404,15 +414,7 @@ function NoticeLine({
       {!notice.session && !notice.refused && <CheckIcon />}
       <span>{notice.text}</span>
       {notice.undo && (
-        <button
-          ref={undo}
-          type="button"
-          onClick={() => {
-            // Cleared first: what Undo says (that it lasts for this session) is the next notice.
-            onDone(notice.at);
-            notice.undo?.();
-          }}
-        >
+        <button ref={undo} type="button" onClick={undoNow ?? undefined}>
           Undo
         </button>
       )}

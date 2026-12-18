@@ -21,6 +21,7 @@ import { haptic } from "../../haptics.ts";
 import { ArrowUpIcon, CheckIcon, ChevronIcon, ClockIcon, UndoIcon } from "../../icons.tsx";
 import { Menu, type MenuEntry } from "../../Menu.tsx";
 import { CloseSettings, OpenSettings } from "../../settings-close.ts";
+import { useUndoOffer } from "../../undo-shortcut.ts";
 import { AdjustTheme } from "../AdjustTheme.tsx";
 import {
   askableKey,
@@ -259,6 +260,8 @@ function LocalWallpaper({ host }: { host: ThemeDesignerHost }) {
   const studio = useSession(session);
   const refs = useReferences(session, studio, host);
   const last = usePicks(host).length ? undefined : undoable(studio).at(-1);
+  // Cmd/Ctrl+Z runs the Undo shown here (#3355).
+  useUndoOffer(last ? () => session.undo() : null);
   return (
     <div className="td-card">
       <form className="td-composer" ref={refs.anchor} onSubmit={(event) => event.preventDefault()}>
@@ -298,6 +301,12 @@ function ExtendedSwitch({
   const on = useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, extended, extended);
   const picks = usePicks(host);
   const [line, setLine] = useState("");
+  // Standalone, the switch's own Undo of a layout pick, which Cmd/Ctrl+Z runs too (#3355).
+  const undoPick =
+    standalone && (picks.at(-1)?.kind === "extended" || picks.at(-1)?.kind === "adjust")
+      ? () => setLine(host.undoPick?.()?.line ?? "")
+      : null;
+  useUndoOffer(undoPick);
   const [adjusting, setAdjusting] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const studio = useSession(session);
@@ -344,12 +353,12 @@ function ExtendedSwitch({
             }}
           />
         )}
-        {standalone && (picks.at(-1)?.kind === "extended" || picks.at(-1)?.kind === "adjust") && (
+        {undoPick && (
           <button
             type="button"
             className="td-link"
             title={`Undo ${host.backTo?.()}`}
-            onClick={() => setLine(host.undoPick?.()?.line ?? "")}
+            onClick={undoPick}
           >
             <UndoIcon />
             Undo
@@ -446,6 +455,15 @@ export function DesignerCard({
     : lastKept !== undefined
       ? `Undo ${lastKept.name}`
       : null;
+  /** The card's Undo: the last pick off first, else the last theme made here. */
+  const undoHere = () => {
+    if (!lastPick) return session.undo();
+    const done = host.undoPick?.();
+    haptic("return");
+    if (done) session.tell(done.line);
+  };
+  // Cmd/Ctrl+Z runs it while it is shown and can be pressed (#3355).
+  useUndoOffer(undoTitle !== null && !studio.asking ? undoHere : null);
   const shown = turns.at(-1);
   const replaced = studio.fresh && studio.replaced;
   /** Kept with its subscription's name, and the level only where its model lists it. */
@@ -563,12 +581,7 @@ export function DesignerCard({
               className="td-link"
               disabled={studio.asking}
               title={undoTitle}
-              onClick={() => {
-                if (!lastPick) return session.undo();
-                const done = host.undoPick?.();
-                haptic("return");
-                if (done) session.tell(done.line);
-              }}
+              onClick={undoHere}
             >
               <UndoIcon />
               Undo

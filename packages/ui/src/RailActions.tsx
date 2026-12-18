@@ -23,6 +23,7 @@ import type { ShownStamp } from "./stamp.ts";
 import { rowTime } from "./format.ts";
 import { CheckIcon, ChevronIcon, CloseIcon, RestoreIcon } from "./icons.tsx";
 import { couldnt, NOTICE_MS, SETTLED_WORDS } from "./task-menu.ts";
+import { useUndoOffer } from "./undo-shortcut.ts";
 
 export { isActive, neighbour } from "./task-menu.ts";
 
@@ -470,11 +471,14 @@ export function ArchivedGroup({
 // The actions ----------------------------------------------------------------------
 
 /** The rail's notice for one action: a refusal, or what an action did beyond its name, with a way back. */
+/** A notice's button. `undo`: it puts back what was just done, and Cmd/Ctrl+Z runs it (#3355). */
+type NoticeAction = { label: string; onSelect: () => void; undo?: boolean };
+
 export type RailNotice = {
   text: string;
   tone: "danger" | "info";
-  action?: { label: string; onSelect: () => void };
-  second?: { label: string; onSelect: () => void };
+  action?: NoticeAction;
+  second?: NoticeAction;
 };
 
 export function RailNoticeLine({
@@ -486,6 +490,16 @@ export function RailNoticeLine({
   dismiss(): void;
   studio?: boolean;
 }) {
+  // Its Undo, which Cmd/Ctrl+Z runs while the notice is shown, as a press of it does (#3355).
+  const undo = [notice.action, notice.second].find((action) => action?.undo);
+  useUndoOffer(
+    undo
+      ? () => {
+          undo.onSelect();
+          dismiss();
+        }
+      : null,
+  );
   return (
     <div
       className="rail-notice"

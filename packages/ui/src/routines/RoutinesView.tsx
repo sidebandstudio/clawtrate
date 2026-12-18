@@ -893,7 +893,11 @@ export function RoutinesView({
     notices.tell({
       tone: "info",
       text: ROUTINE_SAID.deleted(routine.name),
-      action: { label: UNDO, onSelect: () => void restore(routine, shown, result.change) },
+      action: {
+        label: UNDO,
+        undo: true,
+        onSelect: () => void restore(routine, shown, result.change),
+      },
     });
     leaveDeleted(routine.id);
   };
@@ -926,7 +930,13 @@ export function RoutinesView({
       }
     const again =
       result?.status === "not-sent" && result.reason !== "admin"
-        ? { action: { label: UNDO, onSelect: () => void restore(routine, shown, ifChange) } }
+        ? {
+            action: {
+              label: UNDO,
+              undo: true,
+              onSelect: () => void restore(routine, shown, ifChange),
+            },
+          }
         : {};
     if (note !== null) return notices.tell({ tone: "danger", text: note, ...again });
     // Put back: the trackpad says so only once the engine has.
@@ -1476,7 +1486,11 @@ export function RoutinesView({
               notices.tell({
                 tone: "info",
                 text: ROUTINE_SAID.deleted(gone.name),
-                action: { label: UNDO, onSelect: () => void restore(gone, shown, change) },
+                action: {
+                  label: UNDO,
+                  undo: true,
+                  onSelect: () => void restore(gone, shown, change),
+                },
               });
             else announce(`Deleted ${gone.name}`);
             setDeleting(null);

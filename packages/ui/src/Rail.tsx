@@ -1223,6 +1223,7 @@ export const Rail = memo(function Rail({
         text: stoppedRun ? SETTLE_SAID.stoppedByArchive : SETTLE_SAID.archived(task.title),
         action: {
           label: UNDO_SETTLE,
+          undo: true,
           // The task that was open opens again.
           onSelect: () => restore({ key: task.key, title: task.title, botId: bot.id }, wasOpen),
         },
