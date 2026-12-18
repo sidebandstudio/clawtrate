@@ -26,6 +26,9 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { ThemeEditor, chooseTheme, type ThemeEditorHandle } from "./appearance/theme-choice.ts";
+import { appearanceStore, SESSION_LINE } from "./appearance/store.ts";
+import { RailNoticeLine, useActionRunner } from "./RailActions.tsx";
 import { StudioNotice } from "./appearance/designer/StudioNotice.tsx";
 import { useBridge, useCommand } from "./bridge.tsx";
 import { Conversation } from "./Conversation.tsx";
@@ -475,15 +478,18 @@ export function Shell({
 
   const [shortcuts, setShortcuts] = useState(false);
   // The search palette (search.md): ⌘K or Ctrl+K anywhere, unless another dialog is open.
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [palette, setPalette] = useState<"search" | "themes" | null>(null);
+  const searchOpen = palette !== null;
+  const themeEditor = useRef<ThemeEditorHandle>(null);
+  const themeNotice = useActionRunner(setChatNote);
   const searchOpener = useRef<HTMLElement | null>(null);
-  const openPalette = useCallback(() => {
+  const openPalette = useCallback((view: "search" | "themes" = "search") => {
     const active = document.activeElement as HTMLElement | null;
     searchOpener.current = canFocus(active) ? active : null;
-    setSearchOpen(true);
+    setPalette(view);
   }, []);
   const closePalette = useCallback((refocus: boolean) => {
-    setSearchOpen(false);
+    setPalette(null);
     const opener = searchOpener.current;
     searchOpener.current = null;
     if (refocus)
@@ -716,14 +722,16 @@ export function Shell({
     if (inert || dialogShown) return;
     const onKey = (event: KeyboardEvent) => {
       if (
-        (mac ? event.metaKey : event.ctrlKey) &&
-        !event.shiftKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === "k"
-      ) {
-        event.preventDefault();
-        openPalette();
-      }
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        !(mac ? event.metaKey : event.ctrlKey)
+      )
+        return;
+      const key = event.key.toLowerCase();
+      if (event.shiftKey ? key !== "y" : key !== "k") return;
+      event.preventDefault();
+      if (!event.repeat) openPalette(event.shiftKey ? "themes" : "search");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -1310,6 +1318,16 @@ export function Shell({
 
   const openFromSearch = useCallback(
     (target: SearchTarget) => {
+      if (target.kind === "theme") {
+        const store = appearanceStore();
+        store.themeRevision();
+        if (!store.catalog().some((theme) => theme.id === target.id)) return;
+        closePalette(true);
+        if (target.id === store.shownTheme().id || themeEditor.current?.beforeSwitch() === false)
+          return;
+        if (!chooseTheme(bridge, target.id)) themeNotice.show({ text: SESSION_LINE, tone: "info" });
+        return;
+      }
       if (target.kind === "setting") {
         closePalette(false);
         onOpenSettings(target.section);
@@ -1356,6 +1374,8 @@ export function Shell({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       settingsShown,
+      bridge,
+      themeNotice.show,
       closePalette,
       onOpenSettings,
       selection,
@@ -1786,7 +1806,18 @@ export function Shell({
     onePane && (settingsShown ? settingsShows === "section" : !cover && view === "detail");
   const aboveComposer = railHidden && !settingsShown && !routines;
   const noticeSlot = railHidden && !aboveComposer;
-  const studioNotice = <StudioNotice open={() => onOpenSettings("appearance")} />;
+  const studioNotice = (
+    <>
+      {themeNotice.notice && (
+        <RailNoticeLine
+          notice={themeNotice.notice}
+          dismiss={themeNotice.dismiss}
+          onHold={themeNotice.hold}
+        />
+      )}
+      <StudioNotice open={() => onOpenSettings("appearance")} />
+    </>
+  );
   // The rail of pictures has no room for the sections' names: Settings shows it at its own width.
   const settingsWide = settingsShown && railWidth === RAIL_PICTURES;
   // A chat or Routines opened while Settings is shown (from search, a link or a shortcut) is
@@ -1888,7 +1919,7 @@ export function Shell({
           onOpenRoutineRun={(id, runAt) =>
             openRoutines({ ...ROUTINES_HOME, routine: id, run: runAt === null ? null : { runAt } })
           }
-          onOpenPalette={openPalette}
+          onOpenPalette={() => openPalette()}
           paletteKeys={mac ? "⌘K" : "Ctrl+K"}
           inert={drawerOpen || inert || searchOpen || wideShown}
           interactive={interactive}
@@ -2124,6 +2155,7 @@ export function Shell({
         {shortcuts && <ShortcutList onClose={() => setShortcuts(false)} />}
         {searchOpen && (
           <SearchPalette
+            themesFirst={palette === "themes"}
             state={state}
             mac={mac}
             onOpen={openFromSearch}
@@ -2330,7 +2362,7 @@ export function Shell({
         </p>
         {settingsShown && settingsNav && settingsPane && (
           <SettingsSlotsContext.Provider value={settingsSlots}>
-            {settings}
+            <ThemeEditor.Provider value={themeEditor}>{settings}</ThemeEditor.Provider>
           </SettingsSlotsContext.Provider>
         )}
       </div>

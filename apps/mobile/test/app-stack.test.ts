@@ -14,6 +14,7 @@ import type { EngineSocket } from "@clawtrate/engine-client";
 import { createDrafts } from "../src/drafts.ts";
 import { engineCodes } from "../src/engine-join.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
+import { DARK, LIGHT } from "../src/theme/tokens.ts";
 import { App } from "../src/App.tsx";
 import { SwipeBack } from "../src/components/SwipeBack.tsx";
 import {
@@ -41,6 +42,7 @@ const client = { store: createStore(initialState) };
 
 const native = vi.hoisted(() => ({
   shape: null as WindowShape | null,
+  scheme: "light" as "light" | "dark",
   read: vi.fn(),
   appChanged: null as ((status: string) => void) | null,
   /** The runtime's cancel: true when the code page stays to say the code went. */
@@ -75,7 +77,7 @@ vi.mock("react-native", async () => ({
       };
     },
   },
-  useColorScheme: () => "light",
+  useColorScheme: () => native.scheme,
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => true,
@@ -398,6 +400,7 @@ async function back(root: ReactTestInstance) {
 afterEach(async () => {
   await act(async () => trees.splice(0).forEach((tree) => tree.unmount()));
   native.shape = null;
+  native.scheme = "light";
   client.store.set(initialState);
   native.cancelSetup.mockClear();
   native.send.mockClear();
@@ -1356,6 +1359,26 @@ it("#3369: Home opens All bots on the phone and Back returns through the list", 
   expect(shown(root, "Routines").props.id).toBeNull();
   await back(root);
   expect(shown(root, "Home")).toBeDefined();
+});
+
+it("#3395: the open Duo's sections are tabs in the app's accent, one chosen", async () => {
+  native.shape = { ...duo, nativeBar: true, verticalBarEdge: "right" };
+  const renderer = await engineHome();
+  const bar = () => host(renderer.root, "Bar")[0]!.props as BarProps;
+  const tabs = () =>
+    bar()
+      .items.filter((item) => item.group === "bottom")
+      .map(({ id, symbol, selected }) => ({ id, symbol, selected }));
+  expect(tabs()).toEqual([
+    { id: "section-bots", symbol: "person.2", selected: true },
+    { id: "section-routines", symbol: "clock", selected: false },
+  ]);
+  expect(bar().tint).toBe(LIGHT.accent);
+  native.scheme = "dark";
+  await act(async () => renderer.update(createElement(App, {})));
+  expect(bar().tint).toBe(DARK.accent);
+  await act(async () => bar().onItemPress({ nativeEvent: { id: "section-routines" } }));
+  expect(tabs().map((tab) => tab.selected)).toEqual([false, true]);
 });
 
 it("#3369: the Duo keeps the chosen section and routine across a fold", async () => {

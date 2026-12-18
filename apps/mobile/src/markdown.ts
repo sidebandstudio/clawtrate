@@ -4,10 +4,10 @@
 // Raw HTML is shown as text and never interpreted. A link opens in the system
 // browser, and only when it is an http or https address that parses with no
 // user name or password; any other is its text, but for a link to a file the bot handed, which
-// opens that file (`file-links.ts`). A link opens at once. One whose visible text is not its own
-// address shows the address's host beside it, in ASCII, and one to this iPhone
-// or the person's own network says so beside it too. Pure, so the unit tests
-// cover it.
+// opens that file (`file-links.ts`). A link opens at once and shows its own words. One to this
+// iPhone or the person's own network says so beside it, and one that may pass for another
+// address shows its host beside it, in ASCII. VoiceOver reads every link's host with its words.
+// Pure, so the unit tests cover it.
 
 import {
   loopbackHost,
@@ -85,6 +85,16 @@ function shownAddress(text: string, destination: URL): boolean {
     openableUrl(label) ??
     (/^www\./i.test(label) ? openableUrl(`${destination.protocol}//${label}`) : null);
   return source?.href === destination.href && writtenHost(label) === destination.hostname;
+}
+
+/**
+ * Whether a link may pass for another address: its host is in other letters (an `xn--` label), or
+ * its words are written as an address that isn't its own.
+ */
+function passesForAnother(link: Extract<Inline, { t: "link" }>): boolean {
+  if (link.plain) return false;
+  const words = inlineText(link.children).trim();
+  return /(^|\.)xn--/i.test(link.host) || openableUrl(words) !== null || /^www\./i.test(words);
 }
 
 /**
@@ -482,9 +492,8 @@ export const LINK_WORDS = {
 } as const;
 
 /**
- * What the screen shows in parentheses after a link's text, as part of the link, so VoiceOver
- * names it with the link: the host when the text isn't the address, and where the host is when
- * it is this iPhone or the person's network. Null when there is nothing to add.
+ * Where a link goes, in words: the host when the text isn't the address, and where the host is
+ * when it is this iPhone or the person's network. Null when there is nothing to add.
  */
 export function besideLink(link: Extract<Inline, { t: "link" }>): string | null {
   const parts = [link.plain ? null : link.host, link.place ? LINK_WORDS.place[link.place] : null];
@@ -493,13 +502,48 @@ export function besideLink(link: Extract<Inline, { t: "link" }>): string | null 
 }
 
 /**
- * What follows a link's text on the screen: a space, then what `besideLink` says in parentheses,
+ * What follows a link's text on the screen, only for a link to this iPhone or the person's
+ * network, or one that may pass for another: a space, then what `besideLink` says in parentheses,
  * isolated left to right (U+2066 to U+2069), so a direction set before it, in the link's words or
  * the text around them, can't reverse the host it shows.
  */
 export function besideShown(link: Extract<Inline, { t: "link" }>): string | null {
+  if (link.place === null && !passesForAnother(link)) return null;
   const beside = besideLink(link);
   return beside === null ? null : ` \u2066(${beside})\u2069`;
+}
+
+/**
+ * A run of text as VoiceOver reads it, each link's words followed by `besideLink` in parentheses,
+ * since iOS names a link inside text by its words and takes no label or hint for it. Null when no
+ * link adds anything. A link whose address carries a credential is its text, as on the screen.
+ */
+export function spokenText(nodes: Inline[], redact: (text: string) => string): string | null {
+  let added = false;
+  const read = (nodes: Inline[]): string =>
+    nodes
+      .map((node) => {
+        switch (node.t) {
+          case "text":
+          case "code":
+            return node.text;
+          case "break":
+            return "\n";
+          case "thread":
+            return redact(node.title);
+          case "link": {
+            const beside = carriesCredential(node.url, redact) ? null : besideLink(node);
+            if (beside === null) return read(node.children);
+            added = true;
+            return `${read(node.children)} (${beside})`;
+          }
+          default:
+            return read(node.children);
+        }
+      })
+      .join("");
+  const spoken = read(nodes);
+  return added ? spoken : null;
 }
 
 /**
