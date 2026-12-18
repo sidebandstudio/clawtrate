@@ -231,7 +231,7 @@ export function NewTask({
           )}
         </ScrollView>
       </View>
-      <KeyboardPadding>
+      <KeyboardPadding automaticOffset={navBar}>
         {writes ? (
           <Composer
             bot={bot}

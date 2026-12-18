@@ -1047,6 +1047,10 @@ describe("a new task on the engine (F-282)", () => {
     );
     expect(headings.map(textOf)).toEqual(["Otto"]);
     expect(texts(drawn, "new-task-bot")).toEqual(["Otto"]);
+    // The page starts below the bar, so the composer's room for the keyboard is measured in the window.
+    expect(
+      drawn.renderer.root.findAll((node) => node.type === ("KeyboardAvoidingView" as never)),
+    ).toMatchObject([{ props: { automaticOffset: true } }]);
     expect(drawn.backs).toEqual([]);
   });
 
