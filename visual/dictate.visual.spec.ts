@@ -138,13 +138,13 @@ const hide = (page: Page, times = 1) =>
     }
   }, times);
 
-test("with no speech source the composer has no microphone", async ({ page }) => {
+test("#3471: with no speech source the composer has no microphone", async ({ page }) => {
   await open(page, "dark", null);
   await expect(composer(page).getByTestId("send")).toHaveCount(1);
   await expect(mic(page)).toHaveCount(0);
 });
 
-test("the microphone sits between the field and Send, with its own name and tooltip", async ({
+test("#3471: the microphone sits between the field and Send, with its own name and tooltip", async ({
   page,
 }) => {
   await open(page, "dark");
@@ -163,7 +163,7 @@ test("the microphone sits between the field and Send, with its own name and tool
   await expect(mic(page)).toBeFocused();
 });
 
-test("Done stops the microphone, waits for the settled words, and puts them in the box; nothing is sent", async ({
+test("#3471: Done stops the microphone, waits for the settled words, and puts them in the box; nothing is sent", async ({
   page,
 }) => {
   await open(page, "dark");
@@ -189,7 +189,7 @@ test("Done stops the microphone, waits for the settled words, and puts them in t
   expect(await page.getByTestId("transcript").ariaSnapshot()).toBe(before);
 });
 
-test("Done with no settled words puts the last words heard in the box once, when the wait ends", async ({
+test("#3471: Done with no settled words puts the last words heard in the box once, when the wait ends", async ({
   page,
 }) => {
   await open(page, "dark", "words", "&speechfinal=never");
@@ -206,7 +206,9 @@ test("Done with no settled words puts the last words heard in the box once, when
   expect(await ends(page)).toBe(1);
 });
 
-test("settled words that come after Done stopped waiting are not inserted", async ({ page }) => {
+test("#3471: settled words that come after Done stopped waiting are not inserted", async ({
+  page,
+}) => {
   await open(page, "dark", "words", "&speechfinal=late");
   await dictating(page);
   await done(page).click();
@@ -218,7 +220,7 @@ test("settled words that come after Done stopped waiting are not inserted", asyn
   expect(await scripted(page)).toMatchObject({ finishes: 1, cancels: 0, listening: false });
 });
 
-test("Done puts the words at the caret of a draft already there", async ({ page }) => {
+test("#3471: Done puts the words at the caret of a draft already there", async ({ page }) => {
   await open(page, "dark");
   await pressAt(page, "Thanks. then tell me", 8);
   await run(page, 120 + 3 * 700 + 100);
@@ -230,7 +232,7 @@ test("Done puts the words at the caret of a draft already there", async ({ page 
   );
 });
 
-test("Discard drops the words and brings back the draft as it was; nothing comes later", async ({
+test("#3471: Discard drops the words and brings back the draft as it was; nothing comes later", async ({
   page,
 }) => {
   await open(page, "dark");
@@ -246,7 +248,7 @@ test("Discard drops the words and brings back the draft as it was; nothing comes
   expect(await scripted(page)).toMatchObject({ finishes: 0, cancels: 1, microphoneOn: false });
 });
 
-test("Esc part-way drops the words, and a second press listens again", async ({ page }) => {
+test("#3471: Esc part-way drops the words, and a second press listens again", async ({ page }) => {
   await open(page, "dark");
   await pressAt(page, "Draft", 5);
   await run(page, 120 + 700);
@@ -262,7 +264,7 @@ test("Esc part-way drops the words, and a second press listens again", async ({ 
   expect(await scripted(page)).toMatchObject({ listens: 2, cancels: 1, listening: true });
 });
 
-test("Done before the system answers puts nothing in the box, and the later yes starts nothing", async ({
+test("#3471: Done before the system answers puts nothing in the box, and the later yes starts nothing", async ({
   page,
 }) => {
   await open(page, "dark");
@@ -277,7 +279,7 @@ test("Done before the system answers puts nothing in the box, and the later yes 
   expect(await scripted(page)).toMatchObject({ cancels: 1, listening: false, microphoneOn: false });
 });
 
-test("Esc while the system is still asking: when the yes was due, no recording starts", async ({
+test("#3471: Esc while the system is still asking: when the yes was due, no recording starts", async ({
   page,
 }) => {
   await open(page, "dark");
@@ -296,7 +298,7 @@ test("Esc while the system is still asking: when the yes was due, no recording s
   });
 });
 
-test("leaving for another task puts the words heard so far in this task's draft, and none in the other", async ({
+test("#3471: leaving for another task puts the words heard so far in this task's draft, and none in the other", async ({
   page,
 }) => {
   await open(page, "dark");
@@ -315,7 +317,7 @@ test("leaving for another task puts the words heard so far in this task's draft,
   expect(await ends(page)).toBe(1);
 });
 
-test("leaving while Done waits: this task's draft gets the words once, the other none, and the settled words change nothing", async ({
+test("#3471: leaving while Done waits: this task's draft gets the words once, the other none, and the settled words change nothing", async ({
   page,
 }) => {
   await open(page, "dark");
@@ -332,7 +334,7 @@ test("leaving while Done waits: this task's draft gets the words once, the other
   expect(await scripted(page)).toMatchObject({ finishes: 1, cancels: 0 });
 });
 
-test("a hidden window ends the dictation like Done, at once: the words heard so far, in the box", async ({
+test("#3471: a hidden window ends the dictation like Done, at once: the words heard so far, in the box", async ({
   page,
 }) => {
   await open(page, "dark");
@@ -346,7 +348,7 @@ test("a hidden window ends the dictation like Done, at once: the words heard so 
   expect(await scripted(page)).toMatchObject({ cancels: 1, finishes: 0, microphoneOn: false });
 });
 
-test("several hide and close notices in a row put the words in once", async ({ page }) => {
+test("#3471: several hide and close notices in a row put the words in once", async ({ page }) => {
   await open(page, "dark");
   await pressAt(page, "Draft", 5);
   await run(page, 120 + 700);
@@ -357,7 +359,7 @@ test("several hide and close notices in a row put the words in once", async ({ p
   expect(await ends(page)).toBe(1);
 });
 
-test("a refused microphone leaves one line that opens System Settings", async ({ page }) => {
+test("#3471: a refused microphone leaves one line that opens System Settings", async ({ page }) => {
   await open(page, "dark", "refused");
   await mic(page).click();
   await run(page, 200);
@@ -377,7 +379,9 @@ test("a refused microphone leaves one line that opens System Settings", async ({
   await expect(line(page)).toHaveCount(0);
 });
 
-test("a refused speech recognition says so, and opens its own settings", async ({ page }) => {
+test("#3471: a refused speech recognition says so, and opens its own settings", async ({
+  page,
+}) => {
   await open(page, "dark", "speech-refused");
   await mic(page).click();
   await run(page, 200);
@@ -388,7 +392,7 @@ test("a refused speech recognition says so, and opens its own settings", async (
   expect(await scripted(page)).toMatchObject({ settingsOpened: "speech" });
 });
 
-test("a dictation that stops on its own says why and keeps the draft as it was", async ({
+test("#3471: a dictation that stops on its own says why and keeps the draft as it was", async ({
   page,
 }) => {
   await open(page, "dark", "failed");
@@ -416,7 +420,9 @@ async function slowed(page: Page, rate: number, step: () => Promise<void>) {
 }
 
 for (const rate of [6, 30]) {
-  test(`the words, the level and the time follow the page clock at ${rate}x`, async ({ page }) => {
+  test(`#3471: the words, the level and the time follow the page clock at ${rate}x`, async ({
+    page,
+  }) => {
     if (rate === 30) test.slow();
     await open(page, "dark");
     await slowed(page, rate, async () => {
@@ -439,7 +445,9 @@ for (const rate of [6, 30]) {
   });
 }
 
-test("under reduced motion the level is still while the words still arrive", async ({ page }) => {
+test("#3471: under reduced motion the level is still while the words still arrive", async ({
+  page,
+}) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await open(page, "dark");
   await mic(page).click();
@@ -460,7 +468,7 @@ for (const theme of THEMES)
       test.use(contextFor(size, theme));
       const name = (what: string) => `dictate-${what}-${theme}-${size.name}.png`;
 
-      test(`Dictate at rest, ${theme}, ${size.name}`, async ({ page }) => {
+      test(`#3471: Dictate at rest, ${theme}, ${size.name}`, async ({ page }) => {
         await open(page, theme);
         await expect(mic(page)).toBeVisible();
         await page.mouse.move(0, 0);
@@ -468,7 +476,7 @@ for (const theme of THEMES)
         await expect(composer(page)).toHaveScreenshot(name("rest"));
       });
 
-      test(`dictating, ${theme}, ${size.name}`, async ({ page }) => {
+      test(`#3471: dictating, ${theme}, ${size.name}`, async ({ page }) => {
         await open(page, theme);
         await dictating(page);
         await page.mouse.move(0, 0);
@@ -476,7 +484,7 @@ for (const theme of THEMES)
         await expect(composer(page)).toHaveScreenshot(name("dictating"));
       });
 
-      test(`dictating under reduced motion, ${theme}, ${size.name}`, async ({ page }) => {
+      test(`#3471: dictating under reduced motion, ${theme}, ${size.name}`, async ({ page }) => {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await open(page, theme);
         await dictating(page);
@@ -487,7 +495,7 @@ for (const theme of THEMES)
         await pictureOnly(composer(page)).toHaveScreenshot(name("dictating-still"));
       });
 
-      test(`after Done, ${theme}, ${size.name}`, async ({ page }) => {
+      test(`#3471: after Done, ${theme}, ${size.name}`, async ({ page }) => {
         await open(page, theme);
         await dictating(page);
         await done(page).click();
@@ -498,7 +506,7 @@ for (const theme of THEMES)
         await expect(composer(page)).toHaveScreenshot(name("done"));
       });
 
-      test(`a refused microphone, ${theme}, ${size.name}`, async ({ page }) => {
+      test(`#3471: a refused microphone, ${theme}, ${size.name}`, async ({ page }) => {
         await open(page, theme, "refused");
         await mic(page).click();
         await run(page, 200);
@@ -516,7 +524,7 @@ for (const theme of THEMES)
       test.use(contextFor(pointer, theme));
       const name = (what: string) => `dictate-${what}-${theme}-${pointer.name}.png`;
 
-      test(`Dictate hovered, ${theme}, ${pointer.name}`, async ({ page }) => {
+      test(`#3471: Dictate hovered, ${theme}, ${pointer.name}`, async ({ page }) => {
         await open(page, theme);
         await mic(page).hover();
         await expect(mic(page)).toHaveAttribute("title", "Dictate");
@@ -527,7 +535,9 @@ for (const theme of THEMES)
         await pictureOnly(composer(page)).toHaveScreenshot(name("hover"));
       });
 
-      test(`Dictate focused from the keyboard, ${theme}, ${pointer.name}`, async ({ page }) => {
+      test(`#3471: Dictate focused from the keyboard, ${theme}, ${pointer.name}`, async ({
+        page,
+      }) => {
         await open(page, theme);
         await field(page).focus();
         await page.keyboard.press("Tab");

@@ -53,7 +53,7 @@ function start(
 const wordsOf = (view: DictationView) => (view.phase === "off" ? null : view.words);
 
 describe("a dictation", () => {
-  it("starts on the press, and is listening once the system says yes", () => {
+  it("#3471: starts on the press, and is listening once the system says yes", () => {
     const { source, dictation, advance } = start();
     expect(dictation.view()).toEqual({ phase: "off", line: null });
     dictation.start();
@@ -65,14 +65,14 @@ describe("a dictation", () => {
     expect(source.microphoneOn).toBe(true);
   });
 
-  it("asks once: a second press while it listens changes nothing", () => {
+  it("#3471: asks once: a second press while it listens changes nothing", () => {
     const { source, dictation } = start();
     dictation.start();
     dictation.start();
     expect(source.listens).toBe(1);
   });
 
-  it("takes the words in pieces, each replacing the last, and the latest levels", () => {
+  it("#3471: takes the words in pieces, each replacing the last, and the latest levels", () => {
     const { dictation, hear } = start();
     dictation.start();
     hear("Clear the");
@@ -84,7 +84,7 @@ describe("a dictation", () => {
     expect(view.levels.every((level) => level >= 0 && level <= 1)).toBe(true);
   });
 
-  it("keeps only the latest levels the bar draws, each between 0 and 1", () => {
+  it("#3471: keeps only the latest levels the bar draws, each between 0 and 1", () => {
     const loud: SpeechEvent[] = Array.from({ length: LEVEL_BARS + 10 }, (_, index) => ({
       kind: "level",
       level: index === LEVEL_BARS + 9 ? 3 : -1,
@@ -104,7 +104,7 @@ describe("a dictation", () => {
 });
 
 describe("Done", () => {
-  it("stops the microphone at once and inserts settled words that have one more word", () => {
+  it("#3471: stops the microphone at once and inserts settled words that have one more word", () => {
     const { source, dictation, hear, insert, inserted, advance, ends } = start(
       undefined,
       settledAfter(PIECES, 300),
@@ -128,7 +128,7 @@ describe("Done", () => {
     expect(ends()).toBe(1);
   });
 
-  it("with no settled words, inserts the last words heard once the wait ends, once", () => {
+  it("#3471: with no settled words, inserts the last words heard once the wait ends, once", () => {
     const { source, dictation, hear, insert, inserted, ends } = start();
     dictation.start();
     hear("Clear the cache");
@@ -144,7 +144,7 @@ describe("Done", () => {
     expect(ends()).toBe(1);
   });
 
-  it("settled words that come after the wait ended are not inserted", () => {
+  it("#3471: settled words that come after the wait ended are not inserted", () => {
     const { source, dictation, hear, insert, inserted } = start(
       undefined,
       settledAfter(PIECES, FINAL_WAIT_MS + 500),
@@ -160,7 +160,7 @@ describe("Done", () => {
     expect(dictation.view()).toEqual({ phase: "off", line: null });
   });
 
-  it("words already settled before Done go in at once", () => {
+  it("#3471: words already settled before Done go in at once", () => {
     const { source, dictation, insert, inserted } = start(dictationScript(PIECES));
     dictation.start();
     // The whole script: the pieces, then the last one again as settled words, then a quiet room.
@@ -172,7 +172,7 @@ describe("Done", () => {
     expect(source.finishes).toBe(1);
   });
 
-  it("before the system answers, inserts nothing and cancels; a later yes starts nothing", () => {
+  it("#3471: before the system answers, inserts nothing and cancels; a later yes starts nothing", () => {
     const { source, dictation, insert, inserted, ends } = start();
     dictation.start();
     dictation.done(insert);
@@ -185,7 +185,7 @@ describe("Done", () => {
     expect(dictation.view()).toEqual({ phase: "off", line: null });
   });
 
-  it("a source that stops while Done waits still gives the words heard", () => {
+  it("#3471: a source that stops while Done waits still gives the words heard", () => {
     const steps: SpeechStep[] = [
       { after: 0, event: { kind: "ready" } },
       { after: 0, event: { kind: "words", text: "Clear the", final: false } },
@@ -213,7 +213,7 @@ describe("Done", () => {
 });
 
 describe("leaving (another task or bot, the window hidden or closed)", () => {
-  it("hands back the words heard so far at once and cancels; nothing later goes in", () => {
+  it("#3471: hands back the words heard so far at once and cancels; nothing later goes in", () => {
     const { source, dictation, hear, ends } = start(undefined, settledAfter(PIECES, 300));
     dictation.start();
     hear("Clear the cache");
@@ -225,7 +225,7 @@ describe("leaving (another task or bot, the window hidden or closed)", () => {
     expect(ends()).toBe(1);
   });
 
-  it("several times in a row hands back the words once", () => {
+  it("#3471: several times in a row hands back the words once", () => {
     const { dictation, hear, ends } = start();
     dictation.start();
     hear("Clear the");
@@ -237,7 +237,7 @@ describe("leaving (another task or bot, the window hidden or closed)", () => {
     expect(ends()).toBe(1);
   });
 
-  it("while Done waits, hands back the words once; Done's insert and the settled words never come", () => {
+  it("#3471: while Done waits, hands back the words once; Done's insert and the settled words never come", () => {
     const { source, dictation, hear, insert, inserted, ends } = start(
       undefined,
       settledAfter(PIECES, 300),
@@ -256,7 +256,7 @@ describe("leaving (another task or bot, the window hidden or closed)", () => {
     expect(ends()).toBe(1);
   });
 
-  it("before the system answers hands back nothing and cancels", () => {
+  it("#3471: before the system answers hands back nothing and cancels", () => {
     const { source, dictation, ends } = start();
     dictation.start();
     expect(dictation.leave()).toBe("");
@@ -266,7 +266,7 @@ describe("leaving (another task or bot, the window hidden or closed)", () => {
 });
 
 describe("Discard and Esc", () => {
-  it("cancel and drop the words; nothing the source says later goes in", () => {
+  it("#3471: cancel and drop the words; nothing the source says later goes in", () => {
     const { source, dictation, hear, ends } = start(undefined, settledAfter(PIECES, 300));
     dictation.start();
     hear("Clear the");
@@ -281,7 +281,7 @@ describe("Discard and Esc", () => {
 });
 
 describe("a permission answered late", () => {
-  it("after a cancel, a yes starts no recording, holds no microphone and shows no bar", () => {
+  it("#3471: after a cancel, a yes starts no recording, holds no microphone and shows no bar", () => {
     // A source whose system answers after the person already let go.
     let report: (event: SpeechEvent) => void = () => {};
     const ends = { finish: 0, cancel: 0 };
@@ -307,7 +307,7 @@ describe("a permission answered late", () => {
     expect(ends).toEqual({ finish: 0, cancel: 3 });
   });
 
-  it("on the scripted source: pending, cancelled, then the yes was due: nothing listens", () => {
+  it("#3471: on the scripted source: pending, cancelled, then the yes was due: nothing listens", () => {
     const source = scriptedSpeech(dictationScript(PIECES));
     const dictation = createDictation(source, () => {});
     dictation.start();
@@ -323,7 +323,7 @@ describe("a permission answered late", () => {
 
 describe("refusals and stops", () => {
   it.each(["microphone", "speech"] as const)(
-    "a refused %s cancels once and leaves the line that says so",
+    "#3471: a refused %s cancels once and leaves the line that says so",
     (what) => {
       const { source, dictation, ends } = start(refusedScript(what));
       dictation.start();
@@ -342,7 +342,7 @@ describe("refusals and stops", () => {
     },
   );
 
-  it("a source that stops on its own cancels once and says why; its words are dropped", () => {
+  it("#3471: a source that stops on its own cancels once and says why; its words are dropped", () => {
     const steps = failedScript(["Clear the"], "The microphone was disconnected.");
     const { source, dictation, ends } = start(steps);
     dictation.start();
@@ -356,7 +356,7 @@ describe("refusals and stops", () => {
     expect(ends()).toBe(1);
   });
 
-  it("a refusal reported while the source is still being asked is cancelled after, once", () => {
+  it("#3471: a refusal reported while the source is still being asked is cancelled after, once", () => {
     const ends = { finish: 0, cancel: 0 };
     const source: SpeechSource = {
       listen(report) {
@@ -375,7 +375,7 @@ describe("refusals and stops", () => {
 });
 
 describe("the scripted source on its own timers", () => {
-  it("plays the script by the clock, settles after finish, and nothing after a cancel", () => {
+  it("#3471: plays the script by the clock, settles after finish, and nothing after a cancel", () => {
     const source = scriptedSpeech(dictationScript(PIECES), {
       onFinish: settledAfter(PIECES, 300),
     });
@@ -406,45 +406,45 @@ describe("the scripted source on its own timers", () => {
 });
 
 describe("where the words go", () => {
-  it("into an empty box", () => {
+  it("#3471: into an empty box", () => {
     expect(placeWords("", 0, 0, "Clear the cache.")).toEqual({
       text: "Clear the cache.",
       caret: 16,
     });
   });
 
-  it("at the caret, with a space where they meet a word", () => {
+  it("#3471: at the caret, with a space where they meet a word", () => {
     expect(placeWords("Please now", 6, 6, "clear the cache")).toEqual({
       text: "Please clear the cache now",
       caret: 22,
     });
   });
 
-  it("after a space without another, and before punctuation without one", () => {
+  it("#3471: after a space without another, and before punctuation without one", () => {
     expect(placeWords("Please .", 7, 7, "clear it")).toEqual({
       text: "Please clear it.",
       caret: 15,
     });
   });
 
-  it("over a selection, which they replace", () => {
+  it("#3471: over a selection, which they replace", () => {
     expect(placeWords("Keep the old copy", 9, 12, "previous")).toEqual({
       text: "Keep the previous copy",
       caret: 17,
     });
   });
 
-  it("nowhere when there are none", () => {
+  it("#3471: nowhere when there are none", () => {
     expect(placeWords("Draft", 2, 2, "")).toEqual({ text: "Draft", caret: 2 });
   });
 
-  it("at the end when the caret is past it", () => {
+  it("#3471: at the end when the caret is past it", () => {
     expect(placeWords("Draft", 99, 99, "more")).toEqual({ text: "Draft more", caret: 10 });
   });
 });
 
 describe("the elapsed time", () => {
-  it("is minutes and seconds", () => {
+  it("#3471: is minutes and seconds", () => {
     expect(elapsed(0)).toBe("0:00");
     expect(elapsed(2_400)).toBe("0:02");
     expect(elapsed(61_000)).toBe("1:01");
