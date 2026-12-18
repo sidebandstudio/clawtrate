@@ -424,6 +424,57 @@ test("F-076: find reads text as it is rendered, across bold, emphasis, links and
   expect(covered).toEqual(["the library's help page", "Add a library"]);
 });
 
+test.describe("Closing Find in a chat you can write in", () => {
+  const WRITABLE = `scene=main&${OTTO_DISK}&engine=on&panel=closed&access=admin`;
+  type Held = { held: FrameRequestCallback[]; own: typeof requestAnimationFrame };
+  // The next frame is held, as on a busy machine, and run when the test says.
+  const holdFrames = (page: Page) =>
+    page.evaluate(() => {
+      const w = window as unknown as Held;
+      w.held = [];
+      w.own = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (run) => (w.held.push(run), 0);
+    });
+  const runFrames = (page: Page) =>
+    page.evaluate(() => {
+      const w = window as unknown as Held;
+      window.requestAnimationFrame = w.own;
+      for (const run of w.held.splice(0)) run(performance.now());
+    });
+  const openFind = async (page: Page) => {
+    await openFixture(page, WRITABLE, "light");
+    await expect(page.locator(".composer-input")).toBeVisible();
+    await page.locator(".transcript").focus();
+    await page.keyboard.press("ControlOrMeta+F");
+    await expect(page.getByRole("textbox", { name: "Find in conversation" })).toBeFocused();
+  };
+
+  test("#3433: Escape gives focus back to the transcript that opened Find, not the message field", async ({
+    page,
+  }) => {
+    await openFind(page);
+    await holdFrames(page);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("find-bar")).toHaveCount(0);
+    await runFrames(page);
+    await expect(page.locator(".transcript")).toBeFocused();
+  });
+
+  test("#3433: a click into the message field right after Escape keeps focus there", async ({
+    page,
+  }) => {
+    await openFind(page);
+    await holdFrames(page);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("find-bar")).toHaveCount(0);
+    const message = page.locator(".composer-input");
+    await message.click();
+    await expect(message).toBeFocused();
+    await runFrames(page);
+    await expect(message).toBeFocused();
+  });
+});
+
 test.describe("A task with hundreds of messages", () => {
   const LONG = `scene=main&${OTTO_DISK}&long=1000`;
   const turn = (page: Page, note: number) =>
