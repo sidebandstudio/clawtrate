@@ -1,15 +1,9 @@
 // Settings › Appearance: light, dark or the system's, a gallery of themes, and your messages' fill.
 // Everything applies at once and is kept on this device.
 
+import { Segments } from "./Segments.tsx";
 import { MOVING_LINES } from "./moving.ts";
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { haptic } from "../haptics.ts";
 import {
@@ -42,6 +36,7 @@ import { themePanel } from "./theme-panel.ts";
 import { THEMES, type Theme } from "./themes.ts";
 import { useUndoOffer } from "../undo-shortcut.ts";
 import { NOTICE_MS, REFUSED_NOTICE_MS } from "./notice-time.ts";
+import { useWindowInFront } from "../window-front.ts";
 import "./appearance.css";
 
 const MODE_NAMES: Record<ModeChoice, string> = { system: "System", light: "Light", dark: "Dark" };
@@ -50,63 +45,6 @@ const MODE_ICONS: Record<ModeChoice, ReactNode> = {
   light: <SunIcon />,
   dark: <MoonIcon />,
 };
-
-/** Choices side by side, one of them on: arrows move between them, as in any radio group. */
-function Segments<T extends string>({
-  label,
-  choices,
-  value,
-  onChoose,
-  className,
-}: {
-  label: string;
-  choices: ReadonlyArray<{ id: T; name: string; mark?: ReactNode }>;
-  value: T;
-  onChoose: (id: T) => void;
-  className?: string;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const onKey = (event: KeyboardEvent) => {
-    const at = choices.findIndex((choice) => choice.id === value);
-    const last = choices.length - 1;
-    const to = {
-      ArrowRight: at === last ? 0 : at + 1,
-      ArrowDown: at === last ? 0 : at + 1,
-      ArrowLeft: at === 0 ? last : at - 1,
-      ArrowUp: at === 0 ? last : at - 1,
-      Home: 0,
-      End: last,
-    }[event.key];
-    if (to === undefined) return;
-    event.preventDefault();
-    onChoose(choices[to]!.id);
-    ref.current?.querySelectorAll<HTMLElement>('[role="radio"]')[to]?.focus();
-  };
-  return (
-    <div
-      className={className ? `ap-segments ${className}` : "ap-segments"}
-      role="radiogroup"
-      aria-label={label}
-      ref={ref}
-      onKeyDown={onKey}
-    >
-      {choices.map((choice) => (
-        <button
-          key={choice.id}
-          type="button"
-          role="radio"
-          aria-checked={choice.id === value}
-          aria-label={choice.name}
-          tabIndex={choice.id === value ? 0 : -1}
-          onClick={() => onChoose(choice.id)}
-        >
-          {choice.mark}
-          <span aria-hidden="true">{choice.name}</span>
-        </button>
-      ))}
-    </div>
-  );
-}
 
 /**
  * What a card's "…" menu and the dialog report: the words to show, and Undo when it applies.
@@ -403,14 +341,19 @@ function ThemeCard({
 }
 
 /** The last thing done, at the foot of the page for a few seconds, with Undo where it applies. */
-function NoticeLine({
+export function NoticeLine({
   notice,
   onDone,
 }: {
   notice: Notice & { at: number };
   onDone: (at: number) => void;
 }) {
-  const [held, setHeld] = useState(false);
+  // Three holds, each its own: the pointer over it, the keyboard in it, and its window not in front.
+  // Its whole time starts again only once the last of them ends.
+  const [pointer, setPointer] = useState(false);
+  const [keyboard, setKeyboard] = useState(false);
+  const front = useWindowInFront();
+  const held = pointer || keyboard || !front;
   /** Undo: cleared first, since what Undo says (that it lasts for this session) is the next notice. */
   const undoNow = notice.undo
     ? () => {
@@ -420,7 +363,6 @@ function NoticeLine({
     : null;
   // Cmd/Ctrl+Z runs it too, while it is shown (#3355).
   useUndoOffer(undoNow, notice);
-  // Hovered or focused it stays; let go, its whole time starts again.
   useEffect(() => {
     if (held) return;
     const ms = notice.refused && notice.undo ? REFUSED_NOTICE_MS : NOTICE_MS;
@@ -432,10 +374,13 @@ function NoticeLine({
       className="ap-notice"
       data-refused={notice.refused || undefined}
       role="status"
-      onPointerEnter={() => setHeld(true)}
-      onPointerLeave={() => setHeld(false)}
-      onFocus={() => setHeld(true)}
-      onBlur={() => setHeld(false)}
+      onPointerEnter={() => setPointer(true)}
+      onPointerLeave={() => setPointer(false)}
+      onFocus={() => setKeyboard(true)}
+      onBlur={(event) => {
+        // Moving between its own buttons keeps the keyboard in it.
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setKeyboard(false);
+      }}
     >
       {!notice.session && !notice.refused && <CheckIcon />}
       <span>{notice.text}</span>

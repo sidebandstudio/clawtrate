@@ -22,6 +22,7 @@ import { useTaskActions } from "../components/TaskActions.tsx";
 import { HeldMenu } from "../components/ChatMenuButton.tsx";
 import { barAction, barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
+import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { BackButton, Top } from "../components/Top.tsx";
 import { Button, Name, Txt, UnreadDot } from "../components/ui.tsx";
 import { COMPOSER_WORDS } from "../presentation/composer.ts";
@@ -95,10 +96,12 @@ export function BotTasks({
   });
   if (swiped !== null && !rows.some((row) => row.task.key === swiped)) setSwiped(null);
   const stack = stacked(useWindowDimensions().fontScale);
-  const vertical = useVerticalBar();
+  const navBar = useNavBar();
+  const vertical = useVerticalBar(!navBar);
   const back = redact(backLabel);
   return (
     <ScreenFrame
+      top={!navBar}
       rail={vertical}
       pane={besideChat ? "list" : undefined}
       bottom={false}
@@ -125,8 +128,29 @@ export function BotTasks({
           ]}
         />
       )}
+      {navBar && (
+        <NavBar
+          title="Tasks"
+          large
+          items={[
+            ...(onNewTask
+              ? [
+                  {
+                    id: "new-task-button",
+                    label: COMPOSER_WORDS.newTask,
+                    symbol: "square.and.pencil",
+                    onPress: onNewTask,
+                  },
+                ]
+              : []),
+            ...(onRoutines
+              ? [{ id: "bot-routines", label: "Routines", symbol: "clock", onPress: onRoutines }]
+              : []),
+          ]}
+        />
+      )}
       <Top
-        vertical={vertical}
+        vertical={vertical || navBar}
         state={state}
         showStatus={showStatus}
         left={!vertical && <BackButton label={back} onPress={onBack} />}
@@ -165,7 +189,7 @@ export function BotTasks({
               </Txt>
             )}
           </Pressable>
-          {!vertical && (onNewTask || onRoutines) && (
+          {!vertical && !navBar && (onNewTask || onRoutines) && (
             <View
               style={{
                 alignSelf: "stretch",

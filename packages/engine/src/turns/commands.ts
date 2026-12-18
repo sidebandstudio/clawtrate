@@ -1,6 +1,6 @@
 import { cleanText, COPILOT, ownCommandIn } from "@clawtrate/agents";
 import { runsCommand } from "../bots/agent-commands.ts";
-import { CALL_OVER, NO_CALL } from "../calls/record.ts";
+import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
 import { messageQuotes } from "./quotes.ts";
 import { taskResult } from "./task-result.ts";
 import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
@@ -1251,10 +1251,16 @@ const RUNNER: Record<string, Decider> = {
       ...(callsBefore === undefined ? {} : { callsBefore }),
       ...(call === undefined ? {} : { call: { id: call } }),
     };
+    // A reply spoken on a call that ended while it was still being written is cut once it is whole.
+    const cut =
+      call !== undefined && payload.status === "whole"
+        ? finishedCut(state, messageId, call, payload.text)
+        : [];
     return {
       events: [
         ...resumedBy(state, turn, command.at),
         { kind: "bot.message", taskId: turn.taskId, payload },
+        ...cut,
       ],
       effects: [],
     };

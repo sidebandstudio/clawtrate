@@ -5,7 +5,13 @@
 // protected address for the gateway.
 
 import { isUtf8 } from "node:buffer";
-import { execFile, execFileSync, spawnSync, type ChildProcess } from "node:child_process";
+import {
+  execFile,
+  execFileSync,
+  spawnSync,
+  type ChildProcess,
+  type ExecFileOptionsWithStringEncoding,
+} from "node:child_process";
 import {
   closeSync,
   copyFileSync,
@@ -139,7 +145,7 @@ export async function steps(
     // flow is run once more, with the runner installed afresh.
     for (let attempt = 1; ; attempt += 1) {
       try {
-        const { stdout } = await run(
+        const { stdout } = await maestroRun(
           need("CLAWTRATE_IOS_MAESTRO"),
           [
             "--device",
@@ -156,7 +162,7 @@ export async function steps(
             timeout: options.timeoutMs ?? 25 * 60_000,
             killSignal: "SIGKILL",
           },
-        );
+        ).done;
         return stdout;
       } catch (error) {
         const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
@@ -244,9 +250,13 @@ export const openBotTasks = (botId: string): Step[] => [
   ...chatTasks(),
 ];
 
+/** The system navigation bar's Back on a pushed page, titled with the page beneath. */
+export const navBack = (title?: string): Step =>
+  tap({ id: "BackButton", ...(title === undefined ? {} : { text: title }) });
+
 /** Back from the list, through the bot's conversation, to Home. */
 export const backToBots = (): Step[] => [
-  tap({ id: "back" }),
+  navBack(),
   waitFor({ id: "chat-more" }),
   tap({ id: "back", text: "Back to bots" }),
 ];
@@ -474,14 +484,41 @@ export type MaestroChild = Pick<ChildProcess, "kill" | "exitCode" | "signalCode"
 export type MaestroRun = (
   file: string,
   args: string[],
-  options: { maxBuffer: number },
+  options: ExecFileOptionsWithStringEncoding,
 ) => { child: MaestroChild; done: Promise<{ stdout: string; stderr: string }> };
 
-/** `execFile`, whose promise settles once the process has exited and its output has closed. */
+/** Maestro processes this check started that haven't ended yet. */
+let maestroRunning = 0;
+
+/**
+ * `execFile`, whose promise settles once the process has exited and its output has closed. Once
+ * no Maestro process of this check's is running, the runner output each left in the run's own
+ * temp folder is removed (`removeRunnerOutput`), so none is removed while still in use.
+ */
 export const maestroRun: MaestroRun = (file, args, options) => {
+  const temp = need("CLAWTRATE_IOS_MAESTRO_TEMP");
+  maestroRunning += 1;
   const running = run(file, args, options);
+  running
+    .finally(() => {
+      maestroRunning -= 1;
+      if (maestroRunning === 0) removeRunnerOutput(temp);
+    })
+    // A folder that couldn't be removed now is removed after the next run, or with the temp folder.
+    .catch(() => {});
   return { child: running.child, done: running };
 };
+
+/**
+ * Remove the `maestro_xctestrunner_xcodebuild_output…` folders, about 670 MB each, that Maestro's
+ * iOS runner leaves in `temp` and never removes (#3443). The runner's `xcodebuild` outlives
+ * Maestro and can write its folder again for a minute or so; the next removal takes it.
+ */
+export function removeRunnerOutput(temp: string): void {
+  for (const name of readdirSync(temp))
+    if (name.startsWith("maestro_xctestrunner_xcodebuild_output"))
+      rmSync(join(temp, name), { recursive: true, force: true, maxRetries: 3 });
+}
 
 /** How long a run killed by its signal is waited for, at most, before the read says it didn't end. */
 export const KILLED_MS = 30_000;

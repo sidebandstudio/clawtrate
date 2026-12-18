@@ -15,15 +15,25 @@
 
 import { useSyncExternalStore } from "react";
 import { paletteFrom, type Mode, type Palette } from "./colour.ts";
-import { themeTokens, type Bubbles } from "./paint.ts";
 import {
+  disabledLabel,
+  primaryHover,
+  themeColors,
+  readOverrides,
+  type ThemePalette,
+} from "./theme-overrides.ts";
+import type { Bubbles } from "./paint.ts";
+import {
+  FILE_COLOURS,
   cleanName,
   colourOf,
+  deletedOverrides,
   newThemeId,
   NAME_LIMIT,
   readSavedThemes,
   readThemeFile,
   savedRecord,
+  savedPictureIds,
   savedThemesText,
   settingsBackup,
   THEME_FILE_LINES,
@@ -114,6 +124,7 @@ function atCapacity(
 
 /** What Undo needs to take a theme away again, or bring one back. */
 export type KeptTheme = {
+  unreadable?: ReturnType<typeof deletedOverrides>;
   theme: Theme;
   /** Where it stood among the saved themes. */
   at: number;
@@ -173,7 +184,7 @@ const COLOUR_NAMES = ["background", "sidebar", "accent", "messages", "text", "se
 const builtIn = (id: string) => THEMES.find((theme) => theme.id === id);
 
 /** A copy's name, as Duplicate gives one: "NAME copy", within the name limit. */
-const copyStem = (name: string) =>
+export const copyStem = (name: string) =>
   `${[...name]
     .slice(0, NAME_LIMIT - 5)
     .join("")
@@ -419,8 +430,8 @@ export function createAppearanceStore(host: AppearanceHost) {
   function sweepPictures() {
     // Also protect a session-only change and a newer write from another window.
     void collectPictures(() => {
-      const used = new Set<string>();
-      for (const theme of [...stored().saved, ...read().saved])
+      const used = savedPictureIds(host.read("saved-themes"), host.read("theme-settings"));
+      for (const theme of read().saved)
         for (const id of [theme.wallpaper, theme.wallpaperMotion]) if (id) used.add(id);
       return used;
     }).catch(() => {}); // Colours still work when this device cannot open picture storage.
@@ -471,7 +482,15 @@ export function createAppearanceStore(host: AppearanceHost) {
 
   /** The colours painted over the stylesheet for one appearance; none for the default theme. */
   function tokensFor(at: Appearance, side: Mode, theme = themeOf(at, side)) {
-    return theme.id === DEFAULT_THEME_ID ? {} : themeTokens(theme[side], side, at.bubbles);
+    if (theme.id === DEFAULT_THEME_ID) return {};
+    const colors = themeColors(theme[side], side, at.bubbles);
+    const picks = theme[side].tokens;
+    // Bot messages overrides the surface under a disabled label. Role edits
+    // and themes without this override keep the normal Muted text label.
+    if (picks?.["--bg-bubble"]) colors["--button-disabled-label"] = disabledLabel(colors);
+    if (picks?.["--bg-inverse"] || picks?.["--text-inverse"])
+      colors["--primary-hover"] = primaryHover(colors);
+    return colors;
   }
 
   function background(): string {
@@ -565,7 +584,7 @@ export function createAppearanceStore(host: AppearanceHost) {
    * one, what was there before is written back as far as it goes and no stamp is written, so
    * another window never hears of it; and false. The state stays as it is either way.
    */
-  function save(): boolean {
+  function save(restored?: KeptTheme["unreadable"]): boolean {
     read();
     // Another window saved since this one last heard: take its change in first, so this write
     // never replaces what it did.
@@ -578,7 +597,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     const dark = firstFrame(tokensFor(at, "dark"));
     const plain = !Object.keys(light).length && !Object.keys(dark).length;
     const previous = host.read("saved-themes");
-    const saved = savedThemesText(at.saved, previous);
+    const saved = savedThemesText(at.saved, previous, false, restored);
     const settings = settingsBackup(at.saved);
     const values: Array<[string, string | null]> = [
       ["saved-themes", saved],
@@ -602,7 +621,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     // Until the backup is replaced, explicitly mask settings removed by Undo.
     // Finish with the exact original record, without the temporary nulls.
     if (saved !== previous && settings !== host.read("theme-settings")) {
-      const masked = savedThemesText(at.saved, previous, true);
+      const masked = savedThemesText(at.saved, previous, true, restored);
       if (masked !== saved) {
         values[0] = ["saved-themes", masked];
         values.splice(2, 0, ["saved-themes", saved]);
@@ -632,6 +651,7 @@ export function createAppearanceStore(host: AppearanceHost) {
   function change(
     next: Appearance,
     how?: PickChange | { undo: true } | { gallery: true },
+    restored?: KeptTheme["unreadable"],
   ): boolean {
     const was = read();
     const used = selectionChanged(was, next);
@@ -641,7 +661,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     state = resolveAppearance(next);
     // Message style and sidebar picture size repaint the draft without replacing it.
     if (used && (!how || !("gallery" in how))) preview = null;
-    const kept = save();
+    const kept = save(restored);
     if (was.saved !== next.saved) sweepPictures();
     if (how && "kind" in how)
       picks = [...picks.slice(1 - PICK_LIMIT), { ...how, id: ++pickId, before: selection(was) }];
@@ -816,14 +836,16 @@ export function createAppearanceStore(host: AppearanceHost) {
     source?: "studio" | "wallpaper" | "adjust" | "restore",
   ): KeptTheme | Refusal {
     // Whoever calls this, what is kept is colours read here and written out as `#rrggbb`.
-    const checked = (palette: Palette): Palette => {
+    const checked = (palette: ThemePalette): ThemePalette => {
       const out = {} as Palette;
-      for (const role of Object.keys(palette) as Array<keyof Palette>) {
+      for (const [, role] of FILE_COLOURS) {
         const colour = colourOf(palette[role]);
         if (!colour) throw new Error(`${role} isn't a color.`);
         out[role] = colour;
       }
-      return out;
+      const tokens = readOverrides(palette.tokens);
+      if (tokens === null) throw new Error(THEME_FILE_LINES.notTheme);
+      return tokens ? { ...out, tokens } : out;
     };
     const light = checked(theme.light);
     const dark = checked(theme.dark);
@@ -908,6 +930,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     const index = at.saved.findIndex((theme) => theme.id === id);
     if (index < 0) return null;
     const theme = at.saved[index]!;
+    const unreadable = deletedOverrides(host.read("saved-themes"), id);
     const done = change({
       ...at,
       saved: at.saved.filter((each) => each.id !== id),
@@ -916,6 +939,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     });
     return {
       theme,
+      ...(unreadable && { unreadable }),
       at: index,
       before: { mode: at.mode, light: at.light, dark: at.dark },
       kept: done,
@@ -947,7 +971,8 @@ export function createAppearanceStore(host: AppearanceHost) {
       for (const listener of listeners) listener();
       return true;
     }
-    return change(result, { undo: true });
+    // Removing a gallery-only design leaves the current draft painted.
+    return change(result, choiceChanged(at, result) ? { undo: true } : { gallery: true });
   }
 
   return {
@@ -1157,13 +1182,13 @@ export function createAppearanceStore(host: AppearanceHost) {
     reversalRevision: () => reversalRevision,
     /** A refinement can be undone back to this version. An edit in another window ends
      * the original Undo permanently, even if it later puts the same colors back. */
-    savedVersion(theme: Theme) {
+    savedVersion(theme: Theme, trackSelection = true) {
       const choice = choiceElsewhere;
       const mark = elsewhere.get(theme.id);
       const record = recordOf(theme);
       return (sync = false) => {
         if (sync) follow(STAMP_KEY);
-        if (theme.wallpaper && choice !== choiceElsewhere) return false;
+        if (trackSelection && theme.wallpaper && choice !== choiceElsewhere) return false;
         if (elsewhere.get(theme.id) !== mark) return false;
         const current = read().saved.find((each) => each.id === theme.id);
         return current === theme || (current !== undefined && recordOf(current) === record);
@@ -1246,7 +1271,11 @@ export function createAppearanceStore(host: AppearanceHost) {
         undo.before[side] === undo.theme.id && at[side] === DEFAULT_THEME_ID
           ? undo.theme.id
           : at[side];
-      return change({ ...at, saved, light: back("light"), dark: back("dark") });
+      return change(
+        { ...at, saved, light: back("light"), dark: back("dark") },
+        undefined,
+        undo.unreadable,
+      );
     },
     /**
      * Paint `theme` over the one in use, in `side`, keeping nothing; null puts the one in use back.
