@@ -281,33 +281,46 @@ export function drawText(
   container: HTMLElement,
   width: number,
 ): { done: Promise<{ cut: boolean; chars: number }>; cancel: () => void } {
-  const base = page.getViewport({ scale: 1 });
-  if (!(base.width > 0))
-    return { done: Promise.resolve({ cut: false, chars: 0 }), cancel: () => {} };
-  const scale = width / base.width;
-  const viewport = page.getViewport({ scale });
-  container.replaceChildren();
-  // The variables pdf.js's layer sizes itself and its text by.
-  container.style.setProperty(
-    "--total-scale-factor",
-    String(textScaleFactor(viewport.scale, viewport.userUnit)),
-  );
-  container.style.setProperty("--scale-round-x", "1px");
-  container.style.setProperty("--scale-round-y", "1px");
   let cancelled = false;
   let layer: { cancel: () => void } | null = null;
-  const reading = readText(page as unknown as TextSource);
+  let reading: ReturnType<typeof readText> | undefined;
+  // A damaged page can fail even when opening its text stream. Reject only
+  // this page's text task, including when it starts on a later animation frame.
   const done = (async () => {
+    const base = page.getViewport({ scale: 1 });
+    if (!(base.width > 0)) return { cut: false, chars: 0 };
+    const scale = width / base.width;
+    const viewport = page.getViewport({ scale });
+    container.replaceChildren();
+    // pdf.js measures the next string after appending each span. Build off the
+    // page so none of those measurements force the preceding spans to lay out.
+    const layerBox = container.ownerDocument.createElement("div");
+    layerBox.style.setProperty(
+      "--total-scale-factor",
+      String(textScaleFactor(viewport.scale, viewport.userUnit)),
+    );
+    layerBox.style.setProperty("--scale-round-x", "1px");
+    layerBox.style.setProperty("--scale-round-y", "1px");
+    reading = readText(page as unknown as TextSource);
     const [{ TextLayer }, text] = await Promise.all([import("pdfjs-dist"), reading.done]);
     if (cancelled) throw new Error(CLOSED);
     const written = new TextLayer({
       textContentSource: text.content as never,
-      container,
+      container: layerBox,
       viewport,
     });
     layer = written;
     await written.render();
-    for (const named of container.querySelectorAll("[id]")) named.removeAttribute("id");
+    if (cancelled) throw new Error(CLOSED);
+    for (const named of layerBox.querySelectorAll("[id]")) named.removeAttribute("id");
+    // Keep the viewer's live zoom transform. Only the text layer's dimensions,
+    // rotation and font variables come from pdf.js.
+    for (const property of layerBox.style)
+      container.style.setProperty(property, layerBox.style.getPropertyValue(property));
+    container.dataset.mainRotation = String(viewport.rotation);
+    const contents = container.ownerDocument.createRange();
+    contents.selectNodeContents(layerBox);
+    container.replaceChildren(contents.extractContents());
     // Its characters, for the text a selection may hold across pages.
     return { cut: text.cut, chars: copiedChars(text.content.items as TextItem[]) };
   })();
@@ -315,7 +328,7 @@ export function drawText(
     done,
     cancel: () => {
       cancelled = true;
-      reading.cancel();
+      reading?.cancel();
       layer?.cancel();
     },
   };

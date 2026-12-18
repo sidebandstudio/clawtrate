@@ -15,6 +15,7 @@ import {
 import { sayInAppearance } from "./appearance/AppearanceSection.tsx";
 import { ThemePanel, ThemePanelNotice } from "./appearance/ThemePanel.tsx";
 import { themePanel } from "./appearance/theme-panel.ts";
+import { scrollToMessage } from "./reading-line.ts";
 import { canWrite } from "./access.ts";
 import { focusPending, OpenTaskContext } from "./cards/index.ts";
 import { cardDomId } from "./cards/placement.ts";
@@ -1420,7 +1421,7 @@ export function Shell({
       setReveal(null);
       const updates = unit.closest<HTMLDetailsElement>(".reply-updates");
       if (updates) updates.open = true;
-      unit.scrollIntoView({ block: "nearest" });
+      scrollToMessage(unit, "nearest");
       const turn = unit.closest<HTMLElement>(".turn") ?? unit;
       if (!turn.hasAttribute("tabindex")) turn.tabIndex = -1;
       // The ring on its bubbles marks it; the turn takes focus for the screen reader.
@@ -1539,7 +1540,7 @@ export function Shell({
         const row = document.getElementById(rowId);
         const found = row !== null && row.closest(".transcript") !== null;
         if (found) {
-          row.scrollIntoView({ block: "center" });
+          scrollToMessage(row, "center");
           row.dataset.flash = "true";
           const clear = () => delete row.dataset.flash;
           row.addEventListener("animationend", clear, { once: true });

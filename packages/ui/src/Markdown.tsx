@@ -1,4 +1,13 @@
-import { Component, lazy, memo, Suspense, useEffect, type ReactNode } from "react";
+import {
+  Component,
+  createContext,
+  lazy,
+  memo,
+  Suspense,
+  useContext,
+  useEffect,
+  type ReactNode,
+} from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import {
   parseThreadLink,
@@ -367,7 +376,7 @@ function useCleanCopy() {
 const keepLinks = (url: string, key: string) =>
   key === "href" && (parseThreadLink(url) || isFileLink(url)) ? url : defaultUrlTransform(url);
 
-/** A parser that gives back `tree`, a text's Markdown parsed already, off the page's thread. */
+/** A parser that gives back a file's worker result or a previously parsed reply. */
 function parsedAlready(this: { parser?: unknown }, tree: Root) {
   this.parser = () => tree;
 }
@@ -375,6 +384,40 @@ function parsedAlready(this: { parser?: unknown }, tree: Root) {
 const PLAIN_REMARK_PLUGINS = [remarkGfm];
 const REPLY_REMARK_PLUGINS = [remarkGfm, replyMarkup];
 const REHYPE_PLUGINS = [numberDiagrams, keepCodeWhole];
+
+// Keep recent replies for a return to the same chat. Never keep the rendered
+// components: links, file cards and previews belong to the task drawing them.
+const REPLY_CACHE_CHARS = 192 * 1024;
+const REPLY_ENTRY_COST = 192;
+export function createReplyCache() {
+  const trees = new Map<string, Root>();
+  let size = 0;
+  const remember = () => (tree: Root, file: { value: string | Uint8Array }) => {
+    const text = String(file.value);
+    if (text.length > 16 * 1024 || trees.has(text)) return;
+    trees.set(text, tree);
+    size += text.length + REPLY_ENTRY_COST;
+    while (size > REPLY_CACHE_CHARS) {
+      const oldest = trees.keys().next().value!;
+      trees.delete(oldest);
+      size -= oldest.length + REPLY_ENTRY_COST;
+    }
+  };
+  return {
+    // Store the result after reply-specific markup has been applied, before
+    // building a fresh HTML tree with the usual link and raw HTML rules.
+    plugins: [...REPLY_REMARK_PLUGINS, remember],
+    read(text: string) {
+      const tree = trees.get(text);
+      if (tree) {
+        trees.delete(text);
+        trees.set(text, tree);
+      }
+      return tree;
+    },
+  };
+}
+export const ReplyCache = createContext<ReturnType<typeof createReplyCache> | null>(null);
 
 /**
  * Model output rendered as GitHub-flavored markdown. Raw HTML is not rendered. With `tree`, the
@@ -391,7 +434,9 @@ export const Markdown = memo(function Markdown({
   tree?: Root | undefined;
 }) {
   useCleanCopy();
-  if (!tree && nestingOf(text) > MAX_MARKDOWN_NESTING)
+  const cache = useContext(ReplyCache);
+  const parsed = tree ?? (reply ? cache?.read(text) : undefined);
+  if (!parsed && nestingOf(text) > MAX_MARKDOWN_NESTING)
     return (
       <div className="md" data-markdown="">
         <pre className="md-plain">{text}</pre>
@@ -405,7 +450,11 @@ export const Markdown = memo(function Markdown({
     >
       <ReactMarkdown
         remarkPlugins={
-          tree ? [[parsedAlready, tree]] : reply ? REPLY_REMARK_PLUGINS : PLAIN_REMARK_PLUGINS
+          parsed
+            ? [[parsedAlready, parsed]]
+            : reply
+              ? (cache?.plugins ?? REPLY_REMARK_PLUGINS)
+              : PLAIN_REMARK_PLUGINS
         }
         rehypePlugins={REHYPE_PLUGINS}
         components={reply ? replyComponents : plainComponents}

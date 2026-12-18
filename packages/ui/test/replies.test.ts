@@ -149,4 +149,15 @@ describe("replies in a thread", () => {
     expect(thread("m0")).toEqual([]);
     expect(repliesTo(t, "A").count).toBe(1);
   });
+
+  it("#3464 F-067: links share the thread for one snapshot and reflect new replies on the next", () => {
+    const first = transcript({ outbox: [reply("one", "sent")] });
+    const thread = repliesTo(first, "parent");
+    expect(thread.count).toBe(1);
+    expect(repliesTo(first, "another").count).toBe(0);
+    expect(repliesTo(first, "parent")).toBe(thread);
+    const second = { ...first, outbox: [...first.outbox, reply("two", "sent")] };
+    expect(repliesTo(second, "parent").count).toBe(2);
+    expect(thread.count).toBe(1);
+  });
 });
