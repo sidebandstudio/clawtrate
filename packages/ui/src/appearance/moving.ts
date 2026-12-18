@@ -80,7 +80,8 @@ function* frameWalk(
     if (!((yield* byte(20))! & 0x02)) return 1;
     const end = Math.min(size, 8 + (yield* uint32(4)));
     for (let at = 30; at + 8 <= end && frames < upTo;) {
-      if ((yield* word(at)) === "ANMF") frames++;
+      // Counted as far as asked: the answer is known at this frame, so nothing more is read.
+      if ((yield* word(at)) === "ANMF" && ++frames >= upTo) return frames;
       const length = yield* uint32(at + 4);
       at += 8 + length + (length % 2);
     }
@@ -95,7 +96,8 @@ function* frameWalk(
     const block = yield* byte(at);
     if (block === 0x21) at += 2;
     else if (block === 0x2c) {
-      frames++;
+      // Counted as far as asked: the answer is known at this frame, before its image data.
+      if (++frames >= upTo) return frames;
       at += 10 + table((yield* byte(at + 9)) ?? 0) + 1;
     } else break;
     while (at < size) {

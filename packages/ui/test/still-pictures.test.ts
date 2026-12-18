@@ -162,6 +162,27 @@ describe("#3411: a file's frames are counted without reading it whole", () => {
     }
   });
 
+  it("#3411: stops at the frame that settles it, before that frame's image data", async () => {
+    // A GIF's second image starts at byte 28, and 13 MB of its image data follows it.
+    const head = Uint8Array.from([
+      ...Buffer.from("GIF89a"),
+      ...[1, 0, 1, 0, 0, 0, 0],
+      ...[0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x4c, 0x01, 0],
+      ...[0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2],
+    ]);
+    expect(head[28]).toBe(0x2c);
+    const block = new Uint8Array(256).fill(1);
+    block[0] = 255;
+    const data = new Uint8Array(Math.ceil(LARGE / 256) * 256);
+    for (let at = 0; at < data.length; at += 256) data.set(block, at);
+    const gif = new Blob([head, data, Uint8Array.from([0, 0x3b])]);
+    const sizes = reads();
+    expect(await fileFrames(gif, "gif", 2)).toBe(2);
+    expect(sizes).toEqual([READ_WINDOW]);
+    // Counting every frame still walks past it to the trailer.
+    expect(await fileFrames(gif, "gif")).toBe(2);
+  });
+
   it("#3411: stops a WebP's walk at the end its own header gives", () => {
     const loop = media("loop.webp");
     const after = new Uint8Array(loop.length + 64);
