@@ -2,7 +2,13 @@
 // state keeps; and the five call commands answered on them as the engine would, or refused as an
 // engine from before calls refuses them.
 import { callSubjectFloor } from "@clawtrate/engine/wire";
-import { enforceState, initialState, type Bot, type ClawtrateState } from "@clawtrate/core";
+import {
+  emptyActivity,
+  enforceState,
+  initialState,
+  type ClawtrateState,
+  type Transcript,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
   callCommands,
@@ -11,13 +17,35 @@ import {
   fixtureCalls,
   withCalls,
 } from "../src/fixture/calls.ts";
-import { fixtureTranscripts, OPEN_TASK } from "../src/fixture/data.ts";
 
 const NOW = Date.parse("2026-12-18T10:00:00-05:00");
 
+/** The fixture's open task, as its scenes name it. */
+const OPEN_TASK = "agent:otto:disk-space";
+
 function base(): ClawtrateState {
-  // The open task's transcript needs only its bot's id (its pictures need a page).
-  return { ...initialState, transcripts: fixtureTranscripts(NOW, [{ id: "otto" } as Bot]) };
+  const open: Transcript = {
+    ...emptyActivity,
+    sessionKey: OPEN_TASK,
+    status: "ready",
+    items: [
+      {
+        id: "typed-1",
+        role: "user",
+        timestamp: NOW - 60 * 60_000,
+        blocks: [{ kind: "text", text: "The media box is almost full." }],
+        model: null,
+      },
+    ],
+    error: null,
+    hasMore: false,
+    live: null,
+    linkedRuns: {},
+    interSession: [],
+    mcpTools: {},
+    loadedAt: NOW,
+  };
+  return { ...initialState, transcripts: { [OPEN_TASK]: open } };
 }
 
 /** A state the commands change, and the handler answering them. */
@@ -60,7 +88,7 @@ describe("#3340: the fixture's calls", () => {
   });
 
   it("#3340: sit in the open task on an engine that keeps calls, within what the state keeps", () => {
-    const state = withCalls(base(), NOW);
+    const state = withCalls(base(), OPEN_TASK, NOW);
     expect(state.connection.calls).toBe(true);
     const open = state.transcripts[OPEN_TASK]!;
     expect(open.calls).toHaveLength(5);
@@ -72,7 +100,7 @@ describe("#3340: the fixture's calls", () => {
   });
 
   it("#3340: answer the call commands as the engine would", async () => {
-    const fixture = bridge(withCalls(base(), NOW));
+    const fixture = bridge(withCalls(base(), OPEN_TASK, NOW));
     const key = OPEN_TASK;
     await expect(fixture.apply({ type: "startCall", key })).rejects.toThrow(
       "This chat already has a call on.",

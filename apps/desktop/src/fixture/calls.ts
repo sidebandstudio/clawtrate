@@ -11,7 +11,6 @@ import type {
   Transcript,
   TranscriptItem,
 } from "@clawtrate/core";
-import { OPEN_TASK } from "./data.ts";
 
 const MINUTE = 60_000;
 
@@ -134,10 +133,10 @@ export function fixtureCalls(now: number): { calls: TaskCall[]; items: Transcrip
   return { calls, items };
 }
 
-/** `state` on an engine that keeps calls, with the five calls in the open task. */
-export function withCalls(state: ClawtrateState, now: number): ClawtrateState {
-  const open = state.transcripts[OPEN_TASK];
-  if (open === undefined) throw new Error("The fixture has no open task.");
+/** `state` on an engine that keeps calls, with the five calls in the task `key`. */
+export function withCalls(state: ClawtrateState, key: string, now: number): ClawtrateState {
+  const open = state.transcripts[key];
+  if (open === undefined) throw new Error("The fixture has no such task.");
   const { calls, items } = fixtureCalls(now);
   const transcript: Transcript = {
     ...open,
@@ -147,7 +146,7 @@ export function withCalls(state: ClawtrateState, now: number): ClawtrateState {
   return {
     ...state,
     connection: { ...state.connection, engine: true, calls: true },
-    transcripts: { ...state.transcripts, [OPEN_TASK]: transcript },
+    transcripts: { ...state.transcripts, [key]: transcript },
   };
 }
 
