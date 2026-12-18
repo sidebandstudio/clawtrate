@@ -28,6 +28,8 @@ const glints: Alive = { effect: "none", aura: "glints" };
 const weather = (effect: Alive["effect"]): Alive => ({ effect, aura: "none" });
 /** The same in light and dark. */
 const both = (alive: Alive) => ({ light: alive, dark: alive });
+/** In dark only: pale weather on a light sky can't be seen, so it never runs there. */
+const darkOnly = (alive: Alive) => ({ dark: alive });
 
 /** The app's own theme: nothing is painted over the stylesheet. */
 export const DEFAULT_THEME_ID = "clawtrate";
@@ -79,8 +81,8 @@ const downtown: Theme = {
   id: "downtown",
   name: "Downtown",
   scene: "city",
-  // Rain on the neon street, in dark only: light's pale rain can't be seen, so it never runs.
-  alive: { dark: weather("rain") },
+  // Rain on the neon street.
+  alive: darkOnly(weather("rain")),
   light: paletteFrom("light", {
     canvas: "#faf9ef",
     sidebar: "#efefd9",
@@ -103,7 +105,7 @@ const iris: Theme = {
   id: "iris",
   name: "Iris",
   // Stars over the night peaks.
-  alive: both(weather("stars")),
+  alive: darkOnly(weather("stars")),
   light: {
     canvas: oklch(0.976531, 0.003855, 303.226),
     sidebar: oklch(0.941387, 0.014687, 300.474),
@@ -134,7 +136,7 @@ const ocean: Theme = {
   id: "ocean",
   name: "Ocean",
   // Snow on the peaks and ice.
-  alive: both(weather("snow")),
+  alive: darkOnly(weather("snow")),
   light: {
     canvas: oklch(0.974199, 0.002856, 241.597),
     sidebar: oklch(0.939254, 0.01193, 241.729),
@@ -259,7 +261,7 @@ function seeded(
   name: string,
   light: [canvas: string, accent: string, second: string],
   dark: [canvas: string, accent: string, second: string],
-  alive?: Alive,
+  alive?: Theme["alive"],
 ): Theme {
   const of = (mode: Mode, [canvas, accent, second]: [string, string, string]) =>
     paletteFrom(mode, { canvas, accent, second });
@@ -268,14 +270,14 @@ function seeded(
     name,
     light: of("light", light),
     dark: of("dark", dark),
-    ...(alive && { alive: both(alive) }),
+    ...(alive && { alive }),
   };
 }
 
 /**
  * The gallery, in its order. Each drawn scene moves the same way wherever it is used: night skies
- * with stars, ice with snow, petals falling, an island's water with glints. Sundown and Graphite
- * stay still.
+ * with stars, ice with snow, petals falling, an island's water with glints. Stars, snow and rain
+ * move in dark only. Sundown and Graphite stay still.
  */
 export const THEMES: readonly Theme[] = [
   clawtrate,
@@ -290,21 +292,31 @@ export const THEMES: readonly Theme[] = [
     "Moonrise",
     ["#f7f6ff", "#6249c9", "#e891be"],
     ["#11132b", "#aeb5ff", "#b85292"],
-    weather("stars"),
+    darkOnly(weather("stars")),
   ),
-  seeded("Lagoon", ["#ecf9f7", "#007273", "#79a8f6"], ["#09232b", "#63efd9", "#366ee7"], glints),
+  seeded(
+    "Lagoon",
+    ["#ecf9f7", "#007273", "#79a8f6"],
+    ["#09232b", "#63efd9", "#366ee7"],
+    both(glints),
+  ),
   seeded(
     "Solstice",
     ["#fff8ec", "#a4470b", "#f6ab40"],
     ["#292019", "#ffca73", "#e74c3c"],
-    weather("snow"),
+    darkOnly(weather("snow")),
   ),
   seeded("Graphite", ["#f7f7f6", "#4c5460", "#bcbec4"], ["#111113", "#e3e5ea", "#71747e"]),
   seeded(
     "Orchid",
     ["#fff5fe", "#8e358a", "#a898e1"],
     ["#271625", "#ffa4d9", "#9661de"],
-    weather("petals"),
+    both(weather("petals")),
   ),
-  seeded("Afterglow", ["#fff3ef", "#be3942", "#ffb161"], ["#21182a", "#ff9878", "#a95dcd"], glints),
+  seeded(
+    "Afterglow",
+    ["#fff3ef", "#be3942", "#ffb161"],
+    ["#21182a", "#ff9878", "#a95dcd"],
+    both(glints),
+  ),
 ];

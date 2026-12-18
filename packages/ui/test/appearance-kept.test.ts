@@ -1767,7 +1767,11 @@ describe("a gallery theme's own light and weather", () => {
         );
       }
     store.chooseTheme("ocean");
+    store.chooseMode("dark");
     expect(dataset.sceneAlive).toBe("");
+    store.chooseMode("light");
+    expect(dataset.sceneAlive).toBeUndefined();
+    store.chooseMode("dark");
     store.chooseExtended(false);
     expect(marks(dataset)).toEqual(none);
   });

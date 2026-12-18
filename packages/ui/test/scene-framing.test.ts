@@ -431,15 +431,15 @@ describe("the gallery's own light and weather, with no layout", () => {
   const GALLERY: readonly [id: string, dark: Side, light: Side][] = [
     ["clawtrate", ["glints", "#fff6d5", "original"], ["glints", "#113746", "original"]],
     ["sundown", [null, "#fff3c8", "original"], [null, "#32243e", "original"]],
-    ["iris", ["stars", "#fff0fd", "quiet"], ["stars", "#3a275e", "original"]],
-    ["ocean", ["snow", "#fff7fb", "quiet"], ["snow", "#203c62", "original"]],
+    ["iris", ["stars", "#fff0fd", "quiet"], [null, "#3a275e", "original"]],
+    ["ocean", ["snow", "#fff7fb", "quiet"], [null, "#203c62", "original"]],
     ["grove", ["pollen", "#fff7cc", "original"], ["pollen", "#20463f", "original"]],
     ["ember", ["embers", "#ffe59c", "original"], ["embers", "#572327", "original"]],
     ["downtown", ["rain", "#fff38b", "original"], [null, "#141234", "original"]],
     ["blossom", ["petals", "#fff4d1", "original"], ["petals", "#502246", "original"]],
-    ["moonrise", ["stars", "#fff1de", "original"], ["stars", "#26224f", "original"]],
+    ["moonrise", ["stars", "#fff1de", "original"], [null, "#26224f", "original"]],
     ["lagoon", ["glints", "#fff8de", "quiet"], ["glints", "#0d4255", "original"]],
-    ["solstice", ["snow", "#ffffde", "original"], ["snow", "#513436", "original"]],
+    ["solstice", ["snow", "#ffffde", "original"], [null, "#513436", "original"]],
     ["graphite", [null, "#ffffff", "quiet"], [null, "#2d3039", "original"]],
     ["orchid", ["petals", "#ffedd5", "quiet"], ["petals", "#421d49", "original"]],
     ["afterglow", ["glints", "#fff8ca", "quiet"], ["glints", "#3a1c40", "original"]],
@@ -459,11 +459,19 @@ describe("the gallery's own light and weather, with no layout", () => {
     }
   });
 
-  it("leaves Sundown and Graphite still, and Downtown still in light", () => {
+  it("leaves Sundown and Graphite still, and rain, stars and snow still in light", () => {
     const of = (id: string) => THEMES.find((each) => each.id === id)!;
     expect(of("sundown").alive).toBeUndefined();
     expect(of("graphite").alive).toBeUndefined();
-    expect(of("downtown").alive).toEqual({ dark: { effect: "rain", aura: "none" } });
+    // Pale weather on a light sky can't be seen, so it never runs there.
+    for (const [id, effect] of [
+      ["downtown", "rain"],
+      ["iris", "stars"],
+      ["moonrise", "stars"],
+      ["ocean", "snow"],
+      ["solstice", "snow"],
+    ] as const)
+      expect(of(id).alive, id).toEqual({ dark: { effect, aura: "none" } });
   });
 
   it("marks the light or weather alone, at Gentle, gives way to a layout, and clears", () => {
