@@ -36,9 +36,12 @@ import { outlineAnswer, outlineRows } from "./bot-outline.ts";
 import { cacheScreenshot } from "./bot-screenshot.ts";
 import { rotaAnswer, rotaRows, tableAnswer, tableRows } from "./bot-tables.ts";
 import {
+  bookletDocx,
   essayDocx,
   layoutReportDocx,
+  letterDocx,
   longEssayDocx,
+  noticeDocx,
   reportDocx,
   reviewedDocx,
   siteNotesDocx,
@@ -52,7 +55,7 @@ import {
   talkPptx,
 } from "../../../../packages/ui/test/pptx-fixtures.ts";
 import { OPEN_TASK } from "./data.ts";
-import { chartPicture } from "./files.ts";
+import { chartPicture, crewMark } from "./files.ts";
 
 // `artifact-pane` adds a later answer with a Markdown report, a script, a file kept at an
 // address outside the gateway and one the gateway lists without its content, for the Work
@@ -86,6 +89,10 @@ import { chartPicture } from "./files.ts";
 // after a page break with hanging indents), a survey on A4 and then a landscape page, and a
 // four-page essay with no break of its own, once with where Word last broke its pages and once
 // without.
+// `artifact-word-frames` instead adds an answer with Word documents that draw headers and footers:
+// the four-page essay with a running head and a page number, with and without where Word last broke
+// its pages; a letter whose first page has its own; a booklet whose even pages have their own; and a
+// notice with a picture in its header and a text box the preview doesn't draw.
 // `artifact-compare-long` instead adds two one-line logs at the comparison's bound (F-638).
 // `artifact-compare` instead adds answers with the same-named notes three times, a packing list
 // and a long camp log (`bot-compare.ts`), for "Compare with…" in the reader (F-638).
@@ -111,6 +118,7 @@ export const BOT_FILE_SCENES = [
   "artifact-outline",
   "artifact-word",
   "artifact-word-pages",
+  "artifact-word-frames",
   "artifact-sheet",
   "artifact-deck",
   "artifact-diagram",
@@ -162,6 +170,11 @@ const WORD_ESSAY = "artifact_managed_media_d0c50a15-1b2c-4d3e-8f40-5a6b7c8d9e05"
 const WORD_SURVEY = "artifact_managed_media_d0c50a16-1b2c-4d3e-8f40-5a6b7c8d9e06";
 const WORD_RAVINE = "artifact_managed_media_d0c50a17-1b2c-4d3e-8f40-5a6b7c8d9e07";
 const WORD_RAVINE_UNMARKED = "artifact_managed_media_d0c50a18-1b2c-4d3e-8f40-5a6b7c8d9e08";
+const WORD_HEADED = "artifact_managed_media_d0c50a19-1b2c-4d3e-8f40-5a6b7c8d9e09";
+const WORD_HEADED_UNMARKED = "artifact_managed_media_d0c50a1a-1b2c-4d3e-8f40-5a6b7c8d9e0a";
+const WORD_LETTER = "artifact_managed_media_d0c50a1b-1b2c-4d3e-8f40-5a6b7c8d9e0b";
+const WORD_BOOKLET = "artifact_managed_media_d0c50a1c-1b2c-4d3e-8f40-5a6b7c8d9e0c";
+const WORD_NOTICE = "artifact_managed_media_d0c50a1d-1b2c-4d3e-8f40-5a6b7c8d9e0d";
 const SHEET_BUDGET = "artifact_managed_media_5eed0a21-1b2c-4d3e-8f40-5a6b7c8d9e11";
 const SHEET_LOG = "artifact_managed_media_5eed0a22-1b2c-4d3e-8f40-5a6b7c8d9e12";
 const SHEET_BROKEN = "artifact_managed_media_5eed0a23-1b2c-4d3e-8f40-5a6b7c8d9e13";
@@ -430,6 +443,11 @@ const wordFile = (id: string) => {
     [WORD_SURVEY]: layoutReportDocx(),
     [WORD_RAVINE]: longEssayDocx(true),
     [WORD_RAVINE_UNMARKED]: longEssayDocx(false),
+    [WORD_HEADED]: longEssayDocx(true, undefined, true),
+    [WORD_HEADED_UNMARKED]: longEssayDocx(false, undefined, true),
+    [WORD_LETTER]: letterDocx(),
+    [WORD_BOOKLET]: bookletDocx(),
+    [WORD_NOTICE]: noticeDocx(crewMark()),
   };
   return wordFiles[id] ?? null;
 };
@@ -1018,6 +1036,34 @@ function wordPageRows(start: number) {
   ];
 }
 
+/** The Word frames scene's answer: documents that draw headers and footers. */
+function wordFrameRows(start: number) {
+  const word = (id: string, name: string) => attachment(id, name, DOCX_TYPE, wordFile(id)!.length);
+  return [
+    {
+      role: "user",
+      content:
+        "Send the essay with its running head, the autumn letter, the booklet and the notice.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here they are." },
+        word(WORD_HEADED, "ravine-essay-headed.docx"),
+        word(WORD_HEADED_UNMARKED, "ravine-essay-headed-unmarked.docx"),
+        word(WORD_LETTER, "autumn-letter.docx"),
+        word(WORD_BOOKLET, "ridge-booklet.docx"),
+        word(WORD_NOTICE, "crew-notice.docx"),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
 /** The Word scene's reads: each document's bytes as the host hands them over. */
 function wordAnswer(artifactId: string): ChatFileRead | null {
   const data = wordFile(artifactId);
@@ -1180,6 +1226,7 @@ export function botFileScene(
     ...(scene === "artifact-outline" ? outlineRows(start) : []),
     ...(scene === "artifact-word" ? wordRows(start) : []),
     ...(scene === "artifact-word-pages" ? wordPageRows(start) : []),
+    ...(scene === "artifact-word-frames" ? wordFrameRows(start) : []),
     ...(scene === "artifact-sheet" ? sheetRows(start) : []),
     ...(scene === "artifact-deck" ? deckRows(start) : []),
     ...(scene === "artifact-diagram" ? diagramRows(start) : []),

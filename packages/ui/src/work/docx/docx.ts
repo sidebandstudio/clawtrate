@@ -4,11 +4,19 @@
 // components (DocxView.tsx); no markup, attribute or address from the file is ever drawn as such.
 //
 // What it reads: the main part (`word/document.xml`, or whatever `_rels/.rels` names), its
-// relationships, styles (for headings and list styles), numbering, footnotes and endnotes, and the
-// pictures inside the file, as PNG, JPEG, GIF or WebP only, at most `MAX_PICTURE_BYTES` each. What
-// it never loads or runs: a picture or link kept outside the file, an embedded object, a macro, a
-// field's code (only the result the file stored is shown), an embedded font. Tracked changes are
-// read as accepted. What a document has that this can't show is named once (`left`).
+// relationships, styles (for headings and list styles), numbering, footnotes and endnotes, the
+// headers and footers its sections use, its settings (only whether even pages have their own), and
+// the pictures inside the file, as PNG, JPEG, GIF or WebP only, at most `MAX_PICTURE_BYTES` each.
+// What it never loads or runs: a picture or link kept outside the file, an embedded object, a
+// macro, a field's code (only the result the file stored is shown; in a header or footer a page
+// number's code is matched against `PAGE`, never run, so the sheet's own number can stand in), an
+// embedded font. Tracked changes are read as accepted. What a document has that this can't show is
+// named once (`left`).
+//
+// Each header and footer part is read once, into the same kinds as the body, and each section says
+// which part each of its pages draws (`SectionFrames`): the first page's own (`w:titlePg`), even
+// pages' own (`w:evenAndOddHeaders`), the default for the rest. A kind a section doesn't give is
+// the section before's, as in Word.
 //
 // How it is laid out, as bounded numbers and named choices only: each paragraph's alignment, line
 // spacing, indents, space before and after, size and family of type (`Look`), each run's own size
@@ -87,7 +95,12 @@ export type Inline =
   /** `href` only for an address outside the file that is `http:`, `https:` or `mailto:`. */
   | { kind: "link"; href: string | null; content: Inline[] }
   | { kind: "picture"; picture: number; alt: string; width: number | null }
-  | { kind: "note"; number: number };
+  | { kind: "note"; number: number }
+  /**
+   * A header's or footer's page number: the sheet's own where the sheets are known, else `text`,
+   * the result the file stored.
+   */
+  | { kind: "page-number"; text: string; marks: Marks };
 
 export type ListItem = { label: string; content: Inline[]; lists: ListBlock[] } & Split;
 export type ListBlock = { kind: "list"; ordered: boolean; items: ListItem[] };
@@ -107,8 +120,6 @@ export type Block =
 /** What a document has that the preview doesn't show, each named once over the text. */
 export type Left =
   | "changes"
-  | "headers"
-  | "footers"
   | "comments"
   | "some-comments"
   | "text-boxes"
@@ -123,6 +134,21 @@ export type Left =
 
 export type DocxPicture = { type: string; bytes: Uint8Array };
 
+/** Which part a section's pages draw, by its number in `DocxDocument.parts`; none where absent. */
+export type Frames = { default?: number; first?: number; even?: number };
+
+/**
+ * A section's header and footer: how far each sits from its page's top and bottom edge, in points,
+ * which part each kind of page draws, and whether its first page draws its own (`w:titlePg`).
+ */
+export type SectionFrames = {
+  header: number;
+  footer: number;
+  headers: Frames;
+  footers: Frames;
+  titlePage?: true;
+};
+
 export type DocxDocument = {
   blocks: Block[];
   notes: Array<{ number: number; blocks: Block[] }>;
@@ -134,6 +160,14 @@ export type DocxDocument = {
   cut: boolean;
   /** Each section's page, in order; the first page is the first section's. Never empty. */
   sections: PageLayout[];
+  /**
+   * Each section's header and footer, by the same index as `sections`, and the parts they draw;
+   * absent when no section draws one.
+   */
+  frames?: SectionFrames[];
+  parts?: Block[][];
+  /** Even pages draw their own header and footer (`w:evenAndOddHeaders`). */
+  evenAndOdd?: true;
 };
 
 /** A document that can't be read at all. */
@@ -464,8 +498,13 @@ class Builder {
   pictureTargets: string[] = [];
   noteOrder: Array<{ kind: "footnote" | "endnote"; id: string }> = [];
   private noteNumbers = new Map<string, number>();
-  private fields: Array<"code" | "result"> = [];
+  /** Open fields, innermost last: in their code or their result, and a page number's result. */
+  private fields: Array<{ state: "code" | "result"; code: string; page?: true }> = [];
   private inCode = 0;
+  /** Reading a header or footer: a page number's field is matched there. */
+  private inFrame = false;
+  /** The page number whose stored result is being read. */
+  private pageNumber: Extract<Inline, { kind: "page-number" }> | null = null;
   private counters = new Map<string, Array<number | undefined>>();
   /** Reading the body's own blocks: not a table's, a note's or a comment's. */
   inBody = false;
@@ -515,6 +554,20 @@ class Builder {
     this.part = part;
     this.rels = rels;
     this.previous = null;
+  }
+
+  /** A header's or footer's blocks, from its part, with no field left open from another part. */
+  frame(root: XmlNode, part: string, rels: Map<string, Rel>): Block[] {
+    this.readPart(part, rels);
+    this.fields = [];
+    this.inCode = 0;
+    this.inFrame = true;
+    try {
+      return this.blocksOf(root, 1);
+    } finally {
+      this.inFrame = false;
+      this.pageNumber = null;
+    }
   }
 
   /** Room for one more block; the one whose text met a bound still shows its first part. */
@@ -873,6 +926,12 @@ class Builder {
       this.cut = true;
     }
     this.chars += shown.length;
+    if (this.pageNumber) {
+      // The number is drawn as its stored result's first words are.
+      if (this.pageNumber.text === "") this.pageNumber.marks = marks;
+      this.pageNumber.text += shown;
+      return;
+    }
     const here = pieces[pieces.length - 1]!;
     const last = here[here.length - 1];
     // Runs of the same marks are one run of text.
@@ -928,7 +987,21 @@ class Builder {
           if (content) this.inlines(content, marks, pieces);
           break;
         }
-        case "w:fldSimple":
+        case "w:fldSimple": {
+          const page = this.inFrame && !this.pageNumber && isPageField(each.attrs["w:instr"] ?? "");
+          if (page) {
+            const first = child(each, "w:r");
+            this.pageNumber = {
+              kind: "page-number",
+              text: "",
+              marks: first ? this.runMarks(first) : {},
+            };
+            pieces[pieces.length - 1]!.push(this.pageNumber);
+          }
+          this.inlines(each, marks, pieces);
+          if (page) this.pageNumber = null;
+          break;
+        }
         case "w:smartTag":
         case "w:customXml":
         case "w:dir":
@@ -953,16 +1026,19 @@ class Builder {
   }
 
   private run(r: XmlNode, pieces: Inline[][]) {
-    const rPr = child(r, "w:rPr");
     // Hidden text is hidden in Word too.
-    if (isOn(child(rPr, "w:vanish"))) return;
-    const marks = marksOf(rPr);
-    // Its size and family: its character style's, base first, then its own.
+    if (isOn(child(child(r, "w:rPr"), "w:vanish"))) return;
+    this.runContent(r, this.runMarks(r), pieces);
+  }
+
+  /** A run's marks, with its size and family: its character style's, base first, then its own. */
+  private runMarks(r: XmlNode): Marks {
+    const rPr = child(r, "w:rPr");
     const own: { size?: number; family?: Family } = {};
     for (const style of this.style(child(rPr, "w:rStyle")?.attrs["w:val"]).reverse())
       setRun(own, style.rPr, this.look.theme);
     setRun(own, rPr, this.look.theme);
-    this.runContent(r, { ...marks, ...own }, pieces);
+    return { ...marksOf(rPr), ...own };
   }
 
   private runContent(r: XmlNode, marks: Marks, pieces: Inline[][]) {
@@ -972,19 +1048,35 @@ class Builder {
       if (each.name === "w:fldChar") {
         const type = each.attrs["w:fldCharType"];
         // Open fields kept as a stack, with a count of those still in their code: no search.
+        const open = this.fields.at(-1);
         if (type === "begin") {
-          this.fields.push("code");
+          this.fields.push({ state: "code", code: "" });
           this.inCode += 1;
-        } else if (type === "separate" && this.fields.at(-1) === "code") {
-          this.fields[this.fields.length - 1] = "result";
+        } else if (type === "separate" && open?.state === "code") {
+          open.state = "result";
           this.inCode -= 1;
-        } else if (type === "end" && this.fields.length) {
-          if (this.fields.pop() === "code") this.inCode -= 1;
+          // A header's or footer's page number: its stored result is kept to stand in for the
+          // sheet's number where the sheets aren't known.
+          if (this.inFrame && !this.pageNumber && isPageField(open.code)) {
+            open.page = true;
+            this.pageNumber = { kind: "page-number", text: "", marks };
+            here().push(this.pageNumber);
+          }
+        } else if (type === "end" && open) {
+          this.fields.pop();
+          if (open.state === "code") this.inCode -= 1;
+          if (open.page) this.pageNumber = null;
         }
         continue;
       }
-      // A field's code is never read, let alone run: only the result the file stored shows.
-      if (this.inCode > 0) continue;
+      // A field's code is never run, and read only in a header or footer, a few characters of it,
+      // to know a page number. Only the result the file stored shows.
+      if (this.inCode > 0) {
+        const open = this.fields.at(-1);
+        if (each.name === "w:instrText" && this.inFrame && open?.state === "code")
+          open.code = (open.code + textOf(each)).slice(0, MAX_FIELD_CODE);
+        continue;
+      }
       switch (each.name) {
         case "w:t":
           this.text(textOf(each), marks, pieces);
@@ -1097,6 +1189,12 @@ class Builder {
     }
   }
 }
+
+/** The most of a field's code read: enough to tell a page number from every other field. */
+const MAX_FIELD_CODE = 64;
+
+/** Whether a field's code is a page number's (`PAGE`, `PAGE \* Arabic`), and not `PAGEREF`. */
+const isPageField = (code: string) => /^\s*PAGE(?:\s|\\|$)/i.test(code);
 
 const sameMarks = (a: Marks, b: Marks) =>
   a.bold === b.bold &&
@@ -1282,6 +1380,12 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
   }
   notes.sort((a, b) => a.number - b.number);
 
+  const sections = sectPrs.map(layoutOf);
+  const { frames, parts } = await framesOf(zip, part, rels, sectPrs, sections, builder);
+  // A missing, invalid or oversized optional part must not hide the document itself.
+  const settings = await load("settings").catch(() => null);
+  const evenAndOdd = isOn(child(settings ?? undefined, "w:evenAndOddHeaders"));
+
   // The pictures inside the file, each only as a type a picture is drawn as, within its bound.
   const pictures: DocxDocument["pictures"] = [];
   // Each entry read once, however often the text shows it: every read is charged to the budget.
@@ -1303,23 +1407,6 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
     pictures.push(picture);
   }
 
-  // Headers and footers aren't drawn: named when one the sections use shows anything.
-  for (const [kind, reference] of [
-    ["headers", "w:headerReference"],
-    ["footers", "w:footerReference"],
-  ] as const) {
-    const targets = new Set(
-      sectPrs.flatMap((sectPr) =>
-        sectPr ? elements(sectPr, reference).map((each) => rels.get(each.attrs["r:id"] ?? "")) : [],
-      ),
-    );
-    for (const rel of targets) {
-      if (!rel || rel.external || builder.left.has(kind)) continue;
-      const root = await partOf(zip, resolveTarget(part, rel.target)).catch(() => null);
-      if (root && shows(root)) builder.left.add(kind);
-    }
-  }
-
   const comments = builder.comments;
   if (comments.wanted) {
     // A missing, invalid or oversized optional part must not hide the document itself.
@@ -1338,8 +1425,88 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
     pictures,
     left: LEFT_ORDER.filter((each) => builder.left.has(each)),
     cut: builder.cut,
-    sections: sectPrs.map(layoutOf),
+    sections,
+    ...(parts.length
+      ? { frames, parts, ...(evenAndOdd ? { evenAndOdd: true as const } : {}) }
+      : {}),
   };
+}
+
+/** Where a header or footer sits from its page's edge, in points, when a section doesn't say. */
+const FRAME_DISTANCE = 36;
+
+/** The kinds of page a header or footer is for; a map, so no other name finds anything. */
+const FRAME_KINDS = new Map<string, keyof Frames>([
+  ["default", "default"],
+  ["first", "first"],
+  ["even", "even"],
+]);
+
+/**
+ * Each section's headers and footers, and the parts they draw, each part read once, in the same
+ * kinds as the body. A kind of page a section names no part for draws the section before's; one
+ * it names a part for draws that part, or nothing where the part shows nothing, is kept outside
+ * the file or can't be read.
+ */
+async function framesOf(
+  zip: Zip,
+  main: string,
+  rels: Map<string, Rel>,
+  sectPrs: Array<XmlNode | undefined>,
+  sections: PageLayout[],
+  builder: Builder,
+): Promise<{ frames: SectionFrames[]; parts: Block[][] }> {
+  const parts: Block[][] = [];
+  const numbers = new Map<string, number | null>();
+  const partFor = async (id: string | undefined): Promise<number | null> => {
+    const rel = rels.get(id ?? "");
+    if (!rel || rel.external) return null;
+    const name = resolveTarget(main, rel.target);
+    let number = numbers.get(name);
+    if (number === undefined) {
+      number = null;
+      const root = builder.cut ? null : await partOf(zip, name).catch(() => null);
+      if (root && shows(root)) {
+        const own = await relsOf(zip, name).catch(() => new Map<string, Rel>());
+        const blocks = builder.frame(root, name, own);
+        if (blocks.length) number = parts.push(blocks) - 1;
+      }
+      numbers.set(name, number);
+    }
+    return number;
+  };
+  const frames: SectionFrames[] = [];
+  let headers: Frames = {};
+  let footers: Frames = {};
+  for (const [index, sectPr] of sectPrs.entries()) {
+    headers = { ...headers };
+    footers = { ...footers };
+    for (const [into, reference] of [
+      [headers, "w:headerReference"],
+      [footers, "w:footerReference"],
+    ] as const)
+      for (const each of sectPr ? elements(sectPr, reference) : []) {
+        const kind = FRAME_KINDS.get(each.attrs["w:type"] ?? "default");
+        if (!kind) continue;
+        const number = await partFor(each.attrs["r:id"]);
+        if (number === null) delete into[kind];
+        else into[kind] = number;
+      }
+    const margins = child(sectPr, "w:pgMar");
+    const half = sections[index]!.height / 2;
+    const distance = (name: string) => {
+      const at = points(margins?.attrs[name], 0);
+      return at === null || at > half ? FRAME_DISTANCE : at;
+    };
+    frames.push({
+      header: distance("w:header"),
+      footer: distance("w:footer"),
+      headers,
+      footers,
+      ...(isOn(child(sectPr, "w:titlePg")) ? { titlePage: true as const } : {}),
+    });
+  }
+  return { frames, parts };
 }
 
 /** What a header or footer draws when it has any: words, a picture, a field (a page number). */
@@ -1369,8 +1536,6 @@ const emptyNode: XmlNode = { name: "", attrs: {}, children: [] };
 
 const LEFT_ORDER: Left[] = [
   "changes",
-  "headers",
-  "footers",
   "comments",
   "some-comments",
   "text-boxes",
