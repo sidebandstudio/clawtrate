@@ -806,9 +806,8 @@ test.describe("moving wallpaper behaviour", () => {
       const { readFile } = await import("node:fs/promises");
       const type = `image/${name.split(".")[1]}`;
       const photo = `data:${type};base64,${(await readFile(`${MEDIA}/${name}`)).toString("base64")}`;
-      await settingsPage(page).getByRole("button", { name: "Add theme" }).click();
-      const dialog = page.getByRole("dialog", { name: "Add theme" });
-      await dialog.getByRole("button", { name: "Import JSON" }).click();
+      await settingsPage(page).getByRole("button", { name: "Import theme" }).click();
+      const dialog = page.getByRole("dialog", { name: "Import theme" });
       await dialog
         .getByRole("textbox", { name: "Theme JSON" })
         .fill(JSON.stringify({ version: 1, name: "Still sky", colors: { accent: "#abc" }, photo }));
