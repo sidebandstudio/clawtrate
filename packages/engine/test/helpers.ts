@@ -4,10 +4,12 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
-/** Calls weren't kept before migration 56. Each earlier record builds on this one. */
-export const BEFORE_CALLS = "DROP TABLE calls; ALTER TABLE messages DROP COLUMN call_id;";
+/** What a person heard of a reply spoken on a call wasn't kept before migration 58. */
+export const BEFORE_HEARD = "ALTER TABLE messages DROP COLUMN heard_up_to;";
 /** A record from the release before the last migration: undoes that migration alone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_CALLS;
+export const BEFORE_LAST_MIGRATION = BEFORE_HEARD;
+/** Calls weren't kept before migration 56. Each earlier record builds on this one. */
+export const BEFORE_CALLS = `${BEFORE_HEARD} DROP TABLE calls; ALTER TABLE messages DROP COLUMN call_id;`;
 /** What a restart did to a turn wasn't kept before migration 55. */
 export const BEFORE_RECOVERY = `${BEFORE_CALLS} ALTER TABLE turns DROP COLUMN recovery_json; ALTER TABLE requests DROP COLUMN closed_by_restart;`;
 /** Deleted routines weren't kept for Undo, nor routines' changes marked, before migration 54. */

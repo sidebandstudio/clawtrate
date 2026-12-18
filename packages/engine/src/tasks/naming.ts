@@ -6,9 +6,9 @@ import type { KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
 import { checkHome } from "../subscriptions/record.ts";
 import type { BotSetup } from "../turns/runner.ts";
-import type { Message, Payload } from "../types.ts";
+import type { Message, Payload, Task } from "../types.ts";
 import { whyNotRunnable } from "../turns/commands.ts";
-import { isOffered } from "../wire/frames.ts";
+import { isOffered, MAX_CALL_SUBJECT_CHARS } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { cutAtWord, NAME_FROM_MESSAGES, ownMessages, TITLE_MAX_CHARS } from "./commands.ts";
 
@@ -34,7 +34,7 @@ export interface NamerOptions {
 }
 
 export interface Namer {
-  /** `task.name`, which the first-message name queues. */
+  /** `task.name`, which the first-message name queues, and `call.name`, which a call's end does. */
   readonly handlers: Record<string, EffectHandler>;
   /** The worker's pool for `task.name`, so slow calls never take a lane from anything else. */
   readonly pools: Readonly<Record<string, number>>;
@@ -117,6 +117,86 @@ export function createNamer(options: NamerOptions): Namer {
     return run;
   };
 
+  /**
+   * Asks the task's bot's own agent for a name of at most `maxChars` from `from`, as the bot's
+   * sessions run: its subscription, its folder and its model. "stopped" when it was ended (by
+   * `given`, the task's deletion, its bot's purge or the engine's close); "noModel" when no agent
+   * here can be asked; else the agent's answer, which may be none.
+   */
+  const askAgent = async (
+    task: Task,
+    from: string,
+    maxChars: number,
+    given?: AbortSignal,
+  ): Promise<string | undefined | "stopped" | "noModel"> => {
+    const taskId = task.id;
+    const call = { taskId, botId: task.botId, stop: new AbortController() };
+    const { signal } = call.stop;
+    const stop = (): void => call.stop.abort();
+    given?.addEventListener("abort", stop, { once: true });
+    asking.add(call);
+    try {
+      const bot = await unlessStopped(resolveBot(task.botId), signal);
+      if (bot === "stopped") return "stopped";
+      // Never a bot the record has on an agent this engine doesn't offer, whatever adapter there is.
+      // Nor one that needs a chosen model and has none: no model is picked for it in its place.
+      // Nor from a task with a message sent for another machine: this engine's agent never reads
+      // what was meant for that machine.
+      const offered = record.view(
+        (state) =>
+          isOffered(state.bot(task.botId)?.agent) &&
+          whyNotRunnable(state, task) === undefined &&
+          state
+            .messages(taskId)
+            .every((message) => state.turnOfMessage(message.id)?.worksOn === undefined),
+      );
+      const adapter = bot === undefined || !offered ? undefined : agents.get(bot.agent);
+      if (bot === undefined || adapter?.nameTask === undefined) return "noModel";
+      // Under the bot's subscription, as its sessions run; never on a folder that moved or changed.
+      const subscription = record.view((state) =>
+        state.subscription(bot.subscription ?? bot.agent),
+      );
+      // The list a turn of the bot's goes by, so the agent can pick a light model from it.
+      const models = record.view((state) => {
+        const stored =
+          state.subscriptionState(bot.subscription ?? bot.agent)?.models ??
+          state.subscriptionState(bot.agent)?.models ??
+          null;
+        return stored === null ? undefined : (JSON.parse(stored) as KeptModel[]);
+      });
+      const report = (payload: Payload) =>
+        record.commit({
+          id: `${REPORT_ID_PREFIX}home:${randomUUID()}`,
+          kind: "subscription.home",
+          payload,
+          at: now(),
+        });
+      if (
+        bot.home !== undefined &&
+        (subscription === undefined || !checkHome(subscription, report))
+      ) {
+        return "noModel";
+      }
+      const asked = adapter.nameTask({
+        text: from,
+        env,
+        ...(bot.home === undefined ? {} : { home: bot.home }),
+        cwd: bot.folder,
+        signal,
+        maxChars,
+        ...(bot.model === undefined ? {} : { model: bot.model }),
+        ...(models === undefined ? {} : { models }),
+      });
+      const answer = await unlessStopped(asked, signal);
+      return signal.aborted ? "stopped" : answer;
+    } catch {
+      return signal.aborted ? "stopped" : "noModel";
+    } finally {
+      asking.delete(call);
+      given?.removeEventListener("abort", stop);
+    }
+  };
+
   const NOT_SAVED: NameOutcome = { status: "failed", reason: "notSaved" };
 
   /**
@@ -141,75 +221,10 @@ export function createNamer(options: NamerOptions): Namer {
       return { status: "failed", reason: "renamed" };
     }
     if (found.from === undefined) return { status: "failed", reason: "empty" };
-    const call = { taskId, botId: found.task.botId, stop: new AbortController() };
-    const { signal } = call.stop;
-    const stop = (): void => call.stop.abort();
-    given?.addEventListener("abort", stop, { once: true });
-    asking.add(call);
-    let answer: string | undefined | "stopped";
-    try {
-      const bot = await unlessStopped(resolveBot(found.task.botId), signal);
-      if (bot === "stopped") return NOT_SAVED;
-      // Never a bot the record has on an agent this engine doesn't offer, whatever adapter there is.
-      // Nor one that needs a chosen model and has none: no model is picked for it in its place.
-      // Nor from a task with a message sent for another machine: this engine's agent never reads
-      // what was meant for that machine.
-      const offered = record.view(
-        (state) =>
-          isOffered(state.bot(found.task.botId)?.agent) &&
-          whyNotRunnable(state, found.task) === undefined &&
-          state
-            .messages(taskId)
-            .every((message) => state.turnOfMessage(message.id)?.worksOn === undefined),
-      );
-      const adapter = bot === undefined || !offered ? undefined : agents.get(bot.agent);
-      if (bot === undefined || adapter?.nameTask === undefined) {
-        return { status: "failed", reason: "noModel" };
-      }
-      // Under the bot's subscription, as its sessions run; never on a folder that moved or changed.
-      const subscription = record.view((state) =>
-        state.subscription(bot.subscription ?? bot.agent),
-      );
-      // The list a turn of the bot's goes by, so the agent can pick a light model from it.
-      const models = record.view((state) => {
-        const stored =
-          state.subscriptionState(bot.subscription ?? bot.agent)?.models ??
-          state.subscriptionState(bot.agent)?.models ??
-          null;
-        return stored === null ? undefined : (JSON.parse(stored) as KeptModel[]);
-      });
-      const report = (payload: Payload) =>
-        record.commit({
-          id: `${REPORT_ID_PREFIX}home:${randomUUID()}`,
-          kind: "subscription.home",
-          payload,
-          at: now(),
-        });
-      if (
-        bot.home !== undefined &&
-        (subscription === undefined || !checkHome(subscription, report))
-      ) {
-        return { status: "failed", reason: "noModel" };
-      }
-      const asked = adapter.nameTask({
-        text: found.from,
-        env,
-        ...(bot.home === undefined ? {} : { home: bot.home }),
-        cwd: bot.folder,
-        signal,
-        maxChars: TITLE_MAX_CHARS,
-        ...(bot.model === undefined ? {} : { model: bot.model }),
-        ...(models === undefined ? {} : { models }),
-      });
-      answer = await unlessStopped(asked, signal);
-    } catch {
-      return signal.aborted ? NOT_SAVED : { status: "failed", reason: "noModel" };
-    } finally {
-      asking.delete(call);
-      given?.removeEventListener("abort", stop);
-    }
+    const answer = await askAgent(found.task, found.from, TITLE_MAX_CHARS, given);
+    if (answer === "noModel") return { status: "failed", reason: "noModel" };
     // Ended: by the engine's close, after which the record is not touched, or with nothing to save.
-    if (answer === "stopped" || signal.aborted || closed) return NOT_SAVED;
+    if (answer === "stopped" || closed) return NOT_SAVED;
     // Nothing to name yet: the first-message name stays, and the person's next message asks again.
     if (answer === undefined) return { status: "failed", reason: "empty" };
     const title = cutAtWord(answer, TITLE_MAX_CHARS);
@@ -238,9 +253,46 @@ export function createNamer(options: NamerOptions): Namer {
     return { status: "renamed", name: title };
   };
 
+  /**
+   * A call's subject, asked of its bot's agent once the call has ended (`call.name`), from what
+   * was said in it and how the bot replied, and kept with `call.subject`. Nothing is kept when no
+   * agent can be asked or none answers: an app shows the call's first words meanwhile
+   * (`callSubjectFloor`).
+   */
+  const nameCall = async (callId: string): Promise<void> => {
+    if (closed) return;
+    const found = record.view((state) => {
+      const call = state.call(callId);
+      const task = call && state.task(call.taskId);
+      if (call === undefined || task === undefined || call.subject !== null) return undefined;
+      const said = state.messages(call.taskId).filter((message) => message.call?.id === callId);
+      return { task, from: nameFrom(said) };
+    });
+    if (found?.from === undefined) return;
+    const answer = await askAgent(found.task, found.from, MAX_CALL_SUBJECT_CHARS);
+    if (typeof answer !== "string" || answer === "stopped" || answer === "noModel" || closed)
+      return;
+    try {
+      record.commit({
+        id: `${REPORT_ID_PREFIX}call-subject:${callId}`,
+        kind: "call.subject",
+        payload: { callId, subject: cutAtWord(answer, MAX_CALL_SUBJECT_CHARS) },
+        at: now(),
+      });
+    } catch {
+      // Refused while the engine closes: the call keeps its first words.
+    }
+  };
+
   return {
-    pools: { "task.name": NAME_CALLS_AT_ONCE },
+    pools: { "task.name": NAME_CALLS_AT_ONCE, "call.name": NAME_CALLS_AT_ONCE },
     handlers: {
+      // Whatever the outcome, nothing is shown: a failure leaves the call's first words.
+      async "call.name"(effect) {
+        const callId = String(effect.payload.callId);
+        await nameCall(callId);
+        return undefined;
+      },
       // Whatever the outcome, nothing is shown: a failure leaves the first-message name.
       async "task.name"(effect) {
         const taskId = String(effect.payload.taskId);

@@ -5,10 +5,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import { missingFolderLine } from "../bots/record.ts";
 import { ARCHIVED } from "../turns/commands.ts";
-import type { Decider, Projector, StoredEvent } from "../types.ts";
+import type { Decider, Message, Projector, StateView, StoredEvent } from "../types.ts";
 import {
   CALL_PACE_MAX,
   CALL_PACE_MIN,
+  MAX_CALL_SUBJECT_CHARS,
   MAX_CALL_VOICE_CHARS,
   MAX_PAGE_CALLS,
   NOT_ONE_LINE,
@@ -26,6 +27,8 @@ export const CALL_SPEECH = "A call's speech runs on the device only.";
 export const CALL_VOICE = `A call's voice is a name of up to ${MAX_CALL_VOICE_CHARS} characters, on one line.`;
 export const CALL_PACE = `A call's pace is from ${CALL_PACE_MIN} to ${CALL_PACE_MAX}.`;
 export const CALL_FEEDBACK = "A call's feedback is good, bad or none.";
+export const NOT_SPOKEN = "That message isn't a reply spoken on this call.";
+export const HEARD_PART = "What was heard is a place in the reply's text.";
 
 /** A call that is on, and who started it: a device's id, or null for the owner's own app. */
 export interface LiveCall {
@@ -166,14 +169,41 @@ function paceOf(given: unknown): number | undefined {
 }
 
 /** A call's end, the same for a person's hang-up and the engine's drop. */
-function ending(call: Call, ended: CallEnd, incomplete: boolean) {
+/** The call's messages, in their order: what was said in it and the bot's replies to it. */
+const callMessages = (state: StateView, call: Call): Message[] =>
+  state.messages(call.taskId).filter((message) => message.call?.id === call.id);
+
+/** Whether a reply's playback was cut before its end (`call.heard`). */
+const cutOff = (message: Message): boolean =>
+  message.heardUpTo !== undefined && message.heardUpTo < message.text.length;
+
+/** Whether the call's last reply was cut before its end: it ended mid-sentence. */
+const endedCut = (messages: readonly Message[]): boolean => {
+  const last = messages.findLast((message) => message.role === "bot");
+  return last !== undefined && cutOff(last);
+};
+
+/**
+ * A call's end, the same for a person's hang-up and the engine's drop: incomplete when it said so
+ * or its last reply was cut off. A call with words in it has its subject asked of its bot's agent
+ * (`call.name`), in a lane of its own, so nothing waits on it.
+ */
+function ending(state: StateView, call: Call, ended: CallEnd, incomplete: boolean) {
+  const messages = callMessages(state, call);
+  const said = messages.some((message) => message.role === "person" && message.text.trim() !== "");
   return {
     events: [
-      { kind: "call.ended", taskId: call.taskId, payload: { callId: call.id, ended, incomplete } },
+      {
+        kind: "call.ended",
+        taskId: call.taskId,
+        payload: { callId: call.id, ended, incomplete: incomplete || endedCut(messages) },
+      },
     ],
-    effects: [],
+    effects: said ? [{ kind: "call.name", payload: { callId: call.id }, diesWithAgent: true }] : [],
   };
 }
+
+const NOTHING = { events: [], effects: [] };
 
 export const CALL_DECIDERS: Record<string, Decider> = {
   /**
@@ -213,14 +243,71 @@ export const CALL_DECIDERS: Record<string, Decider> = {
     const call = state.call(text(command.payload, "callId") ?? "");
     if (call === undefined) return { refused: NO_CALL };
     if (call.ended !== null) return { events: [], effects: [] };
-    return ending(call, "hung-up", command.payload.incomplete === true);
+    return ending(state, call, "hung-up", command.payload.incomplete === true);
   },
 
   /** The engine's own: the call's device has had no connection for `CALL_DROP_MS`. */
   "call.drop"(state, command) {
     const call = state.call(text(command.payload, "callId") ?? "");
     if (call === undefined || call.ended !== null) return { events: [], effects: [] };
-    return ending(call, "disconnected", false);
+    return ending(state, call, "disconnected", false);
+  },
+
+  /**
+   * How much of a reply spoken on the call the person heard before its playback was cut, by a
+   * hang-up or by their talking over it: a place in its text, in UTF-16 units. The reply is kept
+   * whole. Its last reply cut makes an ended call incomplete. The same place again writes nothing.
+   */
+  "call.heard"(state, command) {
+    const call = state.call(text(command.payload, "callId") ?? "");
+    if (call === undefined) return { refused: NO_CALL };
+    const message = state.message(text(command.payload, "messageId") ?? "");
+    if (message?.role !== "bot" || message.call?.id !== call.id) return { refused: NOT_SPOKEN };
+    const { upTo } = command.payload;
+    if (
+      !Number.isSafeInteger(upTo) ||
+      (upTo as number) < 0 ||
+      (upTo as number) > message.text.length
+    )
+      return { refused: HEARD_PART };
+    if (message.heardUpTo === upTo) return { events: [], effects: [] };
+    const heard = { ...message, heardUpTo: upTo as number };
+    const messages = callMessages(state, call).map((each) =>
+      each.id === message.id ? heard : each,
+    );
+    const incomplete = call.ended !== null && !call.incomplete && endedCut(messages);
+    return {
+      events: [
+        {
+          kind: "call.heard",
+          taskId: call.taskId,
+          payload: {
+            callId: call.id,
+            messageId: message.id,
+            upTo,
+            ...(incomplete && { incomplete }),
+          },
+        },
+      ],
+      effects: [],
+    };
+  },
+
+  /**
+   * The engine's own: the subject its bot's agent gave a call that has ended (`call.name`). Kept
+   * once, cut to `MAX_CALL_SUBJECT_CHARS` on one line; anything else writes nothing.
+   */
+  "call.subject"(state, command) {
+    const call = state.call(text(command.payload, "callId") ?? "");
+    const given = command.payload.subject;
+    if (call === undefined || call.ended === null || call.subject !== null) return NOTHING;
+    if (typeof given !== "string") return NOTHING;
+    const subject = given.replace(new RegExp(NOT_ONE_LINE.source, "gu"), " ").trim();
+    if (subject === "" || [...subject].length > MAX_CALL_SUBJECT_CHARS) return NOTHING;
+    return {
+      events: [{ kind: "call.named", taskId: call.taskId, payload: { callId: call.id, subject } }],
+      effects: [],
+    };
   },
 
   /** Good call or Bad call, or null to take it back; the same as it has writes nothing. */
@@ -282,6 +369,18 @@ export const CALL_PROJECTORS: Record<string, Projector> = {
       event.occurredAt,
       event.payload.incomplete === true ? 1 : 0,
     );
+  },
+  "call.heard"(db, event) {
+    const done = db
+      .prepare("UPDATE messages SET heard_up_to = ? WHERE id = ? AND call_id = ?")
+      .run(Number(event.payload.upTo), String(event.payload.messageId), callId(event));
+    if (done.changes !== 1) throw new Error(`${event.kind} names no message of the call`);
+    if (event.payload.incomplete === true)
+      db.prepare("UPDATE calls SET incomplete = 1 WHERE id = ?").run(callId(event));
+    touched(db, event);
+  },
+  "call.named"(db, event) {
+    changed(db, event, "UPDATE calls SET subject = ? WHERE id = ?", String(event.payload.subject));
   },
   "call.rated"(db, event) {
     const { feedback } = event.payload;

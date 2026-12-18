@@ -124,6 +124,12 @@ export interface Message {
    * such a message as any other.
    */
   call?: MessageCall;
+  /**
+   * On a bot's reply spoken on a call whose playback was cut (`call.heard`): how much of its text
+   * the person heard, in UTF-16 units. The reply is kept whole; past this it was cut off. Absent on
+   * every other message.
+   */
+  heardUpTo?: number;
 }
 
 /** A message's call, by its id. */
@@ -158,7 +164,10 @@ export interface Call {
   ended: CallEnd | null;
   /** It ended mid-sentence: the person's last words or the bot's reply were cut off. */
   incomplete: boolean;
-  /** A few words about the call; null until it is named. */
+  /**
+   * A few words about the call, asked of its bot's agent once it ends; null until then, and when
+   * no answer comes. An app shows `callSubjectFloor` of its first words meanwhile.
+   */
   subject: string | null;
   speech: CallSpeech;
   /** The voice its replies were spoken in, by the device's name for it; null for the device's own. */
@@ -354,6 +363,33 @@ export const CALL_PACE_MIN = 0.5;
 export const CALL_PACE_MAX = 2;
 /** A snapshot or a page of history carries at most this many calls, the newest. */
 export const MAX_PAGE_CALLS = 200;
+/** A call's subject is at most this many characters, as a task's name is. */
+export const MAX_CALL_SUBJECT_CHARS = 60;
+
+/**
+ * What a call is called until its subject is named, or when none is (`Call.subject` null): the
+ * first line of words of what the person first said in it, cut at a word to
+ * `MAX_CALL_SUBJECT_CHARS`, as a task is first named. Worked out by whoever shows it and written
+ * nowhere. Null when the call has no words yet.
+ */
+export function callSubjectFloor(said: string | undefined): string | null {
+  const line = (said ?? "")
+    .split("\n")
+    .map((each) => each.trim())
+    .find((each) => /[\p{L}\p{N}]/u.test(each));
+  if (line === undefined) return null;
+  const chars = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(line)].map(
+    (each) => each.segment,
+  );
+  if (chars.length <= MAX_CALL_SUBJECT_CHARS) return line;
+  let end = MAX_CALL_SUBJECT_CHARS - 1;
+  if (!/^\s+$/u.test(chars[end] ?? "")) {
+    let space = end - 1;
+    while (space > 0 && !/^\s+$/u.test(chars[space] ?? "")) space--;
+    if (space >= MAX_CALL_SUBJECT_CHARS / 2) end = space;
+  }
+  return `${chars.slice(0, end).join("").trimEnd()}…`;
+}
 
 // Why a message's links are refused, in the engine's words: a client that checks a message before
 // sending it says what the engine would.
@@ -1704,8 +1740,8 @@ export type ServerFrame =
        */
       routineRestore?: true;
       /**
-       * It keeps calls: `call.start`, `call.end` and `call.feedback`, and `call` on `message.send`.
-       * An app offers a call only after this welcome.
+       * It keeps calls: `call.start`, `call.end`, `call.heard` and `call.feedback`, and `call` on
+       * `message.send`. An app offers a call only after this welcome.
        */
       calls?: true;
       /** A paired manager can watch this Mac and manage its computer use. */

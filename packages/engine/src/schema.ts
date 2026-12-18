@@ -1009,6 +1009,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE messages ADD COLUMN call_id TEXT;
     `,
   },
+  {
+    version: 58,
+    // How much of a bot's reply spoken on a call the person heard before its playback was cut
+    // (`call.heard`), in UTF-16 units of its text; null on every other message.
+    sql: "ALTER TABLE messages ADD COLUMN heard_up_to INTEGER;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
