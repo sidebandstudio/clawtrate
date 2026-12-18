@@ -2169,6 +2169,24 @@
   object-fit: cover;
 }
 
+/* A Word file's first page in its box: the preview's own sheet at the box's width, from its top,
+   cut off at the box's foot. Nothing of it takes a press or focus: the row's button does. */
+.file-word-face {
+  overflow: hidden;
+  background: #ffffff;
+  pointer-events: none;
+}
+
+.file-word-face .docx-pages {
+  gap: 0;
+  padding: 0;
+}
+
+.file-word-face .docx-sheet {
+  border-radius: 0;
+  box-shadow: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .files-earlier .icon {
     transition: none;
