@@ -32,7 +32,6 @@ import { bytesAddress } from "../artifact.ts";
 import type { Comment } from "./comments.ts";
 import type {
   Block,
-  Border,
   DocxDocument,
   Inline,
   ListBlock,
@@ -42,11 +41,9 @@ import type {
   SectionFrames,
   Split,
 } from "./docx.ts";
+import { pt, tableBorders } from "./table-borders.ts";
 import { DOCX_WORDS } from "./words.ts";
 import "./docx.css";
-
-/** `n` points on the sheet, at its scale. */
-const pt = (n: number) => `calc(${Math.round(n * 100) / 100} * var(--docx-pt))`;
 
 /** A single line's height as a multiple of the size: about Word's for its usual faces. */
 const SINGLE = 1.15;
@@ -317,105 +314,6 @@ function List({
   );
 }
 
-/** A side of a cell as CSS: its line at the sheet's scale, never thinner than a pixel. */
-function sideStyle(border: Border | undefined): string {
-  if (!border || border.line === "none" || border.width <= 0) return "none";
-  const least = border.line === "double" ? "3px" : "1px";
-  return `max(${least}, ${pt(border.width)}) ${border.line} var(--text)`;
-}
-
-/**
- * Collapsed borders compete by width and style. Where either cell sets a shared edge, leave
- * the table line off its neighbour, even for an explicit "none".
- */
-function tableBorders({
-  rows,
-  borders = {},
-}: Extract<Block, { kind: "table" }>): CSSProperties[][] {
-  const styles = rows.map(({ cells }, row) =>
-    cells.map(({ borders: own = {} }, column) => {
-      const left =
-        column === 0
-          ? borders.left
-          : cells[column - 1]?.borders?.right
-            ? undefined
-            : borders.insideV;
-      const right =
-        column === cells.length - 1
-          ? borders.right
-          : cells[column + 1]?.borders?.left
-            ? undefined
-            : borders.insideV;
-      return {
-        borderLeft: sideStyle(own.left ?? left),
-        borderRight: sideStyle(own.right ?? right),
-        borderTop: sideStyle(own.top ?? (row === 0 ? borders.top : borders.insideH)),
-        borderBottom: sideStyle(
-          own.bottom ?? (row === rows.length - 1 ? borders.bottom : borders.insideH),
-        ),
-      };
-    }),
-  );
-  if (!borders.insideH) return styles;
-  // The line between two rows, a segment at a time: a stretch of grid columns where the same two
-  // cells meet (#3343). Where one of them sets its side, the table line comes off the other's. A
-  // wide cell's side covers several segments, so it comes off only where every other segment it
-  // covers is still drawn by the cell across. Where it can't, a cell's explicit none is drawn as
-  // hidden instead, which takes the line off its own segments only.
-  for (let row = 1; row < rows.length; row++) {
-    const above = rows[row - 1]!.cells;
-    const below = rows[row]!.cells;
-    const meet: Array<[upper: number, lower: number]> = [];
-    // Walk the two rows together by grid column. A wide cell can touch several on the other side.
-    let upper = 0;
-    let lower = 0;
-    let upperEnd = above[0]?.span ?? 0;
-    let lowerEnd = below[0]?.span ?? 0;
-    while (upper < above.length && lower < below.length) {
-      meet.push([upper, lower]);
-      const end = Math.min(upperEnd, lowerEnd);
-      if (upperEnd === end) upperEnd += above[++upper]?.span ?? 0;
-      if (lowerEnd === end) lowerEnd += below[++lower]?.span ?? 0;
-    }
-    const bottom = (at: number) => above[at]!.borders?.bottom;
-    const top = (at: number) => below[at]!.borders?.top;
-    /** The segments a cell's side covers: `upper` for a cell above, its bottom. */
-    const meetsOf = (isUpper: boolean, at: number) =>
-      meet.filter(([u, l]) => (isUpper ? u : l) === at);
-    const off = { upper: new Set<number>(), lower: new Set<number>() };
-    // A side the table line comes off, by the cells across that set theirs.
-    const asked = new Map<string, number[]>();
-    for (const [u, l] of meet) {
-      if (top(l) && !bottom(u)) asked.set(`upper ${u}`, [...(asked.get(`upper ${u}`) ?? []), l]);
-      if (bottom(u) && !top(l)) asked.set(`lower ${l}`, [...(asked.get(`lower ${l}`) ?? []), u]);
-    }
-    for (const [key, by] of asked) {
-      const isUpper = key.startsWith("upper");
-      const at = Number(key.slice(6));
-      // Every segment no cell across set is still drawn there by the table line across.
-      const clear = meetsOf(isUpper, at).every(([u, l]) =>
-        by.includes(isUpper ? l : u) ? true : !(isUpper ? off.lower.has(l) : off.upper.has(u)),
-      );
-      // A cell across that set none, and meets only table lines, can take it off itself.
-      const hide = by.every(
-        (across) =>
-          sideStyle(isUpper ? top(across) : bottom(across)) === "none" &&
-          meetsOf(!isUpper, across).every(([u, l]) => !(isUpper ? bottom(u) : top(l))),
-      );
-      if (!clear && hide) {
-        for (const across of by)
-          if (isUpper) styles[row]![across]!.borderTop = "hidden";
-          else styles[row - 1]![across]!.borderBottom = "hidden";
-        continue;
-      }
-      (isUpper ? off.upper : off.lower).add(at);
-      if (isUpper) styles[row - 1]![at]!.borderBottom = "none";
-      else styles[row]![at]!.borderTop = "none";
-    }
-  }
-  return styles;
-}
-
 const HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
 
 /**
@@ -488,20 +386,34 @@ function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string 
             <table>
               <tbody>
                 {block.rows.map((row, at) => (
-                  <tr key={at}>
-                    {row.cells.map((cell, n) => {
-                      const Cell = row.header ? "th" : "td";
-                      return (
-                        <Cell
-                          key={n}
-                          colSpan={cell.span > 1 ? cell.span : undefined}
-                          style={styles?.[at]?.[n]}
-                        >
-                          <Blocks blocks={cell.blocks} pictures={pictures} />
-                        </Cell>
-                      );
-                    })}
-                  </tr>
+                  <Fragment key={at}>
+                    {/* A line its cells can't draw, drawn by a row of its own: nothing to read. */}
+                    {styles?.rules.has(at) && (
+                      <tr aria-hidden="true">
+                        {styles.rules.get(at)!.map((segment, n) => (
+                          <td
+                            key={n}
+                            colSpan={segment.span > 1 ? segment.span : undefined}
+                            style={segment.style}
+                          />
+                        ))}
+                      </tr>
+                    )}
+                    <tr>
+                      {row.cells.map((cell, n) => {
+                        const Cell = row.header ? "th" : "td";
+                        return (
+                          <Cell
+                            key={n}
+                            colSpan={cell.span > 1 ? cell.span : undefined}
+                            style={styles?.cells[at]?.[n]}
+                          >
+                            <Blocks blocks={cell.blocks} pictures={pictures} />
+                          </Cell>
+                        );
+                      })}
+                    </tr>
+                  </Fragment>
                 ))}
               </tbody>
             </table>
