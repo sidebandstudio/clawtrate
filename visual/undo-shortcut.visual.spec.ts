@@ -1,0 +1,118 @@
+// Cmd/Ctrl+Z runs the Undo on offer (#3355): the sidebar notice's, Appearance's after a delete,
+// and the theme designer's after a pick. In a text field it is the field's own undo, and in a
+// dialog it is the dialog's, as before. Each check waits for the state it reads.
+import { test, type Page } from "@playwright/test";
+import { contextFor, expect, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
+
+const WIDE = SIZES.find((size) => size.name === "1440")!;
+const RAIL = "scene=rail-write&bot=otto&task=agent:otto:disk-space";
+const DESIGNER = `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`;
+
+test.use(contextFor(WIDE, "dark"));
+
+const row = (page: Page, title: string) =>
+  page.getByTestId("task").filter({ hasText: title }).first();
+
+/** Settles Router firmware from its menu: the notice says so, with Undo. */
+async function settled(page: Page) {
+  await openFixture(page, RAIL);
+  if (!(await row(page, "Router firmware").isVisible()))
+    await page.locator(".show-all[aria-expanded=false]").click();
+  await row(page, "Router firmware").focus();
+  await page.keyboard.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Settle", exact: true }).click();
+  const notice = page.getByTestId("rail-notice");
+  await expect(notice).toHaveText(/^Settled “Router firmware[^”]*”Undo/);
+  await expect(row(page, "Router firmware")).toHaveCount(0);
+  return notice;
+}
+
+async function appearance(page: Page) {
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = settingsPage(page);
+  await settings.getByRole("button", { name: "Appearance", exact: true }).click();
+  await expect(settings.locator("#b-section-title")).toHaveText("Appearance");
+  return settings;
+}
+
+const palette = (page: Page) => page.evaluate(() => document.documentElement.dataset.palette);
+
+test("#3355: Cmd/Ctrl+Z on the sidebar's notice runs its Undo: the task is back", async ({
+  page,
+}) => {
+  const notice = await settled(page);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(row(page, "Router firmware")).toBeVisible();
+  await expect(notice.filter({ hasText: "Settled “Router firmware" })).toHaveCount(0);
+});
+
+test("#3355: in the message field Cmd/Ctrl+Z undoes the typing, and the notice's Undo stays unrun", async ({
+  page,
+}) => {
+  const notice = await settled(page);
+  const field = page.locator(".composer-input");
+  await field.click();
+  await page.keyboard.type("Check the disk");
+  await expect(field).toHaveValue("Check the disk");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(field).not.toHaveValue("Check the disk");
+  await expect(row(page, "Router firmware")).toHaveCount(0);
+  await expect(notice.getByRole("button", { name: "Undo" })).toBeVisible();
+});
+
+test("#3355: in Appearance Cmd/Ctrl+Z brings a deleted theme back and says it was restored", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`);
+  const settings = await appearance(page);
+  await settings.getByRole("button", { name: "Add theme" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add theme" });
+  await dialog.getByRole("textbox", { name: "Theme name" }).fill("Harbour");
+  await dialog.getByLabel("Background color").fill("#0e1a26");
+  await dialog.getByLabel("Accent color").fill("#e0b040");
+  await dialog.getByRole("button", { name: "Save theme" }).click();
+  await expect(dialog).toHaveCount(0);
+  const card = settings.getByRole("listitem").filter({ hasText: "Harbour" });
+  await card.getByRole("button", { name: "Options for Harbour" }).click();
+  await page.getByRole("menuitem", { name: "Delete theme" }).click();
+  await expect(card).toHaveCount(0);
+  const removed = settings.getByRole("status").filter({ hasText: "Removed Harbour" });
+  await expect(removed.getByRole("button", { name: "Undo" })).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(card.getByRole("img", { name: "Saved theme" })).toBeVisible();
+  await expect(settings.getByRole("status").filter({ hasText: "Harbour restored" })).toBeVisible();
+});
+
+test("#3355: after a pick in Appearance, Cmd/Ctrl+Z runs the theme designer's Undo", async ({
+  page,
+}) => {
+  await openFixture(page, DESIGNER);
+  await appearance(page);
+  const card = page.getByRole("region", { name: "Studio", exact: true });
+  await expect(card).toBeVisible();
+  const before = await palette(page);
+  await page.getByRole("button", { name: "Use Ocean", exact: true }).click();
+  await expect.poll(() => palette(page)).toBe("ocean");
+  await expect(card.getByRole("button", { name: "Undo" })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(() => palette(page)).toBe(before);
+  await expect(card.getByRole("button", { name: "Undo" })).toHaveCount(0);
+});
+
+test("#3355: in a dialog Cmd/Ctrl+Z is the dialog's: the Undo on offer stays unrun", async ({
+  page,
+}) => {
+  await openFixture(page, DESIGNER);
+  const settings = await appearance(page);
+  await page.getByRole("button", { name: "Use Ocean", exact: true }).click();
+  await expect.poll(() => palette(page)).toBe("ocean");
+  await settings.getByRole("button", { name: "Add theme" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add theme" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await palette(page)).toBe("ocean");
+});
