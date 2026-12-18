@@ -133,8 +133,8 @@ interface MacPrograms {
 function programs({ nodes, app }: MacPrograms) {
   return [
     ...nodes.map(({ file }) => ({ file, identifier: NODE_IDENTIFIER })),
-    // Sign nested code before sealing the app. Its signing identifier deliberately differs
-    // from its bundle identifier, so existing Clawtrate privacy grants can still apply.
+    // Seal the driver separately. macOS looks up Clawtrate’s privacy grants by bundle ID
+    // and checks the signing requirement, so both IDs must match the desktop app.
     { file: join(app, DRIVER_BIN), identifier: DRIVER_IDENTIFIER },
     { file: app, identifier: APP_ID },
   ];
