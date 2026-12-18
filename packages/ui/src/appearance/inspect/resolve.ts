@@ -92,7 +92,7 @@ export interface ShownElements<E> extends Elements<E> {
    * away by a scrolled pane or the window. `hug` asks for the box of its own text, shown, rather
    * than its block, so a ring around a line of text is as wide as the text.
    */
-  box(element: E, hug: boolean): Box | null;
+  box(element: E, hug: boolean, pseudo?: string): Box | null;
   /** The elements with an inline style, which no stylesheet selector finds. */
   styled?(): Iterable<E>;
   /** The custom properties an element's inline style declares, which aliases may pass through. */
@@ -453,10 +453,10 @@ export function resolver<E>(record: StyleRecord, elements: Elements<E>) {
  */
 export function aliasesOf(
   record: StyleRecord,
-  token: string,
+  token: string | ReadonlySet<string>,
   inline: Iterable<{ property: string; value: string }> = [],
 ): Set<string> {
-  const names = new Set([token]);
+  const names = new Set(typeof token === "string" ? [token] : token);
   const customs: [string, readonly { value: string }[]][] = [
     ...[...record.byProperty.entries()].filter(([property]) => property.startsWith("--")),
     ...[...inline].map(({ property, value }): [string, { value: string }[]] => [
@@ -497,10 +497,13 @@ const union = (a: Box, b: Box): Box => {
 export function usesOf<E>(
   record: StyleRecord,
   elements: ShownElements<E>,
-  token: string,
+  token: string | ReadonlySet<string>,
 ): Use<E>[] {
   elements.scan?.();
-  if (elements.visible?.(token) === false) return [];
+  // Scan a family in one pass. Two colors on the same part still give it only one ring.
+  const tokens = new Set(typeof token === "string" ? [token] : token);
+  for (const name of tokens) if (elements.visible?.(name) === false) tokens.delete(name);
+  if (!tokens.size) return [];
   const resolve = resolver(record, elements);
   // An inline `--swatch: var(--accent)` makes a rule's `var(--swatch)` lead to the accent.
   const inline: { property: string; value: string }[] = [];
@@ -509,13 +512,13 @@ export function usesOf<E>(
       const declared = elements.inline(element, property);
       if (declared) inline.push({ property, value: declared.value });
     }
-  const names = aliasesOf(record, token, inline);
+  const names = aliasesOf(record, tokens, inline);
   const uses = new Map<E, Use<E>>();
   const tried = new Set<string>();
   const draws = (element: E, property: string, pseudo = "") =>
     resolve
       .paintsOf(element, property, pseudo)
-      .some((paint) => paint.kind === "token" && paint.token === token);
+      .some((paint) => paint.kind === "token" && tokens.has(paint.token));
   /** Parts whose box so far is their text's: a fill found later widens it to the block. */
   const hugged = new Set<E>();
   const add = (element: E, property: ColorProperty, box: Box | null, hug: boolean) => {
@@ -538,7 +541,7 @@ export function usesOf<E>(
     if (pseudo) {
       if (!PSEUDO_PARTS.has(pseudo) || !elements.showsPseudo?.(element, pseudo)) return;
       if (draws(element, property, pseudo))
-        add(element, property, elements.box(element, false), false);
+        add(element, property, elements.box(element, false, pseudo), pseudo === "marker");
       return;
     }
     if (!draws(element, property)) return;
