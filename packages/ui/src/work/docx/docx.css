@@ -154,10 +154,11 @@
   font-size: inherit;
 }
 
-/* A grid of thin lines, every row's included: none of the rendered Markdown's table look. */
+/* No lines of their own: a table draws only the borders its file gives (DocxView.tsx), as Word
+   does, and none of the rendered Markdown's table look. */
 .docx .docx-sheet .table-wrap :is(td, th) {
   padding: calc(2 * var(--docx-pt)) calc(5.4 * var(--docx-pt));
-  border: 1px solid var(--text-faint);
+  border: none;
   color: inherit;
   font-weight: inherit;
   text-align: left;
