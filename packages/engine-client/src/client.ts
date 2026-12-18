@@ -484,12 +484,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // The agent kinds this app reads, before the shell: an engine sends nothing of another.
         // And that it reads what a restart did to a turn (`Turn.recovery`), before any task: an
         // engine sends work a restart left unknown as an ordinary stop to an app that doesn't.
+        // And that it reads a message's quotes: an app that doesn't is sent them as text.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         send({
           t: "call",
           id: KINDS_CALL_ID,
           kind: "connection.understands",
-          payload: { agents: [...KNOWN_AGENTS], recovery: true },
+          payload: { agents: [...KNOWN_AGENTS], recovery: true, quotes: true },
         });
         send({ t: "follow", stream: "shell" });
         for (const taskId of follows.keys()) send(followFrame(taskId));
