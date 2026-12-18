@@ -72,6 +72,7 @@ export function OutgoingBubble({
     void bridge.send({ type: "deleteMessage", key: taskKey, messageId: message.id });
   // Only a message the gateway accepted takes your colour.
   const accepted = message.status === "sent" || message.status === "unconfirmed";
+  const hasText = message.text.trim() !== "";
   let caption: ReactNode = null;
   switch (message.status) {
     case "sent":
@@ -139,24 +140,27 @@ export function OutgoingBubble({
     >
       {/* Passages quoted with "Ask about this" stand above the words. */}
       {message.quotes && <SentReplyQuotes messageKey={message.id} quotes={message.quotes} />}
-      <PersonText
-        text={message.text}
-        bubble={(words) => (
-          <div
-            className="msg"
-            data-role="user"
-            data-pending={accepted ? undefined : "held"}
-            role="group"
-            aria-label="You"
-          >
-            <div className="bubble">{words}</div>
-          </div>
-        )}
-      />
-      {!message.text.trim() && (
+      {!hasText && (
         <div className="msg" data-role="user" data-pending={accepted ? undefined : "held"} />
       )}
-      <SentFiles taskKey={taskKey} messageKey={message.id} files={message.attachments} />
+      <SentFiles taskKey={taskKey} messageKey={message.id} files={message.attachments}>
+        {hasText && (
+          <PersonText
+            text={message.text}
+            bubble={(words) => (
+              <div
+                className="msg"
+                data-role="user"
+                data-pending={accepted ? undefined : "held"}
+                role="group"
+                aria-label="You"
+              >
+                <div className="bubble">{words}</div>
+              </div>
+            )}
+          />
+        )}
+      </SentFiles>
       {caption && (
         <div className="msg-caption" data-tone={message.status === "failed" ? "danger" : undefined}>
           {caption}
