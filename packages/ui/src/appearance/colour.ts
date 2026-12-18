@@ -197,31 +197,137 @@ export type Palette = {
 
 export type Mode = "light" | "dark";
 
-/** The palette a background and an accent make, with readable text; the seeds may set more roles. */
+/** The roles `paletteFrom` works out from a background and an accent. */
+export type WorkedRole = Exclude<keyof Palette, "canvas" | "accent">;
+
+/**
+ * What a worked-out role reads: the background, the accent, and for Muted the Text worked out from
+ * them (not a Text the seeds set).
+ */
+export type WorkedFrom = "canvas" | "accent" | "text";
+
+/**
+ * How a background and an accent are read before anything is worked out from them: `dark`, the
+ * background is dark, which picks the appearance's own values; `grey`, the accent has too little
+ * color to give a hue, so the background's is taken.
+ */
+export type PaletteShape = { dark: boolean; grey: boolean };
+
+export const paletteShape = (canvas: string, accent: string): PaletteShape => ({
+  dark: luminanceOf(canvas) < DARK_BELOW,
+  grey: oklchOf(accent).C < 0.02,
+});
+
+type Worked = {
+  /** What always shapes its value. */
+  base(shape: PaletteShape): readonly WorkedFrom[];
+  /** What changes it only when a contrast check fails: none here today. */
+  readable(shape: PaletteShape): readonly WorkedFrom[];
+  make(
+    base: (from: WorkedFrom) => string,
+    read: (from: WorkedFrom) => string,
+    shape: PaletteShape,
+  ): string;
+};
+
+const none = () => [] as const;
+const hueOf = (base: (from: WorkedFrom) => string, shape: PaletteShape) =>
+  oklchOf(base(shape.grey ? "canvas" : "accent")).h;
+
+/**
+ * Each role `paletteFrom` works out: each reads only what it states, through `base` for what its
+ * value is made from and `read` for what it is checked against.
+ */
+const WORKED: { readonly [K in WorkedRole]: Worked } = {
+  // The accent's hue (the background's, for a grey accent), as light or as dark as 7:1 on the
+  // background takes: the background always sets its lightness.
+  text: {
+    base: () => ["canvas", "accent"],
+    readable: none,
+    make: (base, _, shape) => {
+      const C = Math.min(0.035, oklchOf(base("accent")).C * 0.25);
+      const start = { L: shape.dark ? 0.95 : 0.2, C, h: hueOf(base, shape) };
+      const direction = shape.dark ? "lighter" : "darker";
+      return hexOf(rgbOfOklch(solveLightness(start, [rgbOf(base("canvas"))], 7, direction)));
+    },
+  },
+  sidebar: {
+    base: ({ dark }) => (dark ? ["canvas"] : ["canvas", "accent"]),
+    readable: none,
+    make: (base, _, { dark }) =>
+      mix(base("canvas"), dark ? "#000000" : base("accent"), dark ? 0.24 : 0.065),
+  },
+  raised: {
+    base: () => ["canvas", "accent"],
+    readable: none,
+    make: (base, _, shape) => {
+      const ground = oklchOf(base("canvas"));
+      const tint = Math.min(0.045, Math.max(0.008, oklchOf(base("accent")).C * 0.22));
+      const L = clamp(ground.L + (shape.dark ? 0.05 : -0.05), 0.05, 0.98);
+      return oklch(L, tint, hueOf(base, shape));
+    },
+  },
+  // The text softened toward the background as far as it keeps its contrast there.
+  muted: {
+    base: () => ["canvas", "text"],
+    readable: none,
+    make: (base, _, { dark }) => softenedOn(base("canvas"), base("text"), dark ? 5.082 : 4.705),
+  },
+  message: { base: () => ["accent"], readable: none, make: (base) => base("accent") },
+  second: { base: () => ["accent"], readable: none, make: (base) => base("accent") },
+  warning: { base: none, readable: none, make: () => "#fe9a00" },
+  error: { base: none, readable: none, make: (_, __, { dark }) => (dark ? "#fb414a" : "#fb2c36") },
+};
+
+/** What `role` is worked out from, for a background and an accent. */
+export function workedFrom(
+  role: WorkedRole,
+  canvas: string,
+  accent: string,
+): { base: readonly WorkedFrom[]; readable: readonly WorkedFrom[] } {
+  const shape = paletteShape(canvas, accent);
+  return { base: WORKED[role].base(shape), readable: WORKED[role].readable(shape) };
+}
+
+/**
+ * The palette a background and an accent make, with readable text; the seeds may set more roles.
+ * With `reads`, what each worked-out role read through each door is kept there, for the checks.
+ */
 export function paletteFrom(
   mode: Mode,
   seeds: { canvas: string; accent: string } & Partial<Palette>,
+  reads?: Map<WorkedRole, { base: Set<WorkedFrom>; readable: Set<WorkedFrom> }>,
 ): Palette {
-  const canvas = seeds.canvas;
-  const accent = oklchOf(seeds.accent);
-  const ground = oklchOf(canvas);
-  const dark = luminanceOf(canvas) < DARK_BELOW;
-  const hue = accent.C < 0.02 ? ground.h : accent.h;
-  const tint = Math.min(0.045, Math.max(0.008, accent.C * 0.22));
-  const raised = oklch(clamp(ground.L + (dark ? 0.05 : -0.05), 0.05, 0.98), tint, hue);
-  const textBase = { L: dark ? 0.95 : 0.2, C: Math.min(0.035, accent.C * 0.25), h: hue };
-  const text = hexOf(
-    rgbOfOklch(solveLightness(textBase, [rgbOf(canvas)], 7, dark ? "lighter" : "darker")),
-  );
+  const shape = paletteShape(seeds.canvas, seeds.accent);
+  const made: Record<WorkedFrom, string> = { canvas: seeds.canvas, accent: seeds.accent, text: "" };
+  const work = (role: WorkedRole) => {
+    const step = WORKED[role];
+    const kept = { base: new Set<WorkedFrom>(), readable: new Set<WorkedFrom>() };
+    reads?.set(role, kept);
+    const door =
+      (allowed: readonly WorkedFrom[], into: Set<WorkedFrom>, what: string) =>
+      (from: WorkedFrom) => {
+        if (!allowed.includes(from)) throw new Error(`${role} reads ${from}, not stated ${what}`);
+        into.add(from);
+        return made[from];
+      };
+    return step.make(
+      door(step.base(shape), kept.base, "as made from"),
+      door(step.readable(shape), kept.readable, "as read on"),
+      shape,
+    );
+  };
+  // Muted is worked out from this Text, so it comes first.
+  made.text = work("text");
   return {
-    sidebar: mix(canvas, dark ? "#000000" : seeds.accent, dark ? 0.24 : 0.065),
-    raised,
-    text,
-    muted: softenedOn(canvas, text, dark ? 5.082 : 4.705),
-    message: seeds.accent,
-    second: seeds.accent,
-    warning: "#fe9a00",
-    error: dark ? "#fb414a" : "#fb2c36",
+    sidebar: work("sidebar"),
+    raised: work("raised"),
+    text: made.text,
+    muted: work("muted"),
+    message: work("message"),
+    second: work("second"),
+    warning: work("warning"),
+    error: work("error"),
     ...seeds,
   };
 }
