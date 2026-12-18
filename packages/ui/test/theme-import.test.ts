@@ -6,6 +6,7 @@ import { defaults, readThemeFile, themeFileText } from "../src/appearance/theme-
 import {
   codeRows,
   fileKind,
+  NEITHER_LINE,
   importDraft,
   pair,
   readFile,
@@ -30,31 +31,86 @@ const read = (file: string, text: string): ReadFile => {
 };
 
 describe("#3487: which reader reads a file", () => {
-  it("is decided before anything is read: a Clawtrate file by its version, anything else as VS Code's", () => {
+  it("is decided before anything is read: Clawtrate's by its version, VS Code's by its own keys", () => {
     const iris = THEMES.find((theme) => theme.id === "iris")!;
     expect(fileKind(themeFileText({ ...iris, saved: true }, "dark"))).toBe("clawtrate");
     expect(fileKind('{"version": 1, "photo": "x", "colors": {}}')).toBe("clawtrate");
+    // Each marker alone makes a file VS Code's; comments and trailing commas are allowed.
     for (const text of [
+      '{"tokenColors": []}',
+      '{"tokenColors": "./syntax.tmTheme"}',
+      '{"semanticTokenColors": {}}',
+      '{"semanticHighlighting": true}',
+      '{"colors": {"editor.background": "#101318"}}',
+      '// a theme\n{"name": "Tide", "colors": {"editor.background": "#101318",},}',
       vscode("Harbour", "dark", "#101318"),
-      '// comment\n{"version": 1}',
-      '{"version": 1,}',
-      '{"version": 2, "colors": {}}',
-      '{"version": "1"}',
-      "[1]",
-      "",
-      "not json",
     ])
       expect(fileKind(text), text).toBe("vscode");
   });
 
-  it("a file that fails as VS Code's says the reader's sentence and is never read another way", () => {
-    for (const text of ["", "[1]", "{}", '{"version": 2, "colors": {"background": "#000000"}}']) {
-      const result = readFile("x.json", text);
-      expect(result).toMatchObject({ file: "x.json" });
-      expect("line" in result && result.line).toMatch(
-        /^(That isn't a VS Code color theme file\.|This theme file has no colors Clawtrate can use\.)$/,
-      );
+  it("anything else is neither, broken text included", () => {
+    const iris = THEMES.find((theme) => theme.id === "iris")!;
+    const { version: _version, ...unversioned } = JSON.parse(
+      themeFileText({ ...iris, saved: true }, "dark"),
+    );
+    const packageFile = JSON.stringify({
+      name: "harbour-theme",
+      version: "1.0.0",
+      contributes: { themes: [{ label: "Harbour", uiTheme: "vs-dark", path: "./harbour.json" }] },
+    });
+    for (const text of [
+      "",
+      "not json",
+      '{"colors": {',
+      "{}",
+      "[1, 2]",
+      '"text"',
+      packageFile,
+      JSON.stringify(unversioned),
+      '{"version": 2, "colors": {"background": "#000000"}}',
+      '{"version": "1", "colors": {"background": "#000000"}}',
+      '{"colors": {"background": "#000000"}}',
+    ]) {
+      expect(fileKind(text), text).toBe("neither");
+      expect(readFile("x.json", text), text).toEqual({ file: "x.json", line: NEITHER_LINE });
     }
+    expect(NEITHER_LINE).toBe("That isn't a Clawtrate or VS Code theme file.");
+  });
+
+  it("a VS Code file the reader can't use says the reader's sentence, and the limits come first", () => {
+    expect(readFile("bad.json", '{"colors": {"editor.background": "red"}}')).toEqual({
+      file: "bad.json",
+      line: "That isn't a VS Code color theme file.",
+    });
+    expect(
+      readFile("empty.json", '{"tokenColors": [], "colors": {"editorCursor.foreground": "#fff"}}'),
+    ).toEqual({
+      file: "empty.json",
+      line: "This theme file has no colors Clawtrate can use.",
+    });
+    const deep = `{"x": ${"[".repeat(20)}${"]".repeat(20)}}`;
+    const large = `{"tokenColors": []${" ".repeat(256 * 1024)}}`;
+    for (const text of [deep, large]) {
+      expect(fileKind(text)).toBe("neither");
+      expect(readFile("big.json", text)).toEqual({
+        file: "big.json",
+        line: "This theme file is too large or too complex to read.",
+      });
+    }
+    expect(
+      readFile(
+        "twice.json",
+        '{"colors": {"editor.background": "#101010", "editor.background": "#202020"}}',
+      ),
+    ).toEqual({
+      file: "twice.json",
+      line: "This theme file gives the same setting two different values.",
+    });
+    // A file VS Code's in every way still reads.
+    expect(readFile("ok.json", vscode("Harbour", "dark", "#101318"))).toMatchObject({
+      file: "ok.json",
+      theme: { ok: true, name: "Harbour" },
+    });
   });
 });
 

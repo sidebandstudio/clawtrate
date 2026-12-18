@@ -5,7 +5,13 @@
 import { paletteFrom, type Mode } from "./colour.ts";
 import { defaults } from "./theme-file.ts";
 import { readOverrides, type ThemePalette, type TokenName } from "./theme-overrides.ts";
-import { readVscodeTheme, type CodeColors, type VscodeTheme } from "./vscode-theme.ts";
+import {
+  parseThemeText,
+  readVscodeTheme,
+  VSCODE_THEME_LINES,
+  type CodeColors,
+  type VscodeTheme,
+} from "./vscode-theme.ts";
 
 /** A file's code colors as the theme's five Code rows: each group is the row of its own name. */
 export function codeRows(code: CodeColors): Partial<Record<TokenName, string>> {
@@ -23,8 +29,21 @@ function withCode(palette: ThemePalette, code: CodeColors): ThemePalette {
   return tokens ? { ...roles, tokens } : roles;
 }
 
-/** A Clawtrate theme file says `"version": 1` at its top; anything else is read as VS Code's. */
-export function fileKind(text: string): "clawtrate" | "vscode" {
+/** What a file that is neither a Clawtrate nor a VS Code theme file says. */
+export const NEITHER_LINE = "That isn't a Clawtrate or VS Code theme file.";
+
+/** Keys at a file's top that only a VS Code color theme has. */
+const VSCODE_KEYS = ["tokenColors", "semanticTokenColors", "semanticHighlighting"] as const;
+
+/**
+ * Which reader reads a file, decided before either reads it:
+ * - `clawtrate`: strict JSON whose top says `"version": 1`, read as it always has been;
+ * - `vscode`: JSON with comments and trailing commas allowed (`parseThemeText`), whose top has a key
+ *   only a VS Code color theme has, or a `colors` object with a dotted VS Code color name such as
+ *   `editor.background` (a Clawtrate file's colors are plain words);
+ * - `neither`: everything else, text that isn't JSON included.
+ */
+export function fileKind(text: string): "clawtrate" | "vscode" | "neither" {
   try {
     const file: unknown = JSON.parse(text);
     if (file && typeof file === "object" && !Array.isArray(file))
@@ -32,14 +51,28 @@ export function fileKind(text: string): "clawtrate" | "vscode" {
   } catch {
     // Comments and trailing commas are VS Code's, not ours.
   }
-  return "vscode";
+  const parsed = parseThemeText(text);
+  if (!parsed.ok || !(parsed.value instanceof Map)) return "neither";
+  const top = parsed.value;
+  if (VSCODE_KEYS.some((key) => top.has(key))) return "vscode";
+  const colors = top.get("colors");
+  return colors instanceof Map && [...colors.keys()].some((key) => key.includes("."))
+    ? "vscode"
+    : "neither";
 }
 
 /** One VS Code file, read. */
 export type ReadFile = { file: string; theme: Extract<VscodeTheme, { ok: true }> };
 
-/** A VS Code file read, or the reader's own sentence for why not. */
+/**
+ * A VS Code file read, or the sentence for why not. The size and complexity limits come first, with
+ * the reader's own sentence, as do keys that disagree; a file that is no VS Code theme says so; a
+ * VS Code file the reader can't use says the reader's sentence.
+ */
 export function readFile(file: string, text: string): ReadFile | { file: string; line: string } {
+  const parsed = parseThemeText(text);
+  if (!parsed.ok && parsed.line !== VSCODE_THEME_LINES.notTheme) return { file, line: parsed.line };
+  if (fileKind(text) !== "vscode") return { file, line: NEITHER_LINE };
   const theme = readVscodeTheme(text);
   return theme.ok ? { file, theme } : { file, line: theme.line };
 }

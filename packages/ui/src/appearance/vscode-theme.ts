@@ -151,7 +151,8 @@ class Numeral {
   }
 }
 
-type Json = string | Numeral | boolean | null | Json[] | Map<string, Json>;
+/** A parsed value: objects as maps, so no key reaches a prototype. */
+export type Json = string | Numeral | boolean | null | Json[] | Map<string, Json>;
 
 /** Two parsed values the same. */
 function same(a: Json, b: Json): boolean {
@@ -401,11 +402,29 @@ function readableCode(color: string, painted: Record<string, string>, mode: Mode
     : undefined;
 }
 
+/** Whether the text is over the size limit, checked before anything else. */
+// A text never has fewer bytes than characters, so one with too many characters is refused before
+// it is measured in bytes.
+const tooLarge = (text: string) =>
+  text.length > FILE_LIMIT || new TextEncoder().encode(text).length > FILE_LIMIT;
+
+/**
+ * The text parsed as the reader parses it, comments and trailing commas allowed, within the same
+ * limits; or the reader's own sentence for why it can't be. Never throws.
+ */
+export function parseThemeText(
+  text: string,
+): { ok: true; value: Json } | { ok: false; line: string } {
+  try {
+    if (tooLarge(text)) return { ok: false, line: VSCODE_THEME_LINES.tooComplex };
+    return { ok: true, value: parse(text) };
+  } catch (error) {
+    return { ok: false, line: error instanceof Refused ? error.line : VSCODE_THEME_LINES.notTheme };
+  }
+}
+
 function read(text: string): VscodeTheme {
-  // A text never has fewer bytes than characters, so one with too many characters is refused
-  // before it is measured in bytes.
-  if (text.length > FILE_LIMIT || new TextEncoder().encode(text).length > FILE_LIMIT)
-    return { ok: false, line: VSCODE_THEME_LINES.tooComplex };
+  if (tooLarge(text)) return { ok: false, line: VSCODE_THEME_LINES.tooComplex };
   const root = parse(text);
   if (!isMap(root)) return { ok: false, line: VSCODE_THEME_LINES.notTheme };
   const colors = root.get("colors");
