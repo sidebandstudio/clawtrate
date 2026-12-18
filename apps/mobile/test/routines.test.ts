@@ -835,9 +835,12 @@ it("F-252: a switch's answer from before a reconnect is neither shown nor read o
 
 it("F-351: a start still waiting on the connection before a reconnect doesn't hold Run now", async () => {
   const state = fixture(true);
+  const first = deferred<unknown>();
   send.mockImplementation((command) =>
     command.type === "runRoutineNow" ? new Promise(() => {}) : Promise.resolve(EMPTY),
   );
+  send.mockImplementationOnce(() => Promise.resolve(EMPTY));
+  send.mockImplementationOnce(() => first.promise);
   await render(state);
   await act(async () => labels("Run now")[0]!.props.onPress({ nativeEvent: {} }));
   await render({
@@ -847,6 +850,9 @@ it("F-351: a start still waiting on the connection before a reconnect doesn't ho
   });
   await act(async () => labels("Run now")[0]!.props.onPress({ nativeEvent: {} }));
   expect(send.mock.calls.filter(([c]) => c.type === "runRoutineNow")).toHaveLength(2);
+  // The first start's late answer leaves the second one's Starting… alone.
+  await act(async () => first.resolve({ status: "already-running" }));
+  expect(labels("Starting…")).toHaveLength(1);
 });
 
 it("F-252: Active resumes through core and reads again after an unconfirmed answer", async () => {

@@ -992,7 +992,9 @@ function useRunNow(
     } catch (error) {
       result = { status: "unknown", error: error instanceof Error ? error.message : String(error) };
     }
-    if (sending.current === on) sending.current = null;
+    // A start on a newer connection holds Run now and its note; this answer is no longer asked for.
+    if (sending.current !== on) return;
+    sending.current = null;
     switch (result.status) {
       case "started":
         setNote({ status: "queued", lastRunAt: routine.lastRunAt });
