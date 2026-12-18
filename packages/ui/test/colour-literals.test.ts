@@ -56,6 +56,22 @@ describe("#3362: the table of a theme's colors", () => {
     for (const token of same) expect(fromWords(paintToken(token)!)).toBe("Same in every theme");
     expect(paintToken("--ring")).toBeUndefined();
   });
+
+  it("#3362: lists each group's colors together, in the editor's order, main buttons with the buttons", () => {
+    const order = PAINT_TOKENS.map((each) => each.group).filter(
+      (group, at, all) => all[at - 1] !== group,
+    );
+    expect(order).toEqual(PAINT_GROUPS);
+    expect(
+      PAINT_TOKENS.filter((each) => each.group === "Buttons").map((each) => each.name),
+    ).toEqual([
+      "Button",
+      "Button, hovered",
+      "Button outline",
+      "Main buttons",
+      "Text on main buttons",
+    ]);
+  });
 });
 
 describe("#3362: the color literals the stylesheets write", () => {
