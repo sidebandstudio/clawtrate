@@ -24,6 +24,7 @@ import {
   taskMenuItems,
   type ArchivedMenuItem,
 } from "../../../../packages/ui/src/task-menu.ts";
+import type { ChatMenuRow } from "./chat-menu.ts";
 
 /** What a listed task's sheet offers here, in the desktop's order. */
 export type HeldTaskAction =
@@ -103,27 +104,48 @@ export type TaskSheet = {
   disabledButtonIndices?: number[];
 };
 
+const TASK_SYMBOLS: Record<Exclude<HeldTaskAction, "pin" | "mark">, string> = {
+  beside: "rectangle.split.2x1",
+  rename: "pencil",
+  regenerate: "arrow.triangle.2.circlepath",
+  copy: "link",
+  archive: "archivebox",
+  delete: "trash",
+};
+
+const taskSymbol = (action: HeldTaskAction, task: Task, unread: boolean) =>
+  action === "pin"
+    ? task.pinned === true
+      ? "pin.slash"
+      : "pin"
+    : action === "mark"
+      ? unread
+        ? "message"
+        : "message.badge"
+      : TASK_SYMBOLS[action];
+
 /**
- * The system's sheet for a held task: its whole title, the choices and Cancel, Delete in the
- * destructive red. Where Archive is offered without a question, the line under the title says
+ * The system's context menu for a held task: its whole title, then the choices with their
+ * symbols, Delete destructive. Where Archive is offered without a question, the line under it says
  * what the desktop's menu says beside it: archiving ends anything running in the task.
  */
-export function taskSheet(
+export function taskMenu(
   task: Task,
   actions: HeldTaskAction[],
   unread: boolean,
   regenerating = false,
-): TaskSheet {
-  const says = actions.includes("archive") ? archiveSays(task) : null;
-  const destructive = actions.indexOf("delete");
-  const regenerate = actions.indexOf("regenerate");
+): { title: string; rows: ChatMenuRow[] } {
+  const note = archiveNote(task);
   return {
     title: task.title,
-    ...(says ? { message: says } : {}),
-    options: [...actions.map((action) => heldTaskWords(action, task, unread)), W.cancel],
-    cancelButtonIndex: actions.length,
-    ...(destructive >= 0 ? { destructiveButtonIndex: destructive } : {}),
-    ...(regenerating && regenerate >= 0 ? { disabledButtonIndices: [regenerate] } : {}),
+    rows: actions.map((action) => ({
+      id: `task:${action}`,
+      title: heldTaskWords(action, task, unread),
+      symbol: taskSymbol(action, task, unread),
+      ...(action === "archive" && note ? { subtitle: note } : {}),
+      ...(action === "delete" && { destructive: true as const }),
+      ...(action === "regenerate" && regenerating && { disabled: true as const }),
+    })),
   };
 }
 

@@ -1,6 +1,6 @@
 // "+" in the composer and the files chosen with it (conversation.md, section 15; F-284, F-285):
-// "+" opens the system's menu of Photos, Camera and Files, and what is chosen goes to the draft
-// the menu was opened for, whatever has changed since. The files sit above the bar, each with
+// "+" opens the system's menu of Photos, Camera and Files (#3417), and what is chosen goes to the
+// draft the menu was chosen in, whatever has changed since. The files sit above the bar, each with
 // its name and size, a small preview for a picture, and its Remove button; one over the
 // gateway's limit stays, on the danger fill, with the limit it is over, and the message's own
 // limit is a line under them (`presentation/attachments.ts`). Many of them scroll, a fifth of the
@@ -20,6 +20,7 @@ import {
   type ReactNode,
 } from "react";
 import { Image, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import type { MenuActions } from "../presentation/chat-menu.ts";
 import type { Picked } from "../host/pickers.ts";
 import {
   ATTACH_WORDS as W,
@@ -33,12 +34,16 @@ import {
   type ChipRow,
 } from "../presentation/attachments.ts";
 import { useRuntime } from "../runtime.ts";
-import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
-import { CloseIcon, FileIcon, PlusIcon } from "./icons.tsx";
+import { ChatMenuButton } from "./ChatMenuButton.tsx";
+import { CloseIcon, FileIcon } from "./icons.tsx";
 import { Txt } from "./ui.tsx";
 
-const MENU = [W.photos, W.camera, W.files, W.cancel] as const;
+const MENU = [
+  { what: "photos", title: W.photos, symbol: "photo.on.rectangle" },
+  { what: "camera", title: W.camera, symbol: "camera" },
+  { what: "files", title: W.files, symbol: "folder" },
+] as const;
 const PREVIEW = 32;
 
 /** A draft's chosen files against the gateway's limits, "+" for more, and images pasted. */
@@ -54,13 +59,6 @@ export function useAttach(
   // The line a pick left, for the draft it was made for.
   const [said, setSaid] = useState<{ draft: string; line: string } | null>(null);
   const view = attachedView(chips, { ...message, taskKey: message.taskKey ?? "" }, limits);
-  // The owner of "+"'s sheet, one of the app's (`system-sheet.ts`): leaving the chat puts it away,
-  // and no other screen's sheet closes it.
-  const owner = useRef({});
-  useEffect(() => {
-    const mine = owner.current;
-    return () => dismissSheet(mine);
-  }, []);
   // The file limit as it is now, for a pick that comes back to this draft.
   const latest = useRef({ draft, most: view.most });
   useLayoutEffect(() => {
@@ -77,27 +75,26 @@ export function useAttach(
   }, [pasting, pickers, attached]);
 
   const choose = async (
-    index: number,
+    item: (typeof MENU)[number],
     to: string,
     room: number,
     since: { generation: number; most: number },
   ) => {
-    const pick: Record<number, () => Promise<Picked>> = {
-      0: () => pickers.photos(room),
-      1: () => pickers.camera(),
-      2: () => pickers.files(),
+    const pick: Record<(typeof MENU)[number]["what"], () => Promise<Picked>> = {
+      photos: () => pickers.photos(room),
+      camera: () => pickers.camera(),
+      files: () => pickers.files(),
     };
-    if (!pick[index]) return;
     setSaid(null);
     try {
-      const picked = await pick[index]();
+      const picked = await pick[item.what]();
       if (picked.status === "camera-off") setSaid({ draft: to, line: W.cameraOff });
       if (picked.status === "no-camera") setSaid({ draft: to, line: W.noCamera });
       const now = latest.current.draft === to ? { ...since, most: latest.current.most } : since;
       const cut = picked.status === "picked" ? attached.add(to, picked.files, now) : 0;
       if (cut > 0) setSaid({ draft: to, line: notAdded(cut, now.most) });
     } catch {
-      setSaid({ draft: to, line: couldNotOpen(MENU[index]!) });
+      setSaid({ draft: to, line: couldNotOpen(item.title) });
     }
   };
 
@@ -109,42 +106,43 @@ export function useAttach(
     chips,
     count: chips.length,
     line: said?.draft === draft ? said.line : null,
-    open: () => {
-      // Chosen files go to the draft shown now, even if another is shown by the time they come.
-      const to = draft;
-      const room = view.room;
-      const since = { generation: attached.generation(), most: view.most };
-      showSheet(
-        owner.current,
-        { options: [...MENU], cancelButtonIndex: MENU.indexOf(W.cancel) },
-        (index) => void choose(index, to, room, since),
-      );
-    },
+    /** "+"'s menu; `chosen` hears a choice before its picker opens. */
+    menu: (chosen: () => void): MenuActions => ({
+      menu: {
+        offer: 0,
+        rows: MENU.map((item) => ({
+          id: `attach:${item.what}`,
+          title: item.title,
+          symbol: item.symbol,
+        })),
+      },
+      choose: ({ id }) => {
+        const item = MENU.find((each) => id === `attach:${each.what}`);
+        if (!item) return;
+        chosen();
+        // Chosen files go to the draft shown now, even if another is shown by the time they come.
+        void choose(item, draft, view.room, { generation: attached.generation(), most: view.most });
+      },
+    }),
     remove: (key: string) => attached.remove(draft, key),
   };
 }
 
-/** "+": the round button at the left of the bar, 40 points, its hit area 44. */
-export function AttachButton({ onPress }: { onPress: () => void }) {
+/** "+": the system's menu button at the left of the bar, 40 points drawn, its hit area 44. */
+export function AttachButton({ menu }: { menu: MenuActions }) {
   const { c } = useTheme();
+  const slop = (TOUCH.taskRow - TOUCH.roundButton) / 2;
   return (
-    <Pressable
-      testID="attach"
-      accessibilityRole="button"
-      accessibilityLabel={W.attach}
-      hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
-      onPress={() => onPress()}
-      style={({ pressed }) => ({
-        width: TOUCH.roundButton,
-        height: TOUCH.roundButton,
-        borderRadius: TOUCH.roundButton / 2,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: pressed ? c["bg-selected"] : "transparent",
-      })}
-    >
-      <PlusIcon color={c["text-muted"]} size={18} />
-    </Pressable>
+    <ChatMenuButton
+      symbol="plus"
+      buttonId="attach"
+      buttonLabel={W.attach}
+      menu={menu.menu}
+      tint={c["text-muted"]}
+      focus={false}
+      onChoose={({ nativeEvent }) => menu.choose(nativeEvent)}
+      style={{ width: TOUCH.taskRow, height: TOUCH.taskRow, margin: -slop }}
+    />
   );
 }
 

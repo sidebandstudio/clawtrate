@@ -6,6 +6,7 @@ import "./row-gestures.ts";
 import { readBotFile, writeBotFile, type Bot, type BotFile } from "@clawtrate/core";
 import { createElement, Fragment, useState, type ComponentProps } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { heldMenu } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bot } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
@@ -202,15 +203,7 @@ const redraw = (chat: EngineChat) =>
 
 /** Hold Otto's row and choose `word` on the sheet it opens. */
 async function choose(renderer: ReactTestRenderer, word: string) {
-  await act(async () => {
-    const row = one(renderer, "bot-otto");
-    row.props.onPressIn({ nativeEvent: {} });
-    row.props.onLongPress({ nativeEvent: {} });
-  });
-  const sheet = native.sheets.at(-1)!;
-  const index = sheet.options.options.indexOf(word);
-  expect(sheet.options.options, word).toContain(word);
-  await act(async () => sheet.choose(index));
+  await heldMenu(one(renderer, "bot-otto"))!.choose(word);
 }
 
 const named = (chat: EngineChat, name: string) =>
