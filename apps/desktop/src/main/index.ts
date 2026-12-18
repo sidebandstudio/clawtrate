@@ -62,6 +62,7 @@ import { join } from "node:path";
 import { WebSocket } from "ws";
 import { pathToFileURL } from "node:url";
 import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
+import { watchLowPower } from "./low-power.ts";
 import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
@@ -868,6 +869,17 @@ async function main(): Promise<void> {
       if (window && !window.isDestroyed())
         window.webContents.send("clawtrate:thermal", details.state);
     });
+  // Whether the Mac is in Low Power Mode, for the same hold (#3406): read from `pmset -g` at start
+  // and on each power-state change macOS posts, never polled. Only on or off crosses.
+  let lowPower = false;
+  watchLowPower(
+    (on) => {
+      lowPower = on;
+      if (window && !window.isDestroyed()) window.webContents.send("clawtrate:low-power", on);
+    },
+    { notifications: systemPreferences },
+  );
+  ipcMain.handle("clawtrate:low-power:get", (event) => fromAppPage(event) && lowPower);
   ipcMain.on("clawtrate:badge", (_event, raw: unknown) => {
     const count = parseBadgeCount(raw);
     if (count === null) return;
