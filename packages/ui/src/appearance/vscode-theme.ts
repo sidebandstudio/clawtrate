@@ -451,9 +451,9 @@ function read(text: string): VscodeTheme {
   // High contrast names its side as plainly as the other two.
   const type = root.get("type");
   const declared =
-    type === "light" || type === "hcLight"
+    type === "light" || type === "hcLight" || type === "hc-light"
       ? "light"
-      : type === "dark" || type === "hcDark"
+      : type === "dark" || type === "hcDark" || type === "hc-black"
         ? "dark"
         : undefined;
   const background = given.get("canvas");
