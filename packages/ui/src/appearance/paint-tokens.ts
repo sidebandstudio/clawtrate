@@ -1,13 +1,15 @@
 // Every color a theme sets: the tokens `themeTokens` (paint.ts) gives a value, each with the name a
-// person reads, the group it is shown in, and the palette roles it is worked out from on the side
-// being shown: the appearance and the message style in use. A token no role moves on that side
-// says "Same in every theme". Whether a value has an opacity is the value's own: the editor shows
-// one as a color and an opacity, never as eight-digit hex. Tests hold this table to exactly
-// `themeTokens`' keys, and each line to what changing one palette role at a time changes in
-// `themeTokens` (colour-literals.test.ts). Words a person reads say "color".
+// person reads and the group it is shown in. Where each comes from is read from what paint.ts and
+// `paletteFrom` (colour.ts) state each color is made from, for the side shown (the appearance and
+// the message style in use) and the theme shown: `sourceLine`. The surfaces a color is only checked
+// against for readability are kept apart, in `readableList`, and not said. Whether a value has an
+// opacity is the value's own: the editor shows one as a color and an opacity, never as eight-digit
+// hex. Words a person reads say "color".
 
-import type { Mode, Palette } from "./colour.ts";
-import type { Bubbles } from "./paint.ts";
+import { paletteFrom, workedFrom, type Mode, type Palette, type WorkedRole } from "./colour.ts";
+import { paintInputs, type PaintRole, type PaintSide } from "./paint.ts";
+
+export type { PaintRole, PaintSide } from "./paint.ts";
 
 export type PaintGroup =
   | "Surfaces"
@@ -21,38 +23,12 @@ export type PaintGroup =
   | "Charts"
   | "Shadows";
 
-/** The palette roles a token is worked out from (`Palette`, colour.ts). */
-export type PaintRole = Exclude<keyof Palette, "second">;
-
-/** The side being shown: the appearance, and the style of your messages (`themeTokens`). */
-export type PaintSide = { mode: Mode; bubbles: Bubbles };
-
 export type PaintToken = {
   /** The custom property the app paints with. */
   token: `--${string}`;
   /** The name a person reads. */
   name: string;
   group: PaintGroup;
-  /** The palette roles its value is worked out from; none when no role moves it. */
-  from: readonly PaintRole[];
-  /**
-   * Where one side differs: in one appearance, or with your messages in the neutral style. The
-   * neutral style is read first.
-   */
-  on?: Partial<Record<Mode | "neutral", readonly PaintRole[]>>;
-};
-
-/** Each palette role as a person reads it, in "From Background". */
-export const ROLE_NAMES: Readonly<Record<PaintRole, string>> = {
-  canvas: "Background",
-  sidebar: "Sidebar",
-  raised: "Raised",
-  text: "Text",
-  muted: "Muted",
-  accent: "Accent",
-  message: "Your messages",
-  warning: "Warning",
-  error: "Error",
 };
 
 /** The groups in the order the editor shows them. */
@@ -69,89 +45,51 @@ export const PAINT_GROUPS: readonly PaintGroup[] = [
   "Shadows",
 ];
 
-const same = { from: [] } as const;
-
 /** The table, by group, in the order the editor shows it. */
 export const PAINT_TOKENS: readonly PaintToken[] = [
-  { token: "--bg", name: "Background", group: "Surfaces", from: ["canvas"] },
-  { token: "--bg-pane", name: "Chat and side panel", group: "Surfaces", from: ["canvas"] },
-  { token: "--bg-rail", name: "Sidebar", group: "Surfaces", from: ["sidebar"] },
-  { token: "--bg-raised", name: "Cards and menus", group: "Surfaces", from: ["canvas", "raised"] },
-  { token: "--bg-bubble", name: "Bot messages", group: "Surfaces", from: ["canvas"] },
-  { token: "--bg-inset", name: "Fields", group: "Surfaces", from: ["canvas"] },
-  { token: "--bg-code", name: "Code", group: "Surfaces", ...same },
-  { token: "--bg-hover", name: "Hover", group: "Surfaces", ...same },
-  { token: "--bg-selected", name: "Selected", group: "Surfaces", ...same },
-  { token: "--bg-scrim", name: "Backdrop", group: "Surfaces", from: ["text"] },
-  { token: "--text", name: "Text", group: "Text", from: ["text"] },
-  { token: "--text-muted", name: "Muted text", group: "Text", from: ["muted"] },
-  { token: "--text-faint", name: "Faint text", group: "Text", from: ["muted"] },
-  { token: "--accent", name: "Accent", group: "Accent", from: ["accent"] },
-  { token: "--accent-strong", name: "Accent, pressed", group: "Accent", from: ["accent"] },
-  { token: "--accent-soft", name: "Accent tint", group: "Accent", from: ["accent"] },
-  { token: "--accent-line", name: "Accent border", group: "Accent", from: ["accent"] },
-  { token: "--accent-on", name: "Text on accent", group: "Accent", from: ["accent", "canvas"] },
-  {
-    token: "--bubble-user",
-    name: "Your messages",
-    group: "Your messages",
-    // The accent when the message color is too near the background; the text in the neutral style.
-    from: ["message", "accent"],
-    on: { neutral: ["text"] },
-  },
-  {
-    token: "--bubble-user-text",
-    name: "Text in your messages",
-    group: "Your messages",
-    from: ["message"],
-    on: { neutral: ["canvas"] },
-  },
-  { token: "--border", name: "Border", group: "Lines", ...same },
-  { token: "--border-strong", name: "Strong border", group: "Lines", ...same },
-  { token: "--button-fill", name: "Button", group: "Buttons", from: ["canvas", "text"] },
-  {
-    token: "--button-fill-hover",
-    name: "Button, hovered",
-    group: "Buttons",
-    from: ["canvas", "text"],
-  },
-  { token: "--button-line", name: "Button outline", group: "Buttons", ...same },
-  { token: "--bg-inverse", name: "Main buttons", group: "Buttons", from: ["text"] },
-  {
-    token: "--text-inverse",
-    name: "Text on main buttons",
-    group: "Buttons",
-    from: ["canvas"],
-  },
-  { token: "--warn", name: "Needs you", group: "Status", from: ["warning"] },
-  { token: "--warn-soft", name: "Needs you tint", group: "Status", from: ["warning"] },
-  { token: "--warn-line", name: "Needs you border", group: "Status", from: ["warning"] },
-  { token: "--danger", name: "Error", group: "Status", from: ["error"] },
-  { token: "--danger-soft", name: "Error tint", group: "Status", from: ["error"] },
-  { token: "--danger-line", name: "Error border", group: "Status", from: ["error"] },
-  { token: "--diff-add", name: "Added lines", group: "Changes", from: ["accent"] },
-  { token: "--diff-del", name: "Removed lines", group: "Changes", from: ["error"] },
-  // Each chart series keeps its hue in every theme, made readable on the background.
+  { token: "--bg", name: "Background", group: "Surfaces" },
+  { token: "--bg-pane", name: "Chat and side panel", group: "Surfaces" },
+  { token: "--bg-rail", name: "Sidebar", group: "Surfaces" },
+  { token: "--bg-raised", name: "Cards and menus", group: "Surfaces" },
+  { token: "--bg-bubble", name: "Bot messages", group: "Surfaces" },
+  { token: "--bg-inset", name: "Fields", group: "Surfaces" },
+  { token: "--bg-code", name: "Code", group: "Surfaces" },
+  { token: "--bg-hover", name: "Hover", group: "Surfaces" },
+  { token: "--bg-selected", name: "Selected", group: "Surfaces" },
+  { token: "--bg-scrim", name: "Backdrop", group: "Surfaces" },
+  { token: "--text", name: "Text", group: "Text" },
+  { token: "--text-muted", name: "Muted text", group: "Text" },
+  { token: "--text-faint", name: "Faint text", group: "Text" },
+  { token: "--accent", name: "Accent", group: "Accent" },
+  { token: "--accent-strong", name: "Accent, pressed", group: "Accent" },
+  { token: "--accent-soft", name: "Accent tint", group: "Accent" },
+  { token: "--accent-line", name: "Accent border", group: "Accent" },
+  { token: "--accent-on", name: "Text on accent", group: "Accent" },
+  { token: "--bubble-user", name: "Your messages", group: "Your messages" },
+  { token: "--bubble-user-text", name: "Text in your messages", group: "Your messages" },
+  { token: "--border", name: "Border", group: "Lines" },
+  { token: "--border-strong", name: "Strong border", group: "Lines" },
+  { token: "--button-fill", name: "Button", group: "Buttons" },
+  { token: "--button-fill-hover", name: "Button, hovered", group: "Buttons" },
+  { token: "--button-line", name: "Button outline", group: "Buttons" },
+  { token: "--bg-inverse", name: "Main buttons", group: "Buttons" },
+  { token: "--text-inverse", name: "Text on main buttons", group: "Buttons" },
+  { token: "--warn", name: "Needs you", group: "Status" },
+  { token: "--warn-soft", name: "Needs you tint", group: "Status" },
+  { token: "--warn-line", name: "Needs you border", group: "Status" },
+  { token: "--danger", name: "Error", group: "Status" },
+  { token: "--danger-soft", name: "Error tint", group: "Status" },
+  { token: "--danger-line", name: "Error border", group: "Status" },
+  { token: "--diff-add", name: "Added lines", group: "Changes" },
+  { token: "--diff-del", name: "Removed lines", group: "Changes" },
   ...[1, 2, 3, 4, 5, 6, 7, 8].map((n): PaintToken => ({
     token: `--chart-${n}`,
     name: `Chart ${n}`,
     group: "Charts",
-    from: ["canvas"],
   })),
-  // In light, mixed from the text so a shadow keeps its hue; black in dark.
-  ...(
-    [
-      ["--shadow-button", "Button shadow"],
-      ["--shadow-raised", "Card shadow"],
-      ["--shadow-pop", "Menu shadow"],
-    ] as const
-  ).map(([token, name]): PaintToken => ({
-    token,
-    name,
-    group: "Shadows",
-    from: ["text"],
-    on: { dark: [] },
-  })),
+  { token: "--shadow-button", name: "Button shadow", group: "Shadows" },
+  { token: "--shadow-raised", name: "Card shadow", group: "Shadows" },
+  { token: "--shadow-pop", name: "Menu shadow", group: "Shadows" },
 ];
 
 const BY_TOKEN = new Map(PAINT_TOKENS.map((each) => [each.token, each]));
@@ -160,18 +98,81 @@ const BY_TOKEN = new Map(PAINT_TOKENS.map((each) => [each.token, each]));
 export const paintToken = (token: string): PaintToken | undefined =>
   BY_TOKEN.get(token as `--${string}`);
 
-/** The palette roles a token is worked out from on `side`. */
-export const rolesOn = (token: PaintToken, side: PaintSide): readonly PaintRole[] =>
-  (side.bubbles === "neutral" ? token.on?.neutral : undefined) ??
-  token.on?.[side.mode] ??
-  token.from;
+/** The row each of a theme's stored colors shows as. */
+const STORED: Readonly<Record<PaintRole, `--${string}`>> = {
+  canvas: "--bg",
+  sidebar: "--bg-rail",
+  raised: "--bg-raised",
+  text: "--text",
+  muted: "--text-muted",
+  accent: "--accent",
+  message: "--bubble-user",
+  warning: "--warn",
+  error: "--danger",
+};
+
+/** The stored color a row shows on `side`; undefined for a row made from others. */
+function storedRole(token: PaintToken, side: PaintSide): PaintRole | undefined {
+  // In the neutral style your messages are the text color, not the stored message color.
+  if (token.token === "--bubble-user" && side.bubbles === "neutral") return undefined;
+  return (Object.keys(STORED) as PaintRole[]).find((role) => STORED[role] === token.token);
+}
+
+/** The palette a theme's base colors, Background and Accent, give: everything else worked out. */
+export const workedOut = (mode: Mode, stored: Palette): Palette =>
+  paletteFrom(mode, { canvas: stored.canvas, accent: stored.accent });
+
+/** Whether the theme carries its own `role`, not the one its base colors give. */
+export const setByTheme = (role: WorkedRole, stored: Palette, mode: Mode): boolean =>
+  stored[role] !== workedOut(mode, stored)[role];
 
 /**
- * Where a token's value comes from on `side`, as a person reads it: "From Background", "Same in
- * every theme".
+ * The stored colors a worked-out `role` is made from. A worked-out Text it is made from is named
+ * while the theme's own Text is that Text; otherwise what that Text was made from is named.
  */
-export function fromWords(token: PaintToken, side: PaintSide): string {
-  const roles = rolesOn(token, side);
-  if (roles.length === 0) return "Same in every theme";
-  return `From ${roles.map((role) => ROLE_NAMES[role]).join(" and ")}`;
+function workedRows(role: WorkedRole, stored: Palette, mode: Mode): PaintRole[] {
+  return workedFrom(role, stored.canvas, stored.accent).base.flatMap((from) =>
+    from === "text" && setByTheme("text", stored, mode) ? workedRows("text", stored, mode) : [from],
+  );
 }
+
+/** Where a color comes from, for the side and the theme shown. */
+export type SourceLine =
+  /** Background and Accent: the colors everything else is worked out from. */
+  | { kind: "base" }
+  /** Made from these rows' colors. */
+  | { kind: "from"; rows: readonly PaintToken[] }
+  /** Made from nothing a theme sets. */
+  | { kind: "same" }
+  /** A stored color the theme carries its own value for. */
+  | { kind: "theme" };
+
+const WORDS = { base: "Base color", same: "Same in every theme", theme: "Set by this theme" };
+
+/**
+ * Where `token` comes from on `side`, for a theme whose stored colors are `stored`: as data, and as
+ * the words a person reads ("From Background and Text", "Set by this theme").
+ */
+export function sourceLine(
+  token: PaintToken,
+  side: PaintSide,
+  stored: Palette,
+): SourceLine & { words: string } {
+  const role = storedRole(token, side);
+  if (role === "canvas" || role === "accent") return { kind: "base", words: WORDS.base };
+  if (role !== undefined && setByTheme(role, stored, side.mode))
+    return { kind: "theme", words: WORDS.theme };
+  const roles = new Set(
+    role !== undefined ? workedRows(role, stored, side.mode) : paintInputs(token.token, side)!.base,
+  );
+  const rows = PAINT_TOKENS.filter((row) => [...roles].some((each) => STORED[each] === row.token));
+  if (rows.length === 0) return { kind: "same", words: WORDS.same };
+  return { kind: "from", rows, words: `From ${rows.map((row) => row.name).join(" and ")}` };
+}
+
+/**
+ * The stored colors of the surfaces `token`'s readability step checks it against on `side`. Kept
+ * for the checks; not said, since the editor says once that text stays readable.
+ */
+export const readableList = (token: PaintToken, side: PaintSide): readonly PaintRole[] =>
+  paintInputs(token.token, side)!.readable;
