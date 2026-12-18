@@ -1323,7 +1323,9 @@ describe("the menu closes, on the engine", () => {
     await focus(drawn);
     await typeAt(drawn, "@J");
     await waitFor(() => open(drawn));
-    await press(one(drawn, "attach"));
+    await act(async () =>
+      one(drawn, "attach").props.onChoose({ nativeEvent: { id: "attach:photos", offer: 0 } }),
+    );
     expect(open(drawn)).toBe(false);
     await typeAt(drawn, "@J");
     await waitFor(() => open(drawn));
