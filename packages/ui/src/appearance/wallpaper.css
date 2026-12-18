@@ -9,7 +9,8 @@
   pointer-events: none;
   z-index: -1;
 }
-.conversation-wallpaper :is(img, canvas) {
+.conversation-wallpaper :is(img, canvas),
+.conversation-wallpaper > .moving-video {
   position: absolute;
   inset: -9%;
   width: 118%;
@@ -20,11 +21,13 @@
   opacity: calc(var(--picture-strength) * 0.74);
 }
 @container wallpaper (width < 560px) {
-  .conversation-wallpaper :is(img, canvas) {
+  .conversation-wallpaper :is(img, canvas),
+  .conversation-wallpaper > .moving-video {
     opacity: calc(var(--picture-strength) * 0.47);
   }
 }
-.conversation:has(.transcript-inner[data-empty]) > .conversation-wallpaper :is(img, canvas) {
+.conversation:has(.transcript-inner[data-empty]) > .conversation-wallpaper :is(img, canvas),
+.conversation:has(.transcript-inner[data-empty]) > .conversation-wallpaper > .moving-video {
   inset: 0;
   width: 100%;
   height: 100%;
