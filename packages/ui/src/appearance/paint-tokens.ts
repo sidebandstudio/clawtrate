@@ -145,8 +145,8 @@ export type SourceLine =
   | { kind: "from"; rows: readonly PaintToken[] }
   /** Made from nothing a theme sets. */
   | { kind: "same" }
-  /** A stored color the theme carries its own value for. */
-  | { kind: "theme" };
+  /** A stored color, plus any other rows the painter always mixes into it. */
+  | { kind: "theme"; rows: readonly PaintToken[] };
 
 const WORDS = { base: "Base color", same: "Same in every theme", theme: "Set by this theme" };
 
@@ -161,12 +161,22 @@ export function sourceLine(
 ): SourceLine & { words: string } {
   const role = storedRole(token, side);
   if (role === "canvas" || role === "accent") return { kind: "base", words: WORDS.base };
-  if (role !== undefined && setByTheme(role, stored, side.mode))
-    return { kind: "theme", words: WORDS.theme };
-  const roles = new Set(
-    role !== undefined ? workedRows(role, stored, side.mode) : paintInputs(token.token, side)!.base,
-  );
-  const rows = PAINT_TOKENS.filter((row) => [...roles].some((each) => STORED[each] === row.token));
+  const base = paintInputs(token.token, side)!.base;
+  const own = role !== undefined && setByTheme(role, stored, side.mode);
+  // The theme supplies the role itself. Other inputs to its paint still count,
+  // such as the Background mixed into a theme's own Cards and menus.
+  const roles = own
+    ? base.filter((input) => input !== role)
+    : role !== undefined
+      ? workedRows(role, stored, side.mode)
+      : base;
+  const rows = PAINT_TOKENS.filter((row) => roles.some((each) => STORED[each] === row.token));
+  if (own)
+    return {
+      kind: "theme",
+      rows,
+      words: [WORDS.theme, ...rows.map((row) => row.name)].join(" + "),
+    };
   if (rows.length === 0) return { kind: "same", words: WORDS.same };
   return { kind: "from", rows, words: `From ${rows.map((row) => row.name).join(" + ")}` };
 }
