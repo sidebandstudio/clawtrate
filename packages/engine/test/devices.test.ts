@@ -184,7 +184,13 @@ describe("one-time codes", () => {
 });
 
 describe("device sessions", () => {
-  const macCalls = ["computer.set", "computer.settings", "computer.view", "computer.control"];
+  const macCalls = [
+    "computer.set",
+    "computer.settings",
+    "computer.view",
+    "computer.control",
+    "computer.input",
+  ];
 
   it("F-721 a paired device gets the same refusal when Mac access is unavailable", async () => {
     const { port, me } = await setUp();
@@ -233,6 +239,57 @@ describe("device sessions", () => {
     });
     expect(await peer.next()).toMatchObject({ ok: false, reason: "not allowed" });
   });
+  it("#3348: Mac access allows a paired manager to grant consent but only the Mac can settle a privacy card", async () => {
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    sendMessage(record, taskId, "start");
+    const turnId = record.snapshot(taskId).turns[0]!.id;
+    record.commit({ id: "begin", kind: "turn.begin", payload: { turnId }, at: 3000 });
+    const called: string[] = [];
+    const { port } = await serve(record, {
+      macComputer: true,
+      callers: Object.fromEntries(
+        macCalls.map((kind) => [
+          kind,
+          () => {
+            called.push(kind);
+            return { value: null };
+          },
+        ]),
+      ),
+    });
+    const me = await owner(port);
+    const { peer, frame } = await pair(port, (await makeCode(me)).code, { name: "Office" });
+    expect(frame).toMatchObject({ t: "welcome", scopes: DEVICE_SCOPES, macComputer: true });
+    for (const kind of macCalls) expect(await ask(peer, "call", kind)).toEqual({ value: null });
+    expect(called).toEqual(macCalls);
+    expect(await ask(peer, "call", "agent.sign-in")).toEqual({ refused: "not allowed" });
+    for (const computer of ["consent", "accessibility", "recording"]) {
+      record.commit({
+        id: computer,
+        kind: "turn.request",
+        at: 4000,
+        payload: {
+          turnId,
+          requestId: computer,
+          kind: "approval",
+          status: "open",
+          prompt: "Mac access",
+          action: { kind: "access", computer },
+          options: [{ id: "allow_once", label: "Allow for this task" }],
+        },
+      });
+      const payload = { turnId, requestId: computer, answer: { optionId: "allow_once" } };
+      peer.send({ t: "command", kind: "request.answer", id: `answer-${computer}`, payload });
+      if (computer === "consent") expect(await peer.next()).toMatchObject({ ok: true });
+      else {
+        expect(await peer.next()).toMatchObject({ ok: false, reason: "not allowed" });
+        me.send({ t: "command", kind: "request.answer", id: `owner-${computer}`, payload });
+        expect(await me.next()).toMatchObject({ ok: false, reason: "not allowed" });
+      }
+    }
+  });
+
   it("may install an agent but never start or stop its sign-in: that is the owner's", async () => {
     const calls: string[] = [];
     const answer = (kind: string) => () => {

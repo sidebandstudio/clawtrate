@@ -30,7 +30,7 @@ import {
   type RawContent,
 } from "./parts.tsx";
 import { settlingRaw } from "./raw.ts";
-import { engineMachine } from "../format.ts";
+import { availableMac, engineMachine } from "../format.ts";
 
 /**
  * A resolved card's fold, kept by the approval's id. The live drawing and the
@@ -232,6 +232,9 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
   };
 
   if (card.action?.computer) {
+    const mac = availableMac(env.connection);
+    const remote = !env.connection.scopes.includes("owner") ? mac : undefined;
+    const consent = card.action.computer === "consent";
     if (card.status !== "pending") {
       if (card.action.computer !== "consent") return null;
       return (
@@ -264,11 +267,18 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
         {...track}
       >
         <header className="request-head">
-          <h2 className="request-title" id={`${domId}-title`}>
-            {card.plugin?.title}
+          <h2 className="request-title mac-title" id={`${domId}-title`}>
+            {remote && consent
+              ? card.plugin?.title?.replace(/this Mac$/, () => remote)
+              : card.plugin?.title}
           </h2>
         </header>
-        {env.connection.scopes.includes("owner") && <ComputerActions card={card} />}
+        {remote && !consent && (
+          <p className="request-summary mac-away">
+            Use Screen Sharing if you’re away from {remote}.
+          </p>
+        )}
+        {mac && <ComputerActions card={card} remote={remote} />}
       </section>
     );
   }
@@ -326,7 +336,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
   );
 }
 
-function ComputerActions({ card }: { card: Approval }) {
+function ComputerActions({ card, remote }: { card: Approval; remote: string | undefined }) {
   const env = useCardEnv();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -360,7 +370,11 @@ function ComputerActions({ card }: { card: Approval }) {
           disabled={disabled}
           onClick={() => void send("allow-once")}
         >
-          {consent ? "Allow for this task" : "Open System Settings"}
+          {consent
+            ? "Allow for this task"
+            : remote
+              ? `Open Settings on ${remote}`
+              : "Open System Settings"}
         </button>
         {consent && (
           <button

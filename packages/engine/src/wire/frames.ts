@@ -1645,6 +1645,8 @@ export type ServerFrame =
        * once with Undo. An engine without it deletes for good, and an app confirms first.
        */
       routineRestore?: true;
+      /** A paired manager can watch this Mac and manage its computer use. */
+      macComputer?: true;
       protocol: number;
       engineId: string;
       startId: string;
