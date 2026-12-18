@@ -414,7 +414,7 @@ test("a reference keeps the local wallpaper until a new Yes discloses both actio
   await answer(page, { model: "gpt-image", route: "chatgpt", photo: await illustration(page) });
   await expect.poll(async () => (await saved()).wallpaper).not.toBe(before.wallpaper);
   expect((await saved()).id).toBe(before.id);
-  await card.getByTitle("Undo My wallpaper").click();
+  await card.getByRole("button", { name: "Undo theme edit", exact: true }).click();
   expect(await saved()).toEqual(before);
   await expect(no).toHaveAttribute("aria-pressed", "true");
 });

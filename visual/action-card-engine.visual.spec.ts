@@ -600,8 +600,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           const row = summary(id);
           await expect(row.getByRole("img", { name: "Clawtrate" })).toBeVisible();
           await expect(row.locator(".action-object")).toHaveText(label);
-          await expect(row).toHaveAccessibleName(new RegExp(`^${label} · Clawtrate(,|$)`));
+          // Its name is its status alone (#3376).
+          await expect(row).toHaveAccessibleName(`${label} · Clawtrate`);
         }
+        // What the failed call said is its description, read after the name.
+        await expect(summary("failed")).toHaveAccessibleDescription("Task not found.");
         await expect(summary("failed")).toHaveText("Couldn't read a task Task not found.");
         await expect(summary("stopped")).toHaveText("Stopped reading a task");
         const live = transcript(page).getByTestId("status-line");
@@ -675,7 +678,7 @@ test.describe("Calls the engine's record does not hold as its own", () => {
       await expect(summary(id)).not.toHaveAccessibleName(/Clawtrate|a task|a page/);
     }
     await expect(summary("own").getByRole("img", { name: "Clawtrate" })).toBeVisible();
-    await expect(summary("own")).toHaveAccessibleName(/^Read a task · Clawtrate, /);
+    await expect(summary("own")).toHaveAccessibleName("Read a task · Clawtrate");
   });
 });
 
@@ -840,8 +843,9 @@ for (const [size, theme] of [
       await expect(now.locator(".action-now-name")).toHaveText("Tide tables");
       const read = panel.locator('details.card.action[data-call="read"]');
       await expect(read.locator(":scope > summary")).toHaveAccessibleName(
-        /^Read task “Harbour notes” · Clawtrate, /,
+        "Read task “Harbour notes” · Clawtrate",
       );
+      await expect(read.locator(":scope > summary")).toHaveAccessibleDescription(/\S/);
       await expect(read).not.toHaveAttribute("open", "");
       await shot(page, `engine-tool-row-opened-${theme}-${size.name}.png`);
       // One press further, the action's full body.
@@ -882,11 +886,12 @@ for (const [size, theme] of [
       const cards = fold.locator("details.card.action");
       await expect(cards).toHaveCount(2);
       await expect(cards.nth(0).locator(":scope > summary")).toHaveAccessibleName(
-        /^Read task “Harbour notes” · Clawtrate, /,
+        "Read task “Harbour notes” · Clawtrate",
       );
       await expect(cards.nth(1).locator(":scope > summary")).toHaveAccessibleName(
-        /^Rendered “Tide tables” · Clawtrate, /,
+        "Rendered “Tide tables” · Clawtrate",
       );
+      await expect(cards.nth(1).locator(":scope > summary")).toHaveAccessibleDescription(/\S/);
       // Each folded action keeps its own press.
       await cards.nth(1).locator(":scope > summary").click();
       await expect(cards.nth(1)).toHaveAttribute("open", "");
