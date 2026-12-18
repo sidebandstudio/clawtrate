@@ -1009,7 +1009,9 @@ const TranscriptView = memo(function TranscriptView({
   }, [pinAt]);
   const wholeReads = useWholeReads(task.key, transcript.sessionId, holdPlace);
 
+  const [jumps, setJumps] = useState(0);
   const jumpToLatest = useCallback(() => {
+    setJumps((count) => count + 1);
     following.current = true;
     toEnd();
     setAtEnd(true);
@@ -1248,6 +1250,7 @@ const TranscriptView = memo(function TranscriptView({
                 loadingEarlier={loadingEarlier}
                 askEarlier={askEarlier}
                 onOpen={drawWhole}
+                jumps={jumps}
               >
                 {visible}
                 <BudgetLine bot={bot} />
