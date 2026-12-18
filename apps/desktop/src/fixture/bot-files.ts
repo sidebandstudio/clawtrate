@@ -91,8 +91,9 @@ import { chartPicture, crewMark } from "./files.ts";
 // without.
 // `artifact-word-frames` instead adds an answer with Word documents that draw headers and footers:
 // the four-page essay with a running head and a page number, with and without where Word last broke
-// its pages; a letter whose first page has its own; a booklet whose even pages have their own; and a
-// notice with a picture in its header and a text box the preview doesn't draw.
+// its pages, and again with "Page n of m" in its footer; a letter whose first page has its own, its
+// letterhead in a heading style; a booklet whose even pages have their own; and a notice with a
+// picture in its header and a text box the preview doesn't draw.
 // `artifact-compare-long` instead adds two one-line logs at the comparison's bound (F-638).
 // `artifact-compare` instead adds answers with the same-named notes three times, a packing list
 // and a long camp log (`bot-compare.ts`), for "Compare with…" in the reader (F-638).
@@ -175,6 +176,7 @@ const WORD_HEADED_UNMARKED = "artifact_managed_media_d0c50a1a-1b2c-4d3e-8f40-5a6
 const WORD_LETTER = "artifact_managed_media_d0c50a1b-1b2c-4d3e-8f40-5a6b7c8d9e0b";
 const WORD_BOOKLET = "artifact_managed_media_d0c50a1c-1b2c-4d3e-8f40-5a6b7c8d9e0c";
 const WORD_NOTICE = "artifact_managed_media_d0c50a1d-1b2c-4d3e-8f40-5a6b7c8d9e0d";
+const WORD_COUNTED = "artifact_managed_media_d0c50a1e-1b2c-4d3e-8f40-5a6b7c8d9e0e";
 const SHEET_BUDGET = "artifact_managed_media_5eed0a21-1b2c-4d3e-8f40-5a6b7c8d9e11";
 const SHEET_LOG = "artifact_managed_media_5eed0a22-1b2c-4d3e-8f40-5a6b7c8d9e12";
 const SHEET_BROKEN = "artifact_managed_media_5eed0a23-1b2c-4d3e-8f40-5a6b7c8d9e13";
@@ -443,8 +445,9 @@ const wordFile = (id: string) => {
     [WORD_SURVEY]: layoutReportDocx(),
     [WORD_RAVINE]: longEssayDocx(true),
     [WORD_RAVINE_UNMARKED]: longEssayDocx(false),
-    [WORD_HEADED]: longEssayDocx(true, undefined, true),
-    [WORD_HEADED_UNMARKED]: longEssayDocx(false, undefined, true),
+    [WORD_HEADED]: longEssayDocx(true, undefined, "course"),
+    [WORD_HEADED_UNMARKED]: longEssayDocx(false, undefined, "course"),
+    [WORD_COUNTED]: longEssayDocx(true, undefined, "count"),
     [WORD_LETTER]: letterDocx(),
     [WORD_BOOKLET]: bookletDocx(),
     [WORD_NOTICE]: noticeDocx(crewMark()),
@@ -1053,6 +1056,7 @@ function wordFrameRows(start: number) {
         { type: "text", text: "Here they are." },
         word(WORD_HEADED, "ravine-essay-headed.docx"),
         word(WORD_HEADED_UNMARKED, "ravine-essay-headed-unmarked.docx"),
+        word(WORD_COUNTED, "ravine-essay-counted.docx"),
         word(WORD_LETTER, "autumn-letter.docx"),
         word(WORD_BOOKLET, "ridge-booklet.docx"),
         word(WORD_NOTICE, "crew-notice.docx"),

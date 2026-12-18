@@ -4,7 +4,9 @@
 // `.md` in `.reader-preview`, so Find, the outline and the place a file reopens at work on it as
 // they do on a report. Each sheet draws its section's header in its top margin and its footer in
 // its bottom margin, at the distances the file gives, in the same kinds as the body; a page number
-// in them is the sheet's own where the file breaks to more than one sheet. Every kind is a React
+// or count of pages in them is the sheet's own and the count of sheets where the file breaks to more
+// than one sheet; a heading in them is drawn as a paragraph, so the outline lists the body's
+// headings alone. Every kind is a React
 // element of its own and every string is text; nothing from the file is markup, an attribute or an
 // address, except a link's address that `safeHref` let through, which opens as a Markdown link
 // does. What the file sets is drawn only as numbers the reader bounded and choices it named.
@@ -118,10 +120,11 @@ function reveal(element: HTMLElement | null) {
 }
 
 /**
- * The number of the sheet a header or footer is drawn on, where the sheets are known: null where
- * the file breaks to no page, so one sheet holds it all, and its page numbers show what it stored.
+ * The number of the sheet a header or footer is drawn on and the count of sheets, where the sheets
+ * are known: null where the file breaks to no page, so one sheet holds it all, and its page fields
+ * show what it stored.
  */
-const SheetNumber = createContext<number | null>(null);
+const SheetNumber = createContext<{ page: number; pages: number } | null>(null);
 
 function Inlines({ content, pictures, selection }: TextProps & { selection: Selection }) {
   const sheet = useContext(SheetNumber);
@@ -129,10 +132,10 @@ function Inlines({ content, pictures, selection }: TextProps & { selection: Sele
     switch (each.kind) {
       case "text":
         return <Fragment key={index}>{marked(each.text, each.marks)}</Fragment>;
-      case "page-number":
+      case "page-field":
         return (
           <Fragment key={index}>
-            {marked(sheet === null ? each.text : String(sheet), each.marks)}
+            {marked(sheet === null ? each.text : String(sheet[each.field]), each.marks)}
           </Fragment>
         );
       case "break":
@@ -289,10 +292,28 @@ function List({ list, pictures }: { list: ListBlock; pictures: Array<string | nu
 
 const HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
 
+/**
+ * Drawing a header or footer: a heading there is a paragraph, bold as a heading is, so the outline
+ * and a screen reader's headings are the body's alone.
+ */
+const InFrame = createContext(false);
+
 function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string | null> }) {
+  const inFrame = useContext(InFrame);
   return blocks.map((block, index) => {
     switch (block.kind) {
       case "heading": {
+        if (inFrame)
+          return (
+            <Passage
+              tag="p"
+              key={index}
+              className="docx-p docx-heading"
+              content={block.content}
+              pictures={pictures}
+              split={block}
+            />
+          );
         // One of the six heading elements, by lookup: never a name built from the file.
         const Tag = HEADINGS[block.level - 1] ?? "h6";
         return (
@@ -447,7 +468,9 @@ function Frame({
 }) {
   return (
     <div className={`docx-${kind}`} style={{ minHeight: pt(Math.max(0, room)) }}>
-      <Blocks blocks={blocks} pictures={pictures} />
+      <InFrame.Provider value={true}>
+        <Blocks blocks={blocks} pictures={pictures} />
+      </InFrame.Provider>
     </div>
   );
 }
@@ -458,8 +481,8 @@ export function DocxView({ doc }: { doc: DocxDocument }) {
   const sheets = useMemo(() => sheetsOf(doc), [doc]);
   // One scale for the file: the pane's width over its widest page.
   const widest = Math.max(...sheets.map((sheet) => sheet.layout.width));
-  // A page number is the sheet's own only where the file breaks to pages: one sheet that holds a
-  // whole file with no break may stand for many pages.
+  // A page number and count are the sheets' own only where the file breaks to pages: one sheet that
+  // holds a whole file with no break may stand for many pages.
   const known = sheets.length > 1;
   return (
     <div className="md docx">
@@ -498,7 +521,9 @@ export function DocxView({ doc }: { doc: DocxDocument }) {
               )}
             >
               {header || footer ? (
-                <SheetNumber.Provider value={known ? index + 1 : null}>
+                <SheetNumber.Provider
+                  value={known ? { page: index + 1, pages: sheets.length } : null}
+                >
                   {header && frames && (
                     <Frame
                       kind="header"

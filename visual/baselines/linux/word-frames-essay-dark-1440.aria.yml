@@ -91,6 +91,9 @@
     - button "ravine-essay-headed-unmarked.docx, Word document, 12 KB. Open in the Work pane.": ravine-essay-headed-unmarked.docx Word document · 12 KB
     - button "Save ravine-essay-headed-unmarked.docx": Save
     - status
+    - button "ravine-essay-counted.docx, Word document, 12 KB. Open in the Work pane.": ravine-essay-counted.docx Word document · 12 KB
+    - button "Save ravine-essay-counted.docx": Save
+    - status
     - button "autumn-letter.docx, Word document, 10 KB. Open in the Work pane.": autumn-letter.docx Word document · 10 KB
     - button "Save autumn-letter.docx": Save
     - status
@@ -129,7 +132,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: File 5 of 9
+    - text: File 5 of 10
     - button "Next file"
     - region "ravine-essay-headed.docx":
       - group "Page 1 of 4":

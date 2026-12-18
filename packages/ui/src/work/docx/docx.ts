@@ -9,7 +9,8 @@
 // the pictures inside the file, as PNG, JPEG, GIF or WebP only, at most `MAX_PICTURE_BYTES` each.
 // What it never loads or runs: a picture or link kept outside the file, an embedded object, a
 // macro, a field's code (only the result the file stored is shown; in a header or footer a page
-// number's code is matched against `PAGE`, never run, so the sheet's own number can stand in), an
+// number's or count's code is matched against `PAGE` and `NUMPAGES`, never run, so the sheet's own
+// number and the count of sheets can stand in), an
 // embedded font. Tracked changes are read as accepted. What a document has that this can't show is
 // named once (`left`).
 //
@@ -97,10 +98,13 @@ export type Inline =
   | { kind: "picture"; picture: number; alt: string; width: number | null }
   | { kind: "note"; number: number }
   /**
-   * A header's or footer's page number: the sheet's own where the sheets are known, else `text`,
-   * the result the file stored.
+   * A header's or footer's page number (`page`) or count of pages (`pages`): the sheet's own and
+   * the count of sheets where the sheets are known, else `text`, the result the file stored.
    */
-  | { kind: "page-number"; text: string; marks: Marks };
+  | { kind: "page-field"; field: PageField; text: string; marks: Marks };
+
+/** The fields a header or footer draws from its sheets: its page's number, the count of pages. */
+export type PageField = "page" | "pages";
 
 export type ListItem = { label: string; content: Inline[]; lists: ListBlock[] } & Split;
 export type ListBlock = { kind: "list"; ordered: boolean; items: ListItem[] };
@@ -498,13 +502,13 @@ class Builder {
   pictureTargets: string[] = [];
   noteOrder: Array<{ kind: "footnote" | "endnote"; id: string }> = [];
   private noteNumbers = new Map<string, number>();
-  /** Open fields, innermost last: in their code or their result, and a page number's result. */
+  /** Open fields, innermost last: in their code or their result, and a page field's result. */
   private fields: Array<{ state: "code" | "result"; code: string; page?: true }> = [];
   private inCode = 0;
-  /** Reading a header or footer: a page number's field is matched there. */
+  /** Reading a header or footer: a page number's or count's field is matched there. */
   private inFrame = false;
-  /** The page number whose stored result is being read. */
-  private pageNumber: Extract<Inline, { kind: "page-number" }> | null = null;
+  /** The page field whose stored result is being read. */
+  private pageField: Extract<Inline, { kind: "page-field" }> | null = null;
   private counters = new Map<string, Array<number | undefined>>();
   /** Reading the body's own blocks: not a table's, a note's or a comment's. */
   inBody = false;
@@ -566,7 +570,7 @@ class Builder {
       return this.blocksOf(root, 1);
     } finally {
       this.inFrame = false;
-      this.pageNumber = null;
+      this.pageField = null;
     }
   }
 
@@ -926,10 +930,10 @@ class Builder {
       this.cut = true;
     }
     this.chars += shown.length;
-    if (this.pageNumber) {
+    if (this.pageField) {
       // The number is drawn as its stored result's first words are.
-      if (this.pageNumber.text === "") this.pageNumber.marks = marks;
-      this.pageNumber.text += shown;
+      if (this.pageField.text === "") this.pageField.marks = marks;
+      this.pageField.text += shown;
       return;
     }
     const here = pieces[pieces.length - 1]!;
@@ -988,18 +992,19 @@ class Builder {
           break;
         }
         case "w:fldSimple": {
-          const page = this.inFrame && !this.pageNumber && isPageField(each.attrs["w:instr"] ?? "");
-          if (page) {
+          const field = this.inFrame && !this.pageField && pageFieldOf(each.attrs["w:instr"] ?? "");
+          if (field) {
             const first = child(each, "w:r");
-            this.pageNumber = {
-              kind: "page-number",
+            this.pageField = {
+              kind: "page-field",
+              field,
               text: "",
               marks: first ? this.runMarks(first) : {},
             };
-            pieces[pieces.length - 1]!.push(this.pageNumber);
+            pieces[pieces.length - 1]!.push(this.pageField);
           }
           this.inlines(each, marks, pieces);
-          if (page) this.pageNumber = null;
+          if (field) this.pageField = null;
           break;
         }
         case "w:smartTag":
@@ -1055,22 +1060,23 @@ class Builder {
         } else if (type === "separate" && open?.state === "code") {
           open.state = "result";
           this.inCode -= 1;
-          // A header's or footer's page number: its stored result is kept to stand in for the
-          // sheet's number where the sheets aren't known.
-          if (this.inFrame && !this.pageNumber && isPageField(open.code)) {
+          // A header's or footer's page number or count: its stored result is kept to stand in
+          // where the sheets aren't known.
+          const field = this.inFrame && !this.pageField && pageFieldOf(open.code);
+          if (field) {
             open.page = true;
-            this.pageNumber = { kind: "page-number", text: "", marks };
-            here().push(this.pageNumber);
+            this.pageField = { kind: "page-field", field, text: "", marks };
+            here().push(this.pageField);
           }
         } else if (type === "end" && open) {
           this.fields.pop();
           if (open.state === "code") this.inCode -= 1;
-          if (open.page) this.pageNumber = null;
+          if (open.page) this.pageField = null;
         }
         continue;
       }
       // A field's code is never run, and read only in a header or footer, a few characters of it,
-      // to know a page number. Only the result the file stored shows.
+      // to know a page number or count. Only the result the file stored shows.
       if (this.inCode > 0) {
         const open = this.fields.at(-1);
         if (each.name === "w:instrText" && this.inFrame && open?.state === "code")
@@ -1190,11 +1196,17 @@ class Builder {
   }
 }
 
-/** The most of a field's code read: enough to tell a page number from every other field. */
+/** The most of a field's code read: enough to tell a page field from every other field. */
 const MAX_FIELD_CODE = 64;
 
-/** Whether a field's code is a page number's (`PAGE`, `PAGE \* Arabic`), and not `PAGEREF`. */
-const isPageField = (code: string) => /^\s*PAGE(?:\s|\\|$)/i.test(code);
+/**
+ * The page field a field's code is: a page number's (`PAGE`, `PAGE \* Arabic`, never `PAGEREF`)
+ * or the count of pages' (`NUMPAGES`); null for every other, which shows its stored result.
+ */
+function pageFieldOf(code: string): PageField | null {
+  const name = /^\s*(PAGE|NUMPAGES)(?:\s|\\|$)/i.exec(code)?.[1]?.toUpperCase();
+  return name === "PAGE" ? "page" : name === "NUMPAGES" ? "pages" : null;
+}
 
 const sameMarks = (a: Marks, b: Marks) =>
   a.bold === b.bold &&

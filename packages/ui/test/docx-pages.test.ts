@@ -616,7 +616,12 @@ describe("headers and footers drawn on each sheet", () => {
           content: [{ kind: "text", text: "Alder Creek water survey", marks: {} }],
         },
       ],
-      [{ kind: "paragraph", content: [{ kind: "page-number", text: "7", marks: { bold: true } }] }],
+      [
+        {
+          kind: "paragraph",
+          content: [{ kind: "page-field", field: "page", text: "7", marks: { bold: true } }],
+        },
+      ],
     ]);
     expect(doc.frames).toEqual([
       { header: 36, footer: 36, headers: { default: 0 }, footers: { default: 1 } },
@@ -654,7 +659,7 @@ describe("headers and footers drawn on each sheet", () => {
 
   it("draws the essay's header and footer on each of its four sheets, each with its own page number", async () => {
     const html = renderToStaticMarkup(
-      createElement(DocxView, { doc: await readDocx(longEssayDocx(true, undefined, true)) }),
+      createElement(DocxView, { doc: await readDocx(longEssayDocx(true, undefined, "course")) }),
     );
     const course = "footer: Field Ecology 204 · Draft for review";
     expect(framesDrawn(html)).toEqual([
@@ -682,7 +687,7 @@ describe("headers and footers drawn on each sheet", () => {
 
   it("draws one header and one footer on the one tall sheet of a file with no breaks, its page number as the file stored it", async () => {
     const html = renderToStaticMarkup(
-      createElement(DocxView, { doc: await readDocx(longEssayDocx(false, undefined, true)) }),
+      createElement(DocxView, { doc: await readDocx(longEssayDocx(false, undefined, "course")) }),
     );
     expect(framesDrawn(html)).toEqual([
       "header: Quill 1",
@@ -796,7 +801,7 @@ describe("headers and footers drawn on each sheet", () => {
       {
         kind: "paragraph",
         content: [
-          { kind: "page-number", text: "1", marks: {} },
+          { kind: "page-field", field: "page", text: "1", marks: {} },
           { kind: "text", text: " · 3 June", marks: {} },
         ],
       },
@@ -804,6 +809,52 @@ describe("headers and footers drawn on each sheet", () => {
     expect(doc.parts?.[1]).toEqual([
       { kind: "paragraph", content: [{ kind: "text", text: "9 · report.docx", marks: {} }] },
     ]);
+  });
+
+  it("counts the pages as the sheets where the file breaks to them, and shows the stored count where it doesn't", async () => {
+    const marked = await readDocx(longEssayDocx(true, undefined, "count"));
+    expect(marked.parts?.[1]).toEqual([
+      {
+        kind: "paragraph",
+        look: expect.anything(),
+        content: [
+          { kind: "text", text: "Page ", marks: {} },
+          { kind: "page-field", field: "page", text: "1", marks: {} },
+          { kind: "text", text: " of ", marks: {} },
+          { kind: "page-field", field: "pages", text: "1", marks: {} },
+        ],
+      },
+    ]);
+    const footers = (html: string) => framesDrawn(html).filter((line) => line.startsWith("footer"));
+    expect(footers(renderToStaticMarkup(createElement(DocxView, { doc: marked })))).toEqual([
+      "footer: Page 1 of 4",
+      "footer: Page 2 of 4",
+      "footer: Page 3 of 4",
+      "footer: Page 4 of 4",
+    ]);
+    // One tall sheet may stand for many pages: the number and the count the file stored.
+    const unmarked = await readDocx(longEssayDocx(false, undefined, "count"));
+    expect(footers(renderToStaticMarkup(createElement(DocxView, { doc: unmarked })))).toEqual([
+      "footer: Page 1 of 1",
+    ]);
+  });
+
+  it("draws a heading in a header or footer as a bold paragraph, so the outline lists the body's headings alone", async () => {
+    const html = renderToStaticMarkup(
+      createElement(DocxView, { doc: await readDocx(letterDocx()) }),
+    );
+    const header = /<div class="docx-header"[^>]*>(.*?)<\/div>/.exec(html)![1]!;
+    expect(header).toMatch(/<p class="docx-p docx-heading[ "]/);
+    expect(header).toContain("Alder Creek Volunteers");
+    expect(header).not.toMatch(/<h[1-6]/);
+    // The headings the outline reads are the body's.
+    expect([...html.matchAll(/<h[1-6][^>]*>(.*?)<\/h[1-6]>/g)].map(([, words]) => words)).toEqual([
+      "When it runs",
+      "What to bring",
+      "After the survey",
+    ]);
+    const css = readFileSync(new URL("../src/work/docx/docx.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.docx \.docx-heading \{\s*font-weight: bold;/);
   });
 
   it("never reads a page number's field in the body: the result the file stored shows", async () => {

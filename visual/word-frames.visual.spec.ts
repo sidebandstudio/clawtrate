@@ -2,8 +2,9 @@
 // header in its top margin and its footer in its bottom margin, at the distances the file gives, in
 // either theme. The four-page essay carries a running head with the page's number, each sheet its
 // own; with no break of its own, its one tall sheet draws one header at its top and one footer at
-// its end. A letter's first page draws its own; a booklet's even pages draw theirs. A notice draws
-// the picture in its header, and the line under the preview still names its text box.
+// its end. Its copy with "Page n of m" in its footer counts the sheets. A letter's first page draws
+// its own, its letterhead a heading the outline leaves out; a booklet's even pages draw theirs. A
+// notice draws the picture in its header, and the line under the preview still names its text box.
 // The scene is `artifact-word-frames` (apps/desktop/src/fixture/bot-files.ts); its documents are
 // made up and built in plain code (packages/ui/test/docx-fixtures.ts).
 import { test, type Locator, type Page } from "@playwright/test";
@@ -13,6 +14,7 @@ const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 const ESSAY = "ravine-essay-headed.docx";
 const UNMARKED = "ravine-essay-headed-unmarked.docx";
+const COUNTED = "ravine-essay-counted.docx";
 const LETTER = "autumn-letter.docx";
 const BOOKLET = "ridge-booklet.docx";
 const NOTICE = "crew-notice.docx";
@@ -79,6 +81,19 @@ for (const theme of ["dark", "light"] as const) {
 
 test.describe("word frames dark 1440", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  test("the essay's second sheet counts the sheets in its footer and matches its baseline", async ({
+    page,
+  }) => {
+    await show(page, COUNTED);
+    const footer = sheet(page, 2, 4).locator(".docx-footer");
+    // The count is the sheets', not the 1 the file stored.
+    await expect(footer).toHaveText("Page 2 of 4");
+    await expect(sheet(page, 4, 4).locator(".docx-footer")).toHaveText("Page 4 of 4");
+    await centre(page, footer);
+    await expect(footer).toBeInViewport();
+    await expect(page).toHaveScreenshot("word-frames-count-dark-1440.png");
+  });
 
   test("a letter's first page draws its own header and footer and matches its baseline", async ({
     page,
@@ -161,6 +176,20 @@ test.describe("word frames dark phone", () => {
 
 test.describe("word frames behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  test("the outline lists the body's headings, not the letterhead's heading in the header", async ({
+    page,
+  }) => {
+    await show(page, LETTER);
+    await expect(sheet(page, 1, 3).locator(".docx-header")).toContainText("Alder Creek Volunteers");
+    await expect(sheet(page, 1, 3).locator(".docx-header").getByRole("heading")).toHaveCount(0);
+    await reader(page).getByRole("button", { name: "Outline" }).click();
+    await expect(page.getByRole("menuitem")).toHaveText([
+      "When it runs",
+      "What to bring",
+      "After the survey",
+    ]);
+  });
 
   test("each header sits at its distance from the sheet's top and each footer from its bottom, the body at the margins", async ({
     page,

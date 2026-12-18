@@ -669,7 +669,7 @@ export function layoutReportDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
 export function longEssayDocx(
   marks: boolean,
   deflate?: (bytes: Uint8Array) => Uint8Array,
-  framed = false,
+  footer?: "course" | "count",
 ) {
   const mark = marks ? "<w:lastRenderedPageBreak/>" : "";
   /** A run that starts on a new page, where Word last broke one. */
@@ -732,10 +732,11 @@ export function longEssayDocx(
       ),
     ),
   ].join("");
-  // With `framed`, a header of the writer's name and the page's number at its right, as an essay
-  // carries one, and a footer naming the course, centred.
+  // With `footer`, a header of the writer's name and the page's number at its right, as an essay
+  // carries one, and a centred footer: the course's name, or "Page n of m" whose count the file
+  // stored as 1, as a program that never updates its fields leaves it.
   const frames = framesFor(
-    framed
+    footer
       ? [
           {
             kind: "header",
@@ -746,7 +747,9 @@ export function longEssayDocx(
             kind: "footer",
             type: "default",
             body: para(
-              run("Field Ecology 204 · Draft for review", ["i"]),
+              footer === "course"
+                ? run("Field Ecology 204 · Draft for review", ["i"])
+                : run("Page ") + field("PAGE", "1") + run(" of ") + field("NUMPAGES", "1"),
               undefined,
               '<w:jc w:val="center"/>',
             ),
@@ -780,9 +783,9 @@ const centre = '<w:jc w:val="center"/>';
 const right = '<w:jc w:val="right"/>';
 
 /**
- * A three-page letter whose first page is different (`w:titlePg`): a letterhead over it and an
- * address under it; on the pages after, a running head with the page's number and a footer of
- * "Page n of m", the count a field of its own.
+ * A three-page letter whose first page is different (`w:titlePg`): a letterhead over it, in the
+ * Heading 1 style, and an address under it; on the pages after, a running head with the page's
+ * number and a footer of "Page n of m", the count a field of its own.
  */
 export function letterDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
   const frames = framesFor([
@@ -790,7 +793,11 @@ export function letterDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
       kind: "header",
       type: "first",
       body:
-        para(run("Alder Creek Volunteers", ["b"]), undefined, centre) +
+        para(
+          run("Alder Creek Volunteers"),
+          "Heading1",
+          `${centre}<w:spacing w:before="0" w:after="0"/>`,
+        ) +
         para(
           '<w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">Mill Lane Field Station · Alder Creek</w:t></w:r>',
           undefined,
