@@ -22,6 +22,7 @@ import { haptic } from "../haptics.ts";
 import { CheckIcon, CloseIcon, MinusIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { ONE_PANE_BELOW } from "../layout.ts";
+import { useWindowInFront } from "../window-front.ts";
 import { RailNoticeLine } from "../RailActions.tsx";
 import { RAIL_NOTICE_MS } from "../task-menu.ts";
 import type { Mode } from "./colour.ts";
@@ -534,14 +535,16 @@ function useRestingPlace(active: boolean, pill: RefObject<HTMLButtonElement | nu
 export function ThemePanelNotice() {
   const { notice } = useThemePanel();
   const [held, setHeld] = useState(false);
+  // It waits while its window isn't in front, and starts its whole time again on return.
+  const front = useWindowInFront();
   useEffect(() => {
-    if (!notice || held) return;
+    if (!notice || held || !front) return;
     const timer = setTimeout(
       () => themePanel.dismiss(notice.at),
       notice.undo ? RAIL_NOTICE_MS.action : RAIL_NOTICE_MS.alone,
     );
     return () => clearTimeout(timer);
-  }, [notice, held]);
+  }, [notice, held, front]);
   if (!notice) return null;
   return (
     <RailNoticeLine

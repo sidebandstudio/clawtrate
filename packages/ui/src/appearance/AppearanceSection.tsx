@@ -36,6 +36,7 @@ import { themePanel } from "./theme-panel.ts";
 import { THEMES, type Theme } from "./themes.ts";
 import { useUndoOffer } from "../undo-shortcut.ts";
 import { NOTICE_MS, REFUSED_NOTICE_MS } from "./notice-time.ts";
+import { useWindowInFront } from "../window-front.ts";
 import "./appearance.css";
 
 const MODE_NAMES: Record<ModeChoice, string> = { system: "System", light: "Light", dark: "Dark" };
@@ -340,14 +341,19 @@ function ThemeCard({
 }
 
 /** The last thing done, at the foot of the page for a few seconds, with Undo where it applies. */
-function NoticeLine({
+export function NoticeLine({
   notice,
   onDone,
 }: {
   notice: Notice & { at: number };
   onDone: (at: number) => void;
 }) {
-  const [held, setHeld] = useState(false);
+  // Three holds, each its own: the pointer over it, the keyboard in it, and its window not in front.
+  // Its whole time starts again only once the last of them ends.
+  const [pointer, setPointer] = useState(false);
+  const [keyboard, setKeyboard] = useState(false);
+  const front = useWindowInFront();
+  const held = pointer || keyboard || !front;
   /** Undo: cleared first, since what Undo says (that it lasts for this session) is the next notice. */
   const undoNow = notice.undo
     ? () => {
@@ -357,7 +363,6 @@ function NoticeLine({
     : null;
   // Cmd/Ctrl+Z runs it too, while it is shown (#3355).
   useUndoOffer(undoNow, notice);
-  // Hovered or focused it stays; let go, its whole time starts again.
   useEffect(() => {
     if (held) return;
     const ms = notice.refused && notice.undo ? REFUSED_NOTICE_MS : NOTICE_MS;
@@ -369,10 +374,13 @@ function NoticeLine({
       className="ap-notice"
       data-refused={notice.refused || undefined}
       role="status"
-      onPointerEnter={() => setHeld(true)}
-      onPointerLeave={() => setHeld(false)}
-      onFocus={() => setHeld(true)}
-      onBlur={() => setHeld(false)}
+      onPointerEnter={() => setPointer(true)}
+      onPointerLeave={() => setPointer(false)}
+      onFocus={() => setKeyboard(true)}
+      onBlur={(event) => {
+        // Moving between its own buttons keeps the keyboard in it.
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setKeyboard(false);
+      }}
     >
       {!notice.session && !notice.refused && <CheckIcon />}
       <span>{notice.text}</span>
