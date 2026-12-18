@@ -123,6 +123,32 @@ for (const how of ["behind", "hidden"] as const)
     await expect(notice).toHaveCount(0);
   });
 
+test("#3405: with the keyboard on Undo, a pointer that comes and goes doesn't start the notice's time", async ({
+  page,
+}) => {
+  await seeded(page, 3);
+  const settings = await heldAppearance(page);
+  await settings.getByRole("button", { name: "Options for Sky 2", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Delete theme", exact: true }).click();
+  const notice = settings.locator(".ap-notice").filter({ hasText: "Removed Sky 2" });
+  const undo = notice.getByRole("button", { name: "Undo" });
+  await expect(undo).toBeVisible();
+  await page.clock.runFor(100);
+  await undo.focus();
+  await expect(undo).toBeFocused();
+  await notice.hover();
+  await page.mouse.move(0, 0);
+  await page.clock.runFor(NOTICE_MS * 4);
+  await expect(undo).toBeFocused();
+  await expect(notice).toBeVisible();
+  // The keyboard leaves too: now its whole time starts.
+  await settings.getByRole("button", { name: "Options for Sky 3", exact: true }).focus();
+  await page.clock.runFor(NOTICE_MS - 100);
+  await expect(notice).toBeVisible();
+  await page.clock.runFor(100);
+  await expect(notice).toHaveCount(0);
+});
+
 test("#3360: hovered, a notice stays; left, its whole time starts again", async ({ page }) => {
   await heldAppearance(page);
   const notice = await saved(page, "Harbour");
