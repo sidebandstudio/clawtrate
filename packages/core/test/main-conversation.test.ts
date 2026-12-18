@@ -74,21 +74,18 @@ describe("F-726: a make_bot call that failed outside its bot's main chat", () =>
   const main: Task = { ...task("main-1", { agentId: "otto" }), botId: "otto", isMain: true };
   const other: Task = { ...task("task-2", { agentId: "otto" }), botId: "otto" };
   const state = { bots: [otto], tasksByBot: { otto: [main, other] } };
-  const failed = { toolName: "clawtrate: make_bot", status: "failed" as const };
+  const failed = { engineTool: "make_bot", status: "failed" as const };
 
-  it("points to the bot's main chat, whichever program named the call", () => {
+  it("#3190: points to the bot's main chat for a call the engine's record says was its make_bot", () => {
     expect(makeBotMainChat(failed, "task-2", state)).toEqual({ bot: otto, key: "main-1" });
-    const claude = { ...failed, toolName: "mcp__clawtrate__make_bot" };
-    expect(makeBotMainChat(claude, "task-2", state)).toEqual({ bot: otto, key: "main-1" });
   });
 
   it("points nowhere from the main chat, for another tool or outcome, or once the bot is gone", () => {
     expect(makeBotMainChat(failed, "main-1", state)).toBeNull();
     expect(makeBotMainChat({ ...failed, status: "done" }, "task-2", state)).toBeNull();
-    expect(
-      makeBotMainChat({ ...failed, toolName: "clawtrate: start_task" }, "task-2", state),
-    ).toBeNull();
-    expect(makeBotMainChat({ ...failed, toolName: "other: make_bot" }, "task-2", state)).toBeNull();
+    expect(makeBotMainChat({ ...failed, engineTool: "start_task" }, "task-2", state)).toBeNull();
+    // A call the engine did not take is no make_bot of its own, whatever it is called.
+    expect(makeBotMainChat({ status: "failed" }, "task-2", state)).toBeNull();
     expect(makeBotMainChat(undefined, "task-2", state)).toBeNull();
     expect(makeBotMainChat(failed, "task-2", { ...state, bots: [] })).toBeNull();
   });

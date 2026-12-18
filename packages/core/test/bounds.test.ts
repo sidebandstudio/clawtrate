@@ -37,6 +37,7 @@ import {
   STEP,
 } from "../src/state-bounds.ts";
 import type { ClawtrateState } from "../src/types.ts";
+import { ENGINE_ROW_TITLE_CHARS, engineRowTitle, type Step } from "../src/runs.ts";
 import { agentEvent, grantingGateway, KEY, openTask, questionRecord } from "./client-harness.ts";
 import { until } from "./fake-gateway.ts";
 
@@ -373,4 +374,38 @@ describe("the client keeps within the totals", () => {
       client.stop();
     }
   }, 30_000);
+});
+
+describe("a step's engine fields", () => {
+  const step = (change: Partial<Step>) => enforce<Partial<Step>>(STEP, { id: "tool:1", ...change });
+
+  it("#3190: keeps an engine tool name up to the engine's 64 letters, and makes a longer one a digest", () => {
+    const longest = "a".repeat(64);
+    expect(step({ engineTool: longest }).engineTool).toBe(longest);
+    expect(step({ engineTool: "a".repeat(65) }).engineTool).not.toBe("a".repeat(65));
+  });
+
+  it("#3190: keeps a row's title whole, its JSON within the bound however it escapes", () => {
+    for (const raw of ["x".repeat(500), '"'.repeat(500), "\\".repeat(500), "\ud83c".repeat(500)]) {
+      const title = engineRowTitle(raw)!;
+      expect(title).toHaveLength(ENGINE_ROW_TITLE_CHARS);
+      expect(title.endsWith("…")).toBe(true);
+      expect(step({ engineTitle: title }).engineTitle).toBe(title);
+    }
+  });
+});
+
+describe("a record's title as a tool row shows it", () => {
+  it("#3190: is one line cut at 60 with an ellipsis, the same when taken again, and none when blank", () => {
+    const long = `${"Harbour ".repeat(12)}\ntides`;
+    const once = engineRowTitle(long)!;
+    expect(once).not.toContain("\n");
+    expect(once).toHaveLength(60);
+    expect(once.endsWith("…")).toBe(true);
+    expect(engineRowTitle(once)).toBe(once);
+    expect(engineRowTitle("  Tide\t tables ")).toBe("Tide tables");
+    expect(engineRowTitle(" \n ")).toBeNull();
+    // A pair cut in two leaves no half standing alone.
+    expect(engineRowTitle(`${"x".repeat(58)}🌊🌊`)).toBe(`${"x".repeat(58)}�…`);
+  });
 });
