@@ -290,6 +290,7 @@ describe("a question from the Codex program", () => {
       "features.apps=false",
       "features.connectors=false",
       "features.hooks=false",
+      "features.image_generation=false",
       'mcp_servers={"github"={enabled=false}}',
       "mcp_servers.github.enabled=false",
     ]) {

@@ -24,6 +24,7 @@ import {
 } from "@clawtrate/core";
 import {
   createContext,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -42,6 +43,7 @@ import { useBridge, useCommand } from "./bridge.tsx";
 import { botListStamp, editStamp, screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { copyText } from "./clipboard.ts";
 import { engineMachine, gatewayLabel, machineName, rowTime } from "./format.ts";
+import { haptic } from "./haptics.ts";
 import { railAge, railClock, runDuration } from "./railTime.ts";
 import { forgetFailure } from "./forget.ts";
 import {
@@ -79,6 +81,7 @@ import { Menu, type MenuEntry } from "./Menu.tsx";
 import {
   ArchivedGroup,
   RailDialog,
+  RailNoticeLine,
   RenameField,
   useActionRunner,
   type DialogSpec,
@@ -684,7 +687,7 @@ function tidy(entries: MenuEntry[]): MenuEntry[] {
   );
 }
 
-export function Rail({
+export const Rail = memo(function Rail({
   id,
   pictures = false,
   bots,
@@ -1212,6 +1215,7 @@ export function Rail({
         notSettling(task.key);
         throw failure;
       }
+      haptic("confirm");
       // Settled, said with Undo, which puts the task back where it was. The archive ends anything
       // running in the task: a run that had just started, seen to end as stopped, is said instead.
       runner.tell({
@@ -1219,6 +1223,7 @@ export function Rail({
         text: stoppedRun ? SETTLE_SAID.stoppedByArchive : SETTLE_SAID.archived(task.title),
         action: {
           label: UNDO_SETTLE,
+          undo: true,
           // The task that was open opens again.
           onSelect: () => restore({ key: task.key, title: task.title, botId: bot.id }, wasOpen),
         },
@@ -1308,6 +1313,7 @@ export function Rail({
     notSettling(task.key);
     void runner.run(SETTLE_FAILED.restore(task.title), async () => {
       await bridge.invoke({ type: "restoreTask", key: task.key });
+      haptic("return");
       goneFromArchive(task);
       if (open) openTask(task.botId, task.key);
       setAnnouncement(SETTLE_SAID.restored(task.title));
@@ -2834,37 +2840,7 @@ export function Rail({
         {announcement}
       </p>
       {runner.notice && (
-        <div
-          className="rail-notice"
-          role={runner.notice.tone === "danger" ? "alert" : "status"}
-          data-tone={runner.notice.tone === "info" ? "info" : undefined}
-          data-testid="rail-notice"
-        >
-          <span>{runner.notice.text}</span>
-          {runner.notice.action && (
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              onClick={() => {
-                const action = runner.notice?.action;
-                runner.dismiss();
-                action?.onSelect();
-              }}
-            >
-              {runner.notice.action.label}
-            </button>
-          )}
-          <button
-            type="button"
-            className="icon-button"
-            data-variant="quiet"
-            aria-label="Dismiss"
-            onClick={runner.dismiss}
-          >
-            <CloseIcon />
-          </button>
-        </div>
+        <RailNoticeLine notice={runner.notice} dismiss={runner.dismiss} onHold={runner.hold} />
       )}
       {notice}
       {onOpenRoutines && !settings && (
@@ -2913,7 +2889,12 @@ export function Rail({
           data-variant="quiet"
           aria-label="Settings"
           title={`Settings (${settingsKeys})`}
-          onClick={() => onOpenSettings()}
+          onClick={(event) => {
+            // The gear is what opened Settings, so focus returns to it as Settings closes (#3249),
+            // also where a press doesn't focus the button it presses (Safari).
+            event.currentTarget.focus();
+            onOpenSettings();
+          }}
         >
           <GearIcon />
         </button>
@@ -3011,4 +2992,4 @@ export function Rail({
       )}
     </nav>
   );
-}
+});

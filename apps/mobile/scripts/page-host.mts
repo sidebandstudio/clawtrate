@@ -1,0 +1,84 @@
+// Make the WKWebView document a bot's interactive page runs in (`InteractivePage.tsx`), for Metro
+// to embed. It holds the engine's page runtime unchanged: the hash-checked frame and its worker,
+// in a frame sandboxed as the desktop's is. No page bytes are ever part of this document.
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { pageRuntime } from "../../../packages/engine/pages/build.ts";
+
+const sha = (script: string) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`;
+
+// The only script of the top document. It hands the page to the frame and passes back what the
+// frame reports, by shape only. Sizes, never text, leave the WebView.
+const host = (frame: string, worker: string) => `(() => {
+  const frameDocument = ${JSON.stringify(frame)};
+  const runtime = ${JSON.stringify(worker)};
+  const tell = (data) => window.ReactNativeWebView.postMessage(JSON.stringify(data));
+  let view = null;
+  let page = null;
+  let listening = false;
+  function mount() {
+    view?.remove();
+    listening = false;
+    view = document.createElement("iframe");
+    view.sandbox = "allow-scripts";
+    view.referrerPolicy = "no-referrer";
+    view.title = page.title;
+    view.srcdoc = frameDocument;
+    document.body.append(view);
+  }
+  addEventListener("message", (event) => {
+    const data = event.data;
+    if (!view || event.source !== view.contentWindow || !data?.clawtratePage) return;
+    if (data.listening) {
+      listening = true;
+      view.contentWindow.postMessage(
+        { openPage: true, source: page.source, runtime, dark: page.dark, theme: page.theme },
+        "*",
+      );
+    } else if (data.error) tell({ error: true });
+    else if (data.escape) tell({ escape: true });
+    else if (Number.isFinite(data.height)) {
+      const height = Math.min(16000, Math.max(80, Math.ceil(data.height)));
+      view.style.height = height + "px";
+      tell({ height });
+    }
+  });
+  window.page = {
+    open(input) {
+      const bytes = Uint8Array.from(atob(input.source), (char) => char.charCodeAt(0));
+      page = { ...input, source: new TextDecoder().decode(bytes) };
+      mount();
+    },
+    restart() {
+      if (page) mount();
+    },
+    look(dark, theme) {
+      if (!page) return;
+      page = { ...page, dark, theme };
+      if (listening) view.contentWindow.postMessage({ openPage: true, dark, theme }, "*");
+    },
+  };
+  tell({ ready: true });
+})();`;
+
+export async function pageHost(): Promise<string> {
+  const { frame, worker } = await pageRuntime();
+  const script = host(frame, worker).replace(/<\/script/gi, "<\\/script");
+  // The frame's own display script is the only other one allowed: a srcdoc frame keeps the
+  // policy of the document that holds it as well as its own.
+  const display = /<script>([\s\S]*)<\/script>/.exec(frame)?.[1];
+  if (display === undefined) throw new Error("The page frame has no display script.");
+  const policy = `default-src 'none'; script-src ${sha(script)} ${sha(display)}; worker-src blob:; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer"><style>html,body{margin:0;background:transparent}iframe{display:block;border:0;width:100%;height:720px}</style></head><body><script>${script}</script></body></html>`;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  const build = join(import.meta.dirname, "..", "build");
+  mkdirSync(build, { recursive: true });
+  writeFileSync(
+    join(build, "page-host.js"),
+    `export default ${JSON.stringify(await pageHost())};\n`,
+  );
+}

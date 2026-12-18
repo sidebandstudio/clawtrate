@@ -382,7 +382,7 @@ export const scrollTo = (selector: Selector, direction: "UP" | "DOWN", ms = 30_0
 });
 
 /**
- * A bot's row on Home, wholly on screen. On the engine Home leads with Recent, and each bot row
+ * A bot's row on Home, wholly on screen. On the engine Home leads with Recent (on at launch), and each bot row
  * has its line under the name, so a row can sit below the fold: with tasks earlier checks left,
  * and at the largest text size, several swipes down. This scrolls Home down until the row shows,
  * and looks first, so a row already in view takes no swipe. It waits as `waitFor` does, for a row
@@ -1061,22 +1061,58 @@ const appSimctl: SimctlRunner = (args, limitMs, input) =>
 let launchedAt = Date.now();
 
 /**
+ * Whether SpringBoard, as `launchctl print user/<uid>/com.apple.SpringBoard` lists it, listens on
+ * the service that answers each app's notification settings.
+ */
+export function notificationServiceUp(springBoard: string): boolean {
+  return /"com\.apple\.usernotifications\.usernotificationservice" = \{[^}]*\bactive = 1\b/.test(
+    springBoard,
+  );
+}
+
+const NOTIFICATION_SERVICE_MS = 3 * 60_000;
+
+/**
+ * Wait until iOS can answer the app's notification settings. An iOS 27 Simulator's SpringBoard
+ * often never starts the service that answers them, and then the app's read never returns, so
+ * Settings, which shows what iOS said, has no Notifications row (#2868).
+ */
+function waitForNotificationService() {
+  const user = `user/${process.getuid?.()}/com.apple.SpringBoard`;
+  const springBoard = ["spawn", env.device, "launchctl", "print", user];
+  const until = Date.now() + NOTIFICATION_SERVICE_MS;
+  while (!notificationServiceUp(simctlRead(springBoard))) {
+    if (Date.now() > until)
+      throw new Error(
+        `iOS on this Simulator did not start its notification service in ` +
+          `${NOTIFICATION_SERVICE_MS / 60_000} minutes, so it answers no app's notification ` +
+          `settings (#2868). iOS 27 Simulators often never start it; iOS 26.5 starts it at boot.`,
+      );
+    sleepSync(5_000);
+  }
+}
+
+/**
  * Start the app, naming the gateway the check runs as the development gateway
  * (so the pairing screen shows the dev tool's approve command), or on the engine
  * `pnpm mobile:check` started instead: its address and credential go in the app's
  * environment (`SIMCTL_CHILD_`), never in its arguments, which any process can
  * read. With `engine: "joined"` the app gets neither: it is on the engine only by the
  * session it joined with a code. `fresh` first resets the device's Keychain: the
- * app starts with no gateway and a new key.
+ * app starts with no gateway and a new key. The checks were written with Recent on Home, which
+ * a phone shows only once Settings turns it on (#3216), so a launch turns it on unless `recent`
+ * is false; the setting given at launch outranks the one Settings saves.
  */
 export function launch(
   options: {
     fresh?: boolean;
     args?: string[];
+    recent?: false;
   } & ({ devGateway: string } | { engine: true | "joined"; push?: string }),
 ) {
   quit();
   if (options.fresh) simctl("keychain", env.device, "reset");
+  if ("push" in options && options.push) waitForNotificationService();
   launchedAt = Date.now();
   const owner = "engine" in options && options.engine === true;
   const engine = owner ? env.engine : null;
@@ -1099,6 +1135,7 @@ export function launch(
           env.instance,
         ]
       : []),
+    ...(options.recent === false ? [] : ["-clawtrate.homeRecent", "on"]),
     ...(options.args ?? []),
   ];
   simctlOnce(["launch", env.device, env.bundle, ...launchArgs], appSimctl);

@@ -606,8 +606,6 @@ export const MAX_EDITS_UNDER_WAY = 32;
 export const MAX_KEPT_CONTROLS = 2 * MAX_STAGED_SETTINGS + MAX_EDITS_UNDER_WAY;
 /** The reload kinds OpenClaw answers (`config.schema.lookup`'s `reloadKind`); any other is unknown. */
 const RELOAD_KINDS = ["restart", "hot", "none"];
-/** Said when All OpenClaw settings can't be read, whatever went wrong. */
-export const SEARCH_FAILED = "Clawtrate couldn't read OpenClaw's settings. Try again.";
 /** Said in place of OpenClaw's words when they aren't safe to show. */
 export const REFUSED = "OpenClaw refused this change. Nothing was changed.";
 /** What was waiting changed while a save read the config: nothing is sent. */

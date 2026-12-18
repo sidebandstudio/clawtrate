@@ -9,8 +9,6 @@ import { LIST_WORDS, listNote } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { useCallback, useContext, useEffect, useRef, useState, type ReactElement } from "react";
 import {
-  Animated,
-  Easing,
   LayoutAnimation,
   Pressable,
   StyleSheet,
@@ -28,6 +26,12 @@ import { Avatar } from "../components/Avatar.tsx";
 import { ChatMenuHost } from "../components/ChatMenuButton.tsx";
 import { useBotActions, type HeldBot } from "../components/BotActions.tsx";
 import { ChevronIcon, HouseIcon } from "../components/icons.tsx";
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { useReduceMotion } from "../components/motion.ts";
 import { loadFolded, toggleFolded, UNFOLDED_KEY } from "../folded.ts";
 import { READS_STORE } from "../reads-store.ts";
@@ -314,21 +318,18 @@ function ChatsToggle({ bot, open, onToggle }: { bot: Bot; open: boolean; onToggl
   const { c } = useTheme();
   const { redact } = useRuntime();
   const reduce = useReduceMotion(true);
-  const [turn] = useState(() => new Animated.Value(open ? 1 : 0));
+  const turn = useSharedValue(open ? 1 : 0);
   // Turns only when the person folds or unfolds, not when Reduce Motion is first read.
   const turned = useRef(open);
   useEffect(() => {
     if (turned.current === open) return;
     turned.current = open;
-    if (reduce) turn.setValue(open ? 1 : 0);
-    else
-      Animated.timing(turn, {
-        toValue: open ? 1 : 0,
-        duration: CHATS_MS,
-        easing: Easing.out(Easing.quad),
-        useNativeDriver: true,
-      }).start();
+    const next = open ? 1 : 0;
+    turn.set(
+      reduce ? next : withTiming(next, { duration: CHATS_MS, easing: Easing.out(Easing.quad) }),
+    );
   }, [open, reduce, turn]);
+  const turning = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.get() * 90}deg` }] }));
   return (
     <Pressable
       testID={`chats-toggle-${redact(bot.id)}`}
@@ -345,13 +346,7 @@ function ChatsToggle({ bot, open, onToggle }: { bot: Bot; open: boolean; onToggl
         backgroundColor: pressed ? c["bg-hover"] : "transparent",
       })}
     >
-      <Animated.View
-        style={{
-          transform: [
-            { rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "90deg"] }) },
-          ],
-        }}
-      >
+      <Animated.View style={turning}>
         <ChevronIcon size={12} color={c["text-faint"]} />
       </Animated.View>
     </Pressable>
@@ -676,12 +671,14 @@ export function Home({
   kept,
   active = true,
   onOpenBot,
+  onDuplicate,
   onOpenChat,
   onNewBot,
   onProfile,
   onNewTask,
   onSettings,
   onSearch,
+  onRoutines,
 }: {
   state: ClawtrateState;
   firstBot?: FirstBotFlow | undefined;
@@ -697,6 +694,8 @@ export function Home({
   kept: string | null;
   active?: boolean;
   onOpenBot: (botId: string) => void;
+  /** A held bot's Duplicate…: the sheet stays with the app, so folding the Duo keeps it open. */
+  onDuplicate: (bot: Bot) => void;
   /** A chat listed under an unfolded bot, opened as from the bot's task list. */
   onOpenChat: (target: { botId: string; key: string }) => void;
   onNewBot?: () => void;
@@ -706,13 +705,14 @@ export function Home({
   onSettings: () => void;
   /** The round button at the top right: Search, pushed over Home. */
   onSearch: () => void;
+  onRoutines?: (() => void) | undefined;
 }) {
   const { redact, sample, drafts } = useRuntime();
   const reduceMotion = useReduceMotion(true);
   const [hosts] = useState(() => createStore<ReadonlyMap<string, TaskActions>>(new Map()));
   const { c } = useTheme();
   const refresh = useHomeRefresh<Entry>(active);
-  const actions = useBotActions({ state, kept, onNewTask, onProfile, onOpenBot, active });
+  const actions = useBotActions({ state, kept, onNewTask, onProfile, onDuplicate, active });
   const vertical = useVerticalBar();
   const settingsValue = settingsButtonValue(state);
   const model = homeModel(state, seen, now, kept, actions.arrangement);
@@ -897,17 +897,19 @@ export function Home({
         entries.push({ kind: "heading", id: "needs", name: "Needs you" });
         add("need", work.needs);
       }
-      if (work.all.length) {
-        entries.push({
-          kind: "heading",
-          id: "recent",
-          name: work.recent.length ? "Recent" : "",
-          more: true,
-        });
+      if (work.recent.length) {
+        entries.push({ kind: "heading", id: "recent", name: "Recent", more: true });
         add("recent", work.recent);
       }
+      // With no Recent, All tasks sits beside the Bots heading.
       if (state.bots.length || newBot)
-        entries.push({ kind: "heading", id: "bots", name: "Bots", bots: true });
+        entries.push({
+          kind: "heading",
+          id: "bots",
+          name: "Bots",
+          bots: true,
+          more: !work.recent.length && work.all.length > 0,
+        });
     }
   }
   const addChats = (bot: Bot) => {
@@ -1149,7 +1151,6 @@ export function Home({
             />
           ))}
       {actions.sectionSheet}
-      {actions.duplicateSheet}
     </ScreenFrame>
   );
 
@@ -1330,6 +1331,27 @@ export function Home({
               <Txt size={S["text-sm"]} color="text-faint" style={{ padding: 10 }}>
                 {LIST_WORDS.partial}
               </Txt>
+            )}
+            {!all && onRoutines && (
+              <Pressable
+                testID="home-routines"
+                accessibilityRole="button"
+                onPress={() => onRoutines()}
+                style={({ pressed }) => ({
+                  minHeight: TOUCH.taskRow,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: S["space-2"],
+                  paddingHorizontal: S["space-3"],
+                  borderRadius: S["radius-sm"],
+                  backgroundColor: pressed ? c["bg-hover"] : "transparent",
+                })}
+              >
+                <Txt weight="medium" style={{ flex: 1 }}>
+                  Routines
+                </Txt>
+                <ChevronIcon color={c["text-faint"]} />
+              </Pressable>
             )}
           </>
         }

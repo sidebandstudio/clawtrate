@@ -1,3 +1,4 @@
+import { interfaceDesign } from "./studio-design.ts";
 import type { ClawtrateBridge } from "@clawtrate/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -5,7 +6,8 @@ import {
   WALLPAPER_LIMIT,
   UNREADABLE,
 } from "../src/appearance/designer/picture.ts";
-import { createDesignerSession } from "../src/appearance/designer/session.ts";
+import { createDesignerSession, undoable } from "../src/appearance/designer/session.ts";
+import { localThemeReply } from "../src/appearance/designer/theme-chat.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
 import { chooseArtContrast } from "../src/appearance/art-contrast.ts";
 import * as paint from "../src/appearance/paint.ts";
@@ -18,12 +20,16 @@ import {
   settingsBackup,
   themeFileText,
 } from "../src/appearance/theme-file.ts";
+import { DEFAULT_LOOK, LOOK } from "../src/appearance/theme-settings.ts";
+import { DEFAULT_LAYOUT } from "../src/appearance/layout.ts";
 import { THEMES } from "../src/appearance/themes.ts";
 import {
   BUNDLE_LIMIT,
   checkPixelsOverTheme,
   exportTheme,
   loadWallpaper,
+  previewPhoto,
+  previewWallpaper,
   RENDER_ERROR,
   saveWallpaper,
   unpackTheme,
@@ -149,6 +155,46 @@ describe("wallpaper drawings", () => {
       "original",
     );
   });
+  it("checks every wallpaper preview, framed or not, against the same pixels as the saved look in one scan", async () => {
+    const pixels = pixel(255);
+    const { context } = drawing(pixels);
+    const reads = vi.spyOn(context, "getImageData");
+    const preview = await previewWallpaper(wallpaper, theme);
+    for (const depth of LOOK.depth) {
+      for (const finish of LOOK.finish) {
+        const look = { ...DEFAULT_LOOK, depth, finish };
+        expect(preview.contrast(look, null, false)).toBe(
+          checkPixelsOverTheme({ ...theme, look }, pixels),
+        );
+        expect(preview.contrast(look, "sides", false)).toBe(
+          checkPixelsOverTheme({ ...theme, look, layout: DEFAULT_LAYOUT }, pixels),
+        );
+        for (const framing of ["sides", "full"] as const)
+          expect(preview.contrast(look, framing, true)).toBe(
+            checkPixelsOverTheme(
+              {
+                ...theme,
+                look,
+                layout: {
+                  ...DEFAULT_LAYOUT,
+                  frame: framing === "full" ? "full" : "wings",
+                  effect: "snow",
+                },
+              },
+              pixels,
+            ),
+          );
+        expect(preview.contrast(look, "full", false)).toBe(
+          checkPixelsOverTheme(
+            { ...theme, look, layout: { ...DEFAULT_LAYOUT, frame: "full" } },
+            pixels,
+          ),
+        );
+      }
+    }
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(getPicture).toHaveBeenCalledTimes(1);
+  });
   it("keeps the adjustment with the local picture and rechecks an import", async () => {
     drawing(pixel(255));
     const adjusted = { ...theme, wallpaperContrast: "quiet" as const };
@@ -254,8 +300,7 @@ describe("wallpaper drawings", () => {
 });
 
 describe("local application", () => {
-  function device(blocked = false) {
-    const storage = new Map<string, string>();
+  function device(blocked = false, storage = new Map<string, string>()) {
     const store = createAppearanceStore({
       read: (key) => storage.get(key) ?? null,
       write(key, value) {
@@ -271,6 +316,109 @@ describe("local application", () => {
     });
     return { store, host: storeHost(store), storage };
   }
+  async function sharedWallpaper() {
+    drawing();
+    const { store, host, storage } = device();
+    store.chooseExtended(false);
+    const session = createDesignerSession({ invoke: vi.fn() });
+    const installed = await host.wallpaper!(photo, () => true);
+    if (!installed || "refused" in installed) throw Error("Missing wallpaper");
+    session.installed(installed);
+    const open = () => device(false, storage).store;
+    const other = open();
+    expect(other.shownTheme().wallpaper).toBe(wallpaper);
+    expect(other.get().extended).toBe(true);
+    expect(undoable(session.get())).toHaveLength(1);
+    return { store, session, other, open, storage };
+  }
+
+  for (const entry of ["Studio", "chat", "Studio after switching Extended off and on"]) {
+    it(`expires wallpaper Undo in ${entry} after another window chooses Ocean`, async () => {
+      const { store, session, other, open, storage } = await sharedWallpaper();
+      other.chooseTheme("ocean");
+      store.themeRevision();
+      expect(store.shownTheme().id).toBe("ocean");
+      if (entry === "Studio after switching Extended off and on") {
+        for (const on of [false, true]) {
+          other.chooseExtended(on);
+          store.themeRevision();
+          expect(store.get().extended).toBe(on);
+        }
+      }
+      const before = new Map(storage);
+      const reply = entry === "chat" ? localThemeReply("undo", store, session) : session.undo();
+      other.themeRevision();
+      for (const window of [store, other, open()]) {
+        expect(window.get()).toMatchObject({ dark: "ocean", light: "ocean", extended: true });
+        expect(window.get().saved.map((item) => item.wallpaper)).toEqual([wallpaper]);
+      }
+      expect(storage).toEqual(before);
+      expect(undoable(session.get())).toEqual([]);
+      if (entry === "chat") expect(reply).toEqual({ reply: "There's nothing to undo." });
+    });
+  }
+
+  it("checks for an undelivered wallpaper switch before Undo and never revives the old Undo", async () => {
+    const { store, session, other, open } = await sharedWallpaper();
+    other.chooseExtended(false);
+    session.undo();
+    expect(open().shownTheme().wallpaper).toBe(wallpaper);
+    other.chooseExtended(true);
+    store.themeRevision();
+    expect(undoable(session.get())).toEqual([]);
+    expect(open().get().extended).toBe(true);
+  });
+
+  it("keeps wallpaper Undo when another window only changes the sidebar pictures", async () => {
+    const { store, session, other, open } = await sharedWallpaper();
+    other.chooseSidebarPictures("small");
+    store.themeRevision();
+    session.undo();
+    expect(open().get()).toMatchObject({ extended: false, sidebarPictures: "small", saved: [] });
+  });
+
+  it("setting a local wallpaper enables Extended in the same save and Undo restores Colors only", async () => {
+    drawing();
+    for (const blocked of [false, true]) {
+      const { store, host, storage } = device(blocked);
+      store.chooseExtended(false);
+      const kept = await host.wallpaper!(photo, () => true);
+      if (!kept || "refused" in kept) throw Error("Missing wallpaper");
+      expect(store.get().extended).toBe(true);
+      expect(store.shownTheme().wallpaper).toBe(wallpaper);
+      expect(store.picks()).toEqual([]);
+      kept.undo();
+      expect(store.get().extended).toBe(false);
+      expect(store.shownTheme()).toBe(builtIn);
+      expect(store.get().saved).toEqual([]);
+      if (!blocked) expect(storage.get("extended")).toBe("off");
+    }
+  });
+  it("reversing a wallpaper Undo in chat also restores the switch and keeps later mode picks", async () => {
+    drawing();
+    const { store, host } = device();
+    store.chooseExtended(false);
+    const session = createDesignerSession({ invoke: vi.fn() });
+    const installed = await host.wallpaper!(photo, () => true);
+    if (!installed || "refused" in installed) throw Error("Missing wallpaper");
+    session.installed(installed);
+    const undone = localThemeReply("undo", store, session)!;
+    expect(store.get().extended).toBe(false);
+    store.chooseMode("light");
+    undone.undo!.run();
+    expect(store.shownTheme().wallpaper).toBe(wallpaper);
+    expect(store.get()).toMatchObject({ mode: "light", extended: true });
+    store.undoPick();
+    expect(store.get()).toMatchObject({ mode: "dark", extended: true });
+  });
+  it("a cancelled local wallpaper leaves Extended off and the current theme untouched", async () => {
+    drawing();
+    const { store, host } = device();
+    store.chooseExtended(false);
+    const before = store.get();
+    await host.wallpaper!(photo, () => false);
+    expect(store.get()).toBe(before);
+  });
   it("copies the palette and gives each local save a name and Undo, including session-only saves", async () => {
     drawing();
     for (const blocked of [false, true]) {
@@ -294,6 +442,19 @@ describe("local application", () => {
       expect(store.shownTheme().id).toBe(builtIn.id);
     }
   });
+  it("keeps the chosen picture when adjusting the interface and restores its earlier contrast on Undo", async () => {
+    drawing(pixel(255));
+    const { store, host } = device();
+    await host.wallpaper!(photo, () => true);
+    const before = store.shownTheme();
+    expect(before.wallpaperContrast).toBe("quiet");
+    const look = { ...DEFAULT_LOOK, finish: "solid", depth: "vivid" } as const;
+    const result = store.adjustTheme(look, store.themeRevision(), "original");
+    expect(result).toMatchObject({ kept: true });
+    expect(store.shownTheme()).toMatchObject({ wallpaper, look, wallpaperContrast: "original" });
+    expect(store.undoPick()).toBe(true);
+    expect(store.shownTheme()).toEqual(before);
+  });
   it("saves a refinement's new adjustment and puts the earlier one back on Undo", async () => {
     drawing(pixel(255));
     const { store, host } = device();
@@ -302,7 +463,7 @@ describe("local application", () => {
     const earlier = store.shownTheme();
     const check = vi.spyOn(host, "checkRefinement").mockResolvedValue("opaque");
     const session = createDesignerSession({
-      invoke: vi.fn().mockResolvedValue({ answer: host.current() }),
+      invoke: vi.fn().mockResolvedValue({ answer: { ...host.current(), ...interfaceDesign } }),
     });
     session.type("cooler accents");
     const result = await session.ask(host, {
@@ -326,10 +487,12 @@ describe("local application", () => {
     expect(store.shownTheme().id).toBe("ocean");
     expect(store.get().saved).toEqual([]);
   });
-  it("refines with colors alone and leaves the theme intact if checking the wallpaper fails or stops", async () => {
+  it("refines without sending the local picture and leaves the theme intact if checking the wallpaper fails or stops", async () => {
     drawing();
     const { store, host } = device();
-    const invoke = vi.fn().mockImplementation(async () => ({ answer: host.current() }));
+    const invoke = vi
+      .fn()
+      .mockImplementation(async () => ({ answer: { ...host.current(), ...interfaceDesign } }));
     const session = createDesignerSession({ invoke: invoke as ClawtrateBridge["invoke"] });
     const choice = { subscription: "claude", model: "sonnet", recipient: "Claude Code" };
     session.type("cooler accents");
@@ -343,7 +506,7 @@ describe("local application", () => {
     await expect(session.ask(host, choice)).resolves.toEqual({ failure: RENDER_ERROR });
     const [command] = invoke.mock.calls[0]!;
     expect(command).not.toHaveProperty("images");
-    expect(command.prompt).toContain(JSON.stringify(host.current()));
+    expect(JSON.parse(command.prompt.split("\n").at(-1))).toMatchObject(host.current());
     expect(command.prompt).not.toContain(wallpaper);
     expect(command.prompt).not.toContain(photo);
     expect(store.shownTheme()).toBe(before);
@@ -362,4 +525,27 @@ describe("local application", () => {
     });
     expect(JSON.stringify(session.get().turns)).not.toContain(wallpaper);
   });
+});
+
+it("checks local photos before previewing them, with a small gallery copy and the full artwork in Studio", async () => {
+  const { close, context } = drawing();
+  vi.mocked(createImageBitmap).mockResolvedValue({
+    width: 1800,
+    height: 900,
+    close,
+  } as unknown as ImageBitmap);
+  await expect(previewPhoto(wallpaper, true)).resolves.toBe(photo);
+  expect(context.drawImage.mock.calls[0]!.slice(1)).toEqual([0, 0, 256, 128]);
+  await expect(previewPhoto(wallpaper, false)).resolves.toBe(photo);
+  expect(context.drawImage).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalledTimes(2);
+  vi.mocked(createImageBitmap).mockResolvedValue({
+    width: 2201,
+    height: 1,
+    close,
+  } as unknown as ImageBitmap);
+  await expect(previewPhoto(wallpaper, false)).rejects.toThrow(UNREADABLE);
+  vi.mocked(getPicture).mockResolvedValue("bad");
+  await expect(previewPhoto(wallpaper, true)).rejects.toThrow(RENDER_ERROR);
+  await expect(previewPhoto(pictureId("bad"), false)).rejects.toThrow(UNREADABLE);
 });

@@ -87,7 +87,16 @@ vi.mock("react-native", async () => {
   };
 });
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
@@ -584,8 +593,9 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     expect(actionsOf(one(drawn, "send"))).toEqual(["Queue after this turn", "Start as new task"]);
     await choose("Cancel");
     await press(one(drawn, "send"));
-    await settle(() => queued(task).length === 1);
-    expect(native.announced).toContain("Queued");
+    // VoiceOver says Queued once the engine answers the send, after the queue's own change or
+    // before it.
+    await settle(() => queued(task).length === 1 && native.announced.includes("Queued"));
     await type(drawn, "And the logs");
     expect(textOf(one(drawn, "mode-word"))).toBe("Queue");
     await press(one(drawn, "send"));
@@ -841,11 +851,12 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     await settle(() => queued(task).length === 2);
     expect(all(drawn, "outgoing-cancelQueued")).toHaveLength(2);
     await press(one(drawn, "outgoing-takeBackMessage"));
-    await settle(() => queued(task).length === 1);
+    const draft = draftKey(task.chat.me.client.state.connection, key);
+    // The words come back with the engine's answer, after the queue's own change or before it.
+    await settle(() => queued(task).length === 1 && drawn.drafts.get(draft) !== "");
     expect(queued(task)).toEqual(["With the map"]);
     expect(of(drawn, "takeBackMessage")).toHaveLength(1);
     expect(field(drawn).props.value).toBe("Then the backups");
-    const draft = draftKey(task.chat.me.client.state.connection, key);
     expect(drawn.drafts.taskKeys(draft)).toEqual([other.key]);
     expect(all(drawn, "outgoing-note")).toHaveLength(0);
   });
@@ -918,7 +929,9 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     expect(all(drawn, "outgoing-cancelQueued")).toHaveLength(2);
     // The one Edit is the plain message's.
     await press(one(drawn, "outgoing-takeBackMessage"));
-    await settle(() => queued(task).length === 1);
+    const draft = draftKey(task.chat.me.client.state.connection, key);
+    // The words come back with the engine's answer, after the queue's own change or before it.
+    await settle(() => queued(task).length === 1 && drawn.drafts.get(draft) !== "");
     expect(queued(task)).toEqual(["Which part?"]);
     expect(field(drawn).props.value).toBe("And the logs");
     expect(of(drawn, "takeBackMessage")).toHaveLength(1);

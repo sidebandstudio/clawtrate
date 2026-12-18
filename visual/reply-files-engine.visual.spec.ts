@@ -199,7 +199,19 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`engine-reply-files-dark-${size.name}.png`);
       // The Word file's link opens it, from the reply.
       await transcript(page).locator("button.reply-file-link").nth(1).click();
-      await expect(page.getByTestId("artifact-reader")).toBeVisible();
+      const opened = page.getByTestId("artifact-reader");
+      await expect(opened).toBeVisible();
+      // Focus goes to its preview, or Back when it has none to show, never to its name.
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const at = document.activeElement;
+            if (!at?.closest('[data-testid="artifact-reader"]')) return "elsewhere";
+            return at.matches(".reader-body") ? "preview" : at.tagName;
+          }),
+        )
+        .toMatch(/^(preview|BUTTON)$/);
+      await expect(opened.locator(".files-head h3")).not.toBeFocused();
     });
   });
 }

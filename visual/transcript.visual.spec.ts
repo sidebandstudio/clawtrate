@@ -147,6 +147,8 @@ test("F-063: centred grey stamps separate blocks: before the first message and a
 test("F-064: your messages are right-aligned round bubbles in the accent, and the appearance choice turns them neutral", async ({
   page,
 }) => {
+  // The original column is still available with Colors only.
+  await page.addInitScript(() => localStorage.setItem("clawtrate.extended", "off"));
   await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
   const bubble = page.locator('.msg[data-role="user"] .bubble').last();
   const column = await rect(page.locator(".transcript-inner"));
@@ -165,14 +167,17 @@ test("F-064: your messages are right-aligned round bubbles in the accent, and th
       return color;
     }),
   );
-  // The choice is in Settings, Appearance.
+  // The choice is in Settings, Appearance. Its colours fade for a moment; they are read once the
+  // fade's class is gone.
   const choose = async (name: "Accent" | "Neutral") => {
     await page.keyboard.press("ControlOrMeta+,");
     await page.getByRole("button", { name: "Appearance", exact: true }).click();
-    await page
+    const radio = page
       .getByRole("radiogroup", { name: "Your messages" })
-      .getByRole("radio", { name })
-      .click();
+      .getByRole("radio", { name });
+    await radio.click();
+    await expect(radio).toBeChecked();
+    await expect(page.locator("html")).not.toHaveClass(/(^|\s)ts-switching(\s|$)/);
   };
   await choose("Neutral");
   // Neutral is the inverse fill: black with white text in the light theme.
@@ -190,6 +195,8 @@ test("F-064: your messages are right-aligned round bubbles in the accent, and th
 test("F-065: every message of the bot's is drawn one way, short notes and a structured answer alike, with no bubble on the column", async ({
   page,
 }) => {
+  // The original column is still available with Colors only.
+  await page.addInitScript(() => localStorage.setItem("clawtrate.extended", "off"));
   await openFixture(page, `scene=main&${PIP_WEEK}`, "light");
   await atTop(page);
   const column = await rect(page.locator(".transcript-inner"));
@@ -415,4 +422,118 @@ test("F-076: find reads text as it is rendered, across bold, emphasis, links and
     return [contents.querySelector("a")?.textContent, contents.querySelector("code")?.textContent];
   });
   expect(covered).toEqual(["the library's help page", "Add a library"]);
+});
+
+test.describe("A task with hundreds of messages", () => {
+  const LONG = `scene=main&${OTTO_DISK}&long=1000`;
+  const turn = (page: Page, note: number) =>
+    page.getByTestId("transcript-turn").filter({ hasText: `(note-${note})` });
+  const allDrawn = (page: Page) =>
+    expect(page.getByTestId("transcript-turn")).toHaveCount(1000, { timeout: 20_000 });
+
+  test("#3090: it opens at its latest message and stays there while the older ones are drawn", async ({
+    page,
+  }) => {
+    await openFixture(page, LONG, "light");
+    await expect(turn(page, 1000)).toBeInViewport();
+    await allDrawn(page);
+    await settle(page);
+    await expect(turn(page, 1000)).toBeInViewport();
+    await expect(page.getByTestId("jump-latest")).toHaveCount(0);
+  });
+
+  test("#3090: a reader scrolled back keeps their message in place while older ones are drawn above it", async ({
+    page,
+  }) => {
+    await openFixture(page, LONG, "light");
+    const transcript = page.getByTestId("transcript");
+    await transcript.evaluate((el) => {
+      el.scrollTop -= 1500;
+    });
+    await settle(page);
+    // Read as the next frame is drawn: a batch drawn since the last frame has moved the message
+    // until the transcript's own resize observer puts it back, and an observer made later runs
+    // after it.
+    const read = await transcript.evaluate(
+      (el) =>
+        new Promise<{ item: string; top: number }>((resolve) => {
+          const observer = new ResizeObserver(() => {
+            observer.disconnect();
+            const line = el.getBoundingClientRect().top + 200;
+            const at = [...el.querySelectorAll<HTMLElement>("[data-item]")].find(
+              (each) => each.getBoundingClientRect().top > line,
+            )!;
+            resolve({ item: at.dataset.item!, top: at.getBoundingClientRect().top });
+          });
+          observer.observe(el);
+        }),
+    );
+    await allDrawn(page);
+    await settle(page);
+    const top = await transcript.evaluate(
+      (el, item) => el.querySelector(`[data-item="${item}"]`)!.getBoundingClientRect().top,
+      read.item,
+    );
+    expect(Math.abs(top - read.top)).toBeLessThanOrEqual(4);
+  });
+
+  for (const [count, tracked] of [
+    [100, 91],
+    [200, 191],
+  ] as const) {
+    test(`#3399: at ${count} messages, a scroll between a batch's drawing and its correction moves the reader by the scroll alone`, async ({
+      page,
+    }) => {
+      // Opened from another task once the fonts are in, so the batches come after the scroll is set up.
+      await openFixture(page, `scene=main&bot=otto&task=agent:otto:rotate-logs&long=${count}`);
+      const moved = page.evaluate(
+        (item) =>
+          new Promise<{ before: number; scrolled: number }>((resolve) => {
+            const top = () =>
+              document.querySelector(`[data-item="${item}"]`)?.getBoundingClientRect().top;
+            // Read each frame before it is laid out again: the place as last painted.
+            let painted: number | undefined;
+            let frame = requestAnimationFrame(function read() {
+              painted = top() ?? painted;
+              frame = requestAnimationFrame(read);
+            });
+            // A batch's rows are in, its correction not yet run: the reader scrolls up.
+            const observer = new MutationObserver(() => {
+              const element = document.querySelector<HTMLElement>(".transcript");
+              if (!element || element.querySelectorAll("[data-item]").length < 80) return;
+              observer.disconnect();
+              cancelAnimationFrame(frame);
+              const before = element.scrollTop;
+              element.scrollTop -= 750;
+              resolve({ before: painted!, scrolled: before - element.scrollTop });
+            });
+            observer.observe(document.body, { childList: true, subtree: true });
+          }),
+        `long-${tracked}`,
+      );
+      await page.getByTestId("task").filter({ hasText: "Disk almost full" }).click();
+      const { before, scrolled } = await moved;
+      expect(scrolled).toBe(750);
+      await expect(page.getByTestId("transcript-turn")).toHaveCount(count, { timeout: 20_000 });
+      await settle(page);
+      const after = await page
+        .locator(`[data-item="long-${tracked}"]`)
+        .evaluate((el) => el.getBoundingClientRect().top);
+      expect(Math.abs(after - (before + 750))).toBeLessThanOrEqual(1);
+    });
+  }
+
+  test("#3090: Find reaches its first message as it opens, and Jump to latest goes back to the end", async ({
+    page,
+  }) => {
+    await openFixture(page, LONG, "light");
+    await page.getByTestId("transcript").focus();
+    await page.keyboard.press("ControlOrMeta+F");
+    await page.getByRole("textbox", { name: "Find in conversation" }).fill("(note-1)");
+    await expect(page.getByTestId("find-bar").getByRole("status")).toHaveText("1 of 1");
+    await expect(turn(page, 1)).toBeInViewport();
+    await page.keyboard.press("Escape");
+    await page.getByTestId("jump-latest").click();
+    await expect(turn(page, 1000)).toBeInViewport();
+  });
 });

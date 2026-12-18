@@ -10,7 +10,6 @@
 // exact. Nothing reaches Done by default. Every word comes from
 // `action-words.ts`.
 
-import { T3_CODE_TOOLS } from "./cards.ts";
 import { mcpAppOf } from "./mapping.ts";
 import {
   FORMS,
@@ -36,6 +35,22 @@ import {
   theGoalStatus,
   type VerbForms,
 } from "./action-words.ts";
+
+/**
+ * T3 Code's published tools. A tool-server call is T3 Code's when its own
+ * tool is one of these, on any server: by the result's `details.mcpTool`, or
+ * before its result by the gateway's map of effective names, which the result
+ * overrules. Nothing makes a server as a whole T3 Code.
+ */
+export const T3_CODE_TOOLS: readonly string[] = [
+  "t3_project_list",
+  "t3_thread_launch",
+  "t3_thread_send",
+  "t3_thread_read",
+  "t3_thread_wait",
+  "t3_thread_list",
+  "t3_thread_interrupt",
+];
 
 type Rec = Record<string, unknown>;
 
@@ -115,6 +130,10 @@ export type ActionCall = {
    * beside it: its line leaves the text out, so it is not shown twice (7.11).
    */
   repeatsReply?: boolean;
+  /** On the engine, the engine's own tool its record says the call was (`Step.engineTool`). */
+  engineTool?: string;
+  /** With `engineTool`: the title of the record the call acted on (`Step.engineTitle`). */
+  engineTitle?: string;
 };
 
 /** What the reading needs to know beyond the call. */

@@ -139,7 +139,8 @@ test("a conversation that failed to draw marks nothing read while it shows its m
 
 test("a Work drawer that fails keeps its Try again in reach of the pointer", async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 900 });
-  await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`, "light");
+  // On the bot's settings, which read the account bindings: a tab is drawn only once opened.
+  await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=settings`, "light");
   await expect(page.locator("aside.work-panel")).toBeVisible();
   const change = (body: string) =>
     page.evaluate((source) => {
@@ -228,7 +229,8 @@ test("a Work drawer that fails as it first opens takes focus to its Try again", 
   page,
 }) => {
   await page.setViewportSize({ width: 800, height: 900 });
-  await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`, "light");
+  // The pane opens on the bot's settings, which read the account bindings.
+  await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&tab=settings`, "light");
   await expect(page.getByTestId("transcript")).toBeVisible();
   await page.evaluate(() => {
     const fixture = (
@@ -283,7 +285,8 @@ test("a failed conversation stays with its task: the next bot's task draws, and 
 
 test("on a phone, a failed Work drawer keeps its name and closes", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`, "light");
+  // On the bot's settings, which read the account bindings.
+  await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=settings`, "light");
   await expect(page.getByRole("dialog", { name: "Work" })).toBeVisible();
   await page.evaluate(() => {
     const fixture = (

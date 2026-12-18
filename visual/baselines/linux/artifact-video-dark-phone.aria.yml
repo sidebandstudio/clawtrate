@@ -106,6 +106,7 @@
     - button "Previous file"
     - text: File 11 of 12
     - button "Next file"
-    - button "Playback speed, 1×": 1×
+    - region "ridge-clip.webm":
+      - button "Playback speed, 1×": 1×
   - status
 - status

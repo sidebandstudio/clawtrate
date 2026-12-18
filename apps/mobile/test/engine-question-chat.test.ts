@@ -7,6 +7,7 @@
 // behind the turn until the card is answered. Every name and text is invented.
 
 import { toBase64 } from "@clawtrate/core";
+import { notificationAsync } from "expo-haptics";
 import { cloneElement, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -59,7 +60,16 @@ vi.mock("react-native", async () => {
   };
 });
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
@@ -104,6 +114,7 @@ const ASKING: ScriptStep[] = [
 const AFTER: ScriptStep[] = [{ type: "say", pieces: ["Noted."] }];
 
 beforeEach(() => {
+  vi.mocked(notificationAsync).mockClear();
   native.sheets = [];
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 });
@@ -145,6 +156,7 @@ function fakePickers() {
     write: async () => "file:///cache/Edited/notes",
     remove: () => {},
     sweep: () => {},
+    pasted: () => () => {},
   };
   return pickers;
 }
@@ -363,9 +375,12 @@ describe("a bot's question card in a chat on the engine", () => {
     chat.held.hold();
     await press(one(renderer, "send"));
     await settle(() => chat.sent("request.answer").length === 1);
+    expect(notificationAsync).not.toHaveBeenCalled();
     expect(close.props.disabled).toBe(true);
     await press(close);
     await act(() => chat.held.release());
+    await settle(() => vi.mocked(notificationAsync).mock.calls.length > 0);
+    expect(notificationAsync).toHaveBeenCalledExactlyOnceWith("success");
     await settle(() => transcript().questions[0]?.status === "answered");
     expect(one(renderer, "composer-field").props.value).toBe("");
     expect(all(renderer, "send")).toHaveLength(0);
@@ -457,6 +472,10 @@ describe("a bot's question card in a chat on the engine", () => {
       });
       await settle(() => transcript().approvals[0]?.status === status);
       expect(chat.sent("request.answer")).toMatchObject([{ answer: { optionId } }]);
+      await settle(() => vi.mocked(notificationAsync).mock.calls.length > 0);
+      expect(notificationAsync).toHaveBeenCalledExactlyOnceWith(
+        decision === "deny" ? "warning" : "success",
+      );
       expect(all(renderer, "approval-approve")).toHaveLength(0);
       expect(all(renderer, "approval-deny")).toHaveLength(0);
       const folded = one(renderer, "approval-folded");
@@ -575,7 +594,7 @@ describe("a bot's question card in a chat on the engine", () => {
         transcript.props.onContentSizeChange(390, content);
         await sleep(5);
       });
-    // At the end, following it: the chat keeps to the end as it grows.
+    // At the end, following it: the list keeps to the end as it grows.
     await act(async () => {
       transcript.props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
       transcript.props.onContentSizeChange(390, 1000);
@@ -587,12 +606,11 @@ describe("a bot's question card in a chat on the engine", () => {
         },
       });
     });
-    scrollToEnd.mockClear();
-    await grows(1100);
-    expect(scrollToEnd).toHaveBeenCalled();
+    expect(transcript.props.maintainScrollAtEnd).toBe(true);
     scrollToEnd.mockClear();
     await press(one(renderer, "question-quote"));
     await grows(1200);
+    expect(transcript.props.maintainScrollAtEnd).toBe(false);
     expect(scrollToEnd).not.toHaveBeenCalled();
   });
 

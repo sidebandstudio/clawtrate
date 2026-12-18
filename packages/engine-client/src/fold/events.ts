@@ -2,7 +2,10 @@
 // own projector writes its rows.
 import {
   MAX_MESSAGE_COMMAND_ID_CHARS,
+  ENGINE_TOOL_NAME,
+  MAX_ENGINE_TITLE_CHARS,
   MAX_STARTED_TASK_ID_CHARS,
+  recoveryOf,
   type AgentRequest,
   type HandoffStop,
   type Message,
@@ -26,6 +29,16 @@ const orNull = <T>(value: unknown): T | null => (value === undefined ? null : (v
  */
 const handedBy = (payload: Payload, turn: Turn): boolean =>
   typeof payload.handed === "boolean" ? payload.handed : turn.handed;
+
+/**
+ * What a restart did to the turn, as the event says it (only its known shape); an event that says
+ * none keeps what the turn had.
+ */
+function recoveryBy(payload: Payload, turn: Turn): Pick<Turn, "recovery"> {
+  const recovery = recoveryOf(payload.recovery);
+  if (recovery !== undefined) return { recovery };
+  return turn.recovery === undefined ? {} : { recovery: turn.recovery };
+}
 
 /** `list` with each row `match` takes changed; the same list when none changed. */
 function change<T>(list: readonly T[], match: (row: T) => boolean, edit: (row: T) => T) {
@@ -59,6 +72,19 @@ const startedTask = (
         ...(startedId(payload.startedTurnId) ? { startedTurnId: payload.startedTurnId } : {}),
       }
     : {};
+
+/**
+ * An item's call of the engine's own tool and its title as an event names them; nothing for any
+ * other, and a title only with its tool.
+ */
+const engineCallOf = (payload: Payload): Pick<WorkItem, "engineTool" | "engineTitle"> => {
+  const tool = payload.engineTool;
+  if (typeof tool !== "string" || !ENGINE_TOOL_NAME.test(tool)) return {};
+  const title = payload.engineTitle;
+  const titled =
+    typeof title === "string" && title !== "" && title.length <= MAX_ENGINE_TITLE_CHARS;
+  return { engineTool: tool, ...(titled ? { engineTitle: title } : {}) };
+};
 
 /** A message's command id as the engine gave it; null for a value that is not one. */
 export const commandIdOf = (value: unknown): string | null =>
@@ -244,6 +270,7 @@ export const PROJECT: Record<string, Projector> = {
       turnId: typeof payload.turnId === "string" ? payload.turnId : null,
       fromBot: null,
       file: payload.file as Message["file"],
+      ...(typeof payload.fromTask === "string" ? { fromTask: payload.fromTask } : {}),
       files: [],
       links: [],
       checkInId: null,
@@ -356,6 +383,27 @@ export const PROJECT: Record<string, Projector> = {
       ...ranOn(event.payload, turn),
       handed: handedBy(event.payload, turn),
     })),
+  // A put-back turn's new attempt began: nothing an earlier attempt streamed stays, as its replies
+  // are under ids of the attempt's own (`<turn>~<attempt>/…`, the first attempt's `<turn>/…`).
+  "turn.resumed"(record, event) {
+    const turnId = text(event.payload, "turnId");
+    const generation = Number(event.payload.generation);
+    if (!Number.isSafeInteger(generation) || generation < 2) return record;
+    const own = `${turnId}~${generation}/`;
+    const earlier = Object.values(record.live).filter(
+      (piece) => piece.turnId === turnId && !piece.messageId.startsWith(own),
+    );
+    if (earlier.length === 0) return record;
+    const live = { ...record.live };
+    for (const piece of earlier) delete live[piece.messageId];
+    return { ...record, live };
+  },
+  // What a restart did to the turn, told on its own: a put-back turn its agent took again.
+  "turn.recovery": (record, event) =>
+    editTurn(record, text(event.payload, "turnId"), (turn) => ({
+      ...turn,
+      ...recoveryBy(event.payload, turn),
+    })),
   // The turn's message was given to the agent's program: from here it can't be removed.
   "turn.handed": (record, event) =>
     editTurn(record, text(event.payload, "turnId"), (turn) => ({ ...turn, handed: true })),
@@ -413,6 +461,7 @@ export const PROJECT: Record<string, Projector> = {
       ...ranOn(payload, turn),
       handed: handedBy(payload, turn),
       stopReason: payload.stopReason === "limit" ? "limit" : null,
+      ...recoveryBy(payload, turn),
     }));
     // Whatever the turn left open ends with it, but a question: it never expires.
     return {
@@ -426,7 +475,12 @@ export const PROJECT: Record<string, Projector> = {
         ended.requests,
         (request) =>
           request.turnId === turnId && request.status === "open" && request.kind === "approval",
-        (request) => ({ ...request, status: "closed" }),
+        // As the engine marks it: an approval its restart closed says so.
+        (request) => ({
+          ...request,
+          status: "closed",
+          ...(payload.failureKind === "engine-restarted" ? { closedByRestart: true as const } : {}),
+        }),
       ),
       messages: change(
         ended.messages,
@@ -536,6 +590,8 @@ export const PROJECT: Record<string, Projector> = {
       // As the projector keeps them: an event that carries none leaves the earlier ones.
       ...(Array.isArray(payload.changes) ? { changes: payload.changes as TaskChange[] } : {}),
     };
+    // The first the engine said holds, as its projector keeps it; an event without one leaves it.
+    const engine = engineCallOf(payload);
     // The times the engine's projector keeps: a start only when first seen running, and the
     // first time it was seen not running.
     const running = fields.status === "running";
@@ -545,7 +601,18 @@ export const PROJECT: Record<string, Projector> = {
       const items = change(
         record.items,
         (item) => item === known,
-        (item) => ({ ...item, ...fields, ...(item.endedAt === undefined ? ended : {}) }),
+        (item) => ({
+          ...item,
+          ...fields,
+          ...(item.engineTool === undefined ? engine : {}),
+          ...(item.engineTool !== undefined &&
+          item.engineTitle === undefined &&
+          engine.engineTool === item.engineTool &&
+          engine.engineTitle !== undefined
+            ? { engineTitle: engine.engineTitle }
+            : {}),
+          ...(item.endedAt === undefined ? ended : {}),
+        }),
       );
       return { ...record, items };
     }
@@ -558,6 +625,7 @@ export const PROJECT: Record<string, Projector> = {
       turnId,
       taskId: event.taskId ?? "",
       ...fields,
+      ...engine,
       ordinal: last + 1,
       ...(running ? { startedAt: event.occurredAt } : ended),
     };

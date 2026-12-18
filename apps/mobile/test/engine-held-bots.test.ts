@@ -5,7 +5,9 @@
 // Hiding, moving and swiping on the engine, kept on this phone and with no bot pin, are in
 // engine-home-arrangement.test.ts. Every name and text is invented.
 
+import { scrollOffset, splash } from "./row-gestures.ts";
 import type { ClawtrateState } from "@clawtrate/core";
+import { impactAsync } from "expo-haptics";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,9 +32,7 @@ const native = vi.hoisted(() => ({
   /** Times the app put an open sheet away. */
   dismissed: 0,
   reduceMotion: false,
-  splash: vi.fn(),
   motion: new Set<(reduce: boolean) => void>(),
-  tracking: false,
   /** What moved a swiped row: set at once, or a spring. */
   moves: [] as Array<{ how: "set" | "spring"; to: number }>,
   /** Where Home's list was asked to scroll. */
@@ -69,11 +69,6 @@ vi.mock("react-native", async () => {
     Animated: {
       View: "Animated.View",
       Value,
-      timing: () => ({ start: native.splash }),
-      attachNativeEvent: () => {
-        native.tracking = true;
-        return { detach: () => (native.tracking = false) };
-      },
       spring: (value: Value, config: { toValue: number }) => ({
         start: () => {
           value.value = config.toValue;
@@ -99,7 +94,16 @@ vi.mock("react-native", async () => {
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
   };
 });
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("expo-clipboard", () => ({
   setStringAsync: async (text: string) => !!native.copied.push(text),
@@ -123,7 +127,8 @@ beforeEach(() => {
   native.sheets = [];
   native.dismissed = 0;
   native.reduceMotion = false;
-  native.splash.mockClear();
+  splash.mockClear();
+  vi.mocked(impactAsync).mockClear();
   native.moves = [];
   native.scrolls = [];
 });
@@ -150,6 +155,7 @@ async function home(
   editable = false,
   selected = false,
   shape: (state: ClawtrateState) => ClawtrateState = (state) => state,
+  recent = true,
 ): Promise<Drawn> {
   const chat = await engineChat([[{ type: "say", pieces: ["The disk is 91% full."] }]]);
   await chat.session.apply({
@@ -184,6 +190,7 @@ async function home(
         onOpenBeside: selected ? vi.fn() : undefined,
         work: {
           ...homeWork(state, {}, runtime.drafts.list(gatewayId)),
+          ...(!recent && { recent: [] }),
           allTasks: false,
           open: vi.fn(),
           start: vi.fn(),
@@ -192,6 +199,7 @@ async function home(
         now: Date.now(),
         kept: null,
         onOpenBot: () => {},
+        onDuplicate: () => {},
         onNewBot: () => {},
         onProfile: () => {},
         onNewTask: () => {},
@@ -219,6 +227,12 @@ const one = (drawn: Drawn, id: string) => {
   return found[0]!;
 };
 const has = (drawn: Drawn, id: string) => all(drawn, id).length > 0;
+/** Whether the row a heading's title is drawn in holds the element with this test ID. */
+function headingHolds(title: ReactTestInstance, id: string) {
+  let row = title.parent;
+  while (row && row.type !== "View") row = row.parent;
+  return row!.findAll((node) => node.props.testID === id).length > 0;
+}
 /** Waits, a turn of React at a time so each update is drawn, until `check` passes. */
 async function settle(check: () => boolean) {
   for (let left = 400; !check(); left -= 1) {
@@ -227,7 +241,7 @@ async function settle(check: () => boolean) {
   }
 }
 describe("Home on the engine", () => {
-  it("F-707: one pull retries once, releases even on failure and lets you pull again", async () => {
+  it("F-707: one pull retries once with one impact, releases even on failure and lets you pull again", async () => {
     const drawn = await home();
     const control = () => one(drawn, "home").props.refreshControl.props;
     const retry = Promise.withResolvers<never>();
@@ -238,26 +252,29 @@ describe("Home on the engine", () => {
     });
     expect(drawn.chat.commands).toEqual([{ type: "retry" }]);
     expect(control().refreshing).toBe(true);
-    expect(native.splash).toHaveBeenCalledTimes(1);
+    expect(splash).toHaveBeenCalledTimes(1);
+    expect(impactAsync).toHaveBeenCalledExactlyOnceWith("medium");
     await act(async () => retry.reject(new Error("Offline")));
     expect(control().refreshing).toBe(false);
     await act(async () => control().onRefresh());
     expect(drawn.chat.commands).toEqual([{ type: "retry" }, { type: "retry" }]);
     expect(control().refreshing).toBe(false);
-    expect(native.splash).toHaveBeenCalledTimes(2);
+    expect(splash).toHaveBeenCalledTimes(2);
+    expect(impactAsync).toHaveBeenCalledTimes(2);
   });
 
   it("F-553 F-707: Reduce Motion stops the wave without losing the open chat", async () => {
     const drawn = await home([], undefined, false, true);
-    expect(native.tracking).toBe(true);
+    expect(scrollOffset).toHaveBeenLastCalledWith(expect.any(Function));
     await act(async () => native.motion.forEach((change) => change(true)));
-    expect(native.tracking).toBe(false);
+    expect(scrollOffset).toHaveBeenLastCalledWith(null);
     await act(async () => one(drawn, "home").props.refreshControl.props.onRefresh());
     expect(drawn.chat.commands).toEqual([{ type: "retry" }]);
-    expect(native.splash).not.toHaveBeenCalled();
+    expect(splash).not.toHaveBeenCalled();
+    expect(impactAsync).toHaveBeenCalledExactlyOnceWith("medium");
     expect(one(drawn, `recent-${drawn.chat.key}`).props.accessibilityState.selected).toBe(true);
     await act(async () => native.motion.forEach((change) => change(false)));
-    expect(native.tracking).toBe(true);
+    expect(scrollOffset).toHaveBeenLastCalledWith(expect.any(Function));
   });
 
   it("F-553: the open task has a rounded selection with neither adjacent divider", async () => {
@@ -286,6 +303,22 @@ describe("Home on the engine", () => {
           .borderTopWidth,
       ).toBe(0);
     }
+  });
+
+  it("#3216: with Recent off, Home has no Recent heading or rows, and All tasks sits beside the Bots heading", async () => {
+    const drawn = await home([], undefined, false, false, undefined, false);
+    expect(all(drawn, "home-recent")).toHaveLength(0);
+    expect(all(drawn, `recent-${drawn.chat.key}`)).toHaveLength(0);
+    expect(textOf(one(drawn, "home-bots"))).toBe("Bots");
+    expect(headingHolds(one(drawn, "home-bots"), "home-all")).toBe(true);
+    expect(all(drawn, "home-all")).toHaveLength(1);
+  });
+
+  it("#3216: with Recent on, All tasks stays on the Recent heading and leaves the Bots heading", async () => {
+    const drawn = await home();
+    expect(textOf(one(drawn, "home-recent"))).toBe("Recent");
+    expect(headingHolds(one(drawn, "home-recent"), "home-all")).toBe(true);
+    expect(all(drawn, "home-all")).toHaveLength(1);
   });
 
   it("F-017 F-707: Recent shows the reply and the bot name leads its time on Home", async () => {

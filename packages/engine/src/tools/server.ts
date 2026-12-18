@@ -6,10 +6,19 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { engineToolPrompt, STARTED_TASK_ADDRESS, type RequestAnswer } from "@clawtrate/agents";
+import {
+  ENGINE_RECEIPT,
+  ENGINE_TICKET,
+  ENGINE_TICKET_ARGUMENT,
+  engineToolPrompt,
+  proofIn,
+  STARTED_TASK_ADDRESS,
+  type RequestAnswer,
+} from "@clawtrate/agents";
+import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import { ENGINE_VERSION } from "../version.ts";
 import type { EngineRecord } from "../record.ts";
-import type { ToolGrants } from "../turns/runner.ts";
+import type { EngineCall, ToolGrants } from "../turns/runner.ts";
 import type { StoredEvent } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { BotError } from "../bots/files.ts";
@@ -40,6 +49,8 @@ const SWEPT_AFTER = new Set(["task.deleted", "bot.purged", "turn.cancelled", "fi
 export const MAX_TOOL_REQUEST_BYTES = 256 * 1024;
 /** One agent session has at most this many requests in flight; past it they are answered 429. */
 export const MAX_CALLS_IN_FLIGHT = 4;
+/** One agent session holds at most this many tickets, or receipts, not yet taken; the oldest go. */
+export const MAX_PROOFS_HELD = 64;
 
 export const TOOLS: readonly Tool[] = [
   renameBot,
@@ -88,7 +99,48 @@ interface Grant {
   /** Each request in flight, by its abort. */
   readonly calls: Set<AbortController>;
   /** `start_task`'s count, for the turn that last used it. */
-  started: { turnId: string; count: number } | undefined;
+  started: { turnId: string; count: number; handedOff?: boolean } | undefined;
+  /** The tickets made for this session's calls and not yet taken, each with its work item. */
+  readonly tickets: Map<string, { turnId: string; itemId: string }>;
+  /** With receipts on: each answered call's receipt not yet taken, with what the call was. */
+  readonly receipts: Map<string, { turnId: string; tool: string; title?: string }> | undefined;
+  /** Told of each call of the engine's tool its handler took with its ticket. */
+  readonly onCall: ((call: EngineCall) => void) | undefined;
+  /** A request has come with this session's token: its program reached the engine's tools. */
+  heard: boolean;
+}
+
+/** Random words the engine makes for one call, kept until taken; the oldest go past the limit. */
+function hold<T>(held: Map<string, T>, value: T): string {
+  const proof = randomBytes(24).toString("base64url");
+  if (held.size >= MAX_PROOFS_HELD) held.delete(held.keys().next().value!);
+  held.set(proof, value);
+  return proof;
+}
+
+/** What `proof` was made for, once: taken, it is gone. */
+function take<T>(held: Map<string, T> | undefined, proof: string | undefined): T | undefined {
+  if (held === undefined || proof === undefined) return undefined;
+  const value = held.get(proof);
+  held.delete(proof);
+  return value;
+}
+
+/**
+ * A call of a tool as the engine's handler reads it: a ticket a program could only put in the
+ * call's arguments (`ENGINE_TICKET_ARGUMENT`) goes to its `_meta`, and no tool ever reads it.
+ */
+export function ticketToMeta(message: JSONRPCMessage): JSONRPCMessage {
+  if (!("method" in message) || message.method !== "tools/call") return message;
+  const params = message.params as { arguments?: unknown; _meta?: unknown } | undefined;
+  const args = params?.arguments;
+  if (typeof args !== "object" || args === null || !(ENGINE_TICKET_ARGUMENT in args)) {
+    return message;
+  }
+  const { [ENGINE_TICKET_ARGUMENT]: ticket, ...rest } = args as Record<string, unknown>;
+  const meta = typeof params?._meta === "object" && params._meta !== null ? params._meta : {};
+  const given = ENGINE_TICKET in meta ? {} : { [ENGINE_TICKET]: ticket };
+  return { ...message, params: { ...params, arguments: rest, _meta: { ...meta, ...given } } };
 }
 
 interface Waiter {
@@ -119,6 +171,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   const end = (grant: Grant): void => {
     grants.delete(grant.hash.toString("hex"));
     for (const call of grant.calls) call.abort();
+    // An ended session's tickets and receipts prove nothing from here.
+    grant.tickets.clear();
+    grant.receipts?.clear();
   };
 
   /** The grant a request's bearer token stands for, compared by its hash in constant time. */
@@ -219,18 +274,36 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     },
   });
 
-  const register = (server: McpServer, tool: Tool, context: ToolContext): void => {
+  /** The task's running turn, by the record; undefined for none. */
+  const runningTurnOf = (taskId: string): string | undefined =>
+    record.snapshot(taskId, 1).turns.find((each) => each.status === "running")?.id;
+
+  const register = (server: McpServer, tool: Tool, context: ToolContext, grant: Grant): void => {
     server.registerTool(
       tool.name,
       { description: tool.description, inputSchema: tool.input },
-      async (input: Record<string, unknown>) => {
+      async (input: Record<string, unknown>, extra: { _meta?: unknown }) => {
+        // A call with its ticket is the engine's own from here, for the item the ticket was made
+        // for: it is marked before it runs, whatever it then answers.
+        const claim = take(grant.tickets, proofIn(extra._meta, ENGINE_TICKET));
+        if (claim !== undefined) grant.onCall?.({ ...claim, tool: tool.name });
+        // Without one, a receipt in the answer, when the session takes them.
+        const answering =
+          claim === undefined && grant.receipts !== undefined
+            ? runningTurnOf(grant.taskId)
+            : undefined;
         let text: string;
         let startedTaskId: string | undefined;
         let png: string | undefined;
+        let title: string | undefined;
         let isError = false;
         try {
+          // Between acceptance and the program reporting the completed call, a parallel
+          // request on this session must not start the same work again.
+          if (grant.started?.handedOff) throw new ToolRefusal("This turn handed off its work.");
           const result: ToolResult = await tool.run(input as never, context);
-          ({ text, startedTaskId, png } = typeof result === "string" ? { text: result } : result);
+          ({ text, startedTaskId, png, title } =
+            typeof result === "string" ? { text: result } : result);
         } catch (error) {
           isError = true;
           if (error instanceof ToolRefusal) text = error.message;
@@ -257,6 +330,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
                   name: "Started task",
                 },
               ];
+        // The title the record had at this call: only for a call that did what it was asked.
+        const titled = !isError && title !== undefined && title !== "" ? { title } : {};
+        if (claim !== undefined && "title" in titled)
+          grant.onCall?.({ ...claim, tool: tool.name, ...titled });
+        const receipt =
+          answering === undefined
+            ? undefined
+            : hold(grant.receipts!, { turnId: answering, tool: tool.name, ...titled });
         return {
           content: [
             { type: "text" as const, text },
@@ -264,6 +345,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             ...(png ? [{ type: "image" as const, mimeType: "image/png", data: png }] : []),
           ],
           ...(isError ? { isError } : {}),
+          ...(receipt === undefined ? {} : { _meta: { [ENGINE_RECEIPT]: receipt } }),
         };
       },
     );
@@ -273,6 +355,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const grant = closed ? undefined : authenticate(request.headers.authorization);
     // Nothing else is said to a caller without a live token.
     if (grant === undefined) return void response.writeHead(401).end();
+    grant.heard = true;
     // Stateless: no stream of the server's own to open, no session to end.
     if (request.method !== "POST") return void response.writeHead(405, { Allow: "POST" }).end();
     if (grant.calls.size >= MAX_CALLS_IN_FLIGHT) return void response.writeHead(429).end();
@@ -280,8 +363,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     grant.calls.add(call);
     const server = new McpServer({ name: "clawtrate", version: ENGINE_VERSION });
     const context = contextFor(grant, call.signal);
-    for (const tool of TOOLS) register(server, tool, context);
-    if (computer) register(server, computer.tool, context);
+    for (const tool of TOOLS) register(server, tool, context, grant);
+    if (computer) register(server, computer.tool, context, grant);
     // Plain JSON: no tool sends anything before its result, so no call needs a stream.
     const transport = new StreamableHTTPServerTransport({
       maxRequestBodySize: MAX_TOOL_REQUEST_BYTES,
@@ -297,25 +380,54 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       if (!response.writableEnded) response.destroy();
     });
     await server.connect(transport);
+    const deliver = transport.onmessage;
+    transport.onmessage = (message, extra) => deliver?.(ticketToMeta(message), extra);
     await transport.handleRequest(request, response);
   };
 
   return {
-    grant(botId, taskId) {
+    grant(botId, taskId, calls = {}) {
       if (closed || url === undefined) return undefined;
       const token = randomBytes(32).toString("base64url");
       const hash = digest(token);
-      const grant: Grant = { hash, botId, taskId, calls: new Set(), started: undefined };
+      const grant: Grant = {
+        hash,
+        botId,
+        taskId,
+        calls: new Set(),
+        started: undefined,
+        tickets: new Map(),
+        receipts: calls.receipts === true ? new Map() : undefined,
+        onCall: calls.engineCall,
+        heard: false,
+      };
       grants.set(hash.toString("hex"), grant);
+      const ticket =
+        calls.engineCall === undefined
+          ? {}
+          : {
+              ticket: (turnId: string, itemId: string) => hold(grant.tickets, { turnId, itemId }),
+            };
       return {
-        toolServer: { url, bearerToken: token },
+        toolServer: { url, bearerToken: token, ...ticket },
         revoke: () => {
           if (grants.get(hash.toString("hex")) === grant) end(grant);
+        },
+        heard: () => grant.heard,
+        redeem(turnId, receipt) {
+          const call = take(grant.receipts, receipt);
+          return call?.turnId === turnId ? call : undefined;
         },
         // A message's card names the bot it will go to as it is called now; else the adapter's own.
         card(tool, input) {
           const bot = tool === messageBot.name ? input.bot : undefined;
-          const target = typeof bot === "string" ? botNamed(record.shell().bots, bot) : undefined;
+          const target =
+            typeof bot === "string"
+              ? botNamed(
+                  record.view((state) => state.bots()),
+                  bot,
+                )
+              : undefined;
           return target && engineToolPrompt(tool, input, { botName: target.name });
         },
       };

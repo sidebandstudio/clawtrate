@@ -89,7 +89,16 @@ vi.mock("react-native", async () => {
     },
   };
 });
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
@@ -177,6 +186,7 @@ async function draw(
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts,
     attached: createAttached(attachments, { read: async () => "", remove: () => {} }),
+    pickers: { pasted: () => () => {} },
   } as unknown as Runtime;
   function Live({ task, newTask, state: shape, bot = BOT, live: key }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
@@ -829,7 +839,8 @@ describe('the "/" menu on iPhone, on the engine (F-071)', () => {
     await focus(drawn);
     await typeAt(drawn, "/");
     await waitFor(() => reads().length === 2);
-    await flush();
+    // Her read's answer comes from the engine: in its own time, not in a fixed one.
+    await waitFor(() => all(drawn, "composer-menu-empty").length === 1);
     expect(textOf(one(drawn, "composer-menu-empty"))).toBe("No matches");
     for (const each of chat.me.hold.frames.splice(0)) each.deliver();
     chat.me.hold.when = null;
@@ -877,8 +888,12 @@ describe("the list and the chip, on the phone, on the engine", () => {
     const { drawn } = await onEngine();
     await focus(drawn);
     await slash(drawn);
-    const avoiding = drawn.renderer.root.findByType(KeyboardPadding);
-    expect(avoiding.findAll((node) => node.props.testID === "composer-menu").length).toBe(1);
+    const [riding] = drawn.renderer.root.findAll(
+      (node) =>
+        (node.type as string) === "KeyboardStickyView" &&
+        node.findAll((inside) => inside === field(drawn)).length > 0,
+    );
+    expect(riding!.findAll((node) => node.props.testID === "composer-menu").length).toBe(1);
     expect(one(drawn, "composer-menu-list").props.style).toEqual({
       maxHeight: menuMaxHeight(844),
     });

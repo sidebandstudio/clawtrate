@@ -202,40 +202,129 @@ export function shownQuotes<Q extends ReplyQuote>(
   return shown.every((quote, i) => quote === quotes[i]) ? quotes : shown;
 }
 
-/** A work item with `hide` over what its action shows: its title, its input and its output. */
-export function shownItem(item: WorkItem, hide: (text: string) => string): WorkItem {
+type HideFn = (text: string) => string;
+
+const itemCache = new WeakMap<HideFn, WeakMap<WorkItem, WorkItem>>();
+const messageCache = new WeakMap<HideFn, WeakMap<Message, Message>>();
+const messagesListCache = new WeakMap<HideFn, WeakMap<readonly Message[], readonly Message[]>>();
+const itemsListCache = new WeakMap<HideFn, WeakMap<readonly WorkItem[], readonly WorkItem[]>>();
+const livePieceCache = new WeakMap<HideFn, WeakMap<LivePiece, LivePiece>>();
+
+function cacheFor<K extends object, V>(
+  outer: WeakMap<HideFn, WeakMap<K, V>>,
+  hide: HideFn,
+): WeakMap<K, V> {
+  let inner = outer.get(hide);
+  if (inner === undefined) {
+    inner = new WeakMap();
+    outer.set(hide, inner);
+  }
+  return inner;
+}
+
+/**
+ * A work item with `hide` over what its action shows: its title, its input, its output and the
+ * title of the record the engine's own call acted on.
+ */
+export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
+  const cache = cacheFor(itemCache, hide);
+  const cached = cache.get(item);
+  if (cached !== undefined) return cached;
   const title = hide(item.title);
   const detail = hiddenIn(item.detail, hide);
   const input = hiddenIn(item.input, hide);
-  return title === item.title && detail === item.detail && input === item.input
-    ? item
-    : { ...item, title, detail, ...(input === undefined ? {} : { input }) };
+  const engineTitle = item.engineTitle === undefined ? undefined : hide(item.engineTitle);
+  const result =
+    title === item.title &&
+    detail === item.detail &&
+    input === item.input &&
+    engineTitle === item.engineTitle
+      ? item
+      : {
+          ...item,
+          title,
+          detail,
+          ...(input === undefined ? {} : { input }),
+          ...(engineTitle === undefined ? {} : { engineTitle }),
+        };
+  cache.set(item, result);
+  return result;
+}
+
+function shownMessage(message: Message, hide: HideFn): Message {
+  const cache = cacheFor(messageCache, hide);
+  const cached = cache.get(message);
+  if (cached !== undefined) return cached;
+  const text = hide(message.text);
+  const quotes = message.quotes ? shownQuotes(message.quotes, hide) : undefined;
+  const result =
+    text === message.text && quotes === message.quotes
+      ? message
+      : { ...message, text, ...(quotes !== undefined && { quotes }) };
+  cache.set(message, result);
+  return result;
 }
 
 /**
  * `record` with `hide` over the text its screens show of a bot's words and work: its messages,
  * their streaming pieces and its work items. A row with nothing hidden is the same row.
  */
-export function shownRecord(record: TaskRecord, hide: (text: string) => string): TaskRecord {
-  const text = <R extends { text: string }>(row: R) => {
-    const shown = hide(row.text);
-    return shown === row.text ? row : { ...row, text: shown };
-  };
-  const messages = record.messages.map((message) => {
-    const shown = text(message);
-    if (!message.quotes) return shown;
-    const quotes = shownQuotes(message.quotes, hide);
-    return quotes === message.quotes ? shown : { ...shown, quotes };
-  });
-  const items = record.items.map((item) => shownItem(item, hide));
-  const live = Object.fromEntries(
-    Object.entries(record.live).map(([id, piece]) => [id, text(piece)]),
-  );
-  const same = (a: readonly unknown[], b: readonly unknown[]) =>
-    a.every((row, at) => row === b[at]);
-  return same(messages, record.messages) &&
-    same(items, record.items) &&
-    same(Object.values(live), Object.values(record.live))
+export function shownRecord(record: TaskRecord, hide: HideFn): TaskRecord {
+  const msgListCache = cacheFor(messagesListCache, hide);
+  let messages = msgListCache.get(record.messages);
+  if (messages === undefined) {
+    let changed = false;
+    const mapped = record.messages.map((message) => {
+      const shown = shownMessage(message, hide);
+      if (shown !== message) changed = true;
+      return shown;
+    });
+    messages = changed ? mapped : record.messages;
+    msgListCache.set(record.messages, messages);
+  }
+
+  const itmListCache = cacheFor(itemsListCache, hide);
+  let items = itmListCache.get(record.items);
+  if (items === undefined) {
+    let changed = false;
+    const mapped = record.items.map((item) => {
+      const shown = shownItem(item, hide);
+      if (shown !== item) changed = true;
+      return shown;
+    });
+    items = changed ? mapped : record.items;
+    itmListCache.set(record.items, items);
+  }
+
+  const pieceCache = cacheFor(livePieceCache, hide);
+  let liveChanged = false;
+  let live: Record<string, LivePiece> | null = null;
+  const liveKeys = Object.keys(record.live);
+  for (let i = 0; i < liveKeys.length; i += 1) {
+    const id = liveKeys[i]!;
+    const piece = record.live[id]!;
+    let shown = pieceCache.get(piece);
+    if (shown === undefined) {
+      const text = hide(piece.text);
+      shown = text === piece.text ? piece : { ...piece, text };
+      pieceCache.set(piece, shown);
+    }
+    if (shown !== piece) {
+      if (live === null) {
+        live = {};
+        for (let j = 0; j < i; j += 1) {
+          const prev = liveKeys[j]!;
+          live[prev] = record.live[prev]!;
+        }
+      }
+      live[id] = shown;
+      liveChanged = true;
+    } else if (live !== null) {
+      live[id] = piece;
+    }
+  }
+
+  return messages === record.messages && items === record.items && !liveChanged
     ? record
-    : { ...record, messages, items, live };
+    : { ...record, messages, items, live: live ?? record.live };
 }

@@ -2,7 +2,10 @@
 // of the person's own agents, and put in use across the app at once, with Refine, New and Undo.
 // Without the question call, Appearance still offers the local wallpaper picker.
 
-import type { AskableSubscriptions } from "@clawtrate/core";
+import { ImageChoice } from "./ImageChoice.tsx";
+import { imagePlan, imagePreference, rememberImages } from "./image-plan.ts";
+import { painterFor, artworkChoice } from "./illustration.ts";
+import { readAskCapabilities, type AskableSubscriptions } from "@clawtrate/core";
 import {
   useContext,
   useEffect,
@@ -10,12 +13,16 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactNode,
   type KeyboardEvent,
 } from "react";
 import { useBridge, useClawtrateState } from "../../bridge.tsx";
+import { haptic } from "../../haptics.ts";
 import { ArrowUpIcon, CheckIcon, ChevronIcon, ClockIcon, UndoIcon } from "../../icons.tsx";
 import { Menu, type MenuEntry } from "../../Menu.tsx";
-import { CloseSettings } from "../../settings-close.ts";
+import { CloseSettings, OpenSettings } from "../../settings-close.ts";
+import { useUndoOffer } from "../../undo-shortcut.ts";
+import { AdjustTheme } from "../AdjustTheme.tsx";
 import {
   askableKey,
   askableOf,
@@ -41,6 +48,7 @@ import {
   turnsFor,
   QUESTION_MAX_CHARS,
   undoable,
+  type AskOutcome,
   type DesignerSession,
 } from "./session.ts";
 import "./designer.css";
@@ -94,18 +102,36 @@ function StopMark() {
   );
 }
 
+/** A theme new to the saved ones, asked for on the card: confirmed. One changed in place is not. */
+async function confirmNew(asked: Promise<AskOutcome>): Promise<AskOutcome> {
+  const outcome = await asked;
+  if ("kept" in outcome && (!("copied" in outcome.kept) || outcome.kept.copied === true))
+    haptic("confirm");
+  return outcome;
+}
+
 /** Send on the card: the header is told whether the question makes a new theme or refines one. */
 export const askFromCard = (
   session: DesignerSession,
   progress: DesignerProgress,
   host: ThemeDesignerHost,
   choice: Choice,
-) => progress.asking(session.refining(host) ? "refine" : "new", () => session.ask(host, choice));
+) =>
+  progress.asking(session.refining(host) ? "refine" : "new", () =>
+    confirmNew(session.ask(host, choice)),
+  );
 
-/** Stop and Escape on the card: the question ends as it always has, then the card says so. */
+/** Only Stop ends a Studio question. Escape is free to leave Settings. */
 export function stopFromCard(session: DesignerSession, progress: DesignerProgress) {
   session.stop();
   progress.stopped();
+}
+
+export function toggleExtended(session: DesignerSession, host: ThemeDesignerHost, next: boolean) {
+  if (session.get().asking) stopFromCard(session, designerProgress(session));
+  const result = host.chooseExtended?.(next);
+  if (host.extended?.() === next) haptic("align");
+  return result?.line ?? "";
 }
 
 function useSession(session: DesignerSession) {
@@ -120,6 +146,9 @@ function usePicks(host: ThemeDesignerHost): readonly HostPick[] {
   const picks = () => host.picks?.() ?? NO_PICKS;
   return useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, picks, picks);
 }
+
+/** A theme the designer made, as its Undo names it: a refinement saved over one, or a new one. */
+const keptChange = (kept: { updated?: true }) => (kept.updated ? "theme edit" : "new theme");
 
 /** The subscriptions the engine says can be asked, read when the card is shown. */
 function useAskable() {
@@ -140,6 +169,12 @@ function useAskable() {
   return read?.key === key ? read.listed : undefined;
 }
 
+function pickerLabels(askable: readonly Askable[], choice: Choice) {
+  const subscription = askable.find((each) => each.subscription === choice.subscription);
+  const model = subscription?.models.find((each) => each.id === choice.model);
+  return { agent: subscription?.name ?? "", model: model?.name ?? choice.model };
+}
+
 function Picker({
   askable,
   choice,
@@ -153,8 +188,7 @@ function Picker({
 }) {
   const [open, setOpen] = useState(false);
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
-  const subscription = askable.find((each) => each.subscription === choice.subscription);
-  const model = subscription?.models.find((each) => each.id === choice.model);
+  const { agent, model } = pickerLabels(askable, choice);
   const entries: MenuEntry[] = askable.flatMap((each) => [
     { kind: "label", text: each.name } as const,
     ...each.models.map((listed): MenuEntry => ({
@@ -173,12 +207,12 @@ function Picker({
         disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Choose theme model: ${subscription?.name ?? ""}, ${model?.name ?? ""}`}
-        title={subscription?.name}
+        aria-label={`Choose theme model: ${agent}, ${model}`}
+        title={agent}
         onClick={() => setOpen(!open)}
       >
-        <span className="td-agent">{subscription?.name}</span>
-        <span>{model?.name}</span>
+        <span className="td-agent">{agent}</span>
+        <span>{model}</span>
         <ChevronIcon />
       </button>
       {open && (
@@ -219,14 +253,18 @@ export function ThemeDesigner({ host }: { host: ThemeDesignerHost }) {
     <DesignerCard host={host} listed={listed} />
   ) : host.wallpaper ? (
     <LocalWallpaper host={host} />
-  ) : null;
+  ) : (
+    <ExtendedSwitch host={host} session={session} standalone />
+  );
 }
 
 function LocalWallpaper({ host }: { host: ThemeDesignerHost }) {
   const session = designerSession(useBridge());
   const studio = useSession(session);
   const refs = useReferences(session, studio, host);
-  const last = undoable(studio).at(-1);
+  const last = usePicks(host).length ? undefined : undoable(studio).at(-1);
+  // Cmd/Ctrl+Z runs the Undo shown here (#3355).
+  useUndoOffer(last ? () => session.undo() : null, last);
   return (
     <div className="td-card">
       <form className="td-composer" ref={refs.anchor} onSubmit={(event) => event.preventDefault()}>
@@ -238,7 +276,8 @@ function LocalWallpaper({ host }: { host: ThemeDesignerHost }) {
             <button
               className="td-link"
               type="button"
-              title={"Undo " + last.name}
+              aria-label={`Undo ${keptChange(last)}`}
+              title={`Undo ${keptChange(last)}`}
               onClick={() => session.undo()}
             >
               Undo
@@ -246,7 +285,97 @@ function LocalWallpaper({ host }: { host: ThemeDesignerHost }) {
           )}
         </div>
       </form>
+      <ExtendedSwitch host={host} session={session} standalone />
     </div>
+  );
+}
+
+function ExtendedSwitch({
+  host,
+  session,
+  standalone = false,
+  controls,
+}: {
+  host: ThemeDesignerHost;
+  session: DesignerSession;
+  standalone?: boolean;
+  controls?: ReactNode;
+}) {
+  const extended = host.extended ?? (() => false);
+  const on = useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, extended, extended);
+  const picks = usePicks(host);
+  const [line, setLine] = useState("");
+  // Standalone, the switch's own Undo of a layout pick, which Cmd/Ctrl+Z runs too (#3355).
+  const undoPick =
+    standalone && (picks.at(-1)?.kind === "extended" || picks.at(-1)?.kind === "adjust")
+      ? () => setLine(host.undoPick?.()?.line ?? "")
+      : null;
+  useUndoOffer(undoPick, picks.at(-1));
+  const [adjusting, setAdjusting] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const studio = useSession(session);
+  const fresh = studio.asking ? designerProgress(session).get().making === "new" : studio.fresh;
+  if (!host.chooseExtended) return null;
+  return (
+    <>
+      <div className="td-extended">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-describedby={controls ? undefined : "td-extended-help"}
+          onClick={() => setLine(toggleExtended(session, host, !on))}
+        >
+          <span className="td-track" aria-hidden="true" />
+          Extended theme
+        </button>
+        {controls ?? (
+          <span id="td-extended-help">{on ? "Wallpaper, chat and sidebars" : "Colors only"}</span>
+        )}
+        {on && !fresh && (
+          <button
+            type="button"
+            className="td-adjust"
+            ref={trigger}
+            aria-haspopup="dialog"
+            disabled={studio.asking}
+            onClick={() => {
+              setLine("");
+              setAdjusting(true);
+            }}
+          >
+            Adjust
+            <ChevronIcon />
+          </button>
+        )}
+        {adjusting && (
+          <AdjustTheme
+            close={(message) => {
+              setAdjusting(false);
+              setLine(message ?? "");
+              requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+            }}
+          />
+        )}
+        {undoPick && (
+          <button
+            type="button"
+            className="td-link"
+            aria-label={`Undo ${host.undoes?.()}`}
+            title={`Undo ${host.undoes?.()}`}
+            onClick={undoPick}
+          >
+            <UndoIcon />
+            Undo
+          </button>
+        )}
+      </div>
+      {line && (
+        <p role="alert" className="td-none">
+          {line}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -270,6 +399,17 @@ export function DesignerCard({
   const picks = usePicks(host);
   const field = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
+  useLayoutEffect(
+    () =>
+      session.showStudio(
+        () =>
+          typeof document === "undefined" ||
+          (document.hasFocus() &&
+            document.visibilityState === "visible" &&
+            !!field.current?.getClientRects().length),
+      ),
+    [session],
+  );
   const selected = () => selectedTheme(host);
   const target = useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, selected, selected);
   const turns = turnsFor(studio, target);
@@ -303,23 +443,32 @@ export function DesignerCard({
   const choice = choiceOf(askable, picked ?? undefined);
   const scale = choice && scaleOf(askable, choice);
   // A question carries the level the scale stands at as it is sent.
-  const asked = choice && (scale ? { ...choice, effort: scale.level } : choice);
+  const designer = choice && (scale ? { ...choice, effort: scale.level } : choice);
   // A level kept for a model that no longer lists it is forgotten.
   useEffect(() => forgetDroppedLevel(askableOf(accounts, listed)), [accounts, listed]);
   const close = useContext(CloseSettings);
   // Refining: the theme in use, by its name, which the next question changes.
   const refiningName = session.refining(host) ? host.current().name : undefined;
   // Undo steps back through the last thing done here: a pick made after a theme was made comes
-  // off first, since making a theme clears the picks before it. Its tooltip says what comes back.
+  // off first, since making a theme clears the picks before it. Its name says what it takes back.
   const lastPick = picks.at(-1);
   const lastKept = undoable(studio).at(-1);
   const undoTitle = lastPick
-    ? `Back to ${host.backTo?.() ?? ""}`.trim()
+    ? `Undo ${host.undoes?.()}`
     : lastKept !== undefined
-      ? `Undo ${lastKept.name}`
+      ? `Undo ${keptChange(lastKept)}`
       : null;
+  /** The card's Undo: the last pick off first, else the last theme made here. */
+  const undoHere = () => {
+    if (!lastPick) return session.undo();
+    const done = host.undoPick?.();
+    haptic("return");
+    if (done) session.tell(done.line);
+  };
+  // Cmd/Ctrl+Z runs it while it is shown and can be pressed (#3355).
+  useUndoOffer(undoTitle !== null && !studio.asking ? undoHere : null, lastPick ?? lastKept);
   const shown = turns.at(-1);
-  const replaced = studio.fresh && studio.replaced;
+  const replaced = studio.fresh ? studio.replaced : null;
   /** Kept with its subscription's name, and the level only where its model lists it. */
   const keep = (next: Choice) => {
     const name = askable.find((each) => each.subscription === next.subscription)?.name;
@@ -341,16 +490,54 @@ export function DesignerCard({
   const setLevel = (effort: string) => {
     if (choice) keep({ subscription: choice.subscription, model: choice.model, effort });
   };
-  const refs = useReferences(session, studio, host, choice?.recipient);
-  const count = studio.references.length;
+  // What a question can send: a moving wallpaper's reference is only ever local (#3353).
+  const count = studio.references.filter((reference) => !reference.moving).length;
+  const [preference, prefer] = useState(imagePreference);
+  const [needsPlan, showPlanHelp] = useState(false);
+  const openSettings = useContext(OpenSettings);
+  const [replace, allowReplace] = useState<{ target: string; wallpaper: string }>();
+  const extended = useSyncExternalStore(
+    host.subscribe ?? NO_SUBSCRIBE,
+    host.extended ?? (() => false),
+    host.extended ?? (() => false),
+  );
+  const picture = refiningName ? host.picture?.() : undefined;
+  const local = picture && !picture.generated ? picture.id : undefined;
+  useEffect(() => allowReplace(undefined), [local, target, extended]);
+  const painter = designer && painterFor(askable, designer);
+  const labels = designer && pickerLabels(askable, designer);
+  const plan =
+    labels &&
+    imagePlan({
+      extended,
+      available: !!host.prepareArtwork && !!readAskCapabilities(listed.asks)?.codex?.illustration,
+      model: `${labels.agent} ${labels.model}`,
+      preference: painter ? preference : "no",
+      references: count,
+      ...(picture ? { base: picture.generated ? "illustration" : { wallpaper: picture.id } } : {}),
+      ...(replace?.target === target ? { replace: replace.wallpaper } : {}),
+    });
+  const artwork = artworkChoice(painter ?? undefined, plan ?? undefined, picture?.id, target);
+  const refs = useReferences(session, studio, host, choice?.recipient, !!artwork?.edit);
+  const undoDraft = () => {
+    session.undoReuse();
+    field.current?.focus({ preventScroll: true });
+  };
+  const draftBusy = studio.asking || refs.reading;
+  useUndoOffer(replaced && !draftBusy ? undoDraft : null, replaced ?? undefined);
+  const asked = designer && artwork ? { ...designer, artwork } : designer;
   const ready = !refs.reading && !refs.unsupported && (count > 0 || studio.question.trim() !== "");
   const send = () => {
     if (!asked || studio.asking || !ready) return;
     void askFromCard(session, progress, host, asked);
   };
   const surprise = () => {
-    if (asked && canSuggest(studio) && !refs.reading)
-      void progress.asking("new", () => session.surprise(host, asked));
+    if (!asked || !canSuggest(studio) || refs.reading) return;
+    haptic("align");
+    const suggestion = asked.artwork
+      ? { ...asked, artwork: { ...painter!, references: false } }
+      : asked;
+    void progress.asking("new", () => confirmNew(session.surprise(host, suggestion)));
   };
   useLayoutEffect(() => {
     if (!studio.asking) return;
@@ -367,9 +554,6 @@ export function DesignerCard({
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       send();
-    } else if (event.key === "Escape" && studio.asking) {
-      event.preventDefault();
-      stop();
     }
   };
 
@@ -406,12 +590,9 @@ export function DesignerCard({
               type="button"
               className="td-link"
               disabled={studio.asking}
+              aria-label={undoTitle}
               title={undoTitle}
-              onClick={() => {
-                if (!lastPick) return session.undo();
-                const done = host.undoPick?.();
-                if (done) session.tell(done.line);
-              }}
+              onClick={undoHere}
             >
               <UndoIcon />
               Undo
@@ -427,6 +608,7 @@ export function DesignerCard({
                 disabled={studio.asking || refs.reading}
                 onClick={() => {
                   if (!refiningName) session.refine(host);
+                  haptic("align");
                   field.current?.focus();
                 }}
               >
@@ -440,6 +622,7 @@ export function DesignerCard({
                 disabled={studio.asking || refs.reading}
                 onClick={() => {
                   if (refiningName) session.startNew(host);
+                  haptic("align");
                   field.current?.focus();
                 }}
               >
@@ -493,6 +676,7 @@ export function DesignerCard({
                     disabled={studio.asking || refs.reading}
                     reuse={() => {
                       session.reuse(host, turn);
+                      haptic("align");
                       field.current?.focus({ preventScroll: true });
                     }}
                   />
@@ -510,11 +694,8 @@ export function DesignerCard({
                     type="button"
                     className="td-link"
                     aria-label="Undo replacing your draft"
-                    disabled={studio.asking || refs.reading}
-                    onClick={() => {
-                      session.undoReuse();
-                      field.current?.focus({ preventScroll: true });
-                    }}
+                    disabled={draftBusy}
+                    onClick={undoDraft}
                   >
                     Undo
                   </button>
@@ -561,8 +742,10 @@ export function DesignerCard({
                       ? "Use this reference or add directions…"
                       : "Use these references or add directions…"
                     : refiningName !== undefined
-                      ? `Refine ${refiningName} colors…`
-                      : PLACEHOLDER
+                      ? `Refine ${refiningName}${extended ? "" : " colors"}…`
+                      : extended
+                        ? "Describe a theme…"
+                        : PLACEHOLDER
                 }
                 onChange={(event) => session.type(event.target.value)}
                 onKeyDown={onKey}
@@ -627,6 +810,47 @@ export function DesignerCard({
           </form>
           <p className="td-cost">{costLine(scale !== null)}</p>
         </>
+      )}
+      <ExtendedSwitch
+        host={host}
+        session={session}
+        controls={
+          plan ? (
+            <ImageChoice
+              plan={plan}
+              busy={studio.asking}
+              choose={(value) => {
+                const missing = value === "yes" && !painter;
+                showPlanHelp(missing);
+                if (missing) return;
+                rememberImages(value);
+                prefer(value);
+                allowReplace(value === "yes" && local ? { target, wallpaper: local } : undefined);
+              }}
+            />
+          ) : undefined
+        }
+      />
+      {plan && (
+        <div className="td-image-billing" aria-live="polite">
+          {needsPlan && !painter ? (
+            <>
+              GPT Image needs a ChatGPT plan. Connect one in{" "}
+              <a
+                href="#accounts"
+                onClick={(event) => {
+                  event.preventDefault();
+                  openSettings?.("accounts");
+                }}
+              >
+                Accounts
+              </a>
+              , or continue without it.
+            </>
+          ) : (
+            plan.line
+          )}
+        </div>
       )}
     </section>
   );

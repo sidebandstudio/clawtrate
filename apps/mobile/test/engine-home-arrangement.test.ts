@@ -7,6 +7,8 @@
 // engine when another has a bot of the same ID; and nothing of it is asked of the engine.
 // Every name is invented.
 
+import { rowGesture, swipeRow } from "./row-gestures.ts";
+import { impactAsync, selectionAsync } from "expo-haptics";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +16,7 @@ import { bot } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createArrangements, type Arrangements } from "../src/arrangements.ts";
 import { BOT_ACTION_WORDS as W } from "../src/presentation/bot-actions.ts";
+import { SWIPE_ACTION_WIDTH } from "../src/presentation/swipe.ts";
 import { Home } from "../src/screens/Home.tsx";
 import { drawOver, engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
 import { sleep } from "./fixtures/waits.ts";
@@ -22,18 +25,6 @@ type Sheet = {
   options: { title?: string; message?: string; options: string[]; cancelButtonIndex?: number };
   choose: (index: number) => void;
 };
-/** A touch as React Native's responder reports it. */
-type Touch = { nativeEvent: { pageX: number; pageY: number; timestamp: number } };
-type Handlers = {
-  onStartShouldSetResponderCapture: (touch: Touch) => boolean;
-  onMoveShouldSetResponder: (touch: Touch) => boolean;
-  onResponderGrant: (touch: Touch) => void;
-  onResponderMove: (touch: Touch) => void;
-  onResponderRelease: (touch: Touch) => void;
-};
-const touch = (pageX: number, pageY: number, timestamp: number): Touch => ({
-  nativeEvent: { pageX, pageY, timestamp },
-});
 const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
   announced: [] as string[],
@@ -100,7 +91,16 @@ vi.mock("react-native", async () => {
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
   };
 });
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("expo-clipboard", () => ({
   setStringAsync: async (text: string) => !!native.copied.push(text),
@@ -161,6 +161,7 @@ async function home(chat: EngineChat, store: Store = settings()): Promise<Drawn>
         now: Date.now(),
         kept: null,
         onOpenBot: () => {},
+        onDuplicate: () => {},
         onNewBot: () => {},
         onProfile: () => {},
         onNewTask: () => {},
@@ -230,25 +231,6 @@ const choose = (sheet: Sheet, words: string) =>
     expect(index, words).toBeGreaterThanOrEqual(0);
     sheet.choose(index);
   });
-/** The swipeable wrapper around a bot's row: the element the responder's handlers are on. */
-const swipeOf = (drawn: Drawn, botId: string) =>
-  drawn.renderer.root.find(
-    (node) =>
-      (node.type as unknown) === "Animated.View" &&
-      node.findAll((inner) => inner.props.testID === `bot-${botId}`).length > 0,
-  );
-/** A sideways touch on a row, as the responder hears it. Whether the row took it. */
-async function swipe(drawn: Drawn, botId: string, dx: number, dy = 2): Promise<boolean> {
-  const handlers = swipeOf(drawn, botId).props as Handlers;
-  expect(handlers.onStartShouldSetResponderCapture(touch(300, 100, 0))).toBe(false);
-  if (!handlers.onMoveShouldSetResponder(touch(300 + dx, 100 + dy, 50))) return false;
-  await act(async () => {
-    handlers.onResponderGrant(touch(300 + dx, 100 + dy, 50));
-    handlers.onResponderMove(touch(300 + dx, 100 + dy, 100));
-    handlers.onResponderRelease(touch(300 + dx, 100 + dy, 150));
-  });
-  return true;
-}
 /** Nothing of the arrangement asked of the engine: no command and no frame. */
 function askedNothing(drawn: Drawn) {
   expect(drawn.chat.commands.filter((command) => command.type === "changeSidebar")).toEqual([]);
@@ -309,9 +291,60 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
     askedNothing(drawn);
   });
 
+  it("#3287: a swipe gives one light impact as it passes the point where it opens, or as a flick opens it", async () => {
+    const drawn = await home(await engineWithBots());
+    vi.mocked(impactAsync).mockClear();
+    const swipe = (dx: number, canceled = false) =>
+      swipeRow(drawn.renderer, "bot-otto", dx, canceled);
+    const halfway = -SWIPE_ACTION_WIDTH / 2;
+    // A finger on Otto's row that has gone past the slop; `to` moves it, `lift` lets go.
+    const finger = () => {
+      const gesture = rowGesture(drawn.renderer, "bot-otto");
+      const at = (dx: number) => ({
+        handlerTag: 1,
+        allTouches: [{ absoluteX: 300 + dx, absoluteY: 100 }],
+      });
+      gesture.onTouchesDown(at(0));
+      gesture.onTouchesMove(at(-20));
+      gesture.onActivate();
+      return {
+        to: (dx: number) => gesture.onUpdate({ absoluteX: 300 + dx }),
+        lift: (dx: number, velocityX = 0) =>
+          act(async () =>
+            gesture.onDeactivate({ absoluteX: 300 + dx, velocityX, canceled: false }),
+          ),
+      };
+    };
+    await swipe(halfway);
+    await swipe(-30, true);
+    expect(has(drawn, "swipe-hide-otto")).toBe(false);
+    expect(impactAsync).not.toHaveBeenCalled();
+
+    const held = finger();
+    held.to(halfway);
+    expect(impactAsync).not.toHaveBeenCalled();
+    held.to(halfway - 1);
+    expect(impactAsync).toHaveBeenCalledExactlyOnceWith("light");
+    held.to(-SWIPE_ACTION_WIDTH);
+    await held.lift(-SWIPE_ACTION_WIDTH);
+    expect(has(drawn, "swipe-hide-otto")).toBe(true);
+    await swipe(-60);
+    await swipe(60);
+    expect(has(drawn, "swipe-hide-otto")).toBe(false);
+    expect(impactAsync).toHaveBeenCalledTimes(1);
+
+    // A flick opens the row short of the point: its one impact comes as it lets go.
+    const flicked = finger();
+    flicked.to(-20);
+    expect(impactAsync).toHaveBeenCalledTimes(1);
+    await flicked.lift(-20, -1000);
+    expect(has(drawn, "swipe-hide-otto")).toBe(true);
+    expect(impactAsync).toHaveBeenCalledTimes(2);
+  });
+
   it("a swipe shows Hide alone, which hides the bot here", async () => {
     const drawn = await home(await engineWithBots());
-    expect(await swipe(drawn, "otto", -120)).toBe(true);
+    await swipeRow(drawn.renderer, "bot-otto");
     expect(has(drawn, "swipe-pin-otto")).toBe(false);
     expect(has(drawn, "swipe-unpin-otto")).toBe(false);
     expect(textOf(one(drawn, "swipe-hide-otto"))).toBe("Hide");
@@ -378,6 +411,33 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
     await settle(() => (kept(drawn)?.sections.length ?? 0) === 1);
     expect(kept(drawn)?.sections).toEqual([{ name: "Planning", bots: ["otto"] }]);
     askedNothing(drawn);
+  });
+
+  it("#3287: dragging a bot gives an impact on lift and drop and one tick per slot change", async () => {
+    const drawn = await home(await engineWithBots());
+    await editOrder(drawn);
+    for (const [index, id] of ["otto", "pip"].entries()) {
+      const row = one(drawn, `order-handle-${id}`).parent!.parent!;
+      row.props.onLayout({ nativeEvent: { layout: { y: index * 60, height: 60 } } });
+    }
+    vi.mocked(impactAsync).mockClear();
+    vi.mocked(selectionAsync).mockClear();
+    const pan = rowGesture(drawn.renderer, "order-handle-otto");
+    pan.onBegin({ absoluteY: 100 });
+    expect(impactAsync).toHaveBeenCalledExactlyOnceWith("medium");
+    pan.onUpdate({ absoluteY: 130 });
+    expect(selectionAsync).not.toHaveBeenCalled();
+    pan.onUpdate({ absoluteY: 131 });
+    pan.onUpdate({ absoluteY: 145 });
+    expect(selectionAsync).toHaveBeenCalledTimes(1);
+    pan.onUpdate({ absoluteY: 110 });
+    expect(selectionAsync).toHaveBeenCalledTimes(2);
+    pan.onUpdate({ absoluteY: 150 });
+    await act(async () => pan.onFinalize({ absoluteY: 155, canceled: false }));
+    expect(selectionAsync).toHaveBeenCalledTimes(3);
+    expect(impactAsync).toHaveBeenCalledTimes(2);
+    expect(impactAsync).toHaveBeenLastCalledWith("light");
+    expect(one(drawn, "order-handle-otto").props.accessibilityValue.text).toBe("2 of 2");
   });
 
   it("F-417: Edit order says this device only, and Done keeps the order over a reload", async () => {

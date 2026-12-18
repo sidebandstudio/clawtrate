@@ -25,7 +25,7 @@ import {
   wifiOffered,
 } from "../ThisMacPhone.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
-import { BringOverRow } from "../import/BringBotsOver.tsx";
+import { BringOverRow } from "../import/BringParts.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { notAvailableWords } from "../NotAvailable.tsx";
 import {

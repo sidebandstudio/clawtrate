@@ -41,7 +41,6 @@ import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
 import { READ_SCOPE } from "../../../packages/core/src/scopes.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import { createAttached } from "../src/attached.ts";
-import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import type { ChatMenuButton } from "../src/components/ChatMenuButton.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
@@ -101,7 +100,16 @@ vi.mock("react-native", async () => ({
     },
   },
 }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
@@ -275,6 +283,7 @@ function runtimeOf(client: ClawtrateClient) {
       read: async () => "",
       remove: () => {},
     }),
+    pickers: { pasted: () => () => {} },
   } as unknown as Runtime;
   return { runtime, commands, refuse: (error: Error) => refusals.push(error) };
 }
@@ -626,8 +635,8 @@ type Asking = {
 };
 
 /** Your message on an engine whose bot asks in its turn, the card open and waiting. */
-async function askedOnEngine(): Promise<Asking> {
-  const chat = await engineChat([ASKING]);
+async function askedOnEngine(script = ASKING): Promise<Asking> {
+  const chat = await engineChat([script]);
   const transcript = () => chat.me.client.state.transcripts[chat.key]!;
   await chat.session.apply({
     type: "sendMessage",
@@ -685,6 +694,25 @@ describe("a bot's question in a task's chat, on the engine (F-112)", () => {
   });
 });
 
+describe("a question with more than four options (#3222)", () => {
+  it("#3222: letters every option from A, so VoiceOver reads the fifth with its letter and a tap on it answers", async () => {
+    const plans = ["Water", "Weed", "Plant", "Prune", "Rest"];
+    const asking = await askedOnEngine([
+      { ...ASKING[0]!, options: plans.map((label, index) => ({ id: `plan-${index}`, label })) },
+      ASKING[1]!,
+    ]);
+    const drawn = await asking.draw();
+    expect(["A", "B", "C", "D", "E"].map((letter) => option(drawn, letter).props)).toMatchObject(
+      plans.map((label, index) => ({ accessibilityLabel: `${"ABCDE"[index]}, ${label}` })),
+    );
+    await press(option(drawn, "E"));
+    await settle(() => asking.sent().length === 1);
+    expect(asking.sent()).toEqual([
+      { turnId: expect.any(String), requestId: "route", answer: { optionId: "plan-4" } },
+    ]);
+  });
+});
+
 describe("answering on the engine (F-113, F-303, F-302)", () => {
   it("F-113: a tap shows the choice at once and answers once; the card leaves, and the answer is your message under the question's muted line, which opens to the whole question", async () => {
     const asking = await askedOnEngine();
@@ -722,6 +750,18 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
     expect(one(drawn, "question-quote").props.accessibilityState).toEqual({ expanded: true });
     await press(one(drawn, "question-quote"));
     expect(line().props.numberOfLines).toBe(1);
+  });
+
+  it("#3273: an expanded question stays open when its answer row remounts", async () => {
+    const asking = await askedOnEngine();
+    const drawn = await asking.draw();
+    await press(option(drawn, "A"));
+    await settle(() => mine(drawn).length === 2);
+    await press(one(drawn, "question-quote"));
+    await act(async () => drawn.renderer.unmount());
+    const again = await asking.draw({ runtime: drawn.runtime });
+    await settle(() => all(again, "question-quote").length === 1);
+    expect(one(again, "question-quote").props.accessibilityState).toEqual({ expanded: true });
   });
 
   it("F-113: once the turn ends, your answer stands under its question, after your message and before the bot's reply", async () => {
@@ -942,25 +982,20 @@ describe("leaving the chat on the engine (F-113, F-303)", () => {
 describe("the keyboard and the chat's line while an engine's question is open (F-303, F-292)", () => {
   it("F-303: the question, composer and Send rise together above the keyboard outside the transcript", async () => {
     const drawn = await (await askedOnEngine()).draw();
-    const padding = drawn.renderer.root.findByType(KeyboardPadding)
-      .children[0] as ReactTestInstance;
     const field = one(drawn, "composer-field");
     await act(async () => {
-      padding.props.onLayout(layout(700, 144));
       field.props.onFocus();
       field.props.onChangeText("Coast weekend");
     });
-    await act(async () => {
-      for (const show of native.keyboard)
-        show({
-          endCoordinates: { screenX: 0, screenY: 508, width: 390, height: 336 },
-          duration: 0,
-          easing: "keyboard",
-        });
-    });
-    expect(padding.props.style[1].paddingBottom.value).toBe(336);
+    const riding = drawn.renderer.root.findAll(
+      (node) =>
+        (node.type as string) === "KeyboardStickyView" && within(node, "composer-field").length > 0,
+    );
+    // The keyboard carries the composer up; risen, it sits on the keyboard, not the home bar's inset.
+    expect(riding).toHaveLength(1);
+    expect(riding[0]!.props.offset).toEqual({ opened: 0 });
     for (const id of ["answer-bar", "composer-field", "send"]) {
-      expect(within(padding, id)).toHaveLength(1);
+      expect(within(riding[0]!, id)).toHaveLength(1);
       expect(within(one(drawn, "transcript"), id)).toHaveLength(0);
     }
   });
@@ -1056,6 +1091,25 @@ describe("opening a task on the engine that waits for an answer", () => {
     });
     await act(() => sleep(5));
     expect(moves()).toHaveLength(1);
+  });
+
+  it("#3222: Jump to latest stays off the card the run waits on, and comes back once the card is out of view", async () => {
+    const drawn = await opened();
+    const { scroller } = await laidOut(drawn);
+    const at = (y: number) =>
+      act(async () =>
+        scroller.props.onScroll({
+          nativeEvent: {
+            contentOffset: { y },
+            contentSize: { height: 3_000 },
+            layoutMeasurement: { height: 600 },
+          },
+        }),
+      );
+    await at(1_500);
+    expect(all(drawn, "jump-to-latest")).toHaveLength(0);
+    await at(0);
+    expect(all(drawn, "jump-to-latest")).toHaveLength(1);
   });
 
   it("goes no further than the end of the content", async () => {
@@ -1266,7 +1320,7 @@ describe("a task's files on iPhone, on the engine", () => {
       const read = onRead.mock.calls.length;
       const swipe = await startSwipe(swipeHandlers(drawn.renderer.root)[0]!);
       expect(swipe.captured).toBe(true);
-      await swipe.move(240, 300);
+      await swipe.move(240);
       expect(drawn.commands).toHaveLength(commands);
       expect(native.focused).toHaveLength(focused);
       expect(onRead).toHaveBeenCalledTimes(read);
@@ -1332,8 +1386,42 @@ describe("a task's files on iPhone, on the engine", () => {
       expect(scroll.scrollToEnd).not.toHaveBeenCalled();
       await back(drawn, "chat");
       expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+      const at = (y: number) =>
+        transcript().props.onScroll({
+          nativeEvent: {
+            contentOffset: { y },
+            contentSize: { height: 1200 },
+            layoutMeasurement: { height: 700 },
+          },
+        });
+      await act(async () => at(480));
+      expect(transcript().props.maintainScrollAtEnd).toBe(false);
+      await act(async () => {
+        transcript().props.onScrollBeginDrag();
+        at(500);
+      });
+      expect(transcript().props.maintainScrollAtEnd).toBe(true);
     },
   );
+
+  it("#3273: follows again when the whole reply received behind Task info fits on screen", async () => {
+    const { drawn } = await setup();
+    const transcript = () => one(drawn, "transcript");
+    await act(async () => {
+      transcript().props.onLayout(layout(0, 600));
+      transcript().props.onContentSizeChange(390, 700);
+    });
+    await open(drawn);
+    await act(async () => transcript().props.onContentSizeChange(390, 900));
+    await back(drawn, "chat");
+    await act(async () => transcript().props.onLayout(layout(0, 850)));
+    expect(transcript().props.maintainScrollAtEnd).toBe(false);
+    await act(async () => transcript().props.onLayout(layout(0, 900)));
+    expect(transcript().props.maintainScrollAtEnd).toBe(true);
+    expect(transcript().props.keyboardLiftBehavior).toBe("always");
+    await act(async () => transcript().props.onContentSizeChange(390, 1100));
+    expect(transcript().props.maintainScrollAtEnd).toBe(true);
+  });
 
   it("F-322 F-446: on an engine that lets this phone only read, opens task info, lists the files the task changed, and browses and sorts the bot's folders", async () => {
     native.window = { width: 350, height: 640, fontScale: 2, scale: 3 };
@@ -1459,7 +1547,8 @@ describe("a task's files on iPhone, on the engine", () => {
     expect(sheet).toHaveBeenCalledTimes(2);
     expect(remove.mock.calls).toEqual([["file"], ["file"]]);
     scroll.scrollTo.mockClear();
-    const chat = transcript.parent!.parent!;
+    let chat = transcript.parent!;
+    while (chat.props.accessibilityElementsHidden === undefined) chat = chat.parent!;
     expect(chat.props.accessibilityElementsHidden).toBe(true);
     await back(drawn, "this task's files");
     await back(drawn, "chat");

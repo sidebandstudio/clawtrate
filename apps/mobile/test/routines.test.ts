@@ -12,20 +12,14 @@ import {
   type BridgeCommand,
   type ClawtrateState,
 } from "@clawtrate/core";
+import "./row-gestures.ts";
 import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { NotAvailable } from "@clawtrate/engine-client";
 import { deferred } from "./fixtures/waits.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
-import {
-  back,
-  current,
-  dropped,
-  panesFor,
-  type Route,
-  type RoutinesRoute,
-} from "../src/navigation.ts";
+import { back, current, panesFor, type Route, type RoutinesRoute } from "../src/navigation.ts";
 import { Name } from "../src/components/ui.tsx";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
 import { Routines } from "../src/screens/Routines.tsx";
@@ -52,9 +46,13 @@ vi.mock("react-native", async () => ({
   Switch: "Switch",
   useWindowDimensions: () => ({ fontScale: 3.2 }),
 }));
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton", Top: "Top" }));
+vi.mock("../src/components/RoutineTime.tsx", () => ({ RoutineTime: "RoutineTime" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/StateMark.tsx", () => ({ StateMark: "StateMark" }));
 vi.mock("../src/components/TaskActions.tsx", () => ({ useTaskActions: () => ({}) }));
@@ -136,6 +134,7 @@ async function render(
   state: ClawtrateState,
   id: string | null = active.id,
   back?: { onBack: () => void; covered: boolean },
+  owner: Bot | null = bot,
 ) {
   latest = state;
   const content = createElement(
@@ -143,7 +142,7 @@ async function render(
     { value: themeFor("dark") },
     createElement(Routines, {
       state,
-      bot,
+      bot: owner,
       id,
       now: NOW,
       onRoutine,
@@ -532,9 +531,6 @@ it("F-252: folds the routines pane without changing its route, and Back from a r
   expect(current(chat, state)).toBe(chat);
   const replacement = { ...state, connection: { ...state.connection, gatewayId: "replacement" } };
   expect(current(detail, replacement)).toEqual(back(list));
-  expect(dropped(chat, null, replacement)).toEqual(back(list));
-  expect(dropped(chat, null, { ...state, tasksByBot: { [bot.id]: [] } })).toBe(detail);
-  expect(dropped(chat, null, { ...state, tasksByBot: {} })).toBe(detail);
   state.connection.target++;
   expect(current(detail, state)).toEqual(back(list));
 });
@@ -1024,4 +1020,45 @@ it("on a gateway, a failed read of the runs keeps its words and Try again", asyn
   await render(fixture(), active.id);
   expect(tree()).toContain("Couldn't load runs. Read failed.");
   expect(labels("Try again")).not.toHaveLength(0);
+});
+
+it("#3369: All bots names each owner, sorts by next run and lets a row pause its routine", async () => {
+  const state = fixture(true);
+  const other = { ...bot, id: "garden", name: "Fern" };
+  state.bots.push(other);
+  const soon = {
+    ...active,
+    botId: other.id,
+    id: "water",
+    name: "Water plants",
+    nextRunAt: NOW + 1000,
+  };
+  state.routines.routines.push(soon);
+  await render(state, null, undefined, null);
+  expect(routineRows().map((row) => row.props.accessibilityLabel)).toEqual([
+    expect.stringMatching(/^Fern, Water plants,/),
+    expect.stringMatching(/^Notes, Check notes,/),
+    expect.stringMatching(/^Notes, Read agenda, Paused,/),
+  ]);
+  expect(tree()).not.toContain("New routine");
+  await press(row("routine-water"));
+  expect(onRoutine).toHaveBeenCalledWith("water");
+  send.mockResolvedValue({ status: "saved" });
+  await act(async () =>
+    view!.root.findByProps({ testID: "routine-active-water" }).props.onValueChange(false),
+  );
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "setRoutineEnabled", id: "water", enabled: false }),
+  );
+});
+
+it("#3369: a scoped All bots list keeps the engine rows and explains omissions without reading one bot", async () => {
+  const state = fixture();
+  state.routines.omitted = 2;
+  await render(state, null, undefined, null);
+  expect(routineRows()).toHaveLength(2);
+  expect(tree()).toContain(
+    "2 more routines than Clawtrate keeps. Choose a bot to see all of its routines.",
+  );
+  expect(send).not.toHaveBeenCalled();
 });

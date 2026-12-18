@@ -3,6 +3,7 @@
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
 import type { HelpSubject } from "./diagnostics-bot.ts";
+import type { StatePatch } from "./state-patch.ts";
 import type { LateChoice } from "./late-questions.ts";
 import { MAX_QUOTES, MAX_QUOTE_CHARS, type ReplyQuote } from "./quotes.ts";
 import { asRecord } from "./mapping.ts";
@@ -31,7 +32,11 @@ import { hostLimit, MAX_MESSAGE_CHARS, type ClawtrateClient } from "./client.ts"
 import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./files.ts";
 import type { HandedFileList } from "./handed-files.ts";
 import type { ClaudeCodeSwitch } from "./found-accounts.ts";
-import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
+import {
+  MAX_REDUCED_PICTURE_BYTES,
+  type ChatPictureRead,
+  type SentPictureRead,
+} from "./pictures.ts";
 import { PictureSaveRefused, type CreatedBot } from "./accounts-engine.ts";
 import type { ChatFileRead } from "./chat-files.ts";
 import type {
@@ -164,6 +169,7 @@ import {
   type RoutineFields,
   type RoutineRevision,
   type RoutineRemove,
+  type RoutineRestore,
   type RoutineRunNow,
   type RoutineSchedule,
   type RoutineSaveCheck,
@@ -236,7 +242,23 @@ import {
 export type MacView = {
   working: boolean;
   control: boolean;
+  /** Another view holds control. This viewer can take it with a new press. */
+  occupied?: true;
+  /** This particular view lost control to another device. */
+  taken?: true;
+  /** Only a full frame on the controlling view can carry input. */
+  frameId?: string;
+  validForMs?: number;
 } & ({ status: "frame"; jpeg: string } | { status: "locked" | "display" | "recording" | "failed" });
+
+type MacPoint = { x: number; y: number };
+export type MacInput =
+  | ({ action: "click" | "double_click" | "right_click" | "move" } & MacPoint)
+  | ({ action: "drag"; to_x: number; to_y: number } & MacPoint)
+  | ({ action: "scroll"; direction: "up" | "down" | "left" | "right"; amount: number } & MacPoint)
+  | { action: "key"; keys: string }
+  | { action: "type"; text: string };
+type MacTarget = { key: string; view: string };
 
 export type BridgeCommand =
   | { type: "connect"; url: string; token?: string | null }
@@ -552,8 +574,17 @@ export type BridgeCommand =
     }
   /** The checkout's patch for one of a task's files. */
   | { type: "readCheckoutDiff"; key: string; path: string }
-  /** A picture the bot handed over in the task, by the id its message gave (`ChatPictureRead`). */
-  | { type: "readChatPicture"; key: string; artifactId: string; stamp?: GatewayStamp }
+  /**
+   * A picture the bot handed over in the task, by the id its message gave (`ChatPictureRead`).
+   * `offset`: the next piece of one read a piece at a time (`PicturePiece`).
+   */
+  | {
+      type: "readChatPicture";
+      key: string;
+      artifactId: string;
+      stamp?: GatewayStamp;
+      offset?: number;
+    }
   /** A file that isn't a picture the bot handed over, by the id its message gave (`ChatFileRead`). */
   | {
       type: "readChatFile";
@@ -574,6 +605,8 @@ export type BridgeCommand =
       messageKey: string;
       index: number;
       stamp?: GatewayStamp;
+      /** The next piece of one read a piece at a time (`PicturePiece`). */
+      offset?: number;
     }
   /** The next part of a file on its way to this viewer (`FileTransferStart`). */
   | { type: "readFileChunk"; id: string; index: number }
@@ -636,11 +669,32 @@ export type BridgeCommand =
       type: "setRoutineEnabled";
       id: string;
       enabled: boolean;
+      /**
+       * On the engine, pausing with Undo of a resume: `imported` puts back one that came over with
+       * its bot as it was. Any other pause is the person's.
+       */
+      pausedReason?: "imported";
+      /**
+       * An Undo's: the pause or resume it undoes (`RoutineWrite.change`). The engine does nothing
+       * once that change is superseded; null, for one that changed nothing, sends nothing.
+       */
+      ifChange?: string | null;
       listedOn: number;
       stamp: GatewayStamp;
     }
   | { type: "runRoutineNow"; id: string; listedOn: number; stamp: GatewayStamp }
   | { type: "removeRoutine"; id: string; listedOn: number; stamp: GatewayStamp }
+  /**
+   * Undo of a delete: puts back a routine the engine still keeps (`RoutineRemove.restorable`).
+   * `ifChange`: the delete it undoes (`RoutineRemove.change`); nothing is done once superseded.
+   */
+  | {
+      type: "restoreRoutine";
+      id: string;
+      ifChange?: string;
+      listedOn: number;
+      stamp: GatewayStamp;
+    }
   // Provider accounts (bots.md sections 3 to 11). Writes need admin.
   /**
    * Read the accounts, sign-ins, bindings and catalogue again. `named`, from Providers only: on the
@@ -679,6 +733,8 @@ export type BridgeCommand =
    */
   | {
       type: "askAgent";
+      /** A separate artwork request on a subscription offering ChatGPT plan generation. */
+      illustration?: true;
       wait?: "short" | "long";
       /** PNG previews in the order shown, as base64 without a URL or file name. */
       images?: string[];
@@ -1085,8 +1141,9 @@ export type BridgeCommand =
       base: SidebarPrefs | null;
       stamp?: GatewayStamp;
     }
-  | { type: "viewMac"; key: string; full: boolean; stamp: HelloStamp }
-  | { type: "controlMac"; take: boolean; stamp: HelloStamp }
+  | { type: "viewMac"; key: string; full: boolean; view?: string; stamp: HelloStamp }
+  | { type: "controlMac"; take: boolean; remote?: MacTarget; stamp: HelloStamp }
+  | { type: "inputMac"; remote: MacTarget; frameId: string; input: MacInput; stamp: HelloStamp }
   /**
    * The Computer tab (`computer.ts`). `computerShow` makes this viewer's pane
    * about one of its open tasks and answers the pane's id in
@@ -1409,6 +1466,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setRoutineEnabled: RoutineWrite;
   runRoutineNow: RoutineRunNow;
   removeRoutine: RoutineRemove;
+  restoreRoutine: RoutineRestore;
   refreshAccounts: void;
   checkClaudeCode: ClaudeCodeCheck;
   useClaudeCode: ClaudeCodeMove;
@@ -1543,6 +1601,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   changeSidebar: void;
   viewMac: MacView;
   controlMac: boolean;
+  inputMac: boolean;
   computerShow: { viewer: string };
   computerLeave: void;
   computerTabs: void;
@@ -1653,6 +1712,12 @@ export type HostInfo = {
 /** Where an install's OpenClaw gateway ran: this computer, or the host its saved address names. */
 export type GatewayBefore = { at: "here" } | { at: "host"; host: string };
 
+/**
+ * A moment the trackpad can be felt at, on a Mac: a step along a scale or a row passing a place
+ * (`align`), a row taken up (`lift`) or let go into its new place (`return`), and a choice confirmed.
+ */
+export type HapticKind = "align" | "lift" | "return" | "confirm";
+
 /** Renderer-side view of the bridge, implemented over IPC or a WebSocket. */
 export type ClawtrateBridge = {
   readonly desktopUpdates: DesktopUpdates;
@@ -1723,7 +1788,33 @@ export type ClawtrateBridge = {
    * the web preview and the iPhone app.
    */
   notifications?: DesktopNotifications;
+  /**
+   * Trackpad feedback for a moment, by its kind alone: the desktop host on a Mac, which gives it
+   * only to the window in front and never in quick succession. Absent everywhere else.
+   */
+  haptic?(kind: HapticKind): void;
+  /**
+   * The Mac's thermal state, now and as it changes (#3353): a moving wallpaper holds while it is
+   * serious or critical. Absent where the host has none to give: the web preview and the iPhone app.
+   */
+  onThermalState?(listener: (state: ThermalState) => void): () => void;
 };
+
+/** The Mac's thermal state, as the system reports it. */
+export type ThermalState = "unknown" | "nominal" | "fair" | "serious" | "critical";
+
+const THERMAL_STATES: readonly ThermalState[] = [
+  "unknown",
+  "nominal",
+  "fair",
+  "serious",
+  "critical",
+];
+
+/** A thermal state from the host, checked: anything that isn't one is unknown. */
+export function thermalStateOf(raw: unknown): ThermalState {
+  return THERMAL_STATES.find((state) => state === raw) ?? "unknown";
+}
 
 /**
  * How a save ended. A failed write is read back before anything is said about
@@ -1758,10 +1849,18 @@ export const START_REF = /^[0-9a-f]{32}$/;
  */
 export const MAX_UNRESOLVED_STARTS = 3;
 
+/**
+ * The query parameter a viewer adds to its bridge socket's URL (`?patches=1`) to take each update
+ * after the hello as a `patch` against the last state it was sent. A viewer without it, as every
+ * release before patches, gets each update as a whole `state`, after a reconnect too.
+ */
+export const BRIDGE_PATCHES_PARAM = "patches";
+
 /** Messages a web host sends over its bridge socket. */
 export type BridgeServerMessage =
   | { type: "hello"; info: HostInfo; state: ClawtrateState }
   | { type: "state"; state: ClawtrateState }
+  | { type: "patch"; patch: StatePatch }
   | { type: "result"; id: string; ok: true; value?: unknown }
   /**
    * `taskId`: the one task the command named that its refusal is for (`refusedTaskId`); with it,
@@ -2066,6 +2165,10 @@ function filePath(value: unknown, allowRoot = false): string {
   }
   return value;
 }
+
+/** Where the next piece of a picture read a piece at a time starts; none for the first. */
+const pictureOffset = (value: unknown): { offset?: number } =>
+  value === undefined ? {} : { offset: count(value, MAX_REDUCED_PICTURE_BYTES, "picture offset") };
 
 function count(value: unknown, max: number, what: string): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > max)
@@ -2561,6 +2664,37 @@ function shortText(value: unknown, max: number, what: string): string {
   return value;
 }
 
+function macTarget(value: unknown): MacTarget {
+  const { key, view } = record(value, "Mac view");
+  return { key: sessionKey(key), view: shortText(view, 64, "view") };
+}
+
+function macInput(value: unknown): MacInput {
+  const { action, x, y, to_x, to_y, keys, text, direction, amount } = record(value, "Mac input");
+  if (action === "key") return { action, keys: shortText(keys, 80, "keys") };
+  if (action === "type") return { action, text: shortText(text, 32, "text") };
+  function part(n: unknown) {
+    if (typeof n === "number" && n >= 0 && n < 1) return n;
+    throw new Error("invalid position");
+  }
+  const point = { x: part(x), y: part(y) };
+  if (action === "drag") return { action, ...point, to_x: part(to_x), to_y: part(to_y) };
+  if (action === "scroll") {
+    if (typeof amount !== "number" || !Number.isInteger(amount) || amount < 1 || amount > 100)
+      throw new Error("invalid scroll");
+    return {
+      action,
+      ...point,
+      direction: oneOf(direction, ["up", "down", "left", "right"] as const, "direction"),
+      amount,
+    };
+  }
+  return {
+    action: oneOf(action, ["click", "double_click", "right_click", "move"] as const, "click"),
+    ...point,
+  };
+}
+
 /**
  * A code, an address or a key the person typed. Its value is never part of
  * an error, so a refusal can be shown or logged without it.
@@ -2707,6 +2841,22 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setRoutineEnabled",
         id: id(command.id, "routine id"),
         enabled: flag(command.enabled),
+        ...(command.pausedReason === "imported" ? { pausedReason: "imported" as const } : {}),
+        ...(command.ifChange === null
+          ? { ifChange: null }
+          : command.ifChange === undefined
+            ? {}
+            : { ifChange: id(command.ifChange, "routine change") }),
+        listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "restoreRoutine":
+      return {
+        type: command.type,
+        id: id(command.id, "routine id"),
+        ...(command.ifChange === undefined
+          ? {}
+          : { ifChange: id(command.ifChange, "routine change") }),
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
         stamp: gatewayStampOf(command.stamp),
       };
@@ -2814,7 +2964,16 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "updateEngine":
       return command.now === true ? { type: command.type, now: true } : { type: command.type };
     case "askAgent": {
-      const { schema, wait, effort, images } = command;
+      const { schema, wait, effort, images, illustration } = command;
+      if (
+        illustration !== undefined &&
+        (illustration !== true ||
+          schema !== undefined ||
+          wait !== "long" ||
+          typeof command.prompt !== "string" ||
+          command.prompt.length > 4800)
+      )
+        throw new Error("invalid illustration request");
       if (images !== undefined) {
         if (!Array.isArray(images) || !images.length || images.length > ASK_IMAGE_COUNT)
           throw new Error("invalid image count");
@@ -2841,6 +3000,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         throw new Error("invalid shape");
       return {
         type: "askAgent",
+        ...(illustration ? { illustration: true as const } : {}),
         ...(wait === undefined ? {} : { wait }),
         subscription: id(command.subscription, "subscription"),
         model: id(command.model, "model"),
@@ -3747,6 +3907,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         artifactId: id(command.artifactId, "picture id"),
         ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
+        ...pictureOffset(command.offset),
       };
     case "readChatFile":
       return {
@@ -3762,6 +3923,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         messageKey: id(command.messageKey, "message key"),
         index: count(command.index, MAX_ATTACHMENTS_PER_MESSAGE - 1, "file index"),
         ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
+        ...pictureOffset(command.offset),
       };
     case "listMemory":
       return { type: command.type, botId: botId(command.botId) };
@@ -3941,11 +4103,25 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "viewMac",
         key: sessionKey(command.key),
         full: command.full,
+        ...(command.view === undefined ? {} : { view: shortText(command.view, 64, "view") }),
         stamp: phoneStampOf(command.stamp),
       };
     case "controlMac":
       if (typeof command.take !== "boolean") throw new Error("invalid control");
-      return { type: "controlMac", take: command.take, stamp: phoneStampOf(command.stamp) };
+      return {
+        type: "controlMac",
+        take: command.take,
+        stamp: phoneStampOf(command.stamp),
+        ...(command.remote === undefined ? {} : { remote: macTarget(command.remote) }),
+      };
+    case "inputMac":
+      return {
+        type: "inputMac",
+        remote: macTarget(command.remote),
+        frameId: shortText(command.frameId, 64, "frame"),
+        input: macInput(command.input),
+        stamp: phoneStampOf(command.stamp),
+      };
     case "computerShow":
       return { type: "computerShow", key: sessionKey(command.key) };
     case "computerLeave":
@@ -4581,6 +4757,9 @@ class ViewerSession implements BridgeSession {
         return client.runRoutineNow(command.id, owner, command.listedOn, command.stamp);
       case "removeRoutine":
         return client.removeRoutine(command.id, owner, command.listedOn, command.stamp);
+      // A gateway deletes a routine at once: there is nothing to put back.
+      case "restoreRoutine":
+        return { status: "unsupported" } satisfies RoutineRestore;
       case "refreshAccounts":
         return client.refreshAccounts();
       // Only a host that can look on its own Mac answers this, before it gets here (#1657).
@@ -4796,6 +4975,7 @@ class ViewerSession implements BridgeSession {
         return client.setBotFastMode(command.botId, command.on, command.stamp);
       case "viewMac":
       case "controlMac":
+      case "inputMac":
       case "setBotComputer":
       case "setBotPermissions":
         // Only the engine keeps these permissions.

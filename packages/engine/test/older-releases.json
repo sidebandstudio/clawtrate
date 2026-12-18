@@ -1,4 +1,10 @@
 [
+  { "tag": "v0.2.79", "commit": "f038cff528f8b6645b294a8492e248b1d52e4866", "rowsOnly": true },
+  {
+    "name": "iPhone client at 8050ec57",
+    "commit": "8050ec5786b849902e008fa9d660f7b23c63dac6",
+    "rowsOnly": true
+  },
   { "tag": "v0.2.66", "commit": "d57739bb18b16a72cbae6511d1bd33527a7087ac", "asks": true },
   { "tag": "v0.2.25", "commit": "80c02e592050cd2eaf9ddfbaa063398798b046d9" },
   { "tag": "v0.2.18", "commit": "08705c5dfd3488ba4cbff7f95221a01f18c662cb" },

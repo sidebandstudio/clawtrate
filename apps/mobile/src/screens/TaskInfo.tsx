@@ -33,7 +33,7 @@ import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { contextValue, stampTime } from "../../../../packages/ui/src/format.ts";
 import { folderOf, formatSize } from "../../../../packages/ui/src/work/files-format.ts";
-import { BotFiles } from "../components/BotFiles.tsx";
+import { BotDocument, BotFiles } from "../components/BotFiles.tsx";
 import { ChevronIcon, FileIcon, FolderIcon } from "../components/icons.tsx";
 import { useReduceMotion } from "../components/motion.ts";
 import { Markdown } from "../components/Markdown.tsx";
@@ -69,7 +69,7 @@ import {
 } from "../task-files.ts";
 import { taskModelHere, taskModelSummary } from "../presentation/task-model.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import { handedOverFiles } from "../transcript.ts";
+import { handedOverEntries } from "../transcript.ts";
 import { TaskModel } from "./TaskModel.tsx";
 
 // Wait for a burst of file-tool results to settle, as the desktop Files tab does.
@@ -252,7 +252,8 @@ function Trouble({
   preview = false,
 }: {
   text: string;
-  retry: () => void;
+  /** Null where the refusal says asking again won't help. */
+  retry: (() => void) | null;
   online: boolean;
   preview?: boolean;
 }) {
@@ -262,7 +263,7 @@ function Trouble({
   return (
     <View testID="task-files-error" style={{ gap: S["space-2"], alignItems: "flex-start" }}>
       <Txt>{text}</Txt>
-      <Button label="Try again" onPress={retry} disabled={!online} style={target} />
+      {retry && <Button label="Try again" onPress={retry} disabled={!online} style={target} />}
     </View>
   );
 }
@@ -666,7 +667,12 @@ function Reader({
           text={redact(
             `Couldn't open ${name}. ${failed ?? (imageFailed ? "This iPhone couldn't draw the picture." : "This file is missing.")}`,
           )}
-          retry={retry}
+          // A file it may not read, or one that is gone, stays so however often it is asked (F-320).
+          retry={
+            read.error === null && value?.status === "failed" && value.retryable === false
+              ? null
+              : retry
+          }
           online={online}
         />
       )}
@@ -715,6 +721,7 @@ export function TaskInfo({
   left,
   onPreviewChat,
   besideChat = false,
+  ownScreen = false,
   attachment,
 }: {
   state: ClawtrateState;
@@ -726,6 +733,8 @@ export function TaskInfo({
   onClose: () => void;
   left: number;
   besideChat?: boolean;
+  /** Its own screen on the stack, whose swipe from its first page is the system's. */
+  ownScreen?: boolean;
   attachment?: Attachment | undefined;
   onPreviewChat: ((reveal: BackReveal | null) => void) | undefined;
 }) {
@@ -803,13 +812,7 @@ export function TaskInfo({
   const emptyList = !!list && sorted.length === 0;
   // Null: a command with no time (the engine's, #2504) may have run since the check.
   const commandsRan = list && transcript ? commandsSince(transcript, list.checkedAt) : false;
-  const handedOver = transcript?.items
-    .map((item) => ({
-      id: item.id,
-      files: handedOverFiles(item).sort((a, b) => (b.sentAt ?? 0) - (a.sentAt ?? 0)),
-    }))
-    .filter((item) => item.files.length > 0)
-    .reverse();
+  const handedOver = transcript && handedOverEntries(transcript);
   const vertical = useVerticalBar();
   const fileKey = file?.source === "attachment" ? file.artifactId : file?.path;
 
@@ -913,18 +916,34 @@ export function TaskInfo({
                 <Txt accessibilityRole="header" weight="medium">
                   Handed over
                 </Txt>
-                {handedOver.map((item) => (
-                  <BotFiles
-                    key={item.id}
-                    taskKey={task.key}
-                    files={item.files.map((file) => ({ ...file, name: redact(file.name) }))}
-                    drawnOn={readOn(transcript.items)}
-                    canLoad={canLoadHere(engine === true, state.connection.gatewayUrl)}
-                    onScreen={false}
-                    onOpen={besideChat ? setFile : undefined}
-                    fill
-                  />
-                ))}
+                {handedOver.map((entry) =>
+                  "files" in entry ? (
+                    <BotFiles
+                      key={`${entry.id}:${entry.files[0]!.artifactId}`}
+                      taskKey={task.key}
+                      files={entry.files.map((file) => ({ ...file, name: redact(file.name) }))}
+                      drawnOn={readOn(transcript.items)}
+                      canLoad={canLoadHere(engine === true, state.connection.gatewayUrl)}
+                      onScreen={false}
+                      onOpen={besideChat ? setFile : undefined}
+                      fill
+                    />
+                  ) : (
+                    <BotDocument
+                      key={`document:${entry.id}`}
+                      taskKey={task.key}
+                      name={redact(entry.name)}
+                      files={entry.formats.map(({ file }) => ({
+                        ...file,
+                        name: redact(file.name),
+                      }))}
+                      drawnOn={readOn(transcript.items)}
+                      canLoad={canLoadHere(engine === true, state.connection.gatewayUrl)}
+                      onScreen={false}
+                      onOpen={besideChat ? setFile : undefined}
+                    />
+                  ),
+                )}
               </View>
             )}
             {listing.notYet ? (
@@ -1039,7 +1058,7 @@ export function TaskInfo({
       <SwipeBack
         page={pickingModel ? "model" : JSON.stringify([folder?.path, file?.source, fileKey])}
         left={left}
-        onBack={computerExpanded ? undefined : goBack}
+        onBack={computerExpanded || (ownScreen && start && !pickingModel) ? undefined : goBack}
         onPreview={start && !pickingModel ? onPreviewChat : undefined}
         preview={
           pickingModel

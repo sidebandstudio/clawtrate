@@ -550,13 +550,14 @@ describe("migration 35", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     expect(after.prepare("SELECT * FROM turns ORDER BY id").all()).toEqual(
-      before.map((row) => ({ ...row, failure_choice: null, works_on: null })),
+      before.map((row) => ({ ...row, failure_choice: null, works_on: null, recovery_json: null })),
     );
     // Migration 38 gives each item its times, none for one from before; 40 each message its reply,
     // none; 42 no message from before a place among its turn's calls; 43 each item its changes,
     // none; 46 no message from before a task a reply came back from; 47 each request what it asks
     // to do and when it was answered, none; 48 no message from before a question it answers;
-    // and 51 no passages quoted from replies.
+    // 51 no passages quoted from replies; 52 no item from before a call of the engine's own; and
+    // 55 no request a restart closed.
     const [messages, items, requests] = others;
     const unreplied = messages?.map((row) => ({
       ...row,
@@ -571,8 +572,15 @@ describe("migration 35", () => {
       started_at: null,
       ended_at: null,
       changes_json: null,
+      engine_tool: null,
+      engine_title: null,
     }));
-    const unasked = requests?.map((row) => ({ ...row, action_json: null, answered_at: null }));
+    const unasked = requests?.map((row) => ({
+      ...row,
+      action_json: null,
+      answered_at: null,
+      closed_by_restart: null,
+    }));
     expect(kept(after)).toEqual([unreplied, untimed, unasked]);
     expect(after.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
     expect(after.prepare("PRAGMA foreign_key_check").all()).toEqual([]);

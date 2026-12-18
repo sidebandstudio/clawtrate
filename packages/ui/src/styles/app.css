@@ -464,6 +464,14 @@ textarea {
   -webkit-app-region: drag;
 }
 
+.rail-top .icon-button {
+  position: relative;
+}
+
+.rail-top .icon-button[aria-current="page"] {
+  background: var(--bg-selected);
+}
+
 .bot-list {
   display: flex;
   flex: 1 1 0;
@@ -913,7 +921,7 @@ textarea {
   gap: 7px;
   min-width: 0;
   max-width: 480px;
-  height: 36px;
+  height: var(--title-pill-height);
   padding: 0 14px 0 7px;
   border: 0;
   border-radius: var(--radius-pill);
@@ -958,36 +966,59 @@ textarea {
 }
 
 /* One protected band at the top holds both floating controls: the title pill
-   and, under it, the status strip. Text scrolling up fades out before it
-   reaches the pill, and when the strip is showing it fades out before it
-   reaches the strip. The transcript itself never reflows. */
+   and, under it, the status strip. Text scrolling up is gone through the
+   pill's lower edge, so nothing reads beside or behind it and its shadow falls
+   on no message, and fades in under it; when the strip is showing it fades out
+   before it reaches the strip. The fade is a mask on the messages themselves,
+   so it works over any background, a scene included. The transcript itself
+   never reflows. */
 .transcript {
-  --clear: calc(var(--header-height) + 6px);
+  /* The pill sits in the middle of the header: its lower edge, and a little room. Text fades in
+     over the 32px under it, eased, so it reads as a fade even on a bright bubble; a message
+     brought into view lands where it is whole. */
+  --under-pill: calc((var(--header-height) + var(--title-pill-height)) / 2 + 2px);
+  --clear: calc(var(--under-pill) + 32px);
   position: relative;
   flex: 1;
   overflow-y: auto;
   /* The reader's place is held in code (useHoldPlace), so the browser's own
      scroll anchoring would correct the same reflow twice. */
   overflow-anchor: none;
-  /* A message brought into view lands below the header, not under it. */
+  /* A message brought into view lands below the band, where it is whole. */
   scroll-padding-top: var(--clear);
   scroll-padding-bottom: var(--space-8);
   -webkit-mask-image: linear-gradient(
     to bottom,
-    transparent calc(var(--clear) - 34px),
+    transparent var(--under-pill),
+    rgb(0 0 0 / 15%) calc(var(--under-pill) + 12px),
+    rgb(0 0 0 / 55%) calc(var(--under-pill) + 22px),
     #000 var(--clear)
   );
-  mask-image: linear-gradient(to bottom, transparent calc(var(--clear) - 34px), #000 var(--clear));
+  mask-image: linear-gradient(
+    to bottom,
+    transparent var(--under-pill),
+    rgb(0 0 0 / 15%) calc(var(--under-pill) + 12px),
+    rgb(0 0 0 / 55%) calc(var(--under-pill) + 22px),
+    #000 var(--clear)
+  );
 }
 
 /* The floor under a followed end (TranscriptView's pinAt): the scrollable
    area reaches at least the pinned scroll position plus the view's own height,
-   which tracks the view as the composer or shelf resizes it. */
+   which tracks the view as the composer or shelf resizes it. Not inherited, so
+   moving the floor restyles the scroller alone, not every message in it (#3090). */
+@property --follow-floor {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 .transcript::after {
+  --follow-floor: inherit;
   position: absolute;
   top: 0;
   width: 1px;
-  height: calc(var(--follow-floor, 0px) + 100%);
+  height: calc(var(--follow-floor) + 100%);
   pointer-events: none;
   content: "";
 }
@@ -1029,6 +1060,8 @@ textarea {
 
 /* One transcript item: its bubbles and its folded work, in order. The shell's
    .turn, now only a wrapper. */
+.theme-exchange:not(:first-child),
+.theme-exchange + .turn,
 .turn + .turn {
   margin-top: var(--space-4);
 }
@@ -1093,6 +1126,10 @@ textarea {
   max-width: min(78%, 560px);
   background: var(--bubble-user);
   color: var(--bubble-user-text);
+}
+
+.theme-exchange .msg[data-role="user"] .bubble {
+  white-space: pre-wrap;
 }
 
 .msg[data-role="user"] .bubble ::selection {
@@ -2566,6 +2603,49 @@ button.thread-link:hover {
   }
 }
 
+/* A theme or mode switch: for a moment (the root's .ts-switching, set by the appearance store) the
+   surfaces fade to their new colours. Otherwise colours change at once, hover included. */
+@media (prefers-reduced-motion: no-preference) {
+  :root.ts-switching
+    :is(
+      .app,
+      .titlebar,
+      .shell,
+      .rail,
+      .main-pane,
+      .conversation,
+      .settings-pane,
+      .work-panel,
+      .settings-card,
+      .ap-card,
+      .ap-choose,
+      .card,
+      .bubble,
+      .composer-box,
+      .tabs,
+      .tab,
+      .task,
+      .bot,
+      .pin,
+      .b-nav-item
+    ) {
+    transition:
+      background-color 0.16s ease,
+      color 0.16s ease,
+      border-color 0.16s ease;
+  }
+
+  /* A settling row keeps its own fade and step aside. */
+  :root.ts-switching .task-list .task {
+    transition:
+      opacity var(--dur-quick) var(--ease-out),
+      transform var(--dur-quick) var(--ease-out),
+      background-color 0.16s ease,
+      color 0.16s ease,
+      border-color 0.16s ease;
+  }
+}
+
 /* Reduced motion, from the system setting or from the app's own setting. */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -2672,6 +2752,7 @@ button.thread-link:hover {
   --avatar-row: 44px;
   --avatar-bot: 52px;
   --header-height: 60px;
+  --title-pill-height: 40px;
 }
 
 [data-input="touch"] .icon-button {
@@ -2695,7 +2776,6 @@ button.thread-link:hover {
 }
 
 [data-input="touch"] .title-pill {
-  height: 40px;
   font-size: var(--text-base);
 }
 
@@ -4373,6 +4453,11 @@ button.settings-card-open:hover {
   overflow-wrap: normal;
 }
 
+/* The plain chat leaves room for the 40px Copy target and its 5px inset. */
+:root[data-input="touch"]:not([data-look-font]) .md .reply-code[data-plain] > pre {
+  padding-right: 45px;
+}
+
 .reply-code-head {
   display: flex;
   user-select: none;
@@ -5721,4 +5806,44 @@ button.settings-card-open:hover {
 .help-fix {
   grid-column: 2;
   margin-top: var(--space-2);
+}
+
+/* Studio can offer both Open and Undo. Give a long theme name its own line. */
+.rail-notice[data-studio] {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: center;
+  padding: 10px 12px;
+}
+
+.rail-notice[data-studio] > span {
+  grid-column: 1 / -1;
+  padding-top: 0;
+  overflow-wrap: anywhere;
+}
+
+.rail-notice[data-studio] > .icon-button {
+  grid-column: 3;
+  justify-self: end;
+}
+
+/* Only the transcript gives up space for a notice. The field stays under the person's thumb. */
+.conversation > .rail-notice[data-studio] {
+  flex: none;
+}
+
+/* A phone showing Settings or Routines has no composer. Use the top of that pane. */
+.shell[data-notice-slot] {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+/* The first row collapses to zero when Studio has nothing to show. */
+.shell[data-notice-slot] > .main-pane {
+  grid-row: 2;
+}
+
+.shell > .rail-notice[data-studio] {
+  grid-column: 1;
+  grid-row: 1;
+  margin-top: var(--space-3);
 }

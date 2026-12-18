@@ -409,6 +409,7 @@ export function sampleRuntime(base: Runtime, close: () => void): Runtime {
     camera: unavailable,
     files: unavailable,
     photos: unavailable,
+    pasted: () => () => {},
     read: unavailable,
     write: unavailable,
     remove: () => {},

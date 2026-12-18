@@ -9,6 +9,7 @@ import {
   type RoutineRunNow,
   type RoutineRuns,
 } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
@@ -30,6 +31,7 @@ import {
   type RunNote,
 } from "../../../../packages/ui/src/routines/refusals.ts";
 import {
+  ownerOf,
   runKey,
   runOutcome,
   viewerZone,
@@ -78,19 +80,21 @@ export function Routines({
   now,
   onBack,
   listBackLabel,
+  pane,
   onRoutine,
   onTask,
   backSwipe,
   covered = false,
 }: {
   state: ClawtrateState;
-  bot: Bot;
+  bot: Bot | null;
+  pane?: "list" | "detail" | undefined;
   id: string | null;
   now: number;
   onBack: () => void;
   listBackLabel?: string;
   onRoutine: (id: string, botId?: string) => void;
-  onTask: (target: { botId: string; key: string }) => void;
+  onTask?: (target: { botId: string; key: string }) => void;
   backSwipe?: SwipeBackProps;
   covered?: boolean;
 }) {
@@ -98,7 +102,7 @@ export function Routines({
   const foldedBar = useFoldedVerticalBar(!covered);
   const { client, send, redact, redactExcerpt, engine } = useRuntime();
   const { connection, routines } = state;
-  const scoped = routines.omitted > 0;
+  const scoped = bot !== null && routines.omitted > 0;
   const drawn = shownStamp(connection);
   // Core keeps its last list through a reconnect. The first list from the new hello
   // advances listedOn, even when the routines themselves are identical.
@@ -113,7 +117,7 @@ export function Routines({
       : hello.stale && routines.listedOn === hello.listedOn;
   if (connection.connectedAt !== hello.at || routines.listedOn !== hello.listedOn)
     setHello({ at: connection.connectedAt, listedOn: routines.listedOn, stale });
-  const listConnection = JSON.stringify([drawn, bot.id]);
+  const listConnection = JSON.stringify([drawn, bot?.id]);
   // The engine lists no routines by itself: the page asks, and a refusal is its one quiet line.
   const [engineList] = useKeyedRead(
     engine && routines.status === "idle" ? listConnection : null,
@@ -132,7 +136,7 @@ export function Routines({
             `The connection to ${engineMachine(client.store.get().connection) ?? "the gateway"} changed.`,
           ),
         );
-      return send({ type: "readBotRoutines", botId: bot.id });
+      return send({ type: "readBotRoutines", botId: bot!.id });
     },
     covered,
   );
@@ -142,7 +146,7 @@ export function Routines({
     setKeptList({ key: listConnection, value: botRead.value });
   const list = routineList(
     routines,
-    bot.id,
+    bot?.id ?? null,
     botRead,
     keptList?.key === listConnection ? keptList.value : undefined,
     engineMachine(connection),
@@ -164,7 +168,12 @@ export function Routines({
   const title = detail ? redactExcerpt(detail.name) : "Routines";
   const admin = connection.status === "connected" && connection.canAdmin;
   const canCreate =
-    admin && connection.gatewayId !== null && !stale && routines.status === "loaded" && !notYet;
+    bot !== null &&
+    admin &&
+    connection.gatewayId !== null &&
+    !stale &&
+    routines.status === "loaded" &&
+    !notYet;
   const [editor, setEditor] = useState<RoutineEditorTarget | null>(null);
   const [deleting, setDeleting] = useState<Routine | null>(null);
   const listKey = `${routines.listedOn}:${connection.target}`;
@@ -184,11 +193,12 @@ export function Routines({
     if (admin) setDeleting(item);
   };
   const refresh = () => void send({ type: "refreshRoutines" }).catch(() => {});
-  const backToList = listBackLabel ?? redact(`Back to ${bot.name}'s tasks`);
+  const backToList =
+    listBackLabel ?? (bot ? redact(`Back to ${bot.name}'s tasks`) : "Back to Home");
   const page = (id: string | null, content: ReactNode) => (
     <ScreenFrame
-      rail={foldedBar}
-      pane={backSwipe?.left ? "detail" : undefined}
+      rail={foldedBar || !!pane}
+      pane={pane ?? (backSwipe?.left ? "detail" : undefined)}
       style={{ flex: 1, backgroundColor: c.bg }}
       testID="routines-screen"
     >
@@ -200,7 +210,7 @@ export function Routines({
           padding: S["space-4"],
         }}
       >
-        {!foldedBar && (
+        {!foldedBar && pane !== "list" && (
           <BackButton label={id === null ? backToList : ROUTINES_BACK} onPress={onBack} />
         )}
         <View style={{ flex: 1 }}>
@@ -219,7 +229,11 @@ export function Routines({
               {title}
             </Name>
           )}
-          <Name color="text-muted">{redact(bot.name)}</Name>
+          <Name color="text-muted">
+            {redact(
+              bot?.name ?? (id && detail ? ownerOf(state.bots, detail.botId).name : "All bots"),
+            )}
+          </Name>
         </View>
         {!foldedBar && id === null && canCreate && (
           <RoundButton label="New routine" testID="new-routine" onPress={openNew}>
@@ -281,23 +295,35 @@ export function Routines({
       )}
       {list.rows.map((row, index) => {
         const words = routineRow(row, now, redact, redactExcerpt, engineMachine(connection));
+        const owner = bot ? null : redact(ownerOf(state.bots, row.botId).name);
+        const target = !bot && confirmed ? routineActionTarget(state, row) : null;
         const hasNextTime = words.status === null && row.nextRunAt !== null;
+        const item = (
+          <Row
+            testID={`routine-${redact(row.id)}`}
+            spoken={owner ? `${owner}, ${words.spoken}` : words.spoken}
+            onPress={() => onRoutine(row.id)}
+          >
+            <Name weight="strong">{words.title}</Name>
+            {owner && <Name color="text-muted">{owner}</Name>}
+            <Txt color="text-muted">{words.schedule}</Txt>
+            <Txt
+              size={hasNextTime ? S["text-xs"] : S["text-base"]}
+              color={words.status || hasNextTime ? "text-faint" : "text-muted"}
+            >
+              {words.status ?? (hasNextTime ? `Next ${words.next}` : words.next)}
+            </Txt>
+          </Row>
+        );
         return (
           <ClockRow key={row.id} clear={index === 0}>
-            <Row
-              testID={`routine-${redact(row.id)}`}
-              spoken={words.spoken}
-              onPress={() => onRoutine(row.id)}
-            >
-              <Name weight="strong">{words.title}</Name>
-              <Txt color="text-muted">{words.schedule}</Txt>
-              <Txt
-                size={hasNextTime ? S["text-xs"] : S["text-base"]}
-                color={words.status || hasNextTime ? "text-faint" : "text-muted"}
-              >
-                {words.status ?? (hasNextTime ? `Next ${words.next}` : words.next)}
-              </Txt>
-            </Row>
+            {target ? (
+              <RoutineSwitch routine={row} target={target} label={`${words.title}, ${owner}`}>
+                {item}
+              </RoutineSwitch>
+            ) : (
+              item
+            )}
           </ClockRow>
         );
       })}
@@ -307,7 +333,7 @@ export function Routines({
     id,
     id === null ? (
       rows()
-    ) : detail ? (
+    ) : detail && onTask ? (
       <RoutineDetail
         key={detail.id}
         state={state}
@@ -356,7 +382,7 @@ export function Routines({
             );
             if (scoped) retryBot();
             if (created) {
-              if (saved.botId === bot.id) onRoutine(saved.id);
+              if (saved.botId === bot?.id) onRoutine(saved.id);
               else onRoutine(saved.id, saved.botId);
             }
           }}
@@ -404,6 +430,109 @@ export function Routines({
   );
 }
 
+function RoutineSwitch({
+  routine,
+  target,
+  label,
+  children,
+  rereadBot,
+}: {
+  routine: Routine;
+  target: RoutineActionTarget;
+  label?: string;
+  children?: ReactNode;
+  rereadBot?: (() => void) | undefined;
+}) {
+  const { c } = useTheme();
+  const { client, send, redact } = useRuntime();
+  const drawn = target.drawn;
+  const [change, setChange] = useState<{
+    enabled: boolean | null;
+    note: string | null;
+    drawn: typeof drawn;
+  } | null>(null);
+  const current =
+    change && change.drawn.target === drawn.target && change.drawn.gatewayId === drawn.gatewayId;
+  const asked = current ? change.enabled : null;
+  const enabled = asked ?? routine.enabled;
+  const saving = useRef(false);
+  const toggle = (next: boolean) => {
+    if (saving.current) return;
+    saving.current = true;
+    void toggleRoutine(
+      target,
+      next,
+      client.store.get,
+      send,
+      (value, note) => {
+        if (value !== null && value !== enabled) void Haptics.selectionAsync().catch(() => {});
+        setChange({ enabled: value, note, drawn });
+      },
+      rereadBot,
+      redact,
+    ).finally(() => {
+      saving.current = false;
+    });
+  };
+  const control = (
+    <Switch
+      testID={label ? `routine-active-${redact(routine.id)}` : "routine-active"}
+      style={label ? { alignSelf: "center" } : undefined}
+      accessibilityLabel={label ?? "Active"}
+      accessibilityRole="switch"
+      value={enabled}
+      disabled={asked !== null}
+      onValueChange={toggle}
+      trackColor={{ false: c["border-strong"], true: c["bg-inverse"] }}
+      ios_backgroundColor={c["border-strong"]}
+      thumbColor={enabled ? c["text-inverse"] : undefined}
+    />
+  );
+  return (
+    <>
+      {label ? (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            backgroundColor: c["bg-bubble"],
+            borderRadius: S["radius-lg"],
+            paddingRight: S["space-3"],
+          }}
+        >
+          <View style={{ flex: 1 }}>{children}</View>
+          {control}
+        </View>
+      ) : (
+        <Pressable
+          accessible={false}
+          disabled={asked !== null}
+          onPress={() => toggle(!enabled)}
+          style={{
+            minHeight: TOUCH.taskRow,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: S["space-3"],
+            padding: S["space-3"],
+            backgroundColor: c["bg-bubble"],
+            borderRadius: S["radius-lg"],
+          }}
+        >
+          <Txt style={{ flex: 1 }} accessibilityElementsHidden>
+            Active
+          </Txt>
+          {control}
+        </Pressable>
+      )}
+      {current && change.note && (
+        <Txt accessibilityRole="alert" color="text-muted">
+          {change.note}
+        </Txt>
+      )}
+    </>
+  );
+}
+
 function RoutineDetail({
   state,
   routine,
@@ -429,38 +558,12 @@ function RoutineDetail({
   rereadBot: (() => void) | undefined;
   covered: boolean;
 }) {
-  const { c } = useTheme();
   const { client, send, redact, redactExcerpt, engine } = useRuntime();
   const { id } = routine;
   const { connection } = state;
   const words = routineRow(routine, now, redact, redactExcerpt, engineMachine(connection));
   const target = listed && confirmed ? routineActionTarget(state, routine) : null;
   const drawn = shownStamp(connection);
-  const [change, setChange] = useState<{
-    enabled: boolean | null;
-    note: string | null;
-    drawn: typeof drawn;
-  } | null>(null);
-  const current =
-    change && change.drawn.target === drawn.target && change.drawn.gatewayId === drawn.gatewayId;
-  const asked = current ? change.enabled : null;
-  const enabled = asked ?? routine.enabled;
-  const saving = useRef(false);
-  const toggle = (next: boolean) => {
-    if (saving.current || target === null) return;
-    saving.current = true;
-    void toggleRoutine(
-      target,
-      next,
-      client.store.get,
-      send,
-      (enabled, note) => setChange({ enabled, note, drawn }),
-      rereadBot,
-      redact,
-    ).finally(() => {
-      saving.current = false;
-    });
-  };
   const historyConnection = JSON.stringify(drawn);
   const { removed } = state.routines;
   const [finished, setFinished] = useState<{
@@ -554,42 +657,7 @@ function RoutineDetail({
           onDelete={onDelete}
         />
       )}
-      {target && (
-        <Pressable
-          accessible={false}
-          disabled={asked !== null}
-          onPress={() => toggle(!enabled)}
-          style={{
-            minHeight: TOUCH.taskRow,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: S["space-3"],
-            padding: S["space-3"],
-            backgroundColor: c["bg-bubble"],
-            borderRadius: S["radius-lg"],
-          }}
-        >
-          <Txt style={{ flex: 1 }} accessibilityElementsHidden>
-            Active
-          </Txt>
-          <Switch
-            testID="routine-active"
-            accessibilityLabel="Active"
-            accessibilityRole="switch"
-            value={enabled}
-            disabled={asked !== null}
-            onValueChange={toggle}
-            trackColor={{ false: c["border-strong"], true: c["bg-inverse"] }}
-            ios_backgroundColor={c["border-strong"]}
-            thumbColor={enabled ? c["text-inverse"] : undefined}
-          />
-        </Pressable>
-      )}
-      {current && change.note && (
-        <Txt accessibilityRole="alert" color="text-muted">
-          {change.note}
-        </Txt>
-      )}
+      {target && <RoutineSwitch routine={routine} target={target} rereadBot={rereadBot} />}
       <Fact label="Schedule" text={words.schedule} />
       <Fact label="Next run" text={words.next} note={words.nextZone ?? undefined} />
       <Fact label="Instruction" text={(routine.textCut ? redactExcerpt : redact)(routine.text)} />

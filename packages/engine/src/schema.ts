@@ -927,6 +927,61 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     sql: "ALTER TABLE receipts ADD COLUMN refused_kind TEXT;",
   },
   { version: 51, sql: "ALTER TABLE messages ADD COLUMN quotes_json TEXT;" },
+  {
+    version: 52,
+    // A call of the engine's own tool, as its handler took it: the tool, and the title of the
+    // record it acted on then. Null on every item before, on any other call, and on an import.
+    sql: `
+      ALTER TABLE items ADD COLUMN engine_tool TEXT;
+      ALTER TABLE items ADD COLUMN engine_title TEXT;
+      `,
+  },
+  {
+    version: 53,
+    // Each attempt to start a turn's work, so a start finds after any restart whether the turn's
+    // input never went to its agent, went, or was taken. `phase`: `queued` (put back by a restart,
+    // not begun), `claimed` (begun, its input not yet given), `sending` (written, flushed, before
+    // the input goes), `accepted` (the agent answered on it), `ended`. `recovered_at` is set on an
+    // attempt a restart put back. The first attempt's `started_at` is when the turn's time limit
+    // counts from; `subscription_id`, `model` and `folder` (a digest of its path, never the path)
+    // are what it began on.
+    sql: `
+      CREATE TABLE turn_attempts (
+        turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+        generation INTEGER NOT NULL,
+        phase TEXT NOT NULL,
+        recovered_at INTEGER,
+        started_at INTEGER,
+        subscription_id TEXT,
+        model TEXT,
+        folder TEXT,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (turn_id, generation)
+      );
+    `,
+  },
+  {
+    version: 54,
+    // `removed_at`: a routine the person deleted, kept with its runs for an hour so Undo can put it
+    // back; then purged. Null on every routine that is not deleted. `change_id`: the id of its last
+    // pause, resume, delete or put-back, so an Undo undoes only the change it was made for; null
+    // until the first.
+    sql: `
+      ALTER TABLE check_ins ADD COLUMN removed_at INTEGER;
+      ALTER TABLE check_ins ADD COLUMN change_id TEXT;
+    `,
+  },
+  {
+    version: 55,
+    // What a restart did to a turn it found at work (`TurnRecovery` in `wire/frames.ts`), as JSON:
+    // kept on the turn's own row, so it outlives the events that told it. Null on every turn
+    // before, and on one no restart found at work. An approval the restart closed is marked 1 on
+    // its own row (`closedByRestart`); null on every other.
+    sql: `
+      ALTER TABLE turns ADD COLUMN recovery_json TEXT;
+      ALTER TABLE requests ADD COLUMN closed_by_restart INTEGER;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
@@ -983,8 +1038,18 @@ function storedVersion(db: DatabaseSync): number {
  * locked for as long as it is open: no other connection, in this process or another, can open it
  * meanwhile, and the system lets the lock go when the process ends, however it ends.
  */
-export function openDatabase(path: string, options: { exclusive?: boolean } = {}): DatabaseSync {
-  const { exclusive = false } = options;
+export function openDatabase(
+  path: string,
+  options: {
+    exclusive?: boolean;
+    /**
+     * Called before the migrations of a record that has some schema and needs them, with what it
+     * has; what it throws leaves the record unmigrated.
+     */
+    beforeMigrating?: (db: DatabaseSync, found: number) => void;
+  } = {},
+): DatabaseSync {
+  const { exclusive = false, beforeMigrating } = options;
   // Held, a lock is never let go of, so there is nothing to wait for.
   const timeout = exclusive ? 0 : 5000;
   const db = new DatabaseSync(path, { enableForeignKeyConstraints: true, timeout });
@@ -999,6 +1064,7 @@ export function openDatabase(path: string, options: { exclusive?: boolean } = {}
     // or instructions) cannot be read from the file's bytes. Not FAST: it leaves the freelist pages,
     // where a long text's overflow pages go, as they were.
     db.exec("PRAGMA secure_delete = ON");
+    if (found > 0 && found < SCHEMA_VERSION) beforeMigrating?.(db, found);
     transaction(db, () => {
       db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
       // Read again inside the write lock: another process may have migrated meanwhile.

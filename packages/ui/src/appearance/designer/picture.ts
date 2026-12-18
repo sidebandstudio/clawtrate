@@ -1,3 +1,4 @@
+import type { MovingRead } from "../moving-read.ts";
 import { ASK_IMAGE_CHARS, ASK_IMAGE_COUNT } from "@clawtrate/core";
 
 export const LIMIT_LINE = "Use up to four pictures. Remove one to add another.";
@@ -93,7 +94,7 @@ export function drawPicture(picture: ImageBitmap, edge: number) {
   return canvas;
 }
 
-function preview(picture: ImageBitmap, limit: number) {
+export function preview(picture: ImageBitmap, limit: number) {
   for (let edge = 960; edge > 164; edge = Math.floor(edge * 0.8)) {
     const canvas = drawPicture(picture, edge);
     const url = canvas.toDataURL("image/png");
@@ -127,7 +128,16 @@ export function encodeWallpaper(picture: ImageBitmap): string {
 }
 
 /** The larger drawing is local only. The question takes just wire. */
-export type Reference = { preview: string; wire: string; wallpaper?: string };
+/**
+ * An attached picture: its preview, what goes on the wire, the wallpaper it would make. A moving
+ * one (#3353) carries its read loop too, and is never sent: it is only ever a local wallpaper.
+ */
+export type Reference = {
+  preview: string;
+  wire: string;
+  wallpaper?: string;
+  moving?: MovingRead;
+};
 
 /** Refit from the full local previews each time so removing one restores detail to the others. */
 export async function fitReferences(retained: Reference[], files: File[]): Promise<Reference[]> {
@@ -156,3 +166,49 @@ export async function fitReferences(retained: Reference[], files: File[]): Promi
   }
   return result;
 }
+
+/** Check and redraw the program's inline artwork before storing or showing it. */
+export async function normalizeArtwork(answer: unknown) {
+  if (!answer || typeof answer !== "object") throw new Error(UNREADABLE);
+  const { route, model, photo } = answer as Record<string, unknown>;
+  if (
+    route !== "chatgpt" ||
+    model !== "gpt-image" ||
+    typeof photo !== "string" ||
+    photo.length > 3 * 1024 * 1024 ||
+    new TextEncoder().encode(JSON.stringify(answer)).length > 3 * 1024 * 1024
+  )
+    throw new Error(UNREADABLE);
+  const header = /^data:(image\/(?:png|jpeg));base64,/.exec(photo);
+  if (!header) throw new Error(UNREADABLE);
+  const data = photo.slice(header[0].length);
+  if (data.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error(UNREADABLE);
+  const bytes = Uint8Array.from(atob(data), (ch) => ch.charCodeAt(0));
+  return readPicture(
+    new Blob([bytes], { type: header[1]! }),
+    (picture) => {
+      if (picture.width !== 1536 || picture.height !== 1024) throw new Error(UNREADABLE);
+      // Keep the full landscape for later edits. A PNG from the program may be
+      // transparent, so flatten it before encoding the local JPEG.
+      const canvas = drawPicture(picture, 1536);
+      try {
+        const context = canvas.getContext("2d")!;
+        context.globalCompositeOperation = "destination-over";
+        context.fillStyle = "#101316";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        for (const quality of [0.92, 0.88, 0.83, 0.77, 0.7, 0.6, 0.5, 0.42]) {
+          const url = canvas.toDataURL("image/jpeg", quality);
+          if (!url.startsWith("data:image/jpeg;base64,")) throw new Error(UNREADABLE);
+          if (url.length <= WALLPAPER_LIMIT) return url;
+        }
+      } finally {
+        canvas.width = canvas.height = 1;
+      }
+      throw new Error(UNREADABLE);
+    },
+    1536 * 1024,
+  );
+}
+
+export const artworkPreview = (source: Blob) =>
+  readPicture(source, (image) => preview(image, ASK_IMAGE_CHARS), 2400 * 2400);

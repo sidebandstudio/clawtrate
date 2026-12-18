@@ -31,6 +31,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import * as Clipboard from "expo-clipboard";
+import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
@@ -763,7 +764,10 @@ function ActionDetail({
         accessibilityRole="tab"
         accessibilityLabel={label}
         accessibilityState={{ selected }}
-        onPress={() => setView(key)}
+        onPress={() => {
+          if (!selected) void Haptics.selectionAsync().catch(() => {});
+          setView(key);
+        }}
         // A 44-point target; the tab drawn in it is 36 points tall.
         style={{ flex: 1, minHeight: TOUCH.taskRow, justifyContent: "center" }}
       >
@@ -803,9 +807,15 @@ function ActionDetail({
         {tab("raw", RAW_WORDS.raw)}
       </View>
       {view === "raw" ? (
-        <RawPanel raw={rawShown(raw.content, redact, on)} />
+        <RawPanel
+          taskKey={cards.taskKey}
+          viewKey={viewKeys.call(call.id)}
+          raw={rawShown(raw.content, redact, on)}
+        />
       ) : (
         <ReadablePanel
+          taskKey={cards.taskKey}
+          viewKey={viewKeys.call(call.id)}
           view={readableShown(call, cards.ctx, cutByGateway(call, cards.stepOf(call.id)?.step))}
         />
       )}
@@ -832,7 +842,9 @@ function Field({ label, value, mono }: { label: string; value: string; mono: boo
   );
 }
 
-function ReadablePanel({ view }: { view: ShownReadable }) {
+type BlockView = { taskKey: string; viewKey: string };
+
+function ReadablePanel({ view, ...place }: { view: ShownReadable } & BlockView) {
   const { c } = useTheme();
   return (
     <View testID="action-readable" style={{ gap: S["space-3"] }}>
@@ -905,6 +917,7 @@ function ReadablePanel({ view }: { view: ShownReadable }) {
       )}
       {view.block && (
         <CodeBlock
+          {...place}
           testID="action-result"
           label={view.block.label}
           text={view.block.text}
@@ -925,7 +938,7 @@ function ReadablePanel({ view }: { view: ShownReadable }) {
 }
 
 /** Raw, what the gateway sent, as `rawShown` lays it out: also a Messaged card's (`MessagedCard`). */
-export function RawPanel({ raw }: { raw: ShownRaw }) {
+export function RawPanel({ raw, taskKey, viewKey }: { raw: ShownRaw } & BlockView) {
   const place = rawPlace(useMachine());
   if (raw.state === "loading")
     return (
@@ -970,6 +983,8 @@ export function RawPanel({ raw }: { raw: ShownRaw }) {
             return (
               <CodeBlock
                 key={i}
+                taskKey={taskKey}
+                viewKey={`${viewKey}:${part.label}`}
                 testID="action-raw-block"
                 label={part.label}
                 text={part.text}
@@ -1013,6 +1028,8 @@ export function RawPanel({ raw }: { raw: ShownRaw }) {
  * says so under it.
  */
 export function CodeBlock({
+  taskKey,
+  viewKey,
   testID,
   label,
   text,
@@ -1024,10 +1041,10 @@ export function CodeBlock({
   text: string;
   danger: boolean;
   truncated: "text" | "structured" | null;
-}) {
+} & BlockView) {
   const { c } = useTheme();
   const { height } = useWindowDimensions();
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useView<boolean>(taskKey, `all:${testID}:${viewKey}`, false);
   const shown = blockShown(text, all);
   const body = (
     <View testID={testID}>

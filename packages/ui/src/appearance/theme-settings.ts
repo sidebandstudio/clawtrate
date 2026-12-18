@@ -1,3 +1,4 @@
+import { readDrawing, type Drawing } from "./designer/drawing.ts";
 import { ART_CONTRAST, type ArtContrast } from "./art-contrast.ts";
 
 // The choices shared by both appearances of a theme. A file names a choice, never a style.
@@ -42,12 +43,34 @@ type Choices = Record<string, readonly string[]>;
 type Selection<T extends Choices> = { [K in keyof T]: T[K][number] };
 export type Scene = (typeof SCENES)[number];
 export type Look = Selection<typeof LOOK>;
+export const DEFAULT_LOOK: Look = {
+  font: "rounded",
+  density: "regular",
+  shape: "round",
+  composer: "floating",
+  rail: "stripe",
+  finish: "glass",
+  depth: "balanced",
+};
+export const LOOK_FIELDS = [
+  "depth",
+  "font",
+  "shape",
+  "density",
+  "finish",
+  "composer",
+  "rail",
+] as const;
+
 export type Layout = Selection<typeof LAYOUT> & Record<(typeof FOCUS)[number], number>;
 export type ThemeSettings = {
+  art?: Drawing;
   scene?: Scene;
   look?: Look;
   layout?: Layout;
   wallpaper?: string;
+  /** A moving wallpaper's file on this device (#3353); `wallpaper` is its still frame. */
+  wallpaperMotion?: string;
   wallpaperContrast?: ArtContrast;
 };
 
@@ -90,10 +113,12 @@ function layoutOf(value: unknown, writing: boolean): Layout | undefined {
 /** Read each setting independently. An unfamiliar choice leaves the rest of the theme usable. */
 export function themeSettings(
   source: {
+    art?: unknown;
     scene?: unknown;
     look?: unknown;
     layout?: unknown;
     wallpaper?: unknown;
+    wallpaperMotion?: unknown;
     wallpaperContrast?: unknown;
   },
   mode: "read" | "write",
@@ -121,6 +146,18 @@ export function themeSettings(
     if (typeof source.wallpaper === "string" && /^[a-f0-9]{64}$/.test(source.wallpaper))
       result.wallpaper = source.wallpaper;
     else if (writing) throw new TypeError("Invalid wallpaper id");
+  }
+  if (Object.hasOwn(source, "wallpaperMotion")) {
+    // Only with its still frame: a reader that drops this shows that frame instead.
+    const id = source.wallpaperMotion;
+    if (result.wallpaper && typeof id === "string" && /^[a-f0-9]{64}$/.test(id))
+      result.wallpaperMotion = id;
+    else if (writing) throw new TypeError("Invalid moving wallpaper id");
+  }
+  if (Object.hasOwn(source, "art")) {
+    const art = readDrawing(source.art);
+    if (art && !result.wallpaper) result.art = art;
+    else if (writing) throw new TypeError("Invalid theme drawing");
   }
   if (Object.hasOwn(source, "wallpaperContrast")) {
     const step = ART_CONTRAST.find((value) => value === source.wallpaperContrast);

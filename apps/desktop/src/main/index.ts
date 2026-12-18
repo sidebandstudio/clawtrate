@@ -3,6 +3,7 @@
 import {
   batchSnapshots,
   type BridgeSession,
+  diffState,
   parseBridgeCommand,
   crossedRefusal,
   type ClawtrateState,
@@ -33,6 +34,7 @@ import {
   Tray,
   utilityProcess,
   type WebContents,
+  webContents as allWebContents,
 } from "electron";
 import {
   fileTooLarge,
@@ -40,8 +42,8 @@ import {
   type EngineSocket,
   type HostClient,
 } from "@clawtrate/engine-client";
-import { COMPUTER_USE } from "@clawtrate/engine";
-import { appComputer } from "./computer/mac.ts";
+import { COMPUTER_USE } from "@clawtrate/engine/computer";
+import { appComputer } from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import {
@@ -61,6 +63,7 @@ import { join } from "node:path";
 import { WebSocket } from "ws";
 import { pathToFileURL } from "node:url";
 import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
+import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
@@ -70,7 +73,7 @@ import {
   windowBackgroundOf,
   writeWindowBackground,
 } from "./window-background.ts";
-import { windowsAppUserModelId } from "./identity.ts";
+import { APP_ID, windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
 import { fromFramedPage } from "./framed.ts";
 import {
@@ -128,6 +131,7 @@ import {
   startDesktopEngine,
   startSayingWhy,
   tryAgainOnTakenPort,
+  tryAgainWhenHeld,
   type DesktopEngine,
 } from "../engine/process.ts";
 import { resolveSetupLaunch } from "../setup/sandbox.ts";
@@ -515,6 +519,7 @@ async function startOnEngine(): Promise<boolean> {
   const computerHost =
     COMPUTER_USE && process.platform === "darwin" && SETUP.kind === "production" && app.isPackaged
       ? appComputer(
+          APP_ID,
           join(process.resourcesPath, "..", "Helpers"),
           () => systemPreferences.isTrustedAccessibilityClient(false),
           (url) => shell.openExternal(url),
@@ -547,6 +552,12 @@ async function startOnEngine(): Promise<boolean> {
       // A restart that finds its port taken asks as the first start does; the other button quits.
       portTaken: (port) => {
         const again = tryAgainOnTakenPort(dialog, port);
+        if (!again) app.exit(1);
+        return again;
+      },
+      // A restart that finds the engine holding its record closed asks too; Try again tries again.
+      held: (held) => {
+        const again = tryAgainWhenHeld(dialog, held);
         if (!again) app.exit(1);
         return again;
       },
@@ -618,8 +629,20 @@ async function main(): Promise<void> {
       if (window && !window.isDestroyed()) window.webContents.send("clawtrate:shortcut", shortcut);
     },
     openExternally,
+    () => {
+      // Edit › Undo and Cmd/Ctrl+Z: the app's window runs the Undo it offers, or else its own text
+      // undo (`clawtrate:undo-in-page`). Another focused page (developer tools) undoes its own text.
+      const focused = allWebContents.getFocusedWebContents();
+      if (window && !window.isDestroyed() && (focused === null || focused === window.webContents))
+        window.webContents.send("clawtrate:menu-undo");
+      else focused?.undo();
+    },
   );
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
+  // The window had no Undo of its own to run: the text undo the undo role would have done.
+  ipcMain.on("clawtrate:undo-in-page", (event) => {
+    if (window && !window.isDestroyed() && event.sender === window.webContents) event.sender.undo();
+  });
   if (process.platform === "darwin" && !app.isPackaged) {
     app.dock?.setIcon(join(RESOURCES, "icon-mac.png"));
   }
@@ -668,10 +691,12 @@ async function main(): Promise<void> {
     if (gatewayBefore !== null) markGatewayWelcomeSeen(userDir);
   });
 
-  ipcMain.handle("clawtrate:hello", (): { info: HostInfo; state: ClawtrateState } => ({
-    info,
-    state: client.state,
-  }));
+  const lastSentState = new WeakMap<WebContents, ClawtrateState>();
+  ipcMain.handle("clawtrate:hello", (event): { info: HostInfo; state: ClawtrateState } => {
+    const state = client.state;
+    lastSentState.set(event.sender, state);
+    return { info, state };
+  });
   // One bridge session per window, so a closed window releases its transcripts.
   const sessions = new Map<number, BridgeSession>();
   ipcMain.handle("clawtrate:command", async (event, raw: unknown) => {
@@ -835,6 +860,27 @@ async function main(): Promise<void> {
     BrowserWindow.fromWebContents(event.sender)?.setBackgroundColor(color);
     writeWindowBackground(join(app.getPath("userData"), "window-background"), color);
   });
+  // Trackpad feedback on a Mac, from the module packaging builds into the app; none without it.
+  const nativeHaptics =
+    process.platform === "darwin" && app.isPackaged ? loadHaptics(process.resourcesPath) : null;
+  if (nativeHaptics) {
+    const haptic = hapticGate(nativeHaptics, () => performance.now());
+    ipcMain.on("clawtrate:haptic", (event, raw: unknown) => {
+      if (window && fromAppPage(event)) haptic(raw, window);
+    });
+  }
+  // The Mac's thermal state, for a moving wallpaper to hold while it is serious or critical. Only
+  // the state's word crosses; battery alone is never read for it.
+  ipcMain.handle("clawtrate:thermal:get", (event) =>
+    fromAppPage(event) && process.platform === "darwin"
+      ? powerMonitor.getCurrentThermalState()
+      : "unknown",
+  );
+  if (process.platform === "darwin")
+    powerMonitor.on("thermal-state-change", (details) => {
+      if (window && !window.isDestroyed())
+        window.webContents.send("clawtrate:thermal", details.state);
+    });
   ipcMain.on("clawtrate:badge", (_event, raw: unknown) => {
     const count = parseBadgeCount(raw);
     if (count === null) return;
@@ -895,7 +941,18 @@ async function main(): Promise<void> {
   });
   batchSnapshots(client.store.subscribe, (state) => {
     // A snapshot can fire after the window closed, during quit for one.
-    if (window && !window.isDestroyed()) window.webContents.send("clawtrate:state", state);
+    if (!window || window.isDestroyed()) return;
+    const wc = window.webContents;
+    const prev = lastSentState.get(wc);
+    if (prev === undefined) {
+      lastSentState.set(wc, state);
+      wc.send("clawtrate:state", state);
+      return;
+    }
+    const patch = diffState(prev, state);
+    if (patch === null) return;
+    lastSentState.set(wc, state);
+    wc.send("clawtrate:state-patch", patch);
   });
 
   // The app registers no scheme itself. Only the app's page in the current window takes a
@@ -908,10 +965,12 @@ async function main(): Promise<void> {
   if (engine) {
     const refresh = () =>
       showMenuBar(menuBarOf(process.platform, menuState()), notifications.choose);
-    engine.client.store.subscribe(refresh);
-    thisMac?.store.subscribe(() => {
-      if (keepingWork) refresh();
-    });
+    batchSnapshots(engine.client.store.subscribe, () => refresh());
+    if (thisMac) {
+      batchSnapshots(thisMac.store.subscribe, () => {
+        if (keepingWork) refresh();
+      });
+    }
     app.on("window-all-closed", refresh);
     app.on("browser-window-created", refresh);
     refresh();

@@ -17,6 +17,7 @@ import {
   type AccountsState,
   type Bot,
   type BotBinding,
+  type EngineAgent,
   type GatewayAccount,
   type UsageReport,
 } from "@clawtrate/core";
@@ -31,13 +32,13 @@ import {
   type DeviceSwitch,
 } from "../src/presentation/gateway-state.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
-import { UNCONFIRMED } from "../src/screens/Providers.tsx";
+import { SIGN_IN_ON_COMPUTER, UNCONFIRMED } from "../src/screens/Providers.tsx";
 import { Settings } from "../src/screens/Settings.tsx";
 import { Access } from "../src/components/Access.tsx";
 import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
 import { createSwitchSaves } from "../src/switch-saves.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
-import { themeFor, ThemeContext, useBubbleChoice } from "../src/theme/index.ts";
+import { themeFor, ThemeContext, useAppearance } from "../src/theme/index.ts";
 import { removeLegacyConversationSettings } from "../src/reads-store.ts";
 import type { ReadsStore } from "../src/reads.ts";
 import { DARK, TOUCH } from "../src/theme/tokens.ts";
@@ -179,7 +180,7 @@ function settings(
     saves: createSwitchSaves(send, redact),
   } as unknown as Runtime;
   function Sheet({ visible, shown }: { visible: boolean; shown: Shown }) {
-    const appearance = useBubbleChoice(store);
+    const appearance = useAppearance(store);
     return createElement(
       RuntimeContext.Provider,
       { value: runtime },
@@ -355,6 +356,65 @@ it("F-064: if the device cannot read or save the choice, Appearance keeps Accent
   press(renderer, "bubbles-neutral");
   expect(byRole(renderer, "radio", "Accent")[0]!.props.accessibilityState.checked).toBe(true);
   expect(byRole(renderer, "alert", "This iPhone couldn't save the message color.")).toHaveLength(1);
+  act(() => renderer.unmount());
+});
+
+it("#3216: Recent on Home is a switch in Appearance, off by default, kept on this iPhone across a restart", async () => {
+  const values = new Map<string, string>();
+  const store = {
+    get: (key: string) => values.get(key) ?? null,
+    set: (key: string, value: string) => void values.set(key, value),
+  };
+  const send = vi.fn();
+  const open = () => settings(send, initialState.connection, null, undefined, store).renderer;
+  let renderer = open();
+  expect(theSwitch(renderer, "Recent on Home").props.value).toBe(false);
+  await flip(renderer, "Recent on Home", true);
+  expect(theSwitch(renderer, "Recent on Home").props.value).toBe(true);
+  act(() => renderer.unmount());
+  renderer = open();
+  expect(theSwitch(renderer, "Recent on Home").props.value).toBe(true);
+  await flip(renderer, "Recent on Home", false);
+  act(() => renderer.unmount());
+  renderer = open();
+  expect(theSwitch(renderer, "Recent on Home").props.value).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+  act(() => renderer.unmount());
+});
+
+it("#3216: if the device cannot save Recent on Home, the switch stays off and says so", async () => {
+  const unavailable = () => {
+    throw new Error("unavailable");
+  };
+  const { renderer } = settings(vi.fn(), initialState.connection, null, undefined, {
+    get: unavailable,
+    set: unavailable,
+  });
+  await flip(renderer, "Recent on Home", true);
+  expect(theSwitch(renderer, "Recent on Home").props.value).toBe(false);
+  expect(byRole(renderer, "alert", "This iPhone couldn't save this choice.")).toHaveLength(1);
+  act(() => renderer.unmount());
+});
+
+it("#3216: Message color opens its page in sample mode too, titled by its name", () => {
+  const { renderer } = settings(
+    vi.fn(),
+    initialState.connection,
+    null,
+    undefined,
+    undefined,
+    false,
+    {
+      sample: { leave: () => {} },
+    } as Partial<Runtime>,
+  );
+  const row = byRole(renderer, "button", "Message color, Accent");
+  expect(row).toHaveLength(1);
+  press(renderer, "bubbles-open");
+  expect(
+    renderer.root.findAll((node) => node.props.testID === "messages-settings"),
+  ).not.toHaveLength(0);
+  expect(byRole(renderer, "radiogroup", "Message color")).toHaveLength(1);
   act(() => renderer.unmount());
 });
 
@@ -803,7 +863,12 @@ async function usageSettings(
           VerticalBarHost.Provider,
           { value: { shape, BarView: NativeBar } },
           createElement(Settings, {
-            appearance: { bubbles: "accent", chooseBubbles: () => {} },
+            appearance: {
+              bubbles: "accent",
+              chooseBubbles: () => {},
+              recent: false,
+              chooseRecent: () => {},
+            },
             state,
             now,
             layout,
@@ -839,6 +904,7 @@ async function usageSettings(
       now?: number;
       bots?: ClawtrateState["bots"];
       connection?: Partial<ClawtrateState["connection"]>;
+      engineAgents?: EngineAgent[];
     }) {
       if (next.layout) layout = next.layout;
       if (next.shape) shape = next.shape;
@@ -848,6 +914,7 @@ async function usageSettings(
         ...state,
         bots: next.bots ?? state.bots,
         connection: { ...state.connection, ...next.connection },
+        ...(next.engineAgents && { engineAgents: next.engineAgents }),
       };
       await act(async () => renderer.update(tree()));
     },
@@ -1605,6 +1672,55 @@ describe("iPhone Settings on the engine", () => {
       }
     }
   });
+
+  it("#3064: on the engine, Usage names only the installed agents that never report limits, as the desktop does", async () => {
+    const read = async (command: BridgeCommand) =>
+      command.type === "readUsageLimits"
+        ? parseLimits({
+            updatedAt: 1000,
+            providers: [
+              {
+                provider: "codex",
+                displayName: "Codex",
+                windows: [{ label: "5-hour", usedPercent: 40, resetAt: null }],
+              },
+              { provider: "claude", displayName: "Claude Code", windows: [] },
+              { provider: "opencode", displayName: "OpenCode", windows: [] },
+              { provider: "kiro", displayName: "Kiro", windows: [] },
+            ],
+          })
+        : readUsage(command);
+    const agent = (agent: string, state: EngineAgent["state"]) => ({ agent, state }) as EngineAgent;
+    for (const [agents, line] of [
+      [[], null],
+      [
+        [agent("opencode", "not-signed-in"), agent("kiro", "not-found")],
+        "OpenCode doesn't report its limits.",
+      ],
+      [
+        [agent("opencode", "ready"), agent("kiro", "unknown")],
+        "OpenCode and Kiro don't report their limits.",
+      ],
+    ] as const) {
+      const screen = await usageSettings(read, undefined, undefined, true);
+      try {
+        await screen.render({
+          connection: { engine: true, computer: "Garden Mac" },
+          engineAgents: [...agents],
+        });
+        await screen.button("usage-open");
+        expect(textOf(screen.byId("usage-limits-silent"))).toBe(
+          "No limits reported for Claude Code.",
+        );
+        const never = screen.renderer.root.findAll(
+          (node) => typeof node.type === "string" && node.props.testID === "usage-limits-never",
+        );
+        expect(never.map(textOf)).toEqual(line === null ? [] : [line]);
+      } finally {
+        screen.dispose();
+      }
+    }
+  });
 });
 
 describe("Providers in iPhone Settings on the engine", () => {
@@ -1691,6 +1807,78 @@ describe("Providers in iPhone Settings on the engine", () => {
     press(renderer, "provider-bot-pip");
     expect(closed).toHaveBeenCalled();
     expect(opened).toHaveBeenCalledExactlyOnceWith("pip");
+  });
+
+  it("#3064: a signed-out agent that signs in only in its own terminal shows the engine's command to copy", () => {
+    const signedOut = {
+      ...extra,
+      accounts: {
+        ...accounts,
+        accounts: [
+          account("claude:claude", { plan: "max" }),
+          account("opencode:opencode", { status: "missing" }),
+        ],
+        bindings: [],
+      },
+      engineAgents: [
+        { agent: "opencode", state: "not-signed-in", signInCommand: "opencode auth login" },
+        // Signed in: its command is not shown.
+        { agent: "kiro", state: "ready", signInCommand: "kiro-cli login" },
+      ] as EngineAgent[],
+    };
+    const { renderer } = settings(
+      vi.fn(async () => undefined),
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      signedOut,
+    );
+    press(renderer, "providers-open");
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-opencode" }))).toBe(
+      "To sign in to OpenCode, run this on Garden Mac.opencode auth loginCopy",
+    );
+    expect(byRole(renderer, "button", "Copy opencode auth login")).toHaveLength(1);
+    expect(renderer.root.findAll((node) => node.props.testID === "providers-sign-in")).toEqual([]);
+    expect(renderer.root.findAll((node) => node.props.testID === "providers-sign-in-kiro")).toEqual(
+      [],
+    );
+  });
+
+  it("#3064: a signed-out named subscription keeps the computer referral, since the command signs in another folder", () => {
+    const named = {
+      ...extra,
+      accounts: {
+        ...accounts,
+        accounts: [
+          account("claude:claude", {}),
+          account("claude:work", { label: "Work", ownSignIn: "not-signed-in" }),
+        ],
+        bindings: [],
+      },
+      engineAgents: [
+        { agent: "claude", state: "ready", signInCommand: "claude auth login" },
+      ] as EngineAgent[],
+    };
+    const { renderer } = settings(
+      vi.fn(async () => undefined),
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      named,
+    );
+    press(renderer, "providers-open");
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in" }))).toBe(
+      SIGN_IN_ON_COMPUTER,
+    );
+    expect(
+      renderer.root.findAll((node) => node.props.testID === "providers-sign-in-claude"),
+    ).toEqual([]);
   });
 
   it("F-476: renames an added subscription over the name it showed, and keeps a refusal's words", async () => {
@@ -1998,7 +2186,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
   const bots = ["Pip", "Otto", "Ada", "Bram"].map((name) => ({ id: name.toLowerCase(), name }));
 
   /** Settings on an engine whose state the test changes, with what Settings sent. */
-  function open(engineUpdate?: EngineUpdateState, connection = managing) {
+  function open(engineUpdate?: EngineUpdateState, connection = managing, onStack = false) {
     const send = vi.fn(async (_command: BridgeCommand) => {});
     const shown = createStore<Partial<ClawtrateState>>({
       connection,
@@ -2015,7 +2203,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
     } as unknown as Runtime;
     const store = { get: () => null, set: () => {} };
     function Sheet({ visible }: { visible: boolean }) {
-      const appearance = useBubbleChoice(store);
+      const appearance = useAppearance(store);
       const extra = useSyncExternalStore(shown.subscribe, shown.get);
       return createElement(
         RuntimeContext.Provider,
@@ -2028,6 +2216,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
             state: { ...initialState, ...OFF, ...extra },
             now: 0,
             visible,
+            onStack,
             onClose: () => {},
             onOpenBot: () => {},
           }),
@@ -2353,5 +2542,14 @@ describe("F-791: Update engine in iPhone Settings", () => {
     press(closed.renderer, "settings-close");
     expect(closed.sent()).toContainEqual({ type: "dismissEngineUpdate" });
     act(() => closed.renderer.unmount());
+  });
+
+  it("on the stack, a retried end and a Settings taken away put nothing away", () => {
+    const view = open({ phase: "rolled-back", version: "1.0.0" }, managing, true);
+    press(view.renderer, "engine-update-open");
+    press(view.renderer, "engine-update-again");
+    view.set({ engineUpdate: { phase: "waiting" } });
+    act(() => view.renderer.unmount());
+    expect(view.sent()).not.toContainEqual({ type: "dismissEngineUpdate" });
   });
 });

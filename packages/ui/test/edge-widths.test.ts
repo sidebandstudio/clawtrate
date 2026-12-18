@@ -17,3 +17,9 @@ describe("#1370: a drag's width is the one the stylesheet reads", () => {
     expect([...read]).toEqual([]);
   });
 });
+
+it("the shell lays out notices without watching the reader's descendants", () => {
+  // A relational selector on the shell makes even a phone-only notice slow down
+  // desktop PDF Find as it draws text and asks for each span's computed style.
+  expect(css).not.toMatch(/\.shell:has\(/);
+});

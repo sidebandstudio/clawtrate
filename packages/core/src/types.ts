@@ -131,6 +131,13 @@ export type ConnectionState = {
   replyQuotes?: boolean;
   /** The engine's `device.push.set` takes `offKinds` (its welcome's `pushKinds`). */
   pushKinds?: boolean;
+  /**
+   * The engine keeps a deleted routine to put back (its welcome's `routineRestore`): Delete goes at
+   * once with Undo. False on a gateway and on an engine from before: Delete asks first.
+   */
+  routineRestore?: boolean;
+  /** This engine lets paired managers use its Mac. Reset on every welcome. */
+  macComputer?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */
@@ -541,6 +548,11 @@ export type ChatPicture = {
    * label alone (`isLookedAtPicture`); absent for every other picture, drawn as before.
    */
   lookedAt?: true;
+  /**
+   * The document this picture is one format of, as `ChatFile.document`: only the Library reads it;
+   * the conversation draws and opens the picture as any other.
+   */
+  document?: ChatDocument;
 };
 
 /**
@@ -562,7 +574,15 @@ export type ChatFile = {
   sentAt?: number;
   /** The row that carried it (`__openclaw.id`), as for a picture. */
   messageId?: string;
+  /**
+   * The document this file is one format of, when the engine recorded that its bot sent it so:
+   * the files with the same `id` are one document. Never guessed from a name.
+   */
+  document?: ChatDocument;
 };
+
+/** A document a bot sent in several formats: its id in the task and the name the bot gave it. */
+export type ChatDocument = { id: string; name: string };
 
 /**
  * A file a person sent with their message, as the gateway's history names it
@@ -737,9 +757,6 @@ export type AnsweredQuestion = {
  * unavailable.
  */
 export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro" | "copilot";
-
-/** Every agent kind the engine knows, offered or not yet: the same kinds. */
-export type KnownEngineAgentKind = EngineAgentKind;
 
 /**
  * An agent's program on the engine's computer, as the engine last looked at it: `looking` until a
@@ -935,7 +952,10 @@ export const ASK_AGENT_SCHEMA_MAX_CHARS = 16_000;
 export const ASK_IMAGE_CHARS = 960 * 1024 - 512;
 export const ASK_IMAGE_COUNT = 4;
 export type LongWait = { firstReplyMs: number; totalMs: number };
-export type AskCapabilities = Record<string, { effort: true; images?: true; long?: LongWait }>;
+export type AskCapabilities = Record<
+  string,
+  { effort: true; images?: true; illustration?: true; long?: LongWait }
+>;
 
 /** A bad entry is as good as absent for that agent alone. Check both the wire and the bridge. */
 export function readAskCapabilities(value: unknown): AskCapabilities | undefined {
@@ -947,7 +967,15 @@ export function readAskCapabilities(value: unknown): AskCapabilities | undefined
     if (!offer || typeof offer !== "object" || Array.isArray(offer) || offer.effort !== true)
       continue;
     const { long } = offer;
-    const images = offer.images === true ? { images: true as const } : {};
+    const images =
+      offer.images === true
+        ? {
+            images: true as const,
+            ...(agent === "codex" && long !== undefined && offer.illustration === true
+              ? { illustration: true as const }
+              : {}),
+          }
+        : {};
     if (long === undefined) entries.push([agent, { effort: true, ...images }]);
     else if (long && typeof long === "object" && !Array.isArray(long)) {
       const { firstReplyMs, totalMs } = long;
@@ -989,6 +1017,10 @@ export type AskEndKind =
   | "no-subscription"
   | "cannot-answer"
   | "home-changed"
+  | "image-access"
+  | "image-setup"
+  | "image-limit"
+  | "image-empty"
   | "question-too-long"
   | "bad-request";
 
@@ -1027,6 +1059,11 @@ export type EngineLine =
   | { kind: "fresh-start"; product: ImportProduct; at: number }
   | { kind: "skill-left"; reason: "in-the-way" | "place"; name: string | null; path: string }
   | { kind: "skills-left"; count: number }
+  /**
+   * `tools-shadowed`: the bot's program `agent` has another tool server under the engine's own
+   * tool server's name, so the bot can't use the engine's tools. Once an agent session.
+   */
+  | { kind: "tools-shadowed"; agent: "claude" | "codex" }
   | {
       kind: "bot-made";
       botId: string;

@@ -17,6 +17,7 @@ import {
 } from "@clawtrate/core";
 import {
   createContext,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -29,6 +30,7 @@ import {
 } from "react";
 import { useBridge } from "./bridge.tsx";
 import { copyText } from "./clipboard.ts";
+import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
 import { readDraft, ShelfRow, writeDraft } from "./Composer.tsx";
@@ -96,7 +98,7 @@ export const useConversationAnnounce = () => useContext(MessageContext)?.announc
  * A bubble with what can be done with it: its reactions under it, its replies link, and react,
  * reply and more beside it. Without the gateway's id of its row it is the bubble alone.
  */
-export function MessageUnit({
+export const MessageUnit = memo(function MessageUnit({
   message,
   children,
 }: {
@@ -130,7 +132,7 @@ export function MessageUnit({
       <MessageActions message={message} unitRef={ref} inside={inside} />
     </div>
   );
-}
+});
 
 /** What a touch acts on: a link, a button, a field or a disclosure. */
 const CONTROLS = "a[href], button, input, select, summary, textarea";
@@ -632,13 +634,13 @@ export function MessageActions({
         );
     },
   }));
-  const copy = async (text: string, what: string) => {
-    env.announce((await copyText(text)) === "copied" ? `Copied ${what}` : "Couldn't copy.");
+  const copy = async (text: string, what: string, html?: string | null) => {
+    env.announce((await copyText(text, html)) === "copied" ? `Copied ${what}` : "Couldn't copy.");
   };
   // A message drawn in part is read whole first; one that can't be is said, and nothing is copied.
   const copyWhole = () =>
     wholeMessageText(message, reads).then(
-      (text) => copy(text, "text"),
+      (text) => copy(text, "text", htmlOfMarkdown(text)),
       (error: unknown) =>
         env.announce(`${CUT_WORDS.copyFailed} ${error instanceof Error ? error.message : error}`),
     );

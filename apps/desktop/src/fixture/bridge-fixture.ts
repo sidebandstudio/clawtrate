@@ -90,6 +90,7 @@ import {
   fixtureTranscripts,
   withTaskStates,
 } from "./data.ts";
+import { withLongTask } from "./long-task.ts";
 import { FILE_COMMANDS, fileAnswers, withFileRuns, type FileParams } from "./files.ts";
 import {
   accountCommand,
@@ -125,6 +126,7 @@ import {
   BOT_FILE_SCENES,
   botFileAnswer,
   botFileSave,
+  botFileSaveHanded,
   botFileScene,
   isBotFileScene,
   type SavedFile,
@@ -943,6 +945,8 @@ export function createFixtureBridge(
     computer?: ComputerParams;
     checkIns?: CheckInParams;
     search?: SearchParams;
+    /** `long=<n>`: Otto's disk task holds n messages (`long-task.ts`). */
+    long?: number;
     /** `full=1`: the scene's connection is a full pairing, on a host that pairs with full control. */
     fullPairing?: boolean;
     /**
@@ -985,6 +989,11 @@ export function createFixtureBridge(
      * what it was handed (`savedFiles`, `openedPictures`) and opening nothing (#1385).
      */
     desktopPictures?: boolean;
+    /**
+     * `handed=desktop`: the host saves a file a bot handed over by its ids, as the desktop app's
+     * does on the engine, recording what it was handed (`savedFiles`) and reading nothing.
+     */
+    desktopHanded?: boolean;
   } = {},
 ): ClawtrateBridge & {
   setState(change: (state: ClawtrateState) => ClawtrateState): void;
@@ -1183,6 +1192,9 @@ export function createFixtureBridge(
       accountParams,
     );
   if (options.taskModel) state = withTaskModels(state, options.taskModel);
+  // `delete=keep`: an engine that keeps a deleted routine to put back says so as it welcomes.
+  if (routineParams.remove === "keep")
+    state = { ...state, connection: { ...state.connection, routineRestore: true } };
   if (accountParams.openclaw)
     state = {
       ...state,
@@ -1251,6 +1263,8 @@ export function createFixtureBridge(
   // The host keeps the choice across every state it sets, as it keeps the target below.
   let showGatewayBot = options.showGatewayBot ?? false;
   state = { ...state, showGatewayBot };
+  if (options.long)
+    state = { ...state, transcripts: withLongTask(state.transcripts, now, options.long) };
   const search = options.search ?? NO_SEARCH_PARAMS;
   if (search.ids) state = { ...state, transcripts: withMessageIds(state.transcripts) };
   // The histories a dropped or failed transcript is read again from; pairing loads its own.
@@ -1621,7 +1635,8 @@ export function createFixtureBridge(
     // scene with some answers it itself.
     if (command.type === "importHomes") return [];
     if (FILE_COMMANDS.has(command.type)) return fileAnswer(command);
-    if (command.type === "readChatPicture") return pictureAnswer(command.artifactId);
+    if (command.type === "readChatPicture")
+      return pictureAnswer(command.artifactId, command.offset);
     if (command.type === "readSentPicture") return sentPictureAnswer(command);
     if (command.type === "readChatFile") {
       // After a deferred step, so a test can hold a file's read and see it loading.
@@ -2536,6 +2551,9 @@ export function createFixtureBridge(
             return save ? { save } : {};
           })()
         : {}),
+    ...(options.desktopHanded
+      ? { saveHanded: botFileSaveHanded(savedFiles, (run) => timers.deferred(run, 0)) }
+      : {}),
     ...(options.desktopPictures
       ? {
           openPicture: async (file: { name: string; data: ArrayBuffer }) => {

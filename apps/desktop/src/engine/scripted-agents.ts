@@ -9,6 +9,8 @@ import { AGENTS } from "@clawtrate/engine/wire";
 const WAIT_MS = 10 * 60_000;
 /** What the bot says once it has handed its files over. */
 export const HANDED_OVER = "That's everything I made.";
+/** What a bot handing a document over in two goes asks between them. */
+export const SEND_THE_REST = "Shall I send the other format?";
 /** What a bot that waits for a steer says first. */
 export const STEER_ME = "Steer me when you like.";
 /** What a bot says of a steer it took, ahead of the steer's words. */
@@ -62,6 +64,32 @@ export function scriptFor(text: string): ScriptStep[] {
       },
       { type: "say", pieces: [HANDED_OVER] },
     ];
+  // 'hand over the document "Trail report": out/report.pdf out/report.docx': each file handed
+  // over as one format of that document, with a line of its own, then a line. With "in two goes"
+  // before the colon, the first is handed over, then the bot asks before it hands over the rest.
+  const document = /\bhand over the document "([^"]+)"( in two goes)?:\s+(\S.*)$/i.exec(text);
+  if (document) {
+    const sends = document[3]!
+      .trim()
+      .split(/\s+/)
+      .map((path, index): ScriptStep => ({
+        type: "tool",
+        id: `send-file-${index + 1}`,
+        tool: "send_file",
+        input: { path, document: document[1]!, caption: `Here is ${path}.` },
+      }));
+    const ask: ScriptStep = {
+      type: "ask",
+      id: "rest",
+      kind: "question",
+      prompt: SEND_THE_REST,
+      options: [{ id: "yes", label: "Send it" }],
+    };
+    return [
+      ...(document[2] ? [sends[0]!, ask, ...sends.slice(1)] : sends),
+      { type: "say", pieces: [HANDED_OVER] },
+    ];
+  }
   // "hand over out/chart.png out/notes.txt": each file of the bot's folder handed to the person
   // with the engine's `send_file`, one call after another, then a line.
   const handed = /\bhand over\s+(\S.*)$/i.exec(text)?.[1]?.trim().split(/\s+/);

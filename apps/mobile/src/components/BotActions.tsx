@@ -61,7 +61,7 @@ import { useTheme } from "../theme/index.ts";
 import type { SwipeAction } from "./SwipeRow.tsx";
 import { BotOrderEditor, type OrderGroup } from "./BotOrderEditor.tsx";
 import { BotSectionSheet, type SectionChoice } from "./BotSectionSheet.tsx";
-import { DuplicateSheet, shareBot } from "./BotCopy.tsx";
+import { shareBot } from "./BotCopy.tsx";
 import { HOLD_MS, TaskNotice, type HeldRow } from "./TaskActions.tsx";
 
 export type HeldBot = HeldRow & { context?: MenuActions };
@@ -105,7 +105,7 @@ export function useBotActions({
   kept,
   onNewTask,
   onProfile,
-  onOpenBot,
+  onDuplicate,
   active = true,
 }: {
   state: ClawtrateState;
@@ -113,8 +113,8 @@ export function useBotActions({
   /** Open a new task's chat for the bot. */
   onNewTask: (botId: string) => void;
   onProfile: (botId: string) => void;
-  /** Open a bot, such as the copy Duplicate made: without it, Duplicate… isn't offered. */
-  onOpenBot?: (botId: string) => void;
+  /** Open the Duplicate sheet for a bot: without it, Duplicate… isn't offered. */
+  onDuplicate?: (bot: Bot) => void;
   /** Home on screen, not covered by Settings or New bot. */
   active?: boolean;
 }) {
@@ -166,12 +166,11 @@ export function useBotActions({
         }).includes("section")))
   )
     setMoving(null);
-  const [duplicating, setDuplicating] = useState<Bot | null>(null);
   const [notice, setNotice] = useState<{ text: string; tone: "danger" } | null>(null);
   // What Home drew last, for a choice made later.
-  const latest = useRef({ onNewTask, onProfile, onOpenBot, pending: still, kept });
+  const latest = useRef({ onNewTask, onProfile, onDuplicate, pending: still, kept });
   useEffect(() => {
-    latest.current = { onNewTask, onProfile, onOpenBot, pending: still, kept };
+    latest.current = { onNewTask, onProfile, onDuplicate, pending: still, kept };
   });
   const mounted = useRef(false);
   // Home on screen: a Share… whose file is written after Home has gone or been covered presents
@@ -457,14 +456,14 @@ export function useBotActions({
       ...shown,
       copy: main !== null,
       duplicate:
-        engine && !!onOpenBot && copyOffer(state.connection, { readOnly: false }) === "ready",
+        engine && !!onDuplicate && copyOffer(state.connection, { readOnly: false }) === "ready",
       share: engine && state.connection.status === "connected",
     });
     const offer: Offer = { at: stamp, synced: place.synced, pinned: shown.pinned };
     const choose = (action: BotAction | undefined) => {
       if (action === "copy") {
         if (main) void copyMain(main, offer.at);
-      } else if (action === "duplicate") setDuplicating(bot);
+      } else if (action === "duplicate") latest.current.onDuplicate?.(bot);
       else if (action === "share") void share(bot);
       else if (action) act(bot, action, offer);
     };
@@ -574,16 +573,6 @@ export function useBotActions({
         onChoose={(choice) => {
           setMoving(null);
           act(moving.bot, "section", moving.offer, choice);
-        }}
-      />
-    ),
-    duplicateSheet: duplicating && (
-      <DuplicateSheet
-        state={state}
-        bot={duplicating}
-        onClose={(open) => {
-          setDuplicating(null);
-          if (open !== null) latest.current.onOpenBot?.(open);
         }}
       />
     ),

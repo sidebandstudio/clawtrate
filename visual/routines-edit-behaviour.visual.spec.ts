@@ -279,11 +279,19 @@ test.describe("1440", () => {
     expect((await view(page).innerText()).match(/New York/g)).toHaveLength(1);
   });
 
-  test("F-189 F-354: a new routine is made in the form, and its page says it waits for its first time", async ({
+  test("F-189 F-354: a new routine takes the time set on the slider and waits for its first run", async ({
     page,
   }) => {
     await open(page);
     await fillNew(page);
+    const slider = editor(page).getByRole("slider", { name: "Time of day" });
+    const time = editor(page).getByLabel("Time", { exact: true });
+    await slider.click();
+    await expect(time).toHaveValue("12:00");
+    await time.fill("08:17");
+    await expect(slider).toHaveAttribute("aria-valuetext", "8:17 AM");
+    await slider.press("ArrowLeft");
+    await expect(time).toHaveValue("08:15");
     // From Weekdays, Choose days starts on the five; Monday and Friday stay.
     await repeats(page, "Choose days");
     for (const day of ["Tuesday", "Wednesday", "Thursday"])
@@ -291,7 +299,7 @@ test.describe("1440", () => {
     // Pip has one routine in London and one in New York: a tie starts in this device's zone, so
     // no other time is shown beside it.
     await expect(editor(page).getByTestId("preview")).toHaveText(
-      "Next run · Fri Nov 20 at 8:00 AM",
+      "Next run · Fri Nov 20 at 8:15 AM",
     );
     await save(page).click();
     await expect(editor(page)).toHaveCount(0);
@@ -835,7 +843,7 @@ test.describe("1440", () => {
     await expect(view(page).getByRole("region", { name: "Paused" })).toContainText(
       "Morning digest",
     );
-    await expect(page.getByTestId("b-announcer")).toHaveText("Paused Morning digest");
+    await expect(page.getByTestId("b-announcer")).toHaveText("Paused “Morning digest”");
     await row(page, "Morning digest").locator(".r-row-main").click();
     await page
       .getByTestId("routine-editor")

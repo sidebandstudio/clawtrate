@@ -82,6 +82,7 @@ const turn = (
           kind: "tool_call",
           status: "completed",
           title: "clawtrate: message_bot",
+          engineTool: "message_bot",
           detail: `Started task ${MARLOW_TASK} of Marlow.`,
           startedTaskId: MARLOW_TASK,
           startedTurnId: "marlow-u1",
@@ -107,7 +108,7 @@ const turn = (
  * ending first, with Marlow's reply come back later with no turn of its own (the call's own line
  * is left out: its state is another scene's).
  */
-function folded(side: "brief" | "reply" | "late"): Transcript {
+function folded(side: "brief" | "reply" | "late" | "asked"): Transcript {
   // The same times in every scene, whichever ran before it in this worker.
   sequence = 0;
   const task: Task =
@@ -147,19 +148,27 @@ function folded(side: "brief" | "reply" | "late"): Transcript {
       ? turn(1, BRIEF, REPLY, { fromBot: "marlow" })
       : side === "late"
         ? lateEvents()
-        : [
-            ...turn(
+        : side === "asked"
+          ? turn(
               1,
               "Ask Marlow how full the build server's disks are.",
               "I asked Marlow.",
               {},
               true,
-            ),
-            ...turn(2, REPLY, "The data disk is the tight one: 18 GB left for a 25 GB backup.", {
-              fromBot: "marlow",
-              fromTask: MARLOW_TASK,
-            }),
-          ];
+            )
+          : [
+              ...turn(
+                1,
+                "Ask Marlow how full the build server's disks are.",
+                "I asked Marlow.",
+                {},
+                true,
+              ),
+              ...turn(2, REPLY, "The data disk is the tight one: 18 GB left for a 25 GB backup.", {
+                fromBot: "marlow",
+                fromTask: MARLOW_TASK,
+              }),
+            ];
   const bots = [
     { id: "otto", name: "Otto" },
     { id: "marlow", name: "Marlow" },
@@ -168,9 +177,16 @@ function folded(side: "brief" | "reply" | "late"): Transcript {
   return transcriptOf(TASK, applyEvents(empty, events), NOW.getTime(), undefined, bots, tasks);
 }
 
-async function withSide(page: Page, side: "brief" | "reply" | "late", theme: "dark" | "light") {
-  await openFixture(page, OPEN, theme);
-  await onEngine(page);
+async function withSide(
+  page: Page,
+  side: "brief" | "reply" | "late" | "asked",
+  theme: "dark" | "light",
+  opened = true,
+) {
+  if (opened) {
+    await openFixture(page, OPEN, theme);
+    await onEngine(page);
+  }
   await page.evaluate(
     ({ task, transcript }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
@@ -248,6 +264,21 @@ for (const theme of ["dark", "light"] as const) {
           );
         });
       }
+
+      test("the exchange opened while it waits for Marlow stays open when the reply arrives", async ({
+        page,
+      }) => {
+        await withSide(page, "asked", theme);
+        const messaged = page.getByTestId("messaged-card");
+        await expect(messaged).not.toHaveAttribute("data-state", "replied");
+        await messaged.locator(":scope > summary").click();
+        await expect(messaged).toHaveAttribute("open", "");
+        // Marlow's reply comes back into the task: the same line, still open, now Replied.
+        await withSide(page, "reply", theme, false);
+        await expect(messaged).toHaveAttribute("data-state", "replied");
+        await expect(messaged).toHaveAttribute("open", "");
+        await expect(messaged).toContainText("The conversation is in Marlow's task.");
+      });
 
       test("F-119: the call's line says Replied once the reply came back, and opens as before", async ({
         page,

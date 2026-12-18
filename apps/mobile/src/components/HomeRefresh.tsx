@@ -1,6 +1,19 @@
 import { avatarVariation, type AvatarChoice } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import { memo, useCallback, useRef, useState } from "react";
-import { Animated, RefreshControl, useWindowDimensions, View, type FlatList } from "react-native";
+import { RefreshControl, useWindowDimensions, View, type FlatList } from "react-native";
+import Animated, {
+  Easing,
+  Extrapolation,
+  interpolate,
+  useAnimatedRef,
+  useAnimatedStyle,
+  useDerivedValue,
+  useScrollOffset,
+  useSharedValue,
+  withTiming,
+  type SharedValue,
+} from "react-native-reanimated";
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
@@ -22,38 +35,27 @@ export function useHomeRefresh<T>(active: boolean) {
   const { send } = useRuntime();
   const [refreshing, setRefreshing] = useState(false);
   const pending = useRef(false);
-  const [offset] = useState(() => new Animated.Value(0));
-  const [splash] = useState(() => new Animated.Value(0));
+  const scroll = useAnimatedRef<FlatList<T>>();
+  const splash = useSharedValue(0);
   const front = useInFront(active);
   const reduce = useReduceMotion(front);
   const still = !front || reduce;
+  const offset = useScrollOffset(still ? null : scroll);
   const ref = useCallback(
     (list: FlatList<T> | null) => {
-      const scroll = list?.getNativeScrollRef();
-      if (!scroll || still) return;
-      const binding = Animated.attachNativeEvent(
-        scroll,
-        "onScroll",
-        [{ nativeEvent: { contentOffset: { y: offset } } }],
-        null,
-      );
-      return () => binding.detach();
+      scroll(list);
     },
-    [offset, still],
+    [scroll],
   );
 
   const refresh = async () => {
     if (pending.current) return;
     pending.current = true;
     setRefreshing(true);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     if (!still) {
-      splash.setValue(0);
-      Animated.timing(splash, {
-        toValue: 1,
-        duration: 420,
-        useNativeDriver: true,
-        isInteraction: false,
-      }).start();
+      splash.set(0);
+      splash.set(withTiming(1, { duration: 420, easing: Easing.inOut(Easing.ease) }));
     }
     try {
       await send({ type: "retry" });
@@ -81,32 +83,50 @@ const Tide = memo(function Tide({
   offset,
   splash,
 }: {
-  offset: Animated.Value | null;
-  splash: Animated.Value;
+  offset: SharedValue<number> | null;
+  splash: SharedValue<number>;
 }) {
   const { c, scheme } = useTheme();
   const { height } = useWindowDimensions();
   const night = scheme === "dark";
   const sky = night ? "#14253e" : "#7bcbea";
-  const rise = offset?.interpolate({
-    inputRange: [-136, -94, -60, -30, 0],
-    outputRange: [8, 14, 36, 60, 69],
-    extrapolate: "clamp",
+  const leap = useDerivedValue(() => interpolate(splash.value, [0, 0.38, 0.83, 1], [0, -13, 3, 0]));
+  const moon = useAnimatedStyle(() => ({
+    transform: [
+      {
+        translateY: offset
+          ? interpolate(offset.value, [-280, -136, -76], [-52, 0, 16], Extrapolation.CLAMP)
+          : 8,
+      },
+    ],
+  }));
+  const creature = useAnimatedStyle(() => {
+    if (!offset) return { transform: [] };
+    const rise = interpolate(
+      offset.value,
+      [-136, -94, -60, -30, 0],
+      [8, 14, 36, 60, 69],
+      Extrapolation.CLAMP,
+    );
+    const tilt = interpolate(offset.value, [-136, -54, 0], [-4, 3, 0], Extrapolation.CLAMP);
+    return { transform: [{ translateY: rise + leap.value }, { rotate: `${tilt}deg` }] };
   });
-  const drift = offset?.interpolate({
-    inputRange: [-175, 0],
-    outputRange: [-27, 0],
-    extrapolate: "clamp",
-  });
-  const moon = offset?.interpolate({
-    inputRange: [-280, -136, -76],
-    outputRange: [-52, 0, 16],
-    extrapolate: "clamp",
-  });
-  const leap = splash.interpolate({
-    inputRange: [0, 0.38, 0.83, 1],
-    outputRange: [0, -13, 3, 0],
-  });
+  const spray = useAnimatedStyle(() => ({
+    opacity: interpolate(splash.value, [0, 0.22, 0.83, 1], [0, 1, 0.65, 0]),
+    transform: [
+      { translateY: leap.value },
+      { scale: interpolate(splash.value, [0, 1], [0.6, 1.26]) },
+    ],
+  }));
+  const drift = useAnimatedStyle(() => ({
+    transform: [
+      {
+        translateX: offset
+          ? interpolate(offset.value, [-175, 0], [-27, 0], Extrapolation.CLAMP)
+          : -16,
+      },
+    ],
+  }));
 
   return (
     <View pointerEvents="none" accessibilityElementsHidden style={{ height: 0 }}>
@@ -176,13 +196,7 @@ const Tide = memo(function Tide({
           />
         </Svg>
         <Animated.View
-          style={{
-            position: "absolute",
-            bottom: 78,
-            left: "76%",
-            marginLeft: -26,
-            transform: [{ translateY: moon ?? 8 }],
-          }}
+          style={[{ position: "absolute", bottom: 78, left: "76%", marginLeft: -26 }, moon]}
         >
           <Svg width={52} height={52}>
             <Circle cx={26} cy={26} r={26} fill="#ffdb75" opacity={0.1} />
@@ -190,25 +204,7 @@ const Tide = memo(function Tide({
             <Circle cx={26} cy={26} r={11} fill="#fff8da" />
           </Svg>
         </Animated.View>
-        <Animated.View
-          style={{
-            position: "absolute",
-            bottom: offset ? 23 : 10,
-            transform:
-              offset && rise
-                ? [
-                    { translateY: Animated.add(rise, leap) },
-                    {
-                      rotate: offset.interpolate({
-                        inputRange: [-136, -54, 0],
-                        outputRange: ["-4deg", "3deg", "0deg"],
-                        extrapolate: "clamp",
-                      }),
-                    },
-                  ]
-                : [],
-          }}
-        >
+        <Animated.View style={[{ position: "absolute", bottom: offset ? 23 : 10 }, creature]}>
           <Creature
             choice={pip}
             variation={gaze}
@@ -219,20 +215,7 @@ const Tide = memo(function Tide({
           />
         </Animated.View>
         {offset && (
-          <Animated.View
-            style={{
-              position: "absolute",
-              bottom: 31,
-              opacity: splash.interpolate({
-                inputRange: [0, 0.22, 0.83, 1],
-                outputRange: [0, 1, 0.65, 0],
-              }),
-              transform: [
-                { translateY: leap },
-                { scale: splash.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1.26] }) },
-              ],
-            }}
-          >
+          <Animated.View style={[{ position: "absolute", bottom: 31 }, spray]}>
             <Svg width={138} height={48}>
               <Path
                 d="M31 28l-5-6m-7 18h-6m30-25-2-6m67 18 4-6m5 15 7-2M97 12l1-5"
@@ -243,15 +226,7 @@ const Tide = memo(function Tide({
             </Svg>
           </Animated.View>
         )}
-        <Animated.View
-          style={{
-            position: "absolute",
-            bottom: 0,
-            left: -6,
-            right: -34,
-            transform: [{ translateX: drift ?? -16 }],
-          }}
-        >
+        <Animated.View style={[{ position: "absolute", bottom: 0, left: -6, right: -34 }, drift]}>
           <Svg width="100%" height={39} viewBox="0 0 760 55" preserveAspectRatio="none">
             <Path
               d="M0 11Q27 0 54 11T108 11T162 11T216 11T270 11T324 11T378 11T432 11T486 11T540 11T594 11T648 11T702 11T756 11L760 56H0Z"

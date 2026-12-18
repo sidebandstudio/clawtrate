@@ -221,7 +221,8 @@ function whoOf(record: EngineRecord, botId: string, message: Message): string {
     const name = record.view((state) => state.checkIn(id))?.name;
     return name === undefined ? "Your check-in" : `Your check-in "${name}"`;
   }
-  const bot = record.shell().bots.find((each) => each.id === message.fromBot);
+  const fromBot = message.fromBot;
+  const bot = record.view((state) => state.bot(fromBot));
   return bot === undefined ? "A bot since removed" : `The bot ${bot.name}`;
 }
 
@@ -245,7 +246,16 @@ export function taskHandoff(
   const read = record.givenMessages(taskId, HANDOFF_READ_MESSAGES, input.before);
   if (task === undefined || read === undefined) return undefined;
   const brought = read.messages.findLastIndex((message) => message.line?.kind === "fresh-start");
-  const messages = read.messages.slice(brought + 1);
+  // A returned result the agent has yet to see goes in its own note, even if this program
+  // can resume the conversation. A fresh one should not be given it twice.
+  const messages = record.view((state) =>
+    read.messages
+      .slice(brought + 1)
+      .filter(
+        (message) =>
+          message.fromTask === undefined || message.role !== "bot" || state.given(message.id),
+      ),
+  );
   const entryOf = (message: Message): HandoffEntry => ({
     id: message.id,
     who: whoOf(record, task.botId, message),
@@ -343,7 +353,7 @@ export function briefHandoff(
   const fromTask = reply ? message.fromTask : task?.startedBy?.taskId;
   if (fromTask === undefined || task === undefined) return undefined;
   if (!reply && task.startedBy?.botId !== sender) return undefined;
-  const name = record.shell().bots.find((each) => each.id === sender)?.name;
+  const name = record.view((state) => state.bot(sender))?.name;
   const title = record.view((state) => state.task(fromTask))?.title ?? "";
   const intro = (reply ? replyIntro : briefIntro)(name, title, fromTask, input.readTask);
   const handoff = buildHandoff({
@@ -384,15 +394,18 @@ export function lateRepliesHandoff(
   record: EngineRecord,
   input: { replies: readonly Message[]; timeZone: string },
 ): string | undefined {
-  const { bots } = record.shell();
+  const bots = record.view((state) => state.bots());
+  const own = input.replies.some((message) => message.role === "bot");
   return buildHandoff({
-    intro: LATE_REPLIES_INTRO,
+    intro: own
+      ? "These results have already been delivered in this chat. Use them as context for the person's next message. Use read_task with the task_id for the full result if needed."
+      : LATE_REPLIES_INTRO,
     entries: input.replies.map((message) => ({
       id: message.id,
-      who: `${botWho(bots.find((each) => each.id === message.fromBot)?.name)}, from task_id ${message.fromTask ?? ""}`,
+      who: `${message.role === "bot" ? "Your task" : botWho(bots.find((each) => each.id === message.fromBot)?.name)}, from task_id ${message.fromTask ?? ""}`,
       text: message.text,
       at: message.createdAt,
-      files: [],
+      files: message.file === null ? [] : [message.file.name],
     })),
     earlier: false,
     files: [],

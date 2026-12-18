@@ -10,6 +10,7 @@ import type {
   AskOnceAnswer,
   AskOnceInput,
   DeviceSignInStart,
+  Illustration,
   LookInput,
   NameTaskInput,
   OpenSessionInput,
@@ -22,6 +23,8 @@ import { ProgramNotFoundError } from "../find.ts";
 import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
 import {
   codexAskCall,
+  imageLaunch,
+  imageEnvironment,
   previewName,
   codexLaunch,
   codexNameCall,
@@ -35,7 +38,9 @@ import {
   refuseNul,
   type CodexLaunch,
 } from "./launch.ts";
+import { illustrate } from "./illustrate.ts";
 import { readCodexAccount, startCodexDeviceSignIn } from "./account.ts";
+import { CODEX_ENGINE_RECEIPTS } from "./items.ts";
 import { CODEX_PERMISSION_MODES, permissionPolicy } from "./permissions.ts";
 import { Secrets } from "./scrub.ts";
 import { CodexSession } from "./session.ts";
@@ -52,6 +57,8 @@ export interface CodexAdapterOptions {
   readonly clock?: Clock;
   /** Starts the program a task's name is asked of; tests give a stand-in. */
   readonly startProgram?: StartProgram;
+  /** Gives back the engine's receipt on each done call of its tool; `CODEX_ENGINE_RECEIPTS` when not given. */
+  readonly engineReceipts?: boolean;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -72,7 +79,11 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   capabilities(): AgentCapabilities {
-    return CAPABILITIES;
+    return this.#receipts ? { ...CAPABILITIES, engineReceipts: true } : CAPABILITIES;
+  }
+
+  get #receipts(): boolean {
+    return this.#options.engineReceipts ?? CODEX_ENGINE_RECEIPTS;
   }
 
   /**
@@ -97,7 +108,7 @@ export class CodexAdapter implements AgentAdapter {
       // eslint-disable-next-line preserve-caught-error -- a cause would carry the text unhidden.
       throw new Error(`Codex could not be started: ${secrets.text(message)}`);
     }
-    const session = new CodexSession(process, input, this.#options.clock);
+    const session = new CodexSession(process, input, this.#options.clock, this.#receipts);
     await session.open(this.#options.version);
     return session;
   }
@@ -195,6 +206,29 @@ export class CodexAdapter implements AgentAdapter {
     });
   }
 
+  async illustrate(input: AskOnceInput): Promise<Illustration> {
+    const safe = { ...input, env: imageEnvironment(input.env) };
+    const options = this.#options;
+    const limit = { deadlineMs: input.deadlineMs ?? ASK_DEADLINE_MS, signal: input.signal };
+    return withDeadline("Codex", limit, async (signal) => {
+      let process: CodexProcess;
+      let step = "tool server discovery";
+      try {
+        const tools = await this.#toolServers(safe, signal, true);
+        signal.throwIfAborted();
+        step = "program launch";
+        const launch = imageLaunch(safe, tools, options.codexPath);
+        refuseNul(launch);
+        process = (options.start ?? spawnCodex)(launch);
+      } catch {
+        signal.throwIfAborted();
+        input.onIllustrationIssue?.(step);
+        return { kind: "image-setup" } as const;
+      }
+      return illustrate(process, safe, options.version, signal, options.clock);
+    });
+  }
+
   /** Only a completed turn's last completed message is an answer. */
   async askOnce(input: AskOnceInput): Promise<AskOnceAnswer> {
     const program = "Codex";
@@ -261,6 +295,7 @@ export class CodexAdapter implements AgentAdapter {
   async #toolServers(
     input: Pick<NameTaskInput, "env" | "home" | "cwd">,
     signal: AbortSignal,
+    required = false,
   ): Promise<string[]> {
     const start = this.#options.startProgram ?? spawnProgram;
     return withDeadline(
@@ -270,8 +305,13 @@ export class CodexAdapter implements AgentAdapter {
         const call = codexToolServerList(input, this.#options.codexPath);
         refuseNul(call);
         const listed = await runProgram(start, call, "Codex", listing);
+        if (required && (listed.code !== 0 || !Array.isArray(JSON.parse(listed.stdout))))
+          throw new Error("Could not check tool servers");
         return listed.code === 0 ? enabledToolServers(listed.stdout) : [];
       },
-    ).catch(() => []);
+    ).catch((error) => {
+      if (required) throw error;
+      return [];
+    });
   }
 }

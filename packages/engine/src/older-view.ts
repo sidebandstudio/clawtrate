@@ -43,3 +43,47 @@ export function olderTurns<T extends { turns: Turn[] }>(held: T): T {
     ? { ...held, turns: held.turns.map(olderTurn) }
     : held;
 }
+
+/**
+ * What a connection's app understands, as it said (`connection.understands`): `retries`, a retry's
+ * own turn as kept; `recovery`, what a restart did to a turn (`Turn.recovery`).
+ */
+export interface View {
+  retries: boolean;
+  recovery: boolean;
+}
+
+/**
+ * A turn as an app that doesn't read `recovery` is sent it: work whose outcome is not known after
+ * a restart is an ordinary stopped turn, with nothing that offers to send its message again, which
+ * such an app offers for any turn stopped at a restart. Every other turn is as kept.
+ */
+function withoutRecovery(turn: Turn): Turn {
+  if (turn.recovery?.outcome !== "unknown") return turn;
+  const { recovery: _recovery, ...rest } = turn;
+  return { ...rest, failureKind: null };
+}
+
+/** An event as such an app is sent it: such a turn's end is an ordinary stop. */
+function eventWithoutRecovery(event: StoredEvent): StoredEvent {
+  const { kind, payload } = event;
+  const recovery = payload.recovery as { outcome?: unknown } | undefined;
+  if (kind !== "turn.ended" || recovery?.outcome !== "unknown") return event;
+  const { recovery: _recovery, failureKind: _failure, ...rest } = payload;
+  return { ...event, payload: rest };
+}
+
+/** An event as a connection with `view` is sent it. */
+export function viewEvent(event: StoredEvent, view: View): StoredEvent {
+  const retried = view.retries ? event : olderEvent(event);
+  return view.recovery ? retried : eventWithoutRecovery(retried);
+}
+
+/** A snapshot or a page of history as a connection with `view` is sent it. */
+export function viewTurns<T extends { turns: Turn[] }>(held: T, view: View): T {
+  const retried = view.retries ? held : olderTurns(held);
+  if (view.recovery || !retried.turns.some((turn) => turn.recovery?.outcome === "unknown")) {
+    return retried;
+  }
+  return { ...retried, turns: retried.turns.map(withoutRecovery) };
+}

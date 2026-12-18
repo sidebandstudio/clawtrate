@@ -22,8 +22,10 @@
 //   &search=on, &src=…, &routinepage=3 …            search (search.ts)
 //   &delshared=1, &delresult=partial …              Delete bot… (bot-delete.ts)
 //   &copyresult=attention, &copykept=1 …            Duplicate <Bot> (bot-copy.ts)
+//   &long=400                                      Otto's disk task with 400 messages (long-task.ts)
 //   &engineupdate=ready, &engineupdate=restarting …  the engine's own update (engine-update.ts)
 
+import type { HapticKind, ThermalState } from "@clawtrate/core";
 import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -117,6 +119,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   botDelete: botDeleteParams(params),
   botCopy: botCopyParams(params),
   search: searchParams(params),
+  long: Number(params.get("long") ?? 0),
   fullPairing: params.get("full") === "1",
   device: params.get("device"),
   deviceRead: params.get("deviceread"),
@@ -128,10 +131,14 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   showGatewayBot: params.get("gatewaybot") === "on",
   taskModel: params.get("taskmodel"),
   desktopPictures: params.get("pictures") === "desktop",
+  desktopHanded: params.get("handed") === "desktop",
 });
 if (params.has("hold")) bridge.hold();
 // The theme designer's subscriptions and answers (`designer=on`): no other scene has them.
-const designer = params.get("designer") === "on" ? withThemeDesigner(bridge) : null;
+const designer =
+  params.get("designer") === "on"
+    ? withThemeDesigner(bridge, params.get("illustration"), params.get("designerimages") !== "off")
+    : null;
 // A Beta build numbered with three numbers runs that number, as its host says.
 if (params.get("buildTrack") === "nightly" && params.get("short") === "1")
   bridge.info = { ...bridge.info, version: FIXTURE_SHORT_BETA, runningTrack: "nightly" };
@@ -149,6 +156,23 @@ const notifications = fixtureNotifications(params.get("notify"), () => {
     : null;
 });
 if (notifications) bridge.notifications = notifications;
+// Trackpad feedback, asked for as a Mac's host is: each moment is kept, in order, for checks.
+const haptics: HapticKind[] = [];
+bridge.haptic = (kind) => void haptics.push(kind);
+// The Mac's thermal state, as a check sets it with `clawtrateThermal(state)`: nominal at first.
+const thermal = {
+  state: "nominal" as ThermalState,
+  listeners: new Set<(state: ThermalState) => void>(),
+};
+bridge.onThermalState = (listener) => {
+  thermal.listeners.add(listener);
+  listener(thermal.state);
+  return () => void thermal.listeners.delete(listener);
+};
+const setThermal = (state: ThermalState) => {
+  thermal.state = state;
+  for (const listener of thermal.listeners) listener(state);
+};
 // "Show sessions from other tools" on, for checks of what it lists (F-563, F-193).
 if (params.get("others") === "show")
   bridge.setState((state) => ({ ...state, showOtherToolSessions: true }));
@@ -184,6 +208,8 @@ Object.assign(window, {
   clawtrateDesigner: designer,
   releaseRoutineReads,
   clawtrateNotifications: notifications,
+  clawtrateHaptics: haptics,
+  clawtrateThermal: setThermal,
 });
 
 // The sheet has no app around it to apply the theme from the address.

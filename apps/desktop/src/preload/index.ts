@@ -9,6 +9,7 @@ import type {
   ChatLinkDelivery,
   GatewayStamp,
   HandedSaveResult,
+  HapticKind,
   ClawtrateState,
   DesktopNotifications,
   HostInfo,
@@ -16,6 +17,7 @@ import type {
   NotificationsSnapshot,
   OpenPictureResult,
   SaveResult,
+  StatePatch,
 } from "@clawtrate/core";
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
 import type { MenuShortcut } from "../main/application-menu.ts";
@@ -29,6 +31,7 @@ export type DesktopHostApi = {
   /** Resolves with the command's answer (see `BridgeResultFor`). */
   send(command: BridgeCommand): Promise<unknown>;
   onState(listener: (state: ClawtrateState) => void): () => void;
+  onStatePatch(listener: (patch: StatePatch) => void): () => void;
   /** The number of waiting or unread tasks, for the dock or taskbar badge. */
   setBadge(count: number): void;
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
@@ -55,11 +58,19 @@ export type DesktopHostApi = {
   /** Each Clawtrate link the app receives, validated by the main process, once. */
   onChatLink(listener: (link: ChatLinkDelivery) => void): () => void;
   onMenuShortcut(listener: (shortcut: MenuShortcut) => void): () => void;
+  /** Edit › Undo, or Cmd/Ctrl+Z: run the Undo on offer, or else `undoInPage`. */
+  onMenuUndo(listener: () => void): () => void;
+  /** The page's own text undo, as the system's Undo would do it. */
+  undoInPage(): void;
+  /** The Mac's thermal state, now and as it changes; the main process reads it from the system. */
+  onThermalState(listener: (state: unknown) => void): () => void;
   /**
    * System notifications: each bot's switch, quiet hours, the tasks' own settings, the system's
    * answer, and the one chosen.
    */
   notifications: DesktopNotifications;
+  /** Trackpad feedback for a moment, by its kind alone. A Mac's only: absent on other systems. */
+  haptic?(kind: HapticKind): void;
 };
 
 /** Take the notification the person chose, once, and hand it to the listeners there are now. */
@@ -214,6 +225,11 @@ const api: DesktopHostApi = {
     ipcRenderer.on("clawtrate:state", handler);
     return () => ipcRenderer.removeListener("clawtrate:state", handler);
   },
+  onStatePatch(listener) {
+    const handler = (_event: IpcRendererEvent, patch: StatePatch) => listener(patch);
+    ipcRenderer.on("clawtrate:state-patch", handler);
+    return () => ipcRenderer.removeListener("clawtrate:state-patch", handler);
+  },
   setBadge: (count) => ipcRenderer.send("clawtrate:badge", count),
   setBackground: (color) => ipcRenderer.send("clawtrate:background", color),
   onMenuShortcut(listener) {
@@ -221,6 +237,29 @@ const api: DesktopHostApi = {
     ipcRenderer.on("clawtrate:shortcut", handler);
     return () => ipcRenderer.removeListener("clawtrate:shortcut", handler);
   },
+  onMenuUndo(listener) {
+    const handler = () => listener();
+    ipcRenderer.on("clawtrate:menu-undo", handler);
+    return () => ipcRenderer.removeListener("clawtrate:menu-undo", handler);
+  },
+  undoInPage: () => ipcRenderer.send("clawtrate:undo-in-page"),
+  onThermalState(listener) {
+    let live = true;
+    const handler = (_event: IpcRendererEvent, state: unknown) => listener(state);
+    ipcRenderer.on("clawtrate:thermal", handler);
+    // The state now, then each change.
+    void ipcRenderer.invoke("clawtrate:thermal:get").then((state: unknown) => {
+      if (live) listener(state);
+    });
+    return () => {
+      live = false;
+      ipcRenderer.removeListener("clawtrate:thermal", handler);
+    };
+  },
+  // Only the kind word crosses; the main process checks it, the window and the time since the last.
+  ...(process.platform === "darwin"
+    ? { haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind) }
+    : {}),
   onChatLink(listener) {
     // Each subscription is its own, even for a listener given twice.
     const subscribed = (link: ChatLinkDelivery) => listener(link);

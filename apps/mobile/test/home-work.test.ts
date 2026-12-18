@@ -14,8 +14,7 @@ import { homeModel, taskRows, homeWork, newTaskBots } from "../src/lists.ts";
 import {
   back,
   conversationRoute,
-  created,
-  current,
+  settled,
   HOME,
   recentVisits,
   startedTask,
@@ -343,6 +342,6 @@ it("F-706: Back remembers the last five other tasks, without duplicates, and pre
     expect(back(conversationRoute(state, hike, from))).toEqual(list);
     const fresh = { name: "new", botId: pip.id, key: null, from } as const;
     expect(back(fresh)).toEqual(list);
-    expect(back(current(created(fresh, hike.key)(fresh), state))).toEqual(list);
+    expect(back(settled({ ...fresh, key: hike.key }, state))).toEqual(list);
   }
 });

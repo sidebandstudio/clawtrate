@@ -77,8 +77,8 @@ export interface Message {
   /** The bot whose agent sent it with `message_bot`; null for anyone else's. */
   fromBot: string | null;
   /**
-   * On a bot's reply that came back to the task whose `message_bot` call started its task: that
-   * task, where the reply was written. Absent on every other message.
+   * The task where a returned reply or file was written, for both another bot's reply and
+   * a result this bot handed to a task of its own.
    */
   fromTask?: string;
   /** A file a bot's agent handed over with it, read with `task.file`. */
@@ -244,6 +244,8 @@ export interface HandedFile {
   /** When it was handed over, in milliseconds since the epoch. */
   at: number;
   ordinal: number;
+  /** The document it is one format of, as its message records it (`TaskFile.document`). */
+  document?: TaskDocument;
 }
 
 /** A file in a task: what a message shows of it. Its bytes are read with `task.file`. */
@@ -254,6 +256,17 @@ export interface TaskFile {
   name: string;
   type: string;
   size: number;
+  /**
+   * The document this file is one format of, as the bot named it when it sent it: the files of one
+   * delivery with the same name share its id. Absent on every other file.
+   */
+  document?: TaskDocument;
+}
+
+/** One document a bot sent in several formats: its id in the task and the name the bot gave it. */
+export interface TaskDocument {
+  id: string;
+  name: string;
 }
 
 /** A task a person linked in a message: its bot may read it with `read_task` from that task. */
@@ -401,6 +414,17 @@ export type TaskLine =
   | {
       kind: "tool-server-failed";
       name: string;
+    }
+  /**
+   * `tools-shadowed`: the program of the agent `agent` (Claude Code or Codex, the two that say
+   * their tool servers' state) said the tool server under the engine's tool server's name is up,
+   * and the engine never heard from that session: another server has the name, so the bot can't
+   * use the engine's tools, and none of that session's calls is recorded as the engine's. Once an
+   * agent session. The sentence is `toolsShadowedText`.
+   */
+  | {
+      kind: "tools-shadowed";
+      agent: "claude" | "codex";
     };
 
 /** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */
@@ -507,6 +531,82 @@ export type FailureKind =
   | "choice-needed"
   | "other";
 
+/**
+ * Why a turn a restart found was not carried on, each a reason of its own: its bot's `model`, its
+ * `account` (another subscription, or its subscription's sign-in folder changed) or its working
+ * `folder` changed while the engine was off; its `time-limit` passed; or the engine `restarts`
+ * restarted three times in five minutes with nothing answered between.
+ */
+export type RecoveryReason = "model" | "account" | "folder" | "time-limit" | "restarts";
+export const RECOVERY_REASONS: readonly RecoveryReason[] = [
+  "model",
+  "account",
+  "folder",
+  "time-limit",
+  "restarts",
+];
+
+/**
+ * What a restart did to a turn that was at work when the engine stopped, kept on the turn:
+ * - `resumed`: its input had never gone to its agent; it went again, and the agent took it;
+ * - `not-resumed`: its input had never gone, but a limit (`reasons`) kept it from going again;
+ * - `unknown`: its input went, or may have gone: what the agent did with it is not known;
+ * - `waiting`: it was asking a question, which stays open for an answer.
+ */
+export type RecoveryOutcome = "resumed" | "not-resumed" | "unknown" | "waiting";
+export const RECOVERY_OUTCOMES: readonly RecoveryOutcome[] = [
+  "resumed",
+  "not-resumed",
+  "unknown",
+  "waiting",
+];
+
+export interface TurnRecovery {
+  /** The attempt it is about: 1 for the turn's first, one more for each a restart put back. */
+  generation: number;
+  outcome: RecoveryOutcome;
+  /** When the engine decided it. */
+  at: number;
+  /** Why it was not carried on, in this order; none when nothing else kept it back. */
+  reasons?: RecoveryReason[];
+  /** An action of it had started and had no result when the engine stopped. */
+  action?: true;
+  /**
+   * Where its work stood: the last action it started, by its `ordinal` among the turn's items, or
+   * else the last of its replies, by the message's `ordinal` in the task. Not there for none.
+   */
+  boundary?: { item: number } | { message: number };
+}
+
+/**
+ * A recovery summary read from anywhere (the record, an event, a frame): only its known shape, each
+ * reason once and in the known order; undefined for anything else.
+ */
+export function recoveryOf(value: unknown): TurnRecovery | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const { generation, outcome, at, reasons, action, boundary } = value as Record<string, unknown>;
+  if (!Number.isSafeInteger(generation) || (generation as number) < 1) return undefined;
+  if (!RECOVERY_OUTCOMES.includes(outcome as RecoveryOutcome)) return undefined;
+  if (typeof at !== "number" || !Number.isFinite(at)) return undefined;
+  const given = Array.isArray(reasons) ? reasons : [];
+  const kept = RECOVERY_REASONS.filter((reason) => given.includes(reason));
+  const where = (() => {
+    if (typeof boundary !== "object" || boundary === null) return undefined;
+    const { item, message } = boundary as Record<string, unknown>;
+    if (Number.isSafeInteger(item)) return { item: item as number };
+    if (Number.isSafeInteger(message)) return { message: message as number };
+    return undefined;
+  })();
+  return {
+    generation: generation as number,
+    outcome: outcome as RecoveryOutcome,
+    at,
+    ...(kept.length > 0 && { reasons: kept }),
+    ...(action === true && { action: true as const }),
+    ...(where !== undefined && { boundary: where }),
+  };
+}
+
 /** Why the engine stopped a turn: `limit`, it ran for the engine's `turnLimitMinutes`. */
 export type StopReason = "limit";
 
@@ -548,6 +648,11 @@ export interface Turn {
    * end when it ended stopped. Null for a person's stop and every other end.
    */
   stopReason: StopReason | null;
+  /**
+   * What a restart did to it, when one found it at work (`TurnRecovery`); not there otherwise, nor
+   * on a turn an engine from before this field stopped at a restart.
+   */
+  recovery?: TurnRecovery;
   /**
    * Whether the message that started it was given to the agent's program: false until then, and
    * for a turn that ended without it. A person's message whose turn ended with it false can be
@@ -625,6 +730,17 @@ export interface HandoffOutcome {
 /** A work item's started task and turn ids are at most this long; a client drops a longer one. */
 export const MAX_STARTED_TASK_ID_CHARS = 128;
 
+/**
+ * An engine call's tool name, as `WorkItem.engineTool` gives it: the engine's own name for one of
+ * its tools. A client drops one that is not.
+ */
+export const ENGINE_TOOL_NAME = /^[a-z][a-z_]{0,63}$/;
+/**
+ * `WorkItem.engineTitle` is at most this long: the engine cuts a longer one, and a client drops it.
+ * The app shortens a title for a row on its own.
+ */
+export const MAX_ENGINE_TITLE_CHARS = 500;
+
 export interface WorkItem {
   id: string;
   turnId: string;
@@ -662,6 +778,19 @@ export interface WorkItem {
    * once done, what it did. None on any other item, or one kept before the engine kept them.
    */
   changes?: TaskChange[];
+  /**
+   * On a call the engine's own tool handler took: that tool's name, such as `read_task`. Given only
+   * where the engine proved the call is this item; never on another server's tool of the same name,
+   * nor on an imported item, nor from an engine before it kept them (schema 52). An update that
+   * leaves it out leaves it as it was.
+   */
+  engineTool?: string;
+  /**
+   * With `engineTool`, once the call did what it was asked: the title of the record it acted on, as
+   * the record had it at the call (a task's name, a page's, a file's, a check-in's, a made bot's).
+   * Never one of the call's arguments. None on a failed call, or a tool without such a record.
+   */
+  engineTitle?: string;
 }
 
 /**
@@ -693,6 +822,8 @@ export interface AgentRequest {
   action?: RequestAction;
   /** When the person answered it. None before that, and on one answered before the engine kept it. */
   answeredAt?: number;
+  /** An approval open when the engine restarted, which the restart closed. */
+  closedByRestart?: true;
 }
 
 /**
@@ -810,6 +941,15 @@ export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
   kiro: "Kiro",
   copilot: "GitHub Copilot",
 };
+
+/**
+ * A `tools-shadowed` line's sentence: `bot` can't use the engine's tools, as the program `program`
+ * (by `AGENT_NAMES`) has another tool server under their server's name, and what to change.
+ */
+export const toolsShadowedText = (bot: string, program: string): string =>
+  `${bot} can't use Clawtrate's tools: ${program} has another tool server named “clawtrate”. ` +
+  `Rename or remove that server in ${program}'s settings.`;
+
 /** `full`: the bot never asks. `ask`: it asks before acting. */
 export const PERMISSIONS = ["full", "ask"] as const;
 export type BotPermissions = (typeof PERMISSIONS)[number];
@@ -955,13 +1095,6 @@ export interface BotCommand {
    * the program's own (its home, a plugin, anything else) and for a command.
    */
   source: "bot" | "agent";
-}
-
-/** What `bot.skill` answers: a skill of the bot's own folder, its instruction file's text. */
-export interface BotSkill {
-  name: string;
-  description: string;
-  text: string;
 }
 
 /** What `bot.commands` answers: the last list its agent reported, and when; null before any. */
@@ -1120,6 +1253,10 @@ export const ASK_END_KINDS = [
   "no-subscription",
   "cannot-answer",
   "home-changed",
+  "image-access",
+  "image-setup",
+  "image-limit",
+  "image-empty",
   "question-too-long",
   "bad-request",
 ] as const;
@@ -1145,7 +1282,12 @@ export interface AgentAskSubscriptions {
   /** By agent, shared by all of its subscriptions. Older engines give only the ids. */
   asks?: Record<
     string,
-    { effort: true; images?: true; long?: { firstReplyMs: number; totalMs: number } }
+    {
+      effort: true;
+      images?: true;
+      illustration?: true;
+      long?: { firstReplyMs: number; totalMs: number };
+    }
   >;
 }
 
@@ -1498,6 +1640,13 @@ export type ServerFrame =
       replyQuotes?: true;
       /** `device.push.set` takes `offKinds`: an engine without it refuses the whole set. */
       pushKinds?: true;
+      /**
+       * A deleted routine is kept for an hour and `checkin.restore` puts it back: an app deletes at
+       * once with Undo. An engine without it deletes for good, and an app confirms first.
+       */
+      routineRestore?: true;
+      /** A paired manager can watch this Mac and manage its computer use. */
+      macComputer?: true;
       protocol: number;
       engineId: string;
       startId: string;

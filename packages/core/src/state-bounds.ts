@@ -136,6 +136,7 @@ import {
   worstCase,
   type Bound,
 } from "./bounds.ts";
+import { DOCUMENT_ID_CHARS, MAX_DOCUMENT_NAME_CHARS } from "./chat-document.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
 import { MAX_START_TASKS_REASON_CHARS, type StartTasks } from "./start-tasks.ts";
 import {
@@ -167,6 +168,7 @@ import type {
   Run,
   RunEnding,
   RunError,
+  RunRecovery,
   Step,
   StepFiles,
   RunErrorRaw,
@@ -266,6 +268,7 @@ import type {
   Transcript,
   TranscriptBlock,
   TranscriptItem,
+  ChatDocument,
   ChatFile,
   ChatPicture,
   NameLine,
@@ -547,6 +550,11 @@ export const STEP: Bound = flagged<Step>()({
     replied: FLAG,
   }),
   startedTask: ID,
+  // A tool's name is an id: a cut one would name another tool. The engine's are at most 64
+  // letters (`ENGINE_TOOL_NAME`), 66 JSON characters with its quotes, and a client drops a longer
+  // one. The title is the row's (`engineRowTitle`): 60 characters, whose JSON is at most 122.
+  engineTool: id(66),
+  engineTitle: text(128),
 });
 const pendingCard = object<PendingCard>()({ id: ID, kind: ENUM, since: NUMBER });
 const closedCard = object<ClosedCard>()({
@@ -580,6 +588,12 @@ const preamble = object<Preamble>()({
   text: text(MAX_BLOCK_CHARS),
   ended: FLAG,
   beforeCall: ID,
+});
+const runRecovery = object<RunRecovery>()({
+  outcome: ENUM,
+  reasons: list(5, ENUM),
+  action: FLAG,
+  target: object<NonNullable<RunRecovery["target"]>>()({ kind: ENUM, id: ID }),
 });
 export const RUN: Bound = flagged<Run>()({
   id: ID,
@@ -627,6 +641,7 @@ export const RUN: Bound = flagged<Run>()({
   answeredInHistory: FLAG,
   gaveBack: FLAG,
   restarted: FLAG,
+  recovery: runRecovery,
   anchorKeyed: FLAG,
   retryFiles: ENUM,
   retryGatewayChanged: FLAG,
@@ -839,6 +854,12 @@ const block = union<TranscriptBlock, "kind">("kind")({
     result: toolResult,
   }),
 });
+// A document's id is the engine's UUID and its name at most `MAX_DOCUMENT_NAME_CHARS`
+// (`chatDocument`), each with its two quotes.
+const DOCUMENT = object<ChatDocument>()({
+  id: id(DOCUMENT_ID_CHARS + 2),
+  name: text(MAX_DOCUMENT_NAME_CHARS + 2),
+});
 const picture = object<ChatPicture>()({
   artifactId: ID,
   alt: NAME,
@@ -850,6 +871,7 @@ const picture = object<ChatPicture>()({
   sentAt: NUMBER,
   messageId: ID,
   lookedAt: FLAG,
+  document: DOCUMENT,
 });
 const chatFile = object<ChatFile>()({
   artifactId: ID,
@@ -859,6 +881,7 @@ const chatFile = object<ChatFile>()({
   sizeBytes: NUMBER,
   sentAt: NUMBER,
   messageId: ID,
+  document: DOCUMENT,
 });
 const sentAttachment = object<SentAttachment>()({
   fileName: text(MAX_FILE_NAME_CHARS),
@@ -893,6 +916,10 @@ const engineLine = union<EngineLine, "kind">("kind")({
   "skills-left": object<Extract<EngineLine, { kind: "skills-left" }>>()({
     kind: ENUM,
     count: NUMBER,
+  }),
+  "tools-shadowed": object<Extract<EngineLine, { kind: "tools-shadowed" }>>()({
+    kind: ENUM,
+    agent: ENUM,
   }),
   // A made bot's job is cut to 300 characters.
   "bot-made": object<Extract<EngineLine, { kind: "bot-made" }>>()({
@@ -1061,6 +1088,8 @@ const connection = object<ConnectionState>()({
   canWrite: FLAG,
   replyQuotes: FLAG,
   pushKinds: FLAG,
+  routineRestore: FLAG,
+  macComputer: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canAdmin: FLAG,
@@ -2190,25 +2219,19 @@ export const STATE: Bound = flagged<ClawtrateState>()({
 });
 /** The listed-tasks pool, applied over the whole state. */
 const STATE_POOLS = { tasks: MAX_LISTED_TASKS };
+const STATE_ROOT: Bound = { kind: "list", max: 1, item: STATE, pools: STATE_POOLS };
 
 // Enforcing and the totals ------------------------------------------------------------
 
 /** Bring state written by the client within its bounds. Unchanged parts are not walked again. */
 export function enforceState(state: ClawtrateState): ClawtrateState {
-  return enforce({ kind: "list", max: 1, item: STATE, pools: STATE_POOLS }, [
-    state,
-  ])[0] as ClawtrateState;
+  return enforce(STATE_ROOT, [state])[0] as ClawtrateState;
 }
 
 /** The most JSON characters one task's transcript can take. */
 export const WORST_TASK_CHARS = worstCase(TRANSCRIPT);
 /** The most JSON characters the whole state can take: every followed task, the lists and the rest. */
-export const WORST_STATE_CHARS = worstCase({
-  kind: "list",
-  max: 1,
-  item: STATE,
-  pools: STATE_POOLS,
-});
+export const WORST_STATE_CHARS = worstCase(STATE_ROOT);
 /** The most one viewer's snapshot can take: the state with only that viewer's open tasks. */
 export function worstViewerChars(openTasks: number): number {
   return (

@@ -1,6 +1,7 @@
 - region "Studio":
   - status: Current theme
   - strong: Clawtrate
+  - button "Play animation"
   - heading "Studio" [level=4]
   - group "Theme action":
     - button "Refine"
@@ -16,3 +17,5 @@
   - button "Surprise me"
   - button "Apply and save theme" [disabled]
   - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.
+  - switch "Extended theme"
+  - text: Colors only

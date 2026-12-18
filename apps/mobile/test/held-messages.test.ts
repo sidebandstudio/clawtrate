@@ -17,6 +17,7 @@ import {
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
+import { impactAsync } from "expo-haptics";
 import { createElement, useLayoutEffect, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -122,7 +123,16 @@ vi.mock("expo-clipboard", () => ({
     return true;
   },
 }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
@@ -993,10 +1003,13 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     const drawn = await drawEngine(await onEngine());
     scroll.scrollTo.mockClear();
     scroll.scrollToEnd.mockClear();
+    vi.mocked(impactAsync).mockClear();
     await hold(drawn, theirs(drawn), true);
+    expect(impactAsync).not.toHaveBeenCalled();
     expect(native.sheets).toEqual([]);
     await hold(drawn, theirs(drawn));
     expect(native.sheets).toHaveLength(1);
+    expect(impactAsync).toHaveBeenCalledExactlyOnceWith("medium");
     await choose("Cancel");
     expect(scroll.scrollTo).not.toHaveBeenCalled();
     expect(scroll.scrollToEnd).not.toHaveBeenCalled();

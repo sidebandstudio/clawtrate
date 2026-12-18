@@ -29,9 +29,9 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readDevConnection } from "../../desktop/src/host/runtime.ts";
-import { selectedTitles } from "../simulator/jobs.ts";
+import { engineCheck, selectedTitles } from "../simulator/jobs.ts";
 import { saveDevLogs } from "../simulator/harness.ts";
-import { bootDevice, installApp, type SimctlRun } from "./boot.ts";
+import { bootDevice, installApp, within } from "./boot.ts";
 import { APP_PATH, BUILD_DIR, BUNDLE_ID } from "./build.ts";
 import {
   deviceName,
@@ -252,21 +252,6 @@ function writeBoot(boot: EarlyBoot) {
   writeFileSync(BOOT, `${JSON.stringify(boot, null, 2)}\n`, { mode: 0o600 });
 }
 
-/**
- * `simctl` within a limit, killed outright at it: a hung simctl may ignore SIGTERM, and spawnSync
- * would wait.
- */
-const within =
-  (env: NodeJS.ProcessEnv): SimctlRun =>
-  (args, limitMs) =>
-    spawnSync("xcrun", ["simctl", ...args], {
-      env,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: limitMs,
-      killSignal: "SIGKILL",
-    });
-
 /** Create the run's device of the chosen kind, record it, and boot it. */
 function createAndBoot(
   record: CheckRecord,
@@ -486,7 +471,7 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
     const selected = new Set<string>(
       titles.map((title) => {
         if (title.startsWith("F-535:")) return "pictures";
-        if (title.startsWith("on the engine:")) return "engine";
+        if (engineCheck(title)) return "engine";
         return "ordinary";
       }),
     );

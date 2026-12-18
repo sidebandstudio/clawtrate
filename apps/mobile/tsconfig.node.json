@@ -5,9 +5,16 @@
     "lib": ["ES2024", "DOM"],
     "types": ["node"]
   },
-  "include": ["test/**/*.ts", "scripts/**/*.ts", "simulator/**/*.ts", "simulator/**/*.mts"],
+  "include": [
+    "test/**/*.ts",
+    "scripts/**/*.ts",
+    "scripts/**/*.mts",
+    "simulator/**/*.ts",
+    "simulator/**/*.mts"
+  ],
   "exclude": [
     "test/settings.test.ts",
+    "test/interactive-page.test.ts",
     "test/composer.test.ts",
     "test/chat-header.test.ts",
     "test/held-tasks.test.ts",
@@ -40,6 +47,9 @@
     "test/run-endings.test.ts",
     "test/messaged.test.ts",
     "test/swipe-back.test.ts",
+    "test/app-stack.test.ts",
+    "test/navigation-native.ts",
+    "test/vertical-bar-scope.test.ts",
     "test/keyboard-now.test.ts",
     "test/names.test.ts",
     "test/creature.test.ts",
@@ -50,6 +60,7 @@
     "test/notifications.test.ts",
     "test/engine-join-screens.test.ts",
     "test/task-info.test.ts",
+    "test/library-documents.test.ts",
     "test/engine-models.test.ts",
     "test/engine-lines.test.ts",
     "test/engine-not-run-card.test.ts",

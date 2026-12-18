@@ -19,7 +19,8 @@ import {
   type ShellModel,
   type ShellSubscription,
 } from "@clawtrate/engine/wire";
-import { shownBots } from "./shell.ts";
+import { DEFAULT_MODEL, shownBots } from "./shell.ts";
+export { DEFAULT_MODEL } from "./shell.ts";
 
 /** The agents' names, as a person reads them. */
 export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
@@ -29,9 +30,6 @@ export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
   kiro: "Kiro",
   copilot: "GitHub Copilot",
 };
-
-/** The model an account offers first: no model named, so the agent runs its own default. */
-export const DEFAULT_MODEL = "default";
 
 /** What that model is called: "Claude Code's default". */
 export const defaultModelName = (agent: BotAgent): string => `${AGENT_NAMES[agent]}'s default`;

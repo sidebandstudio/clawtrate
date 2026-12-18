@@ -103,10 +103,9 @@ for (const size of [WIDE, PHONE]) {
         await expect(settings.locator(".ap-notice")).toHaveCount(0, { timeout: 10_000 });
         const card = settings.getByRole("listitem").filter({ hasText: "Harbour" });
         await expect(card.getByRole("img", { name: "Saved theme" })).toBeVisible();
-        await expect(card.getByRole("button", { name: "Harbour", exact: true })).toHaveAttribute(
-          "aria-pressed",
-          "true",
-        );
+        await expect(
+          card.getByRole("button", { name: "Use Harbour", exact: true }),
+        ).toHaveAttribute("aria-pressed", "true");
         await expect(settings.getByRole("button", { name: "Saved themes" })).toHaveText("1 saved");
         await picture(page, `theme-saved-gallery-${theme}-${size.name}.png`);
 
@@ -116,6 +115,7 @@ for (const size of [WIDE, PHONE]) {
           "Edit theme",
           "Duplicate",
           "Export JSON",
+          `Use in ${theme === "dark" ? "light" : "dark"} mode`,
           "Delete theme",
         ]);
         await picture(page, `theme-menu-saved-${theme}-${size.name}.png`);
@@ -148,9 +148,13 @@ for (const size of [WIDE, PHONE]) {
         await expect(card).toHaveCount(0);
         const removed = settings.getByRole("status").filter({ hasText: "Removed Harbour" });
         await expect(removed).toBeVisible();
-        // The card that had the keyboard is gone: it is on Undo, and back on the card after it.
-        await expect(removed.getByRole("button", { name: "Undo" })).toBeFocused();
-        await page.keyboard.press("Enter");
+        // The card that had the keyboard is gone: it is on the theme beside it, not the notice's
+        // Undo (#3360), and back on the card once Undo brings it back.
+        await expect(
+          settings.getByRole("button", { name: /^Options for / }).and(page.locator(":focus")),
+        ).toHaveCount(1);
+        await expect(removed.getByRole("button", { name: "Undo" })).not.toBeFocused();
+        await removed.getByRole("button", { name: "Undo" }).click();
         await expect(card.getByRole("img", { name: "Saved theme" })).toBeVisible();
         await expect(card.getByRole("button", { name: "Options for Harbour" })).toBeFocused();
       });

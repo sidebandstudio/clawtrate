@@ -1,8 +1,9 @@
 - region "Studio":
   - status: Current theme
   - strong: Midnight Gold
+  - button "Play animation"
   - heading "Studio" [level=4]
-  - button "Undo"
+  - button "Undo new theme": Undo
   - group "Theme action":
     - button "Refine" [pressed]
     - button "New"
@@ -13,9 +14,12 @@
       - button "View in chat"
     - group: Sonnet · Low effort
   - textbox "Describe a theme":
-    - /placeholder: Refine Midnight Gold colors…
+    - /placeholder: Refine Midnight Gold…
   - button "Attach image": Add reference
   - 'button "Choose theme model: Codex, Luna"': Codex Luna
   - button "Surprise me"
   - button "Apply and save theme" [disabled]
   - paragraph: Uses your plan, like any message.
+  - switch "Extended theme" [checked]
+  - text: Wallpaper, chat and sidebars
+  - button "Adjust"

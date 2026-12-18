@@ -137,6 +137,38 @@ type Handed = { botId: string; at: GatewayStamp; notice: Notice; until: number }
 // line goes to the bot's task list shown next on the same gateway, until the line's time is up.
 const handedByClient = new WeakMap<PhoneClient, readonly Handed[]>();
 
+type OpenRename = { task: Task; held: HeldTask; at: GatewayStamp };
+/** A bot's open rename sheet, shown by the list that has it, or by none since `left`. */
+type SharedRename = { open: OpenRename; owner: object | null; left: number };
+// A rename sheet stays with its bot, not with the list that opened it: folding the Duo moves the
+// bot's tasks to a list in the other pane, which takes the sheet if it starts or is there already.
+const renamesByClient = new WeakMap<PhoneClient, Store<ReadonlyMap<string, SharedRename>>>();
+const listsByClient = new WeakMap<PhoneClient, Map<string, object[]>>();
+// The words typed in an open sheet, outside the store so typing redraws no list: the sheet that
+// takes over reads them as it starts.
+const renameDrafts = new WeakMap<OpenRename, string>();
+/** How long a sheet whose list went waits for the bot's next list. */
+const RENAME_HANDOFF_MS = 2000;
+
+function renameSheets(client: PhoneClient): Store<ReadonlyMap<string, SharedRename>> {
+  const existing = renamesByClient.get(client);
+  if (existing) return existing;
+  const created = createStore<ReadonlyMap<string, SharedRename>>(new Map());
+  renamesByClient.set(client, created);
+  return created;
+}
+
+function putRename(
+  store: Store<ReadonlyMap<string, SharedRename>>,
+  botId: string,
+  rename: SharedRename | null,
+) {
+  const next = new Map(store.get());
+  if (rename) next.set(botId, rename);
+  else next.delete(botId);
+  store.set(next);
+}
+
 function taskNameRequests(client: PhoneClient): Store<NameRequests> {
   const existing = namingByClient.get(client);
   if (existing) return existing;
@@ -245,11 +277,25 @@ export function useTaskActions({
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [renames, setRenames] = useState<Renaming[]>([]);
-  const [renaming, setRenaming] = useState<{
-    task: Task;
-    held: HeldTask;
-    at: GatewayStamp;
-  } | null>(null);
+  const sheets = useMemo(() => renameSheets(client), [client]);
+  const shared = useSyncExternalStore(sheets.subscribe, () => sheets.get().get(bot.id));
+  const setRenaming = (open: OpenRename | null) =>
+    putRename(sheets, bot.id, open && { open, owner: owner.current, left: 0 });
+  useEffect(() => {
+    const lists = listsByClient.get(client) ?? new Map<string, object[]>();
+    listsByClient.set(client, lists);
+    lists.set(bot.id, [...(lists.get(bot.id) ?? []), owner.current]);
+    const waiting = sheets.get().get(bot.id);
+    if (waiting && !waiting.owner && Date.now() - waiting.left < RENAME_HANDOFF_MS)
+      putRename(sheets, bot.id, { ...waiting, owner: owner.current });
+    return () => {
+      const rest = (lists.get(bot.id) ?? []).filter((each) => each !== owner.current);
+      lists.set(bot.id, rest);
+      const held = sheets.get().get(bot.id);
+      if (held?.owner === owner.current)
+        putRename(sheets, bot.id, { ...held, owner: rest.at(-1) ?? null, left: Date.now() });
+    };
+  }, [client, bot.id, sheets]);
   const pendingNames = useMemo(() => taskNameRequests(client), [client]);
   const nameRequests = useSyncExternalStore(pendingNames.subscribe, pendingNames.get);
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
@@ -259,11 +305,14 @@ export function useTaskActions({
   const tasks = state.tasksByBot[bot.id] ?? [];
   const listedNow = () => client.store.get().tasksByBot[bot.id] ?? [];
   // A rename sheet belongs to its task on its gateway: either gone, it closes and sends nothing.
-  if (
-    renaming &&
-    (!stillOn(renaming.at, state.connection) || !tasks.some((t) => t.key === renaming.task.key))
-  )
-    setRenaming(null);
+  const renameGone =
+    shared?.owner === owner.current &&
+    (!stillOn(shared.open.at, state.connection) ||
+      !tasks.some((t) => t.key === shared.open.task.key));
+  const renaming = shared?.owner === owner.current && !renameGone ? shared.open : null;
+  useEffect(() => {
+    if (renameGone) putRename(sheets, bot.id, null);
+  });
   const settled = pendingRenames(renames, tasks);
   if (settled !== renames) setRenames(settled);
   // The Restore line: offered once the list no longer has the task, gone once it has it again.
@@ -777,6 +826,8 @@ export function useTaskActions({
       <RenameSheet
         key={renaming.task.key}
         title={redact(renaming.task.title)}
+        draft={renameDrafts.get(renaming)}
+        onDraft={(text) => renameDrafts.set(renaming, text)}
         say={say}
         onCancel={() => setRenaming(null)}
         onSave={(label) => {
@@ -915,12 +966,16 @@ const ARCHIVED_RESTORE = archivedTaskWords("restore");
  */
 function RenameSheet({
   title,
+  draft,
+  onDraft,
   say,
   onCancel,
   onSave,
 }: {
   /** The task's title as shown: scrubbed. */
   title: string;
+  draft: string | undefined;
+  onDraft: (text: string) => void;
   say: (words: string) => void;
   onCancel: () => void;
   /** Sends it and closes, or answers why it waits, the words staying in the field. */
@@ -928,7 +983,7 @@ function RenameSheet({
 }) {
   const { c, scheme } = useTheme();
   const sheet = useSheetAnimation();
-  const [value, setValue] = useState(title);
+  const [value, setValue] = useState(draft ?? title);
   const [error, setError] = useState<string | null>(null);
   // Sent once: a second press before the sheet has gone sends nothing more.
   const sent = useRef(false);
@@ -972,6 +1027,7 @@ function RenameSheet({
             value={value}
             onChangeText={(text) => {
               setValue(text);
+              onDraft(text);
               setError(null);
             }}
             autoFocus

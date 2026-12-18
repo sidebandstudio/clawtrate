@@ -1,3 +1,5 @@
+import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
+import { exchangePositions, type ThemeExchange } from "./appearance/designer/theme-chat.ts";
 import { ConversationWallpaper } from "./appearance/ConversationWallpaper.tsx";
 import type {
   ReadingContext,
@@ -31,6 +33,7 @@ import {
   lastSaidItem,
   LIVE_UPDATES_NOT_STARTED,
   noReplyWords,
+  readingContextOf,
   saidErrorRows,
   starterAsk,
   unansweredMessage,
@@ -51,6 +54,8 @@ import {
 import { liveRead } from "./TaskModel.tsx";
 import {
   Fragment,
+  memo,
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -79,7 +84,7 @@ import {
   type SetupAsk,
 } from "./bots/setup-ask.ts";
 import { spokenReply, useAnnouncer } from "./announcer.ts";
-import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
+import { shallowEqual, useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
 import {
   CardScope,
@@ -101,6 +106,7 @@ import {
 } from "./Composer.tsx";
 import { takeCardArrival } from "./notify.ts";
 import {
+  callsClawtrateTool,
   callsWithoutRow,
   currentRun,
   folderExplains,
@@ -110,6 +116,7 @@ import {
   nextRunRow,
   lifecycleWords,
   outgoingBubbles,
+  phraseCallOf,
   resentCopies,
   sendingLineFor,
   statusLineFor,
@@ -119,11 +126,18 @@ import {
   type FolderWords,
   type StatusLineView,
 } from "./live.ts";
-import { IncompleteCaption, OutgoingBubble, RunEnding, RunReply } from "./LiveTurn.tsx";
+import {
+  IncompleteCaption,
+  OutgoingBubble,
+  ResumedNote,
+  RunEnding,
+  RunReply,
+} from "./LiveTurn.tsx";
 import {
   ActionScope,
   ReplyUpdates,
   ItemFeed,
+  LiveActions,
   RunFeed,
   RunLine,
   showAction,
@@ -152,6 +166,7 @@ import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from 
 import { SentFiles } from "./SentFiles.tsx";
 import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { ReplyFiles } from "./ReplyFiles.tsx";
+import { ChatDocuments } from "./BotFiles.tsx";
 import { OldDrafts } from "./OldDrafts.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
@@ -177,7 +192,7 @@ const draftsPerEngineSince = () => {
  * One transcript item. Your message is a bubble; the bot's item is its
  * bubbles, action cards and "Thought" lines in their order (section 7).
  */
-function Turn({
+const Turn = memo(function Turn({
   taskKey,
   item,
   incomplete = false,
@@ -228,49 +243,52 @@ function Turn({
           {item.quotes && (
             <SentReplyQuotes messageKey={item.idempotencyKey ?? item.id} quotes={item.quotes} />
           )}
-          <SentLinksContext.Provider
-            value={{ links: item.links ?? [], messageId: item.messageId ?? null, taskKey }}
-          >
-            {item.blocks.map((block, i) => {
-              if (block.kind !== "text" || !block.text.trim()) return null;
-              const cut = cutOf(item, i);
-              return (
-                <Fragment key={i}>
-                  {/* Passages quoted with "Ask about this" above the words, drawn in part or whole. */}
-                  <PersonText
-                    text={block.text}
-                    cut={cut}
-                    bubble={(words) => (
-                      // Named for a screen reader by who wrote it; to the eye its side says it.
-                      <div
-                        className="msg"
-                        data-role={role}
-                        role="group"
-                        aria-label="You"
-                        tabIndex={-1}
-                      >
-                        <div className="bubble" title={time}>
-                          {words}
-                        </div>
-                      </div>
-                    )}
-                  />
-                  <CutNotice text={block.text} cut={cut} />
-                </Fragment>
-              );
-            })}
-          </SentLinksContext.Provider>
           <SentFiles
             taskKey={taskKey}
             messageKey={item.idempotencyKey ?? item.messageId ?? null}
             files={item.attachments ?? []}
-          />
+          >
+            {item.blocks.some((block) => block.kind === "text" && block.text.trim()) && (
+              <SentLinksContext.Provider
+                value={{ links: item.links ?? [], messageId: item.messageId ?? null, taskKey }}
+              >
+                {item.blocks.map((block, i) => {
+                  if (block.kind !== "text" || !block.text.trim()) return null;
+                  const cut = cutOf(item, i);
+                  return (
+                    <Fragment key={i}>
+                      {/* Passages quoted with "Ask about this" above the words, drawn in part or whole. */}
+                      <PersonText
+                        text={block.text}
+                        cut={cut}
+                        bubble={(words) => (
+                          // Named for a screen reader by who wrote it; to the eye its side says it.
+                          <div
+                            className="msg"
+                            data-role={role}
+                            role="group"
+                            aria-label="You"
+                            tabIndex={-1}
+                          >
+                            <div className="bubble" title={time}>
+                              {words}
+                            </div>
+                          </div>
+                        )}
+                      />
+                      <CutNotice text={block.text} cut={cut} />
+                    </Fragment>
+                  );
+                })}
+              </SentLinksContext.Provider>
+            )}
+          </SentFiles>
         </MessageUnit>
       )}
       {incomplete && <IncompleteCaption />}
     </div>
   );
-}
+});
 
 export { cutRow, echoesError, heldByEngine, historyEnding };
 
@@ -425,24 +443,6 @@ export function wantsEarlier(
 }
 
 /**
- * Where the reader's place goes when what is drawn above it changes (#1670): rows added above,
- * or the line that says earlier messages are loading coming or going, with the last item the
- * same. The reader keeps their distance from the end, since every item is drawn anew (no element
- * of the old drawing can hold the place) and the line may go in a later drawing than the rows.
- * Otherwise null, and the place is held as before.
- */
-export function keptFromEnd(
-  before: { first: string; last: string; loading: boolean },
-  after: { first: string; last: string; loading: boolean },
-  fromEnd: number | null,
-  scrollHeight: number,
-): number | null {
-  if (fromEnd === null || before.last !== after.last) return null;
-  if (before.first === after.first && before.loading === after.loading) return null;
-  return Math.max(0, scrollHeight - fromEnd);
-}
-
-/**
  * The line over a conversation whose history begins inside a run, the message that started it not
  * read (`Transcript.startsInRun`): one line, in place of a time with nothing of the run under it.
  */
@@ -470,7 +470,7 @@ export function EarlierNotShown({
 
 /** What the reading of an action needs beyond each call: the bots' names, as the cards name them. */
 function useReading(): ReadingContext {
-  const bots = useClawtrateState().bots;
+  const bots = useClawtrateSelector((s) => s.bots);
   return useMemo(
     () => ({ botName: (id: string) => bots.find((each) => each.id === id)?.name ?? null }),
     [bots],
@@ -479,6 +479,17 @@ function useReading(): ReadingContext {
 
 /** How close to the end counts as "reading the latest", in pixels. */
 const NEAR_BOTTOM_PX = 96;
+
+/**
+ * A long task opens with its newest messages, several screens of them, and draws the older ones
+ * this many at a time once the frame is drawn, so opening it never waits on all of them (#3090).
+ */
+const DRAWN_AT_A_TIME = 40;
+
+/** The message `DRAWN_AT_A_TIME` before `from`, or null when that reaches the first. */
+function drawnBefore(items: TranscriptItem[], from: number): string | null {
+  return from > DRAWN_AT_A_TIME ? items[from - DRAWN_AT_A_TIME]!.id : null;
+}
 
 type Caret = { node: Node; offset: number };
 
@@ -523,16 +534,32 @@ function readingLine(element: HTMLElement): number {
  * at the reading line, just under the protected band at the top, stays where
  * it was while the lines reflow around it: the exact character when the
  * engine can say which, or else the start of its paragraph, list item or row.
+ *
+ * The place is read from the last settled layout and kept until the next correction, which moves
+ * the view by what the layout moved it and no more: a scroll since then is the reader's own, even
+ * one that lands after rows are drawn and before the resize is seen (#3399).
  */
 function useHoldPlace(
   scroller: RefObject<HTMLDivElement | null>,
   following: RefObject<boolean>,
+  followTop: RefObject<number | null>,
   toEnd: () => void,
 ) {
+  const afterDrawing = useRef(() => {});
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
-    let place: { block: Element; caret: Caret | null; top: number } | null = null;
+    let place: {
+      block: Element;
+      caret: Caret | null;
+      top: number;
+      /** The message holding the place, by identity, and how far below its top the place is. */
+      item: string | null;
+      inItem: number;
+      scrollTop: number;
+      /** Each message drawn, by identity, and how far down the content its top was. */
+      items: Map<string, number>;
+    } | null = null;
 
     /** Where the reading line is, and where a held place is drawn, relative to the scroller. */
     const frame = () => {
@@ -541,17 +568,28 @@ function useHoldPlace(
       const band = inner ? Number.parseFloat(getComputedStyle(inner).paddingTop) || 0 : 0;
       return { top: box.top, line: box.top + band };
     };
-    const drawnAt = (held: NonNullable<typeof place>) =>
-      (held.caret ? caretTop(held.caret) : null) ??
-      (held.block.isConnected ? held.block.getBoundingClientRect().top : null);
+    const drawnAt = (held: NonNullable<typeof place>): number | null => {
+      const at =
+        (held.caret ? caretTop(held.caret) : null) ??
+        (held.block.isConnected ? held.block.getBoundingClientRect().top : null);
+      if (at !== null || held.item === null) return at;
+      // Drawn anew, as every row is when earlier messages arrive and their ids name new places.
+      const turn = [...element.querySelectorAll<HTMLElement>("[data-item]")].find(
+        (each) => itemIdentity(each.dataset.item) === held.item,
+      );
+      return turn?.checkVisibility() ? turn.getBoundingClientRect().top + held.inItem : null;
+    };
 
     const record = () => {
       const { top, line } = frame();
       // The finest block at or below the line that is drawn: the rows of a folded
-      // group are laid out but hidden, so they cannot hold a place.
+      // group are laid out but hidden, so they cannot hold a place. Nor can a line above
+      // every message, such as the task's title: earlier messages arrive under it.
+      const first = element.querySelector("[data-item]");
       const block = [...element.querySelectorAll(TEXT_BLOCKS)].find(
         (node) =>
           !node.querySelector(TEXT_BLOCKS) &&
+          !(first && node.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING) &&
           node.checkVisibility() &&
           node.getBoundingClientRect().bottom > line + 1,
       );
@@ -562,30 +600,103 @@ function useHoldPlace(
       const rect = block.getBoundingClientRect();
       const found = caretAt(rect.left + 2, Math.max(line + 2, rect.top + 2));
       const caret = found && block.contains(found.node) ? found : null;
-      const held = { block, caret, top: 0 };
-      held.top = (drawnAt(held) ?? rect.top) - top;
-      place = held;
+      // A line between messages, such as a time, is held by the message under it.
+      const turn =
+        block.closest<HTMLElement>("[data-item]") ??
+        [...element.querySelectorAll<HTMLElement>("[data-item]")].find(
+          (node) => node.checkVisibility() && node.getBoundingClientRect().bottom > line + 1,
+        );
+      const items = new Map<string, number>();
+      for (const each of element.querySelectorAll<HTMLElement>("[data-item]"))
+        if (each.checkVisibility())
+          items.set(
+            itemIdentity(each.dataset.item),
+            each.getBoundingClientRect().top - top + element.scrollTop,
+          );
+      const held = {
+        block,
+        caret,
+        top: 0,
+        item: null,
+        inItem: 0,
+        scrollTop: element.scrollTop,
+        items,
+      };
+      const at = drawnAt(held) ?? rect.top;
+      place = {
+        ...held,
+        top: at - top,
+        item: turn ? itemIdentity(turn.dataset.item) : null,
+        inItem: turn ? at - turn.getBoundingClientRect().top : 0,
+      };
+    };
+
+    /**
+     * How far the layout moved the place since it was read. After a scroll not yet read, the place
+     * is the message read at the reading line now, or the last one above it: a card opened or a
+     * view put there since then moved what was read before, not what is read now, and is not undone.
+     */
+    const moved = (held: NonNullable<typeof place>): number | null => {
+      const { top, line } = frame();
+      if (element.scrollTop !== held.scrollTop) {
+        let shift: number | null = null;
+        for (const turn of element.querySelectorAll<HTMLElement>("[data-item]")) {
+          const was = held.items.get(itemIdentity(turn.dataset.item));
+          if (was === undefined || !turn.checkVisibility()) continue;
+          const box = turn.getBoundingClientRect();
+          shift = box.top - top + element.scrollTop - was;
+          if (box.bottom > line + 1) break;
+        }
+        if (shift !== null) return shift;
+      }
+      const now = drawnAt(held);
+      return now === null ? null : now - top - held.top + element.scrollTop - held.scrollTop;
+    };
+
+    /** Moves the view by how far the layout moved the place beyond the scroll since it was read. */
+    const restore = (least: number) => {
+      const off = place && moved(place);
+      if (!off || Math.abs(off) < least) return false;
+      element.scrollTop += off;
+      return true;
     };
 
     // Watching the content too covers late reflows, such as fonts arriving, and every
     // change of content: a step becoming a card, a card arriving or resolving above.
     const observer = new ResizeObserver(() => {
       if (following.current) toEnd();
-      else if (place) {
-        const now = drawnAt(place);
-        if (now !== null) element.scrollTop += now - frame().top - place.top;
-      }
+      else restore(0);
       record();
     });
+    // The view still at the end it follows is the end's to keep; any other scroll is checked
+    // against the place first, so rows drawn since the last layout don't take the scroll with them.
+    // The correction's own scroll then reads as no move at all.
+    const scrolled = () => {
+      const top = followTop.current;
+      if (!(following.current && top !== null && element.scrollTop >= top - 1)) {
+        const before = element.scrollTop;
+        // The end it followed moved with the rows: the reader's scroll is read against it there.
+        if (restore(1) && top !== null) followTop.current = top + element.scrollTop - before;
+      }
+      record();
+    };
+    // A drawing that leaves the content's size the same is seen by no observer.
+    afterDrawing.current = () => {
+      if (!following.current && restore(1)) record();
+    };
     record();
     observer.observe(element);
     if (element.firstElementChild) observer.observe(element.firstElementChild);
-    element.addEventListener("scroll", record, { passive: true });
+    element.addEventListener("scroll", scrolled, { passive: true });
     return () => {
       observer.disconnect();
-      element.removeEventListener("scroll", record);
+      element.removeEventListener("scroll", scrolled);
+      afterDrawing.current = () => {};
     };
-  }, [scroller, following, toEnd]);
+  }, [scroller, following, followTop, toEnd]);
+  useLayoutEffect(() => {
+    afterDrawing.current();
+  });
 }
 
 /**
@@ -595,6 +706,7 @@ function useHoldPlace(
  * "Jump to latest" control instead.
  */
 function TranscriptView({
+  exchanges,
   task,
   bot,
   transcript,
@@ -602,7 +714,9 @@ function TranscriptView({
   liveOptions,
   onAnnounce,
   wrap,
+  whole,
 }: {
+  exchanges: ThemeExchange[];
   task: Task;
   bot: Bot;
   transcript: Transcript;
@@ -611,9 +725,20 @@ function TranscriptView({
   onAnnounce: (text: string) => void;
   /** The task's transcript's wrap, kept through its states (`TaskTranscript`). */
   wrap: HTMLDivElement | null;
+  /** Something looks for a message in the transcript, such as Find: every message is drawn. */
+  whole: boolean;
 }) {
   const reading = useReading();
-  const { bots, tasksByBot, connection, openclawUpdating, discovery } = useClawtrateState();
+  const { bots, tasksByBot, connection, openclawUpdating, discovery } = useClawtrateSelector(
+    (s) => ({
+      bots: s.bots,
+      tasksByBot: s.tasksByBot,
+      connection: s.connection,
+      openclawUpdating: s.openclawUpdating,
+      discovery: s.discovery,
+    }),
+    shallowEqual,
+  );
   const starter = useMemo(() => starterOf(task, bots, tasksByBot), [task, bots, tasksByBot]);
   // The gateway's update notice is drawn as a line only in the main bot's main conversation (F-590).
   const noticeScope = useMemo(
@@ -721,14 +846,39 @@ function TranscriptView({
   // "Jump to latest" goes by the last item, by the gateway's id of the message it shows, or else
   // its identity, never a count: a row pushed off the top of a full page, even a merged turn's
   // first row, and the "Show commands" switch are not new activity.
-  const contentSize = `${items.length}:${itemIdentity(items.at(-1)?.id)}:${live.signature}`;
+  const lastExchange = exchanges.at(-1);
+  const studio = lastExchange ? `:${lastExchange.id}:${!!lastExchange.reply}` : "";
+  const contentSize = `${items.length}:${itemIdentity(items.at(-1)?.id)}:${live.signature}${studio}`;
   // A skill note, folded or not, and a failed run's hidden error row are not new activity (F-560, #1277).
-  const activity = `${activitySignature(items, live.echoes, live.signature)}`;
+  const activity = `${activitySignature(items, live.echoes, live.signature)}${studio}`;
   // The kept view of this chat opens where its reader was (`ConnectionState.saved`), not at the end.
   const [opensAt] = useState(() =>
     connection.saved?.tasks.includes(task.key) ? (connection.saved.place ?? null) : null,
   );
   const [atEnd, setAtEnd] = useState(opensAt === null);
+  // The first message drawn, or null once all are: the newest first, down to the kept place.
+  const [firstDrawn, setFirstDrawn] = useState(() => {
+    const kept = opensAt && items.findIndex((item) => item.id === opensAt.item);
+    // Two above the kept message, so there is something to scroll above it.
+    return drawnBefore(items, Math.min(items.length, kept === null ? Infinity : kept - 2));
+  });
+  if (whole && firstDrawn !== null) setFirstDrawn(null);
+  const drawWhole = useCallback(() => setFirstDrawn(null), []);
+  useEffect(() => {
+    if (firstDrawn === null) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // After the frame is drawn; as a transition, so typing and scrolling go first.
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => {
+        const from = items.findIndex((item) => item.id === firstDrawn);
+        startTransition(() => setFirstDrawn(from < 0 ? null : drawnBefore(items, from)));
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [items, firstDrawn]);
   const [seenActivity, setSeenActivity] = useState(activity);
   const [now] = useState(() => Date.now());
   const newActivity = !atEnd && activity !== seenActivity;
@@ -840,18 +990,15 @@ function TranscriptView({
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const asking = useRef(false);
   const askedFor = useRef<string | null>(null);
-  // The reader's distance from the end, and the items shown at each end, so rows added above
-  // keep the reader's place.
-  const fromEnd = useRef<number | null>(null);
-  const shownEnds = useRef({ first: "", last: "", loading: false });
   const firstShown = itemIdentity(items[0]?.id);
-  const lastShown = itemIdentity(items.at(-1)?.id);
   const askEarlier = useCallback(
     (source: "scroll" | "auto" | "quote") => {
       const element = scroller.current;
+      // The page before is asked for only once every message here is drawn.
       if (
         !element ||
         asking.current ||
+        firstDrawn !== null ||
         !wantsEarlier(transcript, source === "quote" ? 0 : element.scrollTop)
       )
         return false;
@@ -867,16 +1014,8 @@ function TranscriptView({
         });
       return true;
     },
-    [send, task.key, transcript, firstShown],
+    [send, task.key, transcript, firstShown, firstDrawn],
   );
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    const before = shownEnds.current;
-    shownEnds.current = { first: firstShown, last: lastShown, loading: loadingEarlier };
-    if (!element || following.current) return;
-    const top = keptFromEnd(before, shownEnds.current, fromEnd.current, element.scrollHeight);
-    if (top !== null) element.scrollTop = top;
-  }, [firstShown, lastShown, loadingEarlier]);
   useEffect(() => {
     if (!loadingEarlier) askEarlier("auto");
   }, [askEarlier, loadingEarlier]);
@@ -950,7 +1089,6 @@ function TranscriptView({
     const element = scroller.current;
     if (!element) return;
     keepPlace();
-    fromEnd.current = element.scrollHeight - element.scrollTop;
     askEarlier("scroll");
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
     const kept =
@@ -1023,7 +1161,7 @@ function TranscriptView({
       element.scrollTop += turn.getBoundingClientRect().top - readingLine(element) - opensAt.offset;
     pinAt(null);
   }, [opensAt, pinAt]);
-  useHoldPlace(scroller, following, follow);
+  useHoldPlace(scroller, following, followTop, follow);
 
   // A centred stamp before the first message, and wherever more than ten
   // minutes pass or the day changes.
@@ -1055,9 +1193,23 @@ function TranscriptView({
           .filter((run) => run.state === "completed" && run.textComplete && !run.error)
           .map((run) => run.id),
   );
+  // Keep a command and its eventual reply together when more messages arrive.
+  const byPosition = exchangePositions(items, exchanges);
+  const addExchanges = (index: number) => {
+    const group = byPosition.get(index);
+    if (group)
+      for (const turn of group)
+        rows.push(<ThemeExchangeRow key={`studio-${turn.id}`} turn={turn} />);
+  };
   let earlier: TranscriptItem[] = [];
+  // Where the drawn rows start: the first drawn message's, or its group's.
+  let cut = 0;
   for (const [index, item] of items.entries()) {
     const start = rows.length;
+    if (item.id === firstDrawn) cut = start;
+    if (exchanges.length) addExchanges(index);
+    const resumed = live.resumedBefore.get(item.id);
+    if (resumed) rows.push(resumed);
     // A skill note folded into its run's line is drawn there (F-560).
     if (live.folded.has(item.id)) {
       earlier = [];
@@ -1107,6 +1259,7 @@ function TranscriptView({
               {messages}
             </ReplyUpdates>,
           );
+          cut = Math.min(cut, rows.length - 1);
         }
         earlier = [];
       }
@@ -1139,10 +1292,11 @@ function TranscriptView({
   const trailing = endingsBefore.get(null);
   if (trailing) rows.push(...trailing);
   changeLines(Infinity);
+  addExchanges(items.length);
 
   return (
     <>
-      <CardScope taskKey={task.key} transcript={transcript}>
+      <CardScope taskKey={task.key} transcript={transcript} onTarget={drawWhole}>
         <ActionScope
           taskKey={task.key}
           transcript={transcript}
@@ -1163,8 +1317,9 @@ function TranscriptView({
                 transcript={transcript}
                 loadingEarlier={loadingEarlier}
                 askEarlier={askEarlier}
+                onOpen={drawWhole}
               >
-                {rows}
+                {cut ? rows.slice(cut) : rows}
                 <BudgetLine bot={bot} />
                 <TrailingCards except={live.drawsCards} />
                 {live.foot}
@@ -1375,6 +1530,11 @@ type LiveParts = {
   foot: ReactNode;
   /** Run endings, placed before the next message of yours, or at the end (`null`). */
   endingsBefore: Map<string | null, ReactNode[]>;
+  /**
+   * A run a restart put back that its agent took again says so before the row of its new
+   * attempt's first reply, where that work begins, by that row's id.
+   */
+  resumedBefore: Map<string, ReactNode>;
   /** History items that end a reply cut off by a stop or a failure. */
   incomplete: Set<string>;
   /** History items that only repeat a failed run's error, which its card already says. */
@@ -1418,6 +1578,8 @@ type LiveOptions = {
   leaving: { key: string; run: Run } | null;
 };
 
+const renderRunReply = (each: Run) => <RunReply run={each} />;
+
 export function buildLive(
   bot: Bot,
   task: Task,
@@ -1428,6 +1590,7 @@ export function buildLive(
   const foot: ReactNode[] = [];
   const placed = new Set<string>();
   const endingsBefore = new Map<string | null, ReactNode[]>();
+  const resumedBefore = new Map<string, ReactNode>();
   const incomplete = new Set<string>();
   // Wherever the run's card is drawn, so search, which leaves out the same rows, agrees (#723).
   const echoes = new Set(saidErrorRows(transcript));
@@ -1450,6 +1613,14 @@ export function buildLive(
     return notes;
   };
   const shown = new Set(transcript.items.map((item) => item.id));
+  // A run a restart put back that its agent took again says so once: before the row of its new
+  // attempt's first reply when history draws it (true), else where its run's block begins.
+  const resumedAtReply = (run: Run): boolean => {
+    const target = run.recovery?.target;
+    if (target?.kind !== "reply" || !shown.has(target.id)) return false;
+    resumedBefore.set(target.id, <ResumedNote key={`resumed-${run.id}`} run={run} bot={bot} />);
+    return true;
+  };
   const signature: string[] = [];
   const resent = resentCopies(transcript, task.key);
 
@@ -1477,13 +1648,14 @@ export function buildLive(
       continue;
     }
     const list = endingsBefore.get(at) ?? [];
+    // Before its new attempt's first reply, where that work begins; with none drawn, its ending's.
+    if (run.recovery?.outcome === "resumed" && !resumedAtReply(run))
+      list.push(<ResumedNote key={`resumed-${run.id}`} run={run} bot={bot} />);
     if (callsWithoutRow(run, transcript.items)) {
       // No row of history draws its calls, so they come from the engine's record, in its place.
       engineRuns.push(run);
       drawsCards.add(run.id);
-      list.push(
-        <RunFeed key={`feed-${run.id}`} runId={run.id} reply={(each) => <RunReply run={each} />} />,
-      );
+      list.push(<RunFeed key={`feed-${run.id}`} runId={run.id} reply={renderRunReply} />);
     }
     list.push(
       <RunEnding
@@ -1557,22 +1729,21 @@ export function buildLive(
     const bubbles = placed.size;
     if (run.messageId) bubble(run.messageId);
     const held = run === active || heldByEngine(run, transcript);
+    // The live run a restart put back says so, once its agent took it, before its reply.
+    if (run.recovery?.outcome === "resumed" && !resumedAtReply(run))
+      foot.push(<ResumedNote key={`resumed-${run.id}`} run={run} bot={bot} />);
     if (held) {
       // The run's record, from the engine: its action cards, the cards at their calls,
       // its text beside calls, its reply.
       engineRuns.push(run);
       drawsCards.add(run.id);
-      foot.push(
-        <RunFeed key={`feed-${run.id}`} runId={run.id} reply={(each) => <RunReply run={each} />} />,
-      );
+      foot.push(<RunFeed key={`feed-${run.id}`} runId={run.id} reply={renderRunReply} />);
     } else if (!run.anchorItemId || !shown.has(run.anchorItemId)) {
       // A run whose message history does not show yet is drawn from the engine's record, its
       // actions with its cards, under that message: what the engine holds is never left out.
       engineRuns.push(run);
       drawsCards.add(run.id);
-      foot.push(
-        <RunFeed key={`feed-${run.id}`} runId={run.id} reply={(each) => <RunReply run={each} />} />,
-      );
+      foot.push(<RunFeed key={`feed-${run.id}`} runId={run.id} reply={renderRunReply} />);
     }
     signature.push(
       `${run.id}:${run.state}:${run.text.length}:${run.steps.map((step) => step.status[0]).join("")}:${run.preambles?.length ?? 0}`,
@@ -1618,6 +1789,8 @@ export function buildLive(
   const sending = active ? null : sendingLineFor(transcript, options.connected);
   if (active) {
     status = statusLineFor(active, transcript, options);
+    // Read as the status line reads it: with what the gateway said of the task's tools.
+    const reading = { ...options.reading, ...readingContextOf(transcript) };
     const running = status.callId;
     // The gateway reports a wait this tier is not sent: say so, and how to see it.
     if (
@@ -1645,6 +1818,20 @@ export function buildLive(
         view={status}
         onShow={running ? () => options.onShowAction(running) : null}
         actions={active.steps.filter((step) => step.kind === "tool").length}
+        {...(callsClawtrateTool(active, reading, options.engine === true)
+          ? {
+              folded: {
+                taskKey: task.key,
+                runId: active.id,
+                body: (
+                  <LiveActions
+                    runId={active.id}
+                    callId={phraseCallOf(active, reading)?.id ?? null}
+                  />
+                ),
+              },
+            }
+          : {})}
       />,
     );
   } else if (sending) {
@@ -1670,6 +1857,7 @@ export function buildLive(
     bot,
     foot,
     endingsBefore,
+    resumedBefore,
     incomplete,
     echoes,
     folded,
@@ -1721,7 +1909,7 @@ function MissingFolder({
   onRemove: (() => void) | null;
 }) {
   const bridge = useBridge();
-  const { connection } = useClawtrateState();
+  const connection = useClawtrateSelector((s) => s.connection);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const online = connection.status === "connected";
@@ -1770,6 +1958,7 @@ function MissingFolder({
 }
 
 export function Conversation({
+  aboveComposer,
   task,
   bot,
   taskCount,
@@ -1799,11 +1988,16 @@ export function Conversation({
   setupAsk = null,
   confirmations = NO_CONFIRMATIONS,
   machine = null,
+  revealing = false,
 }: {
+  /** When the rail is hidden, its notice fits above the composer without moving the field. */
+  aboveComposer?: ReactNode;
   /** Each task the window saw writable and in sync on the engine (the shell's). */
   confirmations?: Confirmations;
   /** The engine or gateway last verified, by its id (the shell's): another is another machine. */
   machine?: string | null;
+  /** A search result is being brought into view in this task. */
+  revealing?: boolean;
   task: Task | null;
   bot: Bot | undefined;
   taskCount: number;
@@ -2017,6 +2211,7 @@ export function Conversation({
     connection.status !== "connected" &&
     (stage === "opening" || stage === "slow" || stage === "trying");
   const draftScope = draftScopeOf(connection);
+  const exchanges = useThemeExchanges(draftScope, task?.key);
   // An older build's draft of this chat, kept under its address, moves to the engine's own scope
   // only where a machine's kept view from before proves whose it is (`provenLegacyScope`); once a
   // chat, before its composer reads its draft.
@@ -2090,7 +2285,10 @@ export function Conversation({
   // each phrase. A repeated message is spoken again.
   // A removed bot's status, still the line, is not left to be read; the bot shown with the same
   // status owns the line instead.
-  const { bots, tasksByBot } = useClawtrateState();
+  const { bots, tasksByBot } = useClawtrateSelector(
+    (s) => ({ bots: s.bots, tasksByBot: s.tasksByBot }),
+    shallowEqual,
+  );
   const needs = bot && needsYouOf(bot, bots, transcript, { canApprove, canAnswer });
   const lifecycle = bot ? lifecycleWords(bot, active, ended, needs?.title) : null;
   const waiting = useMemo(
@@ -2252,7 +2450,8 @@ export function Conversation({
 
   const hasLive =
     !!transcript &&
-    (transcript.outbox.length > 0 ||
+    (exchanges.length > 0 ||
+      transcript.outbox.length > 0 ||
       transcript.runs.some((run) => run.state !== "queued" && run.state !== "cancelled"));
 
   const folder = folderWords(bot);
@@ -2422,11 +2621,13 @@ export function Conversation({
     transcriptState = "normal";
     body = (
       <TranscriptView
+        exchanges={exchanges}
         key={task.key}
         task={task}
         bot={bot}
         transcript={transcript}
         wrap={transcriptWrap}
+        whole={finding || revealing}
         liveOptions={{
           // Only the connection says "Offline": a load still being tried, or one that failed,
           // never does (#592).
@@ -2468,7 +2669,7 @@ export function Conversation({
         wrap={setTranscriptWrap}
       >
         <ReplyFiles taskKey={task.key} transcript={transcript} connection={connection}>
-          {body}
+          <ChatDocuments transcript={transcript}>{body}</ChatDocuments>
           {folder && (
             <MissingFolder
               botId={bot.id}
@@ -2534,7 +2735,7 @@ export function Conversation({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <ConversationWallpaper />
+      <ConversationWallpaper sceneAllowed={!!bot && !!task && !firstRun} />
       {strip}
       <header className="conversation-header">
         <div className="header-side">
@@ -2615,6 +2816,7 @@ export function Conversation({
       >
         {body}
       </SentLinkActionsContext.Provider>
+      {aboveComposer}
       {hasComposer ? createPortal(notes, notesHost) : notes}
       {task && bot && hasComposer && (
         <>

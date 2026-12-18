@@ -26,6 +26,10 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { ThemeEditor, chooseTheme, type ThemeEditorHandle } from "./appearance/theme-choice.ts";
+import { appearanceStore, SESSION_LINE } from "./appearance/store.ts";
+import { RailNoticeLine, useActionRunner } from "./RailActions.tsx";
+import { StudioNotice } from "./appearance/designer/StudioNotice.tsx";
 import { useBridge, useCommand } from "./bridge.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { DOCK_FROM, ONE_PANE_BELOW, useElementWidth } from "./layout.ts";
@@ -85,7 +89,8 @@ import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
-import { BringBotsOver, BringNotice, type View as BringView } from "./import/BringBotsOver.tsx";
+import { BringBotsOver, type View as BringView } from "./import/BringBotsOver.tsx";
+import { BringNotice } from "./import/BringParts.tsx";
 import { setBringOverHandler } from "./import/door.ts";
 import {
   connectedEngine,
@@ -120,20 +125,22 @@ import { DuplicateBot } from "./bots/DuplicateBot.tsx";
 import { ExportBot } from "./bots/ExportBot.tsx";
 import { ImportBot } from "./bots/ImportBot.tsx";
 import "./bots/bots.css";
-import { RoutinesView, ROUTINES_HOME, type RoutinesNav } from "./routines/RoutinesView.tsx";
+import { RoutinesView } from "./routines/RoutinesView.tsx";
+import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
 import { shownStamp } from "./stamp.ts";
 import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
 import { listedThreads } from "./thread-links.ts";
-import { artifactBelongs, type ArtifactRequest } from "./work/ArtifactReader.tsx";
+import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
-import { SettingsSlotsContext, type SettingsSection } from "./Settings.tsx";
+import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { DeviceRequestPrompt, DevicesAsking } from "./DeviceApproval.tsx";
 import { EngineUpdatedNotice } from "./Updates.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { DialogsWait } from "./bots/Dialog.tsx";
 import { onQuotes } from "./quotes.ts";
-import { engineMachine } from "./format.ts";
+import { availableMac, engineMachine } from "./format.ts";
+import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
 import { useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
@@ -335,7 +342,7 @@ export function Shell({
       : (railLive ?? railWidthShown(railKept ?? railDefault(shellWidth), shellWidth));
   // The width kept before ⌘B folded the sidebar (F-626), kept beside the width itself.
   const [railBefore, setRailBefore] = useState(readRailUnfolded);
-  const fold = useRailFold(shellRef, railWidth === RAIL_PICTURES);
+  const fold = useRailFold(shellRef);
   const keepRailWidth = useCallback((width: number | null, before: number | null = null) => {
     setRailLive(null);
     setRailKept(width);
@@ -354,6 +361,7 @@ export function Shell({
         const next = railFoldToggled(railWidth, railKept, railBefore);
         fold.prepare();
         keepRailWidth(next.kept, next.before);
+        haptic("align");
       },
       inert,
     };
@@ -470,15 +478,18 @@ export function Shell({
 
   const [shortcuts, setShortcuts] = useState(false);
   // The search palette (search.md): ⌘K or Ctrl+K anywhere, unless another dialog is open.
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [palette, setPalette] = useState<"search" | "themes" | null>(null);
+  const searchOpen = palette !== null;
+  const themeEditor = useRef<ThemeEditorHandle>(null);
+  const themeNotice = useActionRunner(setChatNote);
   const searchOpener = useRef<HTMLElement | null>(null);
-  const openPalette = useCallback(() => {
+  const openPalette = useCallback((view: "search" | "themes" = "search") => {
     const active = document.activeElement as HTMLElement | null;
     searchOpener.current = canFocus(active) ? active : null;
-    setSearchOpen(true);
+    setPalette(view);
   }, []);
   const closePalette = useCallback((refocus: boolean) => {
-    setSearchOpen(false);
+    setPalette(null);
     const opener = searchOpener.current;
     searchOpener.current = null;
     if (refocus)
@@ -711,14 +722,16 @@ export function Shell({
     if (inert || dialogShown) return;
     const onKey = (event: KeyboardEvent) => {
       if (
-        (mac ? event.metaKey : event.ctrlKey) &&
-        !event.shiftKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === "k"
-      ) {
-        event.preventDefault();
-        openPalette();
-      }
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        !(mac ? event.metaKey : event.ctrlKey)
+      )
+        return;
+      const key = event.key.toLowerCase();
+      if (event.shiftKey ? key !== "y" : key !== "k") return;
+      event.preventDefault();
+      if (!event.repeat) openPalette(event.shiftKey ? "themes" : "search");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -1305,6 +1318,16 @@ export function Shell({
 
   const openFromSearch = useCallback(
     (target: SearchTarget) => {
+      if (target.kind === "theme") {
+        const store = appearanceStore();
+        store.themeRevision();
+        if (!store.catalog().some((theme) => theme.id === target.id)) return;
+        closePalette(true);
+        if (target.id === store.shownTheme().id || themeEditor.current?.beforeSwitch() === false)
+          return;
+        if (!chooseTheme(bridge, target.id)) themeNotice.show({ text: SESSION_LINE, tone: "info" });
+        return;
+      }
       if (target.kind === "setting") {
         closePalette(false);
         onOpenSettings(target.section);
@@ -1351,6 +1374,8 @@ export function Shell({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       settingsShown,
+      bridge,
+      themeNotice.show,
       closePalette,
       onOpenSettings,
       selection,
@@ -1776,6 +1801,23 @@ export function Shell({
     () => ({ nav: settingsNav, pane: settingsPane, onPane: setSettingsShows }),
     [settingsNav, settingsPane],
   );
+  // On a phone the rail disappears while reading a chat or a Settings section.
+  const railHidden =
+    onePane && (settingsShown ? settingsShows === "section" : !cover && view === "detail");
+  const aboveComposer = railHidden && !settingsShown && !routines;
+  const noticeSlot = railHidden && !aboveComposer;
+  const studioNotice = (
+    <>
+      {themeNotice.notice && (
+        <RailNoticeLine
+          notice={themeNotice.notice}
+          dismiss={themeNotice.dismiss}
+          onHold={themeNotice.hold}
+        />
+      )}
+      <StudioNotice open={() => onOpenSettings("appearance")} />
+    </>
+  );
   // The rail of pictures has no room for the sections' names: Settings shows it at its own width.
   const settingsWide = settingsShown && railWidth === RAIL_PICTURES;
   // A chat or Routines opened while Settings is shown (from search, a link or a shortcut) is
@@ -1795,6 +1837,7 @@ export function Shell({
     <>
       <div
         className="shell"
+        data-notice-slot={noticeSlot || undefined}
         ref={shellRef}
         data-panel={panelOpen && !routines && !settingsShown ? "open" : "closed"}
         data-view={
@@ -1841,14 +1884,17 @@ export function Shell({
           // The engine lets a device in by its one-time code: no device waits for approval.
           unseen={!!cover}
           notice={
-            cover && onePane ? (
-              <div className="rail-cover">{cover}</div>
-            ) : state.connection.engine ? (
-              // Another engine's welcome puts away a notice of the one before.
-              <EngineUpdatedNotice key={state.connection.gatewayId} />
-            ) : (
-              <DevicesAsking onReview={() => onOpenSettings("gateway")} />
-            )
+            <>
+              {!railHidden && studioNotice}
+              {cover && onePane ? (
+                <div className="rail-cover">{cover}</div>
+              ) : state.connection.engine ? (
+                // Another engine's welcome puts away a notice of the one before.
+                <EngineUpdatedNotice key={state.connection.gatewayId} />
+              ) : (
+                <DevicesAsking onReview={() => onOpenSettings("gateway")} />
+              )}
+            </>
           }
           onOpenSettings={onOpenSettings}
           updating={updating}
@@ -1873,7 +1919,7 @@ export function Shell({
           onOpenRoutineRun={(id, runAt) =>
             openRoutines({ ...ROUTINES_HOME, routine: id, run: runAt === null ? null : { runAt } })
           }
-          onOpenPalette={openPalette}
+          onOpenPalette={() => openPalette()}
           paletteKeys={mac ? "⌘K" : "Ctrl+K"}
           inert={drawerOpen || inert || searchOpen || wideShown}
           interactive={interactive}
@@ -1882,6 +1928,7 @@ export function Shell({
           settingsSlot={settingsShown ? setSettingsNav : null}
           onCloseSettings={onCloseSettings}
         />
+        {noticeSlot && studioNotice}
         {/* Under the whole window the sidebar is covered and inert: so is its edge, by not being there.
             Settings shows the rail at its own width when it is only pictures: no edge then either. */}
         {railWidth !== null && !wideShown && !settingsWide && (
@@ -1890,6 +1937,7 @@ export function Shell({
             windowWidth={shellWidth}
             shellRef={shellRef}
             controls="bots-rail"
+            fold={fold}
             onLive={setRailLive}
             onChange={keepRailWidth}
           />
@@ -1934,8 +1982,10 @@ export function Shell({
                 <ThreadLinksContext.Provider value={threadLinks}>
                   <WorkLinksContext.Provider value={workLinks}>
                     <Conversation
+                      aboveComposer={aboveComposer && studioNotice}
                       confirmations={confirmations}
                       machine={lastVerified}
+                      revealing={reveal !== null && reveal.key === taskKey}
                       task={task}
                       bot={bot}
                       taskCount={selection.tasks.length}
@@ -2028,7 +2078,7 @@ export function Shell({
                   tab={
                     state.connection.engine &&
                     workTab === "computer" &&
-                    (bot?.canUseMac === undefined || !state.connection.scopes.includes("owner"))
+                    (bot?.canUseMac === undefined || !availableMac(state.connection))
                       ? "details"
                       : workTab
                   }
@@ -2105,6 +2155,7 @@ export function Shell({
         {shortcuts && <ShortcutList onClose={() => setShortcuts(false)} />}
         {searchOpen && (
           <SearchPalette
+            themesFirst={palette === "themes"}
             state={state}
             mac={mac}
             onOpen={openFromSearch}
@@ -2311,7 +2362,7 @@ export function Shell({
         </p>
         {settingsShown && settingsNav && settingsPane && (
           <SettingsSlotsContext.Provider value={settingsSlots}>
-            {settings}
+            <ThemeEditor.Provider value={themeEditor}>{settings}</ThemeEditor.Provider>
           </SettingsSlotsContext.Provider>
         )}
       </div>

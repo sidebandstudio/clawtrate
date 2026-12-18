@@ -995,6 +995,8 @@ describe("the subscription a failed turn ran on", () => {
     const [queued] = e.record.snapshot(taskId).turns;
     expect(queued).not.toHaveProperty("subscriptionId");
     commit(e.record, "turn.begin", { turnId: queued!.id, subscriptionId: work.id });
+    // Its input given: a restart ends it, never giving it again.
+    commit(e.record, "turn.hand", { turnId: queued!.id });
     commit(e.record, "turns.recover", {});
     expect(e.record.snapshot(taskId).turns[0]).toMatchObject({
       status: "stopped",
@@ -1056,12 +1058,13 @@ describe("migration 34", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     expect(after.prepare("SELECT * FROM turns ORDER BY id").all()).toEqual(
-      // Migration 35's and 45's columns, at their defaults, come with them.
+      // Migration 35's, 45's and 55's columns, at their defaults, come with them.
       before.map((row) => ({
         ...row,
         subscription_id: null,
         failure_choice: null,
         works_on: null,
+        recovery_json: null,
       })),
     );
     after

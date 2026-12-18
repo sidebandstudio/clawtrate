@@ -5,9 +5,10 @@ import type { DatabaseSync } from "node:sqlite";
 import { mark } from "@clawtrate/agents";
 import { clockTime, createCheckIn, lineZone, nameFrom } from "../checkins/commands.ts";
 import { BOT_MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
-import type { CheckIn } from "../checkins/state.ts";
+import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
+import { TASK_ONLY } from "../turns/task-result.ts";
 import {
   checkedMessage,
   lateReply,
@@ -15,11 +16,44 @@ import {
   whyCommandRefused,
   whyNotRunnable,
 } from "../turns/commands.ts";
-import type { Decider, NewEvent, Payload, Projector, Reader, StateView } from "../types.ts";
-import { MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
+import type { Decider, NewEvent, Payload, Projector, Reader, StateView, Turn } from "../types.ts";
+import { MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 import { shownName } from "../bots/index.ts";
 import { isClosedTo } from "../bots/bot.ts";
-import { servedType } from "./send-file.ts";
+import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
+import { copyFiles, type NamedFile } from "./put.ts";
+
+/**
+ * The files a handoff carries: those of the request its turn answers, then those of each steer of
+ * the person's the agent was given in that turn before the call, in order. A steer not yet given,
+ * or sent after the call, stays with the turn. As many as one message carries and the new task
+ * has room for; the names of the rest are in `left`.
+ */
+function carriedFiles(state: StateView, turn: Turn): { files: NamedFile[]; left: string[] } {
+  const steers = state
+    .messages(turn.taskId)
+    .filter(
+      (message) =>
+        message.status === "steered" &&
+        message.turnId === turn.id &&
+        state.given(message.id) &&
+        state.sentByClient(message.id),
+    );
+  const files: NamedFile[] = [];
+  const left: string[] = [];
+  let room = MAX_TASK_FILE_BYTES;
+  for (const file of [state.message(turn.messageId), ...steers].flatMap(
+    (message) => message?.files ?? [],
+  )) {
+    if (files.length >= MAX_MESSAGE_FILES || file.size > room) {
+      left.push(file.name);
+      continue;
+    }
+    room -= file.size;
+    files.push({ ...file, from: file.id });
+  }
+  return { files, left };
+}
 
 /**
  * A task a tool started is one deeper than the task that started it, whichever bot each is of; a
@@ -36,8 +70,7 @@ const oneLine = (text: string): string =>
     .replace(/[\p{Cc}\p{Cf}]/gu, "")
     .trim();
 
-/** A bot holds at most this many check-ins it scheduled itself. */
-export const MAX_BOT_CHECKINS = 10;
+export { MAX_BOT_CHECKINS };
 /**
  * The values a cron field of numbers (minute or hour) takes, from 0 to `max`. A part it cannot read
  * is taken as every value, so the gap it gives is never longer than the real one.
@@ -251,6 +284,17 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       if (source.status !== "running" || source.stopRequested) return { refused: TURN_STOPPED };
     }
     const fromBot = botId === by.botId ? undefined : by.botId;
+    const handoff = command.payload.handoff;
+    if (
+      handoff !== undefined &&
+      ((handoff !== "here" && handoff !== "task") ||
+        tool !== "start_task" ||
+        source === undefined ||
+        parent.botId !== botId ||
+        fromBot !== undefined ||
+        !state.sentByClient(source.messageId))
+    )
+      return { refused: "Only the person's request can be handed to a task of your own." };
     // Only a new task is refused: one started before, and its reply, go on.
     if (fromBot !== undefined && isClosedTo(target.closedTo, fromBot)) {
       return { refused: `You can't message ${target.name}.` };
@@ -264,15 +308,41 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     // A call that does not wait has the reply come back, unless the turn making it answers a reply
     // that came back: two bots never answer each other's replies on and on.
     const answering = source && state.message(source.messageId)?.fromTask !== undefined;
-    const replyBack = tool === "message_bot" && command.payload.replyBack === true && !answering;
+    const replyBack =
+      handoff === "here" ||
+      (tool === "message_bot" && command.payload.replyBack === true && !answering);
     const taskId = newId();
     const named = words(title);
-    // Checked as every message is; a tool's carries no file and links no task.
+    // A handoff carries the files the person gave the turn so far, from the record alone. The
+    // caller cannot supply ids or extend another task's linked-task access.
     const checked = checkedMessage(state, taskId, { text: body });
     if ("refused" in checked) return checked;
-    const sent = sendToTask(state, taskId, checked.body, newId);
+    const { files, left } =
+      handoff !== undefined && source ? carriedFiles(state, source) : { files: [], left: [] };
+    // The task's bot is told, in its brief, the names of any files that stayed behind.
+    const brief = left.length
+      ? `${checked.body}\n\nThese files were attached but stayed in the chat this task came ` +
+        `from: ${left.join(", ")}. If you need them, say so.`
+      : checked.body;
+    const sent = sendToTask(state, taskId, brief, newId, files.length ? { files } : {});
     const [message, ...rest] = sent.events;
     if (message === undefined) throw new Error("A sent message has its event.");
+    if (files.length) message.payload.copiedFromTask = parent.id;
+    // What did not fit is named in the new task, as a result's files that do not fit are.
+    const leftLine: NewEvent[] = left.length
+      ? [
+          {
+            kind: "message.sent",
+            taskId,
+            payload: {
+              messageId: newId(),
+              role: "system",
+              ordinal: Number(message.payload.ordinal) + 1,
+              text: `Not all the files fit in this task. These stayed in the chat it was started from: ${left.join(", ")}.`,
+            },
+          },
+        ]
+      : [];
     const events: NewEvent[] = [
       { kind: "task.created", taskId, payload: { botId, title: "" } },
       {
@@ -290,12 +360,14 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
                 tool,
                 to: botId,
                 firstTurnId: message.payload.startsTurn,
+                ...(handoff && { handoff }),
                 ...(replyBack ? { replyBack } : {}),
               }),
         },
       },
       fromBot === undefined ? message : { ...message, payload: { ...message.payload, fromBot } },
       ...rest,
+      ...leftLine,
       {
         kind: "task.titled",
         taskId,
@@ -391,7 +463,11 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     };
   },
 
-  /** A file the endpoint has stored, handed over in the task as a bot's message. */
+  /**
+   * A file the endpoint has stored, handed over in the task as a bot's message. A `document` name
+   * says the file is one format of that document: the files the same turn hands with the same
+   * name share one id, which is all a client groups them by.
+   */
   "file.send"(state, command, newId) {
     const { taskId, name, type, size, hash, caption, path, linked } = command.payload;
     const task = typeof taskId === "string" ? state.task(taskId) : undefined;
@@ -405,16 +481,28 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const pathHash = typeof path === "string" ? hashPath(task.id, path) : undefined;
     const previous =
       linked === true && pathHash !== undefined ? state.handedAtPath(task.id, pathHash) : undefined;
+    const turnId = state.runningTurn(task.id)?.id ?? null;
+    const named =
+      typeof command.payload.document === "string"
+        ? oneLine(command.payload.document).slice(0, MAX_DOCUMENT_NAME_CHARS)
+        : "";
+    // Only within one turn: a document sent again later is another delivery of it.
+    const same =
+      named === "" || turnId === null
+        ? undefined
+        : messages.find((each) => each.turnId === turnId && each.file?.document?.name === named)
+            ?.file?.document;
     const file = {
       id: newId(),
       name: String(name),
       type: String(type),
       size,
       ...(previous && { updates: previous }),
+      ...(named !== "" && { document: { id: same?.id ?? newId(), name: named } }),
     };
     const payload = {
       messageId: newId(),
-      turnId: state.runningTurn(task.id)?.id ?? null,
+      turnId,
       text: typeof caption === "string" ? caption : "",
       ordinal: (messages.at(-1)?.ordinal ?? 0) + 1,
       file,
@@ -468,7 +556,7 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       String(tool),
       String(to),
       typeof firstTurnId === "string" ? firstTurnId : null,
-      replyBack === true ? 1 : 0,
+      replyBack === true ? 1 : event.payload.handoff === "task" ? TASK_ONLY : 0,
     );
   },
   "file.linked"(db, event) {
@@ -488,8 +576,8 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       hash: string;
     };
     db.prepare(
-      `INSERT INTO messages (id, task_id, role, text, status, turn_id, file_json, created_at, ordinal)
-       VALUES (?, ?, 'bot', ?, 'whole', ?, ?, ?, ?)`,
+      `INSERT INTO messages (id, task_id, role, text, status, turn_id, file_json, created_at, ordinal, from_task)
+       VALUES (?, ?, 'bot', ?, 'whole', ?, ?, ?, ?, ?)`,
     ).run(
       messageId,
       event.taskId,
@@ -502,20 +590,25 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       ),
       event.occurredAt,
       ordinal,
+      typeof event.payload.fromTask === "string" ? event.payload.fromTask : null,
     );
-    db.prepare(
-      `INSERT INTO files (id, task_id, message_id, name, type, size, hash, created_at)
+    if (event.payload.copies) {
+      copyFiles(db, event);
+    } else {
+      db.prepare(
+        `INSERT INTO files (id, task_id, message_id, name, type, size, hash, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      file.id,
-      event.taskId,
-      messageId,
-      file.name,
-      file.type,
-      file.size,
-      hash,
-      event.occurredAt,
-    );
+      ).run(
+        file.id,
+        event.taskId,
+        messageId,
+        file.name,
+        file.type,
+        file.size,
+        hash,
+        event.occurredAt,
+      );
+    }
     const changed = db
       .prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?")
       .run(event.occurredAt, event.sequence, event.taskId);
@@ -555,7 +648,9 @@ export const TOOL_READERS: Record<string, Reader> = {
       WHERE messages.task_id = ? AND messages.file_json IS NOT NULL`;
     const rows = db
       .prepare(
-        `SELECT files.id, files.name, files.type, files.size, files.created_at, messages.ordinal
+        `SELECT files.id, files.name, files.type, files.size, files.created_at, messages.ordinal,
+           json_extract(messages.file_json, '$.document.id') AS document_id,
+           json_extract(messages.file_json, '$.document.name') AS document_name
          ${handed} AND (? IS NULL OR messages.ordinal < ?)
          ORDER BY messages.ordinal DESC LIMIT ?`,
       )
@@ -568,6 +663,10 @@ export const TOOL_READERS: Record<string, Reader> = {
       size: Number(row.size),
       at: Number(row.created_at),
       ordinal: Number(row.ordinal),
+      ...(typeof row.document_id === "string" &&
+        typeof row.document_name === "string" && {
+          document: { id: row.document_id, name: row.document_name },
+        }),
     }));
     const next = rows.length > size ? (files.at(-1)?.ordinal ?? null) : null;
     return { value: { files, total, next } };

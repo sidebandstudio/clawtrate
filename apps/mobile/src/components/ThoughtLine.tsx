@@ -13,7 +13,15 @@ import { RawPanel, type ActionCards } from "./ActionCard.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { Txt } from "./ui.tsx";
 
-function ThoughtRaw({ thought, cards }: { thought: Thought; cards: ActionCards }) {
+function ThoughtRaw({
+  thought,
+  cards,
+  viewKey,
+}: {
+  thought: Thought;
+  cards: ActionCards;
+  viewKey: string;
+}) {
   const { redact } = useRuntime();
   const on = useMachine();
   // One reader per segment, so two missing payloads can be fetched and released independently.
@@ -35,32 +43,12 @@ function ThoughtRaw({ thought, cards }: { thought: Thought; cards: ActionCards }
     },
     [cards, panels],
   );
-  return <RawPanel raw={rawShown(raw.content, redact, on)} />;
-}
-
-function RawDisclosure({
-  thought,
-  cards,
-  onToggle,
-}: {
-  thought: Thought;
-  cards: ActionCards;
-  onToggle: (open: boolean) => void;
-}) {
-  const [open, setOpen] = useState(false);
   return (
-    <>
-      <Disclosure
-        label={RAW_WORDS.raw}
-        testID="thought-raw-toggle"
-        open={open}
-        onPress={() => {
-          onToggle(!open);
-          setOpen(!open);
-        }}
-      />
-      {open && <ThoughtRaw thought={thought} cards={cards} />}
-    </>
+    <RawPanel
+      taskKey={cards.thoughtScope}
+      viewKey={viewKey}
+      raw={rawShown(raw.content, redact, on)}
+    />
   );
 }
 
@@ -112,11 +100,9 @@ export function ThoughtLine({
 }) {
   const { c } = useTheme();
   const { thought } = row;
-  const [open, setOpen] = useView<boolean>(
-    cards.thoughtScope,
-    viewKeys.thought(thought.id, row.revision),
-    false,
-  );
+  const viewKey = viewKeys.thought(thought.id, row.revision);
+  const [open, setOpen] = useView<boolean>(cards.thoughtScope, viewKey, false);
+  const [rawOpen, setRawOpen] = useView<boolean>(cards.thoughtScope, `raw:${viewKey}`, false);
   const label = actionWords.thoughtFor(
     thought.ms === null ? null : actionWords.durationWords(thought.ms),
   );
@@ -146,7 +132,16 @@ export function ThoughtLine({
               {segment.text}
             </Txt>
           ))}
-          <RawDisclosure thought={thought} cards={cards} onToggle={onToggle} />
+          <Disclosure
+            label={RAW_WORDS.raw}
+            testID="thought-raw-toggle"
+            open={rawOpen}
+            onPress={() => {
+              onToggle(!rawOpen);
+              setRawOpen(!rawOpen);
+            }}
+          />
+          {rawOpen && <ThoughtRaw thought={thought} cards={cards} viewKey={viewKey} />}
         </View>
       )}
     </View>

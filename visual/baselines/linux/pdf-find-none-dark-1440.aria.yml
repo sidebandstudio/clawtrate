@@ -128,14 +128,15 @@
     - button "Previous file"
     - text: File 6 of 6
     - button "Next file" [disabled]
-    - search:
-      - textbox "Find in this file": ridge
-      - status: No matches
-      - button "Previous match" [disabled]
-      - button "Next match" [disabled]
-      - button "Close find"
-      - paragraph: This PDF has no text to search.
-    - list:
-      - listitem "Page 1 of 1"
+    - region "loop-sketch.pdf":
+      - search:
+        - textbox "Find in this file": ridge
+        - status: No matches
+        - button "Previous match" [disabled]
+        - button "Next match" [disabled]
+        - button "Close find"
+        - paragraph: This PDF has no text to search.
+      - list:
+        - listitem "Page 1 of 1"
   - status
 - status

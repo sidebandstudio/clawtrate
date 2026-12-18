@@ -92,6 +92,7 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
 ];
 
 export const DUO_CHECKS = [
+  "#3369: on the engine: open Duo",
   "on the engine: F-622:",
   "on the engine: F-622 F-665:",
   "on the engine: F-622 F-668:",
@@ -124,8 +125,8 @@ export const PR_CHECKS: readonly string[] = [
   "on the engine: on iPhone, Home lists", // the engine's bots, a chat's reply, and Stop
 ];
 
-/** The title every check on the engine starts with. */
-const ON_THE_ENGINE = "on the engine:";
+const ON_THE_ENGINE = /(?:#\d+: )?on the engine:/;
+export const engineCheck = (title: string) => title.search(ON_THE_ENGINE) === 0;
 
 /** Vitest's --testNamePattern for the pull-request set. */
 export function prPattern(pr = PR_CHECKS): string {
@@ -138,6 +139,8 @@ export function prPattern(pr = PR_CHECKS): string {
  * check's proxy, on Home, and pairs that way first (ios.test.ts).
  */
 export const OWN_START: readonly string[] = [
+  "#3369: on the engine: Home",
+  "#3369: on the engine: open Duo",
   "on the engine: F-648:", // runs on an engine, with no gateway
   "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
   "on the engine: F-707 F-708 F-706 F-238 F-622 F-721:",
@@ -166,6 +169,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-666:", // runs on an engine, with no gateway
   "on the engine: F-667:", // runs on an engine, with no gateway
   "on the engine: F-064:", // runs on an engine, with no gateway
+  "on the engine: issue 3216:", // runs on an engine, with no gateway
   "on the engine: F-017:", // runs on an engine, with no gateway
   "on the engine: F-017 jobs:", // runs on an engine, with no gateway
   "on the engine: F-050 F-276 F-464:", // runs on an engine, with no gateway
@@ -192,8 +196,10 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-090 F-102:", // runs on an engine, with no gateway
   "on the engine: F-115: on iPhone, a file a bot attaches", // runs on an engine, with no gateway
   "on the engine: F-115: on iPhone, tapping a PDF", // runs on an engine, with no gateway
+  "on the engine: #3227:", // runs on an engine, with no gateway
   "on the engine: F-704 F-705 F-073 F-112 F-113 F-292 F-302 F-303 F-663:", // runs on an engine, with no gateway
   "on the engine: F-668:", // runs on an engine, with no gateway
+  "on the engine: #3222:", // runs on an engine, with no gateway
   "on the engine: F-662:", // runs on an engine, with no gateway
   "on the engine: F-091 F-093 F-293 F-429 F-430 F-431:", // runs on an engine, with no gateway
   "on the engine: F-423 F-090 F-429:", // runs on an engine, with no gateway
@@ -254,7 +260,7 @@ export function jobProblems(
   };
   if (jobs.length === 0)
     for (const title of titles)
-      if (!title.startsWith(ON_THE_ENGINE))
+      if (!engineCheck(title))
         problems.push(`"${title.slice(0, 60)}…" is not on the engine, and no numbered job runs it`);
   const jobOf = new Map<string, number>();
   jobs.forEach((entries, i) => {
@@ -301,7 +307,7 @@ export function prProblems(
       problems.push(`PR_CHECKS names "${entry}", which starts ${found.length} checks`);
     const [title] = found;
     if (found.length !== 1 || !title) continue;
-    if (!title.startsWith(ON_THE_ENGINE) || !startsOnItsOwn(title, ownStart))
+    if (!engineCheck(title) || !startsOnItsOwn(title, ownStart))
       problems.push(`PR_CHECKS names "${entry}", which is not a check on the engine`);
   }
   return problems;
@@ -328,7 +334,7 @@ export function engineProblems(
       if (found.length > 1)
         problems.push(`${where} names "${entry}", which starts ${found.length} checks`);
       for (const title of found) {
-        if (!title.startsWith(ON_THE_ENGINE))
+        if (!engineCheck(title))
           problems.push(`${where} names "${entry}", which is not a check on the engine`);
         const first = jobOf.get(title);
         if (first !== undefined)
@@ -339,7 +345,7 @@ export function engineProblems(
   });
   jobs.forEach((entries, i) => {
     for (const entry of entries)
-      if (titles.some((title) => names(entry, title) && title.startsWith(ON_THE_ENGINE)))
+      if (titles.some((title) => names(entry, title) && engineCheck(title)))
         problems.push(
           `job ${i + 1} names "${entry}", a check on the engine: list it in ENGINE_JOBS`,
         );
@@ -369,7 +375,7 @@ export function jobPattern(job: number, jobs = JOBS): string {
     throw new Error(`there are ${jobs.length} iOS jobs; ${job} is not one of them`);
   const start = `^${escape(SUITE)} > `;
   if (job < jobs.length) return `${start}${any(jobs[job - 1]!)}`;
-  return `${start}(?!${any([...jobs.slice(0, -1).flat(), ON_THE_ENGINE])})`;
+  return `${start}(?!${any(jobs.slice(0, -1).flat())}|${ON_THE_ENGINE.source})`;
 }
 
 /** Vitest's --testNamePattern for engine job `job` (from 1): its own checks, or for the last every
@@ -380,7 +386,7 @@ export function enginePattern(job: number, engineJobs = ENGINE_JOBS): string {
   const start = `^${escape(SUITE)} > `;
   if (job < engineJobs.length) return `${start}${any(engineJobs[job - 1]!)}`;
   const others = engineJobs.slice(0, -1).flat();
-  return `${start}(?=${escape(ON_THE_ENGINE)})${others.length === 0 ? "" : `(?!${any(others)})`}`;
+  return `${start}(?=${ON_THE_ENGINE.source})${others.length === 0 ? "" : `(?!${any(others)})`}`;
 }
 
 /**

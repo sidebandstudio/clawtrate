@@ -1,27 +1,35 @@
 // What a spec needs made before its page opens, made by the engine itself: a viewer of the web host,
 // whose engine client is the owner, sends the command a screen sends.
 
-import type {
-  BridgeServerMessage,
-  ClawtrateState,
-  NewRoutine,
-  Routine,
-  RoutineSchedule,
+import {
+  applyStatePatch,
+  type BridgeServerMessage,
+  type ClawtrateState,
+  type NewRoutine,
+  type Routine,
+  type RoutineSchedule,
 } from "../packages/core/src/index.ts";
 
 /** One command over the bridge of the host at `url` (its startup link), with the host's state. */
 export function command<T>(url: string, make: (state: ClawtrateState) => object): Promise<T> {
   const { host, search } = new URL(url);
   const socket = new WebSocket(`ws://${host}/bridge${search}`);
+  let latest: ClawtrateState | null = null;
   let sent = false;
   return new Promise<T>((resolve, reject) => {
     socket.onmessage = ({ data }) => {
       const message = JSON.parse(String(data)) as BridgeServerMessage;
       // Sent once the host's client is on its engine, which a host just started may not be yet.
       if (message.type !== "result") {
-        if (sent || message.state.connection.status !== "connected") return;
+        if (message.type === "patch") {
+          if (latest === null) return;
+          latest = applyStatePatch(latest, message.patch);
+        } else {
+          latest = message.state;
+        }
+        if (sent || latest.connection.status !== "connected") return;
         sent = true;
-        socket.send(JSON.stringify({ type: "command", id: "seed", command: make(message.state) }));
+        socket.send(JSON.stringify({ type: "command", id: "seed", command: make(latest) }));
       } else if (message.id === "seed") {
         if (message.ok) resolve(message.value as T);
         else reject(new Error(message.error));
