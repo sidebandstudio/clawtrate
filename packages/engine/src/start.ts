@@ -12,6 +12,7 @@ import {
   botReaders,
   checkBots,
   createBotResolver,
+  recheckFolder,
   taskFileReaders,
 } from "./bots/work.ts";
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
@@ -802,7 +803,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         pools: namer.pools,
       });
       // The check-ins that come due from now on.
-      scheduler = createCheckInScheduler({ record, clock });
+      scheduler = createCheckInScheduler({
+        record,
+        clock,
+        recheckBot: (botId) => recheckFolder(record, botsRoot, botId),
+      });
       scheduler.start();
       markWorking();
     };
