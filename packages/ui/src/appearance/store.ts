@@ -27,6 +27,7 @@ import {
   FILE_COLOURS,
   cleanName,
   colourOf,
+  deletedOverrides,
   newThemeId,
   NAME_LIMIT,
   readSavedThemes,
@@ -123,6 +124,7 @@ function atCapacity(
 
 /** What Undo needs to take a theme away again, or bring one back. */
 export type KeptTheme = {
+  unreadable?: ReturnType<typeof deletedOverrides>;
   theme: Theme;
   /** Where it stood among the saved themes. */
   at: number;
@@ -582,7 +584,7 @@ export function createAppearanceStore(host: AppearanceHost) {
    * one, what was there before is written back as far as it goes and no stamp is written, so
    * another window never hears of it; and false. The state stays as it is either way.
    */
-  function save(): boolean {
+  function save(restored?: KeptTheme["unreadable"]): boolean {
     read();
     // Another window saved since this one last heard: take its change in first, so this write
     // never replaces what it did.
@@ -595,7 +597,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     const dark = firstFrame(tokensFor(at, "dark"));
     const plain = !Object.keys(light).length && !Object.keys(dark).length;
     const previous = host.read("saved-themes");
-    const saved = savedThemesText(at.saved, previous);
+    const saved = savedThemesText(at.saved, previous, false, restored);
     const settings = settingsBackup(at.saved);
     const values: Array<[string, string | null]> = [
       ["saved-themes", saved],
@@ -619,7 +621,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     // Until the backup is replaced, explicitly mask settings removed by Undo.
     // Finish with the exact original record, without the temporary nulls.
     if (saved !== previous && settings !== host.read("theme-settings")) {
-      const masked = savedThemesText(at.saved, previous, true);
+      const masked = savedThemesText(at.saved, previous, true, restored);
       if (masked !== saved) {
         values[0] = ["saved-themes", masked];
         values.splice(2, 0, ["saved-themes", saved]);
@@ -649,6 +651,7 @@ export function createAppearanceStore(host: AppearanceHost) {
   function change(
     next: Appearance,
     how?: PickChange | { undo: true } | { gallery: true },
+    restored?: KeptTheme["unreadable"],
   ): boolean {
     const was = read();
     const used = selectionChanged(was, next);
@@ -658,7 +661,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     state = resolveAppearance(next);
     // Message style and sidebar picture size repaint the draft without replacing it.
     if (used && (!how || !("gallery" in how))) preview = null;
-    const kept = save();
+    const kept = save(restored);
     if (was.saved !== next.saved) sweepPictures();
     if (how && "kind" in how)
       picks = [...picks.slice(1 - PICK_LIMIT), { ...how, id: ++pickId, before: selection(was) }];
@@ -927,6 +930,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     const index = at.saved.findIndex((theme) => theme.id === id);
     if (index < 0) return null;
     const theme = at.saved[index]!;
+    const unreadable = deletedOverrides(host.read("saved-themes"), id);
     const done = change({
       ...at,
       saved: at.saved.filter((each) => each.id !== id),
@@ -935,6 +939,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     });
     return {
       theme,
+      ...(unreadable && { unreadable }),
       at: index,
       before: { mode: at.mode, light: at.light, dark: at.dark },
       kept: done,
@@ -1266,7 +1271,11 @@ export function createAppearanceStore(host: AppearanceHost) {
         undo.before[side] === undo.theme.id && at[side] === DEFAULT_THEME_ID
           ? undo.theme.id
           : at[side];
-      return change({ ...at, saved, light: back("light"), dark: back("dark") });
+      return change(
+        { ...at, saved, light: back("light"), dark: back("dark") },
+        undefined,
+        undo.unreadable,
+      );
     },
     /**
      * Paint `theme` over the one in use, in `side`, keeping nothing; null puts the one in use back.

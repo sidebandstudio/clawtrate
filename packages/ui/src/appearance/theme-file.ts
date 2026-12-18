@@ -346,17 +346,34 @@ export function settingsBackup(themes: readonly Theme[]): string | null {
   return backup.length ? JSON.stringify(backup) : null;
 }
 
+/** Delete removes the old record. Keep only the unreadable overrides for Undo,
+ * separate from the theme used for painting and exporting. */
+export function deletedOverrides(raw: string | null, id: string) {
+  const record = records(raw).find((entry) => entry.id === id);
+  if (!record) return undefined;
+  const kept: { id: string } & Partial<Record<Mode, { tokens: unknown }>> = { id };
+  for (const side of ["dark", "light"] as const) {
+    const palette = record[side];
+    if (!isRecord(palette)) continue;
+    const { unreadable } = deviceOverrides(palette.tokens);
+    if (unreadable !== undefined) kept[side] = { tokens: unreadable };
+  }
+  return kept.dark || kept.light ? kept : undefined;
+}
+
 /** Only for this device. A newer build may know settings this one can't use or export. */
 export function savedThemesText(
   themes: readonly Theme[],
   previous: string | null,
   maskRemoved = false,
+  restored?: ReturnType<typeof deletedOverrides>,
 ): string | null {
   if (!themes.length) return null;
   const prior = new Map<string, Record<string, unknown>>();
   for (const record of records(previous)) {
     if (typeof record.id === "string" && !prior.has(record.id)) prior.set(record.id, record);
   }
+  if (restored && !prior.has(restored.id)) prior.set(restored.id, restored);
   const saved = themes.map((theme) => {
     const current = savedRecord(theme);
     const old = prior.get(theme.id);

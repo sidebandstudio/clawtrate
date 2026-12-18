@@ -495,6 +495,31 @@ describe("F-774: themes made on this device", () => {
     expect(store.get().saved.map((theme) => theme.name)).toEqual(["Harbour night"]);
   });
 
+  it("#3438: Delete and Undo retain unreadable overrides on the device but leave them out of exports", () => {
+    const id = "custom-abc123456789abcd";
+    const base = savedRecord({ ...THEMES.find((item) => item.id === "iris")!, id });
+    const record = {
+      ...base,
+      dark: { ...base.dark, tokens: { "--future": "#abcdef", "--border": "#123456" } },
+      light: { ...base.light, tokens: { "--text": "damaged" } },
+    };
+    const here = device({
+      "saved-themes": JSON.stringify([record]),
+      themes: JSON.stringify({ dark: id, light: id }),
+    });
+    const page = here.host();
+    const store = createAppearanceStore(page.host);
+    store.start();
+    const undo = store.deleteTheme(id)!;
+    expect(here.storage.has("saved-themes")).toBe(false);
+    expect(store.restoreTheme(undo)).toBe(true);
+    expect.soft(JSON.parse(here.storage.get("saved-themes")!)).toEqual([record]);
+    expect(page.style.has("--future")).toBe(false);
+    const exported = JSON.parse(themeFileText(store.shownTheme(), "dark"));
+    expect(exported.colors.tokens).toEqual({ "--border": "#123456" });
+    expect(exported.variants.light.tokens).toBeUndefined();
+  });
+
   for (const [problem, field] of [
     ["unknown key", { "--future": "#abc123" }],
     ["damaged value", { "--text": "damaged" }],
