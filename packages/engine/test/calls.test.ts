@@ -244,16 +244,71 @@ describe("turns from a call", () => {
     expect(Object.hasOwn(messages[3]!, "call")).toBe(false);
   });
 
-  it("#3340: a reply whose turn a call's words only steered is the call's", () => {
+  it("#3340: a reply whose turn a call's words only steered, once handed to the agent, is the call's", () => {
     const record = testRecord();
     const taskId = taskIdOf(createTask(record));
     const typed = run(record, "message.send", { taskId, text: "Start the report" });
     const turnId = String(typed.events[0]?.payload.startsTurn);
     run(record, "turn.begin", { turnId, canSteer: true });
     const callId = started(record, taskId);
-    said(record, taskId, callId, "Make it short");
-    run(record, "turn.message", { turnId, messageId: "reply-1", text: "Short it is", whole: true });
+    const steer = String(
+      said(record, taskId, callId, "Make it short").events[0]?.payload.messageId,
+    );
+    // The agent is given the spoken steer, as the runner marks it before the steer goes.
+    expect(run(record, "message.hand", { messageId: steer }).events).toMatchObject([
+      { kind: "message.handed" },
+    ]);
+    const reply = run(record, "turn.message", {
+      turnId,
+      messageId: "reply-1",
+      text: "Short it is",
+      whole: true,
+    });
+    expect(reply.events.at(-1)).toMatchObject({
+      kind: "bot.message",
+      payload: { call: { id: callId } },
+    });
     expect(record.snapshot(taskId).messages.at(-1)).toMatchObject({ call: { id: callId } });
+  });
+
+  it("#3340: a spoken steer the turn ended before taking tags no reply of that turn; requeued, its own turn's reply is the call's", () => {
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    // 1. A typed turn that can steer.
+    const typed = run(record, "message.send", { taskId, text: "Start the report" });
+    const turnId = String(typed.events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId, canSteer: true });
+    // 2. A call, and a spoken steer.
+    const callId = started(record, taskId);
+    const steer = String(
+      said(record, taskId, callId, "Make it short").events[0]?.payload.messageId,
+    );
+    // 3. The first turn replies to the typed words and ends before the steer is handed.
+    const first = run(record, "turn.message", {
+      turnId,
+      messageId: "reply-1",
+      text: "Here is the report",
+      whole: true,
+    });
+    const live = first.events.find((event) => event.kind === "bot.message");
+    expect(live?.payload).not.toHaveProperty("call");
+    run(record, "turn.end", { turnId, status: "finished" });
+    // 4. The steer the agent never took gets a turn of its own, as the runner requeues it.
+    const requeued = run(record, "message.requeue", { messageId: steer });
+    const second = requeued.events.find((event) => event.kind === "turn.queued")?.payload.turnId;
+    expect(second).toBeTypeOf("string");
+    run(record, "turn.begin", { turnId: second });
+    run(record, "turn.message", {
+      turnId: second,
+      messageId: "reply-2",
+      text: "Short it is",
+      whole: true,
+    });
+    const messages = record.snapshot(taskId).messages;
+    const byId = (id: string) => messages.find((message) => message.id === id)!;
+    expect(Object.hasOwn(byId("reply-1"), "call")).toBe(false);
+    expect(byId("reply-2")).toMatchObject({ call: { id: callId } });
+    expect(byId(steer)).toMatchObject({ call: { id: callId } });
   });
 
   it("#3340: is refused for a call that has ended, of another task, or not named as one", () => {

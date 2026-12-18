@@ -44,7 +44,9 @@ export interface CallView {
   liveCalls(): LiveCall[];
   /**
    * The call a turn's words came from: its message's, or the newest of the person's steers in it
-   * that came from one. Undefined for a turn no call's words reached.
+   * that came from one and was handed to the agent (`message.hand`). A steer never given to it, as
+   * one a turn ended before taking, is not the turn's words. Undefined for a turn no call's words
+   * reached.
    */
   turnCall(turnId: string): string | undefined;
 }
@@ -103,7 +105,7 @@ export function callView(db: DatabaseSync): CallView {
         .prepare(
           `SELECT call_id FROM messages WHERE call_id IS NOT NULL
              AND (id = (SELECT message_id FROM turns WHERE id = ?)
-               OR (turn_id = ? AND role = 'person'))
+               OR (turn_id = ? AND role = 'person' AND handed_at IS NOT NULL))
            ORDER BY ordinal DESC LIMIT 1`,
         )
         .get(turnId, turnId);
