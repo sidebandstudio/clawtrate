@@ -411,7 +411,9 @@ function readableCode(color: string, painted: Record<string, string>, mode: Mode
 }
 
 function read(text: string): VscodeTheme {
-  if (new TextEncoder().encode(text).length > FILE_LIMIT)
+  // A text never has fewer bytes than characters, so one with too many characters is refused
+  // before it is measured in bytes.
+  if (text.length > FILE_LIMIT || new TextEncoder().encode(text).length > FILE_LIMIT)
     return { ok: false, line: VSCODE_THEME_LINES.tooLarge };
   const root = parse(text);
   if (!isMap(root)) return { ok: false, line: VSCODE_THEME_LINES.notTheme };
