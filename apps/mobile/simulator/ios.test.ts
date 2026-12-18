@@ -1517,8 +1517,11 @@ describe("the iOS app", () => {
       const initialName = "Garden check";
       const instruction = "Check the greenhouse sensors.";
       const editedName = "Greenhouse audit";
-      // The navigation bar's New routine, above the empty list's own.
-      const newRoutine = { text: "New routine", above: { id: "routines-empty" } };
+      // The navigation bar's New routine, not the empty list's own: folded, the bar stands at the
+      // display's side.
+      const newRoutine = duo
+        ? { text: "New routine", rightOf: { id: "new-routine-empty" } }
+        : { text: "New routine", above: { id: "routines-empty" } };
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         launch({ fresh: true, engine: true });
