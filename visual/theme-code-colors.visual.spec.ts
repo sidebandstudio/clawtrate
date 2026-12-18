@@ -141,6 +141,12 @@ async function look(page: Page, mode: "dark" | "light") {
       }),
     CODE.map((code) => CODE_BORROWS[code]!),
   );
+  // The file's row sits under a page and a code card that take their size as they draw: both
+  // drawn before the press, so the row is where it was pressed.
+  const ridge = page.getByTestId("handed-page").first();
+  await ridge.scrollIntoViewIfNeeded();
+  await expect(ridge).toHaveAttribute("data-state", "drawn");
+  await expect(page.getByTestId("handed-code").locator(".hljs-attr").first()).toBeVisible();
   const row = page.getByTestId("bot-file").filter({ hasText: "legs.json" });
   await pressFileRow(page, row);
   const reader = page.getByTestId("artifact-reader");
