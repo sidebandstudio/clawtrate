@@ -34,14 +34,17 @@ function bars(levels: readonly number[]): number[] {
   return [...Array<number>(LEVEL_BARS - shown.length).fill(REST), ...shown];
 }
 
-/** Re-render every quarter second while `on`, for the elapsed time. */
-function useTicking(on: boolean): void {
-  const [, tick] = useState(0);
+/** The time now, read every quarter second from `since` on, for the elapsed time; null before. */
+function useNow(since: number | null): number | null {
+  const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
-    if (!on) return;
-    const timer = setInterval(() => tick((count) => count + 1), 250);
+    if (since === null) return;
+    const read = () => setNow(Date.now());
+    const timer = setInterval(read, 250);
+    read();
     return () => clearInterval(timer);
-  }, [on]);
+  }, [since]);
+  return since === null ? null : now;
 }
 
 export function DictationBar({
@@ -55,7 +58,7 @@ export function DictationBar({
   onDone: () => void;
   onDiscard: () => void;
 }) {
-  useTicking(view.since !== null);
+  const now = useNow(view.since);
   // The latest words stay in view: once they are longer than their room, the start goes under the
   // edge.
   const wordsRef = useRef<HTMLSpanElement>(null);
@@ -109,7 +112,7 @@ export function DictationBar({
         ))}
       </span>
       <span className="dictation-time" data-testid="dictation-time">
-        {elapsed(view.since === null ? 0 : Date.now() - view.since)}
+        {elapsed(view.since === null || now === null ? 0 : now - view.since)}
       </span>
       <button
         ref={doneRef}
@@ -143,11 +146,7 @@ export function DictationNote({
           {openSettings && (
             <>
               {" "}
-              <button
-                type="button"
-                className="link-button"
-                onClick={() => openSettings(line.what)}
-              >
+              <button type="button" className="link-button" onClick={() => openSettings(line.what)}>
                 {DICTATION_WORDS.openSettings}
               </button>
             </>

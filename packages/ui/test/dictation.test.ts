@@ -23,7 +23,11 @@ function start(steps = dictationScript(PIECES)) {
   const source = scriptedSpeech(steps, { stepped: true });
   const views: DictationView[] = [];
   let clock = 1_000;
-  const dictation = createDictation(source, (view) => views.push(view), () => clock);
+  const dictation = createDictation(
+    source,
+    (view) => views.push(view),
+    () => clock,
+  );
   return {
     source,
     dictation,

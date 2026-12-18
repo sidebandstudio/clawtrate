@@ -50,7 +50,13 @@ import { keepFiles, keptFilesOf } from "./kept-files.ts";
 import { holdFiles } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
 import { ArrowUpIcon, ChevronIcon, CloseIcon, FileIcon, MicIcon, PlusIcon } from "./icons.tsx";
-import { createDictation, DICTATION_WORDS, OFF, placeWords, type DictationView } from "./dictation.ts";
+import {
+  createDictation,
+  DICTATION_WORDS,
+  OFF,
+  placeWords,
+  type DictationView,
+} from "./dictation.ts";
 import { DictationBar, DictationNote } from "./Dictation.tsx";
 import {
   composerFor,
@@ -684,7 +690,10 @@ export function Composer({
   // until Done puts the words where the caret was, or Discard or Esc drops them. Nothing is sent.
   const speech = bridge.speech;
   const [dictating, setDictating] = useState<DictationView>(OFF);
-  const dictation = useMemo(() => (speech ? createDictation(speech, setDictating) : null), [speech]);
+  const dictation = useMemo(
+    () => (speech ? createDictation(speech, setDictating) : null),
+    [speech],
+  );
   // Another task or bot, or the conversation left: the words go and the microphone is let go.
   useEffect(() => () => dictation?.discard(), [dictation]);
   const doneRef = useRef<HTMLButtonElement>(null);

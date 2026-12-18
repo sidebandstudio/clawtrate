@@ -80,7 +80,9 @@ const levels = (page: Page) =>
     .getByTestId("dictation-level")
     .locator("span")
     .evaluateAll((bars) =>
-      bars.map((bar) => Number(/scaleY\(([\d.]+)\)/.exec((bar as HTMLElement).style.transform)![1])),
+      bars.map((bar) =>
+        Number(/scaleY\(([\d.]+)\)/.exec((bar as HTMLElement).style.transform)![1]),
+      ),
     );
 
 /** Press the microphone and run the clock until the third piece of words is in the bar. */
@@ -300,9 +302,7 @@ test("under reduced motion the level is still while the words still arrive", asy
   await expect(words(page)).toHaveText("Clear the transcode cache and keep the old copy");
   expect(await levels(page)).toEqual(held);
   // Nothing in the bar animates or transitions.
-  expect(
-    await bar(page).evaluate((el) => el.getAnimations({ subtree: true }).length),
-  ).toBe(0);
+  expect(await bar(page).evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
 });
 
 for (const theme of THEMES)
