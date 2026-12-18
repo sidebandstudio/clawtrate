@@ -59,7 +59,7 @@ for (const theme of ["dark", "light"] as const) {
   test.describe(`word frames ${theme} 1440`, () => {
     test.use(contextFor(WIDE, theme));
 
-    test(`the essay's running head on its first sheet, in ${theme}, matches its baseline`, async ({
+    test(`#3333: the essay's running head on its first sheet, in ${theme}, matches its baseline`, async ({
       page,
     }) => {
       await show(page, ESSAY, theme);
@@ -67,7 +67,7 @@ for (const theme of ["dark", "light"] as const) {
       await expect(page).toHaveScreenshot(`word-frames-essay-${theme}-1440.png`);
     });
 
-    test(`the essay's first footer and second header, in ${theme}, match their baseline`, async ({
+    test(`#3333: the essay's first footer and second header, in ${theme}, match their baseline`, async ({
       page,
     }) => {
       await show(page, ESSAY, theme);
@@ -82,7 +82,7 @@ for (const theme of ["dark", "light"] as const) {
 test.describe("word frames dark 1440", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("the essay's second sheet counts the sheets in its footer and matches its baseline", async ({
+  test("#3333: the essay's second sheet counts the sheets in its footer and matches its baseline", async ({
     page,
   }) => {
     await show(page, COUNTED);
@@ -95,7 +95,7 @@ test.describe("word frames dark 1440", () => {
     await expect(page).toHaveScreenshot("word-frames-count-dark-1440.png");
   });
 
-  test("a letter's first page draws its own header and footer and matches its baseline", async ({
+  test("#3333: a letter's first page draws its own header and footer and matches its baseline", async ({
     page,
   }) => {
     await show(page, LETTER);
@@ -103,7 +103,7 @@ test.describe("word frames dark 1440", () => {
     await expect(page).toHaveScreenshot("word-frames-letter-first-dark-1440.png");
   });
 
-  test("the letter's second page draws the default header and footer and matches its baseline", async ({
+  test("#3333: the letter's second page draws the default header and footer and matches its baseline", async ({
     page,
   }) => {
     await show(page, LETTER);
@@ -115,7 +115,7 @@ test.describe("word frames dark 1440", () => {
     await expect(page).toHaveScreenshot("word-frames-letter-turn-dark-1440.png");
   });
 
-  test("a booklet's odd and even pages draw their own headers and footers and match their baseline", async ({
+  test("#3333: a booklet's odd and even pages draw their own headers and footers and match their baseline", async ({
     page,
   }) => {
     await show(page, BOOKLET);
@@ -129,7 +129,7 @@ test.describe("word frames dark 1440", () => {
     await expect(page).toHaveScreenshot("word-frames-booklet-dark-1440.png");
   });
 
-  test("the essay with no breaks draws one header at its tall sheet's top and matches its baseline", async ({
+  test("#3333: the essay with no breaks draws one header at its tall sheet's top and matches its baseline", async ({
     page,
   }) => {
     await show(page, UNMARKED);
@@ -140,7 +140,7 @@ test.describe("word frames dark 1440", () => {
     await expect(page).toHaveScreenshot("word-frames-unmarked-dark-1440.png");
   });
 
-  test("the essay with no breaks draws one footer at its tall sheet's end and matches its baseline", async ({
+  test("#3333: the essay with no breaks draws one footer at its tall sheet's end and matches its baseline", async ({
     page,
   }) => {
     await show(page, UNMARKED);
@@ -149,7 +149,7 @@ test.describe("word frames dark 1440", () => {
     await expect(page).toHaveScreenshot("word-frames-unmarked-end-dark-1440.png");
   });
 
-  test("a notice draws its header's picture and still names its text box, and matches its baseline", async ({
+  test("#3333: a notice draws its header's picture and still names its text box, and matches its baseline", async ({
     page,
   }) => {
     await show(page, NOTICE);
@@ -166,7 +166,7 @@ test.describe("word frames dark 1440", () => {
 test.describe("word frames dark phone", () => {
   test.use(contextFor(PHONE, "dark"));
 
-  test("the essay's running head at phone width matches its baseline", async ({ page }) => {
+  test("#3333: the essay's running head at phone width matches its baseline", async ({ page }) => {
     await show(page, ESSAY);
     await expect(sheet(page, 1, 4).locator(".docx-header")).toHaveText("Quill 1");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(PHONE.width);
@@ -177,7 +177,7 @@ test.describe("word frames dark phone", () => {
 test.describe("word frames behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("the outline lists the body's headings, not the letterhead's heading in the header", async ({
+  test("#3333: the outline lists the body's headings, not the letterhead's heading in the header", async ({
     page,
   }) => {
     await show(page, LETTER);
@@ -191,7 +191,7 @@ test.describe("word frames behaviour", () => {
     ]);
   });
 
-  test("each header sits at its distance from the sheet's top and each footer from its bottom, the body at the margins", async ({
+  test("#3333: each header sits at its distance from the sheet's top and each footer from its bottom, the body at the margins", async ({
     page,
   }) => {
     await show(page, ESSAY);

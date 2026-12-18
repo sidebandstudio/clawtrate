@@ -602,7 +602,7 @@ describe("headers and footers drawn on each sheet", () => {
       ([, kind, inner]) => `${kind}: ${inner!.replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'")}`,
     );
 
-  it("reads a header with words and a footer with a page number, and no longer names them", async () => {
+  it("#3333: reads a header with words and a footer with a page number, and no longer names them", async () => {
     const doc = await withParts(
       para(run("Alder Creek water survey")),
       para(field("PAGE  \\* MERGEFORMAT", "7", ["b"])),
@@ -628,7 +628,7 @@ describe("headers and footers drawn on each sheet", () => {
     ]);
   });
 
-  it("reads none that shows nothing, and draws a sheet with none as before", async () => {
+  it("#3333: reads none that shows nothing, and draws a sheet with none as before", async () => {
     const doc = await withParts("<w:p/>", para(run("   ")));
     expect(doc.left).toEqual([]);
     expect(doc.parts).toBeUndefined();
@@ -638,7 +638,7 @@ describe("headers and footers drawn on each sheet", () => {
     expect(html).not.toContain("docx-header");
   });
 
-  it("reads the distances the file gives, and Word's half inch where it gives none or too much", async () => {
+  it("#3333: reads the distances the file gives, and Word's half inch where it gives none or too much", async () => {
     const doc = await readDocx(letterDocx());
     expect(doc.frames?.[0]).toMatchObject({ header: 35.4, footer: 35.4, titlePage: true });
     const far = await withParts(para(run("Head")), para(run("Foot")));
@@ -657,7 +657,7 @@ describe("headers and footers drawn on each sheet", () => {
     expect(odd.frames?.[0]).toMatchObject({ header: 36, footer: 36 });
   });
 
-  it("draws the essay's header and footer on each of its four sheets, each with its own page number", async () => {
+  it("#3333: draws the essay's header and footer on each of its four sheets, each with its own page number", async () => {
     const html = renderToStaticMarkup(
       createElement(DocxView, { doc: await readDocx(longEssayDocx(true, undefined, "course")) }),
     );
@@ -685,7 +685,7 @@ describe("headers and footers drawn on each sheet", () => {
     );
   });
 
-  it("draws one header and one footer on the one tall sheet of a file with no breaks, its page number as the file stored it", async () => {
+  it("#3333: draws one header and one footer on the one tall sheet of a file with no breaks, its page number as the file stored it", async () => {
     const html = renderToStaticMarkup(
       createElement(DocxView, { doc: await readDocx(longEssayDocx(false, undefined, "course")) }),
     );
@@ -697,7 +697,7 @@ describe("headers and footers drawn on each sheet", () => {
     expect(html.indexOf("docx-footer")).toBeGreaterThan(html.indexOf("when the ferns go"));
   });
 
-  it("draws the first page's own header and footer where the file asks, and the default on the rest", async () => {
+  it("#3333: draws the first page's own header and footer where the file asks, and the default on the rest", async () => {
     const html = renderToStaticMarkup(
       createElement(DocxView, { doc: await readDocx(letterDocx()) }),
     );
@@ -712,7 +712,7 @@ describe("headers and footers drawn on each sheet", () => {
     ]);
   });
 
-  it("draws even pages' own header and footer where the file's settings ask, and the default on odd ones", async () => {
+  it("#3333: draws even pages' own header and footer where the file's settings ask, and the default on odd ones", async () => {
     const doc = await readDocx(bookletDocx());
     expect(doc.evenAndOdd).toBe(true);
     const html = renderToStaticMarkup(createElement(DocxView, { doc }));
@@ -740,7 +740,7 @@ describe("headers and footers drawn on each sheet", () => {
     ]);
   });
 
-  it("chooses each sheet's header: the first page's, an even page's, or the default, none where the file gives none", () => {
+  it("#3333: chooses each sheet's header: the first page's, an even page's, or the default, none where the file gives none", () => {
     const frames = {
       header: 36,
       footer: 36,
@@ -767,7 +767,7 @@ describe("headers and footers drawn on each sheet", () => {
     expect(sheetFrames(undefined, { first: true }, 1, false)).toEqual({});
   });
 
-  it("carries a kind of header a section doesn't give on from the section before, and drops one it names as empty", async () => {
+  it("#3333: carries a kind of header a section doesn't give on from the section before, and drops one it names as empty", async () => {
     const frames = framesFor([
       { kind: "header", type: "default", body: para(run("First section")) },
       { kind: "header", type: "default", body: "<w:p/>" },
@@ -792,7 +792,7 @@ describe("headers and footers drawn on each sheet", () => {
     expect(doc.frames?.map((each) => each.headers)).toEqual([{ default: 0 }, { default: 0 }, {}]);
   });
 
-  it("reads a simple field's page number and leaves every other field as the file stored it", async () => {
+  it("#3333: reads a simple field's page number and leaves every other field as the file stored it", async () => {
     const doc = await withParts(
       para(simpleField("PAGE", "1") + run(" · ") + simpleField('DATE \\@ "d MMMM yyyy"', "3 June")),
       para(field("PAGEREF _Toc1", "9") + run(" · ") + field("FILENAME", "report.docx")),
@@ -811,7 +811,7 @@ describe("headers and footers drawn on each sheet", () => {
     ]);
   });
 
-  it("counts the pages as the sheets where the file breaks to them, and shows the stored count where it doesn't", async () => {
+  it("#3333: counts the pages as the sheets where the file breaks to them, and shows the stored count where it doesn't", async () => {
     const marked = await readDocx(longEssayDocx(true, undefined, "count"));
     expect(marked.parts?.[1]).toEqual([
       {
@@ -839,7 +839,7 @@ describe("headers and footers drawn on each sheet", () => {
     ]);
   });
 
-  it("draws a heading in a header or footer as a bold paragraph, so the outline lists the body's headings alone", async () => {
+  it("#3333: draws a heading in a header or footer as a bold paragraph, so the outline lists the body's headings alone", async () => {
     const html = renderToStaticMarkup(
       createElement(DocxView, { doc: await readDocx(letterDocx()) }),
     );
@@ -857,14 +857,57 @@ describe("headers and footers drawn on each sheet", () => {
     expect(css).toMatch(/\.docx \.docx-heading \{\s*font-weight: bold;/);
   });
 
-  it("never reads a page number's field in the body: the result the file stored shows", async () => {
+  /** A document of one sheet, or two with a page break between, whose footer is `footer`. */
+  const footed = async (footer: string, breaks: boolean) => {
+    const frames = framesFor([{ kind: "footer", type: "default", body: para(footer) }]);
+    const doc = await readDocx(
+      zip(
+        docxFiles({
+          body:
+            para(run("One")) +
+            (breaks ? '<w:p><w:r><w:br w:type="page"/></w:r></w:p>' : "") +
+            para(run("Two")),
+          section: sectPr(12240, 15840, 1440, undefined, { refs: frames.refs }),
+          rels: frames.rels,
+          extra: frames.extra,
+        }),
+      ),
+    );
+    return framesDrawn(renderToStaticMarkup(createElement(DocxView, { doc })));
+  };
+  /** A field as some programs write one: its code, and no separator or stored result. */
+  const bare = (code: string) =>
+    `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${code} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+  /** `IF { inner } > 0 "Report" "Draft"`, its stored result "Report". */
+  const ifAround = (inner: string) =>
+    '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> IF </w:instrText></w:r>' +
+    inner +
+    '<w:r><w:instrText xml:space="preserve"> &gt; 0 "Report" "Draft" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>' +
+    run("Report") +
+    '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
+
+  it("#3333: counts pages with fields written with no stored result where the sheets are known, and shows nothing where they aren't", async () => {
+    const footer = run("Page ") + bare("PAGE") + run(" of ") + bare("NUMPAGES");
+    expect(await footed(footer, true)).toEqual(["footer: Page 1 of 2", "footer: Page 2 of 2"]);
+    // No breaks: nothing stored, so nothing to show for either field.
+    expect(await footed(footer, false)).toEqual(["footer: Page  of "]);
+  });
+
+  it("#3333: shows only a field's stored result where a page field is part of its instruction, simple or complex", async () => {
+    for (const inner of [simpleField("PAGE", "1"), field("PAGE", "1")]) {
+      expect(await footed(ifAround(inner), true)).toEqual(["footer: Report", "footer: Report"]);
+      expect(await footed(ifAround(inner), false)).toEqual(["footer: Report"]);
+    }
+  });
+
+  it("#3333: never reads a page number's field in the body: the result the file stored shows", async () => {
     const doc = await read(para(run("Page ") + field("PAGE", "5")));
     expect(doc.blocks).toEqual([
       { kind: "paragraph", content: [{ kind: "text", text: "Page 5", marks: {} }] },
     ]);
   });
 
-  it("draws a header's picture as the body's are, and still names what it can't draw", async () => {
+  it("#3333: draws a header's picture as the body's are, and still names what it can't draw", async () => {
     // A 1 × 1 PNG.
     const png = Uint8Array.from(
       atob(

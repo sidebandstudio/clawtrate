@@ -502,8 +502,11 @@ class Builder {
   pictureTargets: string[] = [];
   noteOrder: Array<{ kind: "footnote" | "endnote"; id: string }> = [];
   private noteNumbers = new Map<string, number>();
-  /** Open fields, innermost last: in their code or their result, and a page field's result. */
-  private fields: Array<{ state: "code" | "result"; code: string; page?: true }> = [];
+  /**
+   * Open fields, innermost last: in their code or their result, the marks of the run they begin
+   * in, and a page field's result.
+   */
+  private fields: Array<{ state: "code" | "result"; code: string; marks: Marks; page?: true }> = [];
   private inCode = 0;
   /** Reading a header or footer: a page number's or count's field is matched there. */
   private inFrame = false;
@@ -992,7 +995,8 @@ class Builder {
           break;
         }
         case "w:fldSimple": {
-          const field = this.inFrame && !this.pageField && pageFieldOf(each.attrs["w:instr"] ?? "");
+          // Inside another field's code it is part of that field's instruction: nothing of it shows.
+          const field = this.framePageField(each.attrs["w:instr"] ?? "");
           if (field) {
             const first = child(each, "w:r");
             this.pageField = {
@@ -1046,6 +1050,14 @@ class Builder {
     return { ...marksOf(rPr), ...own };
   }
 
+  /**
+   * The page field a header's or footer's field of `code` is, where it shows: never inside another
+   * field's code, whose instruction it is part of, nor inside another page field's result.
+   */
+  private framePageField(code: string): PageField | null {
+    return this.inFrame && this.inCode === 0 && !this.pageField ? pageFieldOf(code) : null;
+  }
+
   private runContent(r: XmlNode, marks: Marks, pieces: Inline[][]) {
     const here = () => pieces[pieces.length - 1]!;
     for (const each of elements(r)) {
@@ -1055,14 +1067,14 @@ class Builder {
         // Open fields kept as a stack, with a count of those still in their code: no search.
         const open = this.fields.at(-1);
         if (type === "begin") {
-          this.fields.push({ state: "code", code: "" });
+          this.fields.push({ state: "code", code: "", marks });
           this.inCode += 1;
         } else if (type === "separate" && open?.state === "code") {
           open.state = "result";
           this.inCode -= 1;
           // A header's or footer's page number or count: its stored result is kept to stand in
           // where the sheets aren't known.
-          const field = this.inFrame && !this.pageField && pageFieldOf(open.code);
+          const field = this.framePageField(open.code);
           if (field) {
             open.page = true;
             this.pageField = { kind: "page-field", field, text: "", marks };
@@ -1070,7 +1082,13 @@ class Builder {
           }
         } else if (type === "end" && open) {
           this.fields.pop();
-          if (open.state === "code") this.inCode -= 1;
+          if (open.state === "code") {
+            this.inCode -= 1;
+            // One written with no result of its own (no separator): a page field with nothing
+            // stored, which still shows the sheet's number or count where those are known.
+            const field = this.framePageField(open.code);
+            if (field) here().push({ kind: "page-field", field, text: "", marks: open.marks });
+          }
           if (open.page) this.pageField = null;
         }
         continue;
