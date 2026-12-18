@@ -631,9 +631,9 @@ async function main(): Promise<void> {
     openExternally,
     () => {
       // Edit › Undo and Cmd/Ctrl+Z: the app's window runs the Undo it offers, or else its own text
-      // undo (`clawtrate:undo-in-page`). Any other focused page (developer tools) undoes its text.
+      // undo (`clawtrate:undo-in-page`). Another focused page (developer tools) undoes its own text.
       const focused = allWebContents.getFocusedWebContents();
-      if (window && !window.isDestroyed() && focused === window.webContents)
+      if (window && !window.isDestroyed() && (focused === null || focused === window.webContents))
         window.webContents.send("clawtrate:menu-undo");
       else focused?.undo();
     },
