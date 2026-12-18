@@ -97,6 +97,64 @@ async function open(page: Page, query = "", theme: "dark" | "light" = "dark"): P
 test.describe("the sidebar's edge dragged under the narrowest width with names", () => {
   test.use(contextFor(WIDE, "dark"));
 
+  test("#3462 F-626: folding a scrolled list copies only the rows in view, in place", async ({
+    page,
+  }) => {
+    await page.clock.install({ time: NOW });
+    await openFixture(page, `scene=bots-100&${OTTO_DISK}`, "dark");
+    await holdMoves(page);
+    const list = rail(page).locator(".rail-roster");
+    await list.evaluate((node) => {
+      node.scrollTop = node.scrollHeight * 0.7;
+    });
+    const start = await grab(page);
+    await to(page, 211);
+    const rows = (list: Element) => {
+      const view = list.getBoundingClientRect();
+      return [...list.querySelectorAll("[data-bot]")].flatMap((row) => {
+        const { top, bottom } = row.getBoundingClientRect();
+        return bottom > view.top && top < view.bottom
+          ? [{ bot: row.getAttribute("data-bot"), y: Math.round(top) }]
+          : [];
+      });
+    };
+    const visible = await list.evaluate(rows);
+    expect(visible.length).toBeGreaterThan(1);
+    await to(page, 200);
+    const copy = page.locator(".rail-fold-mask .rail-roster");
+    expect(await copy.evaluate(rows)).toEqual(visible);
+    expect(await copy.locator("[data-bot]").count()).toBeLessThanOrEqual(visible.length + 2);
+    await to(page, start);
+    await page.mouse.up();
+    await ended(page);
+  });
+
+  test("#3462: rapid reversals use the last position per frame and release keeps the last move", async ({
+    page,
+  }) => {
+    await open(page);
+    const start = await grab(page);
+    // The clock is paused. Crossing the threshold and coming back between
+    // frames should never mount a copy of the sidebar.
+    for (const x of [160, 240, 120, 250, 98, 313]) await page.mouse.move(x, 400);
+    expect(await drawn(page)).toBe(start);
+    await expect(page.locator(".rail-fold-stage")).toHaveCount(0);
+    await frames(page);
+    expect(await drawn(page)).toBe(313);
+    await expect(rail(page)).not.toHaveAttribute("data-folding");
+    // The conversation should not inherit the changing width.
+    expect(
+      await page
+        .locator(".conversation")
+        .evaluate((el) => getComputedStyle(el).getPropertyValue("--rail-live")),
+    ).toBe("");
+    await page.mouse.move(277, 400);
+    await page.mouse.up();
+    await frames(page);
+    expect(await drawn(page)).toBe(277);
+    expect(await kept(page)).toBe("277");
+  });
+
   test("#3332: the edge stays under the pointer from 280 px down to the rail and back, the fold held as it goes", async ({
     page,
   }) => {

@@ -80,21 +80,44 @@ function drawnOnly<T extends HTMLElement>(node: T): T {
   return node;
 }
 
-/** The rail as it is drawn, to fade: the rows below the list's view are left out of the copy. */
+/** Copy the rail for the fade. Rows above and below the view keep their
+ * space without cloning all their buttons, avatars and animation trees. */
 function copyAsDrawn(rail: HTMLElement): HTMLElement {
-  const copy = drawnOnly(rail.cloneNode(true) as HTMLElement);
+  const roster = rail.querySelector<HTMLElement>(".rail-roster");
+  const clone = (node: Node): Node => {
+    if (!roster || !node.contains(roster)) return node.cloneNode(true);
+    const copy = node.cloneNode(false) as HTMLElement;
+    if (node === roster) {
+      const space = (height: number) => {
+        if (height <= 0) return;
+        const spacer = document.createElement("li");
+        spacer.style.height = `${height}px`;
+        copy.append(spacer);
+      };
+      const view = roster.getBoundingClientRect();
+      const scroll = roster.scrollTop;
+      let bottom = 0;
+      for (const row of roster.children) {
+        const box = row.getBoundingClientRect();
+        if (box.top >= view.bottom) break;
+        if (box.bottom <= view.top) continue;
+        if (!copy.firstChild) space(box.top - view.top + scroll);
+        copy.append(row.cloneNode(true));
+        bottom = box.bottom - view.top + scroll;
+      }
+      space(roster.scrollHeight - bottom);
+    } else {
+      for (const child of node.childNodes) copy.append(clone(child));
+    }
+    return copy;
+  };
+  const copy = drawnOnly(clone(rail) as HTMLElement);
+  // Each moving picture has its own layer. The fading list needs just the
+  // space underneath it, with no second copy of the avatar to lay out.
+  for (const box of copy.querySelectorAll(".rail-roster [data-bot] .presence"))
+    box.replaceChildren();
   // Copied mid-way: the copy is the rail at rest.
   delete copy.dataset.folding;
-  const roster = rail.querySelector(".rail-roster");
-  const copied = copy.querySelector(".rail-roster");
-  if (roster && copied) {
-    const bottom = roster.getBoundingClientRect().bottom;
-    const rows = [...roster.children];
-    const copies = [...copied.children];
-    rows.forEach((row, index) => {
-      if (row.getBoundingClientRect().top >= bottom) copies[index]?.remove();
-    });
-  }
   return copy;
 }
 
@@ -109,6 +132,7 @@ type Before = {
   places: Map<string, { node: HTMLElement; box: Box }>;
   /** The rail with its names, to fade as the edge passes it: only folding. */
   trail: HTMLElement | null;
+  scroll: number;
   /** Whether it folds to pictures, or unfolds from them. */
   folding: boolean;
 };
@@ -138,7 +162,9 @@ function measure(
   toward: boolean | undefined,
 ): Before | null {
   const rail = shell.querySelector<HTMLElement>(":scope > .rail");
-  if (!rail || !rail.offsetWidth) return null;
+  if (!rail) return null;
+  const laid = rail.offsetWidth;
+  if (!laid) return null;
   const left = shell.getBoundingClientRect().left;
   const edge = rail.getBoundingClientRect().right - left;
   // A rail with names folds, unless the turn says otherwise: from mid-unfold to a narrower width
@@ -153,18 +179,20 @@ function measure(
     }
   // The rail's names fade out from as much as they are drawn: all of them at rest.
   const names = running ? running.names() : folding ? 1 : 0;
+  const scroll = folding ? (rail.querySelector(".rail-roster")?.scrollTop ?? 0) : 0;
   const trail = folding ? copyAsDrawn(rail) : null;
   running?.stop();
-  return { edge, laid: rail.offsetWidth, names, places, trail, folding };
+  return { edge, laid, names, places, trail, scroll, folding };
 }
 
 function play(shell: HTMLElement, before: Before, done: () => void, held: boolean): Running | null {
   const rail = shell.querySelector<HTMLElement>(":scope > .rail");
   if (!rail || !rail.isConnected) return null;
-  const left = shell.getBoundingClientRect().left;
+  const { left, top } = shell.getBoundingClientRect();
   const width = rail.getBoundingClientRect().width;
   const delta = before.edge - width;
   if (Math.abs(delta) < 0.8) return null;
+  const after = pictures(rail);
   const animations: Animation[] = [];
   const animate = (
     element: Element | null,
@@ -209,7 +237,6 @@ function play(shell: HTMLElement, before: Before, done: () => void, held: boolea
   }
 
   // Each bot's picture travels from where it was drawn to where it now is.
-  const after = pictures(rail);
   let order = 0;
   for (const bot of new Set([...before.places.keys(), ...after.keys()])) {
     const from = before.places.get(bot);
@@ -220,7 +247,7 @@ function play(shell: HTMLElement, before: Before, done: () => void, held: boolea
     Object.assign(copy.style, {
       position: "absolute",
       left: `${at.box.x - left}px`,
-      top: `${at.box.y - shell.getBoundingClientRect().top}px`,
+      top: `${at.box.y - top}px`,
       width: `${at.box.width}px`,
       height: `${at.box.height}px`,
     });
@@ -262,11 +289,10 @@ function play(shell: HTMLElement, before: Before, done: () => void, held: boolea
     }
   }
   shell.append(stage);
-  if (before.trail) {
+  if (before.trail && before.scroll) {
     // The copy keeps the scroll of the list it was made from.
-    const roster = rail.querySelector(".rail-roster");
     const copied = before.trail.querySelector(".rail-roster");
-    if (roster && copied) copied.scrollTop = roster.scrollTop;
+    if (copied) copied.scrollTop = before.scroll;
   }
 
   // The rail's edge slides from where it was; what the rail holds now stays put under it and
@@ -291,11 +317,15 @@ function play(shell: HTMLElement, before: Before, done: () => void, held: boolea
   animate(center, [{ transform: shift(delta * 0.5) }, { transform: "none" }], FOLD_MS, EDGE_EASE);
   wall.onfinish = stop;
   window.addEventListener("resize", stop, { once: true });
+  let paused = false;
   const hold = () => {
+    if (paused) return;
+    paused = true;
     clearTimeout(backup);
     for (const animation of animations) animation.pause();
   };
   const resume = () => {
+    paused = false;
     const at = Number(wall.currentTime ?? 0);
     if (at >= FOLD_MS) return stop();
     // Each from where it is held: a start time set plays it on, where play() would begin a
