@@ -225,12 +225,27 @@ function sourceLine(state: StateView, source: BriefSource): string {
  * no `brief` shows this.
  */
 export function briefText(state: StateView, brief: Brief): string {
+  // Numbered by what each source is, its kind and id (and turn, for a question), never by how it
+  // reads: two tasks of one name are two notes, and one cited twice keeps its number.
   const notes: string[] = [];
+  const numbers = new Map<string, number>();
   const numberOf = (source: BriefSource): number => {
-    const line = sourceLine(state, source);
-    const at = notes.indexOf(line);
-    if (at >= 0) return at + 1;
-    notes.push(line);
+    const key = JSON.stringify(
+      source.kind === "request"
+        ? [source.kind, source.turnId, source.requestId]
+        : [
+            source.kind,
+            source.kind === "task"
+              ? source.taskId
+              : source.kind === "message"
+                ? source.messageId
+                : source.fileId,
+          ],
+    );
+    const known = numbers.get(key);
+    if (known !== undefined) return known;
+    notes.push(sourceLine(state, source));
+    numbers.set(key, notes.length);
     return notes.length;
   };
   const parts = [`# ${oneLine(brief.title)}`];
