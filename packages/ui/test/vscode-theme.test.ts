@@ -628,16 +628,35 @@ describe("#3454: what the reader accepts", () => {
     expect(ok(text({ colors: light }))).toMatchObject({ side: "light", suggested: true });
     expect(ok(text({ colors: DARK }))).toMatchObject({ side: "dark", suggested: true });
     // High contrast declares its side as plainly, whatever the background.
-    expect(ok(text({ type: "hcDark", colors: light }))).toMatchObject({
-      side: "dark",
-      suggested: false,
-    });
-    expect(ok(text({ type: "hcLight", colors: DARK }))).toMatchObject({
-      side: "light",
-      suggested: false,
-    });
+    for (const [type, side] of [
+      ["hcDark", "dark"],
+      ["hc-black", "dark"],
+      ["hcLight", "light"],
+      ["hc-light", "light"],
+    ] as const)
+      for (const colors of [light, DARK])
+        expect(ok(text({ type, colors })), type).toMatchObject({ side, suggested: false });
     expect(ok(text({ type: "hcDark", colors: DARK })).palette).toEqual(ok(dark()).palette);
-    for (const type of ["hc", "hcdark", "HCLight", "hc-black", "vs-dark", "vs", "Dark", 1, null])
+    expect(ok(text({ type: "hc-black", colors: DARK })).palette).toEqual(ok(dark()).palette);
+    // Bare `hc` names no side, and every spelling is read in its own case only.
+    for (const type of [
+      "hc",
+      "hcdark",
+      "HCDark",
+      "hclight",
+      "HCLight",
+      "HC-BLACK",
+      "Hc-Black",
+      "HC-LIGHT",
+      "hc-Light",
+      "hc_black",
+      "vs-dark",
+      "vs",
+      "Dark",
+      "LIGHT",
+      1,
+      null,
+    ])
       expect(ok(text({ type, colors: light }))).toMatchObject({ side: "light", suggested: true });
     // No background: the app's own default side, as a suggestion.
     expect(ok(text({ colors: { "textLink.foreground": "#3a78c0" } }))).toMatchObject({
@@ -664,57 +683,59 @@ describe("#3454: code colors from tokenColors", () => {
     ],
   ];
 
-  it("reads every family into its group, and the most specific family of the group first", () => {
+  it("reads every family into its group, and the group's earlier families first", () => {
     for (const [group, list] of families) {
       list.forEach((family, i) => {
         // `variable` covers `variable.other.property` too, so it also gives names.
         const also = family === "variable" ? { name: C[i] } : {};
         expect(code([rule(family, C[i]!)]), family).toEqual({ [group]: C[i], ...also });
+        // This family and every later one, in either order: this one wins.
+        const later = list.slice(i).map((each, j) => rule(each, C[i + j]!));
+        for (const order of [later, [...later].reverse()])
+          expect(code(order)[group], `${group} from ${family}`).toBe(C[i]);
       });
-      // Every family of the group, in either order: the one naming the most parts wins, and of
-      // those that name as many, the one written last. The table's order decides nothing.
-      for (const order of [list, [...list].reverse()]) {
-        const depth = (family: string) => family.split(".").length;
-        const most = Math.max(...order.map(depth));
-        const winner = order.findLast((family) => depth(family) === most)!;
-        const all = order.map((each) => rule(each, C[list.indexOf(each)]!));
-        expect(code(all)[group], `${group}: ${order.join(" ")}`).toBe(C[list.indexOf(winner)]);
-      }
     }
   });
 
-  it("weighs every family of a group together before choosing", () => {
-    // A family that names more parts wins over a broader one, whichever comes first.
-    for (const [broad, precise, group] of [
+  it("lets the plain kind speak for its group, and a finer kind only when the plain one is uncolored", () => {
+    // The first family of each group is its plain kind; a later family is a finer one.
+    for (const [plain, finer, group] of [
       ["string", "string.regexp", "string"],
-      ["constant", "constant.language", "literal"],
-      ["constant", "constant.numeric", "literal"],
-      ["entity", "entity.other.attribute-name", "name"],
-      ["variable", "markup.deleted", "literal"],
       ["keyword", "support.function", "keyword"],
-      ["comment", "markup.quote", "comment"],
+      ["keyword", "storage", "keyword"],
+      ["entity.name.function", "entity.other.attribute-name", "name"],
+      ["entity.name.type", "variable.other.property", "name"],
+      ["comment", "punctuation.definition.comment", "comment"],
+      ["constant.numeric", "constant.language", "literal"],
+      ["constant.numeric", "markup.deleted", "literal"],
+      // A selector covering the earlier family speaks for it too.
+      ["constant", "constant.language", "literal"],
+      ["entity", "entity.other.attribute-name", "name"],
+      // So does one that only falls inside it.
+      ["string.quoted", "markup.inserted", "string"],
+      ["storage.type.class", "meta", "keyword"],
     ] as const) {
-      const a = rule(broad, C[0]!);
-      const b = rule(precise, C[1]!);
+      const a = rule(plain, C[0]!);
+      const b = rule(finer, C[1]!);
       for (const rules of [
         [a, b],
         [b, a],
       ])
-        expect(code(rules)[group], `${broad} and ${precise}`).toBe(C[1]);
+        expect(code(rules)[group], `${plain} and ${finer}`).toBe(C[0]);
+      // The finer kind alone, or beside a plain one that gives no color, is used.
+      expect(code([b])[group], `${finer} alone`).toBe(C[1]);
+      const uncolored = { scope: plain, settings: { fontStyle: "italic" } };
+      for (const rules of [
+        [uncolored, b],
+        [b, uncolored],
+      ])
+        expect(code(rules)[group], `${finer} beside an uncolored ${plain}`).toBe(C[1]);
     }
-    // Two families named as exactly: the later rule, whichever family it names.
-    expect(code([rule("keyword", C[0]!), rule("storage", C[1]!)]).keyword).toBe(C[1]);
-    expect(code([rule("storage", C[1]!), rule("keyword", C[0]!)]).keyword).toBe(C[0]);
-    expect(code([rule("constant.numeric", C[0]!), rule("markup.deleted", C[1]!)]).literal).toBe(
-      C[1],
-    );
-    // A selector that covers a family still outranks one that only falls inside another.
-    expect(code([rule("markup.inserted", C[1]!), rule("string.quoted", C[0]!)]).string).toBe(C[1]);
-    expect(code([rule("meta", C[1]!), rule("storage.type.class", C[0]!)]).keyword).toBe(C[1]);
-    // Unsupported selectors stay ignored, however specific they look.
-    expect(
-      code([rule("string.regexp", C[0]!), rule("source.js string.regexp.x", C[1]!)]).string,
-    ).toBe(C[0]);
+    // Inside one family: the best match, and the last rule on a tie.
+    expect(code([rule("keyword", C[0]!), rule("keyword", C[1]!)]).keyword).toBe(C[1]);
+    expect(code([rule("constant.numeric", C[0]!), rule("constant", C[1]!)]).literal).toBe(C[0]);
+    // Unsupported selectors stay ignored, however plain they look.
+    expect(code([rule("string.regexp", C[0]!), rule("source.js string", C[1]!)]).string).toBe(C[0]);
   });
 
   it("reads a scope string, a comma list and a list alike", () => {
