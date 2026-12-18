@@ -289,8 +289,9 @@ async function attachNotes(drawn: Drawn) {
     status: "picked",
     files: [{ uri: NOTES_URI, name: "notes.txt", mimeType: "text/plain", bytes: NOTES.length }],
   };
-  await press(one(drawn, "attach"));
-  await choose("Files");
+  await act(async () =>
+    one(drawn, "attach").props.onChoose({ nativeEvent: { id: "attach:files", offer: 0 } }),
+  );
   await settle(() => all(drawn, "attached-file").length === 1);
 }
 const CHANGED = `${COMPOSER_WORDS.notSent}${COMPOSER_WORDS.changed}`;
@@ -1002,7 +1003,9 @@ describe('one row (conversation.md, section 15, "Phone")', () => {
       expect(box.minWidth + 2 * slop).toBeGreaterThanOrEqual(44);
       const label = word.findAll((node) => (node.type as unknown) === "Text")[0]!;
       expect(label.props).toMatchObject({ numberOfLines: 1, adjustsFontSizeToFit: true });
-      for (const id of ["attach", "stop", "send"]) {
+      // "+" is the system's menu button, its whole view the 44-point target.
+      expect(one(drawn, "attach").props.style.width).toBe(44);
+      for (const id of ["stop", "send"]) {
         const control = one(drawn, id);
         const round = control.props.style({ pressed: false });
         expect(round.width + 2 * (control.props.hitSlop as number), id).toBeGreaterThanOrEqual(44);

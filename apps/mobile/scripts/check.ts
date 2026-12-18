@@ -583,6 +583,7 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
             JAVA_HOME: javaHome,
             CLAWTRATE_IOS_MAESTRO: maestro,
             CLAWTRATE_IOS_DEVICE: device,
+            CLAWTRATE_IOS_HIERARCHY_PORT: String(await closedPort()),
             CLAWTRATE_IOS_FORM: form,
             CLAWTRATE_IOS_BUNDLE: BUNDLE_ID,
             CLAWTRATE_IOS_APP: APP_PATH,
