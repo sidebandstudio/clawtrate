@@ -112,24 +112,18 @@
   - group "Appearance to edit":
     - button "Light" [pressed]
     - button "Dark"
+  - radiogroup "Color controls":
+    - radio "Simple" [checked]
+    - radio "Advanced"
   - text: Background
   - textbox "Background color": "#ffffff"
   - code: "#ffffff"
-  - text: Sidebar
-  - textbox "Sidebar color": "#f6f6f5"
-  - code: "#f6f6f5"
   - text: Accent
   - textbox "Accent color": "#0a6e5c"
   - code: "#0a6e5c"
-  - text: Your messages
-  - textbox "Your messages color": "#0a6e5c"
-  - code: "#0a6e5c"
-  - text: Text
-  - textbox "Text color": "#111213"
-  - code: "#111213"
-  - text: Secondary
-  - textbox "Secondary color": "#29ddbd"
-  - code: "#29ddbd"
+  - paragraph: "Worked out from these:"
+  - text: Sidebar Cards and menus Text Muted text Your messages Border
+  - paragraph: 2 more colors are set in Advanced.
   - contentinfo:
     - paragraph:
       - text: Text stays readable.

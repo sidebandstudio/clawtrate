@@ -5,7 +5,7 @@ import { drawArt } from "./draw-art.ts";
 import { drawLandscape, landscape } from "./landscape.ts";
 import { framingOf, type Framing } from "./layout.ts";
 import { cachedBound, fills, rememberBound, sceneKey } from "./scene-cache.ts";
-import { themeTokens } from "./paint.ts";
+import { themeColors } from "./theme-overrides.ts";
 import { DEFAULT_THEME_ID, type Theme } from "./themes.ts";
 
 // A colour file or hand-edited palette without a scene stays plain. Studio
@@ -44,7 +44,7 @@ const defaults = {
 
 export function wallpaperColours(theme: Theme, mode: Mode) {
   if (theme.id === DEFAULT_THEME_ID) return defaults[mode];
-  const tokens = themeTokens(theme[mode], mode, "accent");
+  const tokens = themeColors(theme[mode], mode, "accent");
   return [
     "--bg-pane",
     "--bg-bubble",

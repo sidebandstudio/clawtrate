@@ -3,6 +3,9 @@
 // driver runs. The checks' side is read by a real Node run with the environment the checks get.
 import type * as ChildProcess from "node:child_process";
 import { EventEmitter } from "node:events";
+import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 const io = vi.hoisted(() => {
@@ -105,13 +108,14 @@ vi.mock("node:child_process", async (actual) => {
 });
 vi.mock("node:fs", () => ({
   existsSync: () => true,
+  mkdtempSync: (prefix: string) => `${prefix}check-pin`,
   readdirSync: () => [],
   readFileSync: () => {
     throw new Error("No earlier run");
   },
   writeFileSync: () => {},
   renameSync: () => {},
-  rmSync: () => {},
+  rmSync: vi.fn(),
 }));
 vi.mock("node:crypto", () => ({ randomBytes: () => Buffer.alloc(24, 0x45) }));
 vi.mock("node:net", () => ({
@@ -204,6 +208,35 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
     expect(logged).toHaveBeenCalledWith(
       "Time zone and locale, on the checks and the Simulator: UTC, en-US",
     );
+  });
+
+  it("#3443: give the driver's Java a temp folder of the run's own, removed once nothing uses it", async () => {
+    vi.stubEnv("MAESTRO_OPTS", "-Xmx2g");
+    const temp = join(tmpdir(), "clawtrate-maestro-check-pin");
+    const listing = (args: string[]) => args[0] === "-axww";
+    // Maestro's runner, left behind, still writes there for a while after the device's deletion.
+    let leftover = 2;
+    const original = io.execFileSync.getMockImplementation()!;
+    io.execFileSync.mockImplementation((command, args, options) =>
+      listing(args) && leftover-- > 0
+        ? `xcodebuild test-without-building -derivedDataPath ${temp}/output\n`
+        : original(command, args, options),
+    );
+    try {
+      expect(await main()).toBe(0);
+    } finally {
+      io.execFileSync.mockImplementation(original);
+    }
+    expect(io.spawn.mock.calls[0]![2].env).toMatchObject({
+      MAESTRO_OPTS: `-Xmx2g -Djava.io.tmpdir=${temp}`,
+      CLAWTRATE_IOS_MAESTRO_TEMP: temp,
+    });
+    const lists = io.execFileSync.mock.calls.flatMap(([, args], index) =>
+      listing(args) ? [io.execFileSync.mock.invocationCallOrder[index]!] : [],
+    );
+    const removed = vi.mocked(rmSync).mock.calls.findIndex(([path]) => path === temp);
+    expect(lists).toHaveLength(3);
+    expect(vi.mocked(rmSync).mock.invocationCallOrder[removed]).toBeGreaterThan(lists.at(-1)!);
   });
 
   it("are the device's from its boot, and every simctl the run makes carries the zone", async () => {

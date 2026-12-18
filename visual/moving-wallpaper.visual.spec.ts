@@ -13,6 +13,7 @@ import {
   escapeSettings,
   expect,
   openFixture,
+  NOW,
   OTTO_DISK,
   settingsPage,
   SIZES,
@@ -994,5 +995,126 @@ test.describe("moving wallpaper behaviour", () => {
     await expect(wall(page)).toHaveAttribute("data-motion-wallpaper", "video", READ);
     await expect(wall(page)).toHaveAttribute("data-playing", "true", READ);
     await plays(page);
+  });
+});
+
+test.describe("wallpaper ownership after a restart", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  const day = 24 * 60 * 60 * 1000;
+  const records = (page: Page) =>
+    page.evaluate(() => JSON.parse(localStorage.getItem("clawtrate.saved-themes") ?? "[]"));
+  const restart = async (page: Page, days: number) => {
+    await page.clock.setFixedTime(new Date(NOW.getTime() + days * day));
+    await page.reload();
+    await expect(page.locator(".app")).toBeVisible();
+  };
+
+  // Read the committed keys after the start-up sweep, including its grace markers.
+  const files = (page: Page) =>
+    page.evaluate(
+      () =>
+        new Promise<Record<string, IDBValidKey[]>>((resolve, reject) => {
+          const request = indexedDB.open("clawtrate.studio.pictures");
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => {
+            const db = request.result;
+            const names = ["pictures", "clips", "unused"];
+            const tx = db.transaction(names);
+            const keys = names.map((name) => [name, tx.objectStore(name).getAllKeys()] as const);
+            tx.oncomplete = () =>
+              resolve(Object.fromEntries(keys.map(([name, read]) => [name, read.result])));
+            tx.onabort = () => reject(tx.error);
+            db.close();
+          };
+        }),
+    );
+
+  for (const kind of [
+    "unknown key",
+    "damaged value",
+    "valid override",
+    "unreadable owner",
+    "owner with fallback settings",
+  ] as const) {
+    test(`#3438: a saved wallpaper keeps its still and clip across a day with ${kind}`, async ({
+      page,
+    }) => {
+      await install(page, "loop.webm");
+      const [saved] = await records(page);
+      const { id, wallpaper, wallpaperMotion } = saved;
+      const expected = { pictures: [wallpaper], clips: [wallpaperMotion], unused: [] };
+      await expect.poll(() => files(page)).toEqual(expected);
+      const tokens = {
+        "--border": "#11223344",
+        ...(kind === "unknown key"
+          ? { "--future": "#abcdef" }
+          : kind === "damaged value"
+            ? { "--text": "broken" }
+            : {}),
+      };
+      const unreadable = kind === "unreadable owner" || kind === "owner with fallback settings";
+      const record = { ...saved, dark: { ...saved.dark, tokens } };
+      if (unreadable) record.dark.text = "broken";
+      if (kind === "owner with fallback settings") {
+        delete record.wallpaper;
+        delete record.wallpaperMotion;
+      }
+      await page.evaluate(
+        ({ record, fallback }) => {
+          localStorage.setItem("clawtrate.saved-themes", JSON.stringify([record]));
+          if (!fallback) localStorage.removeItem("clawtrate.theme-settings");
+        },
+        { record, fallback: kind === "owner with fallback settings" },
+      );
+      await restart(page, 0);
+      const root = page.locator("html");
+      if (!unreadable) {
+        expect.soft(await root.getAttribute("data-palette")).toBe(id);
+        expect
+          .soft(
+            await root.evaluate((el) => getComputedStyle(el).getPropertyValue("--border").trim()),
+          )
+          .toBe("#11223344");
+      }
+      expect.soft(await files(page)).toEqual(expected);
+      await restart(page, 1);
+      expect(await files(page)).toEqual(expected);
+      if (unreadable) return;
+      await appearance(page);
+      const settings = settingsPage(page);
+      await expect(
+        settings.getByRole("button", { name: "Use My wallpaper", exact: true }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await settings.getByRole("radio", { name: "Neutral" }).click();
+      await expect(root).toHaveAttribute("data-bubbles", "neutral");
+      expect(await records(page)).toEqual([record]);
+      await settings.getByRole("button", { name: "Options for My wallpaper" }).click();
+      const downloading = page.waitForEvent("download");
+      await page.getByRole("menuitem", { name: "Export JSON" }).click();
+      const file = await downloading;
+      const text = await (await import("node:fs/promises")).readFile(await file.path(), "utf8");
+      expect(JSON.parse(text).colors.tokens).toEqual({ "--border": "#11223344" });
+      expect(JSON.parse(text).photo).toMatch(/^data:image\//);
+    });
+  }
+
+  test("#3438: deleting the owner releases both wallpaper files after the grace period", async ({
+    page,
+  }) => {
+    await install(page, "loop.webm");
+    const [{ wallpaper, wallpaperMotion }] = await records(page);
+    await appearance(page);
+    await page.getByRole("button", { name: "Options for My wallpaper" }).click();
+    await page.getByRole("menuitem", { name: "Delete theme" }).click();
+    await expect
+      .poll(() => files(page))
+      .toEqual({
+        pictures: [wallpaper],
+        clips: [wallpaperMotion],
+        unused: [wallpaper, wallpaperMotion].sort(),
+      });
+    await restart(page, 1);
+    await expect.poll(() => files(page)).toEqual({ pictures: [], clips: [], unused: [] });
   });
 });

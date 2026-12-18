@@ -12,8 +12,9 @@
 //   A safe representation of an ended retry is required before retries are offered to anyone.
 // Nothing else changes: not the record, not a real message's id, not a receipt, and not an
 // ordinary queued message.
+import { withQuotes } from "./turns/quotes.ts";
 import type { StoredEvent } from "./types.ts";
-import type { Turn } from "./wire/frames.ts";
+import type { Message, Turn } from "./wire/frames.ts";
 
 /** A turn as such a connection is sent it: a retry's own names its own id as its message. */
 export function olderTurn(turn: Turn): Turn {
@@ -46,11 +47,13 @@ export function olderTurns<T extends { turns: Turn[] }>(held: T): T {
 
 /**
  * What a connection's app understands, as it said (`connection.understands`): `retries`, a retry's
- * own turn as kept; `recovery`, what a restart did to a turn (`Turn.recovery`).
+ * own turn as kept; `recovery`, what a restart did to a turn (`Turn.recovery`); `quotes`, a
+ * message's passages (`Message.quotes`).
  */
 export interface View {
   retries: boolean;
   recovery: boolean;
+  quotes: boolean;
 }
 
 /**
@@ -73,17 +76,34 @@ function eventWithoutRecovery(event: StoredEvent): StoredEvent {
   return { ...event, payload: rest };
 }
 
+/**
+ * A message, or its `message.sent` payload, as an app that doesn't read quotes is sent it: such an
+ * app drops `quotes`, so its passages and comments come as text before its own words, as its bot
+ * is given them. A quote-only message is then not empty.
+ */
+function withoutQuotes<T extends { text?: unknown; quotes?: unknown }>(message: T): T {
+  if (message.quotes === undefined) return message;
+  const { quotes, ...rest } = message;
+  return { ...rest, text: withQuotes(String(message.text), quotes as Message["quotes"]) } as T;
+}
+
 /** An event as a connection with `view` is sent it. */
 export function viewEvent(event: StoredEvent, view: View): StoredEvent {
   const retried = view.retries ? event : olderEvent(event);
-  return view.recovery ? retried : eventWithoutRecovery(retried);
+  const recovered = view.recovery ? retried : eventWithoutRecovery(retried);
+  return view.quotes || recovered.kind !== "message.sent"
+    ? recovered
+    : { ...recovered, payload: withoutQuotes(recovered.payload) };
 }
 
 /** A snapshot or a page of history as a connection with `view` is sent it. */
-export function viewTurns<T extends { turns: Turn[] }>(held: T, view: View): T {
+export function viewHeld<T extends { turns: Turn[]; messages: Message[] }>(held: T, view: View): T {
   const retried = view.retries ? held : olderTurns(held);
-  if (view.recovery || !retried.turns.some((turn) => turn.recovery?.outcome === "unknown")) {
-    return retried;
+  const quoted = view.quotes
+    ? retried
+    : { ...retried, messages: retried.messages.map(withoutQuotes) };
+  if (view.recovery || !quoted.turns.some((turn) => turn.recovery?.outcome === "unknown")) {
+    return quoted;
   }
-  return { ...retried, turns: retried.turns.map(withoutRecovery) };
+  return { ...quoted, turns: quoted.turns.map(withoutRecovery) };
 }
