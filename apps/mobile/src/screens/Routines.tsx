@@ -507,6 +507,8 @@ function useRoutineToggle(
       (value, note) => {
         if (value !== null && value !== enabled) void Haptics.selectionAsync().catch(() => {});
         setChange({ enabled: value, note, drawn: target.drawn });
+        // SwiftUI text has no alert role, so the note is read out when it appears.
+        if (note) AccessibilityInfo.announceForAccessibilityWithOptions(note, { queue: true });
       },
       rereadBot,
       redact,
@@ -1064,10 +1066,15 @@ function Retry({
 }) {
   const { redact } = useRuntime();
   const quiet = notAvailable(thing, reason, plural);
+  const said = reason ? `${text} ${redact(reason)}` : text;
+  // SwiftUI text has no alert role, so the failure is read out when it appears.
+  useEffect(() => {
+    if (!quiet) AccessibilityInfo.announceForAccessibilityWithOptions(said, { queue: true });
+  }, [quiet, said]);
   if (quiet) return <Words color="text-muted">{quiet}</Words>;
   return (
     <>
-      <Words>{reason ? `${text} ${redact(reason)}` : text}</Words>
+      <Words>{said}</Words>
       <UIButton label="Try again" onPress={onPress} />
     </>
   );

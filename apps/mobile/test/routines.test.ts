@@ -14,6 +14,7 @@ import {
 } from "@clawtrate/core";
 import "./row-gestures.ts";
 import { createElement } from "react";
+import { AccessibilityInfo } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { NotAvailable } from "@clawtrate/engine-client";
@@ -805,6 +806,10 @@ it("F-252: Active sends a stamped pause, flips immediately, and a refusal puts i
   );
   expect(switchNode().props.isOn).toBe(true);
   expect(tree()).toContain(`Couldn't pause: The scheduler refused ${REDACTED}.`);
+  expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledWith(
+    `Couldn't pause: The scheduler refused ${REDACTED}.`,
+    { queue: true },
+  );
   expect(send).toHaveBeenCalledTimes(2);
 });
 
@@ -1014,6 +1019,10 @@ it("on a gateway, a failed read of the runs keeps its words and Try again", asyn
   await render(fixture(), active.id);
   expect(tree()).toContain("Couldn't load runs. Read failed.");
   expect(labels("Try again")).not.toHaveLength(0);
+  expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledWith(
+    "Couldn't load runs. Read failed.",
+    { queue: true },
+  );
 });
 
 it("#3369: All bots names each owner, sorts by next run and lets a row pause its routine", async () => {
