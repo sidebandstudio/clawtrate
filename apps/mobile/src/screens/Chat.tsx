@@ -303,7 +303,10 @@ function redactRow(
   return { ...row, text: redact(row.text) };
 }
 
-/** Within this distance of the end, new content is followed. */
+/**
+ * Within this distance of the end, a move the reader didn't make keeps following, as when the
+ * keyboard rises. A drag or its momentum stops following at a point away (#3402).
+ */
 const NEAR_END = 96;
 
 /** Within this distance of the top, the page before what is shown is read: the desktop's. */
@@ -1361,6 +1364,8 @@ export function Chat({
         : null;
   // The reader's drags: one after the move to the card was queued cancels it.
   const drags = useRef(0);
+  // While the reader's finger or its momentum moves the list.
+  const moving = useRef(false);
   useLayoutEffect(
     () => () => {
       if (!places || !drags.current) return;
@@ -2292,7 +2297,8 @@ export function Chat({
           recycleItems={false}
           initialScrollAtEnd={startAtEnd}
           maintainScrollAtEnd={!showingInfo && !holding && unseenAt === null && !restoring}
-          maintainScrollAtEndThreshold={viewHeight > 0 ? NEAR_END / viewHeight : 0}
+          // Not following, the list takes up the end again only where the chat does: at it.
+          maintainScrollAtEndThreshold={atEnd && viewHeight > 0 ? NEAR_END / viewHeight : 0}
           // A page can push the old viewport offscreen and replace its first stamp. The list
           // anchors by surviving keys, also when Raw or streaming output grows a row above
           // the reader. Row order matters here: layout callbacks can arrive out of order.
@@ -2388,10 +2394,16 @@ export function Chat({
             // Content that came in under a held event isn't followed, so the near-end
             // margin doesn't count there: the hold lasts until the reader is within a
             // point of the end. Otherwise leaving the margin ends the hold, though a
-            // scroll event from before expansion can still report the old end.
+            // scroll event from before expansion can still report the old end. The margin
+            // only keeps an end already followed, and never through the reader's own move.
             const end =
               (unseenAt === null || drags.current > unseenAt) &&
-              (unseenAt !== null || held?.newBelow ? left < 1 : left <= NEAR_END);
+              (left < 1 ||
+                (unseenAt === null &&
+                  !held?.newBelow &&
+                  atEnd &&
+                  !moving.current &&
+                  left <= NEAR_END));
             if (end && unseenAt !== null) setUnseenAt(null);
             if (held?.newBelow ? end : !end && held?.positioned) {
               openedEvent.current = null;
@@ -2417,8 +2429,18 @@ export function Chat({
             // A message opened from Search that hasn't been brought in yet stays where it is.
             cancelJump();
             drags.current += 1;
+            moving.current = true;
             // With Reduce Motion the ring stays until the reader scrolls.
             if (reduce) setRinged(null);
+          }}
+          onScrollEndDrag={() => {
+            moving.current = false;
+          }}
+          onMomentumScrollBegin={() => {
+            moving.current = true;
+          }}
+          onMomentumScrollEnd={() => {
+            moving.current = false;
           }}
           onLayout={({ nativeEvent }) => {
             const { height } = nativeEvent.layout;

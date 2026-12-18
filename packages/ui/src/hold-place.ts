@@ -191,7 +191,7 @@ export function useHoldPlace(
     // The correction's own scroll then reads as no move at all.
     const scrolled = () => {
       const top = followTop.current;
-      if (!(following.current && top !== null && element.scrollTop >= top - 1)) {
+      if (!(following.current && top !== null && top - element.scrollTop < 1)) {
         const before = element.scrollTop;
         // The end it followed moved with the rows: the reader's scroll is read against it there.
         if (restore(1) && top !== null) followTop.current = top + element.scrollTop - before;

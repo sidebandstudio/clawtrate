@@ -814,7 +814,7 @@ it("#3273: prepending gateway history keeps the same message keys", async () => 
   }
 });
 
-it("F-071: Jump to latest and following share the last 96 points above the keyboard", async () => {
+it("F-071: Jump to latest shows until the reader reaches the end above the keyboard, which then keeps following within 96 points", async () => {
   const { client } = await phone();
   try {
     const drawn = await draw(client);
@@ -834,10 +834,85 @@ it("F-071: Jump to latest and following share the last 96 points above the keybo
       at(403);
     });
     expect(transcript().props.keyboardLiftBehavior).toBe("never");
-    expect(transcript().props.maintainScrollAtEndThreshold).toBe(96 / 700);
+    expect(transcript().props.maintainScrollAtEndThreshold).toBe(0);
     expect(all(drawn, "jump-to-latest")).toHaveLength(1);
     await act(async () => at(404));
+    expect(all(drawn, "jump-to-latest")).toHaveLength(1);
+    await act(async () => at(500));
     expect(all(drawn, "jump-to-latest")).toHaveLength(0);
+    expect(transcript().props.keyboardLiftBehavior).toBe("always");
+    expect(transcript().props.maintainScrollAtEndThreshold).toBe(96 / 700);
+    // Followed, a move that isn't the reader's, such as the keyboard rising, keeps following.
+    await act(async () => at(404));
+    expect(all(drawn, "jump-to-latest")).toHaveLength(0);
+  } finally {
+    client.stop();
+  }
+});
+
+it("#3402: a drag up of a point or more stops following, however near the end; rounding and bounce don't", async () => {
+  const { client } = await phone();
+  try {
+    const drawn = await draw(client);
+    const transcript = () => one(drawn, "transcript");
+    const END = 200;
+    const at = (y: number, content = 900) =>
+      transcript().props.onScroll({
+        nativeEvent: {
+          contentOffset: { y },
+          contentSize: { height: content },
+          layoutMeasurement: { height: 700 },
+        },
+      });
+    const following = () => {
+      const view = transcript().props;
+      return (
+        view.keyboardLiftBehavior === "always" &&
+        view.maintainScrollAtEndThreshold === 96 / 700 &&
+        all(drawn, "jump-to-latest").length === 0
+      );
+    };
+    const drag = async (y: number, momentum?: number) => {
+      await act(async () => {
+        transcript().props.onScrollBeginDrag();
+        at(y);
+        transcript().props.onScrollEndDrag();
+      });
+      if (momentum === undefined) return;
+      await act(async () => {
+        transcript().props.onMomentumScrollBegin();
+        at(momentum);
+        transcript().props.onMomentumScrollEnd();
+      });
+    };
+    await act(async () => {
+      transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+      transcript().props.onContentSizeChange(390, 900);
+      at(END);
+    });
+    expect(following()).toBe(true);
+    for (const pt of [1, 12, 48, 95, 96, 97]) {
+      await drag(END - pt);
+      expect(following(), `dragged up ${pt} pt`).toBe(false);
+      // More of the reply comes in under the reader, and the keyboard moves the list: still not followed.
+      await act(async () => {
+        transcript().props.onContentSizeChange(390, 1009);
+        at(END - pt, 1009);
+      });
+      expect(following(), `dragged up ${pt} pt, then the reply grew`).toBe(false);
+      await act(async () => transcript().props.onContentSizeChange(390, 900));
+      await drag(END);
+      expect(following(), `dragged back to the end from ${pt} pt`).toBe(true);
+    }
+    // A fling's momentum is the reader's too.
+    await drag(END, END - 30);
+    expect(following()).toBe(false);
+    await drag(END);
+    // Rounding, and a bounce past the end and back, keep following.
+    await drag(END - 0.4);
+    expect(following()).toBe(true);
+    await drag(END + 40, END);
+    expect(following()).toBe(true);
   } finally {
     client.stop();
   }
