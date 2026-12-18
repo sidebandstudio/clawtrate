@@ -190,10 +190,17 @@ export function domElements(document: Document): ShownElements<Element> {
         element.parentElement &&
         style(element).listStylePosition === "outside"
       ) {
-        const { left, top } = element.getBoundingClientRect();
-        const width = parseFloat(style(element.parentElement).paddingLeft);
-        const height = parseFloat(style(element).lineHeight) || parseFloat(style(element).fontSize);
-        return clipped(element, { left: left - width, right: left, top, bottom: top + height });
+        const { left, right, top } = element.getBoundingClientRect();
+        const item = style(element);
+        const list = style(element.parentElement);
+        const rtl = item.direction === "rtl";
+        const width =
+          parseFloat(rtl ? list.paddingRight : list.paddingLeft) ||
+          parseFloat(rtl ? list.marginRight : list.marginLeft) ||
+          0;
+        const x = rtl ? right : left - width;
+        const height = parseFloat(item.lineHeight) || parseFloat(item.fontSize);
+        return clipped(element, { left: x, right: x + width, top, bottom: top + height });
       }
       // A filled field's value is drawn inside the field: its ring is the field.
       if (!hug || element instanceof view.SVGElement || filledField(element))
@@ -253,8 +260,13 @@ export function domElements(document: Document): ShownElements<Element> {
           return false;
         }
       }
-      if (pseudo === "marker")
-        return style(element).display === "list-item" && style(element).listStyleType !== "none";
+      if (pseudo === "marker") {
+        const item = style(element);
+        if (item.display !== "list-item") return false;
+        // Explicit content replaces the list style, including a suppressed or empty marker.
+        if (own.content === "normal") return item.listStyleType !== "none";
+        return own.content !== "none" && !/^"\s*"$/.test(own.content);
+      }
       if (pseudo === "first-line" || pseudo === "first-letter") return true;
       return own.content !== "none" && own.content !== "normal" && own.display !== "none";
     },

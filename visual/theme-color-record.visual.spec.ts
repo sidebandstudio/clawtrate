@@ -135,6 +135,39 @@ test.describe("the color record's reading of the page", () => {
     ),
   );
 
+  for (const [name, list, content, edge] of [
+    ["left-padded Markdown list", "padding-left:32px", "normal", "left"],
+    ["right-padded RTL list", "direction:rtl;padding-right:32px", "normal", "right"],
+    ["RTL list with unequal padding", "direction:rtl;padding:0 32px 0 8px", "normal", "right"],
+    ["margin-indented list", "margin-left:32px", "normal", "left"],
+    ["explicit marker without a list style", "padding-left:32px;list-style:none", '"X "', "left"],
+    ["suppressed decimal marker", "padding-left:32px", "none", null],
+    ["empty decimal marker", "padding-left:32px", '""', null],
+    ["blank decimal marker", "padding-left:32px", '" "', null],
+    ["unstyled list with a gutter", "padding-left:32px;list-style:none", "normal", null],
+    ["task list without bullets", "list-style:none", "normal", null],
+  ] as const) {
+    test(`#3457: ${name} reports only the visible marker gutter`, async ({ page }) => {
+      await page.setContent(`<style>
+        :root { --text-faint: red; }
+        ol { margin:0; padding:0; font: 20px/28px sans-serif; ${list} }
+        li::marker { color: var(--text-faint); content: ${content} }
+      </style><ol><li>First line<br>Second line</li></ol>`);
+      await withRecord(page);
+      const { block, box } = await usesOf(page.locator("li"), "--text-faint");
+      expect(box).toEqual(
+        edge
+          ? {
+              x: edge === "right" ? block.x + block.width : block.x - 32,
+              y: block.y,
+              width: 32,
+              height: 28,
+            }
+          : null,
+      );
+    });
+  }
+
   test("#3457: an outside list marker occupies the first line's gutter only while visible", async ({
     page,
   }) => {
