@@ -52,7 +52,7 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440")) {
         const panel = editor(page);
         const context = await point(page.getByTestId("task-context"));
         const choose = (name: string) =>
-          panel.getByRole("button", { name: "Show uses of " + name, exact: true });
+          panel.getByRole("button", { name: "Show where " + name + " is used", exact: true });
         const spotlight = async (state: string, name: string) => {
           await expect(choose(name)).toHaveAttribute("aria-pressed", "true");
           await expect(chip(page)).toContainText(name + " · ");
@@ -304,7 +304,7 @@ test("#3457: a name opens the spotlight without Inspect and minimizing clears it
   const panel = editor(page);
   const name = panel.getByRole("textbox", { name: "Theme name" });
   await name.fill("Lagoon");
-  await panel.getByRole("button", { name: "Show uses of Accent", exact: true }).click();
+  await panel.getByRole("button", { name: "Show where Accent is used", exact: true }).click();
   await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
   await expect(chip(page)).toHaveAttribute("data-token", "--accent");
   await page.keyboard.press("Escape");
@@ -312,7 +312,7 @@ test("#3457: a name opens the spotlight without Inspect and minimizing clears it
   await panel.getByRole("radio", { name: "Advanced" }).click();
   await panel.getByRole("button", { name: "Border opacity", exact: true }).click();
   await toggle(page).click();
-  await panel.getByRole("button", { name: "Show uses of Border", exact: true }).click();
+  await panel.getByRole("button", { name: "Show where Border is used", exact: true }).click();
   await expect(chip(page)).toHaveAttribute("data-token", "--border");
   const opacity = panel.getByRole("slider", { name: "Border opacity", exact: true });
   await page.keyboard.press("Escape");
@@ -394,7 +394,10 @@ for (const rate of [6, 30]) {
     await session.send("Emulation.setCPUThrottlingRate", { rate });
     try {
       await toggle(page).click();
-      const show = editor(page).getByRole("button", { name: "Show uses of Accent", exact: true });
+      const show = editor(page).getByRole("button", {
+        name: "Show where Accent is used",
+        exact: true,
+      });
       // Hold the transition as it is created. No race against how fast a frame draws.
       const halfway = await show.evaluate(async (button) => {
         (button as HTMLButtonElement).click();

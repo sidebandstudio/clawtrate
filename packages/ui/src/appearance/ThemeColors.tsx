@@ -78,7 +78,7 @@ export function ThemeColors({
     <button
       className="tc-show"
       type="button"
-      aria-label={"Show uses of " + row.name}
+      aria-label={"Show where " + row.name + " is used"}
       aria-pressed={selected === row}
       onClick={() => pick(row)}
     >
