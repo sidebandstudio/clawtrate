@@ -1,0 +1,95 @@
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import type { ComputerPreview } from "../computer.ts";
+
+// Only one question can be outstanding on a pipe. Stop on EOF, a late reply or an idle viewer.
+export function macPipe(binary: string, role: "full" | "mini" | "check") {
+  function begin() {
+    const child = spawn(binary, [role], {
+      stdio: ["pipe", "pipe", "ignore"],
+      env: { PATH: "/usr/bin:/bin" },
+    });
+    const lines = createInterface({ input: child.stdout });
+    let pending: ((result: string) => void) | undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    const stop = () => {
+      if (active?.stop !== stop) return;
+      active = undefined;
+      clearTimeout(timer);
+      lines.close();
+      child.stdin.destroy();
+      child.kill();
+      pending?.("failed");
+    };
+    child.once("error", stop);
+    child.once("close", stop);
+    child.stdin.on("error", stop);
+    lines.on("line", (line) => {
+      if (!pending || active?.stop !== stop) return;
+      const done = pending;
+      pending = undefined;
+      clearTimeout(timer);
+      timer = setTimeout(stop, 1400);
+      done(line);
+    });
+    return {
+      stop,
+      read(command: "?" | "a" | "r"): Promise<string> {
+        if (pending) return Promise.resolve("failed");
+        return new Promise((resolve) => {
+          pending = resolve;
+          clearTimeout(timer);
+          timer = setTimeout(stop, 4500);
+          child.stdin.write(command);
+        });
+      },
+    };
+  }
+  let active: ReturnType<typeof begin> | undefined;
+  return {
+    read(command: "?" | "a" | "r") {
+      return (active ??= begin()).read(command);
+    },
+    close() {
+      active?.stop();
+    },
+  };
+}
+
+function previewSize(binary: string, role: "mini" | "full") {
+  const pipe = macPipe(binary, role);
+  let pending: Promise<ComputerPreview> | undefined;
+  return {
+    read(): Promise<ComputerPreview> {
+      // Share the in-flight read across viewers. Keep no picture after it resolves.
+      if (pending) return pending;
+      const read = pipe.read("?").then((line): ComputerPreview => {
+        if (pending !== read) return { status: "failed" };
+        pending = undefined;
+        if (line.length < 3 * 1024 * 1024 && line.startsWith("/9j/"))
+          return { status: "frame", jpeg: line };
+        pipe.close();
+        if (line === "locked" || line === "display" || line === "recording")
+          return { status: line };
+        return { status: "failed" };
+      });
+      return (pending = read);
+    },
+    close() {
+      pending = undefined;
+      pipe.close();
+    },
+  };
+}
+
+export function screenPreview(binary: string) {
+  const large = previewSize(binary, "full");
+  const small = previewSize(binary, "mini");
+  return {
+    read: (full: boolean) => (full ? large : small).read(),
+    close() {
+      large.close();
+      small.close();
+    },
+  };
+}

@@ -434,17 +434,81 @@ export function annotatedDocx(rest = " Keep the crossing signs in place.") {
   );
 }
 
-/** A section's page: its size and margins in twentieths of a point, and how it starts. */
+/**
+ * A section's page: its size and margins in twentieths of a point, and how it starts; with
+ * `frames`, the references to its headers and footers (`framesFor`) and whether its first page
+ * has its own.
+ */
 export const sectPr = (
   width: number,
   height: number,
   margins: number | [number, number, number, number],
   type?: string,
+  frames: { refs?: string; titlePage?: boolean } = {},
 ) => {
   const [top, right, bottom, left] =
     typeof margins === "number" ? [margins, margins, margins, margins] : margins;
-  return `<w:sectPr>${type ? `<w:type w:val="${type}"/>` : ""}<w:pgSz w:w="${width}" w:h="${height}"${width > height ? ' w:orient="landscape"' : ""}/><w:pgMar w:top="${top}" w:right="${right}" w:bottom="${bottom}" w:left="${left}" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr>`;
+  return `<w:sectPr>${frames.refs ?? ""}${type ? `<w:type w:val="${type}"/>` : ""}<w:pgSz w:w="${width}" w:h="${height}"${width > height ? ' w:orient="landscape"' : ""}/><w:pgMar w:top="${top}" w:right="${right}" w:bottom="${bottom}" w:left="${left}" w:header="708" w:footer="708" w:gutter="0"/>${frames.titlePage ? "<w:titlePg/>" : ""}</w:sectPr>`;
 };
+
+/** A field as Word writes one, in runs: its code, then the result it stored, in `marks`. */
+export const field = (code: string, stored: string, marks: string[] = []) =>
+  `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${escapeXml(code)} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${run(stored, marks)}<w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+
+/** A field as a simple one: its code an attribute, around the result it stored. */
+export const simpleField = (code: string, stored: string) =>
+  `<w:fldSimple w:instr=" ${escapeXml(code)} ">${run(stored)}</w:fldSimple>`;
+
+/** A header or footer: which, the kind of page it is for, its paragraphs, and its pictures. */
+export type FramePart = {
+  kind: "header" | "footer";
+  type: "default" | "first" | "even";
+  body: string;
+  media?: Record<string, Uint8Array>;
+};
+
+/**
+ * The parts, relationships and section references of `parts`, for `docxFiles` and `sectPr`. Each
+ * part's pictures are its own, by `rPic1` and on in its own relationships; `evenAndOdd` adds the
+ * settings that give even pages their own.
+ */
+export function framesFor(parts: FramePart[], evenAndOdd = false) {
+  const rels: Array<[string, string, string, boolean?]> = [];
+  const extra: ZipFile[] = [];
+  let refs = "";
+  parts.forEach(({ kind, type, body, media = {} }, index) => {
+    const name = `${kind}${index + 1}.xml`;
+    const tag = kind === "header" ? "hdr" : "ftr";
+    rels.push([`rFrame${index + 1}`, `${REL_TYPE}/${kind}`, name]);
+    refs += `<w:${kind}Reference w:type="${type}" r:id="rFrame${index + 1}"/>`;
+    extra.push({
+      name: `word/${name}`,
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:${tag} ${W} ${R} ${DRAWING}>${body}</w:${tag}>`,
+    });
+    const pictures = Object.entries(media);
+    if (pictures.length)
+      extra.push(
+        {
+          name: `word/_rels/${name}.rels`,
+          data: `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="${PACKAGE_RELS}">${pictures
+            .map(
+              ([file], at) =>
+                `<Relationship Id="rPic${at + 1}" Type="${REL_TYPE}/image" Target="media/${file}"/>`,
+            )
+            .join("")}</Relationships>`,
+        },
+        ...pictures.map(([file, data]) => ({ name: `word/media/${file}`, data })),
+      );
+  });
+  if (evenAndOdd) {
+    rels.push(["rSettings", `${REL_TYPE}/settings`, "settings.xml"]);
+    extra.push({
+      name: "word/settings.xml",
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:settings ${W}><w:evenAndOddHeaders/></w:settings>`,
+    });
+  }
+  return { rels, extra, refs };
+}
 
 /** A styles part with the document's defaults and `styles` after them. */
 export const stylesWith = (defaults: string, styles: string) =>
@@ -602,7 +666,11 @@ export function layoutReportDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
  * Word saved does: inside the third paragraph, at the sixth's start, and inside the eighth.
  * Without, as a file a program wrote: one run of text with nowhere to break.
  */
-export function longEssayDocx(marks: boolean, deflate?: (bytes: Uint8Array) => Uint8Array) {
+export function longEssayDocx(
+  marks: boolean,
+  deflate?: (bytes: Uint8Array) => Uint8Array,
+  footer?: "course" | "count",
+) {
   const mark = marks ? "<w:lastRenderedPageBreak/>" : "";
   /** A run that starts on a new page, where Word last broke one. */
   const after = (text: string) => `<w:r>${mark}<w:t xml:space="preserve">${text}</w:t></w:r>`;
@@ -664,7 +732,250 @@ export function longEssayDocx(marks: boolean, deflate?: (bytes: Uint8Array) => U
       ),
     ),
   ].join("");
+  // With `footer`, a header of the writer's name and the page's number at its right, as an essay
+  // carries one, and a centred footer: the course's name, or "Page n of m" whose count the file
+  // stored as 1, as a program that never updates its fields leaves it.
+  const frames = framesFor(
+    footer
+      ? [
+          {
+            kind: "header",
+            type: "default",
+            body: para(run("Quill ") + field("PAGE", "1"), undefined, '<w:jc w:val="right"/>'),
+          },
+          {
+            kind: "footer",
+            type: "default",
+            body: para(
+              footer === "course"
+                ? run("Field Ecology 204 · Draft for review", ["i"])
+                : run("Page ") + field("PAGE", "1") + run(" of ") + field("NUMPAGES", "1"),
+              undefined,
+              '<w:jc w:val="center"/>',
+            ),
+          },
+        ]
+      : [],
+  );
   return zip(
-    docxFiles({ body, styles: essayStyles(), section: sectPr(12240, 15840, 1440), deflate }),
+    docxFiles({
+      body,
+      styles: essayStyles(),
+      section: sectPr(12240, 15840, 1440, undefined, { refs: frames.refs }),
+      rels: frames.rels,
+      extra: frames.extra,
+      deflate,
+    }),
+  );
+}
+
+/** A sans letter's styles: Calibri at 11 points, a little space after each paragraph. */
+const letterStyles = () =>
+  stylesWith(
+    '<w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/></w:rPr></w:rPrDefault>' +
+      '<w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault>',
+    '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="80"/></w:pPr><w:rPr><w:sz w:val="28"/></w:rPr></w:style>',
+  );
+
+const pageBreak = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+const centre = '<w:jc w:val="center"/>';
+const right = '<w:jc w:val="right"/>';
+
+/**
+ * A three-page letter whose first page is different (`w:titlePg`): a letterhead over it, in the
+ * Heading 1 style, and an address under it; on the pages after, a running head with the page's
+ * number and a footer of "Page n of m", the count a field of its own.
+ */
+export function letterDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
+  const frames = framesFor([
+    {
+      kind: "header",
+      type: "first",
+      body:
+        para(
+          run("Alder Creek Volunteers"),
+          "Heading1",
+          `${centre}<w:spacing w:before="0" w:after="0"/>`,
+        ) +
+        para(
+          '<w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">Mill Lane Field Station · Alder Creek</w:t></w:r>',
+          undefined,
+          centre,
+        ),
+    },
+    {
+      kind: "footer",
+      type: "first",
+      body: para(
+        '<w:r><w:rPr><w:sz w:val="16"/></w:rPr><w:t xml:space="preserve">A volunteer group of the Alder Creek watershed · alder-creek.example</w:t></w:r>',
+        undefined,
+        centre,
+      ),
+    },
+    {
+      kind: "header",
+      type: "default",
+      body: para(run("Autumn survey letter, page ") + field("PAGE", "2"), undefined, right),
+    },
+    {
+      kind: "footer",
+      type: "default",
+      body: para(
+        run("Page ") + field("PAGE", "2") + run(" of ") + field("NUMPAGES", "3"),
+        undefined,
+        centre,
+      ),
+    },
+  ]);
+  const body = [
+    para(run("3 December 2026")),
+    para(run("To every member of the survey crew,")),
+    para(
+      run(
+        "Thank you for a good summer on the creek. Between June and September you took two hundred and twelve readings at the three sites, labelled every bottle at the bank, and kept the day sheets dry through two storms. This letter sets out what the autumn survey asks of you, when it runs, and what to bring.",
+      ),
+    ),
+    para(
+      run(
+        "The autumn survey repeats the summer's readings at the footbridge, the orchard bend and the culvert, and adds a fourth site where the storm drain joins the creek below the ridge road. The road crew has agreed to show us where the drain begins.",
+      ),
+    ),
+    pageBreak,
+    para(run("When it runs"), "Heading1"),
+    para(
+      run(
+        "The survey runs over the first two weekends of October. Each crew takes one morning at one site and reads it at nine, as in the summer, so that the two seasons can be compared reading by reading.",
+      ),
+    ),
+    para(
+      run(
+        "If a storm of more than ten millimetres comes during the week before, the culvert crew reads its site again on the Monday after. A message goes round the evening before if that is needed.",
+      ),
+    ),
+    para(run("What to bring"), "Heading1"),
+    para(
+      run(
+        "Waders, gloves, a flask of water, the clipboard from the field station and a pencil, not a pen. Bottles, labels and the probe are in the station's cold store, in the crate marked for your site.",
+      ),
+    ),
+    pageBreak,
+    para(run("After the survey"), "Heading1"),
+    para(
+      run(
+        "Bring the samples back to the station the same morning and leave the day sheet in the tray by the freezer. The results go out with the winter letter, with the summer's beside them.",
+      ),
+    ),
+    para(run("With thanks from the survey leads,")),
+    para(run("The Alder Creek Volunteers")),
+  ].join("");
+  return zip(
+    docxFiles({
+      body,
+      styles: letterStyles(),
+      section: sectPr(12240, 15840, 1440, undefined, { refs: frames.refs, titlePage: true }),
+      rels: frames.rels,
+      extra: frames.extra,
+      deflate,
+    }),
+  );
+}
+
+/**
+ * A four-page walking guide, set as a booklet on half-letter pages, whose even pages have their
+ * own header and footer (`w:evenAndOddHeaders`): the guide's name and the page's number at the
+ * outer edge of each odd page, the edition and the number at the outer edge of each even one.
+ */
+export function bookletDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
+  const frames = framesFor(
+    [
+      {
+        kind: "header",
+        type: "default",
+        body: para(run("Ridge Loop: A Walker's Guide", ["i"]), undefined, right),
+      },
+      {
+        kind: "header",
+        type: "even",
+        body: para(run("Spring 2027 edition", ["i"])),
+      },
+      { kind: "footer", type: "default", body: para(simpleField("PAGE", "1"), undefined, right) },
+      { kind: "footer", type: "even", body: para(simpleField("PAGE", "2")) },
+    ],
+    true,
+  );
+  const chapter = (title: string, text: string) => para(run(title), "Heading1") + para(run(text));
+  const body = [
+    chapter(
+      "Before you set out",
+      "The loop is eleven kilometres and climbs four hundred metres. Allow five hours with stops. The car park at the mill fills by nine on a fine Saturday; the bus from town stops at the lane end on the hour.",
+    ),
+    pageBreak,
+    chapter(
+      "The climb",
+      "From the mill, the path follows the creek upstream through alder and hazel, crosses at the footbridge and turns up the spur by a line of old walls. The steepest part is the last half kilometre below the first outcrop.",
+    ),
+    pageBreak,
+    chapter(
+      "The ridge",
+      "On top the path is broad and easy, with the valley on one side and the moor on the other. In mist, keep the wall on your left: it runs all the way to the cairn where the descent begins.",
+    ),
+    pageBreak,
+    chapter(
+      "Coming down",
+      "From the cairn, the path drops through bracken to the fern gully and its bridge, then follows the old cart track back to the mill. The bridge has two new boards since the spring storms.",
+    ),
+  ].join("");
+  return zip(
+    docxFiles({
+      body,
+      styles: letterStyles(),
+      section: sectPr(7920, 12240, 1080, undefined, { refs: frames.refs }),
+      rels: frames.rels,
+      extra: frames.extra,
+      deflate,
+    }),
+  );
+}
+
+/**
+ * A one-page crew notice with the crew's mark in its header, the page's number in its footer, and
+ * a text box in its body, which the preview doesn't draw.
+ */
+export function noticeDocx(logoPng: Uint8Array, deflate?: (bytes: Uint8Array) => Uint8Array) {
+  const frames = framesFor([
+    {
+      kind: "header",
+      type: "default",
+      body: para(
+        picture("rPic1", "The crew's mark", 24, 24) + run("  North Ridge Trail Crew", ["b"]),
+      ),
+      media: { "mark.png": logoPng },
+    },
+    {
+      kind: "footer",
+      type: "default",
+      body: para(run("Notice ") + field("PAGE", "1"), undefined, centre),
+    },
+  ]);
+  const body = [
+    para(run("Work day on the ridge path"), "Heading1"),
+    para(
+      run(
+        "The crew meets at the lake car park at half past seven on Saturday 14 June to clear the ridge path of the winter's fallen branches and reset the steps below the cairn.",
+      ),
+    ),
+    '<w:p><w:r><w:drawing><wp:anchor><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:txbx><w:txbxContent><w:p><w:r><w:t>Call the crew lead if it rains.</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>',
+    para(run("Bring gloves, water and a packed lunch. Tools are at the car park.")),
+  ].join("");
+  return zip(
+    docxFiles({
+      body,
+      styles: letterStyles(),
+      section: sectPr(12240, 15840, 1440, undefined, { refs: frames.refs }),
+      rels: frames.rels,
+      extra: frames.extra,
+      deflate,
+    }),
   );
 }

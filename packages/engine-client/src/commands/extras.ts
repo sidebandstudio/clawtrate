@@ -39,13 +39,61 @@ export const EXTRA_COMMANDS = {
     const result = await client.call("computer.view", {
       taskId: mine(command.key),
       full: command.full,
+      ...(command.view && { view: command.view }),
     });
     heldToHello(client, command.stamp);
     return result as MacView;
   },
-  async controlMac(command, { client }) {
+  async controlMac(command, viewer) {
+    const { client, mine } = viewer;
+    const { remote } = command;
+    const ask = async (take: boolean) => {
+      heldToHello(client, command.stamp);
+      const result = await client.call("computer.control", {
+        take,
+        ...(remote && { taskId: remote.key, view: remote.view }),
+      });
+      heldToHello(client, command.stamp);
+      return result === true;
+    };
+    if (!remote) return ask(command.take);
+    if (!command.take) {
+      // The task may already be closed. A release can only end this connection's own view.
+      if (viewer.mac?.view === remote.view && viewer.mac.key === remote.key) delete viewer.mac;
+      return ask(false);
+    }
+    mine(remote.key);
     heldToHello(client, command.stamp);
-    const result = await client.call("computer.control", { take: command.take });
+    const current = {
+      ...remote,
+      leave() {
+        if (viewer.mac !== current) return;
+        delete viewer.mac;
+        void ask(false).catch(() => {});
+      },
+    };
+    // Register before Take control can race closing a window, including while a bot action ends.
+    const previous = viewer.mac;
+    viewer.mac = current;
+    let held = false;
+    try {
+      held = await ask(true);
+      return held;
+    } finally {
+      if (!held && viewer.mac === current) {
+        if (previous) viewer.mac = previous;
+        else delete viewer.mac;
+      }
+    }
+  },
+  async inputMac(command, { client, mine }) {
+    heldToHello(client, command.stamp);
+    const result = await client.call("computer.input", {
+      taskId: mine(command.remote.key),
+      view: command.remote.view,
+      frameId: command.frameId,
+      input: command.input,
+    });
     heldToHello(client, command.stamp);
     return result === true;
   },
