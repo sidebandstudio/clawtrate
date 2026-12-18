@@ -3,19 +3,9 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { haptic } from "../../haptics.ts";
 import { CloseIcon, PictureIcon } from "../../icons.tsx";
-import { fitReferences, preview, readPicture, UNREADABLE, type Reference } from "./picture.ts";
-import { readMoving, type MovingRead } from "../moving-read.ts";
-
-/** A moving wallpaper as a reference: its still frame for the preview, its loop to install. */
-async function movingReference(read: MovingRead): Promise<Reference> {
-  const bytes = Uint8Array.from(atob(read.poster.slice(read.poster.indexOf(",") + 1)), (char) =>
-    char.charCodeAt(0),
-  );
-  const small = await readPicture(new Blob([bytes], { type: "image/png" }), (picture) =>
-    preview(picture, 960 * 1024),
-  );
-  return { preview: small, wire: small, wallpaper: read.poster, moving: read };
-}
+import { fitReferences, UNREADABLE, type Reference } from "./picture.ts";
+import { readMoving } from "../moving-read.ts";
+import { checkReferenceCount, movingReference, unsupportedWith } from "./moving-reference.ts";
 import type { ThemeDesignerHost } from "./host.ts";
 import type { DesignerSession, DesignerState } from "./session.ts";
 
@@ -39,7 +29,8 @@ export function useReferences(
   const busy = reading || studio.asking;
   const to = studio.sendingTo ?? recipient;
   const many = photos.length > 1;
-  const unsupported = photos.length > 0 && !to;
+  // A moving wallpaper is never sent: only pictures that would be count against a text-only model.
+  const unsupported = unsupportedWith(photos, to);
   // Only moving wallpapers attached: nothing of them is shared.
   const local = photos.length > 0 && photos.every((photo) => photo.moving);
 
@@ -78,6 +69,9 @@ export function useReferences(
   function update(files: File[], remove?: number) {
     setSaved(undefined);
     return prepare(async (active) => {
+      const kept = photos.filter((_, i) => i !== remove);
+      // Past the four references, nothing is read: the limit comes before any decoding.
+      checkReferenceCount(kept.length, files.length);
       // A moving file (#3353) is read as its loop, within its limits; every other is a picture.
       const moving: Reference[] = [];
       const stills: File[] = [];
@@ -86,10 +80,7 @@ export function useReferences(
         if (read) moving.push(await movingReference(read));
         else stills.push(file);
       }
-      const references = await fitReferences(
-        [...photos.filter((_, i) => i !== remove), ...moving],
-        stills,
-      );
+      const references = await fitReferences([...kept, ...moving], stills);
       if (!active()) return;
       session.attach(references);
       // A step for each batch of pictures taken in, one of several removed included; the last one

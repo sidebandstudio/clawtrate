@@ -136,7 +136,9 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
 if (params.has("hold")) bridge.hold();
 // The theme designer's subscriptions and answers (`designer=on`): no other scene has them.
 const designer =
-  params.get("designer") === "on" ? withThemeDesigner(bridge, params.get("illustration")) : null;
+  params.get("designer") === "on"
+    ? withThemeDesigner(bridge, params.get("illustration"), params.get("designerimages") !== "off")
+    : null;
 // A Beta build numbered with three numbers runs that number, as its host says.
 if (params.get("buildTrack") === "nightly" && params.get("short") === "1")
   bridge.info = { ...bridge.info, version: FIXTURE_SHORT_BETA, runningTrack: "nightly" };

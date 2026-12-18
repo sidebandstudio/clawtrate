@@ -276,6 +276,31 @@ test.describe("moving wallpaper refusals dark 1440", () => {
 test.describe("moving wallpaper behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
 
+  test("#3353: words with a local video attached send to a model that takes no pictures", async ({
+    page,
+  }) => {
+    // Claude Code's model here takes words only.
+    await openFixture(page, `${scene}&designerimages=off`);
+    await attach(page, "loop.webm");
+    const card = page.getByRole("region", { name: "Studio", exact: true });
+    await expect(card.getByText("Wallpaper preview", { exact: true })).toBeVisible(READ);
+    const send = card.getByRole("button", { name: /Apply and save theme|Create and save/ });
+    const words = "midnight blue with soft gold accents";
+    await card.getByRole("textbox", { name: "Describe a theme" }).fill(words);
+    // The video is never sent, so nothing stands in the way of the words.
+    await expect(card.getByText(/can’t receive image references/)).toHaveCount(0);
+    await expect(send).toBeEnabled();
+    await send.click();
+    await expect(card.getByRole("button", { name: "Stop creating theme" })).toBeVisible();
+    const request = await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateDesigner: { request(): unknown } }
+      ).clawtrateDesigner.request(),
+    );
+    expect(request).toMatchObject({ type: "askAgent", prompt: words });
+    expect(request).not.toHaveProperty("images");
+  });
+
   for (const rate of [6, 30])
     test(`#3353: a video holds while Settings covers the chat, in a hidden window and under less motion, more contrast or Motion Off, and plays again after, at ${rate}x`, async ({
       page,

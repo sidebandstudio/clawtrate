@@ -1,6 +1,13 @@
 // A person's own moving wallpaper (#3353): what kind a file is from its bytes, the limits and the
 // line for each refusal, the frames a loop is checked on and its still frame, when motion is
 // allowed, the record that keeps it, and the file an export writes. Every byte here is made up.
+import {
+  checkReferenceCount,
+  posterBlob,
+  unsupportedWith,
+} from "../src/appearance/designer/moving-reference.ts";
+import { LIMIT_LINE } from "../src/appearance/designer/picture.ts";
+import type { MovingRead } from "../src/appearance/moving-read.ts";
 import { describe, expect, it } from "vitest";
 import { ART_CONTRAST } from "../src/appearance/art-contrast.ts";
 import { DEFAULT_LAYOUT, pictureUrl } from "../src/appearance/layout.ts";
@@ -219,5 +226,38 @@ describe("#3353: the record and the export", () => {
     expect(text).not.toContain(CLIP);
     expect(text).not.toContain("wallpaperMotion");
     expect(MOVING_LINES.exported).toBe("Its wallpaper is saved as a still frame.");
+  });
+});
+
+describe("#3353: a moving wallpaper among Studio's references", () => {
+  const moving = { preview: "", wire: "", wallpaper: "", moving: {} as MovingRead };
+  const still = { preview: "", wire: "" };
+
+  it("#3353: reads a still frame as the type it really is, a detailed one's JPEG included", async () => {
+    const png = posterBlob("data:image/png;base64,iVBORw0KGgo=");
+    expect(png.type).toBe("image/png");
+    expect([...new Uint8Array(await png.arrayBuffer())].slice(0, 4)).toEqual([
+      0x89, 0x50, 0x4e, 0x47,
+    ]);
+    const jpeg = posterBlob("data:image/jpeg;base64,/9j/4AAQ");
+    expect(jpeg.type).toBe("image/jpeg");
+    expect([...new Uint8Array(await jpeg.arrayBuffer())].slice(0, 3)).toEqual([0xff, 0xd8, 0xff]);
+  });
+
+  it("#3353: never counts a moving wallpaper against a model that takes no pictures", () => {
+    expect(unsupportedWith([moving], undefined)).toBe(false);
+    expect(unsupportedWith([moving, moving], undefined)).toBe(false);
+    expect(unsupportedWith([moving, still], undefined)).toBe(true);
+    expect(unsupportedWith([still], "Claude Code")).toBe(false);
+    expect(unsupportedWith([], undefined)).toBe(false);
+  });
+
+  it("#3353: refuses past four references before any file is read", () => {
+    expect(() => checkReferenceCount(3, 1)).not.toThrow();
+    expect(() => checkReferenceCount(0, 4)).not.toThrow();
+    expect(() => checkReferenceCount(3, 2)).toThrow(
+      "Use up to four pictures. Remove one to add another.",
+    );
+    expect(() => checkReferenceCount(0, 5)).toThrow(LIMIT_LINE);
   });
 });
