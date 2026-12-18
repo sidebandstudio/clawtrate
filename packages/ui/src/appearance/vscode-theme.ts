@@ -105,7 +105,7 @@ const TOKEN_SOURCES: ReadonlyArray<readonly [TokenName, readonly string[]]> = [
   ["--chart-6", ["charts.red"]],
 ];
 
-/** Each code group's scope families, in the order they are tried. */
+/** Each code group's scope families. */
 const CODE_FAMILIES: ReadonlyArray<readonly [CodeGroup, readonly string[]]> = [
   ["comment", ["comment", "punctuation.definition.comment", "markup.quote"]],
   ["keyword", ["keyword", "storage", "support.function", "meta"]],
@@ -355,20 +355,20 @@ function familiesOf(scope: string): Array<[string, number]> {
   );
 }
 
-/** Each code group's color: the first of its families any rule gives, best match, last on a tie. */
+/**
+ * Each code group's color: the rule that best matches any of the group's families, all of them
+ * weighed together, and the last rule on a tie. The order of the families decides nothing.
+ */
 function codeColours(rules: readonly Rule[]): CodeColors {
   const found: CodeColors = {};
   for (const [group, families] of CODE_FAMILIES) {
-    for (const family of families) {
-      let best: { score: number; color: string } | undefined;
-      for (const rule of rules) {
-        const score = rule.families.get(family);
-        if (rule.foreground && score !== undefined && (!best || score >= best.score))
-          best = { score, color: rule.foreground };
-      }
-      if (best) {
-        found[group] = best.color;
-        break;
+    let best = -Infinity;
+    for (const rule of rules) {
+      if (!rule.foreground) continue;
+      const score = Math.max(...families.map((family) => rule.families.get(family) ?? -Infinity));
+      if (score > -Infinity && score >= best) {
+        best = score;
+        found[group] = rule.foreground;
       }
     }
   }
