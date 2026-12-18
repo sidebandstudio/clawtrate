@@ -1964,6 +1964,9 @@ export function Conversation({
     const opener = findOpener.current;
     findOpener.current = null;
     requestAnimationFrame(() => {
+      // Focus that moved on meanwhile (into the file reader, say) stays where it went (#3433).
+      const now = document.activeElement;
+      if (now !== null && now !== document.body) return;
       if (opener?.isConnected && opener !== document.body) opener.focus();
       else sectionRef.current?.querySelector<HTMLElement>(".transcript")?.focus();
     });
