@@ -661,22 +661,30 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     e.commit("computer.permission", { botId: "ada", on: true });
     const { taskId, token } = await e.working();
     const a = await e.client(token);
-    const here = await owner(e.server.port);
-    here.send({ t: "call", kind: "device.code.create", id: "pair", payload: {} });
-    const { code } = (await here.next()).value as { code: string };
-    const desk = await connect(e.server.port);
-    desk.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Desk" } });
-    expect(await desk.next()).toMatchObject({ t: "welcome", macComputer: true });
-    const fromView = async (kind: string, fields: Frame) => {
-      const id = randomUUID();
-      desk.send({ t: "call", id, kind, payload: { taskId, view: "window", ...fields } });
-      const answer = await desk.next();
-      expect(answer).toMatchObject({ t: "answer", id, ok: true });
-      return answer.value;
+    const pair = async (name: string) => {
+      const here = await owner(e.server.port);
+      here.send({ t: "call", kind: "device.code.create", id: "pair", payload: {} });
+      const { code } = (await here.next()).value as { code: string };
+      const desk = await connect(e.server.port);
+      desk.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name } });
+      expect(await desk.next()).toMatchObject({ t: "welcome", macComputer: true });
+      const call = async (kind: string, fields: Frame) => {
+        const id = randomUUID();
+        desk.send({ t: "call", id, kind, payload: { taskId, view: "window", ...fields } });
+        const answer = await desk.next();
+        expect(answer).toMatchObject({ t: "answer", id, ok: true });
+        return answer.value;
+      };
+      return { call, socket: desk.socket };
     };
+    const { call: fromView, socket: first } = await pair("Desk");
+    const { call: secondView, socket: second } = await pair("Office");
     await fromView("computer.view", { full: true });
     expect(await fromView("computer.control", { take: true })).toBe(true);
-    const pending = a.call("computer", { action: "key", keys: "enter" });
+    let resumed = false;
+    const pending = a.call("computer", { action: "key", keys: "enter" }).finally(() => {
+      resumed = true;
+    });
     await vi.waitFor(async () => {
       expect(await fromView("computer.view", { full: true })).toMatchObject({
         control: true,
@@ -692,7 +700,24 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     ).toBe(true);
     expect(person).toHaveBeenCalledTimes(2);
     expect(bot).not.toHaveBeenCalled();
-    desk.socket.terminate();
+    expect(await secondView("computer.view", { full: true })).toMatchObject({ occupied: true });
+    expect(await secondView("computer.control", { take: true })).toBe(true);
+    expect(await fromView("computer.view", { full: true })).toMatchObject({
+      occupied: true,
+      taken: true,
+      control: true,
+    });
+    first.terminate();
+    const screen = (await secondView("computer.view", { full: true })) as { frameId: string };
+    expect(
+      await secondView("computer.input", {
+        frameId: screen.frameId,
+        input: { action: "click", x: 0.2, y: 0.2 },
+      }),
+    ).toBe(true);
+    expect(resumed).toBe(false);
+    expect(bot).not.toHaveBeenCalled();
+    second.terminate();
     expect(await pending).toMatchObject({
       error: true,
       text: expect.stringContaining("fresh screenshot"),

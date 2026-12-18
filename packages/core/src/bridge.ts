@@ -238,10 +238,13 @@ import {
 export type MacView = {
   working: boolean;
   control: boolean;
-  /** Another view holds control. This viewer can only watch. */
+  /** Another view holds control. This viewer can take it with a new press. */
   occupied?: true;
+  /** This particular view lost control to another device. */
+  taken?: true;
   /** Only a full frame on the controlling view can carry input. */
   frameId?: string;
+  validForMs?: number;
 } & ({ status: "frame"; jpeg: string } | { status: "locked" | "display" | "recording" | "failed" });
 
 type MacPoint = { x: number; y: number };

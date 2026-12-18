@@ -57,20 +57,28 @@ async function computer(page: Page) {
     const jpeg = screen.toDataURL("image/jpeg").split(",")[1];
     const invoke = fixture.invoke.bind(fixture);
     let control = false;
+    let taken = false;
     let number = 0;
     fixture.invoke = async (command) => {
       if (command.type === "viewMac") {
         const occupied = document.body.hasAttribute("data-other-view");
+        if (control && occupied) {
+          control = false;
+          taken = true;
+        }
+        const frameId = String(++number);
+        document.body.dataset.macFrame = frameId;
         return {
           status: "frame",
           working: true,
           control: control || occupied,
           jpeg,
           occupied,
+          taken,
           ...(control &&
             command.full &&
             command.view &&
-            !occupied && { frameId: String(++number) }),
+            !occupied && { frameId, validForMs: 1200 }),
         };
       }
       if (command.type === "inputMac") {
@@ -79,6 +87,10 @@ async function computer(page: Page) {
       }
       if (command.type === "controlMac") {
         fixture.sent.push(command);
+        if (command.take) {
+          document.body.removeAttribute("data-other-view");
+          taken = false;
+        }
         control = command.take;
         return control;
       }
@@ -193,10 +205,55 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
       await open.click();
       await expect(watch).toHaveAttribute("aria-pressed", "true");
       await page.evaluate(() => document.body.setAttribute("data-other-view", ""));
-      await expect(take).toBeDisabled();
+      await expect(
+        page.getByRole("button", { name: "Open Studio Mac, Paused", includeHidden: true }),
+      ).toHaveCount(1);
+      await expect(take).toBeEnabled();
       await expect(watch).toHaveAttribute("aria-pressed", "true");
       await expect(panel.getByRole("img")).not.toHaveAttribute("tabindex", "0");
       await picture(panel, `mac-paired-occupied-dark-${size.name}.png`);
+      await take.click();
+      await expect(pictureArea).toBeFocused();
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.evaluate(() => document.body.setAttribute("data-other-view", ""));
+      await expect(panel.getByRole("alert")).toHaveText("Another device took control.");
+      await expect(watch).toHaveAttribute("aria-pressed", "true");
+      await expect(take).toBeEnabled();
+      await picture(panel, `mac-paired-taken-dark-${size.name}.png`);
+      await take.press("Enter");
+      await expect(pictureArea).toBeFocused();
+      await expect(panel.getByRole("alert")).toHaveCount(0);
+      await page.mouse.up();
+      expect(await inputs(page)).toHaveLength(6);
+    });
+    test("#3348: two clicks across refreshed frames send two clicks and an expired press sends none", async ({
+      page,
+    }) => {
+      await computer(page);
+      await pairedMac(page);
+      await page.getByRole("button", { name: "Open Studio Mac, Working" }).click();
+      const panel = page.getByRole("dialog", { name: "Studio Mac", exact: true });
+      const image = panel.getByRole("img");
+      await panel.getByRole("button", { name: "Take control" }).click();
+      await expect(image).toBeFocused();
+      const current = () => page.evaluate(() => document.body.dataset.macFrame);
+      const first = await current();
+      await image.click();
+      await expect.poll(current).not.toBe(first);
+      await image.click();
+      await expect
+        .poll(() => inputs(page))
+        .toMatchObject([{ action: "click" }, { action: "click" }]);
+      const before = await current();
+      await page.mouse.down();
+      await page.evaluate(() => {
+        const now = performance.now.bind(performance);
+        performance.now = () => now() + 2000;
+      });
+      await expect.poll(current).not.toBe(before);
+      await page.mouse.up();
+      expect(await inputs(page)).toHaveLength(2);
     });
     test("#3348: only an invited manager sees the engine Mac and its live view", async ({
       page,

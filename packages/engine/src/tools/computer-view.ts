@@ -14,13 +14,14 @@ type View = { taskId: string; view: string };
 type Frame = { id: string; until: number };
 type Remote = View & {
   socket: AbortSignal;
+  stop: AbortController;
   session: ComputerSession;
   size?: { width: number; height: number };
   busy: boolean;
   inputs: number;
   frames: Frame[];
 };
-type Hold = { stop: AbortController; remote?: Remote; ready: boolean };
+type Hold = { stop: AbortController; remote?: Remote; ready: boolean; transferring: boolean };
 const matches = (which: View, payload: Payload) =>
   which.taskId === payload.taskId && which.view === payload.view;
 
@@ -32,15 +33,21 @@ export function computerView(
   let held: Hold | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const live = new WeakMap<AbortSignal, View & { until: number }>();
+  const displaced = new WeakMap<AbortSignal, View>();
+
+  function retire(remote: Remote) {
+    remote.socket.removeEventListener("abort", release);
+    remote.stop.abort();
+    remote.session.close();
+  }
 
   function release() {
     const last = held;
     held = undefined;
     clearTimeout(timer);
     if (!last) return;
-    last.remote?.socket.removeEventListener("abort", release);
+    if (last.remote) retire(last.remote);
     last.stop.abort();
-    last.remote?.session.close();
   }
   function renew() {
     clearTimeout(timer);
@@ -62,12 +69,22 @@ export function computerView(
       const paired = caller?.deviceId !== undefined;
       if (held) {
         const remote = held.remote;
-        if (remote ? remote.socket !== socket || !matches(remote, payload) : paired) return refused;
-        if (!take) release();
-        return { value: take && held?.ready === true };
+        const same = remote ? remote.socket === socket && matches(remote, payload) : !paired;
+        if (same) {
+          if (!take) release();
+          return { value: take && held?.ready === true };
+        }
+        // Only another live paired view can replace a paired holder. A late handback from
+        // the previous device cannot release the new one, or override a pause on the Mac.
+        if (!remote || !paired || !take) return refused;
       }
       if (!take) return { value: false };
-      const hold: Hold = { stop: new AbortController(), ready: false };
+      // The bot waits on this same signal throughout a transfer, including driver startup.
+      const hold: Hold = {
+        stop: held?.stop ?? new AbortController(),
+        ready: false,
+        transferring: !!held,
+      };
       if (paired) {
         const last = live.get(socket);
         if (
@@ -83,6 +100,7 @@ export function computerView(
         live.delete(socket);
         hold.remote = {
           socket,
+          stop: new AbortController(),
           taskId,
           view,
           session: host.controller(),
@@ -90,6 +108,12 @@ export function computerView(
           inputs: 0,
           frames: [],
         };
+        if (held?.remote) {
+          const previous = held.remote;
+          displaced.set(previous.socket, { taskId: previous.taskId, view: previous.view });
+          retire(previous);
+        }
+        displaced.delete(socket);
         socket.addEventListener("abort", release, { once: true });
         renew();
       }
@@ -103,7 +127,7 @@ export function computerView(
           // use the live display stream so a capture never queues a click behind it.
           const picture = await hold.remote.session.perform(
             { action: "screenshot" },
-            hold.stop.signal,
+            hold.remote.stop.signal,
           );
           if (held !== hold || picture.status !== "picture" || !local(hold.remote.taskId))
             return refused;
@@ -136,6 +160,8 @@ export function computerView(
       if (before?.remote && before === held && frame.status !== "frame") release();
       const remote = held?.remote;
       const mine = remote?.socket === socket && matches(remote, payload);
+      const paused = !!held && (held.ready || held.transferring);
+      const lost = displaced.get(socket);
       let frameId: string | undefined;
       if (
         caller?.deviceId !== undefined &&
@@ -146,22 +172,25 @@ export function computerView(
         frame.status === "frame" &&
         until > performance.now()
       ) {
-        if (!held) live.set(socket, { taskId, view, until });
+        if (!held || (remote && !mine)) live.set(socket, { taskId, view, until });
         if (remote && mine && held === before && remote.inputs === capturedAfter) {
           renew();
           frameId = randomUUID();
-          // The previous frame can still be on screen while its replacement is in flight.
-          remote.frames = [...remote.frames.slice(-1), { id: frameId, until }];
+          // A short drag can span several refreshes. Only its original frame authorizes it.
+          remote.frames = [
+            ...remote.frames.filter((f) => f.until > performance.now()).slice(-7),
+            { id: frameId, until },
+          ];
         }
       }
       return {
         value: {
           ...frame,
           working: working(taskId),
-          control: held?.ready === true,
-          ...(held?.ready &&
-            (remote ? !mine : caller?.deviceId !== undefined) && { occupied: true }),
-          ...(frameId && { frameId }),
+          control: paused,
+          ...(paused && (remote ? !mine : caller?.deviceId !== undefined) && { occupied: true }),
+          ...(lost && full && matches(lost, payload) && { taken: true }),
+          ...(frameId && { frameId, validForMs: FRESH_MS }),
         },
       };
     };
@@ -190,7 +219,7 @@ export function computerView(
       if (remaining <= 0) return refused;
       remote.busy = true;
       remote.inputs++;
-      const signal = AbortSignal.any([active.stop.signal, AbortSignal.timeout(remaining)]);
+      const signal = AbortSignal.any([remote.stop.signal, AbortSignal.timeout(remaining)]);
       try {
         const result = await remote.session.perform(action, signal);
         if (

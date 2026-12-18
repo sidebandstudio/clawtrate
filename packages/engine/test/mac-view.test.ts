@@ -74,8 +74,8 @@ it("#3348: one paired view can act only on its own fresh full picture", async ()
   expect(await set(true)).toEqual(denied);
   const frameId = await take();
   expect(await read(false)).not.toHaveProperty("frameId");
-  expect(await read(true, other.signal)).toMatchObject({ occupied: true, control: true });
   expect(await set(true, other.signal)).toEqual(denied);
+  expect(await read(true, other.signal)).toMatchObject({ occupied: true, control: true });
   expect(await set(false, other.signal)).toEqual(denied);
   expect(await input(frameId, click, other.signal)).toEqual(denied);
   for (const wrong of [{ view: "other" }, { taskId: "gone" }, { frameId: "old" }]) {
@@ -110,6 +110,57 @@ it("#3348: one paired view can act only on its own fresh full picture", async ()
   expect(JSON.stringify(record.eventsAfter(0))).not.toMatch(/private|live|window/);
   expect(await set(false)).toEqual({ value: false });
   expect(await input(frameId)).toEqual(denied);
+});
+
+it("#3348: the newest press wins without resuming the bot or carrying over an old drag", async () => {
+  const { view, peer, read, set, take, input, perform } = setup();
+  const other = new AbortController();
+  const frame = await take();
+  const paused = view.held()!;
+  expect(await read(true, other.signal)).toMatchObject({ occupied: true });
+  const pending = Promise.withResolvers<ComputerResult>();
+  perform.mockReturnValueOnce(pending.promise);
+  const transfer = set(true, other.signal);
+  expect(view.held()).toBe(paused);
+  expect(paused.aborted).toBe(false);
+  expect(await read()).toMatchObject({ control: true, occupied: true, taken: true });
+  expect(await set(false)).toEqual(denied);
+  expect(await input(frame, { action: "drag", x: 0, y: 0, to_x: 0.3, to_y: 0.4 })).toEqual(denied);
+  pending.resolve({ status: "picture", width: 800, height: 600, png: "bound" });
+  expect(await transfer).toEqual({ value: true });
+  const second = await read(true, other.signal);
+  expect(second).toMatchObject({ control: true, frameId: expect.any(String) });
+  expect(second).not.toHaveProperty("taken");
+  expect(await input(second.frameId, click, other.signal)).toEqual({ value: true });
+  peer.abort();
+  expect(view.held()).toBe(paused);
+  expect(paused.aborted).toBe(false);
+  other.abort();
+  expect(paused.aborted).toBe(true);
+  expect(view.held()).toBeUndefined();
+});
+
+it("#3348: a transfer cancels outstanding input and its late result cannot end the next hold", async () => {
+  const { view, read, set, take, input, perform } = setup();
+  const second = new AbortController().signal;
+  const old = await take();
+  const result = Promise.withResolvers<ComputerResult>();
+  perform.mockReturnValueOnce(result.promise);
+  const pending = input(old);
+  const original = perform.mock.calls.at(-1)![1];
+  const pause = view.held();
+  await read(true, second);
+  expect(await set(true, second)).toEqual({ value: true });
+  expect(original.aborted).toBe(true);
+  result.resolve({ status: "sent" });
+  expect(await pending).toEqual(denied);
+  expect(view.held()).toBe(pause);
+  const lost = await read();
+  expect(lost).toMatchObject({ taken: true, occupied: true });
+  expect(await set(true)).toEqual({ value: true });
+  expect(await input(old)).toEqual(denied);
+  expect(await read()).not.toHaveProperty("taken");
+  expect(await read(true, second)).toMatchObject({ taken: true, occupied: true });
 });
 
 it("#3348: malformed, stale or concurrent input never waits for a later frame", async () => {

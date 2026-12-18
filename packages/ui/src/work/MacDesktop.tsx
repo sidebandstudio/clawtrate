@@ -2,7 +2,14 @@ import { useEffect, useRef, type KeyboardEvent } from "react";
 import type { MacInput } from "@clawtrate/core";
 
 type Point = { x: number; y: number };
-type Press = Point & { id: number; button: number; startX: number; startY: number };
+type Press = Point & {
+  id: number;
+  button: number;
+  startX: number;
+  startY: number;
+  frameId: string;
+  until: number;
+};
 
 // The picture is contained in the available space. A press on either black bar does nothing.
 function point(image: HTMLImageElement, x: number, y: number): Point | undefined {
@@ -38,33 +45,34 @@ function keyboard(event: KeyboardEvent): MacInput | undefined {
 export function MacDesktop({
   jpeg,
   frameId,
+  until,
   send,
 }: {
   jpeg: string;
   frameId: string | undefined;
+  until: number;
   send: (id: string, input: MacInput) => void;
 }) {
   const desktop = useRef<HTMLImageElement>(null);
   const press = useRef<Press | undefined>(undefined);
-  const last = useRef<(Point & { at: number }) | undefined>(undefined);
   const active = !!frameId;
   useEffect(() => {
     if (active) desktop.current?.focus({ preventScroll: true });
     else {
       press.current = undefined;
-      last.current = undefined;
     }
   }, [active]);
-  const dispatch = (input: MacInput) => {
+  const dispatch = (input: MacInput, start?: Press) => {
     const image = desktop.current;
     if (
       frameId &&
+      performance.now() < (start?.until ?? until) &&
       image?.complete &&
       image.naturalWidth &&
       image.currentSrc === image.src &&
       !document.hidden
     )
-      send(frameId, input);
+      send(start?.frameId ?? frameId, input);
   };
   return (
     <img
@@ -74,7 +82,13 @@ export function MacDesktop({
       src={`data:image/jpeg;base64,${jpeg}`}
       tabIndex={active ? 0 : undefined}
       onPointerDown={(event) => {
-        if (!active || !event.isPrimary || (event.button !== 0 && event.button !== 2)) return;
+        if (
+          !frameId ||
+          performance.now() >= until ||
+          !event.isPrimary ||
+          (event.button !== 0 && event.button !== 2)
+        )
+          return;
         const image = event.currentTarget;
         const start = point(image, event.clientX, event.clientY);
         if (!start) return;
@@ -83,6 +97,8 @@ export function MacDesktop({
         image.setPointerCapture(event.pointerId);
         press.current = {
           ...start,
+          frameId,
+          until,
           id: event.pointerId,
           button: event.button,
           startX: event.clientX,
@@ -98,21 +114,11 @@ export function MacDesktop({
         press.current = undefined;
         const end = point(event.currentTarget, event.clientX, event.clientY);
         if (!end) return;
-        const previous = last.current;
-        last.current = undefined;
-        if (start.button === 2) dispatch({ action: "right_click", ...end });
+        if (start.button === 2) dispatch({ action: "right_click", ...end }, start);
         else if (Math.hypot(event.clientX - start.startX, event.clientY - start.startY) > 4)
-          dispatch({ action: "drag", x: start.x, y: start.y, to_x: end.x, to_y: end.y });
-        else if (
-          previous &&
-          event.timeStamp - previous.at < 400 &&
-          Math.hypot(event.clientX - previous.x, event.clientY - previous.y) < 5
-        )
-          dispatch({ action: "double_click", ...end });
-        else {
-          last.current = { x: event.clientX, y: event.clientY, at: event.timeStamp };
-          dispatch({ action: "click", ...end });
-        }
+          dispatch({ action: "drag", x: start.x, y: start.y, to_x: end.x, to_y: end.y }, start);
+        // The first press has already sent its click. Each physical release contributes one.
+        else dispatch({ action: "click", ...end }, start);
       }}
       onContextMenu={(event) => {
         if (active) event.preventDefault();

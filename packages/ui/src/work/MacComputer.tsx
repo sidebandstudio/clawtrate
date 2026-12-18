@@ -29,7 +29,7 @@ export function MacComputer({
   stamp: HelloStamp;
 }) {
   const bridge = useBridge();
-  const [view, setView] = useState<MacView | null>(null);
+  const [view, setView] = useState<(MacView & { until?: number }) | null>(null);
   const [windowId, setWindowId] = useState<string | null>(null);
   const expanded = windowId !== null;
   const remote = paired && windowId ? { key: taskKey, view: windowId } : undefined;
@@ -62,6 +62,7 @@ export function MacComputer({
       if (gone || document.hidden || reading) return;
       reading = true;
       const before = revision.current;
+      const requested = performance.now();
       let frame: MacView | undefined;
       try {
         frame = await bridge.invoke({
@@ -78,8 +79,13 @@ export function MacComputer({
       if (gone || document.hidden) return;
       if (before === revision.current) {
         setFull(expanded && frame?.status === "frame");
-        if (frame) setView(frame);
-        else
+        if (frame) {
+          if (frame.taken) {
+            claimed.current = null;
+            setFailed(false);
+          }
+          setView({ ...frame, until: requested + (frame.validForMs ?? 0) });
+        } else
           setView((old) => ({ status: "failed", working: false, control: old?.control ?? false }));
       }
       timer = setTimeout(
@@ -111,7 +117,7 @@ export function MacComputer({
     };
   }, [bridge, taskKey, gatewayId, target, hello, expanded, windowId, paired]);
   const control = async (take: boolean) => {
-    if (busy || !view || view.control === take || view.occupied) return;
+    if (busy || !view || (view.control && !view.occupied) === take) return;
     setBusy(true);
     setFailed(false);
     if (remote && take) claimed.current = remote.view;
@@ -125,7 +131,14 @@ export function MacComputer({
       if (remote && claimed.current !== remote.view) return;
       if (!held) claimed.current = null;
       revision.current++;
-      setView((old) => old && { ...old, control: held });
+      setView((old) => {
+        if (!old) return old;
+        const next = { ...old, control: held };
+        delete next.occupied;
+        delete next.taken;
+        delete next.frameId;
+        return next;
+      });
     } catch {
       if (!remote || claimed.current === remote.view) setFailed(true);
     } finally {
@@ -202,7 +215,7 @@ export function MacComputer({
             <button
               type="button"
               aria-pressed={view?.control === false || !!view?.occupied}
-              disabled={busy || !view || view.occupied}
+              disabled={busy || !view}
               onClick={() => void control(false)}
             >
               Watching
@@ -210,7 +223,7 @@ export function MacComputer({
             <button
               type="button"
               aria-pressed={view?.control === true && !view.occupied}
-              disabled={busy || !view || view.occupied || (paired && !full)}
+              disabled={busy || !view || (paired && !full)}
               onClick={() => void control(true)}
             >
               Take control
@@ -223,13 +236,18 @@ export function MacComputer({
               <MacDesktop
                 jpeg={view.jpeg}
                 frameId={view.control && !view.occupied ? view.frameId : undefined}
+                until={view.until ?? 0}
                 send={(frameId, input) => void send(frameId, input)}
               />
             ) : (
               (desktop ?? <span role="status">{state}</span>)
             ))}
         </div>
-        {failed && <span role="alert">Couldn’t change control.</span>}
+        {view?.taken ? (
+          <span role="alert">Another device took control.</span>
+        ) : (
+          failed && <span role="alert">Couldn’t change control.</span>
+        )}
       </dialog>
     </>
   );
