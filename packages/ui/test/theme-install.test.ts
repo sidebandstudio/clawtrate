@@ -34,7 +34,7 @@ const imported = (name = "Harbour"): Omit<Theme, "saved"> => ({
   dark: { ...iris.dark, tokens: { "--code-keyword": "#ff9ac1" } },
 });
 
-describe("#3454: installing an imported theme", () => {
+describe("#3487: installing an imported theme", () => {
   it("saves one theme with both sides, puts it in use and leaves Extended as it was", () => {
     for (const choice of [null, true, false] as const) {
       const start = choice === null ? {} : { extended: choice ? "on" : "off" };

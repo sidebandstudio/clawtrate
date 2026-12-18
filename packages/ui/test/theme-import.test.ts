@@ -29,7 +29,7 @@ const read = (file: string, text: string): ReadFile => {
   return result;
 };
 
-describe("#3454: which reader reads a file", () => {
+describe("#3487: which reader reads a file", () => {
   it("is decided before anything is read: a Clawtrate file by its version, anything else as VS Code's", () => {
     const iris = THEMES.find((theme) => theme.id === "iris")!;
     expect(fileKind(themeFileText({ ...iris, saved: true }, "dark"))).toBe("clawtrate");
@@ -58,7 +58,7 @@ describe("#3454: which reader reads a file", () => {
   });
 });
 
-describe("#3454: which side a file is", () => {
+describe("#3487: which side a file is", () => {
   it("a stated type decides, high contrast included; a file that states none is set by its background", () => {
     for (const [type, side] of [
       ["dark", "dark"],
@@ -120,7 +120,7 @@ describe("#3454: which side a file is", () => {
   });
 });
 
-describe("#3454: the draft an import opens", () => {
+describe("#3487: the draft an import opens", () => {
   it("each code group fills the Code row of its own name", () => {
     expect(
       codeRows({
