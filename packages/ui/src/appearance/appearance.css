@@ -424,7 +424,7 @@
   }
 }
 
-/* The gallery's heading: Themes, the saved filter once there is a saved theme, and Add theme. */
+/* Themes, the optional saved count, and the two gallery actions. */
 .ap-heading {
   display: flex;
   align-items: center;
@@ -439,7 +439,14 @@
 
 @container ap (max-width: 465px) {
   .ap-heading {
+    display: grid;
+    grid-template-columns: max-content 1fr;
     margin-block: 22px 11px;
+  }
+
+  .ap-filter {
+    justify-self: end;
+    white-space: nowrap;
   }
 }
 
@@ -831,6 +838,8 @@
 
 @container ap (max-width: 465px) {
   .ap-add {
+    grid-row: 2;
+    justify-self: start;
     min-height: 37px;
   }
 }

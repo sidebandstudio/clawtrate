@@ -1010,6 +1010,17 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     `,
   },
   {
+    version: 57,
+    // A routine's purpose: `brief`, a routine marked to write the person a brief, with what it may
+    // read (`reads_json`) and where it is to go (`deliver_json`), as JSON: stored choices only. All
+    // three null on every routine before, and on any routine that is not a brief.
+    sql: `
+      ALTER TABLE check_ins ADD COLUMN purpose TEXT;
+      ALTER TABLE check_ins ADD COLUMN reads_json TEXT;
+      ALTER TABLE check_ins ADD COLUMN deliver_json TEXT;
+    `,
+  },
+  {
     version: 58,
     // How much of a bot's reply spoken on a call the person heard before its playback was cut
     // (`call.heard`), in UTF-16 units of its text; null on every other message.

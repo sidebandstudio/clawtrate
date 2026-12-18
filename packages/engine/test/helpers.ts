@@ -8,8 +8,10 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 export const BEFORE_HEARD = "ALTER TABLE messages DROP COLUMN heard_up_to;";
 /** A record from the release before the last migration: undoes that migration alone. */
 export const BEFORE_LAST_MIGRATION = BEFORE_HEARD;
-/** Calls weren't kept before migration 56. Each earlier record builds on this one. */
-export const BEFORE_CALLS = `${BEFORE_HEARD} DROP TABLE calls; ALTER TABLE messages DROP COLUMN call_id;`;
+/** Routines had no purpose, reads or delivery before migration 57. Each earlier record builds on this one. */
+export const BEFORE_BRIEFS = `${BEFORE_HEARD} ALTER TABLE check_ins DROP COLUMN purpose; ALTER TABLE check_ins DROP COLUMN reads_json; ALTER TABLE check_ins DROP COLUMN deliver_json;`;
+/** Calls weren't kept before migration 56. */
+export const BEFORE_CALLS = `${BEFORE_BRIEFS} DROP TABLE calls; ALTER TABLE messages DROP COLUMN call_id;`;
 /** What a restart did to a turn wasn't kept before migration 55. */
 export const BEFORE_RECOVERY = `${BEFORE_CALLS} ALTER TABLE turns DROP COLUMN recovery_json; ALTER TABLE requests DROP COLUMN closed_by_restart;`;
 /** Deleted routines weren't kept for Undo, nor routines' changes marked, before migration 54. */

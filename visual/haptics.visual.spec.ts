@@ -331,9 +331,8 @@ test.describe("trackpad feedback at each other moment", () => {
     await dialog.getByRole("textbox", { name: "Theme name" }).fill("Harbour");
     await dialog.getByRole("button", { name: "Save theme" }).click();
     await expect(dialog).toHaveCount(0);
-    await settings.getByRole("button", { name: "Add theme" }).click();
-    dialog = page.getByRole("dialog", { name: "Add theme" });
-    await dialog.getByRole("button", { name: "Import JSON" }).click();
+    await settings.getByRole("button", { name: "Import theme" }).click();
+    dialog = page.getByRole("dialog", { name: "Import theme" });
     const file = dialog.getByRole("textbox", { name: "Theme JSON" });
     await file.fill(JSON.stringify({ version: 1, name: "Reef", colors: { accent: "url(x)" } }));
     await dialog.getByRole("button", { name: "Import and apply" }).click();
