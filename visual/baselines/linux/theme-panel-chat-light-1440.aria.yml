@@ -135,6 +135,7 @@
   - banner:
     - heading "Customize a copy" [level=2]
     - paragraph: Clawtrate copy · Light
+    - button "Inspect"
     - button "Minimize"
     - button "Close"
   - text: Theme name
@@ -147,10 +148,10 @@
   - radiogroup "Color controls":
     - radio "Simple" [checked]
     - radio "Advanced"
-  - text: Background
+  - button "Show uses of Background": Background
   - textbox "Background color": "#ffffff"
   - code: "#ffffff"
-  - text: Accent
+  - button "Show uses of Accent": Accent
   - textbox "Accent color": "#0a6e5c"
   - code: "#0a6e5c"
   - paragraph: "Worked out from these:"
