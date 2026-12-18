@@ -414,6 +414,17 @@ export type TaskLine =
   | {
       kind: "tool-server-failed";
       name: string;
+    }
+  /**
+   * `tools-shadowed`: the program of the agent `agent` (Claude Code or Codex, the two that say
+   * their tool servers' state) said the tool server under the engine's tool server's name is up,
+   * and the engine never heard from that session: another server has the name, so the bot can't
+   * use the engine's tools, and none of that session's calls is recorded as the engine's. Once an
+   * agent session. The sentence is `toolsShadowedText`.
+   */
+  | {
+      kind: "tools-shadowed";
+      agent: "claude" | "codex";
     };
 
 /** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */
@@ -930,6 +941,15 @@ export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
   kiro: "Kiro",
   copilot: "GitHub Copilot",
 };
+
+/**
+ * A `tools-shadowed` line's sentence: `bot` can't use the engine's tools, as the program `program`
+ * (by `AGENT_NAMES`) has another tool server under their server's name, and what to change.
+ */
+export const toolsShadowedText = (bot: string, program: string): string =>
+  `${bot} can't use Clawtrate's tools: ${program} has another tool server named “clawtrate”. ` +
+  `Rename or remove that server in ${program}'s settings.`;
+
 /** `full`: the bot never asks. `ask`: it asks before acting. */
 export const PERMISSIONS = ["full", "ask"] as const;
 export type BotPermissions = (typeof PERMISSIONS)[number];

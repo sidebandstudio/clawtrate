@@ -912,6 +912,10 @@ const engineLine = union<EngineLine, "kind">("kind")({
     kind: ENUM,
     count: NUMBER,
   }),
+  "tools-shadowed": object<Extract<EngineLine, { kind: "tools-shadowed" }>>()({
+    kind: ENUM,
+    agent: ENUM,
+  }),
   // A made bot's job is cut to 300 characters.
   "bot-made": object<Extract<EngineLine, { kind: "bot-made" }>>()({
     kind: ENUM,
