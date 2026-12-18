@@ -6,7 +6,7 @@
 // picking another theme. Pictures: dark and light at 1440, dark at phone width, each taken with the
 // panel's motion run to its end. Every behaviour check waits on a settled state, never on a time.
 import { contrastOf, mix, rgbOf } from "../packages/ui/src/appearance/colour.ts";
-import { themeFileText } from "../packages/ui/src/appearance/theme-file.ts";
+import { savedRecord, themeFileText } from "../packages/ui/src/appearance/theme-file.ts";
 import { THEMES } from "../packages/ui/src/appearance/themes.ts";
 import { MIDNIGHT } from "./theme-helpers.ts";
 import { interfaceDesign } from "../packages/ui/test/studio-design.ts";
@@ -800,6 +800,45 @@ for (const size of [WIDE, PHONE]) {
       await shortcut(page);
       return panel(page);
     };
+    for (const id of ["clawtrate", "iris"]) {
+      test(`#3459: Simple follows edits and Reset on a copy of ${id}`, async ({ page }) => {
+        const editor = await openTheme(page, id);
+        const chips = editor.locator(".tc-chips span");
+        const heading = editor.getByText("Worked out from these:", { exact: true });
+        const iris = id === "iris";
+        const names = iris ? [] : ["Cards and menus", "Muted text", "Your messages"];
+        const advanced = () => editor.getByRole("radio", { name: "Advanced" }).click();
+        const simple = () => editor.getByRole("radio", { name: "Simple" }).click();
+        const check = async (labels: string[], count: number) => {
+          await expect(chips).toHaveText(labels);
+          await expect(heading).toHaveCount(labels.length ? 1 : 0);
+          await expect(editor.getByText(`${count} more colors are set in Advanced.`)).toBeVisible();
+        };
+        await check(names, iris ? 5 : 2);
+        await advanced();
+        await editor.getByRole("searchbox").fill("Muted text");
+        const row = editor.locator('[data-color="--text-muted"]');
+        const reset = row.getByRole("button", { name: "Reset Muted text" });
+        if (iris) await reset.click();
+        await expect(row.locator("p").first()).toHaveText("From Background + Accent");
+        await simple();
+        await check(iris ? ["Muted text"] : names, iris ? 4 : 2);
+        await advanced();
+        await row.getByLabel("Muted text color").fill("#375293");
+        await expect(row.locator("p").first()).toHaveText(
+          "Set here · was from Background + Accent",
+        );
+        await simple();
+        await check(
+          names.filter((name) => name !== "Muted text"),
+          iris ? 5 : 3,
+        );
+        await advanced();
+        await reset.click();
+        await simple();
+        await check(iris ? ["Muted text"] : names, iris ? 4 : 2);
+      });
+    }
     test("#3438: Iris resets Muted text first to its own value then to Background + Accent", async ({
       page,
     }) => {
@@ -867,13 +906,13 @@ for (const size of [WIDE, PHONE]) {
         (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim(),
         key,
       );
-    test("#3438: Simple shows two rows of three swatch bars and preserves added colors across an accent edit", async ({
+    test("#3438: Simple shows three swatch bars per full row and preserves added colors across an accent edit", async ({
       page,
     }) => {
       const editor = panel(page);
       const chips = editor.locator(".tc-chips span");
       await expect(editor.getByText("Worked out from these:", { exact: true })).toBeVisible();
-      await expect(chips).toHaveCount(6);
+      await expect(chips).toHaveCount(5);
       await expect(chips.first().locator("i")).toHaveCSS("height", "16px");
       await expect(chips.first().locator("i")).toHaveCSS("border-radius", "4px");
       const tops = await chips.evaluateAll((cells) =>
@@ -891,7 +930,7 @@ for (const size of [WIDE, PHONE]) {
         }),
       );
       expect(tops).not.toContain(null);
-      expect(tops).toEqual([tops[0], tops[0], tops[0], tops[3], tops[3], tops[3]]);
+      expect(tops).toEqual([tops[0], tops[0], tops[0], tops[3], tops[3]]);
       expect(tops[3]).toBeGreaterThan(tops[0]!);
       expect(
         await editor.locator(".ap-name").evaluate((label) => {
@@ -908,7 +947,6 @@ for (const size of [WIDE, PHONE]) {
         "Text",
         "Muted text",
         "Your messages",
-        "Border",
       ]);
       await expect(editor.getByText(/set in Advanced/)).toHaveCount(0);
       await editor.getByLabel("Accent color").fill("#bbddff");
@@ -1574,3 +1612,46 @@ for (const mode of ["dark", "light"] as const) {
     }
   });
 }
+
+test.describe("see-through label colors", () => {
+  test.use(contextFor(WIDE, "dark"));
+  for (const [key, name, fill] of [
+    ["--accent-on", "Text on accent", "Accent"],
+    ["--bubble-user-text", "Text in your messages", "Your messages"],
+    ["--text-inverse", "Text on main buttons", "Main buttons"],
+  ] as const) {
+    test(`#3452: ${name} names its fill while editing and after reopening`, async ({ page }) => {
+      const iris = THEMES.find((item) => item.id === "iris")!;
+      const record = savedRecord({
+        ...iris,
+        id: "custom-1234567890abcdef",
+        name: "Violet",
+        dark: { ...iris.dark, tokens: { [key]: "#10101080" } },
+      });
+      await page.addInitScript((theme) => {
+        localStorage.setItem("clawtrate.saved-themes", JSON.stringify([theme]));
+        localStorage.setItem(
+          "clawtrate.themes",
+          JSON.stringify({ dark: theme.id, light: theme.id }),
+        );
+      }, record);
+      await openFixture(page, SCENE, "dark");
+      const editor = panel(page);
+      const source = editor.locator(`[data-color="${key}"] p`).first();
+      const open = async () => {
+        await shortcut(page);
+        await editor.getByRole("radio", { name: "Advanced" }).click();
+        await editor.getByRole("searchbox").fill(name);
+        await expect(source).toHaveText("Set by this theme + " + fill);
+      };
+      await open();
+      const field = editor.getByLabel(name + " color", { exact: true });
+      await field.fill("#202020");
+      await expect(source).toHaveText(`Set here + ${fill} · was set by this theme + ${fill}`);
+      await editor.getByRole("button", { name: "Save theme" }).click();
+      await expect(editor).toHaveCount(0);
+      await open();
+      await expect(field).toHaveValue("#202020");
+    });
+  }
+});

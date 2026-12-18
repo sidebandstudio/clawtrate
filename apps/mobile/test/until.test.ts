@@ -209,6 +209,7 @@ describe("screenText hierarchy retry on external SIGKILL", () => {
   it("retries once with --reinstall-driver when attempt 1 receives an external SIGKILL", async () => {
     vi.stubEnv("CLAWTRATE_IOS_MAESTRO", "maestro");
     vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    vi.stubEnv("CLAWTRATE_IOS_HIERARCHY_PORT", "7123");
     const argsSeen: string[][] = [];
     const maestro: MaestroRun = (_file, args) => {
       argsSeen.push(args);
@@ -227,11 +228,21 @@ describe("screenText hierarchy retry on external SIGKILL", () => {
     const out = await screenText(undefined, undefined, maestro);
     expect(out).toBe('{"attributes":{}}');
     expect(argsSeen.map((a) => a.at(-1))).toEqual(["--no-reinstall-driver", "--reinstall-driver"]);
+    // Its own port, or another device's driver on Maestro's default one answers.
+    expect(argsSeen[0]).toEqual([
+      "--device",
+      "booted",
+      "--driver-host-port",
+      "7123",
+      "hierarchy",
+      "--no-reinstall-driver",
+    ]);
   });
 
   it("does not retry when the caller's signal aborted the read", async () => {
     vi.stubEnv("CLAWTRATE_IOS_MAESTRO", "maestro");
     vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    vi.stubEnv("CLAWTRATE_IOS_HIERARCHY_PORT", "7123");
     const controller = new AbortController();
     let calls = 0;
     const maestro: MaestroRun = () => {

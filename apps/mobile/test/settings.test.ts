@@ -23,7 +23,7 @@ import {
 } from "@clawtrate/core";
 import { NotAvailable } from "@clawtrate/engine-client";
 import { asOf, LIMITS_ERROR } from "../../../packages/ui/src/usage/words.ts";
-import { createElement, useSyncExternalStore, type ReactNode } from "react";
+import { createElement, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -35,6 +35,7 @@ import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { SIGN_IN_ON_COMPUTER, UNCONFIRMED } from "../src/screens/Providers.tsx";
 import { Settings } from "../src/screens/Settings.tsx";
 import { USAGE_TITLE } from "../src/screens/Usage.tsx";
+import { Bar } from "../src/screens/Usage.tsx";
 import { Access } from "../src/components/Access.tsx";
 import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
 import { createSwitchSaves } from "../src/switch-saves.ts";
@@ -1101,6 +1102,54 @@ it.each(["horizontal", "vertical"] as const)(
 );
 
 describe("Usage in iPhone Settings", () => {
+  it("#3451: a limit is the system's capacity gauge and a bot's share its progress bar, in the accent until 80%, then amber", async () => {
+    const drawn = async (props: ComponentProps<typeof Bar>) => {
+      let view!: ReactTestRenderer;
+      await act(async () => {
+        view = create(
+          createElement(
+            ThemeContext.Provider,
+            { value: themeFor("dark") },
+            createElement(Bar, props),
+          ),
+        );
+      });
+      const host = view.root.findByType("Host" as never);
+      const [bar] = host.children as ReactTestInstance[];
+      return {
+        host: host.props,
+        type: bar!.type,
+        value: bar!.props.value,
+        style: modifierOf(
+          bar!.props,
+          bar!.type === ("Gauge" as never) ? "gaugeStyle" : "progressViewStyle",
+        ),
+        tint: modifierOf(bar!.props, "tint"),
+        hidden: modifierOf(bar!.props, "accessibilityHidden"),
+      };
+    };
+    expect(await drawn({ width: 42, limit: true })).toEqual({
+      host: expect.objectContaining({ colorScheme: "dark", matchContents: { vertical: true } }),
+      type: "Gauge",
+      value: 0.42,
+      style: "linearCapacity",
+      tint: DARK["accent-line"],
+      hidden: true,
+    });
+    expect(await drawn({ width: 100, limit: true, warning: true })).toMatchObject({
+      type: "Gauge",
+      value: 1,
+      tint: DARK.warn,
+    });
+    expect(await drawn({ width: 20 })).toMatchObject({
+      type: "ProgressView",
+      value: 0.2,
+      style: "linear",
+      tint: DARK["accent-line"],
+      hidden: true,
+    });
+  });
+
   it("F-618: Back inside Settings shows the Usage figures under it again without reading them", async () => {
     const screen = await usageSettings();
     try {
@@ -1140,14 +1189,13 @@ describe("Usage in iPhone Settings", () => {
       );
       expect(limit.props.accessible).toBe(true);
       expect(limit.props.accessibilityLabel).toMatch(/80% used, as of .+, resets Nov 20\./);
-      const bar = (inRow: ReactTestInstance, width: string) =>
-        inRow.find(
-          (node) => node.props.style?.width === width && node.props.style?.height === "100%",
-        );
-      const limitFill = bar(limit, "79.7%");
-      expect(limitFill.props.style.backgroundColor).toBe(DARK.warn);
-      expect(limitFill.parent?.props.style.height).toBe(10);
-      expect(hidden(limitFill)).toBe(true);
+      const bar = (inRow: ReactTestInstance) =>
+        inRow.find((node) => ["Gauge", "ProgressView"].includes(node.type as string));
+      const limitBar = bar(limit);
+      expect(limitBar.type).toBe("Gauge");
+      expect(limitBar.props.value).toBeCloseTo(0.797);
+      expect(modifierOf(limitBar.props, "tint")).toBe(DARK.warn);
+      expect(modifierOf(limitBar.props, "accessibilityHidden")).toBe(true);
       const limitFigures = limit.children[1] as ReactTestInstance;
       expect(limitFigures.props.style.flexWrap).toBe("wrap");
       expect(
@@ -1164,7 +1212,8 @@ describe("Usage in iPhone Settings", () => {
         "pip, 200 tokens, at a time the gateway didn't give.",
       );
       expect(pip.props.style({ pressed: false }).minHeight).toBeGreaterThanOrEqual(TOUCH.taskRow);
-      expect(hidden(bar(pip, "20%"))).toBe(true);
+      expect(bar(pip).props.value).toBeCloseTo(0.2);
+      expect(modifierOf(bar(pip).props, "accessibilityHidden")).toBe(true);
       expect(byId("usage-bot-unavailable").props.accessibilityLabel).toBe(
         "unavailable, Unavailable.",
       );

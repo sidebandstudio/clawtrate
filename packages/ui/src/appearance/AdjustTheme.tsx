@@ -1,4 +1,12 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { createPortal } from "react-dom";
 import { useBridge } from "../bridge.tsx";
 import { haptic } from "../haptics.ts";
@@ -31,7 +39,6 @@ import {
   layoutValue,
   SCENE_CHOICES,
   framingOf,
-  adorned,
 } from "./layout.ts";
 import { SceneFrame, useScenePicture } from "./SceneFrame.tsx";
 import { artStrength } from "./art-contrast.ts";
@@ -194,12 +201,14 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
   }, [exporting]);
   const image = picture && "canvas" in picture ? picture : null;
   const framed = useScenePicture(presentation ? image?.canvas : undefined);
-  function trial() {
+  // Cropping repositions the same picture. Contrast depends on its
+  // framing and strength, and stays the same as the focal point moves.
+  const frame = framingOf(presentation);
+  const check = useMemo(() => {
     if (!image) return;
-    if ("bound" in image)
-      return previewScene(image, theme, mode, look, framingOf(presentation), adorned(presentation));
+    if ("bound" in image) return previewScene(image, theme, mode, look, frame);
     try {
-      const step = image.contrast(look, framingOf(presentation), adorned(presentation));
+      const step = image.contrast(look, frame);
       return {
         step,
         line: undefined,
@@ -209,8 +218,7 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
     } catch (error) {
       return { line: error instanceof Error ? error.message : IMAGE_FAILURE };
     }
-  }
-  const check = trial();
+  }, [image, theme, mode, look, frame]);
   const style = theme.wallpaper
     ? { "--picture-strength": artStrength(look, check?.step ?? "opaque") }
     : { "--scene-tint": (check?.tint ?? 1) * 100 + "%" };
