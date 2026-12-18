@@ -44,8 +44,8 @@ const SCOPE_LIMIT = 256;
 export const VSCODE_THEME_LINES = {
   notTheme: "That isn't a VS Code color theme file.",
   tooLarge: THEME_FILE_LINES.tooLarge,
-  tooComplex: "This theme file is too large or too deeply nested to read.",
-  twice: "This theme file sets the same thing twice in different ways. Nothing was imported.",
+  tooComplex: "This theme file is too large or too complex to read.",
+  twice: "This theme file gives the same setting two different values.",
   notColour: THEME_FILE_LINES.notColour,
   noColours: "This theme file has no colors Clawtrate can use.",
 };
@@ -448,8 +448,14 @@ function read(text: string): VscodeTheme {
   if (!given.size && !picked.size && !Object.keys(code).length)
     return { ok: false, line: VSCODE_THEME_LINES.noColours };
 
+  // High contrast names its side as plainly as the other two.
   const type = root.get("type");
-  const declared = type === "light" || type === "dark" ? type : undefined;
+  const declared =
+    type === "light" || type === "hcLight"
+      ? "light"
+      : type === "dark" || type === "hcDark"
+        ? "dark"
+        : undefined;
   const background = given.get("canvas");
   const side: Mode =
     declared ??
