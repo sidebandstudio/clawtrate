@@ -15,6 +15,7 @@ import {
 } from "../src/appearance/theme-import.ts";
 import { THEMES } from "../src/appearance/themes.ts";
 import { sideByBackground } from "../src/appearance/vscode-theme.ts";
+import { BUNDLE_LIMIT } from "../src/appearance/wallpaper.ts";
 
 const vscode = (name: string, type: string | undefined, background: string, more = {}) =>
   JSON.stringify({
@@ -35,6 +36,8 @@ describe("#3487: which reader reads a file", () => {
     const iris = THEMES.find((theme) => theme.id === "iris")!;
     expect(fileKind(themeFileText({ ...iris, saved: true }, "dark"))).toBe("clawtrate");
     expect(fileKind('{"version": 1, "photo": "x", "colors": {}}')).toBe("clawtrate");
+    expect(fileKind('{"version": 1, "tokenColors": []}')).toBe("clawtrate");
+    expect(fileKind('{"version": 1, "tokenColors": [],}')).toBe("vscode");
     // Each marker alone makes a file VS Code's; comments and trailing commas are allowed.
     for (const text of [
       '{"tokenColors": []}',
@@ -46,6 +49,13 @@ describe("#3487: which reader reads a file", () => {
       vscode("Harbour", "dark", "#101318"),
     ])
       expect(fileKind(text), text).toBe("vscode");
+  });
+
+  it("keeps the larger limit for a Clawtrate theme with a photo when choosing a reader", () => {
+    const bundle = '{"version":1,"photo":"x"}'.padEnd(BUNDLE_LIMIT);
+    expect(fileKind(bundle)).toBe("clawtrate");
+    expect(fileKind(bundle + " ")).toBe("neither");
+    expect(fileKind(bundle.replace("x", "é"))).toBe("neither");
   });
 
   it("anything else is neither, broken text included", () => {
@@ -75,6 +85,13 @@ describe("#3487: which reader reads a file", () => {
       expect(readFile("x.json", text), text).toEqual({ file: "x.json", line: NEITHER_LINE });
     }
     expect(NEITHER_LINE).toBe("That isn't a Clawtrate or VS Code theme file.");
+  });
+
+  it("reports conflicting values for a repeated key before it knows the kind of file", () => {
+    expect(readFile("plain.json", '{"x":1,"x":2}')).toEqual({
+      file: "plain.json",
+      line: "This theme file gives the same setting two different values.",
+    });
   });
 
   it("a VS Code file the reader can't use says the reader's sentence, and the limits come first", () => {
@@ -173,6 +190,9 @@ describe("#3487: which side a file is", () => {
     expect(pair([dark, light], ["dark", "dark"])).toEqual({ ok: false, ask: "same" });
     expect(pair([dark, light], [null, "light"])).toEqual({ ok: false, ask: "side" });
     expect(pair([dark], [null])).toEqual({ ok: false, ask: "side" });
+    expect(pair([dark, light], ["dark"])).toEqual({ ok: false, ask: "side" });
+    expect(pair([], [])).toEqual({ ok: false, ask: "side" });
+    expect(pair([dark, light, dark], ["dark", "light", "dark"]).ok).toBe(false);
   });
 });
 
@@ -227,6 +247,14 @@ describe("#3487: the draft an import opens", () => {
     }
   });
 
+  it("uses the first file's name even when the light file comes first and the preview opens in dark", () => {
+    const light = read("day.json", vscode("Dawn Light", "light", "#f6f4ee"));
+    const dark = read("night.json", vscode("Dusk Dark", "dark", "#101318"));
+    const paired = pair([light, dark], ["light", "dark"]);
+    if (!paired.ok) throw new Error(paired.ask);
+    expect(importDraft(paired.files)).toMatchObject({ name: "Dawn", side: "dark" });
+  });
+
   it("two files: each at its side, none made, one name for both", () => {
     const dark = read("night.json", vscode("Harbour Dark", "dark", "#101318"));
     const light = read("day.json", vscode("Harbour Light", "light", "#f6f4ee"));
@@ -246,6 +274,7 @@ describe("#3487: the draft an import opens", () => {
       ["Tide (Dark)", "Tide (Light)", "Tide"],
       ["Tide - dark", "Tide - light", "Tide"],
       ["Tide", "Tide", "Tide"],
+      ["Tide Dark", "Tide Dark", "Tide"],
       ["Dark", "Light", "Dark"],
       ["Night", "Day", "Night"],
       ["Harbour Dark", "Harbour Light", "Harbour"],

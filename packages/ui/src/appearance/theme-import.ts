@@ -10,8 +10,10 @@ import {
   readVscodeTheme,
   VSCODE_THEME_LINES,
   type CodeColors,
+  type Json,
   type VscodeTheme,
 } from "./vscode-theme.ts";
+import { BUNDLE_LIMIT } from "./wallpaper.ts";
 
 /** A file's code colors as the theme's five Code rows: each group is the row of its own name. */
 export function codeRows(code: CodeColors): Partial<Record<TokenName, string>> {
@@ -35,6 +37,28 @@ export const NEITHER_LINE = "That isn't a Clawtrate or VS Code theme file.";
 /** Keys at a file's top that only a VS Code color theme has. */
 const VSCODE_KEYS = ["tokenColors", "semanticTokenColors", "semanticHighlighting"] as const;
 
+function isClawtrate(text: string): boolean {
+  try {
+    const file: unknown = JSON.parse(text);
+    return (
+      file !== null &&
+      typeof file === "object" &&
+      !Array.isArray(file) &&
+      Object.hasOwn(file, "version") &&
+      (file as Record<string, unknown>).version === 1
+    );
+  } catch {
+    return false;
+  }
+}
+
+function hasVscodeKeys(top: Json): boolean {
+  if (!(top instanceof Map)) return false;
+  if (VSCODE_KEYS.some((key) => top.has(key))) return true;
+  const colors = top.get("colors");
+  return colors instanceof Map && [...colors.keys()].some((key) => key.includes("."));
+}
+
 /**
  * Which reader reads a file, decided before either reads it:
  * - `clawtrate`: strict JSON whose top says `"version": 1`, read as it always has been;
@@ -44,21 +68,12 @@ const VSCODE_KEYS = ["tokenColors", "semanticTokenColors", "semanticHighlighting
  * - `neither`: everything else, text that isn't JSON included.
  */
 export function fileKind(text: string): "clawtrate" | "vscode" | "neither" {
-  try {
-    const file: unknown = JSON.parse(text);
-    if (file && typeof file === "object" && !Array.isArray(file))
-      if ((file as Record<string, unknown>).version === 1) return "clawtrate";
-  } catch {
-    // Comments and trailing commas are VS Code's, not ours.
-  }
+  // A Clawtrate file may contain a photo. Bound the strict JSON read by the whole bundle.
+  if (text.length > BUNDLE_LIMIT || new TextEncoder().encode(text).length > BUNDLE_LIMIT)
+    return "neither";
+  if (isClawtrate(text)) return "clawtrate";
   const parsed = parseThemeText(text);
-  if (!parsed.ok || !(parsed.value instanceof Map)) return "neither";
-  const top = parsed.value;
-  if (VSCODE_KEYS.some((key) => top.has(key))) return "vscode";
-  const colors = top.get("colors");
-  return colors instanceof Map && [...colors.keys()].some((key) => key.includes("."))
-    ? "vscode"
-    : "neither";
+  return parsed.ok && hasVscodeKeys(parsed.value) ? "vscode" : "neither";
 }
 
 /** One VS Code file, read. */
@@ -71,8 +86,9 @@ export type ReadFile = { file: string; theme: Extract<VscodeTheme, { ok: true }>
  */
 export function readFile(file: string, text: string): ReadFile | { file: string; line: string } {
   const parsed = parseThemeText(text);
-  if (!parsed.ok && parsed.line !== VSCODE_THEME_LINES.notTheme) return { file, line: parsed.line };
-  if (fileKind(text) !== "vscode") return { file, line: NEITHER_LINE };
+  if (!parsed.ok)
+    return { file, line: parsed.line === VSCODE_THEME_LINES.notTheme ? NEITHER_LINE : parsed.line };
+  if (!hasVscodeKeys(parsed.value) || isClawtrate(text)) return { file, line: NEITHER_LINE };
   const theme = readVscodeTheme(text);
   return theme.ok ? { file, theme } : { file, line: theme.line };
 }
@@ -95,7 +111,13 @@ export type Pairing =
 
 /** Each file at its side: one at its own, two at different ones; anything else is asked. */
 export function pair(files: readonly ReadFile[], sides: readonly (Mode | null)[]): Pairing {
-  if (sides.some((side) => side === null)) return { ok: false, ask: "side" };
+  if (
+    files.length < 1 ||
+    files.length > 2 ||
+    files.length !== sides.length ||
+    files.some((_, i) => !sides[i])
+  )
+    return { ok: false, ask: "side" };
   if (files.length === 2 && sides[0] === sides[1]) return { ok: false, ask: "same" };
   return {
     ok: true,
@@ -142,7 +164,9 @@ export function importDraft(files: Partial<Record<Mode, ReadFile>>): ImportDraft
     });
     made[missing] = first;
   }
-  const names = given.map((side) => files[side]!.theme.name);
-  const name = names.length === 2 && names[0] !== names[1] ? stem(names[0]!) : names[0]!;
+  // pair() keeps the files in the order shown in the dialog. The preview starts in dark
+  // for a pair, even when the light file came first and supplies the name.
+  const name =
+    given.length === 2 ? stem(Object.values(files)[0]!.theme.name) : files[first]!.theme.name;
   return { name, palettes, made, side: first };
 }
