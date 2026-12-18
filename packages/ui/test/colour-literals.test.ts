@@ -31,9 +31,10 @@ describe("#3362: the table of a theme's colors", () => {
     expect(table).toHaveLength(46);
   });
 
-  it("#3362: says color, never colour, in every word a person reads", () => {
+  it("#3362: says color, never colour, and names where each shows, never a design term", () => {
     for (const each of PAINT_TOKENS) {
       expect(`${each.name} ${fromWords(each)}`).not.toMatch(/colour/i);
+      expect(each.name).not.toMatch(/\b(wash|line|scrim|inverse|inset|pane)\b/i);
       expect(PAINT_GROUPS).toContain(each.group);
     }
   });
