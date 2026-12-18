@@ -137,6 +137,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   set_bot_picture: { creature: "owl", colour: "teal" },
   start_task: { message: "Tidy the notes." },
   read_task: { task_id: "task-2" },
+  publish_brief: { title: "Morning", needs_you: [], today: [], overnight: [] },
 };
 
 /** Asking, with the engine's server given at launch; the events it raises. */

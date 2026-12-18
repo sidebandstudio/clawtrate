@@ -92,6 +92,8 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "start_task",
   // Reads a task the engine lets this bot read; it changes nothing.
   "read_task",
+  // Writes a brief routine's brief as the bot's own reply in its own task.
+  "publish_brief",
 ]);
 
 /** A turn's first task of the bot's own runs with no card; any more in that same turn ask. */
