@@ -179,6 +179,7 @@ export function readThemeFile(text: string): ThemeFile {
   // A file cannot refer to a picture on this device.
   const {
     wallpaper: _local,
+    wallpaperMotion: _moving,
     wallpaperContrast: _contrast,
     ...settings
   } = themeSettings(parsed, "read");
@@ -213,6 +214,7 @@ export function themeFileText(theme: Theme, appearance: Mode): string {
   const other: Mode = appearance === "light" ? "dark" : "light";
   const {
     wallpaper: _local,
+    wallpaperMotion: _moving,
     wallpaperContrast: _contrast,
     ...settings
   } = themeSettings(theme, "write");
