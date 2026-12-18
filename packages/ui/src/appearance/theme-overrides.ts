@@ -85,19 +85,19 @@ export function themeColors(
   palette: ThemePalette,
   mode: Mode,
   bubbles: Bubbles,
-  onBackground?: Set<string>,
+  flattened?: Map<string, TokenName>,
 ): Record<string, string> {
   const picks = palette.tokens;
   if (!picks) return themeTokens(palette, mode, bubbles);
-  // Record the solid picks flattened on Background at the point of use.
-  // The editor can then name their source without keeping a second list.
-  function overBackground(key: string, color: string, base: string) {
-    onBackground?.add(key);
+  // Record the fill at the point of use so the editor can name it without
+  // keeping a second list of which colors are flattened over which rows.
+  function flatten(key: string, color: string, base: string, fill: TokenName = "--bg") {
+    flattened?.set(key, fill);
     return over(color, base);
   }
   const background = picks["--bg"] ? over(picks["--bg"], palette.canvas) : palette.canvas;
   const role = (key: TokenName, fallback: string) =>
-    picks[key] ? overBackground(key, picks[key], background) : fallback;
+    picks[key] ? flatten(key, picks[key], background) : fallback;
   const roles = {
     ...palette,
     canvas: background,
@@ -168,7 +168,7 @@ export function themeColors(
   ] as const) {
     if (picks[key])
       result[key] = safeSurface(
-        overBackground(key, picks[key], canvas),
+        flatten(key, picks[key], canvas),
         paper,
         (color) => inBand(color, max, min) && readable(color) && throughTints(result, color),
       );
@@ -181,7 +181,7 @@ export function themeColors(
     result["--button-fill-hover"] = mix(result["--bg-raised"]!, text, 0.08);
   }
   for (const key of ["--button-fill", "--button-fill-hover"] as const) {
-    const fill = picks[key] ? overBackground(key, picks[key], canvas) : result[key]!;
+    const fill = picks[key] ? flatten(key, picks[key], canvas) : result[key]!;
     if (
       picks[key] ||
       picks["--bg"] ||
@@ -226,7 +226,7 @@ export function themeColors(
   for (const [key, color] of Object.entries(picks)) {
     if (color === undefined) continue;
     if (key.startsWith("--chart-"))
-      result[key] = readableOn(overBackground(key, color, canvas), canvas, 3);
+      result[key] = readableOn(flatten(key, color, canvas), canvas, 3);
     // Replace only the last shadow's color. Keep the geometry and any inset rim.
     if (key.startsWith("--shadow-")) result[key] = result[key]!.replace(/#[0-9a-f]+$/, color);
   }
@@ -239,12 +239,12 @@ export function themeColors(
       picks[fill] &&
       (fill === "--bg-inverse" || (fill === "--bubble-user" && bubbles === "neutral"))
     ) {
-      const chosen = overBackground(fill, picks[fill], canvas);
+      const chosen = flatten(fill, picks[fill], canvas);
       result[fill] = picks[label] ? chosen : readableOn(chosen, result[label]!, 4.5);
     }
     if (picks[label]) {
       const bg = result[fill]!;
-      result[label] = readableOn(over(picks[label], bg), bg, 4.5);
+      result[label] = readableOn(flatten(label, picks[label], bg, fill), bg, 4.5);
     }
   }
   return result;
