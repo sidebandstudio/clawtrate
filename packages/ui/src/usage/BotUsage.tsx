@@ -4,7 +4,7 @@
 // task's context. Every figure is the gateway's, with its source and its age.
 
 import type { Bot, Task, UsagePeriod } from "@clawtrate/core";
-import { useEffect, useState, type ComponentProps } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { BotSettings } from "../bots/BotSettings.tsx";
 import { useBotSettingsRequest } from "../bots/settings-request.ts";
@@ -99,6 +99,12 @@ export function BotUsagePage({
   const [period, setPeriod] = useState<UsagePeriod>("week");
   const [form, setForm] = useState(openForm > 0);
   const [forForm, setForForm] = useState(openForm);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Hand the keyboard to this page as it opens. A later frame can steal it
+  // back from a chat action the reader has already moved to.
+  useLayoutEffect(() => {
+    if (!openForm) heading.current?.focus();
+  }, [openForm]);
   if (forForm !== openForm) {
     setForForm(openForm);
     if (openForm > 0) setForm(true);
@@ -123,7 +129,7 @@ export function BotUsagePage({
       >
         <BackIcon />
       </button>
-      <h3 tabIndex={-1} data-bs-focus="">
+      <h3 ref={heading} tabIndex={-1} data-bs-focus="">
         Usage
       </h3>
     </div>
@@ -358,14 +364,6 @@ export function BotSettingsWithUsage(props: BotSettingsProps & { task: Task | nu
       )?.focus(),
     );
   };
-  // Opening the page puts focus on its title, or on the budget form's field when it opens with it.
-  const withForm = open && page.form;
-  useEffect(() => {
-    if (open && !withForm)
-      requestAnimationFrame(() =>
-        document.querySelector<HTMLElement>('[data-testid="usage-page"] [data-bs-focus]')?.focus(),
-      );
-  }, [open, withForm]);
   return (
     <BotSettings
       {...settings}

@@ -61,8 +61,7 @@ export function DraftCard({ draft, messageId }: { draft: Draft; messageId: strin
   const env = useMessageEnv();
   const bridge = useBridgeIfAny();
   const [commandsShown] = useShowCommands();
-  const discarded =
-    messageId !== null && draftDiscarded(env?.transcript.reactions?.[messageId] ?? undefined);
+  const discarded = messageId !== null && draftDiscarded(env?.reactions?.[messageId] ?? undefined);
   /** Moved by a press here: only then does it settle into place, never on a first drawing. */
   const [moved, setMoved] = useState(false);
   const [reading, setReading] = useState(false);
