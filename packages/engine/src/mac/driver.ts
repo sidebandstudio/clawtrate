@@ -8,6 +8,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
+/** Only the explicit direct-capture refusal has this meaning. Discard all driver text. */
+export class CaptureConfirmationRequired extends Error {}
+
 export interface Driver {
   call(
     name: string,
@@ -116,6 +119,18 @@ export async function startDriver(
       signal: request,
       timeout: 15000,
     });
+    if (
+      "helper" in host &&
+      name === "get_desktop_state" &&
+      result.isError === true &&
+      Array.isArray(result.content) &&
+      result.content.some(
+        (part) =>
+          part.type === "text" &&
+          /^(?:Desktop screenshot failed: )?direct_capture_consent_required:/.test(part.text),
+      )
+    )
+      throw new CaptureConfirmationRequired();
     if (result.isError || "toolResult" in result) throw new Error("Computer action refused.");
     if (!Array.isArray(result.content)) throw new Error("Invalid computer response.");
     const image = result.content.find(

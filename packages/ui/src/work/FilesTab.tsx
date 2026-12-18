@@ -80,7 +80,16 @@ import { narrowing, NO_FILTER, shownFiles, type LibraryFilter } from "./library.
 import { LibrarySearch } from "./LibrarySearch.tsx";
 import { mayMoveFocus, openedByKey, openedFocus } from "./open-focus.ts";
 import { sentFilePin, taskFilePin, useLibraryPins, type LibraryPins } from "./library-pins.ts";
-import { isPdfName, SentPdfCover, TaskFileThumb, TaskPdfCover, wantsThumb } from "./Thumb.tsx";
+import {
+  coverFormat,
+  isPdfName,
+  isWordName,
+  SentCover,
+  TaskFileThumb,
+  TaskPdfCover,
+  TaskWordCover,
+  wantsThumb,
+} from "./Thumb.tsx";
 
 export type Level =
   | { kind: "task" }
@@ -509,16 +518,19 @@ export function FilesTab({
   const [earlierOpen, setEarlierOpen] = useState(false);
   // The bot's pins on this gateway, kept on this device.
   const pins = useLibraryPins(connection, botId, taskKey);
-  // A picture the task changed or read shows as itself, read as the reader reads it; a PDF shows
-  // its first page, on an engine only: a gateway sends no PDF's bytes, so nothing is asked of it.
+  // A picture the task changed or read shows as itself, read as the reader reads it; a PDF or a
+  // Word file shows its first page, on an engine only: a gateway sends neither's bytes, so nothing
+  // is asked of it.
   const engine = connection.engine === true;
   const thumbFor = useCallback(
     (file: TaskFile) =>
-      file.missing || !wantsThumb(file.name, file.size) || (isPdfName(file.name) && !engine)
+      file.missing ||
+      !wantsThumb(file.name, file.size) ||
+      ((isPdfName(file.name) || isWordName(file.name)) && !engine)
         ? undefined
-        : isPdfName(file.name)
+        : isWordName(file.name)
           ? (icon: ReactNode) => (
-              <TaskPdfCover
+              <TaskWordCover
                 bridge={bridge}
                 taskKey={taskKey}
                 path={file.path}
@@ -526,23 +538,33 @@ export function FilesTab({
                 fallback={icon}
               />
             )
-          : (icon: ReactNode) => (
-              <TaskFileThumb
-                bridge={bridge}
-                taskKey={taskKey}
-                path={file.path}
-                version={file.updatedAt}
-                fallback={icon}
-              />
-            ),
+          : isPdfName(file.name)
+            ? (icon: ReactNode) => (
+                <TaskPdfCover
+                  bridge={bridge}
+                  taskKey={taskKey}
+                  path={file.path}
+                  version={file.updatedAt}
+                  fallback={icon}
+                />
+              )
+            : (icon: ReactNode) => (
+                <TaskFileThumb
+                  bridge={bridge}
+                  taskKey={taskKey}
+                  path={file.path}
+                  version={file.updatedAt}
+                  fallback={icon}
+                />
+              ),
     [bridge, taskKey, engine],
   );
-  // A document's cover: the first page of its PDF, when it has one.
+  // A document's cover: the first page of its PDF, else of its Word file, when it has one.
   const documentCover = useCallback(
     (document: SentDocument, icon: ReactNode) => {
-      const pdf = document.formats.find((row) => isPdfName(row.file.name));
-      return pdf ? (
-        <SentPdfCover bridge={bridge} taskKey={taskKey} file={pdf.file} fallback={icon} />
+      const from = coverFormat(document.formats.map((row) => row.file));
+      return from ? (
+        <SentCover bridge={bridge} taskKey={taskKey} file={from} fallback={icon} />
       ) : (
         <span className="file-cover">{icon}</span>
       );
