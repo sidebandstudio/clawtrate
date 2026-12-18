@@ -22,9 +22,9 @@
     - button "Faster, set quality to Low": Faster
     - slider "Quality": "2"
     - button "More detail, set quality to Max": More detail
-    - button "Surprise me"
+    - button "Surprise me" [disabled]
     - button "Apply and save theme" [disabled]
-    - paragraph: Finish editing New theme first.
+    - paragraph: Finish editing your new theme first.
     - switch "Extended theme"
   - heading "Themes" [level=4]
   - button "Import theme"
@@ -85,7 +85,7 @@
 - dialog "Add theme":
   - banner:
     - heading "Add theme" [level=2]
-    - paragraph: New theme · Dark
+    - paragraph: Your new theme · Dark
     - button "Minimize"
     - button "Close"
   - text: Theme name
