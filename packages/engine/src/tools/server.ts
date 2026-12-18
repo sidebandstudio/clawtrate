@@ -303,7 +303,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           // Between acceptance and the program reporting the completed call, a parallel
           // request on this session must not start the same work again.
           if (grant.started?.handedOff) throw new ToolRefusal("This turn handed off its work.");
-          const result: ToolResult = await tool.run(input as never, context);
+          // This call's own turn, so a tool can hold what it does to the turn that asked for it.
+          const turnId = claim?.turnId ?? runningTurnOf(grant.taskId);
+          const call = turnId === undefined ? context : { ...context, turnId };
+          const result: ToolResult = await tool.run(input as never, call);
           ({ text, startedTaskId, png, title } =
             typeof result === "string" ? { text: result } : result);
         } catch (error) {

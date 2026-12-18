@@ -1331,6 +1331,7 @@ describe.each(ROWS)(
           payload: {
             botId: "ada",
             taskId,
+            turnId: turn.id,
             title: "Your morning",
             sections: {
               needsYou: [],

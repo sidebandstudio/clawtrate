@@ -9,6 +9,7 @@ import {
   MAX_BRIEF_LISTED,
   NOT_A_BRIEF_RUN,
   oneLine,
+  shortIdOf,
   sourceKey,
   taskStillRead,
   type BriefHandoff,
@@ -43,6 +44,23 @@ const WORDS: Record<GivenSource["kind"], string> = {
   request: "question",
   file: "file",
 };
+const STALE_RUN = "That run is over: a brief is published only from the run it was handed to.";
+
+/** How a short id the run was handed, for an id too long for a tool, maps back to the real one. */
+function realOf(sources: HandedSource[]): (given: GivenSource) => GivenSource {
+  const shortKey = (kind: string, id: string, turnId: string | undefined) =>
+    JSON.stringify([kind, id, kind === "request" ? (turnId ?? null) : null]);
+  const long = new Map(
+    sources
+      .filter((source) => shortIdOf(source) !== source.id)
+      .map((source) => [shortKey(source.kind, shortIdOf(source), source.turnId), source]),
+  );
+  return (given) => {
+    const was = long.get(shortKey(given.kind, given.id, given.turnId));
+    return was === undefined ? given : { ...given, id: was.id };
+  };
+}
+
 /** A task handed only on lists the routine reads no longer. */
 const LIST_NOT_READ = (id: string) => `The task ${id} came from a list this brief no longer reads.`;
 /** A source of a kind the brief reads that its run was not handed. */
@@ -76,6 +94,8 @@ interface Checking {
   briefBot: string;
   reads: ReadonlySet<string>;
   handed: ReadonlyMap<string, HandedSource>;
+  /** A source as given, its short id (for an id too long for a tool) mapped back to its own. */
+  real(given: GivenSource): GivenSource;
 }
 
 /**
@@ -84,10 +104,11 @@ interface Checking {
  */
 function sourceOf(
   state: StateView,
-  { briefBot, reads, handed }: Checking,
-  given: GivenSource,
+  { briefBot, reads, handed, real }: Checking,
+  shown: GivenSource,
 ): BriefSource | string {
-  if (!READ_BY[given.kind].some((kind) => reads.has(kind))) return NOT_READ[given.kind];
+  if (!READ_BY[shown.kind].some((kind) => reads.has(kind))) return NOT_READ[shown.kind];
+  const given = real(shown);
   const was = handed.get(sourceKey(given));
   if (was === undefined) return NOT_HANDED(given);
   if (given.kind === "task" && !taskStillRead(was, reads)) return LIST_NOT_READ(given.id);
@@ -144,9 +165,10 @@ function itemOf(
   const answers = given.answers ?? [];
   if (answers.length > 0 && section !== "needsYou") return ANSWER_ONLY_NEEDS_YOU;
   const actions: BriefAction[] = [];
-  for (const answer of answers) {
+  for (const shown of answers) {
+    const answer = checking.real({ kind: "request", id: shown.id, turnId: shown.turnId });
     // An approval has no answer in a brief: only a question still waiting does.
-    const asked = state.request(answer.turnId, answer.id);
+    const asked = state.request(answer.turnId ?? "", answer.id);
     if (asked?.kind !== "question" || asked.status !== "open") return ONLY_QUESTIONS;
     const named = sources.find(
       (source) =>
@@ -330,14 +352,18 @@ export const BRIEF_DECIDERS: Record<string, Decider> = {
    * and a row or source that does not check out.
    */
   "brief.publish"(state, command, newId) {
-    const { botId, taskId, title, sections } = command.payload as Payload & {
+    const { botId, taskId, turnId, title, sections } = command.payload as Payload & {
       botId: string;
       taskId: string;
+      turnId: string;
       title: string;
       sections: Record<BriefSection, GivenItem[]>;
     };
     const turn = state.runningTurn(taskId);
     if (turn === undefined) return { refused: "This task has no turn running." };
+    // Held to the run the call was made in: one that has ended publishes nothing, even while a
+    // later run of the same routine goes on in the task.
+    if (turnId !== turn.id) return { refused: STALE_RUN };
     // Only a turn handed a brief, still its routine's run, publishes: never one an edit since
     // made a brief's.
     const handoff: BriefHandoff | undefined = state.briefHandoff(turn.id);
@@ -355,6 +381,7 @@ export const BRIEF_DECIDERS: Record<string, Decider> = {
       briefBot: botId,
       reads: new Set((checkIn.reads ?? []).map((each) => each.kind)),
       handed: new Map(handoff.sources.map((source) => [sourceKey(source), source])),
+      real: realOf(handoff.sources),
     };
     const checked = {} as Record<BriefSection, BriefItem[]>;
     for (const section of BRIEF_SECTIONS) {

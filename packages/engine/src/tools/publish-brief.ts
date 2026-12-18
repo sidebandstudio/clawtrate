@@ -4,13 +4,14 @@ import {
   MAX_BRIEF_ITEM_CHARS,
   MAX_BRIEF_ITEM_SOURCES,
   MAX_BRIEF_SECTION_ITEMS,
+  MAX_BRIEF_ID_CHARS,
   MAX_BRIEF_TITLE_CHARS,
   type Brief,
 } from "../briefs/state.ts";
 import type { GivenItem } from "../briefs/commands.ts";
 import { defineTool, refuse, runningTurn } from "./tool.ts";
 
-const id = z.string().min(1).max(256);
+const id = z.string().min(1).max(MAX_BRIEF_ID_CHARS);
 
 const source = z.object({
   kind: z
@@ -70,10 +71,12 @@ export const publishBrief = defineTool({
   },
   run(input, context) {
     const { botId, taskId } = context;
-    runningTurn(context);
+    // Held to the turn this call was made in: a call of a run that has ended publishes nothing.
+    const turnId = context.turnId ?? runningTurn(context);
     const result = context.commit("brief.publish", {
       botId,
       taskId,
+      turnId,
       title: input.title,
       sections: {
         needsYou: given(input.needs_you),

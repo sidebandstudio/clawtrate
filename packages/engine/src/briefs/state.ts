@@ -3,6 +3,7 @@
 // bots open to the brief's bot and only of the kinds its routine reads, and kept for that turn as
 // its hand-off (`brief.hand`): the ids it was given and the counts, never the words. A row's
 // sources are only ids of that hand-off, and the read summary is its counts.
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { mark } from "@clawtrate/agents";
 import { guardMark } from "../situation.ts";
@@ -116,6 +117,9 @@ export interface BriefHandoff {
   read: BriefSummary;
 }
 
+/** An id a tool takes is at most this long; a longer one is handed to the run by a short id. */
+export const MAX_BRIEF_ID_CHARS = 256;
+
 /** A source's one key, so a handed source matches only by its kind, its id and its turn. */
 export const sourceKey = (source: HandedSource): string =>
   JSON.stringify([
@@ -123,6 +127,15 @@ export const sourceKey = (source: HandedSource): string =>
     source.id,
     source.kind === "request" ? (source.turnId ?? null) : null,
   ]);
+
+/**
+ * The id the run is handed for a source: its own, or for one longer than a tool takes (an agent
+ * program's request ids can be), a short one made from its kind, id and turn, which maps back.
+ */
+export const shortIdOf = (source: HandedSource): string =>
+  source.id.length <= MAX_BRIEF_ID_CHARS
+    ? source.id
+    : `long-${createHash("sha256").update(sourceKey(source)).digest("hex").slice(0, 24)}`;
 
 /** Every source the material hands its run. */
 export function handedSources(material: BriefMaterial): HandedSource[] {
@@ -500,9 +513,9 @@ const KIND_WORDS: Record<BriefRead["kind"], string> = {
 };
 
 /** A source as the run's list gives it, for the agent to copy into `publish_brief`. */
-const source = (kind: string, id: string, turnId?: string) => ({
+const source = (kind: HandedSource["kind"], id: string, turnId?: string) => ({
   kind,
-  id,
+  id: shortIdOf({ kind, id, ...(turnId === undefined ? {} : { turnId }) }),
   ...(turnId === undefined ? {} : { turn_id: turnId }),
 });
 
