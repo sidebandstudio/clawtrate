@@ -639,7 +639,8 @@ export function createAppearanceStore(host: AppearanceHost) {
       return true;
     if (used) themeRevision++;
     state = resolveAppearance(next);
-    if (!how || !("gallery" in how)) preview = null;
+    // Message style and sidebar picture size repaint the draft without replacing it.
+    if (used && (!how || !("gallery" in how))) preview = null;
     const kept = save();
     if (was.saved !== next.saved) sweepPictures();
     if (how && "kind" in how)

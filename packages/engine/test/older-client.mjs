@@ -20,6 +20,9 @@
 //   connection   the client's connection status, when it next tries, and any error its code threw
 //   tick <ms>    moves the client's own clock on, with `manual` as the fourth argument: then it
 //                dials without waiting to be let in, and every wait it has is on that clock
+//   retime <json>  the app's edit of a routine's time, as its editor saves it: `{ id, expr }`, the
+//                routine read whole, its cron schedule given `expr`, and every other field as read;
+//                answered with the save's outcome and the routine as the app read it first
 import { createInterface } from "node:readline";
 import { WebSocket } from "ws";
 import { NOT_TO_RETRY } from "./packages/engine-client/src/commands/retry.ts";
@@ -194,6 +197,22 @@ for await (const line of createInterface({ input: process.stdin })) {
         attachmentIds: [],
       });
       out({ sent: sentMessage });
+    } else if (what === "retime") {
+      const { id, expr } = JSON.parse(line.slice("retime ".length));
+      // Read only here: a release from before routines has none of it.
+      const { fieldsOf, gatewayStamp } = await import("@clawtrate/core");
+      const routine = await session.apply({ type: "readRoutine", id });
+      const original = fieldsOf(routine);
+      const edit = { ...original, schedule: { ...original.schedule, expr } };
+      const saved = await session.apply({
+        type: "updateRoutine",
+        id,
+        stamp: gatewayStamp(client.state.connection),
+        original,
+        edit,
+        expected: original,
+      });
+      out({ retimed: saved, read: routine, thrown });
     } else if (what === "stop") {
       await session.apply({ type: "stopRun", key: taskId, runId: arg });
       out({ done: true });
