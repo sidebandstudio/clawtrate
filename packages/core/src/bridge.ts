@@ -23,6 +23,7 @@ import type { DesktopUpdates, UpdateTrack } from "./desktop-updates.ts";
 import type { ChatLinkDelivery } from "./chat-link.ts";
 import type { LinkedThread } from "./thread-link.ts";
 import type { DesktopNotifications } from "./notifications.ts";
+import type { SpeechSource } from "./speech.ts";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   type AttachmentInfo,
@@ -1828,6 +1829,11 @@ export type ClawtrateBridge = {
    * the scenes' motion hold while it is. Absent where the host has none to give.
    */
   onLowPower?(listener: (on: boolean) => void): () => void;
+  /**
+   * Speech turned into text on this device, for the composer's Dictate (`speech.ts`). Absent where
+   * the host has no on-device recognition: the composer then shows no microphone.
+   */
+  speech?: SpeechSource;
 };
 
 /** The Mac's thermal state, as the system reports it. */
