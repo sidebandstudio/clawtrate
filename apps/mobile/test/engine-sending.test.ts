@@ -269,9 +269,8 @@ describe("your message on its way to the engine", () => {
       label: "Roof",
     });
     runtime.drafts.set(draft(), "", null, [other]);
-    await press(one(renderer, "attach"));
     await act(async () =>
-      native.sheets.at(-1)!.choose(native.sheets.at(-1)!.options.options.indexOf("Files")),
+      one(renderer, "attach").props.onChoose({ nativeEvent: { id: "attach:files", offer: 0 } }),
     );
     await settle(() => all(renderer, "attached-file").length === 1);
     // The engine refuses it: the task it names is no task of its own.

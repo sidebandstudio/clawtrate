@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ICON_PATHS } from "../src/components/icon-paths.ts";
 import { SHARED_COLOR_TOKENS, DARK, LIGHT, SIZE_TOKENS } from "../src/theme/tokens.ts";
 import { stacked, themeFor } from "../src/theme/index.ts";
 
@@ -81,11 +80,6 @@ describe("the iOS app's design tokens", () => {
   it("defaults to dark and follows the device's appearance when it is known", () => {
     expect(themeFor(null)).toEqual({ scheme: "dark", c: DARK });
     expect(themeFor("light")).toEqual({ scheme: "light", c: LIGHT });
-  });
-
-  it("draw the desktop's own icons", () => {
-    const icons = readFileSync(join(UI, "icons.tsx"), "utf8");
-    for (const [name, d] of Object.entries(ICON_PATHS)) expect(icons, name).toContain(`d="${d}"`);
   });
 
   it("stacks a row's name and time from the first accessibility text size, and not before", () => {

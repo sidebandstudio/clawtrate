@@ -30,6 +30,7 @@ export default defineConfig({
       ).pathname,
       "@expo/ui/swift-ui": new URL("apps/mobile/test/expo-ui-native.ts", import.meta.url).pathname,
       "expo-haptics": new URL("apps/mobile/test/haptics.ts", import.meta.url).pathname,
+      "expo-symbols": new URL("apps/mobile/test/symbols.ts", import.meta.url).pathname,
       "react-native-gesture-handler": new URL("apps/mobile/test/gesture-native.ts", import.meta.url)
         .pathname,
       "react-native-reanimated": new URL("apps/mobile/test/reanimated-native.ts", import.meta.url)
