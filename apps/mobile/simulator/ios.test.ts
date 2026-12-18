@@ -1410,8 +1410,11 @@ describe("the iOS app", () => {
         await shoot("routine-detail-wide");
         // Edit opens the routine editor as a system sheet over both panes; Cancel closes it.
         tapDuo({ label: "Edit" });
-        await waitForDuoLabels({ id: "routine-name" }, /^Edit routine$/, /^Cancel$/);
+        await new Promise((resolve) => setTimeout(resolve, 4_000));
         await shoot("routine-editor-wide");
+        await waitForDuoLabels(/^Cancel$/);
+        await waitForDuoLabels(/^Edit routine$/);
+        await waitForDuoLabels({ id: "routine-name" });
         tapDuo({ label: "Cancel" });
         await waitForDuoGone({ id: "routine-name" });
         await duoPosture("folded");
@@ -1542,11 +1545,8 @@ describe("the iOS app", () => {
         ]);
         await shoot(`engine-routine-empty-${form}`, "dark");
 
-        // A drag on the form puts the keyboard away, as a person scrolls past it.
-        const dismissKeyboard: Step[] = [
-          { swipe: { start: "50%,35%", end: "50%,50%", duration: 400 } },
-          still,
-        ];
+        // The keyboard's Done puts it away: the instruction and the number pad have no key for it.
+        const dismissKeyboard: Step[] = [tap({ text: "Done" }), still];
         const pickWhen = (words: string): Step[] => [
           scrollTo({ id: "routine-when" }, "DOWN"),
           tap({ id: "routine-when" }),

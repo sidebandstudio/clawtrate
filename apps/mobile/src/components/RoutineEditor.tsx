@@ -18,6 +18,7 @@ import {
   DatePicker,
   DisclosureGroup,
   Form,
+  HStack,
   Host,
   LabeledContent,
   NavigationDestination,
@@ -25,6 +26,7 @@ import {
   NavigationStack,
   Picker,
   Section,
+  Spacer,
   Text,
   TextField,
   Toggle,
@@ -46,7 +48,6 @@ import {
   interactiveDismissDisabled,
   keyboardType,
   lineLimit,
-  multilineTextAlignment,
   listRowBackground,
   navigationBarTitleDisplayMode,
   navigationTitle,
@@ -263,7 +264,10 @@ export function RoutineEditor({
   const [yoursOpen, setYoursOpen] = useState(false);
   const attempt = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const nameRef = useRef<TextFieldRef>(null);
   const textRef = useRef<TextFieldRef>(null);
+  const countRef = useRef<TextFieldRef>(null);
+  const cronRef = useRef<TextFieldRef>(null);
 
   useEffect(
     () => () => {
@@ -712,11 +716,12 @@ export function RoutineEditor({
               <LabeledContent label="Every">
                 <Field
                   key={`count-${written}`}
+                  ref={countRef}
                   testID="routine-count"
                   placeholder="30"
                   value={draft.count}
                   onChange={(count) => set({ count })}
-                  modifiers={[keyboardType("numeric"), multilineTextAlignment("trailing"), ...off]}
+                  modifiers={[keyboardType("numeric"), ...off]}
                 />
               </LabeledContent>
               <Picker
@@ -789,6 +794,7 @@ export function RoutineEditor({
           <LabeledContent label="Cron expression">
             <Field
               key={`cron-${written}`}
+              ref={cronRef}
               testID="routine-cron"
               placeholder="0 8 * * 1-5"
               value={draft.cron}
@@ -918,6 +924,7 @@ export function RoutineEditor({
               <Section title="Name">
                 <Field
                   key={`name-${written}`}
+                  ref={nameRef}
                   testID="routine-name"
                   placeholder="Morning check-in"
                   maxLength={MAX_NAME_CHARS}
@@ -962,6 +969,20 @@ export function RoutineEditor({
               {yours}
             </Form>
             <Toolbar.Content>
+              {/* The instruction and the number pad have no key that puts the keyboard away. */}
+              <ToolbarItem placement="keyboard">
+                <HStack>
+                  <Spacer />
+                  <Button
+                    testID="routine-editor-done"
+                    label="Done"
+                    onPress={() => {
+                      for (const field of [nameRef, textRef, countRef, cronRef])
+                        void field.current?.blur();
+                    }}
+                  />
+                </HStack>
+              </ToolbarItem>
               <ToolbarItem placement="cancellationAction">
                 <Button
                   testID="routine-editor-cancel"

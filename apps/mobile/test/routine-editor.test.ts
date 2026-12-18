@@ -454,6 +454,7 @@ it("#3473: New and Edit open as a system sheet with its own bar, titled for what
   expect(
     items.map((item) => [item.props.placement, item.findByType(nativeType("Button")).props.label]),
   ).toEqual([
+    ["keyboard", "Done"],
     ["cancellationAction", "Cancel"],
     ["confirmationAction", "Save"],
   ]);
