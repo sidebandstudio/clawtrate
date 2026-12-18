@@ -330,6 +330,24 @@ textarea {
 
 /* Shell -------------------------------------------------------------------- */
 
+/* Only the grid, its handle and the Work pane need the changing widths. Inheriting
+   them through a long chat would restyle every message on every move. With no
+   initial value the live widths fall back to the saved ones on release. */
+@property --rail {
+  syntax: "*";
+  inherits: false;
+}
+
+@property --rail-live {
+  syntax: "*";
+  inherits: false;
+}
+
+@property --panel-width-live {
+  syntax: "*";
+  inherits: false;
+}
+
 /* Two columns: the rail and the main pane. The task list column is gone. */
 .shell {
   --rail: var(--rail-width);
@@ -344,6 +362,7 @@ textarea {
 /* The main pane holds the conversation and the Work pane, and is the
    container their layout responds to. */
 .main-pane {
+  --panel-width-live: inherit;
   position: relative;
   display: flex;
   min-width: 0;
@@ -1949,6 +1968,7 @@ button.thread-link:hover {
 /* A drawer over the right edge until the main pane is wide enough to dock it
    and still leave the conversation 568px. */
 .work-panel {
+  --panel-width-live: inherit;
   position: absolute;
   top: 0;
   right: 0;
@@ -4643,6 +4663,8 @@ button.settings-card-open:hover {
 }
 
 .rail-edge {
+  --rail: inherit;
+  --rail-live: inherit;
   position: absolute;
   z-index: 3;
   top: 0;
@@ -4719,25 +4741,17 @@ button.settings-card-open:hover {
   background: var(--accent-line);
 }
 
-/* While an edge is dragged: no text is selected, the cursor stays, the conversation and the Work
-   pane take no pointer events, and an overlay over the window keeps a framed page from taking the
-   pointer (the edge holds it anyway). */
+/* The edge captures the press and prevents selection. Keep the cursor and the
+   shield over framed pages on this overlay alone. Setting pointer-events,
+   cursor or user-select on the shell restyles every message on press and release. */
 .shell[data-resizing]::after {
   content: "";
   position: fixed;
   inset: 0;
   z-index: 40;
   cursor: col-resize;
-}
-
-.shell[data-resizing] {
-  cursor: col-resize;
   -webkit-user-select: none;
   user-select: none;
-}
-
-.shell[data-resizing] > .main-pane {
-  pointer-events: none;
 }
 
 .rail {
@@ -4976,8 +4990,26 @@ button.settings-card-open:hover {
   flex: 1;
 }
 
+/* Size the row's two boxes directly. Changing an inherited variable here
+   would restyle every part of every avatar each time the rail folds. */
 .rail:not([data-width="pictures"]) .bot {
-  --avatar-row: var(--bot-avatar);
+  grid-template-columns: var(--bot-avatar) minmax(0, 1fr);
+}
+
+.rail:not([data-width="pictures"]) .bot > .presence {
+  width: var(--bot-avatar);
+  height: var(--bot-avatar);
+}
+
+.rail .bot > .presence,
+.rail .bot > .presence > .avatar {
+  display: block;
+}
+
+/* The picture's box stays measurable for the fold. Only the visible
+   pictures and their travelling copies need to draw while dragging. */
+.shell[data-resizing] > .rail .rail-roster .presence:not([data-onscreen]) > .avatar {
+  content-visibility: hidden;
 }
 
 .bot-head:has(.bot-toggle) .bot {

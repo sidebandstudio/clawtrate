@@ -381,6 +381,28 @@ test.describe("the sidebar's width, desktop", () => {
     await expect(bot(page, "Quartermaster")).toHaveAccessibleName(/household logistics/);
   });
 
+  test("#3462: narrowing the sidebar leaves a long name's hidden label out of layout", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    const label = bot(page, "Quartermaster").locator(".bot-label");
+    await expect(label).toHaveAttribute("data-out", "");
+    const changes = await label.evaluateHandle((node) => {
+      const history: MutationRecord[] = [];
+      const observer = new MutationObserver((records) => history.push(...records));
+      observer.observe(node, { attributeFilter: ["data-out"] });
+      return () => {
+        observer.disconnect();
+        return history.length;
+      };
+    });
+    await drag(page, 215);
+    await expect.poll(() => railWidth(page)).toBe(215);
+    expect(await changes.evaluate((count) => count())).toBe(0);
+    await expect(label).toHaveAttribute("data-out", "");
+    await expect(bot(page, "Quartermaster")).toHaveAccessibleName(/household logistics/);
+  });
+
   test("F-019: at the default width a label gives way first, and drops before its bot's name loses a letter", async ({
     page,
   }) => {

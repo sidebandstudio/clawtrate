@@ -200,18 +200,52 @@ export function useNamesFirst(rail: RefObject<HTMLElement | null>): void {
     const nav = rail.current;
     if (!nav) return;
     const fit = () => {
-      const labels = Array.from(nav.querySelectorAll<HTMLElement>(".bot-line .bot-label"));
-      for (const label of labels) label.removeAttribute("data-out");
-      // Read every row, then hide what doesn't fit: one layout, not one a row.
-      const out = labels.filter((label) => {
+      if (nav.dataset.width === "pictures") return;
+      const labels: { label: HTMLElement; name: HTMLElement }[] = [];
+      const show: HTMLElement[] = [];
+      for (const label of nav.querySelectorAll<HTMLElement>(".bot-line .bot-label")) {
         const name = label.parentElement?.querySelector<HTMLElement>(".bot-name");
-        return !!name && name.scrollWidth > name.clientWidth;
-      });
-      for (const label of out) label.setAttribute("data-out", "");
+        if (!name) continue;
+        if (label.hasAttribute("data-out")) {
+          // A name still cut even on its own can't have room for a label.
+          // Leave that row alone as the edge moves past it.
+          if (name.scrollWidth > name.clientWidth) continue;
+          show.push(label);
+        }
+        labels.push({ label, name });
+      }
+      for (const label of show) label.removeAttribute("data-out");
+      // Measure together after restoring candidates, then hide what doesn't fit.
+      const out = labels.filter(({ name }) => name.scrollWidth > name.clientWidth);
+      for (const { label } of out) label.setAttribute("data-out", "");
     };
-    fit();
-    const observer = new ResizeObserver(fit);
-    observer.observe(nav);
-    return () => observer.disconnect();
-  });
+    // A store update can render the sidebar for each chunk of a reply. Measuring
+    // then would force layout of the new chat text even if no bot row changed.
+    const size = new ResizeObserver(fit);
+    size.observe(nav);
+    const rows = new MutationObserver((changes) => {
+      if (
+        changes.some(
+          ({ type, target }) =>
+            type === "childList" ||
+            (type === "characterData"
+              ? target.parentElement?.closest(".bot-line")
+              : target === nav || (target as Element).matches(".bot")),
+        )
+      )
+        fit();
+    });
+    rows.observe(nav, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributeFilter: ["aria-current", "data-width"],
+    });
+    document.fonts.addEventListener("loadingdone", fit);
+    return () => {
+      rows.disconnect();
+      size.disconnect();
+      document.fonts.removeEventListener("loadingdone", fit);
+    };
+  }, [rail]);
 }
