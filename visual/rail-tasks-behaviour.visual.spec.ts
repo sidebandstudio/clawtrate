@@ -575,6 +575,30 @@ for (const how of ["behind", "hidden"] as const)
     await expect(notice).toHaveCount(0);
   });
 
+for (const wait of ["its window behind another", "the pointer on it"] as const)
+  test(`#3405: with ${wait}, a notice still runs its Undo on Cmd/Ctrl+Z, and leaves nothing to run out`, async ({
+    page,
+  }) => {
+    const notice = await settledWithUndo(page);
+    if (wait === "the pointer on it") {
+      await notice.hover();
+      await expect(notice).toHaveAttribute("data-held", "true");
+    } else {
+      await page.mouse.move(0, 0);
+      await leaveWindow(page, "behind");
+    }
+    await page.clock.runFor(RAIL_NOTICE_MS.action * 4);
+    await expect(notice).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+z");
+    // The Undo's own round trip, on the page's held clock.
+    await page.clock.runFor(200);
+    await expect(taskRow(page, "Router firmware")).toBeVisible();
+    await expect(notice.filter({ hasText: "Settled “Router firmware" })).toHaveCount(0);
+    // Its time gone with it: a later stretch takes nothing more down and runs nothing again.
+    await page.clock.runFor(RAIL_NOTICE_MS.action * 2);
+    await expect(taskRow(page, "Router firmware")).toBeVisible();
+  });
+
 test("#3345: a notice with Undo outlasts a line alone, holds while hovered, and starts its time again when left", async ({
   page,
 }) => {
