@@ -586,6 +586,10 @@ async function hierarchy(
       [
         "--device",
         env.device,
+        // Without its own port, `hierarchy` asks Maestro's default one, where another check's
+        // device may answer, and reads that device's screen. `test` picks a free port itself.
+        "--driver-host-port",
+        need("CLAWTRATE_IOS_HIERARCHY_PORT"),
         "hierarchy",
         attempt === 1 ? "--no-reinstall-driver" : "--reinstall-driver",
       ],
