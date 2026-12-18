@@ -160,14 +160,14 @@ function sourceOf(
       const routine = state.checkIn(given.id);
       if (routine === undefined || !openBot(routine.botId)) return refused;
       if (!routine.enabled && routine.pausedReason !== null) return PAUSED(given.id);
-      if (!routine.enabled) return NOT_DUE(given.id);
       // Still due today: its next run, as the record holds it now, inside the run's day.
-      const next = routine.nextRunAt;
+      const next = routine.enabled ? routine.nextRunAt : null;
       if (next !== null && next > today.from && next < today.to) {
         return { kind: "routine", checkInId: routine.id, botId: routine.botId, at: next };
       }
       // Or it has run at the time it was handed as due (its run kept at that slot, which only
-      // comes once that time has passed): cited at that time. One moved before then never ran then.
+      // comes once that time has passed), even if that left it off, as a one-time routine is:
+      // cited at that time. One moved before then never ran then.
       if (was.at !== undefined && state.ranAt(routine.id, was.at)) {
         return { kind: "routine", checkInId: routine.id, botId: routine.botId, at: was.at };
       }

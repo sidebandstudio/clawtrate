@@ -1311,6 +1311,14 @@ function desk() {
       text: "Go.",
       schedule: { kind: "cron", expression, timeZone },
     }).receipt.made[0]!;
+  /** A plain one-time routine of `owner` at `at`. */
+  const once = (name: string, at: number, owner = botId) =>
+    ok("checkin.create", {
+      botId: owner,
+      name,
+      text: "Go.",
+      schedule: { kind: "once", at },
+    }).receipt.made[0]!;
   /** `brief.publish` of one Today row resting on `sources`, its receipt. */
   const cite = (at: { taskId: string; turnId: string }, sources: Frame[]) =>
     record.commit({
@@ -1344,6 +1352,7 @@ function desk() {
     bot,
     briefOn,
     plain,
+    once,
     cite,
     reopen,
     now: () => now,
@@ -1886,7 +1895,7 @@ describe("routines due today, as a brief's source", () => {
     expect(published.text).toContain("1. Bo's routine “Standup”, due 2024-10-04 09:00 (UTC)");
   });
 
-  it("#3365: one moved to tomorrow before its time is refused, after its old time too; one paused, turned off, deleted or closed after it ran is refused", () => {
+  it("#3365: one moved to tomorrow before its time is refused, after its old time too; one paused or deleted after it ran is refused", () => {
     const e = desk();
     e.bot("bot-2", "Bo");
     const brief = e.briefOn([{ kind: "routines" }]);
@@ -1894,14 +1903,8 @@ describe("routines due today, as a brief's source", () => {
     const moved = e.plain("Review", "0 9 * * *", "UTC", "bot-2");
     const paused = e.plain("Stretch", "0 9 * * *", "UTC", "bot-2");
     const deleted = e.plain("Standup", "0 9 * * *", "UTC", "bot-2");
-    const once = e.ok("checkin.create", {
-      botId: "bot-2",
-      name: "Call",
-      text: "Go.",
-      schedule: { kind: "once", at: nine },
-    }).receipt.made[0]!;
     const run = e.run(brief);
-    expect(run.material?.routines).toHaveLength(4);
+    expect(run.material?.routines).toHaveLength(3);
     e.ok("checkin.update", {
       checkInId: moved,
       schedule: { kind: "cron", expression: "0 9 5 * *", timeZone: "UTC" },
@@ -1910,16 +1913,10 @@ describe("routines due today, as a brief's source", () => {
       `The routine ${moved} is no longer due today.`,
     );
     e.advance(nine + 60_000 - e.now());
-    for (const id of [paused, deleted, once]) e.ok("checkin.fire", { checkInId: id, slot: nine });
+    for (const id of [paused, deleted]) e.ok("checkin.fire", { checkInId: id, slot: nine });
     // Its old time has passed, and it never ran then.
     expect(e.cite(run, [{ kind: "routine", id: moved }]).error).toBe(
       `The routine ${moved} is no longer due today.`,
-    );
-    // A one-time routine that has run is off, with no reason it was paused.
-    const off = e.record().view((state) => state.checkIn(once));
-    expect([off?.enabled, off?.pausedReason]).toEqual([false, null]);
-    expect(e.cite(run, [{ kind: "routine", id: once }]).error).toBe(
-      `The routine ${once} is no longer due today.`,
     );
     e.ok("checkin.disable", { checkInId: paused });
     expect(e.cite(run, [{ kind: "routine", id: paused }]).error).toBe(
@@ -1928,6 +1925,56 @@ describe("routines due today, as a brief's source", () => {
     e.ok("checkin.remove", { checkInId: deleted });
     expect(e.cite(run, [{ kind: "routine", id: deleted }]).error).toBe(
       `No routine ${deleted} is one this brief may read.`,
+    );
+  });
+
+  it("#3365: a one-time routine due when the run got its list that runs before the brief publishes is off with no reason, and cited at the time it was due", () => {
+    const e = desk();
+    e.bot("bot-2", "Bo");
+    const brief = e.briefOn([{ kind: "routines" }]);
+    const nine = at("2024-10-04T09:00:00Z");
+    const call = e.once("Call", nine, "bot-2");
+    const run = e.run(brief);
+    e.advance(nine + 60_000 - e.now());
+    e.ok("checkin.fire", { checkInId: call, slot: nine });
+    const off = e.record().view((state) => state.checkIn(call));
+    expect([off?.enabled, off?.pausedReason, off?.nextRunAt]).toEqual([false, null, null]);
+    expect(e.cite(run, [{ kind: "routine", id: call }]).error).toBeNull();
+    const published = e
+      .record()
+      .snapshot(run.taskId)
+      .messages.find((each) => each.brief !== undefined)!;
+    expect(published.brief!.sections.today[0]!.sources).toEqual([
+      { kind: "routine", checkInId: call, botId: "bot-2", at: nine },
+    ]);
+    expect(published.text).toContain("1. Bo's routine “Call”, due 2024-10-04 09:00 (UTC)");
+  });
+
+  it("#3365: a one-time routine the person turned off or deleted before its time is refused, and one put back after its time, never run then, is refused", () => {
+    const e = desk();
+    e.bot("bot-2", "Bo");
+    const brief = e.briefOn([{ kind: "routines" }]);
+    const nine = at("2024-10-04T09:00:00Z");
+    const off = e.once("Call", nine, "bot-2");
+    const deleted = e.once("Visit", nine, "bot-2");
+    const restored = e.once("Pick up", nine, "bot-2");
+    const run = e.run(brief);
+    expect(run.material?.routines).toHaveLength(3);
+    // Half an hour before its time, so it can still be put back after it.
+    e.advance(nine - 30 * 60_000 - e.now());
+    e.ok("checkin.disable", { checkInId: off });
+    e.ok("checkin.remove", { checkInId: deleted });
+    e.ok("checkin.remove", { checkInId: restored });
+    e.advance(nine + 60_000 - e.now());
+    e.ok("checkin.restore", { checkInId: restored });
+    const back = e.record().view((state) => state.checkIn(restored));
+    expect([back?.enabled, back?.pausedReason]).toEqual([false, null]);
+    expect(e.cite(run, [{ kind: "routine", id: off }]).error).toBe(`The routine ${off} is paused.`);
+    expect(e.cite(run, [{ kind: "routine", id: deleted }]).error).toBe(
+      `No routine ${deleted} is one this brief may read.`,
+    );
+    expect(e.cite(run, [{ kind: "routine", id: restored }]).error).toBe(
+      `The routine ${restored} is no longer due today.`,
     );
   });
 
