@@ -33,7 +33,6 @@ import type { Comment } from "./comments.ts";
 import type {
   Block,
   Border,
-  Cell,
   DocxDocument,
   Inline,
   ListBlock,
@@ -326,26 +325,57 @@ function sideStyle(border: Border | undefined): string {
 }
 
 /**
- * A cell's four sides, where its table draws borders: its own, else its table's outside edge or
- * the line between rows or columns, as where it sits; none where neither gives one.
+ * Collapsed borders compete by width and style. Where either cell sets a shared edge, leave
+ * the table line off its neighbour, even for an explicit "none".
  */
-function cellBorders(
-  table: Extract<Block, { kind: "table" }>,
-  row: number,
-  column: number,
-  cell: Cell,
-): CSSProperties {
-  const edges = table.borders ?? {};
-  const cells = table.rows[row]!.cells.length;
-  const own = cell.borders ?? {};
-  return {
-    borderTop: sideStyle(own.top ?? (row === 0 ? edges.top : edges.insideH)),
-    borderBottom: sideStyle(
-      own.bottom ?? (row === table.rows.length - 1 ? edges.bottom : edges.insideH),
-    ),
-    borderLeft: sideStyle(own.left ?? (column === 0 ? edges.left : edges.insideV)),
-    borderRight: sideStyle(own.right ?? (column === cells - 1 ? edges.right : edges.insideV)),
-  };
+function tableBorders({
+  rows,
+  borders = {},
+}: Extract<Block, { kind: "table" }>): CSSProperties[][] {
+  const styles = rows.map(({ cells }, row) =>
+    cells.map(({ borders: own = {} }, column) => {
+      const left =
+        column === 0
+          ? borders.left
+          : cells[column - 1]?.borders?.right
+            ? undefined
+            : borders.insideV;
+      const right =
+        column === cells.length - 1
+          ? borders.right
+          : cells[column + 1]?.borders?.left
+            ? undefined
+            : borders.insideV;
+      return {
+        borderLeft: sideStyle(own.left ?? left),
+        borderRight: sideStyle(own.right ?? right),
+        borderTop: sideStyle(own.top ?? (row === 0 ? borders.top : borders.insideH)),
+        borderBottom: sideStyle(
+          own.bottom ?? (row === rows.length - 1 ? borders.bottom : borders.insideH),
+        ),
+      };
+    }),
+  );
+  if (!borders.insideH) return styles;
+  // Walk adjoining rows together by grid column. A wide cell can touch several on the other side.
+  for (let row = 1; row < rows.length; row++) {
+    const above = rows[row - 1]!.cells;
+    const below = rows[row]!.cells;
+    let upper = 0;
+    let lower = 0;
+    let upperEnd = above[0]?.span ?? 0;
+    let lowerEnd = below[0]?.span ?? 0;
+    while (upper < above.length && lower < below.length) {
+      const bottom = above[upper]!.borders?.bottom;
+      const top = below[lower]!.borders?.top;
+      if (bottom && !top) styles[row]![lower]!.borderTop = "none";
+      if (top && !bottom) styles[row - 1]![upper]!.borderBottom = "none";
+      const end = Math.min(upperEnd, lowerEnd);
+      if (upperEnd === end) upperEnd += above[++upper]?.span ?? 0;
+      if (lowerEnd === end) lowerEnd += below[++lower]?.span ?? 0;
+    }
+  }
+  return styles;
 }
 
 const HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
@@ -414,6 +444,7 @@ function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string 
         const bordered =
           block.borders !== undefined ||
           block.rows.some((row) => row.cells.some((cell) => cell.borders));
+        const styles = bordered ? tableBorders(block) : undefined;
         return (
           <div key={index} className="table-wrap">
             <table>
@@ -426,7 +457,7 @@ function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string 
                         <Cell
                           key={n}
                           colSpan={cell.span > 1 ? cell.span : undefined}
-                          style={bordered ? cellBorders(block, at, n, cell) : undefined}
+                          style={styles?.[at]?.[n]}
                         >
                           <Blocks blocks={cell.blocks} pictures={pictures} />
                         </Cell>

@@ -434,17 +434,19 @@ function setParagraph(look: Look, pPr: XmlNode | undefined) {
       look.line = { rule, value: line / 20 };
   }
   const ind = child(pPr, "w:ind");
-  if (ind) {
-    const start = points(ind.attrs["w:start"] ?? ind.attrs["w:left"], -MAX_TWIPS);
-    if (start !== null) look.start = start;
-    const end = points(ind.attrs["w:end"] ?? ind.attrs["w:right"], -MAX_TWIPS);
-    if (end !== null) look.end = end;
-    // A hanging indent wins over a first line's, as in Word.
-    const hanging = points(ind.attrs["w:hanging"], 0);
-    const first = points(ind.attrs["w:firstLine"], 0);
-    if (hanging !== null) look.first = hanging === 0 ? 0 : -hanging;
-    else if (first !== null) look.first = first;
-  }
+  if (ind) setIndents(look, ind);
+}
+
+function setIndents(look: Look, ind: XmlNode) {
+  const start = points(ind.attrs["w:start"] ?? ind.attrs["w:left"], -MAX_TWIPS);
+  if (start !== null) look.start = start;
+  const end = points(ind.attrs["w:end"] ?? ind.attrs["w:right"], -MAX_TWIPS);
+  if (end !== null) look.end = end;
+  // A hanging indent wins over a first line's, as in Word.
+  const hanging = points(ind.attrs["w:hanging"], 0);
+  const first = points(ind.attrs["w:firstLine"], 0);
+  if (hanging !== null) look.first = hanging === 0 ? 0 : -hanging;
+  else if (first !== null) look.first = first;
 }
 
 /** The theme's two fonts, as the families they are drawn in. */
@@ -1003,9 +1005,13 @@ class Builder {
     look: Look,
     level: ListIndent | undefined,
   ): { indent?: ListIndent } {
-    if (child(pPr, "w:ind") && look.start !== undefined)
-      return { indent: { start: look.start, hanging: Math.max(0, -(look.first ?? 0)) } };
-    return level ? { indent: level } : {};
+    const ind = child(pPr, "w:ind");
+    if (!ind) return level ? { indent: level } : {};
+    // The level supplies each omitted value, even when the paragraph style also sets it.
+    const position: Look = level ? { start: level.start, first: -level.hanging } : look;
+    if (level) setIndents(position, ind);
+    if (position.start === undefined) return {};
+    return { indent: { start: position.start, hanging: Math.max(0, -(position.first ?? 0)) } };
   }
 
   /** The number a list item shows, counted as Word counts it, and whether its list is ordered. */

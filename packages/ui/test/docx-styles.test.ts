@@ -105,6 +105,33 @@ describe("#3343: list levels at their numbering's indents", () => {
     expect(bring!.items[0]!.indent).toEqual({ start: 18, hanging: 18 });
   });
 
+  async function itemIndent(attributes: string) {
+    const numbering = `<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0">
+        <w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/>
+        <w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>
+      </w:lvl></w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+    </w:numbering>`;
+    const body = para(
+      run("First"),
+      undefined,
+      `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:ind ${attributes}/>`,
+    );
+    const doc = await readDocx(zip(docxFiles({ body, numbering })));
+    return (doc.blocks[0] as ListBlock).items[0]!.indent;
+  }
+
+  it("#3343: a hanging indent alone keeps the numbering level's text position", async () => {
+    expect(await itemIndent('w:hanging="180"')).toEqual({ start: 36, hanging: 9 });
+    expect(await itemIndent('w:hanging="0"')).toEqual({ start: 36, hanging: 0 });
+  });
+
+  it("#3343: a left indent alone keeps the numbering level's hanging indent", async () => {
+    expect(await itemIndent('w:left="1440"')).toEqual({ start: 72, hanging: 18 });
+    expect(await itemIndent('w:start="0"')).toEqual({ start: 0, hanging: 18 });
+  });
+
   it("#3343: draws an indented list's items where their numbers start, and the plain lists as before", async () => {
     const html = renderToStaticMarkup(
       createElement(DocxView, { doc: await readDocx(numberedListDocx()) }),
@@ -161,6 +188,51 @@ describe("#3343: table borders", () => {
       top: { line: "double", width: 0.75 },
       insideH: { line: "dotted", width: 0.5 },
     });
+  });
+
+  const cell = (edge = "", span = 1) =>
+    `<w:tc><w:tcPr><w:gridSpan w:val="${span}"/><w:tcBorders>${edge}</w:tcBorders></w:tcPr><w:p/></w:tc>`;
+
+  async function cellStyles(...rows: string[]) {
+    const body = `<w:tbl><w:tblPr><w:tblBorders>
+      <w:insideH w:val="single" w:sz="16"/><w:insideV w:val="single" w:sz="16"/>
+    </w:tblBorders></w:tblPr>${rows.map((row) => `<w:tr>${row}</w:tr>`).join("")}</w:tbl>`;
+    const doc = await readDocx(zip(docxFiles({ body })));
+    const html = renderToStaticMarkup(createElement(DocxView, { doc }));
+    return [...html.matchAll(/<td[^>]*style="([^"]+)"/g)].map((match) => match[1]!);
+  }
+
+  it("#3343: a cell's bottom edge beats the next row's table line across its span", async () => {
+    const styles = await cellStyles(
+      cell('<w:bottom w:val="dotted" w:sz="4"/>', 2) + cell(),
+      cell() + cell() + cell(),
+    );
+    expect(styles[0]).toContain("border-bottom:max(1px, calc(0.5 * var(--docx-pt))) dotted");
+    expect(styles[2]).toContain("border-top:none");
+    expect(styles[3]).toContain("border-top:none");
+    expect(styles[4]).toContain("border-top:max(1px, calc(2 * var(--docx-pt))) solid");
+  });
+
+  it("#3343: a cell's left edge beats the preceding column's table line, even when cleared", async () => {
+    const styles = await cellStyles(
+      cell() + cell('<w:left w:val="dashed" w:sz="4"/>') + cell('<w:left w:val="nil"/>'),
+    );
+    expect(styles[0]).toContain("border-right:none");
+    expect(styles[1]).toContain("border-left:max(1px, calc(0.5 * var(--docx-pt))) dashed");
+    expect(styles[1]).toContain("border-right:none");
+    expect(styles[2]).toContain("border-left:none");
+  });
+
+  it("#3343: top and right overrides suppress only the shared table lines they touch", async () => {
+    const styles = await cellStyles(
+      cell("", 2),
+      cell('<w:top w:val="nil"/><w:right w:val="dotted" w:sz="4"/>') + cell(),
+    );
+    expect(styles[0]).toContain("border-bottom:none");
+    expect(styles[1]).toContain("border-top:none");
+    expect(styles[1]).toContain("border-right:max(1px, calc(0.5 * var(--docx-pt))) dotted");
+    expect(styles[2]).toContain("border-left:none");
+    expect(styles[2]).toContain("border-top:max(1px, calc(2 * var(--docx-pt))) solid");
   });
 
   it("#3343: draws a table's borders where its file gives them, and none where it gives none", async () => {
