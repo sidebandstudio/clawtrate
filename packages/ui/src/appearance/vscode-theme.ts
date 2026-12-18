@@ -32,7 +32,7 @@ import {
 
 /** Deeper than any theme file nests (a rule's scope list is four levels down). */
 const DEPTH_LIMIT = 16;
-/** Longer than any color, name or scope list a theme writes. */
+/** Longer than any color, name, scope list or number a theme writes. */
 const STRING_LIMIT = 4096;
 /** More entries than any object or list in a theme file: about 800 colors exist to set. */
 const ENTRY_LIMIT = 1024;
@@ -138,10 +138,29 @@ class Refused {
   }
 }
 
-type Json = string | number | boolean | null | Json[] | Map<string, Json>;
+/**
+ * A number as the file writes it, never evaluated: its significant digits and power of ten, one
+ * form for each value, so two numbers compare exactly however large, small or long they are.
+ */
+class Numeral {
+  readonly value: string;
+  constructor(written: string) {
+    const [, sign, whole, fraction = "", power = "0"] =
+      /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(written)!;
+    const digits = whole! + fraction;
+    const lead = digits.search(/[1-9]/);
+    this.value =
+      lead < 0
+        ? "0"
+        : `${sign}${digits.slice(lead).replace(/0+$/, "")}e${BigInt(power) + BigInt(whole!.length - lead)}`;
+  }
+}
+
+type Json = string | Numeral | boolean | null | Json[] | Map<string, Json>;
 
 /** Two parsed values the same. */
 function same(a: Json, b: Json): boolean {
+  if (a instanceof Numeral) return b instanceof Numeral && a.value === b.value;
   if (a instanceof Map)
     return (
       b instanceof Map &&
@@ -264,8 +283,9 @@ function parse(text: string): Json {
     NUMBER.lastIndex = at;
     const number = NUMBER.exec(text);
     if (!number) throw malformed();
+    if (number[0].length > STRING_LIMIT) throw tooComplex();
     at += number[0].length;
-    return Number(number[0]);
+    return new Numeral(number[0]);
   }
   const root = value(1);
   space();
