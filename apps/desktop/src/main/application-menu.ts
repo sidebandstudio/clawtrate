@@ -26,6 +26,8 @@ export function applicationMenu(
   packaged: boolean,
   run: (shortcut: MenuShortcut) => void,
   openExternally: (url: string) => void,
+  /** Edit › Undo, and Cmd/Ctrl+Z: the window runs the Undo it offers, else its own text undo. */
+  undo: () => void = () => {},
 ): Item[] {
   const mac = platform === "darwin";
   const shortcut = (label: string, key: keyof typeof codes): Item => ({
@@ -55,7 +57,8 @@ export function applicationMenu(
     });
   }
   const edit: Item[] = [
-    { role: "undo" },
+    // Not the undo role: the window decides first, so the key runs Clawtrate's Undo once (#3355).
+    { id: "undo", label: "Undo", accelerator: "CmdOrCtrl+Z", click: undo },
     { role: "redo" },
     separator,
     { role: "cut" },
