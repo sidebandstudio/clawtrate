@@ -1,0 +1,302 @@
+import { test, type Page, type Locator } from "@playwright/test";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { withRecord, type ColorRecord } from "./color-record.ts";
+
+const editor = (page: Page) => page.getByTestId("theme-panel");
+const toggle = (page: Page) => editor(page).getByRole("button", { name: "Inspect", exact: true });
+const chip = (page: Page) => page.locator(".ti-chip");
+const root = (page: Page) => page.locator("html");
+
+async function open(page: Page, scene = "main") {
+  await openFixture(page, "scene=" + scene + "&" + OTTO_DISK + "&panel=closed");
+  await page.getByTestId("task-context").evaluate((e) => {
+    e.closest(".transcript")!.scrollTop = 0;
+  });
+  await settle(page);
+  await page.keyboard.press("ControlOrMeta+Shift+E");
+  await expect(toggle(page)).toBeVisible();
+  await editor(page).evaluate((e) => e.getAnimations({ subtree: true }).forEach((a) => a.finish()));
+}
+
+async function point(target: Locator) {
+  const box = (await target.boundingBox())!;
+  return [box.x + box.width / 2, box.y + box.height / 2] as const;
+}
+
+async function finish(page: Page) {
+  await page.locator(".ti-layer").evaluateAll((layers) => {
+    for (const layer of layers) for (const a of layer.getAnimations({ subtree: true })) a.finish();
+  });
+}
+
+for (const size of SIZES.filter((s) => s.phone || s.name === "1440")) {
+  test.describe("Inspect " + size.name, () => {
+    test.use(contextFor(size));
+    test("a part selects its row, rings hug visible text and the count agrees with the color record", async ({
+      page,
+    }) => {
+      await open(page);
+      const context = page.getByTestId("task-context");
+      const pos = await point(context);
+      await toggle(page).click();
+      await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+      await page.mouse.move(...pos);
+      const tag = page.locator(".ti-tag");
+      if (size.phone) {
+        await expect(tag).toHaveCount(0);
+        await page.touchscreen.tap(...pos);
+      } else {
+        await expect(tag.locator('[data-token="--text-faint"]')).toHaveText("Faint text");
+        await expect(tag.locator("i")).toHaveCount(2);
+        await page.mouse.click(...pos);
+      }
+      await expect(root(page)).toHaveAttribute("data-inspect", "spot");
+      await expect(chip(page)).toHaveAttribute("data-token", "--text-faint");
+      await expect(editor(page).getByRole("radio", { name: "Advanced" })).toBeChecked();
+      const selected = editor(page).locator('[data-color="--text-faint"] .tc-show');
+      await expect(selected).toHaveAttribute("aria-pressed", "true");
+      await expect(selected).toBeInViewport({ ratio: 1 });
+      await finish(page);
+      await withRecord(page);
+      const count = await page.evaluate(() => {
+        const { record, elements, usesOf } = (window as unknown as { colorRecord: ColorRecord })
+          .colorRecord;
+        const panel = document.querySelector(".theme-panel")!.getBoundingClientRect();
+        return usesOf(record, elements, "--text-faint").filter(({ element, box }) => {
+          if (element.closest(".theme-panel,.tp-pill,.ti-layer")) return false;
+          const x = box.x + box.width / 2,
+            y = box.y + box.height / 2;
+          return x < panel.left || x > panel.right || y < panel.top || y > panel.bottom;
+        }).length;
+      });
+      expect(count).toBeGreaterThan(0);
+      await expect(chip(page).locator("span")).toHaveText(
+        "Faint text · " + count + (count === 1 ? " use" : " uses"),
+      );
+      await expect(page.locator(".ti-ring")).toHaveCount(count);
+      const width = await context.evaluate((e) => {
+        const range = document.createRange();
+        range.selectNodeContents(e);
+        return range.getBoundingClientRect().width;
+      });
+      const rings = await page
+        .locator(".ti-ring")
+        .evaluateAll((nodes) => nodes.map((e) => e.getBoundingClientRect().width));
+      expect(rings.some((w) => Math.abs(w - width - 6) < 1)).toBe(true);
+      if (size.phone) {
+        await page.touchscreen.tap(18, 20);
+        await expect(chip(page)).not.toHaveAttribute("data-token", "--text-faint");
+      }
+      await page.keyboard.press("Escape");
+      await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+      await finish(page);
+      await expect(chip(page)).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(root(page)).not.toHaveAttribute("data-inspect");
+      await expect(editor(page)).toBeVisible();
+    });
+
+    test("a button, a link, a message menu and the composer never get the press underneath Inspect", async ({
+      page,
+    }) => {
+      await open(page, "message-actions");
+      // Give the chat a link. Keep each real control exposed above the sheet, including
+      // the composer which would ordinarily be completely covered by the editor.
+      await page.evaluate(() => {
+        const link = document.createElement("a");
+        link.href = "#followed";
+        link.textContent = "Read more";
+        document.querySelector(".msg .bubble")!.append(link);
+        const controls = [
+          document.querySelector('button[aria-label="Attach files"]')!,
+          link,
+          document.querySelector('.msg-actions button[aria-label^="More for"]')!,
+          document.querySelector(".composer-input")!,
+        ];
+        controls.forEach((node, i) => {
+          node.setAttribute("data-probe", String(i));
+          const actions = node.closest<HTMLElement>(".msg-actions");
+          if (actions) actions.style.opacity = "1";
+          for (const type of ["pointerdown", "click", "focus", "touchstart"])
+            node.addEventListener(type, () => node.setAttribute("data-activated", type));
+          Object.assign((node as HTMLElement).style, {
+            position: "fixed",
+            top: 80 + i * 48 + "px",
+            left: "calc(50% - 60px)",
+            width: "120px",
+            height: "32px",
+            zIndex: "12",
+            opacity: "1",
+            visibility: "visible",
+            pointerEvents: "auto",
+          });
+        });
+      });
+      const points = [];
+      for (let i = 0; i < 4; i++) {
+        const target = page.locator('[data-probe="' + i + '"]');
+        const xy = await point(target);
+        expect(
+          await target.evaluate((el, xy) => el.contains(document.elementFromPoint(...xy)), xy),
+          "control " + i + " at " + xy,
+        ).toBe(true);
+        points.push(xy);
+      }
+      await toggle(page).click();
+      for (const xy of points) {
+        if (size.phone) await page.touchscreen.tap(...xy);
+        else await page.mouse.click(...xy);
+        await expect(page.locator("[data-activated]")).toHaveCount(0);
+        await expect(page.getByRole("menu")).toHaveCount(0);
+        await expect(toggle(page)).toHaveAttribute("aria-pressed", "true");
+        expect(page.url()).not.toContain("#followed");
+      }
+    });
+  });
+}
+
+test("a name opens the spotlight without Inspect and minimizing clears it without losing the draft", async ({
+  page,
+}) => {
+  await open(page);
+  const panel = editor(page);
+  const name = panel.getByRole("textbox", { name: "Theme name" });
+  await name.fill("Lagoon");
+  await panel.getByRole("button", { name: "Show uses of Accent", exact: true }).click();
+  await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
+  await expect(chip(page)).toHaveAttribute("data-token", "--accent");
+  await page.keyboard.press("Escape");
+  await expect(root(page)).not.toHaveAttribute("data-inspect");
+  await panel.getByRole("radio", { name: "Advanced" }).click();
+  await panel.getByRole("button", { name: "Border opacity", exact: true }).click();
+  await toggle(page).click();
+  await panel.getByRole("button", { name: "Show uses of Border", exact: true }).click();
+  await expect(chip(page)).toHaveAttribute("data-token", "--border");
+  const opacity = panel.getByRole("slider", { name: "Border opacity", exact: true });
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(opacity).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(opacity).toHaveCount(0);
+  await expect(name).toHaveValue("Lagoon");
+  await toggle(page).click();
+  await page.mouse.move(...(await point(page.getByTestId("task-context"))));
+  await expect(page.locator(".ti-tag")).toBeVisible();
+  await panel.getByRole("button", { name: "Minimize" }).click();
+  await expect(page.locator(".ti-layer")).toHaveCount(0);
+  await expect(root(page)).not.toHaveAttribute("data-inspect");
+  await page.getByTestId("theme-panel-pill").click();
+  await expect(name).toHaveValue("Lagoon");
+  await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
+});
+
+test("a see-through Code pick is named by the tag and chip until it becomes transparent", async ({
+  page,
+}) => {
+  await open(page);
+  const panel = editor(page);
+  await panel.getByRole("radio", { name: "Advanced" }).click();
+  const code = panel.locator('[data-color="--bg-code"]');
+  await code.getByRole("button", { name: "Code opacity" }).click();
+  const slider = code.getByRole("slider");
+  await slider.press("ArrowLeft");
+  const inline = page.locator(".md li code").first();
+  await inline.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await settle(page);
+  await toggle(page).click();
+  const pos = await point(inline);
+  await page.mouse.move(...pos);
+  await expect(page.locator('.ti-tag [data-token="--bg-code"]')).toHaveText("Code");
+  await page.mouse.click(...pos);
+  await expect(chip(page)).toHaveAttribute("data-token", "--bg-code");
+  await expect(chip(page)).toContainText(/Code · [1-9]/);
+  await slider.press("Home");
+  await expect(chip(page)).toContainText("Code · 0 uses");
+  await expect(page.locator(".ti-ring")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.mouse.move(...pos);
+  await expect(page.locator(".ti-tag")).toBeVisible();
+  await expect(page.locator('.ti-tag [data-token="--bg-code"]')).toHaveCount(0);
+});
+
+test("an embedded picture and a literal color don't select a row", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    const canvas = document.body.appendChild(document.createElement("canvas"));
+    const part = document.body.appendChild(document.createElement("div"));
+    for (const el of [canvas, part])
+      el.style.cssText =
+        "position:fixed;left:40px;top:90px;background:#234567;width:90px;height:44px;z-index:12";
+    part.style.left = "150px";
+  });
+  await toggle(page).click();
+  for (const [x, label] of [
+    [60, "Picture"],
+    [175, "Fixed color"],
+  ] as const) {
+    await page.mouse.move(x, 113);
+    await expect(page.locator(".ti-tag")).toHaveText(label);
+    await page.mouse.click(x, 113);
+    await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+    await expect(chip(page)).toHaveCount(0);
+  }
+});
+
+for (const rate of [6, 30]) {
+  test(`Escape reverses the spotlight partway through at ${rate}x and reduced motion draws at once`, async ({
+    page,
+  }) => {
+    await open(page);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const session = await page.context().newCDPSession(page);
+    await session.send("Emulation.setCPUThrottlingRate", { rate });
+    try {
+      await toggle(page).click();
+      const show = editor(page).getByRole("button", { name: "Show uses of Accent", exact: true });
+      // Hold the transition as it is created. No race against how fast a frame draws.
+      const halfway = await show.evaluate(async (button) => {
+        (button as HTMLButtonElement).click();
+        await Promise.resolve();
+        const layer = document.querySelector(".ti-layer")!;
+        const animations = layer.getAnimations({ subtree: true });
+        for (const a of animations) {
+          a.pause();
+          a.currentTime = Number(a.effect!.getTiming().duration) / 2;
+        }
+        const dim = layer.querySelector(".ti-shade")!;
+        return {
+          opacity: Number(getComputedStyle(dim).opacity),
+          properties: [
+            ...new Set(animations.map((a) => (a as CSSTransition).transitionProperty)),
+          ].sort(),
+        };
+      });
+      expect(halfway.properties).toEqual(["opacity", "transform"]);
+      expect(halfway.opacity).toBeGreaterThan(0);
+      expect(halfway.opacity).toBeLessThan(1);
+      const start = await page.evaluate(async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await Promise.resolve();
+        const shade = document.querySelector(".ti-shade")!;
+        return Number(getComputedStyle(shade).opacity);
+      });
+      expect(start).toBeCloseTo(halfway.opacity, 2);
+      await finish(page);
+      await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+      await expect(chip(page)).toHaveCount(0);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await show.click();
+      await expect(chip(page)).toHaveAttribute("data-token", "--accent");
+      expect(
+        await page
+          .locator(".ti-layer")
+          .evaluate((layer) => layer.getAnimations({ subtree: true }).length),
+      ).toBe(0);
+      await expect(page.locator(".ti-shade")).toHaveCSS("opacity", "1");
+      await page.keyboard.press("Escape");
+      await expect(chip(page)).toHaveCount(0);
+    } finally {
+      await session.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    }
+  });
+}

@@ -343,6 +343,26 @@ describe("#3362: aliases", () => {
   });
 });
 
+it("a color family counts a filled and labeled part once, ignoring invisible colors", () => {
+  const record = sheet(
+    ".label { color: var(--text); background: var(--fill) } .app { --fill: var(--accent) }",
+  );
+  const label = part("label", {
+    matches: [".label"],
+    text: true,
+    textBox: { x: 2, y: 0, width: 22, height: 18 },
+  });
+  const elements = page(part("root", {}, part("app", { matches: [".app"] }, label)));
+  const colors = new Set(["--accent", "--text"]);
+  const both = usesOf(record, elements, colors);
+  expect(both).toHaveLength(1);
+  expect(both[0]!.box).toEqual(BLOCK);
+  expect(both[0]!.properties).toEqual(["color", "background-color"]);
+  expect(
+    usesOf(record, { ...elements, visible: (name) => name !== "--accent" }, colors)[0]!.properties,
+  ).toEqual(["color"]);
+});
+
 describe("#3362: uses", () => {
   const record = sheet(`
     .app { color: var(--text) }

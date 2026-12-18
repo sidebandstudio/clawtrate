@@ -1,47 +1,10 @@
 // The record of the app's stylesheets, read from the real CSSOM of the chat scene, names the theme
-// color that paints the sidebar, your message and the task's faint context line (#3362). Nothing is
-// drawn yet: the theme editor's Inspect will be built on this. As a check that the cascade was
+// color that paints the sidebar, your message and the task's faint context line (#3362). As a check that the cascade was
 // read right, each named color's value now is the color the browser computed for the part.
-import { readFileSync } from "node:fs";
-import { stripTypeScriptTypes } from "node:module";
+import { withRecord, type ColorRecord } from "./color-record.ts";
 import { test, type Locator, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES, THEMES } from "./fixture.ts";
 import { onEngine } from "./routines-helpers.ts";
-
-/** The table, the record, the resolver and its DOM adapter, as one script for the page. */
-const SOURCE = ["paint-tokens.ts", "inspect/record.ts", "inspect/resolve.ts", "inspect/elements.ts"]
-  .map((path) =>
-    stripTypeScriptTypes(
-      readFileSync(new URL(`../packages/ui/src/appearance/${path}`, import.meta.url), "utf8"),
-    )
-      .replaceAll(/^import\s[^;]*;$/gm, "")
-      .replaceAll(/^export /gm, ""),
-  )
-  .join("\n");
-
-/** What the page holds on `window.colorRecord` (resolve.ts). */
-type ColorRecord = {
-  record: unknown;
-  elements: unknown;
-  resolve: {
-    paintOf(
-      element: Element,
-      property: string,
-    ): { kind: "token"; token: string } | { kind: "fixed" | "none" };
-  };
-  usesOf(record: unknown, elements: unknown, token: string): { element: Element; box: Box }[];
-};
-type Box = { x: number; y: number; width: number; height: number };
-
-/** Puts the record of the page now on `window.colorRecord`; evaluated, as the page's CSP allows. */
-async function withRecord(page: Page) {
-  await page.evaluate(`(() => {
-    ${SOURCE}
-    const record = readRecord(document);
-    const elements = domElements(document);
-    window.colorRecord = { record, elements, resolve: resolver(record, elements), usesOf };
-  })()`);
-}
 
 /**
  * The theme color that paints `property` of the part (or "fixed" or "none"), the color the browser
