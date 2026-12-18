@@ -512,7 +512,8 @@ export function DesignerCard({
     void askFromCard(session, progress, host, asked);
   };
   const surprise = () => {
-    if (!asked || !canSuggest(studio) || refs.reading) return;
+    // Surprise me asks too: it waits for an open edit, as send does (#3384).
+    if (!asked || !canSuggest(studio) || refs.reading || editingTheme !== null) return;
     haptic("align");
     const suggestion = asked.artwork
       ? { ...asked, artwork: { ...painter!, references: false } }
@@ -759,7 +760,7 @@ export function DesignerCard({
                 className="td-link td-surprise"
                 aria-label="Surprise me"
                 title="Generate a surprise theme"
-                disabled={!canSuggest(studio) || refs.reading}
+                disabled={!canSuggest(studio) || refs.reading || editingTheme !== null}
                 onClick={surprise}
               >
                 <DieMark />

@@ -28,7 +28,7 @@ type State = {
   minimized: boolean;
   /** The open edit's draft has changed since it opened. */
   changed: boolean;
-  /** The name the open edit shows, for the lines that name it. */
+  /** The name the open edit has, for the lines that name it; empty for a new theme not named yet. */
   name: string;
   /** Said in the panel: why it was brought forward ("Finish editing … first."). */
   line: string;
@@ -47,6 +47,9 @@ let state: State = {
   notice: null,
 };
 let serial = 0;
+
+/** How the lines name an edit: by its name, or a new theme not named yet as "your new theme". */
+export const editName = (name: string) => name.trim() || "your new theme";
 const listeners = new Set<() => void>();
 
 function set(next: Partial<State>) {
@@ -95,10 +98,10 @@ export const themePanel = {
    * opens it again on the same draft.
    */
   discard(view: PanelView, draft: PanelDraft) {
-    const name = draft.name.trim() || "New theme";
+    const name = draft.name.trim() || (view.kind === "edit" ? view.theme.name : "");
     this.close();
     const notice: PanelNotice = {
-      text: `Discarded your changes to ${name}.`,
+      text: name ? `Discarded your changes to ${name}.` : "Discarded your new theme.",
       undo: () => this.open(view, draft),
       at: ++serial,
     };
@@ -115,7 +118,7 @@ export const themePanel = {
   finishFirst() {
     set({
       minimized: false,
-      line: `Finish editing ${state.name || "this theme"} first.`,
+      line: `Finish editing ${editName(state.name)} first.`,
       forward: state.forward + 1,
     });
   },
@@ -142,5 +145,5 @@ export function useThemePanel(): State {
 /** The name of the theme being edited, or null when no edit is open: for Studio's line. */
 export function useEditingTheme(): string | null {
   const now = useThemePanel();
-  return now.open ? now.name || "this theme" : null;
+  return now.open ? editName(now.name) : null;
 }

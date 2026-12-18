@@ -8,7 +8,16 @@
 // edit is never thrown away by a key. Cancel and × put the saved theme back and leave a notice in
 // the rail with Undo, which opens the panel again on the same draft. Save is today's.
 
-import { useCallback, useEffect, useId, useRef, useState, type PointerEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+  type RefObject,
+} from "react";
 import { haptic } from "../haptics.ts";
 import { CheckIcon, CloseIcon, MinusIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -19,7 +28,14 @@ import { paletteFrom, type Mode, type Palette } from "./colour.ts";
 import { previewStyle } from "./preview.ts";
 import { appearanceStore, coloursOf, NAME_LINE, SESSION_LINE, type ThemeColours } from "./store.ts";
 import { cleanName, colourOf, NAME_LIMIT } from "./theme-file.ts";
-import { clampPlace, keepPlace, keptPlace, type Place, type Room } from "./theme-panel-place.ts";
+import {
+  clampPlace,
+  keepPlace,
+  keptPlace,
+  mostHeight,
+  type Place,
+  type Room,
+} from "./theme-panel-place.ts";
 import { themePanel, useThemePanel, type PanelDraft, type PanelView } from "./theme-panel.ts";
 import type { Theme } from "./themes.ts";
 import { loadWallpaper, RENDER_ERROR } from "./wallpaper.ts";
@@ -146,7 +162,9 @@ function Editor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [palettes, side, changed]);
   useEffect(() => () => store.previewTheme(null), [store]);
-  useEffect(() => themePanel.report(changed, shownName), [changed, shownName]);
+  // The lines name it by its name; a new theme not named yet is "your new theme".
+  const named = name.trim() || (editing ? editing.name : "");
+  useEffect(() => themePanel.report(changed, named), [changed, named]);
 
   // Opened, or brought forward: the panel takes the keyboard, at its first field. Minimized, the
   // pill does.
@@ -228,7 +246,9 @@ function Editor({
     if (kind === "move" && (event.target as HTMLElement).closest("button, input")) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    held.current = { kind, x: event.clientX, y: event.clientY, from: shown };
+    // A panel as tall as what it holds is resized from the height it is drawn at.
+    const height = shown.height ?? panel.current?.getBoundingClientRect().height ?? null;
+    held.current = { kind, x: event.clientX, y: event.clientY, from: { ...shown, height } };
     setMoving(kind);
   };
   const follow = (event: PointerEvent<HTMLElement>) => {
@@ -240,7 +260,11 @@ function Editor({
       clampPlace(
         at.kind === "move"
           ? { ...at.from, left: at.from.left + dx, top: at.from.top + dy }
-          : { ...at.from, width: at.from.width + dx, height: at.from.height + dy },
+          : {
+              ...at.from,
+              width: at.from.width + dx,
+              height: at.from.height === null ? null : at.from.height + dy,
+            },
         room,
       ),
     );
@@ -254,6 +278,11 @@ function Editor({
       return now;
     });
   }, []);
+
+  // The pill: "Add theme" until a new theme has a name, then the panel's title and the name. On a
+  // desktop window it rests in the title band; at phone width, just above the composer.
+  const pillWords = view.kind === "add" && !name.trim() ? title : `${title} · ${shownName}`;
+  const pillBottom = useRestingPlace(minimized && sheet, pill);
 
   return (
     <>
@@ -272,7 +301,14 @@ function Editor({
         style={
           sheet
             ? undefined
-            : { left: shown.left, top: shown.top, width: shown.width, height: shown.height }
+            : {
+                left: shown.left,
+                top: shown.top,
+                width: shown.width,
+                // As tall as what it holds until resized; never past the window's margin.
+                ...(shown.height === null ? {} : { height: shown.height }),
+                maxHeight: mostHeight(shown.top, room),
+              }
         }
         onKeyDown={(event) => {
           // An Escape meant for the app never throws an edit away, and never leaves the panel.
@@ -435,19 +471,76 @@ function Editor({
           className="tp-pill"
           data-sheet={sheet ? "" : undefined}
           data-testid="theme-panel-pill"
-          aria-label={`Show ${title}: ${shownName}`}
+          aria-label={`Show ${pillWords}`}
+          style={sheet && pillBottom !== null ? { bottom: pillBottom } : undefined}
           onClick={() => themePanel.minimize(false)}
         >
           <span className="ap-pearl" data-side={side} aria-hidden="true">
             <span style={previewStyle(palettes[side], side)} />
           </span>
-          <span>
-            {title} · {shownName}
-          </span>
+          <span>{pillWords}</span>
         </button>
       )}
     </>
   );
+}
+
+/** The pill's gap above the composer at phone width. */
+const PILL_GAP = 8;
+
+/** What the pill must never cover at phone width: the composer, or the read-only bar in its place. */
+const BELOW = ".conversation .composer, .conversation .access-bar";
+
+/**
+ * Where the pill rests at phone width while `active`: its distance from the window's bottom, just
+ * above the composer (or the bottom margin with none on screen). While it shows, the transcript
+ * and Settings get its height as extra bottom room (`--theme-pill-room`), so nothing stays under it.
+ */
+function useRestingPlace(active: boolean, pill: RefObject<HTMLButtonElement | null>) {
+  const [bottom, setBottom] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (!active) return;
+    const root = document.documentElement;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const tops = [...document.querySelectorAll<HTMLElement>(BELOW)]
+        .filter((each) => each.getClientRects().length > 0)
+        .map((each) => each.getBoundingClientRect().top);
+      const edge = Math.min(innerHeight - PILL_GAP, ...tops);
+      setBottom(Math.round(innerHeight - edge + PILL_GAP));
+      const height = pill.current?.offsetHeight ?? 0;
+      root.style.setProperty("--theme-pill-room", `${height + 2 * PILL_GAP}px`);
+      root.dataset.themePillRoom = "";
+    };
+    const soon = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
+    measure();
+    // The composer grows as a message is written, and comes and goes with the screen.
+    const sizes = new ResizeObserver(soon);
+    sizes.observe(document.body);
+    for (const each of document.querySelectorAll(BELOW)) sizes.observe(each);
+    const changes = new MutationObserver(() => {
+      for (const each of document.querySelectorAll(BELOW)) sizes.observe(each);
+      soon();
+    });
+    changes.observe(document.querySelector(".shell") ?? document.body, {
+      childList: true,
+      subtree: true,
+    });
+    window.addEventListener("resize", soon);
+    return () => {
+      cancelAnimationFrame(frame);
+      sizes.disconnect();
+      changes.disconnect();
+      window.removeEventListener("resize", soon);
+      root.style.removeProperty("--theme-pill-room");
+      delete root.dataset.themePillRoom;
+      setBottom(null);
+    };
+  }, [active, pill]);
+  return bottom;
 }
 
 /** The panel's notice in the rail: an edit discarded, with Undo; or a save said there. */
