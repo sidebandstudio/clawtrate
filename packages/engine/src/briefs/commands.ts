@@ -160,10 +160,18 @@ function sourceOf(
       const routine = state.checkIn(given.id);
       if (routine === undefined || !openBot(routine.botId)) return refused;
       if (!routine.enabled && routine.pausedReason !== null) return PAUSED(given.id);
+      if (!routine.enabled) return NOT_DUE(given.id);
       // Still due today: its next run, as the record holds it now, inside the run's day.
-      const at = routine.enabled ? routine.nextRunAt : null;
-      if (at === null || at <= today.from || at >= today.to) return NOT_DUE(given.id);
-      return { kind: "routine", checkInId: routine.id, botId: routine.botId, at };
+      const next = routine.nextRunAt;
+      if (next !== null && next > today.from && next < today.to) {
+        return { kind: "routine", checkInId: routine.id, botId: routine.botId, at: next };
+      }
+      // Or it has run at the time it was handed as due (its run kept at that slot, which only
+      // comes once that time has passed): cited at that time. One moved before then never ran then.
+      if (was.at !== undefined && state.ranAt(routine.id, was.at)) {
+        return { kind: "routine", checkInId: routine.id, botId: routine.botId, at: was.at };
+      }
+      return NOT_DUE(given.id);
     }
   }
 }
@@ -338,14 +346,17 @@ function handedOf(value: unknown): HandedSource[] | undefined {
   if (!Array.isArray(value) || value.length > MAX_HANDED) return undefined;
   const ok = value.every((each) => {
     if (typeof each !== "object" || each === null) return false;
-    const { kind, id, turnId, from } = each as HandedSource;
+    const { kind, id, turnId, from, at } = each as HandedSource;
     const lists =
       from === undefined || (Array.isArray(from) && from.every((list) => LISTS.includes(list)));
+    // A routine's due time, when it has one, is a finite number; no other kind has one.
+    const due = at === undefined || (kind === "routine" && Number.isFinite(at));
     return (
       KINDS.includes(kind) &&
       typeof id === "string" &&
       (kind !== "request" || typeof turnId === "string") &&
-      lists
+      lists &&
+      due
     );
   });
   return ok ? (value as HandedSource[]) : undefined;

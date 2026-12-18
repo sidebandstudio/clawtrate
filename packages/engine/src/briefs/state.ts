@@ -113,13 +113,14 @@ export type TaskList = "overnight" | "tasks";
 /**
  * A source a run was handed, by its kind and id, and for a request its turn. A task keeps the list
  * or lists it was handed on (`from`), so a routine narrowed since counts it only while it still
- * reads one of them.
+ * reads one of them. A routine keeps when it was due (`at`), so one that has run since still counts.
  */
 export interface HandedSource {
   kind: "task" | "message" | "request" | "file" | "routine";
   id: string;
   turnId?: string;
   from?: TaskList[];
+  at?: number;
 }
 
 /** What a brief routine's run was handed as its turn started, kept for that turn. */
@@ -172,6 +173,7 @@ export function handedSources(material: BriefMaterial): HandedSource[] {
     ...(material.routines ?? []).map((entry): HandedSource => ({
       kind: "routine",
       id: entry.checkInId,
+      at: entry.at,
     })),
   ];
 }

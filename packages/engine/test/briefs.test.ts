@@ -1340,6 +1340,7 @@ function desk() {
     end,
     work,
     file,
+    path,
     bot,
     briefOn,
     plain,
@@ -1860,6 +1861,143 @@ describe("routines due today, as a brief's source", () => {
       `No routine ${closed} is one this brief may read.`,
     );
     expect(e.cite(run, [{ kind: "routine", id: own }]).error).toBeNull();
+  });
+
+  it("#3365: a routine due when the run was handed its list that runs before the brief publishes is cited at the time it was due", () => {
+    const e = desk();
+    e.bot("bot-2", "Bo");
+    const brief = e.briefOn([{ kind: "routines" }]);
+    const standup = e.plain("Standup", "0 9 * * *", "UTC", "bot-2");
+    const run = e.run(brief);
+    const nine = at("2024-10-04T09:00:00Z");
+    e.advance(nine + 60_000 - e.now());
+    e.ok("checkin.fire", { checkInId: standup, slot: nine });
+    expect(e.record().view((state) => state.checkIn(standup)?.nextRunAt)).toBe(
+      at("2024-10-05T09:00:00Z"),
+    );
+    expect(e.cite(run, [{ kind: "routine", id: standup }]).error).toBeNull();
+    const published = e
+      .record()
+      .snapshot(run.taskId)
+      .messages.find((each) => each.brief !== undefined)!;
+    expect(published.brief!.sections.today[0]!.sources).toEqual([
+      { kind: "routine", checkInId: standup, botId: "bot-2", at: nine },
+    ]);
+    expect(published.text).toContain("1. Bo's routine “Standup”, due 2024-10-04 09:00 (UTC)");
+  });
+
+  it("#3365: one moved to tomorrow before its time is refused, after its old time too; one paused, turned off, deleted or closed after it ran is refused", () => {
+    const e = desk();
+    e.bot("bot-2", "Bo");
+    const brief = e.briefOn([{ kind: "routines" }]);
+    const nine = at("2024-10-04T09:00:00Z");
+    const moved = e.plain("Review", "0 9 * * *", "UTC", "bot-2");
+    const paused = e.plain("Stretch", "0 9 * * *", "UTC", "bot-2");
+    const deleted = e.plain("Standup", "0 9 * * *", "UTC", "bot-2");
+    const once = e.ok("checkin.create", {
+      botId: "bot-2",
+      name: "Call",
+      text: "Go.",
+      schedule: { kind: "once", at: nine },
+    }).receipt.made[0]!;
+    const run = e.run(brief);
+    expect(run.material?.routines).toHaveLength(4);
+    e.ok("checkin.update", {
+      checkInId: moved,
+      schedule: { kind: "cron", expression: "0 9 5 * *", timeZone: "UTC" },
+    });
+    expect(e.cite(run, [{ kind: "routine", id: moved }]).error).toBe(
+      `The routine ${moved} is no longer due today.`,
+    );
+    e.advance(nine + 60_000 - e.now());
+    for (const id of [paused, deleted, once]) e.ok("checkin.fire", { checkInId: id, slot: nine });
+    // Its old time has passed, and it never ran then.
+    expect(e.cite(run, [{ kind: "routine", id: moved }]).error).toBe(
+      `The routine ${moved} is no longer due today.`,
+    );
+    // A one-time routine that has run is off, with no reason it was paused.
+    const off = e.record().view((state) => state.checkIn(once));
+    expect([off?.enabled, off?.pausedReason]).toEqual([false, null]);
+    expect(e.cite(run, [{ kind: "routine", id: once }]).error).toBe(
+      `The routine ${once} is no longer due today.`,
+    );
+    e.ok("checkin.disable", { checkInId: paused });
+    expect(e.cite(run, [{ kind: "routine", id: paused }]).error).toBe(
+      `The routine ${paused} is paused.`,
+    );
+    e.ok("checkin.remove", { checkInId: deleted });
+    expect(e.cite(run, [{ kind: "routine", id: deleted }]).error).toBe(
+      `No routine ${deleted} is one this brief may read.`,
+    );
+  });
+
+  it("#3365: a routine run since and of a bot closed since is refused as one deleted is", () => {
+    const e = desk();
+    e.bot("bot-2", "Bo");
+    const brief = e.briefOn([{ kind: "routines" }]);
+    const nine = at("2024-10-04T09:00:00Z");
+    const standup = e.plain("Standup", "0 9 * * *", "UTC", "bot-2");
+    const run = e.run(brief);
+    e.advance(nine + 60_000 - e.now());
+    e.ok("checkin.fire", { checkInId: standup, slot: nine });
+    e.ok("bot.update", { botId: "bot-2", closedTo: ["bot-1"] });
+    expect(e.cite(run, [{ kind: "routine", id: standup }]).error).toBe(
+      `No routine ${standup} is one this brief may read.`,
+    );
+  });
+
+  it("#3365: a hand-off stored with no due time for a routine is held to its next run, as before", () => {
+    const e = desk();
+    e.bot("bot-2", "Bo");
+    const brief = e.briefOn([{ kind: "routines" }]);
+    const nine = at("2024-10-04T09:00:00Z");
+    const standup = e.plain("Standup", "0 9 * * *", "UTC", "bot-2");
+    const water = e.plain("Water", "0 15 * * *", "UTC", "bot-2");
+    const run = e.run(brief);
+    const handed = e.record().view((state) => state.briefHandoff(run.turnId))!;
+    expect(handed.sources).toEqual([
+      { kind: "routine", id: standup, at: nine },
+      { kind: "routine", id: water, at: at("2024-10-04T15:00:00Z") },
+    ]);
+    const db = new DatabaseSync(e.path);
+    try {
+      db.prepare("UPDATE brief_handoffs SET sources_json = ? WHERE turn_id = ?").run(
+        JSON.stringify(handed.sources.map(({ at: _at, ...source }) => source)),
+        run.turnId,
+      );
+    } finally {
+      db.close();
+    }
+    e.advance(nine + 60_000 - e.now());
+    e.ok("checkin.fire", { checkInId: standup, slot: nine });
+    expect(e.cite(run, [{ kind: "routine", id: standup }]).error).toBe(
+      `The routine ${standup} is no longer due today.`,
+    );
+    expect(e.cite(run, [{ kind: "routine", id: water }]).error).toBeNull();
+  });
+
+  it("#3365: a hand-off whose routine due time is not a finite number is not a hand-off", () => {
+    const e = desk();
+    const brief = e.briefOn([{ kind: "routines" }]);
+    const standup = e.plain("Standup", "0 9 * * *");
+    const ids = e.begin(e.ok("checkin.run", { checkInId: brief }));
+    const hand = (due: unknown) =>
+      e.record().commit({
+        id: randomUUID(),
+        kind: "brief.hand",
+        payload: {
+          turnId: ids.turnId,
+          checkInId: brief,
+          sources: [{ kind: "routine", id: standup, at: due }],
+          read: { since: 0, bots: 1, routines: { handed: 1, total: 1 } },
+        },
+        at: e.now(),
+      }).receipt;
+    for (const due of ["9", Number.NaN, Number.POSITIVE_INFINITY, null]) {
+      expect(hand(due).error).toBe("Bad hand-off.");
+    }
+    expect(e.record().view((state) => state.briefHandoff(ids.turnId))).toBeUndefined();
+    expect(hand(at("2024-10-04T09:00:00Z")).error).toBeNull();
   });
 });
 
