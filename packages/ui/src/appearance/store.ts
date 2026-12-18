@@ -1282,6 +1282,25 @@ export function createAppearanceStore(host: AppearanceHost) {
       );
     },
     /**
+     * Undo for an install: the theme it saved taken away, and what was in use before back (a theme
+     * removed since then gives way to the default). False when it lasts for this session.
+     */
+    uninstallTheme(installed: KeptTheme): boolean {
+      follow(STAMP_KEY);
+      const at = read();
+      if (!at.saved.some((theme) => theme.id === installed.theme.id)) return true;
+      const saved = at.saved.filter((theme) => theme.id !== installed.theme.id);
+      const back = (id: string) =>
+        saved.some((theme) => theme.id === id) || builtIn(id) ? id : DEFAULT_THEME_ID;
+      return change({
+        ...at,
+        saved,
+        mode: installed.before.mode,
+        light: back(installed.before.light),
+        dark: back(installed.before.dark),
+      });
+    },
+    /**
      * Paint `theme` over the one in use, in `side`, keeping nothing; null puts the one in use back.
      * Its colours are palettes this code made (the editor's, from checked fields).
      */

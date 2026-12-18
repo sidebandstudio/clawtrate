@@ -389,8 +389,8 @@ describe("#3454: what the reader accepts", () => {
     const base = dark();
     const pad = (bytes: number) => base + " ".repeat(bytes - new TextEncoder().encode(base).length);
     expect(ok(pad(256 * 1024)).ok).toBe(true);
-    expect(refused(pad(256 * 1024 + 1))).toBe(LINES.tooLarge);
-    expect(refused(base + "é".repeat(128 * 1024))).toBe(LINES.tooLarge);
+    expect(refused(pad(256 * 1024 + 1))).toBe(LINES.tooComplex);
+    expect(refused(base + "é".repeat(128 * 1024))).toBe(LINES.tooComplex);
     // Multibyte characters count in bytes: a comment of é (two bytes each) up to the limit.
     const wide = (bytes: number) => {
       const head = `${base}/*${"é".repeat(1000)}*/`;
@@ -398,13 +398,13 @@ describe("#3454: what the reader accepts", () => {
     };
     expect(wide(256 * 1024).length).toBeLessThan(256 * 1024 - 900);
     expect(ok(wide(256 * 1024)).ok).toBe(true);
-    expect(refused(wide(256 * 1024 + 1))).toBe(LINES.tooLarge);
+    expect(refused(wide(256 * 1024 + 1))).toBe(LINES.tooComplex);
     // More characters than the limit has bytes: refused before the text is measured.
     const over = pad(256 * 1024 + 1);
     const atLimit = pad(256 * 1024);
     const encode = vi.spyOn(TextEncoder.prototype, "encode");
     try {
-      expect(refused(over)).toBe(LINES.tooLarge);
+      expect(refused(over)).toBe(LINES.tooComplex);
       expect(encode).not.toHaveBeenCalled();
       expect(ok(atLimit).ok).toBe(true);
       expect(encode).toHaveBeenCalledTimes(1);
@@ -449,7 +449,7 @@ describe("#3454: what the reader accepts", () => {
     for (const [, keys] of [...ROLES, ...TOKENS])
       for (const key of keys)
         for (const bad of ["red", "#12345", 0xffffff, null, true, ["#ffffff"], { hex: "#ffffff" }])
-          expect(refused(dark({ [key]: bad }))).toBe(LINES.notColour(key));
+          expect(refused(dark({ [key]: bad }))).toBe(LINES.notTheme);
   });
 
   it("refuses a file whose shape it reads is wrong", () => {
@@ -468,7 +468,7 @@ describe("#3454: what the reader accepts", () => {
       );
     expect(
       refused(dark({}, { tokenColors: [{ scope: "string", settings: { foreground: "blue" } }] })),
-    ).toBe(LINES.notColour("tokenColors"));
+    ).toBe(LINES.notTheme);
   });
 
   it("refuses a key written twice with different values, anywhere, and takes it when they agree", () => {
@@ -591,7 +591,7 @@ describe("#3454: what the reader accepts", () => {
       "#ffffff\n",
     ]) {
       const line = refused(dark({ "textLink.foreground": smuggled }));
-      expect(line).toBe(LINES.notColour("textLink.foreground"));
+      expect(line).toBe(LINES.notTheme);
     }
     // A prototype key is a key like any other.
     const proto = ok(
@@ -897,7 +897,8 @@ describe("#3454: code colors from tokenColors", () => {
 });
 
 describe("#3454: a refusal", () => {
-  it("says what was wrong in plain words", () => {
+  it("says one of four sentences, whatever was wrong", () => {
+    expect(Object.keys(LINES).sort()).toEqual(["noColours", "notTheme", "tooComplex", "twice"]);
     expect(LINES.notTheme).toBe("That isn't a VS Code color theme file.");
     expect(LINES.tooComplex).toBe("This theme file is too large or too complex to read.");
     expect(LINES.twice).toBe("This theme file gives the same setting two different values.");
@@ -923,10 +924,7 @@ describe("#3454: a refusal", () => {
         const result = readVscodeTheme(piece);
         if (result.ok) continue;
         expect(Object.keys(result).sort()).toEqual(["line", "ok"]);
-        expect(
-          lines.has(result.line) ||
-            /^[\w.]+ in this file isn't a color\. Nothing was imported\.$/.test(result.line),
-        ).toBe(true);
+        expect(lines.has(result.line), result.line).toBe(true);
       }
     }
   });

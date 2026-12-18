@@ -14,14 +14,7 @@ import {
   type Palette,
 } from "./colour.ts";
 import { themeTokens } from "./paint.ts";
-import {
-  cleanName,
-  defaults,
-  FILE_COLOURS,
-  FILE_LIMIT,
-  paletteGiven,
-  THEME_FILE_LINES,
-} from "./theme-file.ts";
+import { cleanName, defaults, FILE_COLOURS, FILE_LIMIT, paletteGiven } from "./theme-file.ts";
 import {
   over,
   readOverrides,
@@ -41,12 +34,11 @@ const RULE_LIMIT = 1024;
 /** More selectors than one rule lists. */
 const SCOPE_LIMIT = 256;
 
+/** The four sentences a refusal says, whatever the reason inside them. */
 export const VSCODE_THEME_LINES = {
   notTheme: "That isn't a VS Code color theme file.",
-  tooLarge: THEME_FILE_LINES.tooLarge,
   tooComplex: "This theme file is too large or too complex to read.",
   twice: "This theme file gives the same setting two different values.",
-  notColour: THEME_FILE_LINES.notColour,
   noColours: "This theme file has no colors Clawtrate can use.",
 };
 
@@ -159,7 +151,8 @@ class Numeral {
   }
 }
 
-type Json = string | Numeral | boolean | null | Json[] | Map<string, Json>;
+/** A parsed value: objects as maps, so no key reaches a prototype. */
+export type Json = string | Numeral | boolean | null | Json[] | Map<string, Json>;
 
 /** Two parsed values the same. */
 function same(a: Json, b: Json): boolean {
@@ -357,8 +350,7 @@ function readRules(value: Json | undefined): Rule[] {
     const raw = settings?.get("foreground");
     const foreground = raw === undefined ? null : hexColor(raw);
     // A rule the reader uses must give a color; one it doesn't use is left as it is.
-    if (used && raw !== undefined && !foreground)
-      throw new Refused(VSCODE_THEME_LINES.notColour("tokenColors"));
+    if (used && raw !== undefined && !foreground) throw new Refused(VSCODE_THEME_LINES.notTheme);
     return { families, foreground, unscoped };
   });
 }
@@ -410,11 +402,29 @@ function readableCode(color: string, painted: Record<string, string>, mode: Mode
     : undefined;
 }
 
+/** Whether the text is over the size limit, checked before anything else. */
+// A text never has fewer bytes than characters, so one with too many characters is refused before
+// it is measured in bytes.
+const tooLarge = (text: string) =>
+  text.length > FILE_LIMIT || new TextEncoder().encode(text).length > FILE_LIMIT;
+
+/**
+ * The text parsed as the reader parses it, comments and trailing commas allowed, within the same
+ * limits; or the reader's own sentence for why it can't be. Never throws.
+ */
+export function parseThemeText(
+  text: string,
+): { ok: true; value: Json } | { ok: false; line: string } {
+  try {
+    if (tooLarge(text)) return { ok: false, line: VSCODE_THEME_LINES.tooComplex };
+    return { ok: true, value: parse(text) };
+  } catch (error) {
+    return { ok: false, line: error instanceof Refused ? error.line : VSCODE_THEME_LINES.notTheme };
+  }
+}
+
 function read(text: string): VscodeTheme {
-  // A text never has fewer bytes than characters, so one with too many characters is refused
-  // before it is measured in bytes.
-  if (text.length > FILE_LIMIT || new TextEncoder().encode(text).length > FILE_LIMIT)
-    return { ok: false, line: VSCODE_THEME_LINES.tooLarge };
+  if (tooLarge(text)) return { ok: false, line: VSCODE_THEME_LINES.tooComplex };
   const root = parse(text);
   if (!isMap(root)) return { ok: false, line: VSCODE_THEME_LINES.notTheme };
   const colors = root.get("colors");
@@ -430,7 +440,7 @@ function read(text: string): VscodeTheme {
       const raw = colors?.get(key);
       if (raw === undefined) continue;
       const color = hexColor(raw);
-      if (!color) throw new Refused(VSCODE_THEME_LINES.notColour(key));
+      if (!color) throw new Refused(VSCODE_THEME_LINES.notTheme);
       found ??= color;
     }
     return found;
@@ -462,10 +472,7 @@ function read(text: string): VscodeTheme {
         ? "dark"
         : undefined;
   const background = given.get("canvas");
-  // A background that shows nothing (`#rrggbb00`) suggests nothing, as if the file had none.
-  const shown = background?.length === 9 && background.endsWith("00") ? undefined : background;
-  const side: Mode =
-    declared ?? (shown && luminanceOf(shown.slice(0, 7)) >= DARK_BELOW ? "light" : "dark");
+  const side: Mode = declared ?? sideByBackground(background);
 
   // Roles are solid: a see-through one is laid on the background it is painted over.
   const canvas = background ? over(background, defaults(side).canvas) : undefined;
@@ -508,6 +515,16 @@ function read(text: string): VscodeTheme {
     palette,
     code: readable,
   };
+}
+
+/**
+ * The side a file's background suggests when the file names none: light from the lightness where
+ * black and white text read alike (`DARK_BELOW`) up, dark below it. A file with no background, or
+ * one that shows nothing (`#rrggbb00`), is dark, the app's own default side.
+ */
+export function sideByBackground(background: string | undefined): Mode {
+  const shown = background?.length === 9 && background.endsWith("00") ? undefined : background;
+  return shown && luminanceOf(shown.slice(0, 7)) >= DARK_BELOW ? "light" : "dark";
 }
 
 /**
