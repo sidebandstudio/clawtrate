@@ -12,6 +12,10 @@
 // made one at a time, only for rows in view, and a page that takes longer than `COVER_DRAW_MS`
 // to draw keeps the row's icon.
 //
+// A Word file's row shows its first page too (#3063), on the same terms: read whole up to
+// `THUMB_MAX_BYTES`, one at a time, only in view, its icon whenever it can't be drawn. Its page is
+// the preview's own sheet drawing at the row's size (`WordFaceView`), not a picture of it.
+//
 // A picture or cover made is kept for its connection while the app runs, by its task, path and
 // version: a row drawn again (pinned into the Library's Pinned section, or back out of it) shows
 // the one already made rather than reading the file again.
@@ -19,8 +23,9 @@
 import type { ChatFile, ClawtrateBridge } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { screenStamp, shownStamp } from "../stamp.ts";
-import { looksLikePdf } from "./artifact.ts";
+import { looksLikePdf, looksLikeZip } from "./artifact.ts";
 import { collect, collectBytes } from "./content.ts";
+import { wordCover, WordFaceView, type WordFace } from "./docx/DocxCover.tsx";
 import { openPdf, type PdfFile } from "./pdf.ts";
 
 /** A picture past this size keeps its icon: its row would cost a whole read of it. */
@@ -34,13 +39,28 @@ export const COVER_DRAW_MS = 300;
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|bmp)$/i;
 const PDF = /\.pdf$/i;
+const WORD = /\.(docx|docm)$/i;
 
 /** Whether a row of this name shows its first page rather than itself. */
 export const isPdfName = (name: string) => PDF.test(name);
 
-/** Whether a row of this name and size shows its picture, or its first page for a PDF. */
+/** Whether a row of this name is a Word file's, which shows its first page too. */
+export const isWordName = (name: string) => WORD.test(name);
+
+/** Whether a row of this name and size shows its picture, or a PDF's or Word file's first page. */
 export const wantsThumb = (name: string, size: number | null) =>
-  (PICTURE.test(name) || PDF.test(name)) && size !== null && size > 0 && size <= THUMB_MAX_BYTES;
+  (PICTURE.test(name) || PDF.test(name) || WORD.test(name)) &&
+  size !== null &&
+  size > 0 &&
+  size <= THUMB_MAX_BYTES;
+
+/**
+ * The format a document sent in several (#3324) draws its one cover from: its PDF, whose first page
+ * is drawn exactly, else its Word file; none when it has neither.
+ */
+export function coverFormat<T extends { name: string }>(files: readonly T[]): T | undefined {
+  return files.find((file) => isPdfName(file.name)) ?? files.find((file) => isWordName(file.name));
+}
 
 /**
  * The part of a picture its row shows, as the row's box shows it (`object-fit: cover`): the
@@ -121,7 +141,8 @@ export function TaskFileThumb({
     };
   }, [bridge, key, taskKey, path]);
   // One already made for this version shows at once.
-  const picture = madeThumb(bridge, key) ?? url;
+  const made = madeThumb(bridge, key);
+  const picture = typeof made === "string" ? made : url;
   return picture ? (
     <img
       className="file-thumb"
@@ -138,14 +159,17 @@ export function TaskFileThumb({
   );
 }
 
+/** A picture or PDF's cover as a `data:` address, or a Word file's first page to draw. */
+type Face = string | WordFace;
+
 /** Pictures and covers made, per connection, by task, path and version: at most `MAX_MADE`. */
 const MAX_MADE = 64;
-const madeOn = new WeakMap<ClawtrateBridge, Map<string, string>>();
+const madeOn = new WeakMap<ClawtrateBridge, Map<string, Face>>();
 const madeKey = (taskKey: string, path: string, version: number | null) =>
   `${taskKey}\n${path}\n${version ?? ""}`;
 
 /** A picture or cover already made for this file's version, or null. */
-function madeThumb(bridge: ClawtrateBridge, key: string): string | null {
+function madeThumb(bridge: ClawtrateBridge, key: string): Face | null {
   return madeOn.get(bridge)?.get(key) ?? null;
 }
 
@@ -154,11 +178,11 @@ function forgetThumb(bridge: ClawtrateBridge, key: string): void {
   madeOn.get(bridge)?.delete(key);
 }
 
-function keepThumb(bridge: ClawtrateBridge, key: string, url: string): void {
+function keepThumb(bridge: ClawtrateBridge, key: string, face: Face): void {
   let made = madeOn.get(bridge);
   if (!made) madeOn.set(bridge, (made = new Map()));
   made.delete(key);
-  made.set(key, url);
+  made.set(key, face);
   while (made.size > MAX_MADE) made.delete(made.keys().next().value!);
 }
 
@@ -235,8 +259,14 @@ export function oneCoverAtATime<T>(job: () => Promise<T>): Promise<T> {
   return turn;
 }
 
-/** What draws a PDF's bytes as its row's cover: a `data:` address, or null when it can't. */
-type Cover = (bytes: Uint8Array, signal: AbortSignal) => Promise<string | null>;
+/**
+ * What draws a file's bytes as its row's cover: a `data:` address, or a Word file's first page to
+ * draw; null when it can't.
+ */
+type Cover = (bytes: Uint8Array, signal: AbortSignal) => Promise<Face | null>;
+
+/** The bytes a cover is drawn from: a PDF's, unless the row says otherwise (a Word file's zip). */
+type Accepts = (bytes: Uint8Array) => boolean;
 
 export function TaskPdfCover({
   bridge,
@@ -245,6 +275,7 @@ export function TaskPdfCover({
   version,
   fallback,
   cover = pdfCover,
+  accepts = looksLikePdf,
   inView,
   read,
 }: {
@@ -256,6 +287,8 @@ export function TaskPdfCover({
   /** What the row shows until its cover is drawn, and if it can't be. */
   fallback: ReactNode;
   cover?: Cover;
+  /** Whether the bytes read are the kind `cover` draws; when not, the row keeps its icon. */
+  accepts?: Accepts;
   /** Whether the row is in view; watched on the row itself when not given. */
   inView?: boolean;
   /** The file's bytes, when they aren't the task's file at `path` (a file sent in chat). */
@@ -264,7 +297,9 @@ export function TaskPdfCover({
   const key = madeKey(taskKey, path, version);
   const reader = useRef(read);
   reader.current = read;
-  const [url, setUrl] = useState<string | null>(null);
+  const [url, setUrl] = useState<Face | null>(null);
+  // Whether its cover was drawn or given up on, once it was tried: `data-cover` says so.
+  const [settled, setSettled] = useState<"drawn" | "icon" | null>(null);
   const slot = useRef<HTMLSpanElement>(null);
   const [seen, setSeen] = useState(false);
   useEffect(() => {
@@ -298,7 +333,7 @@ export function TaskPdfCover({
         data = "data" in read ? read.data : undefined;
       }
       if (signal.aborted) return undefined;
-      if (!data || data.length > THUMB_MAX_BYTES || !looksLikePdf(data)) return null;
+      if (!data || data.length > THUMB_MAX_BYTES || !accepts(data)) return null;
       return cover(data, signal);
     })
       .catch(() => (signal.aborted ? undefined : null))
@@ -308,14 +343,17 @@ export function TaskPdfCover({
         if (made) keepThumb(bridge, key, made);
         // A version that can't be drawn leaves no earlier version's cover behind.
         setUrl(made);
+        setSettled(made ? "drawn" : "icon");
       });
     return () => ending.abort();
-  }, [bridge, key, taskKey, path, version, shown, cover]);
+  }, [bridge, key, taskKey, path, version, shown, cover, accepts]);
   // One already made for this version shows at once.
   const picture = madeThumb(bridge, key) ?? url;
   return (
-    <span className="file-cover" ref={slot}>
-      {picture ? (
+    <span className="file-cover" ref={slot} data-cover={picture ? "drawn" : (settled ?? undefined)}>
+      {picture && typeof picture !== "string" ? (
+        <WordFaceView face={picture} />
+      ) : picture ? (
         <img
           className="file-thumb"
           src={picture}
@@ -348,8 +386,18 @@ async function sentBytes(
 
 const jacketCover: Cover = (bytes, signal) => pdfCover(bytes, signal, openPdf, COVER_DRAW_MS, true);
 
-/** A document's cover: the first page of its PDF, drawn whole; its kind's icon until then. */
-export function SentPdfCover({
+/** A Word file's row: its first page, read as the preview reads it, from its zip. */
+export function TaskWordCover(
+  props: Omit<Parameters<typeof TaskPdfCover>[0], "cover" | "accepts">,
+) {
+  return <TaskPdfCover {...props} cover={wordCover} accepts={looksLikeZip} />;
+}
+
+/**
+ * A document's cover: the first page of `file`, a PDF drawn whole or a Word file's first sheet;
+ * its kind's icon until then.
+ */
+export function SentCover({
   bridge,
   taskKey,
   file,
@@ -361,7 +409,8 @@ export function SentPdfCover({
   fallback: ReactNode;
 }) {
   const id = file.artifactId;
-  if (id === null || !isPdfName(file.name) || !wantsThumb(file.name, file.sizeBytes))
+  const word = isWordName(file.name);
+  if (id === null || !(word || isPdfName(file.name)) || !wantsThumb(file.name, file.sizeBytes))
     return <span className="file-cover">{fallback}</span>;
   return (
     <TaskPdfCover
@@ -370,7 +419,8 @@ export function SentPdfCover({
       path={`sent:${id}`}
       version={null}
       fallback={fallback}
-      cover={jacketCover}
+      cover={word ? wordCover : jacketCover}
+      accepts={word ? looksLikeZip : looksLikePdf}
       read={() => sentBytes(bridge, taskKey, id)}
     />
   );
