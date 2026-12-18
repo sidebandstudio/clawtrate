@@ -4,6 +4,7 @@
 // (docs/design/conversation.md, sections 4, 5, 15, 16 and 17).
 
 import {
+  engineRowTitle,
   newTaskMade,
   neverRan,
   neverStarted,
@@ -114,18 +115,14 @@ export function phraseCallOf(run: Run, ctx: ReadingContext = {}): ActionCall | n
   return phraseCall(calls, ctx);
 }
 
-// The two names the agent programs report for calls on the engine's own server.
-// A second "__" belongs to a different server, even if its name starts with ours.
-const OWN_TOOL = /^(?:mcp__clawtrate__|clawtrate: )([a-z][a-z0-9_]{0,72})$/;
-
 /**
- * Which of the engine's own tools a call is, by the tool its record names and nothing else: never
- * by words in a message, a command or a result. The one place the call's identity is read, so the
- * tool row's mark follows it alone.
+ * Which of the engine's own tools a call is, as the engine's record says its handler took it
+ * (`ActionCall.engineTool`), and nothing else: never by the tool's name, nor by words in a message,
+ * a command or a result. Another server's tool of the same name and an imported row are none. The
+ * one place the call's identity is read, so the tool row's mark follows it alone.
  */
 export function engineToolOf(call: ActionCall): string | null {
-  const code = OWN_TOOL.exec(call.name)?.[1];
-  return code && !code.includes("__") ? code : null;
+  return call.engineTool ?? null;
 }
 
 type ToolWords = [action: string, running: string, done: string];
@@ -166,44 +163,22 @@ export function ownToolWords(
  */
 const OWN_ROW = new Set(["computer", "message_bot", "ask_question", "start_task"]);
 
-/** A title as a row shows it: one line, at most 60 characters. */
+/** A title as a row shows it (`engineRowTitle`): one line, at most 60 characters. */
 function titleText(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const text = value.replace(/[\p{Cc}\s]+/gu, " ").trim();
-  if (text === "") return null;
-  return text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text;
-}
-
-/** The title a read task's result names: its JSON's `title`, once the call returned it. */
-function readTitle(call: ActionCall): unknown {
-  if (call.status !== "returned" || call.isError || !call.text) return null;
-  try {
-    const result: unknown = JSON.parse(call.text);
-    return typeof result === "object" && result !== null ? Reflect.get(result, "title") : null;
-  } catch {
-    return null;
-  }
+  return typeof value === "string" ? engineRowTitle(value) : null;
 }
 
 /**
- * The tools a title can name, with the verbs said before it and where the title comes from: only
- * the call's own recorded arguments or result. Any other tool's row keeps its plain words.
+ * The tools a title can name, with the verbs said before it. The title is the one the engine's
+ * record kept for the call (`ActionCall.engineTitle`), never the call's arguments or result. Any
+ * other tool's row keeps its plain words.
  */
-const TITLED: Record<
-  string,
-  { verbs: [running: string, done: string]; of: (c: ActionCall) => unknown }
-> = {
-  render_page: {
-    verbs: ["Rendering", "Rendered"],
-    of: (c) => (typeof c.args.title === "string" ? c.args.title.replace(/\.html?$/i, "") : null),
-  },
-  send_file: {
-    verbs: ["Sending", "Sent"],
-    of: (c) => (typeof c.args.path === "string" ? c.args.path.split(/[\\/]/).pop() : null),
-  },
-  schedule_check_in: { verbs: ["Scheduling", "Scheduled"], of: (c) => c.args.name },
-  make_bot: { verbs: ["Creating", "Created"], of: (c) => c.args.name },
-  read_task: { verbs: ["Reading task", "Read task"], of: readTitle },
+const TITLED: Record<string, [running: string, done: string]> = {
+  render_page: ["Rendering", "Rendered"],
+  send_file: ["Sending", "Sent"],
+  schedule_check_in: ["Scheduling", "Scheduled"],
+  make_bot: ["Creating", "Created"],
+  read_task: ["Reading task", "Read task"],
 };
 
 /** A Clawtrate tool row's words: the verb and the confirmed title, else the verb and object. */
@@ -224,9 +199,9 @@ export function clawtrateToolRow(
   if (!words || !code || !TOOL_WORDS.has(code) || OWN_ROW.has(code)) return null;
   const [action, running, done] = words;
   const titled = TITLED[code];
-  const title = titled ? titleText(titled.of(call)) : null;
+  const title = titled ? titleText(call.engineTitle) : null;
   if (!titled || title === null) return { action, running, done, title: null };
-  const [now, then] = titled.verbs;
+  const [now, then] = titled;
   return { action, running: `${now} “${title}”`, done: `${then} “${title}”`, title };
 }
 
