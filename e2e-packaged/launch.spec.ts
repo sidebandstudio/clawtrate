@@ -230,6 +230,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "notifications",
     "onChatLink",
     "onMenuShortcut",
+    "onMenuUndo",
     "onState",
     "onStatePatch",
     "onThermalState",
@@ -241,6 +242,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "send",
     "setBackground",
     "setBadge",
+    "undoInPage",
     "zoomFactor",
   ]);
   expect(page_.csp).toContain("default-src 'self'");

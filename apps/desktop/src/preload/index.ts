@@ -58,6 +58,10 @@ export type DesktopHostApi = {
   /** Each Clawtrate link the app receives, validated by the main process, once. */
   onChatLink(listener: (link: ChatLinkDelivery) => void): () => void;
   onMenuShortcut(listener: (shortcut: MenuShortcut) => void): () => void;
+  /** Edit › Undo, or Cmd/Ctrl+Z: run the Undo on offer, or else `undoInPage`. */
+  onMenuUndo(listener: () => void): () => void;
+  /** The page's own text undo, as the system's Undo would do it. */
+  undoInPage(): void;
   /** The Mac's thermal state, now and as it changes; the main process reads it from the system. */
   onThermalState(listener: (state: unknown) => void): () => void;
   /**
@@ -233,6 +237,12 @@ const api: DesktopHostApi = {
     ipcRenderer.on("clawtrate:shortcut", handler);
     return () => ipcRenderer.removeListener("clawtrate:shortcut", handler);
   },
+  onMenuUndo(listener) {
+    const handler = () => listener();
+    ipcRenderer.on("clawtrate:menu-undo", handler);
+    return () => ipcRenderer.removeListener("clawtrate:menu-undo", handler);
+  },
+  undoInPage: () => ipcRenderer.send("clawtrate:undo-in-page"),
   onThermalState(listener) {
     let live = true;
     const handler = (_event: IpcRendererEvent, state: unknown) => listener(state);
