@@ -290,6 +290,13 @@ const PAINTS: Readonly<Record<`--${string}`, (side: PaintSide) => Paint>> = {
           const shade = text(b, r);
           return `0 0 0 1px ${shade}0f, 0 12px 36px ${shade}29`;
         }),
+  // Code's five groups: the interface color each borrows, unless a theme sets its own
+  // (theme-overrides.ts, `CODE_BORROWS`).
+  "--code-comment": () => legibleFrom(["muted"], (b, r) => r.legible(b.role("muted"), 4.62)),
+  "--code-keyword": () => legibleFrom(["accent"], accent),
+  "--code-string": () => legibleFrom(["warning"], warn),
+  "--code-literal": () => legibleFrom(["error"], danger),
+  "--code-name": () => legibleFrom(["text"], text),
 };
 
 /** Every colour a theme sets, in the order `themeTokens` gives them. */

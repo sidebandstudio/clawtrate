@@ -2,6 +2,7 @@
 // which selectors it matches, so the cascade is the resolver's alone to get right.
 import { describe, expect, it } from "vitest";
 import { recordOf, type RuleSource } from "../src/appearance/inspect/record.ts";
+import { CODE_BORROWS } from "../src/appearance/paint-tokens.ts";
 import {
   resolver,
   usesOf,
@@ -681,5 +682,44 @@ describe("#3362: an inline custom property feeding a rule", () => {
     expect(usesOf(record, elements, "--accent").map(({ element }) => element.name)).not.toContain(
       "plain",
     );
+  });
+});
+
+describe("#3454: code colors", () => {
+  // As app.css and files.css draw code: each group's own color, else the color it borrows.
+  const codes = Object.entries(CODE_BORROWS);
+  const record = sheet(
+    codes
+      .map(([code, borrowed], at) => `.code-view .g${at} { color: var(${code}, var(${borrowed})) }`)
+      .join("\n"),
+  );
+  function code(inline: Record<string, string>) {
+    const spans = codes.map((_, at) =>
+      part(`g${at}`, { matches: [`.code-view .g${at}`], text: true }),
+    );
+    const view = part("view", { matches: [".code-view"] }, ...spans);
+    return { spans, elements: page(part("root", { inline }, view)) };
+  }
+  const names = (uses: { element: Part }[]) => uses.map(({ element }) => element.name);
+
+  it("#3454: names a code color the theme leaves unset first, then the color it borrows, and counts the code for both", () => {
+    const { spans, elements } = code({});
+    const resolve = resolver(record, elements);
+    for (const [at, [own, borrowed]] of codes.entries()) {
+      expect(resolve.paintsOf(spans[at]!, "color")).toEqual([token(own), token(borrowed)]);
+      expect(resolve.paintOf(spans[at]!, "color")).toEqual(token(own));
+      expect(names(usesOf(record, elements, own))).toEqual([`g${at}`]);
+      expect(names(usesOf(record, elements, borrowed))).toEqual([`g${at}`]);
+    }
+  });
+
+  it("#3454: names only a code color the theme sets, and counts the code for it alone", () => {
+    const { spans, elements } = code(Object.fromEntries(codes.map(([own]) => [own, "#7f8c98"])));
+    const resolve = resolver(record, elements);
+    for (const [at, [own, borrowed]] of codes.entries()) {
+      expect(resolve.paintsOf(spans[at]!, "color")).toEqual([token(own)]);
+      expect(names(usesOf(record, elements, own))).toEqual([`g${at}`]);
+      expect(usesOf(record, elements, borrowed)).toEqual([]);
+    }
   });
 });
