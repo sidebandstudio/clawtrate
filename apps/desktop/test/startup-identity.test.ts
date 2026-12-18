@@ -72,6 +72,12 @@ vi.mock("../src/setup/sandbox.ts", async (importOriginal) => {
   };
 });
 
+// Startup reads no Low Power Mode here: the watch runs no tool, even on a Mac.
+vi.mock("../src/main/low-power.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/main/low-power.ts")>()),
+  watchLowPower: () => () => {},
+}));
+
 vi.mock("electron", () => {
   const { calls } = recorded;
   class BrowserWindow {
@@ -192,6 +198,12 @@ vi.mock("electron", () => {
     },
     dialog: { showMessageBoxSync: recorded.ask, showErrorBox() {} },
     powerMonitor: app,
+    // Subscriptions to macOS notifications, as the Low Power Mode watch makes them: none is posted here.
+    systemPreferences: {
+      isTrustedAccessibilityClient: () => false,
+      subscribeLocalNotification: () => 0,
+      unsubscribeLocalNotification() {},
+    },
     autoUpdater: app,
     ipcMain: {
       handle: (channel: string, handler: Listener) => recorded.handlers.set(channel, handler),

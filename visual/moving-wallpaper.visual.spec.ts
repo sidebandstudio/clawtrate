@@ -415,13 +415,13 @@ test.describe("moving wallpaper behaviour", () => {
     }) => {
       if (rate === 30) test.slow();
       await install(page, "loop.webm");
-      const cdp = await page.context().newCDPSession(page);
-      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
-      await plays(page);
-      await host(page, "clawtrateLowPower", true);
-      await held(page);
-      await host(page, "clawtrateLowPower", false);
-      await plays(page);
+      await slowed(page, rate, async () => {
+        await plays(page);
+        await host(page, "clawtrateLowPower", true);
+        await held(page);
+        await host(page, "clawtrateLowPower", false);
+        await plays(page);
+      });
     });
 
     test(`#3406: a built-in scene holds on its still frame in Low Power Mode and when the Mac runs hot, never merely on a fair state, and moves again after, at ${rate}x`, async ({
@@ -444,8 +444,6 @@ test.describe("moving wallpaper behaviour", () => {
       await sheet(page).getByRole("button", { name: "Save copy", exact: true }).click();
       await expect(sheet(page)).toHaveCount(0);
       await escapeSettings(page);
-      const cdp = await page.context().newCDPSession(page);
-      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
       const frame = page.locator(".conversation .scene-frame");
       const animating = () =>
         frame.evaluate((element) => element.getAnimations({ subtree: true }).length);
@@ -458,19 +456,21 @@ test.describe("moving wallpaper behaviour", () => {
         // Its still frame: nothing of it animates.
         await expect.poll(animating, READ).toBe(0);
       };
-      await moves();
-      await host(page, "clawtrateLowPower", true);
-      await holds();
-      await host(page, "clawtrateLowPower", false);
-      await moves();
-      await host(page, "clawtrateThermal", "serious");
-      await holds();
-      await host(page, "clawtrateThermal", "fair");
-      await moves();
-      await host(page, "clawtrateThermal", "critical");
-      await holds();
-      await host(page, "clawtrateThermal", "nominal");
-      await moves();
+      await slowed(page, rate, async () => {
+        await moves();
+        await host(page, "clawtrateLowPower", true);
+        await holds();
+        await host(page, "clawtrateLowPower", false);
+        await moves();
+        await host(page, "clawtrateThermal", "serious");
+        await holds();
+        await host(page, "clawtrateThermal", "fair");
+        await moves();
+        await host(page, "clawtrateThermal", "critical");
+        await holds();
+        await host(page, "clawtrateThermal", "nominal");
+        await moves();
+      });
     });
   }
 
