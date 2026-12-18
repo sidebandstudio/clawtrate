@@ -71,22 +71,61 @@ const video = (page: Page) =>
       time: element.currentTime,
     }));
 
+/**
+ * The wallpaper's mark, whether its video is paused and where it is, watched in the page frame by
+ * frame until `ready` holds and then until `done` does, for at most `FRAMES` animation frames: one
+ * look, so a slow round trip under a throttled CPU can't cut it short, and bounded by frames, not
+ * by the clock.
+ */
+const FRAMES = 600;
+type Look = { mark: string | null; paused: boolean | null; time: number | null };
+const watch = (page: Page, want: "plays" | "held") =>
+  wall(page).evaluate(
+    async (element, { want, frames }) => {
+      const look = () => {
+        const video = element.querySelector("video");
+        return {
+          mark: element.getAttribute("data-playing"),
+          paused: video ? video.paused : null,
+          time: video ? video.currentTime : null,
+        };
+      };
+      const frame = () => new Promise((done) => requestAnimationFrame(done));
+      let left = frames;
+      const until = async (test: (now: ReturnType<typeof look>) => boolean) => {
+        while (left > 0 && !test(look())) {
+          await frame();
+          left -= 1;
+        }
+        return look();
+      };
+      const ready = await until((now) =>
+        want === "plays"
+          ? now.mark === "true" && now.paused === false
+          : now.mark === "false" && now.paused === true,
+      );
+      // Playing moves on from where it was; held stays on its frame over the frames after.
+      if (want === "plays") return { ready, then: await until((now) => now.time !== ready.time) };
+      for (let more = 0; more < 3; more += 1) await frame();
+      return { ready, then: look() };
+    },
+    { want, frames: FRAMES },
+  ) as Promise<{ ready: Look; then: Look }>;
+
 /** Holding: the mark says so, the video is paused, and it stays on the frame it is on. */
 async function held(page: Page) {
   await expect(wall(page).locator("video")).toBeAttached(READ);
-  await expect(wall(page)).toHaveAttribute("data-playing", "false");
-  await expect.poll(async () => (await video(page)).paused).toBe(true);
-  const at = (await video(page)).time;
-  // Paused is paused: the same frame on the next look, however long that takes.
-  expect((await video(page)).time).toBe(at);
+  const { ready, then } = await watch(page, "held");
+  expect(ready).toMatchObject({ mark: "false", paused: true });
+  expect(then.time).toBe(ready.time);
 }
 
 /** Playing: the mark says so, and the video moves on from where it was. */
 async function plays(page: Page) {
   await expect(wall(page)).toHaveAttribute("data-playing", "true", READ);
-  const from = (await video(page)).time;
-  await expect.poll(async () => (await video(page)).paused).toBe(false);
-  await expect.poll(async () => (await video(page)).time).not.toBe(from);
+  const { ready, then } = await watch(page, "plays");
+  expect(ready).toMatchObject({ mark: "true", paused: false });
+  expect(then.time).not.toBe(ready.time);
 }
 
 /** A Scene choice saved through Adjust, on the wallpaper's own saved theme. */
@@ -102,6 +141,30 @@ async function adjustScene(page: Page, row: string, value: string) {
   await expect(sheet(page)).toHaveCount(0);
   await escapeSettings(page);
 }
+
+/** Marks the wallpaper's `part`, its video or its picture, and notes if it ever leaves the page. */
+const mark = (page: Page, part: string) =>
+  wall(page)
+    .locator(part)
+    .evaluate((element) => {
+      const seen = window as unknown as { marked: Element; detached: boolean; watching?: true };
+      seen.marked = element;
+      seen.detached = false;
+      if (seen.watching) return;
+      seen.watching = true;
+      new MutationObserver(() => {
+        if (!seen.marked.isConnected) seen.detached = true;
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+
+/** Whether the wallpaper's `part` is still the marked element, which never left the page. */
+const marked = (page: Page, part: string) =>
+  wall(page)
+    .locator(part)
+    .evaluate((element) => {
+      const seen = window as unknown as { marked: Element; detached: boolean };
+      return element === seen.marked && !seen.detached;
+    });
 
 const hide = (page: Page, hidden: boolean) =>
   page.evaluate((value) => {
@@ -383,15 +446,16 @@ test.describe("moving wallpaper behaviour", () => {
     }) => {
       if (rate === 30) test.slow();
       await install(page, "loop.webm");
+      await mark(page, "video");
       await adjustScene(page, "Motion", "Off");
       await expect(page.locator("html")).toHaveAttribute("data-scene-motion", "still");
-      // The wallpaper is read again after the save: back before its hold is checked.
-      await expect(wall(page).locator("video")).toBeAttached(READ);
+      // The wallpaper stays up across the save: the same video, held where it is (#3413).
+      expect(await marked(page, "video")).toBe(true);
       await slowed(page, rate, () => held(page));
       // A video plays at its own speed whatever the pace: Lively plays it as Gentle does.
       await adjustScene(page, "Motion", "Lively");
       await expect(page.locator("html")).toHaveAttribute("data-scene-motion", "lively");
-      await expect(wall(page).locator("video")).toBeAttached(READ);
+      expect(await marked(page, "video")).toBe(true);
       await slowed(page, rate, () => plays(page));
       expect(
         await wall(page)
@@ -537,6 +601,173 @@ test.describe("moving wallpaper behaviour", () => {
       await page.emulateMedia({ reducedMotion: "no-preference" });
       await expect.poll(picture).toMatch(/^url\("blob:/);
     });
+
+  for (const rate of [6, 30])
+    test(`#3413: a save in Adjust keeps the moving wallpaper up, through two saves in a row, a held frame under less motion and a side framing's still, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      const html = page.locator("html");
+      await install(page, "loop.webm");
+      await slowed(page, rate, () => plays(page));
+      await mark(page, "video");
+      // A second save straight after the first: it plays on, still the same video.
+      await adjustScene(page, "Motion", "Off");
+      await adjustScene(page, "Motion", "Lively");
+      await expect(html).toHaveAttribute("data-scene-motion", "lively");
+      expect(await marked(page, "video")).toBe(true);
+      await slowed(page, rate, () => plays(page));
+      // Under less motion it holds one frame, and a save keeps that same frame.
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await slowed(page, rate, () => held(page));
+      const at = (await video(page)).time;
+      await adjustScene(page, "Motion", "Gentle");
+      await expect(html).toHaveAttribute("data-scene-motion", "slow");
+      expect(await marked(page, "video")).toBe(true);
+      await slowed(page, rate, async () => {
+        await held(page);
+        expect((await video(page)).time).toBe(at);
+      });
+      // A side framing shows the still frame, which stays up across a save the same way.
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await adjustScene(page, "Framing", "Left");
+      await expect(html).toHaveAttribute("data-scene-frame", "left");
+      await mark(page, ":scope > img");
+      await adjustScene(page, "Motion", "Off");
+      await expect(html).toHaveAttribute("data-scene-motion", "still");
+      await slowed(page, rate, async () => {
+        await expect(wall(page)).toHaveAttribute("data-playing", "false");
+        expect(await marked(page, ":scope > img")).toBe(true);
+      });
+    });
+
+  for (const rate of [6, 30])
+    test(`#3413: back in Full framing after a side one, the video goes on from where it was, not from its start, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      const html = page.locator("html");
+      await install(page, "loop.webm");
+      await slowed(page, rate, () => plays(page));
+      // Held, so neither video can move on by itself: the new one's place is only what it was given.
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await slowed(page, rate, () => held(page));
+      const was = (await video(page)).time;
+      expect(was).toBeGreaterThan(0);
+      await adjustScene(page, "Framing", "Left");
+      await expect(html).toHaveAttribute("data-scene-frame", "left");
+      await expect(wall(page).locator("video")).toHaveCount(0);
+      await adjustScene(page, "Framing", "Full");
+      await expect(html).toHaveAttribute("data-scene-frame", "full");
+      await slowed(page, rate, async () => {
+        await held(page);
+        expect((await video(page)).time).toBeGreaterThanOrEqual(was);
+      });
+    });
+
+  // A moving file's read that finishes after its wallpaper left makes no address (#3413). The page
+  // counts the video addresses made and let go, and holds the file's whole read until released.
+  const LOOP_BYTES = 191_667;
+  const counted = () => {
+    const live = new Set<string>();
+    const seen = { made: 0, revoked: 0 };
+    const make = URL.createObjectURL.bind(URL);
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = (object: Blob | MediaSource) => {
+      const url = make(object);
+      if (object instanceof Blob && object.type.startsWith("video/")) {
+        seen.made += 1;
+        live.add(url);
+      }
+      return url;
+    };
+    URL.revokeObjectURL = (url: string) => {
+      if (live.delete(url)) seen.revoked += 1;
+      revoke(url);
+    };
+    const read = Blob.prototype.arrayBuffer;
+    const waiting: (() => Promise<void>)[] = [];
+    Blob.prototype.arrayBuffer = function (this: Blob) {
+      if (this.size !== Number(sessionStorage.getItem("hold-read"))) return read.call(this);
+      const bytes = read.call(this);
+      return new Promise<ArrayBuffer>((done) => {
+        waiting.push(async () => done(await bytes));
+      });
+    };
+    Object.assign(window, {
+      addresses: () => ({ ...seen, live: [...live] }),
+      heldReads: () => waiting.length,
+      release: async () => {
+        sessionStorage.removeItem("hold-read");
+        await Promise.all(waiting.splice(0).map((go) => go()));
+      },
+    });
+  };
+  type Addresses = { made: number; revoked: number; live: string[] };
+  const addresses = (page: Page) =>
+    page.evaluate(() => (window as unknown as { addresses(): Addresses }).addresses());
+  /** The installed loop's next whole read held, the page reloaded, and the read waiting. */
+  async function holdNextRead(page: Page) {
+    await page.evaluate((bytes) => sessionStorage.setItem("hold-read", String(bytes)), LOOP_BYTES);
+    await page.reload();
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { heldReads(): number }).heldReads()))
+      .toBe(1);
+  }
+  /** The held reads let go, and every step their results start in the page done. */
+  async function release(page: Page) {
+    await page.evaluate(() => (window as unknown as { release(): Promise<void> }).release());
+    // A task after them: the work the reads' results start in the page has run.
+    await page.evaluate(
+      () =>
+        new Promise<void>((done) => {
+          const channel = new MessageChannel();
+          channel.port1.onmessage = () => done();
+          channel.port2.postMessage(0);
+        }),
+    );
+  }
+
+  test("#3413: a moving file read after its wallpaper left makes no address", async ({ page }) => {
+    await page.addInitScript(counted);
+    await install(page, "loop.webm");
+    await holdNextRead(page);
+    expect(await addresses(page)).toEqual({ made: 0, revoked: 0, live: [] });
+    // Another theme, with no wallpaper, before the read is in.
+    await appearance(page);
+    await page.getByRole("button", { name: "Use Ocean", exact: true }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-palette", "ocean");
+    await escapeSettings(page);
+    await expect(wall(page)).toHaveCount(0);
+    await release(page);
+    expect(await addresses(page)).toEqual({ made: 0, revoked: 0, live: [] });
+    // Nor later, back to the app's own theme and the chat.
+    await appearance(page);
+    await page.getByRole("button", { name: "Use Clawtrate", exact: true }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-palette", "clawtrate");
+    await escapeSettings(page);
+    expect((await addresses(page)).live).toEqual([]);
+  });
+
+  test("#3413: a moving file read after a save made a new theme of the same file keeps only the new theme's address", async ({
+    page,
+  }) => {
+    await page.addInitScript(counted);
+    await install(page, "loop.webm");
+    await holdNextRead(page);
+    // A save makes a new theme with the same file: a second read of it starts, and waits too.
+    await adjustScene(page, "Motion", "Lively");
+    await expect(page.locator("html")).toHaveAttribute("data-scene-motion", "lively");
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { heldReads(): number }).heldReads()))
+      .toBe(2);
+    await release(page);
+    await plays(page);
+    // One address left, the playing video's own: the earlier read made none.
+    const { live } = await addresses(page);
+    expect(live).toHaveLength(1);
+    expect(await wall(page).locator("video").getAttribute("src")).toBe(live[0]);
+  });
 
   test("#3353: a moving wallpaper is still there after a reload, and plays", async ({ page }) => {
     await install(page, "loop.webm");
