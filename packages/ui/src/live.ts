@@ -4,6 +4,7 @@
 // (docs/design/conversation.md, sections 4, 5, 15, 16 and 17).
 
 import {
+  engineRowTitle,
   newTaskMade,
   neverRan,
   neverStarted,
@@ -161,12 +162,9 @@ export function ownToolWords(
  */
 const OWN_ROW = new Set(["computer", "message_bot", "ask_question", "start_task"]);
 
-/** A title as a row shows it: one line, at most 60 characters. */
+/** A title as a row shows it (`engineRowTitle`): one line, at most 60 characters. */
 function titleText(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const text = value.replace(/[\p{Cc}\s]+/gu, " ").trim();
-  if (text === "") return null;
-  return text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text;
+  return typeof value === "string" ? engineRowTitle(value) : null;
 }
 
 /**
