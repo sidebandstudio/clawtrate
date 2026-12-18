@@ -34,6 +34,7 @@ import {
   font,
   foregroundStyle,
   frame,
+  ignoreSafeArea,
   labelStyle,
   labelsHidden,
   listRowBackground,
@@ -297,6 +298,8 @@ export function Routines({
             scrollContentBackground("hidden"),
             background(c.bg),
             tint(c.accent),
+            // The panes already sit clear of the open Duo's bar; its inset would narrow the list again.
+            ignoreSafeArea({ regions: "container", edges: "horizontal" }),
           ]}
         >
           {(routines.schedulerOn === false || list.omitted || list.error) && (

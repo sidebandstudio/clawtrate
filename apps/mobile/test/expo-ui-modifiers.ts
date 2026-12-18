@@ -16,6 +16,7 @@ export const disabled = modifier("disabled");
 export const font = modifier("font");
 export const foregroundStyle = modifier("foregroundStyle");
 export const frame = modifier("frame");
+export const ignoreSafeArea = modifier("ignoreSafeArea");
 export const labelStyle = modifier("labelStyle");
 export const labelsHidden = modifier("labelsHidden");
 export const listRowBackground = modifier("listRowBackground");
