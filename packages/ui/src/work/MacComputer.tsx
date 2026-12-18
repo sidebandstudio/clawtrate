@@ -1,6 +1,7 @@
 import type { HelloStamp, MacView } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
+import { atStart } from "../format.ts";
 import { BackIcon, ScreenIcon } from "../icons.tsx";
 import "./mac-computer.css";
 
@@ -15,7 +16,15 @@ function stateOf(view: MacView | null) {
 }
 
 /** The preview is kept only here, for as long as this tab of this task is visible. */
-export function MacComputer({ taskKey, stamp }: { taskKey: string; stamp: HelloStamp }) {
+export function MacComputer({
+  name,
+  taskKey,
+  stamp,
+}: {
+  name: string;
+  taskKey: string;
+  stamp: HelloStamp;
+}) {
   const bridge = useBridge();
   const [view, setView] = useState<MacView | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -94,7 +103,7 @@ export function MacComputer({ taskKey, stamp }: { taskKey: string; stamp: HelloS
       <button
         type="button"
         className="mac-row"
-        aria-label={`Open this Mac, ${state}`}
+        aria-label={`Open ${name}, ${state}`}
         onClick={() => {
           modal.current?.showModal();
           setExpanded(true);
@@ -107,7 +116,7 @@ export function MacComputer({ taskKey, stamp }: { taskKey: string; stamp: HelloS
       </button>
       <dialog
         className="mac-view computer-dark"
-        aria-label="This Mac"
+        aria-label={atStart(name)}
         ref={modal}
         onKeyDown={(event) => event.stopPropagation()}
         onClose={() => setExpanded(false)}

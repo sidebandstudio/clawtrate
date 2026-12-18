@@ -136,7 +136,7 @@ import { EngineUpdatedNotice } from "./Updates.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { DialogsWait } from "./bots/Dialog.tsx";
 import { onQuotes } from "./quotes.ts";
-import { engineMachine } from "./format.ts";
+import { availableMac, engineMachine } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
 import { useWait } from "./OtherComputer.tsx";
@@ -2047,7 +2047,7 @@ export function Shell({
                   tab={
                     state.connection.engine &&
                     workTab === "computer" &&
-                    (bot?.canUseMac === undefined || !state.connection.scopes.includes("owner"))
+                    (bot?.canUseMac === undefined || !availableMac(state.connection))
                       ? "details"
                       : workTab
                   }

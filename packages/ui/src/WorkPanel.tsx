@@ -29,7 +29,7 @@ import { HeroText } from "./bots/InPlace.tsx";
 import { TaskNotificationsRow } from "./bots/NotificationsRow.tsx";
 import { useBridge, useClawtrateSelector } from "./bridge.tsx";
 import { botListStamp, editStamp, type ShownStamp } from "./stamp.ts";
-import { engineMachine, stampTime } from "./format.ts";
+import { atStart, availableMac, engineMachine, stampTime } from "./format.ts";
 import { BackIcon, CloseIcon, GearIcon } from "./icons.tsx";
 import { taskIdentity, taskNotifyTarget } from "./notify.ts";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
@@ -300,7 +300,7 @@ export const WorkPanel = memo(function WorkPanel({
   // The Computer tab's mark: a browser call is running in the task (F-139).
   const active = browserUse(transcript).active;
   const engine = connection.engine === true;
-  const mac = engine && bot?.canUseMac !== undefined && connection.scopes.includes("owner");
+  const mac = engine && bot?.canUseMac !== undefined ? availableMac(connection) : undefined;
   const unsavedInstructions = useHasUnsaved(connection.gatewayId, bot?.id);
   // The instructions editor, widened: only while its tab shows.
   const [editorWide, setEditorWide] = useState(false);
@@ -582,6 +582,7 @@ export const WorkPanel = memo(function WorkPanel({
             {mac && task && online && connection.gatewayId ? (
               tab === "computer" && (
                 <MacComputer
+                  name={mac}
                   key={`${connection.gatewayId}:${connection.hello}:${task.key}`}
                   taskKey={task.key}
                   stamp={{
@@ -597,8 +598,8 @@ export const WorkPanel = memo(function WorkPanel({
                 {connection.status === "idle" ||
                 connection.status === "disconnected" ||
                 connection.status === "error"
-                  ? "Not connected. This Mac shows here once Clawtrate connects again."
-                  : "Reconnecting… This Mac shows here once Clawtrate is back."}
+                  ? `Not connected. ${atStart(mac)} shows here once Clawtrate connects again.`
+                  : `Reconnecting… ${atStart(mac)} shows here once Clawtrate is back.`}
               </p>
             ) : task && bot && !mac ? (
               <ComputerTab
