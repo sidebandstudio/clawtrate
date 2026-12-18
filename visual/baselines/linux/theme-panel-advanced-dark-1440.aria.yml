@@ -312,6 +312,27 @@
   - code: "#ff4e53"
   - button "Removed lines opacity": · 12%
   - textbox "Removed lines color": "#ff4e53"
+  - heading "Code 5" [level=3]
+  - text: Comments
+  - paragraph: From Faint text
+  - code: "#82938d"
+  - textbox "Comments color": "#82938d"
+  - text: Keywords
+  - paragraph: From Accent
+  - code: "#3ee6c1"
+  - textbox "Keywords color": "#3ee6c1"
+  - text: Strings
+  - paragraph: From Needs you
+  - code: "#fe9a00"
+  - textbox "Strings color": "#fe9a00"
+  - text: Numbers
+  - paragraph: From Error
+  - code: "#ff4e53"
+  - textbox "Numbers color": "#ff4e53"
+  - text: Names
+  - paragraph: From Text
+  - code: "#f3f3f2"
+  - textbox "Names color": "#f3f3f2"
   - heading "Charts 8" [level=3]
   - text: Chart 1
   - paragraph: Same in every theme
