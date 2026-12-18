@@ -988,12 +988,11 @@ const item = flagged<TranscriptItem>()({
 });
 const call = object<TaskCall>()({
   id: ID,
-  botId: ID,
   startedAt: NUMBER,
   endedAt: NUMBER,
   ended: ENUM,
   incomplete: FLAG,
-  subject: text(MAX_REPLY_PREVIEW_CHARS),
+  subject: NAME,
   speech: ENUM,
   voice: NAME,
   pace: NUMBER,

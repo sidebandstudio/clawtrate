@@ -14,7 +14,6 @@ import type {
 import { OPEN_TASK } from "./data.ts";
 
 const MINUTE = 60_000;
-const BOT = "otto";
 
 type CallCommand = Extract<
   BridgeCommand,
@@ -68,7 +67,6 @@ function reply(
 function call(id: string, startedAt: number, ended: Partial<TaskCall> = {}): TaskCall {
   return {
     id,
-    botId: BOT,
     startedAt,
     endedAt: null,
     ended: null,

@@ -761,11 +761,11 @@ export type TranscriptItem = {
 
 /**
  * A call with a task's bot, as the engine keeps it: what the person said was turned into text on
- * their device and sent as the task's messages (`TranscriptItem.callId`). No sound is kept.
+ * their device and sent as the task's messages (`TranscriptItem.callId`). No sound is kept. Its bot
+ * is the task's.
  */
 export type TaskCall = {
   id: string;
-  botId: string;
   startedAt: number;
   /** Null while the call is on. */
   endedAt: number | null;

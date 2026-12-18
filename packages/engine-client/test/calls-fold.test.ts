@@ -126,7 +126,6 @@ describe("#3340: a task's calls in the client's record", () => {
     expect(transcript.calls).toEqual([
       {
         id: "c1",
-        botId: "ada",
         startedAt: 40,
         endedAt: 60,
         ended: "hung-up",

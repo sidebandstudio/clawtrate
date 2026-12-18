@@ -1011,7 +1011,7 @@ function callsOf(calls: readonly Call[] | undefined): { calls?: TaskCall[] } {
   if (calls === undefined || calls.length === 0) return {};
   let shown = shownCalls.get(calls);
   if (shown === undefined) {
-    shown = calls.map(({ taskId: _, ...call }) => call);
+    shown = calls.map(({ taskId: _, botId: __, ...call }) => call);
     shownCalls.set(calls, shown);
   }
   return { calls: shown };
