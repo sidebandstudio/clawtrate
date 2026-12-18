@@ -359,6 +359,79 @@ test.describe("moving wallpaper behaviour", () => {
       ).toBe(1);
     });
 
+  for (const rate of [6, 30]) {
+    /** The fixture's host saying Low Power Mode is on or off, or the Mac's thermal state. */
+    const host = (page: Page, name: "clawtrateLowPower" | "clawtrateThermal", value: unknown) =>
+      page.evaluate(
+        ([name, value]) =>
+          (window as unknown as Record<string, (v: unknown) => void>)[name as string]!(value),
+        [name, value] as const,
+      );
+
+    test(`#3406: a video holds in Low Power Mode and plays again when it ends, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await install(page, "loop.webm");
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      await plays(page);
+      await host(page, "clawtrateLowPower", true);
+      await held(page);
+      await host(page, "clawtrateLowPower", false);
+      await plays(page);
+    });
+
+    test(`#3406: a built-in scene holds on its still frame in Low Power Mode and when the Mac runs hot, never merely on a fair state, and moves again after, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await openFixture(page, scene, "dark");
+      await expect(page.locator(".conversation .chat-landscape canvas")).toBeAttached(READ);
+      // The theme's own scene in Full framing, with rain, so its weather and light move.
+      await appearance(page);
+      await page.getByRole("button", { name: "Adjust", exact: true }).click(READ);
+      await sheet(page).getByRole("button", { name: "Scene", exact: true }).click();
+      await sheet(page)
+        .getByRole("group", { name: "Framing", exact: true })
+        .getByRole("button", { name: "Full", exact: true })
+        .click();
+      await sheet(page)
+        .getByRole("combobox", { name: "Atmosphere" })
+        .selectOption({ label: "Rain" });
+      await sheet(page).getByRole("button", { name: "Save copy", exact: true }).click();
+      await expect(sheet(page)).toHaveCount(0);
+      await escapeSettings(page);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      const frame = page.locator(".conversation .scene-frame");
+      const animating = () =>
+        frame.evaluate((element) => element.getAnimations({ subtree: true }).length);
+      const moves = async () => {
+        await expect(frame).toHaveAttribute("data-moving", "", READ);
+        await expect.poll(animating, READ).toBeGreaterThan(0);
+      };
+      const holds = async () => {
+        await expect(frame).not.toHaveAttribute("data-moving", READ);
+        // Its still frame: nothing of it animates.
+        await expect.poll(animating, READ).toBe(0);
+      };
+      await moves();
+      await host(page, "clawtrateLowPower", true);
+      await holds();
+      await host(page, "clawtrateLowPower", false);
+      await moves();
+      await host(page, "clawtrateThermal", "serious");
+      await holds();
+      await host(page, "clawtrateThermal", "fair");
+      await moves();
+      await host(page, "clawtrateThermal", "critical");
+      await holds();
+      await host(page, "clawtrateThermal", "nominal");
+      await moves();
+    });
+  }
+
   test("#3353: a video holds while a file in the whole window covers the chat", async ({
     page,
   }) => {
