@@ -1,6 +1,6 @@
 import { contrastOf, luminanceOf, mix, readableOn, type Mode, type Palette } from "./colour.ts";
 import { themeTokens, type Bubbles } from "./paint.ts";
-import { paintToken, setByTheme, type PaintToken } from "./paint-tokens.ts";
+import { paintToken, type PaintToken } from "./paint-tokens.ts";
 
 export type TokenName = PaintToken["token"];
 type Overrides = Partial<Record<TokenName, string>>;
@@ -93,24 +93,7 @@ export function themeColors(
     message:
       bubbles === "accent" ? pick("--bubble-user", palette.message, background) : palette.message,
   };
-  // A stored Cards and menus color includes the original canvas mix. A Background
-  // override must keep that surface and the contrast it requires.
-  const raised =
-    picks["--bg"] && !picks["--bg-raised"] && setByTheme("raised", palette, mode)
-      ? themeTokens(palette, mode, bubbles)["--bg-raised"]
-      : undefined;
-  if (raised) {
-    roles.text = readableOn(roles.text, raised, 6.3);
-    roles.accent = readableOn(roles.accent, raised, 4.66);
-    roles.warning = readableOn(roles.warning, raised, 4.6);
-    roles.error = readableOn(roles.error, raised, 4.6);
-  }
   const result = themeTokens(roles, mode, bubbles);
-  if (raised) {
-    result["--bg-raised"] = raised;
-    result["--text-muted"] = readableOn(result["--text-muted"]!, raised, 5.15);
-    result["--text-faint"] = readableOn(result["--text-faint"]!, raised, 4.62);
-  }
   const dark = mode === "dark";
   const paper = dark ? "#050507" : "#ffffff";
   const canvas = result["--bg"]!;

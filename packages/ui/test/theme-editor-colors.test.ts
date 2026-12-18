@@ -11,6 +11,7 @@ import {
   readSavedThemes,
   readThemeFile,
   savedRecord,
+  savedThemesText,
   themeFileText,
 } from "../src/appearance/theme-file.ts";
 import {
@@ -63,7 +64,7 @@ it("#3438: theme files and device storage keep each appearance's own overrides",
   ).toEqual(Object.fromEntries(PAINT_TOKENS.map(({ token }) => [token, "#aabbcc84"])));
 });
 
-it("#3438: files and storage refuse unknown names and anything but hex color data", () => {
+it("#3438: a bad override stays on the device without losing colors or passing file checks", () => {
   for (const tokens of [
     null,
     [],
@@ -76,7 +77,16 @@ it("#3438: files and storage refuse unknown names and anything but hex color dat
   ]) {
     const record = savedRecord(theme);
     const dark = { ...record.dark, tokens };
-    expect(readSavedThemes(JSON.stringify([{ ...record, dark }]))).toEqual([]);
+    const raw = JSON.stringify([{ ...record, dark }]);
+    const clean = readSavedThemes(raw);
+    const { tokens: _picks, ...colors } = theme.dark;
+    const valid =
+      tokens && typeof tokens === "object" && "--border" in tokens
+        ? { "--border": "#010203" }
+        : undefined;
+    expect(clean).toEqual([{ ...theme, dark: { ...colors, ...(valid && { tokens: valid }) } }]);
+    expect(JSON.parse(themeFileText(clean[0]!, "dark")).colors.tokens).toEqual(valid);
+    expect(JSON.parse(savedThemesText(clean, raw)!)[0].dark.tokens).toEqual(tokens);
     expect(readThemeFile(JSON.stringify({ version: 1, colors: dark })).ok).toBe(false);
     expect(
       readThemeFile(
@@ -121,13 +131,14 @@ for (const mode of ["dark", "light"] as const) {
         "--danger",
       ] as const) {
         const row = paintToken(key)!;
-        expect(start.describe(row).line).toBe("Set by this theme");
+        const mix = key === "--bg-raised" ? " + Background" : "";
+        expect(start.describe(row).line).toBe("Set by this theme" + mix);
         const changed = editorColors(start.edit(key, "#aabcde"), side, custom).describe(row);
-        expect(changed.line).toBe("Set here · was set by this theme");
+        expect(changed.line).toBe("Set here · was set by this theme" + mix);
         const first = changed.reset!();
         expect(first.palette).toEqual(custom);
         const restored = editorColors(first.palette, side, first.underlying).describe(row);
-        expect(restored.line).toBe("Set by this theme");
+        expect(restored.line).toBe("Set by this theme" + mix);
         const second = restored.reset!();
         const worked = editorColors(second.palette, side, second.underlying);
         expect(worked.extraCount).toBe(6);
@@ -424,7 +435,7 @@ it("#3438: each of the 46 overrides changes only its row and its declared depend
           const allowed = new Set([edited.token]);
           for (const { row, source, readable } of inputs) {
             if (
-              (source.kind === "from" && source.rows.includes(edited)) ||
+              ("rows" in source && source.rows.includes(edited)) ||
               (role && readable.includes(role))
             )
               allowed.add(row.token);
@@ -448,4 +459,61 @@ it("#3438: each of the 46 overrides changes only its row and its declared depend
     }
   }
   expect(unexpected).toEqual([]);
+});
+
+it("#3438: Background moves the rows that name it and otherwise only affects readability", () => {
+  const background = paintToken("--bg")!;
+  for (const theme of THEMES) {
+    for (const mode of ["dark", "light"] as const) {
+      for (const bubbles of ["accent", "neutral"] as const) {
+        const side = { mode, bubbles };
+        const stored = theme[mode];
+        const editor = editorColors(stored, side);
+        const before = themeColors(stored, mode, bubbles);
+        const paints = ["#000000", "#ffffff", "#123456", "#e0ecfd", "#ff7fac", "#333333"].map(
+          (color) => themeColors(editor.edit("--bg", color), mode, bubbles),
+        );
+        for (const row of PAINT_TOKENS) {
+          if (row === background) continue;
+          const source = sourceLine(row, side, stored);
+          const namesBackground = "rows" in source && source.rows.includes(background);
+          const context = `${theme.name} ${mode} ${bubbles}, ${row.name}: ${source.words}`;
+          expect(source.words.includes(background.name), context).toBe(namesBackground);
+          // A contrast check may read the background without having to repair the color.
+          if (namesBackground || !readableList(row, side).includes("canvas")) {
+            expect(
+              paints.some((colors) => colors[row.token] !== before[row.token]),
+              context,
+            ).toBe(namesBackground);
+          }
+        }
+        // A file can override Background directly without rebuilding the stored roles.
+        const canvas = mode === "dark" ? "#000000" : "#ffffff";
+        const viaFile = themeColors({ ...stored, tokens: { "--bg": canvas } }, mode, bubbles);
+        const viaRole = themeColors({ ...stored, canvas }, mode, bubbles);
+        expect(viaFile["--bg-raised"]).toBe(viaRole["--bg-raised"]);
+      }
+    }
+  }
+});
+
+it("#3438: a saved opaque Cards and menus choice replaces the mix until Reset", () => {
+  const theme = THEMES.find((item) => item.id === "iris")!;
+  const row = paintToken("--bg-raised")!;
+  for (const mode of ["dark", "light"] as const) {
+    const side = { mode, bubbles: "accent" } as const;
+    const own = theme[mode];
+    const color = mode === "dark" ? "#112233" : "#f0ecdf";
+    const saved = editorColors(own, side).edit(row.token, color);
+    const reopened = editorColors(saved, side);
+    expect(reopened.describe(row).line).toBe("Set by this theme");
+    const canvas = mode === "dark" ? "#333333" : "#e0ecfd";
+    const changed = reopened.edit("--bg", canvas);
+    expect(themeColors(changed, mode, side.bubbles)[row.token]).toBe(color);
+    const restored = reopened.describe(row).reset!();
+    expect(restored.palette).toEqual(own);
+    expect(editorColors(restored.palette, side).describe(row).line).toBe(
+      "Set by this theme + Background",
+    );
+  }
 });

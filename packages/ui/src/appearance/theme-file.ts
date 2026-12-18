@@ -273,6 +273,25 @@ export function savedRecord(theme: Theme) {
   };
 }
 
+/** On this device only, read each override independently. The rest stays in
+ * storage, never in a palette that can be painted or shared. */
+function deviceOverrides(raw: unknown) {
+  const tokens = readOverrides(raw);
+  if (tokens !== null) return { tokens, unreadable: undefined };
+  if (!isRecord(raw)) return { tokens: undefined, unreadable: raw };
+  const known: NonNullable<ThemePalette["tokens"]> = {};
+  const unreadable = Object.entries(raw).filter(([key, value]) => {
+    const entry = readOverrides({ [key]: value });
+    if (!entry) return true;
+    Object.assign(known, entry);
+    return false;
+  });
+  return {
+    tokens: Object.keys(known).length ? known : undefined,
+    unreadable: Object.fromEntries(unreadable),
+  };
+}
+
 /** One appearance as kept: every colour present and in this code's own form, or nothing. */
 function keptPalette(entries: unknown): ThemePalette | null {
   if (!isRecord(entries)) return null;
@@ -282,8 +301,7 @@ function keptPalette(entries: unknown): ThemePalette | null {
     if (typeof value !== "string" || !OWN_HEX.test(value)) return null;
     palette[role] = value;
   }
-  const tokens = readOverrides(entries.tokens);
-  if (tokens === null) return null;
+  const { tokens } = deviceOverrides(entries.tokens);
   return { ...(palette as Palette), ...(tokens ? { tokens } : {}) };
 }
 
@@ -296,6 +314,23 @@ function records(raw: string | null): Record<string, unknown>[] {
   }
   // Earlier builds could save more than the current limit. Never discard an accepted theme.
   return Array.isArray(parsed) ? parsed.filter(isRecord) : [];
+}
+
+/** The gallery can omit a damaged owner. A reference on disk still protects
+ * its files, including settings held separately for that same saved id. */
+export function savedPictureIds(raw: string | null, backup: string | null) {
+  const owners = records(raw);
+  const ids = new Set(owners.map((record) => record.id));
+  const used = new Set<string>();
+  for (const record of [
+    ...owners,
+    ...records(backup).filter((row) => typeof row.id === "string" && ids.has(row.id)),
+  ]) {
+    for (const id of [record.wallpaper, record.wallpaperMotion]) {
+      if (typeof id === "string") used.add(id);
+    }
+  }
+  return used;
 }
 
 /**
@@ -344,6 +379,17 @@ export function savedThemesText(
       if (Object.keys(extra).length) other.look = extra;
     }
     const merged = { ...other, ...current };
+    for (const side of ["dark", "light"] as const) {
+      const priorSide = old[side];
+      if (!isRecord(priorSide)) continue;
+      const { unreadable } = deviceOverrides(priorSide.tokens);
+      if (unreadable === undefined) continue;
+      // A deliberate new choice for a damaged key replaces just that key.
+      const picked = current[side].tokens;
+      if (!picked) Object.assign(merged[side], { tokens: unreadable });
+      else if (isRecord(unreadable))
+        Object.assign(merged[side], { tokens: { ...unreadable, ...picked } });
+    }
     if (current.look && isRecord(old.look)) merged.look = { ...old.look, ...current.look };
     return merged;
   });

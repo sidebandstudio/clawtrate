@@ -32,6 +32,7 @@ import {
   readSavedThemes,
   readThemeFile,
   savedRecord,
+  savedPictureIds,
   savedThemesText,
   settingsBackup,
   THEME_FILE_LINES,
@@ -427,8 +428,8 @@ export function createAppearanceStore(host: AppearanceHost) {
   function sweepPictures() {
     // Also protect a session-only change and a newer write from another window.
     void collectPictures(() => {
-      const used = new Set<string>();
-      for (const theme of [...stored().saved, ...read().saved])
+      const used = savedPictureIds(host.read("saved-themes"), host.read("theme-settings"));
+      for (const theme of read().saved)
         for (const id of [theme.wallpaper, theme.wallpaperMotion]) if (id) used.add(id);
       return used;
     }).catch(() => {}); // Colours still work when this device cannot open picture storage.
@@ -482,15 +483,9 @@ export function createAppearanceStore(host: AppearanceHost) {
     if (theme.id === DEFAULT_THEME_ID) return {};
     const colors = themeColors(theme[side], side, at.bubbles);
     const picks = theme[side].tokens;
-    if (
-      picks &&
-      (picks["--bg"] ||
-        picks["--bg-rail"] ||
-        picks["--bg-bubble"] ||
-        picks["--text"] ||
-        picks["--text-muted"])
-    )
-      colors["--button-disabled-label"] = disabledLabel(colors);
+    // Bot messages overrides the surface under a disabled label. Role edits
+    // and themes without this override keep the normal Muted text label.
+    if (picks?.["--bg-bubble"]) colors["--button-disabled-label"] = disabledLabel(colors);
     if (picks?.["--bg-inverse"] || picks?.["--text-inverse"])
       colors["--primary-hover"] = primaryHover(colors);
     return colors;

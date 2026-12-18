@@ -5,6 +5,7 @@
 // brings the edit back. While an edit is open, Studio waits to send, and a changed edit blocks
 // picking another theme. Pictures: dark and light at 1440, dark at phone width, each taken with the
 // panel's motion run to its end. Every behaviour check waits on a settled state, never on a time.
+import { contrastOf, mix, rgbOf } from "../packages/ui/src/appearance/colour.ts";
 import { THEMES } from "../packages/ui/src/appearance/themes.ts";
 import { MIDNIGHT } from "./theme-helpers.ts";
 import { interfaceDesign } from "../packages/ui/test/studio-design.ts";
@@ -1010,6 +1011,119 @@ test.describe("Advanced on a phone", () => {
     expect(await height()).toBe(before);
   });
 });
+
+// Exercise the panel's real button with the app's disabled rules. Read both the
+// resolved label and the composited fill before returning it to its normal state.
+const disabledButton = (editor: Locator) =>
+  editor
+    .getByRole("button", { name: "Cancel", exact: true })
+    .evaluate((element: HTMLButtonElement) => {
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      const hex = (color: string) => {
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+        return (
+          "#" +
+          Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3), (c) =>
+            c.toString(16).padStart(2, "0"),
+          ).join("")
+        );
+      };
+      element.disabled = true;
+      try {
+        const style = getComputedStyle(element);
+        const token = (key: string) => style.getPropertyValue(key).trim();
+        return {
+          label: hex(style.color),
+          fill: hex(style.backgroundColor),
+          dedicated: token("--button-disabled-label"),
+          muted: token("--text-muted"),
+          bubble: token("--bg-bubble"),
+          text: token("--text"),
+        };
+      } finally {
+        element.disabled = false;
+      }
+    });
+
+for (const mode of ["dark", "light"] as const) {
+  test.describe(`Advanced sources and disabled buttons in ${mode}`, () => {
+    test.use(contextFor(WIDE, mode));
+    for (const id of ["iris", "ocean", "grove", "ember", "blossom"]) {
+      test(`#3438: Cards and menus names Background through an edit and two resets in ${id}`, async ({
+        page,
+      }) => {
+        await page.addInitScript(
+          (theme) =>
+            localStorage.setItem("clawtrate.themes", JSON.stringify({ dark: theme, light: theme })),
+          id,
+        );
+        await openFixture(page, SCENE, mode);
+        await shortcut(page);
+        const editor = panel(page);
+        await editor.getByRole("radio", { name: "Advanced" }).click();
+        await editor.getByRole("searchbox").fill("Cards and menus");
+        const row = editor.locator('[data-color="--bg-raised"]');
+        const source = row.locator("p").first();
+        const reset = row.getByRole("button", { name: "Reset Cards and menus" });
+        await expect(source).toHaveText("Set by this theme + Background");
+        const original = await row.locator("code").innerText();
+        await row
+          .getByLabel("Cards and menus color", { exact: true })
+          .fill(mode === "dark" ? "#112233" : "#f0ecdf");
+        await expect(source).toHaveText("Set here · was set by this theme + Background");
+        await reset.click();
+        await expect(source).toHaveText("Set by this theme + Background");
+        await expect(row.locator("code")).toHaveText(original);
+        await reset.click();
+        await expect(source).toHaveText("From Background + Accent");
+        await expect(reset).toHaveCount(0);
+      });
+    }
+
+    test("#3438: only Bot messages gives a disabled button its own label, role edits keep Muted text", async ({
+      page,
+    }) => {
+      await openFixture(page, SCENE, mode);
+      await shortcut(page);
+      const editor = panel(page);
+      await editor.getByRole("radio", { name: "Advanced" }).click();
+      const before = await disabledButton(editor);
+      expect(before.dedicated).toBe("");
+      expect(before.label).toBe(before.muted);
+      for (const [name, color] of [
+        ["Background", mode === "dark" ? "#ffffff" : "#000000"],
+        ["Sidebar", "#345678"],
+        ["Text", "#000000"],
+        ["Text", "#ffffff"],
+        ["Muted text", "#000000"],
+        ["Accent", "#654321"],
+        ["Cards and menus", "#123456"],
+        ["Bot messages", mode === "dark" ? "#ffffff" : "#000000"],
+      ] as const) {
+        await editor.getByRole("searchbox").fill(name);
+        await editor.getByLabel(name + " color", { exact: true }).fill(color);
+        const reset = editor.getByRole("button", { name: "Reset " + name, exact: true });
+        await expect(editor.getByText(/^Set here/)).toHaveCount(1);
+        const painted = await disabledButton(editor);
+        const fill = rgbOf(painted.fill);
+        const expected = rgbOf(mix(painted.bubble, painted.text, 0.1));
+        // The browser can round a half channel either way when resolving color-mix.
+        for (const channel of ["r", "g", "b"] as const)
+          expect(Math.abs(fill[channel] - expected[channel]), name).toBeLessThanOrEqual(1);
+        if (name === "Bot messages") {
+          expect(painted.label).toBe(painted.dedicated);
+          expect(contrastOf(painted.label, painted.fill)).toBeGreaterThanOrEqual(4.5);
+        } else {
+          expect(painted.dedicated, name).toBe("");
+          expect(painted.label, name).toBe(painted.muted);
+        }
+        await reset.click();
+        await expect.poll(() => disabledButton(editor)).toEqual(before);
+      }
+    });
+  });
+}
 
 for (const mode of ["dark", "light"] as const) {
   test.describe(`main button contrast in ${mode}`, () => {
