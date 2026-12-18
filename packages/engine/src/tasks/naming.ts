@@ -46,6 +46,11 @@ export interface Namer {
 
 type NameAnswer = { value: NameOutcome } | { refused: string };
 
+/** What asking a bot's agent for a name came to: its answer, or why there is none. */
+type Asked = { name: string | undefined } | { not: "stopped" | "noModel" };
+const STOPPED: Asked = { not: "stopped" };
+const NO_MODEL: Asked = { not: "noModel" };
+
 /**
  * What the agent names the task from: what the person asked in their first
  * `NAME_FROM_MESSAGES` messages, each with how the bot began its reply.
@@ -119,16 +124,17 @@ export function createNamer(options: NamerOptions): Namer {
 
   /**
    * Asks the task's bot's own agent for a name of at most `maxChars` from `from`, as the bot's
-   * sessions run: its subscription, its folder and its model. "stopped" when it was ended (by
-   * `given`, the task's deletion, its bot's purge or the engine's close); "noModel" when no agent
-   * here can be asked; else the agent's answer, which may be none.
+   * sessions run: its subscription, its folder and its model. `{ name }`, the agent's answer, which
+   * may be none; or `{ not }`: "stopped" when it was ended (by `given`, the task's deletion, its
+   * bot's purge or the engine's close), "noModel" when no agent here can be asked. A name is never
+   * taken for either, whatever it says.
    */
   const askAgent = async (
     task: Task,
     from: string,
     maxChars: number,
     given?: AbortSignal,
-  ): Promise<string | undefined | "stopped" | "noModel"> => {
+  ): Promise<Asked> => {
     const taskId = task.id;
     const call = { taskId, botId: task.botId, stop: new AbortController() };
     const { signal } = call.stop;
@@ -137,7 +143,7 @@ export function createNamer(options: NamerOptions): Namer {
     asking.add(call);
     try {
       const bot = await unlessStopped(resolveBot(task.botId), signal);
-      if (bot === "stopped") return "stopped";
+      if (bot === "stopped") return STOPPED;
       // Never a bot the record has on an agent this engine doesn't offer, whatever adapter there is.
       // Nor one that needs a chosen model and has none: no model is picked for it in its place.
       // Nor from a task with a message sent for another machine: this engine's agent never reads
@@ -151,7 +157,7 @@ export function createNamer(options: NamerOptions): Namer {
             .every((message) => state.turnOfMessage(message.id)?.worksOn === undefined),
       );
       const adapter = bot === undefined || !offered ? undefined : agents.get(bot.agent);
-      if (bot === undefined || adapter?.nameTask === undefined) return "noModel";
+      if (bot === undefined || adapter?.nameTask === undefined) return NO_MODEL;
       // Under the bot's subscription, as its sessions run; never on a folder that moved or changed.
       const subscription = record.view((state) =>
         state.subscription(bot.subscription ?? bot.agent),
@@ -175,7 +181,7 @@ export function createNamer(options: NamerOptions): Namer {
         bot.home !== undefined &&
         (subscription === undefined || !checkHome(subscription, report))
       ) {
-        return "noModel";
+        return NO_MODEL;
       }
       const asked = adapter.nameTask({
         text: from,
@@ -187,10 +193,14 @@ export function createNamer(options: NamerOptions): Namer {
         ...(bot.model === undefined ? {} : { model: bot.model }),
         ...(models === undefined ? {} : { models }),
       });
-      const answer = await unlessStopped(asked, signal);
-      return signal.aborted ? "stopped" : answer;
+      // Wrapped before the race, so an answer that reads "stopped" is never taken for a stop.
+      const answer = await unlessStopped(
+        asked.then((name): Asked => ({ name })),
+        signal,
+      );
+      return answer === "stopped" || signal.aborted ? STOPPED : answer;
     } catch {
-      return signal.aborted ? "stopped" : "noModel";
+      return signal.aborted ? STOPPED : NO_MODEL;
     } finally {
       asking.delete(call);
       given?.removeEventListener("abort", stop);
@@ -221,13 +231,13 @@ export function createNamer(options: NamerOptions): Namer {
       return { status: "failed", reason: "renamed" };
     }
     if (found.from === undefined) return { status: "failed", reason: "empty" };
-    const answer = await askAgent(found.task, found.from, TITLE_MAX_CHARS, given);
-    if (answer === "noModel") return { status: "failed", reason: "noModel" };
+    const asked = await askAgent(found.task, found.from, TITLE_MAX_CHARS, given);
+    if ("not" in asked && asked.not === "noModel") return { status: "failed", reason: "noModel" };
     // Ended: by the engine's close, after which the record is not touched, or with nothing to save.
-    if (answer === "stopped" || closed) return NOT_SAVED;
+    if ("not" in asked || closed) return NOT_SAVED;
     // Nothing to name yet: the first-message name stays, and the person's next message asks again.
-    if (answer === undefined) return { status: "failed", reason: "empty" };
-    const title = cutAtWord(answer, TITLE_MAX_CHARS);
+    if (asked.name === undefined) return { status: "failed", reason: "empty" };
+    const title = cutAtWord(asked.name, TITLE_MAX_CHARS);
     // From here to the commit nothing is awaited, so no name can be typed in between.
     if (press !== undefined && (typed.get(taskId) ?? 0) !== press.typedAt) {
       return { status: "failed", reason: "renamed" };
@@ -269,14 +279,13 @@ export function createNamer(options: NamerOptions): Namer {
       return { task, from: nameFrom(said) };
     });
     if (found?.from === undefined) return;
-    const answer = await askAgent(found.task, found.from, MAX_CALL_SUBJECT_CHARS);
-    if (typeof answer !== "string" || answer === "stopped" || answer === "noModel" || closed)
-      return;
+    const asked = await askAgent(found.task, found.from, MAX_CALL_SUBJECT_CHARS);
+    if ("not" in asked || asked.name === undefined || closed) return;
     try {
       record.commit({
         id: `${REPORT_ID_PREFIX}call-subject:${callId}`,
         kind: "call.subject",
-        payload: { callId, subject: cutAtWord(answer, MAX_CALL_SUBJECT_CHARS) },
+        payload: { callId, subject: cutAtWord(asked.name, MAX_CALL_SUBJECT_CHARS) },
         at: now(),
       });
     } catch {
