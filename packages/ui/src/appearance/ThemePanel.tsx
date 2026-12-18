@@ -1,6 +1,6 @@
 // The theme panel (#3384): Add theme, Edit theme and Customize a copy, in a panel that floats over
 // whatever is on screen, so every change is judged on the app itself. It holds a name, the Light /
-// Dark pair and six colors for each, painted over the app as they change. On a desktop window it is
+// Dark pair and their colors, painted over the app as they change. On a desktop window it is
 // dragged by its header, resized from its corner and minimized to a pill; at phone width it is a
 // sheet at the bottom. Mounted once at the top of the app, it survives moving between screens.
 //
@@ -24,10 +24,12 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { ONE_PANE_BELOW } from "../layout.ts";
 import { RailNoticeLine } from "../RailActions.tsx";
 import { RAIL_NOTICE_MS } from "../task-menu.ts";
-import { paletteFrom, type Mode, type Palette } from "./colour.ts";
+import type { Mode } from "./colour.ts";
+import { sameColors } from "./editor-colors.ts";
+import { ThemeColors } from "./ThemeColors.tsx";
 import { previewStyle } from "./preview.ts";
-import { appearanceStore, coloursOf, NAME_LINE, SESSION_LINE, type ThemeColours } from "./store.ts";
-import { cleanName, colourOf, NAME_LIMIT } from "./theme-file.ts";
+import { appearanceStore, NAME_LINE, SESSION_LINE } from "./store.ts";
+import { cleanName, NAME_LIMIT } from "./theme-file.ts";
 import {
   clampPlace,
   keepPlace,
@@ -42,40 +44,10 @@ import { loadWallpaper, RENDER_ERROR } from "./wallpaper.ts";
 import "./appearance.css";
 import "./theme-panel.css";
 
-const FIELDS: ReadonlyArray<[keyof ThemeColours, string]> = [
-  ["background", "Background"],
-  ["sidebar", "Sidebar"],
-  ["accent", "Accent"],
-  ["messages", "Your messages"],
-  ["text", "Text"],
-  ["secondary", "Secondary"],
-];
-
 const SIDE_NAMES: Record<Mode, string> = { light: "Light", dark: "Dark" };
 
 /** Today's longer line about contrast, behind the footer's "i". */
 export const READABLE_LINE = "Clawtrate adjusts contrast to keep text readable.";
-
-/** One appearance's palette after a field changes: the six as set, everything else worked out. */
-export function withColour(
-  mode: Mode,
-  palette: Palette,
-  key: keyof ThemeColours,
-  value: string,
-): Palette {
-  const six = coloursOf(palette);
-  // Your messages follow the accent while they are the same color.
-  if (key === "accent" && six.accent === six.messages) six.messages = value;
-  six[key] = value;
-  return paletteFrom(mode, {
-    canvas: six.background,
-    sidebar: six.sidebar,
-    accent: six.accent,
-    message: six.messages,
-    text: six.text,
-    second: six.secondary,
-  });
-}
 
 /** The panel's title for what it edits. */
 export const panelTitle = (view: PanelView) =>
@@ -142,14 +114,14 @@ function Editor({
   const [name, setName] = useState(first.name);
   const [side, setSide] = useState<Mode>(first.side);
   const [palettes, setPalettes] = useState(first.palettes);
-  // Reverting the name and all six fields on both sides leaves a clean edit again.
+  const [underlying, setUnderlying] = useState(first.underlying ?? initial.palettes);
+  const [advanced, setAdvanced] = useState(first.advanced ?? false);
+  const [filter, setFilter] = useState(first.filter ?? "");
   const changed =
     name !== initial.name ||
-    (["light", "dark"] as const).some((mode) => {
-      const before = coloursOf(initial.palettes[mode]);
-      const after = coloursOf(palettes[mode]);
-      return FIELDS.some(([key]) => before[key] !== after[key]);
-    });
+    (["light", "dark"] as const).some(
+      (mode) => !sameColors(initial.palettes[mode], palettes[mode]),
+    );
   const [error, setError] = useState("");
   const panel = useRef<HTMLElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
@@ -180,14 +152,6 @@ function Editor({
     if (minimized) pill.current?.focus();
     else (view.kind === "add" ? nameField : firstColor).current?.focus({ preventScroll: true });
   }, [minimized, forward, view.kind]);
-
-  const setColour = (key: keyof ThemeColours, value: string) => {
-    // A color field gives `#rrggbb`; it is still read as one before it reaches the theme.
-    const colour = colourOf(value);
-    if (!colour) return;
-    setError("");
-    setPalettes((was) => ({ ...was, [side]: withColour(side, was[side], key, colour) }));
-  };
 
   const pending = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
@@ -236,7 +200,8 @@ function Editor({
   };
   // Cancel and × alike: the saved theme is back, and a changed edit can come back with Undo.
   const cancel = () => {
-    if (changed) themePanel.discard(view, { name, side, palettes, changed });
+    if (changed)
+      themePanel.discard(view, { name, side, palettes, underlying, changed, advanced, filter });
     else themePanel.close();
   };
 
@@ -400,26 +365,21 @@ function Editor({
                 </button>
               ))}
             </div>
-            <div className="ap-fields">
-              {FIELDS.map(([key, label], at) => {
-                const value = coloursOf(palettes[side])[key];
-                return (
-                  <label key={key}>
-                    {label}
-                    <span>
-                      <input
-                        ref={at === 0 ? firstColor : undefined}
-                        type="color"
-                        aria-label={`${label} color`}
-                        value={value}
-                        onChange={(event) => setColour(key, event.target.value)}
-                      />
-                      <code>{value}</code>
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
+            <ThemeColors
+              mode={side}
+              palette={palettes[side]}
+              underlying={underlying[side]}
+              firstColor={firstColor}
+              advanced={advanced}
+              setAdvanced={setAdvanced}
+              filter={filter}
+              setFilter={setFilter}
+              onChange={(palette, base) => {
+                if (base) setUnderlying((was) => ({ ...was, [side]: base }));
+                setError("");
+                setPalettes((was) => ({ ...was, [side]: palette }));
+              }}
+            />
           </div>
           <footer className="tp-foot">
             {line && (

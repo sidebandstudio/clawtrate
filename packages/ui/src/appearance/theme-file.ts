@@ -5,6 +5,7 @@
 // fetch from outside; nothing that isn't a plain colour ever reaches one.
 
 import { hexOf, oklch, paletteFrom, type Mode, type Palette } from "./colour.ts";
+import { readOverrides, type ThemePalette } from "./theme-overrides.ts";
 import { themeSettings, type ThemeSettings } from "./theme-settings.ts";
 import { THEMES, DEFAULT_THEME_ID, type Theme } from "./themes.ts";
 
@@ -100,7 +101,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 /** The app's own colours for one appearance: what a file that leaves a colour out starts from. */
 const defaults = (mode: Mode) => THEMES.find((theme) => theme.id === DEFAULT_THEME_ID)![mode];
 
-type Read = { ok: true; palette: Palette; extras: boolean } | { ok: false; line: string };
+type Read = { ok: true; palette: ThemePalette; extras: boolean } | { ok: false; line: string };
 
 /** One appearance's colours from a file: only the names a file writes, each a colour. */
 function readColours(entries: unknown, mode: Mode): Read {
@@ -115,6 +116,9 @@ function readColours(entries: unknown, mode: Mode): Read {
   }
   if (!Object.keys(found).length) return { ok: false, line: THEME_FILE_LINES.notTheme };
   const known = new Set<string>(FILE_COLOURS.map(([key]) => key));
+  const tokens = readOverrides(entries.tokens);
+  if (tokens === null) return { ok: false, line: THEME_FILE_LINES.notTheme };
+  known.add("tokens");
   const extras = Object.keys(entries).some((key) => !known.has(key));
   // What the file leaves out is worked out from what it gives, as the editor does.
   const base = defaults(mode);
@@ -125,6 +129,7 @@ function readColours(entries: unknown, mode: Mode): Read {
       canvas: found.canvas ?? base.canvas,
       accent: found.accent ?? base.accent,
     }),
+    ...(tokens ? { tokens } : {}),
     ...(raised ? { raised } : {}),
     ...(muted ? { muted } : {}),
     ...(warning ? { warning } : {}),
@@ -134,7 +139,13 @@ function readColours(entries: unknown, mode: Mode): Read {
 }
 
 export type ThemeFile =
-  | ({ ok: true; name: string; light: Palette; dark: Palette; extras: boolean } & ThemeSettings)
+  | ({
+      ok: true;
+      name: string;
+      light: ThemePalette;
+      dark: ThemePalette;
+      extras: boolean;
+    } & ThemeSettings)
   | { ok: false; line: string };
 
 /**
@@ -206,8 +217,10 @@ export function readThemeFile(text: string): ThemeFile {
   } as ThemeFile;
 }
 
-const fileColours = (palette: Palette) =>
-  Object.fromEntries(FILE_COLOURS.map(([key, role]) => [key, palette[role]]));
+const fileColours = (palette: ThemePalette) => ({
+  ...Object.fromEntries(FILE_COLOURS.map(([key, role]) => [key, palette[role]])),
+  ...(palette.tokens ? { tokens: palette.tokens } : {}),
+});
 
 /** A theme as a file: its name, the appearance shown, and every colour of each appearance. */
 export function themeFileText(theme: Theme, appearance: Mode): string {
@@ -261,7 +274,7 @@ export function savedRecord(theme: Theme) {
 }
 
 /** One appearance as kept: every colour present and in this code's own form, or nothing. */
-function keptPalette(entries: unknown): Palette | null {
+function keptPalette(entries: unknown): ThemePalette | null {
   if (!isRecord(entries)) return null;
   const palette: Partial<Palette> = {};
   for (const [key, role] of FILE_COLOURS) {
@@ -269,7 +282,9 @@ function keptPalette(entries: unknown): Palette | null {
     if (typeof value !== "string" || !OWN_HEX.test(value)) return null;
     palette[role] = value;
   }
-  return palette as Palette;
+  const tokens = readOverrides(entries.tokens);
+  if (tokens === null) return null;
+  return { ...(palette as Palette), ...(tokens ? { tokens } : {}) };
 }
 
 function records(raw: string | null): Record<string, unknown>[] {

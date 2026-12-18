@@ -1,0 +1,281 @@
+import { useRef, useState, type RefObject } from "react";
+import type { Mode } from "./colour.ts";
+import { editorColors, paintColor } from "./editor-colors.ts";
+import { PAINT_GROUPS, PAINT_TOKENS, paintToken } from "./paint-tokens.ts";
+import { Segments } from "./Segments.tsx";
+import { useAppearance } from "./store.ts";
+import {
+  opacity,
+  withOpacity,
+  themeColors,
+  type TokenName,
+  type ThemePalette,
+} from "./theme-overrides.ts";
+import "./theme-colors.css";
+
+const SIMPLE = ["--bg", "--accent"] as const;
+const CHIPS = [
+  "--bg-rail",
+  "--bg-raised",
+  "--text",
+  "--text-muted",
+  "--bubble-user",
+  "--border",
+] as const;
+const choices = [
+  { id: "simple", name: "Simple" },
+  { id: "advanced", name: "Advanced" },
+] as const;
+
+type Props = {
+  mode: Mode;
+  palette: ThemePalette;
+  underlying: ThemePalette;
+  firstColor: RefObject<HTMLInputElement | null>;
+  advanced: boolean;
+  setAdvanced: (value: boolean) => void;
+  filter: string;
+  setFilter: (value: string) => void;
+  onChange: (next: ThemePalette, underlying?: ThemePalette) => void;
+};
+
+export function ThemeColors({
+  mode,
+  palette,
+  underlying,
+  firstColor,
+  advanced,
+  setAdvanced,
+  filter,
+  setFilter,
+  onChange,
+}: Props) {
+  const { bubbles } = useAppearance();
+  const side = { mode, bubbles };
+  const paint = themeColors(palette, mode, bubbles);
+  // A six-digit override on a tint is still an editable 100% opacity.
+  const { tokens, ...roles } = palette;
+  const base = advanced && tokens ? themeColors(roles, mode, bubbles) : paint;
+  const { edit, extraCount, describe } = editorColors(palette, side, underlying);
+  const tools = useRef<HTMLDivElement>(null);
+  const query = filter.trim().toLowerCase();
+  const rows = PAINT_TOKENS.map((row) => {
+    const value = paintColor(paint[row.token]!);
+    const { line: source, chosen, reset } = describe(row);
+    return {
+      row,
+      source,
+      value,
+      chosen: chosen ?? value,
+      reset: reset
+        ? () => {
+            const next = reset();
+            onChange(next.palette, next.underlying);
+          }
+        : undefined,
+      matches: [row.name, row.group, source].some((text) => text.toLowerCase().includes(query)),
+    };
+  });
+  const scrollToStart = () => {
+    const body = tools.current?.parentElement;
+    if (body) body.scrollTop = 0;
+  };
+  return (
+    <>
+      <div className="tc-tools" ref={tools}>
+        <Segments
+          label="Color controls"
+          choices={choices}
+          value={advanced ? "advanced" : "simple"}
+          onChoose={(choice) => {
+            scrollToStart();
+            setAdvanced(choice === "advanced");
+          }}
+        />
+        {advanced && (
+          <input
+            className="input"
+            type="search"
+            aria-label="Filter colors"
+            placeholder="Filter colors"
+            ref={firstColor}
+            value={filter}
+            onChange={(event) => {
+              setFilter(event.target.value);
+              scrollToStart();
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.preventDefault();
+              if (event.key === "Escape" && filter) {
+                event.preventDefault();
+                setFilter("");
+                scrollToStart();
+              }
+            }}
+          />
+        )}
+      </div>
+      {!advanced ? (
+        <div className="tc-simple">
+          <div className="ap-fields">
+            {SIMPLE.map((key) => {
+              const name = paintToken(key)!.name;
+              const value =
+                palette.tokens?.[key]?.slice(0, 7) ??
+                (key === "--bg" ? palette.canvas : palette.accent);
+              return (
+                <label key={key}>
+                  {name}
+                  <span>
+                    <input
+                      ref={key === "--bg" ? firstColor : undefined}
+                      type="color"
+                      aria-label={name + " color"}
+                      value={value}
+                      onChange={(event) => onChange(edit(key, event.target.value))}
+                    />
+                    <code>{value}</code>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+          <p className="ap-dim">Worked out from these:</p>
+          <div className="tc-chips">
+            {CHIPS.map((key) => (
+              <span key={key}>
+                <i style={{ backgroundColor: paint[key] }} />
+                {paintToken(key)!.name}
+              </span>
+            ))}
+          </div>
+          {extraCount > 0 && (
+            <p className="ap-dim">
+              {extraCount} more {extraCount === 1 ? "color is" : "colors are"} set in Advanced.
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="tc-groups">
+          {PAINT_GROUPS.map((group) => {
+            const matches = rows.filter((item) => item.row.group === group && item.matches);
+            return (
+              matches.length > 0 && (
+                <section key={group}>
+                  <h3>
+                    {group} <span>{matches.length}</span>
+                  </h3>
+                  {matches.map(({ row, source, value, chosen, reset }) => (
+                    <ColorRow
+                      key={row.token}
+                      token={row.token}
+                      hasOpacity={paintColor(base[row.token]!).length === 9}
+                      name={row.name}
+                      source={source}
+                      chosen={chosen}
+                      value={value}
+                      reset={reset}
+                      change={(color) => onChange(edit(row.token, color))}
+                    />
+                  ))}
+                </section>
+              )
+            );
+          })}
+          {!rows.some((item) => item.matches) && (
+            <p className="ap-dim" role="status">
+              No matching colors.
+            </p>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function ColorRow({
+  token,
+  hasOpacity,
+  name,
+  source,
+  value,
+  chosen,
+  change,
+  reset,
+}: {
+  token: TokenName;
+  hasOpacity: boolean;
+  name: string;
+  source: string;
+  value: string;
+  chosen: string;
+  change: (color: string) => void;
+  reset: (() => void) | undefined;
+}) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const adjusted = chosen.slice(0, 7) !== value.slice(0, 7) || opacity(chosen) !== opacity(value);
+  const percent = Math.round(opacity(chosen) * 100);
+  return (
+    <div
+      className="tc-row"
+      data-color={token}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && open) {
+          event.preventDefault();
+          setOpen(false);
+          button.current?.focus();
+        }
+      }}
+    >
+      <div className="tc-info">
+        <span>{name}</span>
+        <p>{source}</p>
+        {adjusted && <p>Adjusted to stay readable</p>}
+      </div>
+      <div className="tc-value">
+        <code>{value.slice(0, 7)}</code>
+        {hasOpacity && (
+          <button
+            ref={button}
+            type="button"
+            aria-label={name + " opacity"}
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            · {Math.round(opacity(value) * 100)}%
+          </button>
+        )}
+        <span className="tc-swatch" style={{ backgroundColor: value }}>
+          <input
+            type="color"
+            aria-label={name + " color"}
+            value={chosen.slice(0, 7)}
+            onClick={() => setOpen(hasOpacity)}
+            onChange={(event) => change(event.target.value + chosen.slice(7))}
+          />
+        </span>
+      </div>
+      {reset && (
+        <button className="tc-reset" type="button" aria-label={"Reset " + name} onClick={reset}>
+          Reset
+        </button>
+      )}
+      {open && hasOpacity && (
+        <label className="tc-opacity">
+          Opacity
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={percent}
+            aria-label={name + " opacity"}
+            aria-valuetext={percent + "%"}
+            onChange={(event) => change(withOpacity(chosen, Number(event.target.value) / 100))}
+          />
+          {percent}%
+        </label>
+      )}
+    </div>
+  );
+}

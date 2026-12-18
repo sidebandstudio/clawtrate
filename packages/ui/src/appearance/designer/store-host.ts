@@ -4,7 +4,7 @@
 
 import { contrastOf, paletteFrom, type Mode, type Palette } from "../colour.ts";
 import { appearanceStore, coloursOf, SESSION_LINE, type AppearanceStore } from "../store.ts";
-import { themeTokens } from "../paint.ts";
+import { themeColors } from "../theme-overrides.ts";
 import { artworkPreview } from "./picture.ts";
 import { wasGenerated, rememberGeneration } from "./image-plan.ts";
 import { themeSettings, type ThemeSettings } from "../theme-settings.ts";
@@ -84,7 +84,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
       const theme = id ? store.get().saved.find((each) => each.id === id) : store.shownTheme();
       if (!theme) return false;
       return (["light", "dark"] as const).every((mode) => {
-        const tokens = themeTokens(theme[mode], mode, store.get().bubbles);
+        const tokens = themeColors(theme[mode], mode, store.get().bubbles);
         return (
           ["--text", "--text-muted", "--text-faint", "--accent", "--warn", "--danger"].every(
             (ink) =>

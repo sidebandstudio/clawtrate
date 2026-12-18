@@ -15,8 +15,10 @@
 
 import { useSyncExternalStore } from "react";
 import { paletteFrom, type Mode, type Palette } from "./colour.ts";
-import { themeTokens, type Bubbles } from "./paint.ts";
+import { themeColors, readOverrides, type ThemePalette } from "./theme-overrides.ts";
+import type { Bubbles } from "./paint.ts";
 import {
+  FILE_COLOURS,
   cleanName,
   colourOf,
   newThemeId,
@@ -471,7 +473,7 @@ export function createAppearanceStore(host: AppearanceHost) {
 
   /** The colours painted over the stylesheet for one appearance; none for the default theme. */
   function tokensFor(at: Appearance, side: Mode, theme = themeOf(at, side)) {
-    return theme.id === DEFAULT_THEME_ID ? {} : themeTokens(theme[side], side, at.bubbles);
+    return theme.id === DEFAULT_THEME_ID ? {} : themeColors(theme[side], side, at.bubbles);
   }
 
   function background(): string {
@@ -816,14 +818,16 @@ export function createAppearanceStore(host: AppearanceHost) {
     source?: "studio" | "wallpaper" | "adjust" | "restore",
   ): KeptTheme | Refusal {
     // Whoever calls this, what is kept is colours read here and written out as `#rrggbb`.
-    const checked = (palette: Palette): Palette => {
+    const checked = (palette: ThemePalette): ThemePalette => {
       const out = {} as Palette;
-      for (const role of Object.keys(palette) as Array<keyof Palette>) {
+      for (const [, role] of FILE_COLOURS) {
         const colour = colourOf(palette[role]);
         if (!colour) throw new Error(`${role} isn't a color.`);
         out[role] = colour;
       }
-      return out;
+      const tokens = readOverrides(palette.tokens);
+      if (tokens === null) throw new Error(THEME_FILE_LINES.notTheme);
+      return tokens ? { ...out, tokens } : out;
     };
     const light = checked(theme.light);
     const dark = checked(theme.dark);

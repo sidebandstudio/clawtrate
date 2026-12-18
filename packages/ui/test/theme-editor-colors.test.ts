@@ -1,0 +1,336 @@
+import { describe, expect, it } from "vitest";
+import { contrastOf, luminanceOf, paletteFrom } from "../src/appearance/colour.ts";
+import { editorColors, paintColor, sameColors } from "../src/appearance/editor-colors.ts";
+import { PAINT_TOKENS, paintToken, sourceLine } from "../src/appearance/paint-tokens.ts";
+import {
+  readSavedThemes,
+  readThemeFile,
+  savedRecord,
+  themeFileText,
+} from "../src/appearance/theme-file.ts";
+import {
+  over,
+  readOverrides,
+  themeColors,
+  type TokenName,
+  type ThemePalette,
+} from "../src/appearance/theme-overrides.ts";
+import { THEMES, type Theme } from "../src/appearance/themes.ts";
+
+it("#3438: every built-in color shows the table's source for the current theme and message style", () => {
+  for (const theme of THEMES) {
+    for (const mode of ["dark", "light"] as const) {
+      for (const bubbles of ["accent", "neutral"] as const) {
+        const side = { mode, bubbles };
+        const colors = editorColors(theme[mode], side);
+        for (const row of PAINT_TOKENS) {
+          expect(colors.describe(row).line).toBe(sourceLine(row, side, theme[mode]).words);
+        }
+      }
+    }
+  }
+});
+
+const gallery = THEMES.find((theme) => theme.id === "moonrise")!;
+const theme: Theme = {
+  id: "custom-1020304050607080",
+  name: "Tide",
+  saved: true,
+  dark: { ...gallery.dark, tokens: { "--bg-inset": "#190f18", "--bg-hover": "#abc12320" } },
+  light: { ...gallery.light, tokens: { "--shadow-pop": "#65757751", "--text-faint": "#282562" } },
+};
+
+it("#3438: theme files and device storage keep each appearance's own overrides", () => {
+  for (const side of ["light", "dark"] as const) {
+    const text = themeFileText(theme, side);
+    expect(readThemeFile(text)).toMatchObject({
+      ok: true,
+      extras: false,
+      dark: theme.dark,
+      light: theme.light,
+    });
+    expect(JSON.parse(text).colors.tokens).toEqual(theme[side].tokens);
+  }
+  expect(readSavedThemes(JSON.stringify([savedRecord(theme)]))).toEqual([theme]);
+  expect(
+    readOverrides(Object.fromEntries(PAINT_TOKENS.map(({ token }) => [token, "#AABBCC84"]))),
+  ).toEqual(Object.fromEntries(PAINT_TOKENS.map(({ token }) => [token, "#aabbcc84"])));
+});
+
+it("#3438: files and storage refuse unknown names and anything but hex color data", () => {
+  for (const tokens of [
+    null,
+    [],
+    "blue",
+    { "--unknown": "#123456" },
+    { constructor: "#123456" },
+    ...["#abc", "#1234567", "#123456789", "transparent", "url(x)", "var(--text)", 42, {}].map(
+      (value) => ({ "--border": "#010203", "--text": value }),
+    ),
+  ]) {
+    const record = savedRecord(theme);
+    const dark = { ...record.dark, tokens };
+    expect(readSavedThemes(JSON.stringify([{ ...record, dark }]))).toEqual([]);
+    expect(readThemeFile(JSON.stringify({ version: 1, colors: dark })).ok).toBe(false);
+    expect(
+      readThemeFile(
+        JSON.stringify({
+          version: 1,
+          appearance: "light",
+          colors: record.light,
+          variants: { dark },
+        }),
+      ).ok,
+    ).toBe(false);
+  }
+});
+
+for (const mode of ["dark", "light"] as const) {
+  const side = { mode, bubbles: "accent" } as const;
+  const original = gallery[mode];
+  const dark = mode === "dark";
+  const paper = dark ? "#000000" : "#ffffff";
+  const ink = dark ? "#ffffff" : "#000000";
+  describe(mode, () => {
+    it("#3438: Reset steps from a panel edit through each stored choice to its formula", () => {
+      const custom = {
+        ...original,
+        sidebar: ink,
+        text: paper,
+        muted: ink,
+        message: paper,
+        raised: ink,
+        warning: ink,
+        error: paper,
+      };
+      const start = editorColors(custom, side);
+      expect(start.extraCount).toBe(7);
+      for (const key of [
+        "--bg-rail",
+        "--text",
+        "--text-muted",
+        "--bubble-user",
+        "--bg-raised",
+        "--warn",
+        "--danger",
+      ] as const) {
+        const row = paintToken(key)!;
+        expect(start.describe(row).line).toBe("Set by this theme");
+        const changed = editorColors(start.edit(key, "#aabcde"), side, custom).describe(row);
+        expect(changed.line).toBe("Set here · was set by this theme");
+        const first = changed.reset!();
+        expect(first.palette).toEqual(custom);
+        const restored = editorColors(first.palette, side, first.underlying).describe(row);
+        expect(restored.line).toBe("Set by this theme");
+        const second = restored.reset!();
+        const worked = editorColors(second.palette, side, second.underlying);
+        expect(worked.extraCount).toBe(6);
+        expect(worked.describe(row).line).toBe(
+          key === "--text-muted"
+            ? "From Background + Accent"
+            : editorColors(original, side).describe(row).line,
+        );
+        expect(worked.describe(row).reset).toBeUndefined();
+      }
+    });
+
+    it("#3438: source lines use visible row names and reflect the appearance and message style", () => {
+      const line = (key: TokenName) => editorColors(original, side).describe(paintToken(key)!).line;
+      expect(line("--text-muted")).toBe("From Background + Text");
+      if (!dark)
+        expect(line("--button-fill-hover")).toBe("From Background + Cards and menus + Text");
+      const edited = editorColors(original, side).edit("--text-muted", ink);
+      expect(editorColors(edited, side, original).describe(paintToken("--text-muted")!).line).toBe(
+        "Set here · was from Background + Text",
+      );
+      expect(line("--text-faint")).toBe("From Muted text");
+      expect(line("--warn-soft")).toBe("From Needs you");
+      expect(line("--danger-line")).toBe("From Error");
+      expect(line("--button-fill")).toBe(
+        dark ? "From Background + Text" : "From Background + Cards and menus",
+      );
+      for (const key of ["--accent-on", "--bubble-user-text"] as const)
+        expect(line(key)).toBe("From Background");
+      for (const row of PAINT_TOKENS) {
+        if (row.group === "Shadows" || row.token === "--bg-scrim")
+          expect(line(row.token)).toBe(dark ? "Same in every theme" : "From Text");
+        if (row.group === "Charts") expect(line(row.token)).toBe("Same in every theme");
+        expect(line(row.token)).not.toMatch(/\b(Warning|Raised|Muted(?! text))\b/);
+      }
+      const neutral = editorColors({ ...original, message: ink }, { mode, bubbles: "neutral" });
+      expect(neutral.describe(paintToken("--bubble-user")!).line).toBe("From Text");
+      expect(neutral.extraCount).toBe(0);
+    });
+
+    it("#3438: editing a base preserves Secondary and does not relabel generated colors as edits", () => {
+      const opened = { ...original, second: original.accent };
+      for (const key of ["--bg", "--accent"] as const) {
+        const row = paintToken(key)!;
+        const start = editorColors(opened, side);
+        expect(start.describe(row).line).toBe("Base color");
+        const next = start.edit(key, key === "--bg" ? paper : ink);
+        expect(next.second).toBe(opened.second);
+        const edited = editorColors(next, side, opened);
+        const before = key === "--bg" ? opened.canvas : opened.accent;
+        expect(edited.describe(row).line).toBe("Set here · was " + before);
+        expect(edited.describe(row).reset!().palette).toEqual(opened);
+        expect(edited.describe(paintToken("--text-muted")!).line).toBe("From Background + Text");
+      }
+    });
+
+    it("#3438: matching a theme choice with Accent is not an edit to Your messages", () => {
+      const opened = { ...original, message: ink };
+      const match = editorColors(opened, side).edit("--accent", ink);
+      const editing = editorColors(match, side, opened);
+      const message = editing.describe(paintToken("--bubble-user")!);
+      expect(message.line).toBe("From Accent");
+      expect(message.reset).toBeUndefined();
+      expect(editing.extraCount).toBe(0);
+      expect(editing.describe(paintToken("--accent")!).reset!().palette).toEqual(opened);
+    });
+
+    it("#3438: an imported base override is a base color and Reset restores its original value", () => {
+      const opened = { ...original, tokens: { "--accent": "#5987ed" } };
+      const start = editorColors(opened, side);
+      const row = paintToken("--accent")!;
+      expect(start.describe(row).line).toBe("Base color");
+      expect(start.extraCount).toBe(0);
+      const next = editorColors(start.edit("--accent", ink), side, opened).describe(row);
+      expect(next.line).toBe("Set here · was #5987ed");
+      expect(next.reset!().palette).toEqual(opened);
+    });
+
+    it("#3438: a saved opacity override starts as a theme choice and resets one level at a time", () => {
+      const opened = { ...original, tokens: { "--bg-hover": "#12457833" } };
+      const row = paintToken("--bg-hover")!;
+      const start = editorColors(opened, side);
+      expect(start.describe(row).line).toBe("Set by this theme");
+      const next = start.edit(row.token, "#234567aa");
+      const reset = editorColors(next, side, opened).describe(row).reset!();
+      expect(reset.palette).toEqual(opened);
+      const removed = editorColors(reset.palette, side, reset.underlying).describe(row).reset!();
+      expect(removed.palette).toEqual(original);
+      const changed = editorColors(removed.palette, side, removed.underlying).edit(
+        row.token,
+        "#12563444",
+      );
+      expect(editorColors(changed, side, removed.underlying).describe(row).line).toBe(
+        "Set here · was the same in every theme",
+      );
+    });
+
+    it("#3438: Simple recomputes dependent colors and keeps a theme's other choices", () => {
+      const before = editorColors(original, side);
+      expect(before.extraCount).toBe(0);
+      const accent = dark ? "#bbeedd" : "#231029";
+      const next = before.edit("--accent", accent);
+      expect(next).toEqual(
+        paletteFrom(mode, { accent, canvas: original.canvas, second: original.second }),
+      );
+      expect(sameColors(editorColors(next, side).edit("--accent", original.accent), original)).toBe(
+        true,
+      );
+      const own = THEMES.find((item) => item.id === "ocean")![mode];
+      const copy = editorColors({ ...own, tokens: { "--border": "#25263344" } }, side).edit(
+        "--bg",
+        paper,
+      );
+      expect(copy).toEqual({ ...own, canvas: paper, tokens: { "--border": "#25263344" } });
+    });
+
+    it("#3438: role edits feed related colors, derived edits and Reset change only their own choice", () => {
+      const role = editorColors(original, side).edit("--warn", ink);
+      expect(role.warning).toBe(ink);
+      expect(themeColors(role, mode, "accent")["--warn-soft"]).toContain(ink);
+      const custom = editorColors(role, side).edit("--bg-raised", paper);
+      expect(custom.raised).toBe(original.raised);
+      expect(custom.tokens).toEqual({ "--bg-raised": paper });
+      expect(editorColors(custom, side).edit("--bg-raised")).toEqual(role);
+      const message = editorColors(role, { mode, bubbles: "neutral" }).edit("--bubble-user", ink);
+      expect(message.text).toBe(role.text);
+      expect(message.tokens).toEqual({ "--bubble-user": ink });
+    });
+
+    it("#3438: text and marks stay legible on overridden surfaces, including translucent tints", () => {
+      const palette: ThemePalette = {
+        ...original,
+        tokens: {
+          "--bg-pane": ink,
+          "--bg-bubble": ink,
+          "--bg-inset": ink,
+          "--bg-raised": ink,
+          "--button-fill": ink,
+          "--button-fill-hover": ink,
+          "--bg-selected": ink,
+          "--bg-code": ink,
+          "--bg-hover": ink,
+          "--warn-soft": ink,
+          "--accent-soft": ink,
+          "--text": paper,
+          "--text-muted": paper + "10",
+          "--text-faint": paper,
+          "--accent": paper,
+          "--accent-strong": paper,
+          "--warn": paper,
+          "--danger": paper,
+          "--chart-1": paper,
+        },
+      };
+      const t = themeColors(palette, mode, "accent");
+      for (const key of [
+        "--bg",
+        "--bg-rail",
+        "--bg-pane",
+        "--bg-raised",
+        "--bg-bubble",
+        "--bg-inset",
+        "--button-fill",
+        "--button-fill-hover",
+      ]) {
+        const base = t[key]!;
+        for (const surface of [
+          base,
+          ...["--bg-selected", "--bg-code", "--bg-hover", "--warn-soft", "--accent-soft"].map(
+            (name) => over(t[name]!, base),
+          ),
+        ]) {
+          expect(dark ? luminanceOf(surface) <= 0.105 : luminanceOf(surface) >= 0.63).toBe(true);
+          for (const [key, min] of Object.entries({
+            "--text": 6.3,
+            "--text-muted": 5.15,
+            "--text-faint": 4.62,
+            "--accent": 4.66,
+            "--accent-strong": 4.66,
+            "--warn": 4.6,
+            "--danger": 4.6,
+          }))
+            expect(contrastOf(surface, t[key]!)).toBeGreaterThanOrEqual(min - 0.01);
+        }
+      }
+      expect(contrastOf(t["--bg"]!, t["--chart-1"]!)).toBeGreaterThanOrEqual(3);
+    });
+
+    it("#3438: fills recheck their text, and editing a shadow keeps its geometry", () => {
+      for (const [fill, on] of [
+        ["--bubble-user", "--bubble-user-text"],
+        ["--accent", "--accent-on"],
+        ["--bg-inverse", "--text-inverse"],
+      ] as const) {
+        for (const bubbles of ["accent", "neutral"] as const) {
+          for (const tokens of [{ [fill]: "#be5312" }, { [fill]: "#be5312", [on]: "#be531280" }]) {
+            const t = themeColors({ ...original, tokens }, mode, bubbles);
+            expect(contrastOf(t[fill]!, t[on]!)).toBeGreaterThanOrEqual(4.5);
+          }
+        }
+      }
+      const style = themeColors(original, mode, "accent")["--shadow-pop"]!;
+      const chosen = "#10203070";
+      const painted = themeColors(
+        { ...original, tokens: { "--shadow-pop": chosen } },
+        mode,
+        "accent",
+      )["--shadow-pop"]!;
+      expect(painted).toBe(style.slice(0, -paintColor(style).length) + chosen);
+    });
+  });
+}
