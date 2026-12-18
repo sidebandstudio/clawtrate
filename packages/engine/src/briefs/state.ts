@@ -196,9 +196,19 @@ const OPEN_BOT = `bots.status <> 'removed' AND (bots.closed_to_json IS NULL OR (
     bots.closed_to_json <> '"all"' AND NOT EXISTS (
       SELECT 1 FROM json_each(bots.closed_to_json) WHERE value = :brief)))`;
 
+/**
+ * Whether the turn `alias` names is a brief routine's run: one handed a brief, or one whose
+ * message a brief routine sent. A brief's own runs, their words and files, are never overnight work.
+ */
+const briefTurn = (alias: string) => `(
+  EXISTS (SELECT 1 FROM brief_handoffs WHERE brief_handoffs.turn_id = ${alias}.id)
+  OR EXISTS (SELECT 1 FROM messages AS run_message
+    JOIN check_ins AS run_routine ON run_routine.id = run_message.check_in_id
+    WHERE run_message.id = ${alias}.message_id AND run_routine.purpose = 'brief'))`;
+
 const OVERNIGHT = `FROM turns JOIN tasks ON tasks.id = turns.task_id JOIN bots ON bots.id = tasks.bot_id
   WHERE turns.status = 'finished' AND turns.ended_at >= :since AND tasks.archived_at IS NULL
-    AND tasks.id <> :task AND ${OPEN_BOT}`;
+    AND tasks.id <> :task AND NOT ${briefTurn("turns")} AND ${OPEN_BOT}`;
 const QUESTIONS = `FROM requests JOIN tasks ON tasks.id = requests.task_id
     JOIN bots ON bots.id = tasks.bot_id
   WHERE requests.status = 'open' AND requests.kind = 'question' AND tasks.archived_at IS NULL
@@ -284,10 +294,14 @@ export function briefMaterial(
        FROM messages JOIN turns ON turns.id = messages.turn_id
        WHERE messages.task_id = ? AND messages.role = 'bot' AND messages.status = 'whole'
          AND messages.text <> '' AND turns.status = 'finished' AND turns.ended_at >= ?
+         AND NOT ${briefTurn("turns")}
        ORDER BY messages.ordinal DESC LIMIT 1`,
     );
     const files = db.prepare(
       `SELECT id, name FROM files WHERE task_id = ? AND message_id IS NOT NULL AND created_at >= ?
+         AND NOT EXISTS (SELECT 1 FROM messages AS sent JOIN turns AS sent_turn
+           ON sent_turn.id = sent.turn_id WHERE sent.id = files.message_id
+           AND ${briefTurn("sent_turn")})
        ORDER BY created_at DESC, id LIMIT 3`,
     );
     out.overnight = all(
