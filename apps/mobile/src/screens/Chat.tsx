@@ -1474,6 +1474,20 @@ export function Chat({
     if (Math.abs(moved) >= 0.5)
       scroller.current?.setVisibleContentAnchorOffset((offset) => offset + moved);
   };
+  // The list's own move comes as a scroll a frame later. One a pin: two in the same frame would
+  // each add the whole move, as the first has yet to show in the offset.
+  const pinSettling = useRef<typeof pin.current>(null);
+  const settlePinSoon = () => {
+    const pinned = pin.current;
+    if (pinSettling.current === pinned) return;
+    pinSettling.current = pinned;
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (pinSettling.current === pinned) pinSettling.current = null;
+        if (pin.current === pinned) settlePin();
+      }),
+    );
+  };
   const restore = (saved: ReadingPlace) => {
     const y = offsetFor(saved, laidOut(), extent.current.content - visibleHeight(), readingTop);
     if (y === null) return false;
@@ -2309,6 +2323,8 @@ export function Chat({
                 // header has come as a scroll a frame later.
                 if (resumeAt.current)
                   requestAnimationFrame(() => requestAnimationFrame(bringIntoView));
+                // The loading line going moves the reader at once, not at the next size change.
+                if (pin.current && height !== previous) settlePinSoon();
                 if (
                   !pin.current &&
                   previous &&
@@ -2447,11 +2463,8 @@ export function Chat({
             // share already read for the next fold or return from Recent.
             const opened = openedEvent.current;
             const pinned = pin.current;
-            // The list's own move comes as a scroll a frame later.
             if (pinned) {
-              requestAnimationFrame(() =>
-                requestAnimationFrame(() => pin.current === pinned && settlePin()),
-              );
+              settlePinSoon();
               setTimeout(() => {
                 if (pin.current === pinned) pin.current = null;
               }, PIN_MS);

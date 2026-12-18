@@ -8807,7 +8807,14 @@ describe("the iOS app", () => {
           still,
           see({ text: "Note 6" }),
         ]);
-        const noteTop = async () => (await layout("Note 6")).get("Note 6")![0]!.y1;
+        // A read of this long list can come back without the row Maestro has just seen: read again.
+        const noteTop = async () =>
+          (
+            await waitForLayout("Note 6 on screen", (at) => at.get("Note 6")?.[0], {
+              accessibleText: "Note 6",
+              ms: 20_000,
+            })
+          ).y1;
         const before = await noteTop();
         await shoot("engine-earlier-loading", "dark");
         await engineSend(url, credential, main.key, "Note 56");
