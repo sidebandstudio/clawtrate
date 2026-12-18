@@ -63,9 +63,11 @@ import { WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
 import {
+  duoEntries,
   duoPosture,
   duoTouchTool,
   foldTool,
+  hasDuoLabel,
   scrollDuoUntilVisible,
   stopDuoTouch,
   tapDuo,
@@ -1415,6 +1417,20 @@ describe("the iOS app", () => {
         tapDuo(bots);
         await waitForDuoLabels(bot, { ...bots, selected: true });
         await waitForDuoGone(first);
+
+        // Settings fills the vertical bar with its one Close; the bar keeps no other screen's items.
+        const settingsClose = { id: "settings-close" };
+        tapDuo({ id: "settings-button" });
+        await waitForDuoLabels(settingsClose);
+        await shoot("settings-bar-wide");
+        const { screen, entries: closes } = duoEntries(settingsClose);
+        expect(closes).toHaveLength(1);
+        expect(closes[0]!.frame.x).toBeGreaterThan(screen.width / 2);
+        expect(hasDuoLabel({ id: "back" })).toBe(false);
+        expect(hasDuoLabel({ id: "settings-button" })).toBe(false);
+        tapDuo(settingsClose);
+        await waitForDuoGone(settingsClose);
+        await waitForDuoLabels(bot, { ...bots, selected: true });
       } finally {
         await duoPosture("folded");
         stopDuoTouch();
@@ -3310,8 +3326,9 @@ describe("the iOS app", () => {
             const at = await layout();
             const software = at.get("gateway-version-label")![0]!;
             const reported = at.get("gateway-version")![0]!;
-            expect(reported.y1).toBeGreaterThanOrEqual(software.y2 - 1);
-            expect(Math.abs(reported.x1 - software.x1)).toBeLessThanOrEqual(2);
+            // A selectable system text's box reaches 16 points past its words on each side.
+            expect(reported.y1 + 16).toBeGreaterThanOrEqual(software.y2 - 1);
+            expect(Math.abs(reported.x1 + 16 - software.x1)).toBeLessThanOrEqual(2);
           },
         });
 
@@ -4090,10 +4107,7 @@ describe("the iOS app", () => {
         still,
       ]);
       await shoot("notifications-words-off");
-      await steps("notifications-words-on", [
-        tap({ childOf: { id: "notifications-words" } }),
-        still,
-      ]);
+      await steps("notifications-words-on", [await tapFastSwitch("notifications-words"), still]);
       await shoot("notifications-words-on");
     },
   );
@@ -5261,13 +5275,14 @@ describe("the iOS app", () => {
       onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Juno"]));
       const juno = (await engineBots(engine.url, engine.credential, ["Juno"]))[0]!;
       const task = await engineTask(engine.url, engine.credential, juno, "Water the ferns");
-      const flip = [
-        tap({ id: "settings-button" }),
-        waitFor({ id: "settings" }),
-        scrollTo({ id: "recent-on-home" }, "DOWN", SETTINGS_SCROLL_MS),
-        // The id names the whole row; a tap on the row's middle leaves a system switch as it was.
-        tap({ childOf: { id: "recent-on-home" } }),
-      ];
+      const flip = async (name: string) => {
+        await steps(`${name}-open`, [
+          tap({ id: "settings-button" }),
+          waitFor({ id: "settings" }),
+          scrollTo({ id: "recent-on-home" }, "DOWN", SETTINGS_SCROLL_MS),
+        ]);
+        await steps(name, [await tapFastSwitch("recent-on-home")]);
+      };
       const close = [tap({ id: "settings-close" }), waitFor({ id: "home" })];
       launch({ fresh: true, engine: true, recent: false });
       await steps("engine-recent-off", [
@@ -5278,7 +5293,7 @@ describe("the iOS app", () => {
         scrollTo({ id: "home-all" }, "DOWN"),
       ]);
       await shoot("engine-recent-off");
-      await steps("engine-recent-turn-on", flip);
+      await flip("engine-recent-turn-on");
       await shoot("engine-recent-switch-on");
       await steps("engine-recent-on", [
         ...close,
@@ -5291,7 +5306,8 @@ describe("the iOS app", () => {
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: "home-recent", text: "Recent" }, 60_000),
       ]);
-      await steps("engine-recent-turn-off", [...flip, ...close, notSee({ id: "home-recent" })]);
+      await flip("engine-recent-turn-off");
+      await steps("engine-recent-off-again", [...close, notSee({ id: "home-recent" })]);
     },
   );
 

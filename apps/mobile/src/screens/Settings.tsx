@@ -670,7 +670,6 @@ export function Settings({
   const inline = fullScreen || vertical;
   const splitLayout = layout?.kind === "split";
   const indexUsesBar = vertical && !splitLayout;
-  const railActions = vertical && (indexUsesBar || usage !== null);
   if (!visible && (usage || page)) {
     setPage(null);
     setUsage(null);
@@ -748,7 +747,7 @@ export function Settings({
   ];
   const closeButton = (shown: boolean) =>
     shown &&
-    !railActions && (
+    !vertical && (
       <Toolbar.Content>
         <ToolbarItem placement="topBarTrailing">
           <UIButton
@@ -1047,7 +1046,8 @@ export function Settings({
       accessibilityViewIsModal={inline}
       onAccessibilityEscape={inline ? close : undefined}
     >
-      {railActions && (
+      {/* The bar keeps the last items it was given, so Settings fills it whenever it shows. */}
+      {vertical && (
         <VerticalBar
           actions={[
             ...(backAction ? [backAction] : []),

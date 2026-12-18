@@ -2868,4 +2868,47 @@ describe("#3453: Settings as a system grouped list", () => {
     expect(close).toHaveBeenCalledOnce();
     act(() => renderer.unmount());
   });
+
+  it("#3453: on the open iPhone Duo, Settings' first page fills the vertical bar with its one working Close, and Back shows only on an inner page", async () => {
+    const close = vi.fn();
+    const screen = await usageSettings(undefined, undefined, close, true);
+    try {
+      await screen.render({
+        layout: {
+          kind: "split",
+          list: { x: 0, width: 330 },
+          chat: { x: 330, width: 520 },
+          atFold: false,
+        },
+        shape: {
+          width: 850,
+          height: 600,
+          hasHinge: true,
+          sizeClass: "regular",
+          verticalBarEdge: "right",
+          nativeBar: true,
+          safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
+          regions: [],
+        },
+      });
+      const bars = () => screen.renderer.root.findAllByType(NativeBar);
+      const items = () => bars()[0]!.props.items.map((item: { id: string }) => item.id);
+      const pressBar = (id: string) =>
+        act(async () => bars()[0]!.props.onItemPress({ nativeEvent: { id } }));
+      expect(bars()).toHaveLength(1);
+      expect(items()).toEqual(["settings-close"]);
+      expect(byRole(screen.renderer, "button", SETTINGS_WORDS.close)).toEqual([]);
+
+      await screen.button("bubbles-open");
+      expect(items()).toEqual(["messages-settings-back", "settings-close"]);
+      await pressBar("messages-settings-back");
+      expect(titles(screen.renderer)).toEqual([SETTINGS_WORDS.title]);
+      expect(items()).toEqual(["settings-close"]);
+
+      await pressBar("settings-close");
+      expect(close).toHaveBeenCalledOnce();
+    } finally {
+      screen.dispose();
+    }
+  });
 });
