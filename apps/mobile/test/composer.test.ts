@@ -40,6 +40,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { Avatar } from "../src/components/Avatar.tsx";
+import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
 import { Outgoing } from "../src/components/Outgoing.tsx";
 import { fieldMaxHeight } from "../src/presentation/composer.ts";
 import { OUTBOX_WORDS, outgoingRow } from "../src/presentation/outbox.ts";
@@ -205,6 +206,8 @@ type Screen = {
   newTask?: boolean;
   /** New task's Back with its menu of other tasks. */
   backMenu?: boolean;
+  /** The screen's system navigation bar, which New task sets. */
+  bar?: NavBarScreenValue;
   dark?: boolean;
   bubbles?: BubbleChoice;
   state?: (state: ClawtrateState) => ClawtrateState;
@@ -259,7 +262,11 @@ async function draw(
       createElement(
         ThemeContext.Provider,
         { value: themeFor(each.dark ? "dark" : "light", each.bubbles) },
-        createElement(Live, each),
+        createElement(
+          NavBarScreen.Provider,
+          { value: each.bar ?? null },
+          createElement(Live, each),
+        ),
       ),
     );
   let renderer!: ReactTestRenderer;
@@ -1021,6 +1028,26 @@ describe("a new task on the engine (F-282)", () => {
       (node) => typeof node !== "string" && node.props.testID === "round-fill",
     );
     expect(fills).toHaveLength(1);
+  });
+
+  it("#3418: in the system's navigation bar New task is titled New task, with the system's Back for its own and the bot picker kept", async () => {
+    const setOptions = vi.fn();
+    const drawn = await drawOn(await engineChat([]), {
+      newTask: true,
+      backMenu: true,
+      bar: { setOptions, holdBack: vi.fn() },
+    });
+    const bar = setOptions.mock.lastCall![0];
+    expect(bar).toMatchObject({ title: "New task", headerBackTitle: "" });
+    expect(bar.unstable_headerRightItems()).toEqual([]);
+    // The page's own Back and its heading give way to the bar's.
+    expect(all(drawn, "back")).toEqual([]);
+    const headings = drawn.renderer.root.findAll(
+      (node) => typeof node.type === "string" && node.props.accessibilityRole === "header",
+    );
+    expect(headings.map(textOf)).toEqual(["Otto"]);
+    expect(texts(drawn, "new-task-bot")).toEqual(["Otto"]);
+    expect(drawn.backs).toEqual([]);
   });
 
   it("F-708: opens as the start of a conversation with the bot: its picture, its name and what Send does", async () => {

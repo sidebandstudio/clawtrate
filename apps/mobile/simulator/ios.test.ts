@@ -3105,7 +3105,7 @@ describe("the iOS app", () => {
           },
         );
         await open("routines", [
-          tap({ id: "back" }),
+          navBack("Tasks"),
           waitFor({ id: `bot-tasks-${linnet}` }),
           tap({ text: "Routines" }),
           waitFor({ id: "routines-screen" }),
@@ -3831,7 +3831,7 @@ describe("the iOS app", () => {
         ]);
         await open("new-task", [tap({ text: "New task" }), waitFor({ id: "new-task" })]);
         await open("bot-profile", [
-          tap({ id: "back" }),
+          navBack("Tasks"),
           waitFor(tasksPage),
           tap({ id: "bot-name" }),
           waitFor({ id: "bot-profile" }),
@@ -5043,7 +5043,7 @@ describe("the iOS app", () => {
           tap({ id: "home-new-task" }),
           waitFor({ id: "new-task" }),
           waitFor({ id: "composer-field" }),
-          tap({ id: "back" }),
+          navBack("Home"),
           waitFor({ id: "home" }),
         ]);
         await shoot("engine-duo-bar-home");
@@ -9526,7 +9526,7 @@ describe("the iOS app", () => {
       ]);
       await keyboard();
       await steps("home-save", [
-        tap(back),
+        navBack("Home"),
         waitFor({ id: `recent-new:${ada}`, text: `.*Draft.*${words}.*` }),
       ]);
       expect(await engineTasks(url, credential, ada!)).toHaveLength(2);
@@ -9549,7 +9549,7 @@ describe("the iOS app", () => {
         waitFor(start),
         tap(start),
         waitFor({ id: "new-task-bot", text: ".*Ada.*" }),
-        tap(back),
+        navBack("Home"),
         waitFor(home),
         notSee({ id: `recent-new:${ada}` }),
         homeRow({ id: `bot-${ada}` }),
