@@ -602,6 +602,122 @@ it("Recent waits for its saved row to arrive before asking the list to reach it"
   }
 });
 
+/** The list's keys, in order, and each row's cell in the test's list, laid out at `y` with `height`. */
+function layRows(drawn: Drawn, boxes: Record<string, [y: number, height: number]>) {
+  const view = one(drawn, "transcript");
+  const keys = (view.props.data as unknown[]).map(
+    view.props.keyExtractor as (row: unknown) => string,
+  );
+  // The list's header, then a cell for each row.
+  const cells = view.children.slice(1) as ReactTestInstance[];
+  for (const [key, [y, height]] of Object.entries(boxes))
+    cells[keys.indexOf(key)]!.props.onLayout({
+      nativeEvent: { layout: { x: 0, y, width: 358, height } },
+    });
+}
+const reportScroll = (drawn: Drawn, y: number, content: number, view = 700) =>
+  one(drawn, "transcript").props.onScroll({
+    nativeEvent: {
+      contentOffset: { y },
+      contentSize: { height: content },
+      layoutMeasurement: { height: view },
+    },
+  });
+
+describe("#3400: Recent opens a long task where the reader left it", () => {
+  const BOT = "bot:b1:t0";
+  it.each([
+    { name: "the start", saved: { key: "transcript-start", into: 0, height: 0 }, row: 48, to: 0 },
+    { name: "a middle message", saved: { key: BOT, into: 12, height: 48 }, row: 48, to: 912 },
+    {
+      name: "part of a long paragraph",
+      saved: { key: BOT, into: 120, height: 400 },
+      row: 800,
+      to: 1140,
+    },
+  ])(
+    "#3400: keeps $name once the conversation replaces the loading view",
+    async ({ saved, row, to }) => {
+      const { client } = await phone({ empty: true });
+      try {
+        const drawn = await draw(client, null, new Map([[KEY, saved]]));
+        const view = () => one(drawn, "transcript");
+        scroll.scrollTo.mockClear();
+        scroll.scrollToEnd.mockClear();
+        await act(async () => {
+          view().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+          one(drawn, "transcript-start").props.onLayout({
+            nativeEvent: { layout: { x: 0, y: 0, width: 358, height: 8 } },
+          });
+          view().props.onContentSizeChange(390, 256);
+          reportScroll(drawn, 0, 256);
+        });
+        // The loading view isn't the conversation: the list doesn't follow its end meanwhile.
+        expect(view().props.maintainScrollAtEnd).toBe(false);
+        await act(async () => client.transcript(KEY, (now) => ({ ...now, items: HISTORY })));
+        expect(view().props.data.map(view().props.keyExtractor)).toContain(BOT);
+        // The list lays the conversation out over several frames, and reports offset 0 meanwhile.
+        await act(async () => {
+          view().props.onContentSizeChange(390, 455);
+          reportScroll(drawn, 0, 455);
+        });
+        expect(view().props.maintainScrollAtEnd).toBe(false);
+        await act(async () => {
+          layRows(drawn, { "user:u1": [16, 40], [BOT]: [900, row] });
+          view().props.onContentSizeChange(390, 2074);
+        });
+        await act(async () => reportScroll(drawn, to, 2074));
+        expect(scroll.scrollTo.mock.calls.map(([at]) => at.y)).toEqual(to ? [to] : []);
+        expect(view().props.maintainScrollAtEnd).toBe(true);
+        expect(view().props.keyboardLiftBehavior).toBe("never");
+        expect(all(drawn, "jump-to-latest")).toHaveLength(1);
+        await act(async () => view().props.onContentSizeChange(390, 2200));
+        expect(scroll.scrollTo).toHaveBeenCalledTimes(to ? 1 : 0);
+        expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+      } finally {
+        client.stop();
+      }
+    },
+  );
+
+  it("#3400: a drag before the conversation arrives leaves the reader where they are", async () => {
+    const { client } = await phone({ empty: true });
+    try {
+      const drawn = await draw(client, null, new Map([[KEY, { key: BOT, into: 12, height: 48 }]]));
+      const view = () => one(drawn, "transcript");
+      scroll.scrollTo.mockClear();
+      scroll.scrollToKey.mockClear();
+      await act(async () => {
+        view().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+        view().props.onContentSizeChange(390, 256);
+        view().props.onScrollBeginDrag();
+      });
+      expect(view().props.maintainScrollAtEnd).toBe(true);
+      await act(async () => client.transcript(KEY, (now) => ({ ...now, items: HISTORY })));
+      await act(async () => {
+        layRows(drawn, { [BOT]: [900, 48] });
+        view().props.onContentSizeChange(390, 2074);
+      });
+      expect(scroll.scrollTo).not.toHaveBeenCalled();
+      expect(scroll.scrollToKey).not.toHaveBeenCalled();
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("#3400: a task with no saved place still opens at its latest message", async () => {
+    const { client } = await phone();
+    try {
+      const drawn = await draw(client, null, new Map());
+      const view = () => one(drawn, "transcript");
+      expect(view().props.initialScrollAtEnd).toBe(true);
+      expect(view().props.maintainScrollAtEnd).toBe(true);
+    } finally {
+      client.stop();
+    }
+  });
+});
+
 it("#3273: Jump to latest shows when the keyboard covers 240 points of a short transcript", async () => {
   const { client } = await phone();
   try {
@@ -842,6 +958,94 @@ describe("#2284: a task with history before its latest page", () => {
       }
     },
   );
+
+  it.each(["the viewport", "the content"])(
+    "#3400: a short first page reads the page before it when %s reports first",
+    async (first) => {
+      const page = Promise.withResolvers<void>();
+      const { client, sent } = await phone({ earlier: page.promise });
+      try {
+        const drawn = await draw(client);
+        const view = () => one(drawn, "transcript");
+        await act(async () => {
+          const viewport = () =>
+            view().props.onLayout({ nativeEvent: { layout: { width: 390, height: 600 } } });
+          const content = () => view().props.onContentSizeChange(390, 510);
+          if (first === "the viewport") {
+            viewport();
+            content();
+          } else {
+            content();
+            viewport();
+          }
+        });
+        expect(sent("loadEarlier")).toHaveLength(1);
+        await act(async () => view().props.onContentSizeChange(390, 520));
+        expect(sent("loadEarlier")).toHaveLength(1);
+        page.resolve();
+        await settle(() => words(client)[0] === "Pack the tent");
+      } finally {
+        client.stop();
+      }
+    },
+  );
+
+  it("#3400: an earlier page keeps the message being read at its place on screen", async () => {
+    const page = Promise.withResolvers<void>();
+    const { client, sent } = await phone({ earlier: page.promise });
+    try {
+      client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+      client.transcript(KEY, (now) => ({
+        ...now,
+        items: [{ ...HISTORY[0]!, timestamp: 2 }, HISTORY[1]!],
+      }));
+      const drawn = await draw(client);
+      const view = () => one(drawn, "transcript");
+      const header = (height: number) =>
+        one(drawn, "transcript-start").parent!.props.onLayout({
+          nativeEvent: { layout: { width: 390, height } },
+        });
+      const keys = () =>
+        (view().props.data as unknown[]).map(view().props.keyExtractor as (row: unknown) => string);
+      await act(async () => {
+        view().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+        view().props.onContentSizeChange(390, 1540);
+        header(8);
+      });
+      await act(async () => {
+        view().props.onScrollBeginDrag();
+        reportScroll(drawn, 0, 1540);
+      });
+      expect(sent("loadEarlier")).toHaveLength(1);
+      // The loading line shows above the first stamp, the message being read below it.
+      header(27);
+      const [stamp, message, reply] = keys();
+      expect(stamp).toMatch(/^stamp:/);
+      layRows(drawn, { [stamp!]: [27, 31], [message!]: [62, 40], [reply!]: [106, 60] });
+      await act(async () => reportScroll(drawn, 0, 1540));
+      scroll.setVisibleContentAnchorOffset.mockClear();
+      await act(async () => {
+        page.resolve();
+        await page.promise;
+      });
+      await settle(() => words(client)[0] === "Pack the tent");
+      // As the list lays the page out: the loading line goes, the list moves the reader by the
+      // rows above, and the message's margin grows as its stamp moves to the page's top.
+      await act(async () => {
+        header(8);
+        reportScroll(drawn, 513, 2050);
+        layRows(drawn, { [message!]: [565, 40] });
+        view().props.onContentSizeChange(390, 2050);
+      });
+      await act(() => new Promise((done) => setTimeout(done, 20)));
+      // 565 - 513 puts it at 52 on screen, 10 points above the 62 it was read at.
+      expect(
+        scroll.setVisibleContentAnchorOffset.mock.calls.map(([change]) => change(100)),
+      ).toEqual([90]);
+    } finally {
+      client.stop();
+    }
+  });
 
   it("reads it with no scroll when the end the task opens at is near the top", async () => {
     const page = Promise.withResolvers<void>();
