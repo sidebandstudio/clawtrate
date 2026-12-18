@@ -177,6 +177,22 @@ const callMessages = (state: StateView, call: Call): Message[] =>
 const cutOff = (message: Message): boolean =>
   message.heardUpTo !== undefined && message.heardUpTo < message.text.length;
 
+/**
+ * What a reply spoken on a call finishing as `text` does to its call: one that has ended, not yet
+ * incomplete, whose last reply this is, is made incomplete when the person heard less of it than
+ * it finished as (`call.incomplete`). A cut is only known once the reply is whole: it may have been
+ * heard to its last word so far, and the call ended, while the agent was still writing it.
+ */
+export function finishedCut(state: StateView, messageId: string, callId: string, text: string) {
+  const call = state.call(callId);
+  if (call === undefined || call.ended === null || call.incomplete) return [];
+  const messages = callMessages(state, call);
+  const last = messages.findLast((message) => message.role === "bot");
+  if (last?.id !== messageId || last.heardUpTo === undefined || last.heardUpTo >= text.length)
+    return [];
+  return [{ kind: "call.incomplete", taskId: call.taskId, payload: { callId } }];
+}
+
 /** Whether the call's last reply was cut before its end: it ended mid-sentence. */
 const endedCut = (messages: readonly Message[]): boolean => {
   const last = messages.findLast((message) => message.role === "bot");
@@ -378,6 +394,9 @@ export const CALL_PROJECTORS: Record<string, Projector> = {
     if (event.payload.incomplete === true)
       db.prepare("UPDATE calls SET incomplete = 1 WHERE id = ?").run(callId(event));
     touched(db, event);
+  },
+  "call.incomplete"(db, event) {
+    changed(db, event, "UPDATE calls SET incomplete = 1 WHERE id = ?");
   },
   "call.named"(db, event) {
     changed(db, event, "UPDATE calls SET subject = ? WHERE id = ?", String(event.payload.subject));
