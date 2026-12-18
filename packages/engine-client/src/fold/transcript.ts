@@ -15,10 +15,19 @@ import {
   type OutgoingMessage,
   type Run,
   type SentThreadLink,
+  type TaskCall,
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import type { AgentRequest, Message, Task, TaskFile, Turn, WorkItem } from "@clawtrate/engine/wire";
+import type {
+  AgentRequest,
+  Call,
+  Message,
+  Task,
+  TaskFile,
+  Turn,
+  WorkItem,
+} from "@clawtrate/engine/wire";
 import { RESTARTED_LINE } from "@clawtrate/engine/wire";
 import { answerWords, approvalCard, cardId, drawnAs, questionCard } from "./cards.ts";
 import type { TaskRecord } from "./record.ts";
@@ -295,6 +304,8 @@ function itemOf(
     ...(line === null ? {} : { blocks: [], engineLine: line }),
     ...(followsCall === undefined ? {} : { followsCall }),
     ...(answer === null ? {} : { answers: answer.answers }),
+    ...(message.call === undefined ? {} : { callId: message.call.id }),
+    ...(message.heardUpTo === undefined ? {} : { heardUpTo: message.heardUpTo }),
   };
   items.set(message, item);
   return item;
@@ -497,6 +508,7 @@ function outgoing(
     attachments: attachmentsOf(message),
     ...(message.quotes && { quotes: message.quotes }),
     ...(message.replyTo && { replyToId: message.replyTo.messageId }),
+    ...(message.call && { callId: message.call.id }),
   };
 }
 
@@ -987,7 +999,22 @@ export function transcriptOf(
     mcpTools: {},
     reactions: sf.reactions,
     loadedAt,
+    ...callsOf(held.calls),
   };
+}
+
+/** Each record's calls as a transcript shows them: the same calls always give the same list. */
+const shownCalls = new WeakMap<readonly Call[], TaskCall[]>();
+
+/** The task's calls as its transcript carries them; none when the record holds none. */
+function callsOf(calls: readonly Call[] | undefined): { calls?: TaskCall[] } {
+  if (calls === undefined || calls.length === 0) return {};
+  let shown = shownCalls.get(calls);
+  if (shown === undefined) {
+    shown = calls.map(({ taskId: _, botId: __, ...call }) => call);
+    shownCalls.set(calls, shown);
+  }
+  return { calls: shown };
 }
 
 /** What an open task shows before its record arrives. */

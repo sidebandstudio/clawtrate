@@ -468,6 +468,24 @@ export type BridgeCommand =
    * drawn (`stamp`). The message stays; its chip says the thread is no longer linked.
    */
   | { type: "unlinkThread"; key: string; messageId: string; taskId: string; stamp: GatewayStamp }
+  /**
+   * On an engine that keeps calls (`ConnectionState.calls`): start a call with the task's bot, its
+   * speech on this device. `voice` is the device's name for the voice its replies are spoken in
+   * (null or none for the device's own); `pace` how fast, 1 being the voice's own. Answered with
+   * the call's id.
+   */
+  | { type: "startCall"; key: string; voice?: string | null; pace?: number }
+  /** Hang up the task's call; `incomplete` when it was cut mid-sentence. */
+  | { type: "endCall"; key: string; callId: string; incomplete?: true }
+  /** Send what the person said on the call as the task's message, said in that call. */
+  | { type: "sendSpoken"; key: string; callId: string; text: string }
+  /**
+   * How much of a bot's reply spoken on the call the person heard before its playback was cut: a
+   * place in its text, in UTF-16 units.
+   */
+  | { type: "heard"; key: string; callId: string; messageId: string; upTo: number }
+  /** Good call or Bad call, or null to take it back. */
+  | { type: "callFeedback"; key: string; callId: string; feedback: "good" | "bad" | null }
   /** Send a held message's words and files again as a new message (Try again on a failed turn). */
   | { type: "sendAgain"; key: string; messageId: string }
   | { type: "retryNotRun" | "dismissNotRun"; key: string; runId: string; stamp?: GatewayStamp }
@@ -1421,6 +1439,11 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   /** `links`: on the engine, the threads the message linked, by key, to put back as chips. */
   takeBackMessage: { text: string; attachments: AttachmentInfo[]; links?: string[] };
   unlinkThread: void;
+  startCall: { callId: string };
+  endCall: void;
+  sendSpoken: { messageId: string };
+  heard: void;
+  callFeedback: void;
   sendAgain: { messageId: string };
   retryNotRun: void;
   dismissNotRun: void;
@@ -2159,6 +2182,9 @@ function id(value: unknown, what: string): string {
   }
   return value;
 }
+
+/** The longest name of a call's voice a command may give, as the engine takes one. */
+const MAX_CALL_VOICE_CHARS = 100;
 
 /** The longest file path a command may name. */
 const MAX_FILE_PATH_CHARS = 4096;
@@ -3760,6 +3786,53 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         taskId: sessionKey(command.taskId),
         stamp: gatewayStampOf(command.stamp),
       };
+    // The engine checks a call's voice, pace and place in a reply, and says why in its own words.
+    case "startCall": {
+      const { voice, pace } = command;
+      if (voice !== undefined && voice !== null) shortText(voice, MAX_CALL_VOICE_CHARS, "voice");
+      if (pace !== undefined && (typeof pace !== "number" || !Number.isFinite(pace)))
+        throw new Error("invalid pace");
+      return {
+        type: "startCall",
+        key: sessionKey(command.key),
+        ...(voice === undefined ? {} : { voice: voice as string | null }),
+        ...(pace === undefined ? {} : { pace: pace as number }),
+      };
+    }
+    case "endCall":
+      if (command.incomplete !== undefined && command.incomplete !== true)
+        throw new Error("invalid call end");
+      return {
+        type: "endCall",
+        key: sessionKey(command.key),
+        callId: id(command.callId, "call id"),
+        ...(command.incomplete === true ? { incomplete: true as const } : {}),
+      };
+    case "sendSpoken":
+      return {
+        type: "sendSpoken",
+        key: sessionKey(command.key),
+        callId: id(command.callId, "call id"),
+        text: messageText(command.text),
+      };
+    case "heard":
+      return {
+        type: "heard",
+        key: sessionKey(command.key),
+        callId: id(command.callId, "call id"),
+        messageId: id(command.messageId, "message id"),
+        upTo: count(command.upTo, Number.MAX_SAFE_INTEGER, "place heard"),
+      };
+    case "callFeedback":
+      return {
+        type: "callFeedback",
+        key: sessionKey(command.key),
+        callId: id(command.callId, "call id"),
+        feedback:
+          command.feedback === null
+            ? null
+            : oneOf(command.feedback, ["good", "bad"] as const, "feedback"),
+      };
     case "createTask": {
       if (typeof command.botId !== "string" || !BOT_ID_PATTERN.test(command.botId)) {
         throw new Error("invalid bot id");
@@ -5099,6 +5172,13 @@ class ViewerSession implements BridgeSession {
         return { messageId: client.sendAgain(this.mine(command.key), command.messageId) };
       case "unlinkThread":
         // Only the engine keeps a sent link apart from the message's words.
+        throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
+      case "startCall":
+      case "endCall":
+      case "sendSpoken":
+      case "heard":
+      case "callFeedback":
+        // Only the engine keeps calls.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "changeNotRunComputerUse":
         return client.changeNotRunComputerUse(
