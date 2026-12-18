@@ -1389,7 +1389,11 @@ describe("what a brief's run reads, on the record", () => {
     e.reopen();
     const recovered = e.ok("turns.recover", {}).events.map((event) => event.kind);
     expect(recovered).toEqual(["turn.recovering"]);
-    const resumed = e.ok("turn.resume", { turnId: run.turnId, subscriptionId: "codex", folder: "/work" });
+    const resumed = e.ok("turn.resume", {
+      turnId: run.turnId,
+      subscriptionId: "codex",
+      folder: "/work",
+    });
     expect(resumed.events.map((event) => event.kind)).toContain("turn.resumed");
     const again = e.hand(run);
     expect(e.record().view((state) => state.briefHandoff(run.turnId))).toEqual(handed);
