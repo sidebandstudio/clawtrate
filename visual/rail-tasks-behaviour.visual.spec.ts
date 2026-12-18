@@ -3,14 +3,13 @@
 // offers none of them.
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import { expect, test, type Page } from "@playwright/test";
+import { RAIL_NOTICE_MS } from "../packages/ui/src/task-menu.ts";
 import { contextFor, moveTarget, NOW, openFixture, sentStamp, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const OTTO = "bot=otto&task=agent:otto:disk-space";
 /** What the circle says on a task with something running, queued or waiting. */
 const BUSY = "This task is still working. Stop it first.";
-/** How long a rail notice stays (`NOTICE_MS` in packages/ui/src/task-menu.ts). */
-const NOTICE_MS = 8_000;
 
 test.use(contextFor(WIDE, "light"));
 
@@ -387,12 +386,12 @@ test("F-769: Settle: the circle on a running, waiting or queued task settles not
     await expect(notice).toHaveAttribute("data-tone", "info");
     // Its one control is Dismiss: no Undo.
     await expect(notice.getByRole("button")).toHaveCount(1);
-    await expect(notice.getByRole("button")).toHaveAccessibleName("Dismiss");
+    await expect(notice.getByRole("button")).toHaveAccessibleName("Dismiss notice");
     await expect(page.getByRole("alert")).toHaveCount(0);
     await expect(page.getByRole("status").filter({ hasText: BUSY })).toHaveCount(1);
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    // It goes by itself after the ordinary notice's time.
-    await page.clock.runFor(NOTICE_MS);
+    // It goes by itself after a line alone's time.
+    await page.clock.runFor(RAIL_NOTICE_MS.alone);
     await expect(notice).toHaveCount(0);
     // The keyboard gets the same answer.
     await circle.focus();
@@ -446,7 +445,7 @@ test("F-769 F-770: Settle: a task that starts working as the circle's settle goe
   await expect(notice).toHaveRole("status");
   await expect(notice).toHaveAttribute("data-tone", "info");
   await expect(notice.getByRole("button")).toHaveCount(1);
-  await expect(notice.getByRole("button")).toHaveAccessibleName("Dismiss");
+  await expect(notice.getByRole("button")).toHaveAccessibleName("Dismiss notice");
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.getByRole("status").filter({ hasText: BUSY })).toHaveCount(1);
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -457,7 +456,7 @@ test("F-769 F-770: Settle: a task that starts working as the circle's settle goe
   ]);
   expect(await sent(page, "stopRun")).toEqual([]);
   // It goes by itself after the ordinary notice's time.
-  await page.clock.runFor(NOTICE_MS);
+  await page.clock.runFor(RAIL_NOTICE_MS.alone);
   await expect(notice).toHaveCount(0);
 });
 
@@ -514,6 +513,80 @@ test("F-769: Settle: when the settle stopped a run that had just started, the no
   await page.getByRole("menuitem", { name: "Settle", exact: true }).click();
   await expect(taskRow(page, "Router firmware")).toHaveCount(0);
   await expect(notice).toHaveText(/^Settled “Router firmware[^”]*”Undo$/);
+});
+
+/** Settles Router firmware on the page's held clock: its notice, with Undo. */
+async function settledWithUndo(page: Page) {
+  await page.clock.install({ time: NOW });
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+  await taskMenu(page, "Router firmware");
+  await page.getByRole("menuitem", { name: "Settle", exact: true }).click();
+  await page.clock.runFor(200);
+  const notice = page.getByTestId("rail-notice");
+  await expect(notice).toHaveText(/^Settled “Router firmware[^”]*”Undo$/);
+  return notice;
+}
+
+test("#3345: a notice with Undo outlasts a line alone, holds while hovered, and starts its time again when left", async ({
+  page,
+}) => {
+  const notice = await settledWithUndo(page);
+  await expect(notice.getByRole("button", { name: "Dismiss notice" })).toBeVisible();
+  // A line alone's time goes by: a notice with Undo is still there.
+  await page.clock.runFor(RAIL_NOTICE_MS.alone);
+  await expect(notice).toBeVisible();
+  // Hovered, it stays well past its own time.
+  await notice.hover();
+  await expect(notice).toHaveAttribute("data-held", "true");
+  await page.clock.runFor(RAIL_NOTICE_MS.action * 3);
+  await expect(notice).toBeVisible();
+  // Left, its whole time starts again: there just short of it, gone at it.
+  await page.mouse.move(0, 0);
+  await expect(notice).not.toHaveAttribute("data-held");
+  await page.clock.runFor(RAIL_NOTICE_MS.action - 100);
+  await expect(notice).toBeVisible();
+  await page.clock.runFor(100);
+  await expect(notice).toHaveCount(0);
+});
+
+test("#3345: with the keyboard on the notice's buttons it stays, and moving out starts its time again", async ({
+  page,
+}) => {
+  const notice = await settledWithUndo(page);
+  await page.mouse.move(0, 0);
+  await notice.getByRole("button", { name: "Undo" }).focus();
+  await expect(notice).toHaveAttribute("data-held", "true");
+  await page.clock.runFor(RAIL_NOTICE_MS.action * 3);
+  // From Undo to Dismiss notice: still in it, still held.
+  await page.keyboard.press("Tab");
+  await expect(notice.getByRole("button", { name: "Dismiss notice" })).toBeFocused();
+  await expect(notice).toHaveAttribute("data-held", "true");
+  await page.clock.runFor(RAIL_NOTICE_MS.action * 3);
+  await expect(notice).toBeVisible();
+  // Out of it.
+  await page.keyboard.press("Tab");
+  await expect(notice).not.toHaveAttribute("data-held");
+  await page.clock.runFor(RAIL_NOTICE_MS.action - 100);
+  await expect(notice).toBeVisible();
+  await page.clock.runFor(100);
+  await expect(notice).toHaveCount(0);
+});
+
+test("#3345: Dismiss notice pressed from the keyboard gives the keyboard to Routines, not the page", async ({
+  page,
+}) => {
+  const notice = await settledWithUndo(page);
+  const close = notice.getByRole("button", { name: "Dismiss notice" });
+  await close.focus();
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(notice).toHaveCount(0);
+  // The keyboard moves on a frame later, on the page's held clock.
+  await page.clock.runFor(100);
+  await expect(
+    page.locator(".rail-routines").getByRole("button", { name: "Routines" }),
+  ).toBeFocused();
 });
 
 test("F-054: a double-click's second click creates nothing, however fast the first create was answered; a deliberate second New task creates one", async ({

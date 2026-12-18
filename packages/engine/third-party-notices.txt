@@ -34,7 +34,7 @@ SOFTWARE.
 ================================================================================
 Cua Driver (ported code)
 https://github.com/trycua/cua
-Includes: apps/desktop/packaging/computer.ts (cua-driver-rs-0.37.0-darwin-universal-binary.tar.gz), apps/desktop/packaging/mac/preview.m (libs/cua-driver/rust/crates/platform-macos/src/capture.rs (main display filtering and sizing))
+Includes: apps/desktop/packaging/computer.ts (cua-driver-rs-0.37.0-darwin-universal-binary.tar.gz), apps/desktop/packaging/mac/preview.m (libs/cua-driver/rust/crates/platform-macos/src/capture.rs (main display filtering and sizing)), apps/desktop/packaging/mac/engine-host.m (libs/cua-driver/rust/crates/platform-macos/src/capture.rs (single setup frame))
 
 MIT License
 
