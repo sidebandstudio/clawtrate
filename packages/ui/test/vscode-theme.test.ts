@@ -333,7 +333,9 @@ describe("#3454: what the reader accepts", () => {
   });
 
   it("ends a // comment at a carriage return or a line feed", () => {
-    const plain = ok(text({ name: "Wind", type: "dark", colors: { "editor.background": "#101010" } }));
+    const plain = ok(
+      text({ name: "Wind", type: "dark", colors: { "editor.background": "#101010" } }),
+    );
     for (const end of ["\n", "\r\n", "\r"]) {
       const source = `{ // name${end}"name": "Wind", // side${end}"type": "dark",${end}"colors": {"editor.background": "#101010",}, // end${end}}`;
       expect(ok(source), JSON.stringify(end)).toEqual(plain);
@@ -351,7 +353,9 @@ describe("#3454: what the reader accepts", () => {
       ),
     ).toBe(LINES.twice);
     expect(
-      refused('{"colors": {"editor.background": "#101010"}, // side\r"type": "dark",\n"type": "light"}'),
+      refused(
+        '{"colors": {"editor.background": "#101010"}, // side\r"type": "dark",\n"type": "light"}',
+      ),
     ).toBe(LINES.twice);
   });
 
