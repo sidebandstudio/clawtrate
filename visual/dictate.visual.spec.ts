@@ -491,57 +491,67 @@ for (const key of ["Enter", "ControlOrMeta+Enter"])
     expect(await scripted(page)).toMatchObject({ finishes: 1, cancels: 0 });
   });
 
-test("#3471: ⌘↵ in a quote's comment during a dictation is Done: the quote joins the draft, and nothing is sent", async ({
-  page,
-}) => {
-  await open(page, "dark");
-  await onEngine(page);
-  // A reply that can be quoted.
-  await page.evaluate((key) => {
-    const host = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
-    const reply: TranscriptItem = {
-      id: "reply",
-      messageId: "reply",
-      role: "assistant",
-      timestamp: Date.now(),
-      model: null,
-      blocks: [{ kind: "text", text: "The cache can go to a backup first.", messageId: "reply" }],
-    };
-    host.setState((state) => ({
-      ...state,
-      connection: { ...state.connection, replyQuotes: true },
-      transcripts: {
-        ...state.transcripts,
-        [key]: { ...state.transcripts[key]!, items: [reply], runs: [] },
-      },
-    }));
-  }, TASK);
-  await run(page, 200);
-  await expect(page.getByText("The cache can go to a backup first.")).toBeVisible();
-  await mic(page).click();
-  await run(page, 120 + 2 * 700 + 100);
-  await expect(words(page)).toHaveText("Clear the transcode cache");
-  await page.locator('[data-message="reply"] .md p').evaluate((el) => {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    getSelection()!.removeAllRanges();
-    getSelection()!.addRange(range);
+for (const how of ["⌘↵", "Send"] as const)
+  test(`#3471: ${how} in a quote's comment during a dictation is Done: the quote joins the draft, nothing is sent, and a second press sends`, async ({
+    page,
+  }) => {
+    await open(page, "dark");
+    await onEngine(page);
+    // A reply that can be quoted.
+    await page.evaluate((key) => {
+      const host = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+      const reply: TranscriptItem = {
+        id: "reply",
+        messageId: "reply",
+        role: "assistant",
+        timestamp: Date.now(),
+        model: null,
+        blocks: [{ kind: "text", text: "The cache can go to a backup first.", messageId: "reply" }],
+      };
+      host.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, replyQuotes: true },
+        transcripts: {
+          ...state.transcripts,
+          [key]: { ...state.transcripts[key]!, items: [reply], runs: [] },
+        },
+      }));
+    }, TASK);
+    await run(page, 200);
+    await expect(page.getByText("The cache can go to a backup first.")).toBeVisible();
+    await mic(page).click();
+    await run(page, 120 + 2 * 700 + 100);
+    await expect(words(page)).toHaveText("Clear the transcode cache");
+    await page.locator('[data-message="reply"] .md p').evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+    });
+    await run(page, 200);
+    const quote = page.getByRole("button", { name: "Quote", exact: true });
+    await expect(quote).toBeVisible();
+    await quote.click();
+    const comment = page.getByPlaceholder("Add an optional comment…");
+    await expect(comment).toBeFocused();
+    await comment.fill("Why first?");
+    if (how === "Send")
+      await page.locator(".quote-box").getByRole("button", { name: "Send", exact: true }).click();
+    else await comment.press("Meta+Enter");
+    expect(await scripted(page)).toMatchObject({ finishes: 1, cancels: 0 });
+    await run(page, SETTLE_MS);
+    await expect(page.locator(".composer .quoted-passage")).toHaveCount(1);
+    await expect(field(page)).toHaveValue(HEARD);
+    await run(page, WAIT_MS * 2);
+    expect(await sentMessages(page)).toEqual([]);
+    // The second press sends the words with the quote.
+    if (how === "Send") await composer(page).getByTestId("send").click();
+    else {
+      await expect(field(page)).toBeFocused();
+      await page.keyboard.press("ControlOrMeta+Enter");
+    }
+    await expect.poll(() => sentMessages(page)).toEqual([HEARD]);
   });
-  await run(page, 200);
-  const quote = page.getByRole("button", { name: "Quote", exact: true });
-  await expect(quote).toBeVisible();
-  await quote.click();
-  const comment = page.getByPlaceholder("Add an optional comment…");
-  await expect(comment).toBeFocused();
-  await comment.fill("Why first?");
-  await comment.press("Meta+Enter");
-  expect(await scripted(page)).toMatchObject({ finishes: 1, cancels: 0 });
-  await run(page, SETTLE_MS);
-  await expect(page.locator(".composer .quoted-passage")).toHaveCount(1);
-  await expect(field(page)).toHaveValue(HEARD);
-  await run(page, WAIT_MS * 2);
-  expect(await sentMessages(page)).toEqual([]);
-});
 
 /**
  * The CPU slowed `rate` times while `step` runs, and back to full speed after (as in
