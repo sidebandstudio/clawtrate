@@ -1282,6 +1282,21 @@ export function createAppearanceStore(host: AppearanceHost) {
       );
     },
     /**
+     * Undo for an install, only while nothing has followed it: `live` turns false for good once any
+     * theme or mode is picked or any saved theme changes, in this window or another (each moves
+     * `themeRevision`, which takes in another window's saves first), so Undo never takes back later
+     * work. `undo` checks again just before it applies, and does nothing once it isn't live.
+     */
+    installUndo(installed: KeptTheme): { live: () => boolean; undo: () => boolean } {
+      follow(STAMP_KEY);
+      const at = themeRevision;
+      const live = () => {
+        follow(STAMP_KEY);
+        return themeRevision === at;
+      };
+      return { live, undo: () => live() && this.uninstallTheme(installed) };
+    },
+    /**
      * Undo for an install: the theme it saved taken away, and what was in use before back (a theme
      * removed since then gives way to the default). False when it lasts for this session.
      */

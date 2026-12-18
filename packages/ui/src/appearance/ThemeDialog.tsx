@@ -1,18 +1,48 @@
-// Import theme: a theme file, read and applied. Adding and editing a theme's colors happen in the
-// theme panel (ThemePanel.tsx).
+// Import theme: a theme file from this computer. A Clawtrate theme file is read and applied as it
+// always was. A VS Code color theme file, or the light and dark files of one theme, opens in the
+// theme panel to be looked at on the app before it is installed. Which reader reads a file is
+// decided before it is read, and a file the VS Code reader refuses is never read another way.
+// Adding and editing a theme's colors happen in the theme panel (ThemePanel.tsx).
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type DragEvent } from "react";
 import { useThemeEditor } from "./theme-choice.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { haptic } from "../haptics.ts";
 import { CloseIcon, UploadIcon } from "../icons.tsx";
+import type { Mode } from "./colour.ts";
+import { Segments } from "./Segments.tsx";
 import { appearanceStore, SESSION_LINE } from "./store.ts";
+import {
+  fileKind,
+  importDraft,
+  NEITHER_LINE,
+  pair,
+  readFile,
+  sideOf,
+  type ReadFile,
+} from "./theme-import.ts";
+import { themePanel } from "./theme-panel.ts";
 import { BUNDLE_LIMIT, unpackTheme, RENDER_ERROR } from "./wallpaper.ts";
 
 /** What the dialog reports as it closes; `session` when storage didn't keep it. */
 export type DialogNotice = { text: string; session?: true; refused?: true };
 
 const SESSION_NOTICE: DialogNotice = { text: SESSION_LINE, session: true };
+
+export const IMPORT_LINES = {
+  tooLarge: "Choose a readable JSON file under 1.2 MB.",
+  one: "Choose one theme file.",
+  noSide: (file: string) =>
+    `${file} doesn't say whether it's light or dark, so it's set by its background.`,
+};
+
+const SIDES = [
+  { id: "light", name: "Light" },
+  { id: "dark", name: "Dark" },
+] as const;
+
+/** A file waiting for its side: read, and set by its background until the person changes it. */
+type Pairing = { files: ReadFile[]; sides: (Mode | null)[] };
 
 export function ThemeDialog({
   onClose,
@@ -24,12 +54,59 @@ export function ThemeDialog({
   const id = useId();
   const [error, setError] = useState("");
   const [json, setJson] = useState("");
+  const [pairing, setPairing] = useState<Pairing | null>(null);
+  const [over, setOver] = useState(false);
 
   const pending = useRef<AbortController | null>(null);
-  const editor = useThemeEditor("your new theme", () => !!pending.current || !!json, onClose);
+  const editor = useThemeEditor(
+    "your new theme",
+    () => !!pending.current || !!json || !!pairing,
+    onClose,
+  );
   const [busy, setBusy] = useState(false);
   useEffect(() => () => pending.current?.abort(), []);
+  // Each choice of files counts; a read that finishes after a later choice, or after the dialog
+  // has closed, is stale and is dropped.
+  const choice = useRef(0);
+  const live = useRef(true);
+  useEffect(
+    () => () => {
+      live.current = false;
+    },
+    [],
+  );
+
+  /** The panel opens on the files at their sides; a changed edit there is finished first. */
+  const preview = (files: ReadFile[], sides: (Mode | null)[]) => {
+    const paired = pair(files, sides);
+    if (!paired.ok) return;
+    const edit = themePanel.changedEdit();
+    if (edit) {
+      themePanel.finishFirst();
+      return setError(`Finish editing ${edit.name} first.`);
+    }
+    onClose();
+    themePanel.open({ kind: "import", draft: importDraft(paired.files) });
+  };
+
+  /** VS Code files, read: refused with the reader's own sentence, opened, or asked about. */
+  const take = (files: Array<{ name: string; text: string }>) => {
+    const read = files.map(({ name, text }) => readFile(name, text));
+    const refused = read.find((each) => "line" in each);
+    if (refused && "line" in refused) return setError(refused.line);
+    const ok = read as ReadFile[];
+    // A file that names no side starts at the one its background suggests, said and changeable.
+    const sides = ok.map((each) => sideOf(each).side);
+    if (ok.length === 1 && sideOf(ok[0]!).stated) return preview(ok, sides);
+    setPairing({ files: ok, sides });
+  };
+
   const save = async (job: AbortController) => {
+    if (pairing) return preview(pairing.files, pairing.sides);
+    // Pasted text goes the same way as a file: its reader decided first.
+    const kind = fileKind(json);
+    if (kind === "neither") return setError(NEITHER_LINE);
+    if (kind === "vscode") return take([{ name: "The pasted theme", text: json }]);
     const bundle = await unpackTheme(json);
     if (job.signal.aborted) return;
     const done = store.importTheme(bundle.text, bundle.picture);
@@ -39,14 +116,29 @@ export function ThemeDialog({
     haptic("confirm");
   };
 
-  const readFile = async (file: File) => {
-    if (file.size > BUNDLE_LIMIT) throw new Error("Choose a readable JSON file under 1.2 MB.");
+  const readFiles = async (list: File[]) => {
+    const mine = ++choice.current;
+    setPairing(null);
+    setError("");
+    if (list.length === 0) return;
+    if (list.length > 1) return setError(IMPORT_LINES.one);
+    // The size before anything is read; the reader checks it again once the text is decoded.
+    if (list.some((file) => file.size > BUNDLE_LIMIT)) throw new Error(IMPORT_LINES.tooLarge);
+    let files: Array<{ name: string; text: string }>;
     try {
-      setJson(await file.text());
-      setError("");
+      files = await Promise.all(
+        list.map(async (file) => ({ name: file.name, text: await file.text() })),
+      );
     } catch {
-      throw new Error("Choose a readable JSON file under 1.2 MB.");
+      throw new Error(IMPORT_LINES.tooLarge);
     }
+    if (mine !== choice.current || !live.current) return;
+    if (fileKind(files[0]!.text) === "clawtrate") {
+      setJson(files[0]!.text);
+      return;
+    }
+    setJson("");
+    take(files);
   };
 
   const run = async (action: (job: AbortController) => Promise<void>) => {
@@ -57,12 +149,30 @@ export function ThemeDialog({
     try {
       await action(job);
     } catch (error) {
-      if (!job.signal.aborted) setError(error instanceof Error ? error.message : RENDER_ERROR);
+      if (!job.signal.aborted && live.current)
+        setError(error instanceof Error ? error.message : RENDER_ERROR);
     } finally {
       pending.current = null;
-      if (!job.signal.aborted) setBusy(false);
+      if (!job.signal.aborted && live.current) setBusy(false);
     }
   };
+
+  // The chooser is the drop target: files dropped anywhere else do what they did before.
+  const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes("Files");
+  const dragOver = (event: DragEvent) => {
+    if (busy || !carriesFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setOver(true);
+  };
+
+  // A side set by a background is said, and can be changed.
+  const lines = (pairing?.files ?? [])
+    .filter((each) => !sideOf(each).stated)
+    .map((each) => IMPORT_LINES.noSide(each.file));
+  // The button says what it will do, by the rule that chooses the reader: "Preview" only for a
+  // VS Code theme; "Import and apply" for a Clawtrate file, for neither, and for an empty field.
+  const previewing = !!pairing || (json.trim() !== "" && fileKind(json) === "vscode");
 
   return (
     <Dialog
@@ -95,33 +205,83 @@ export function ThemeDialog({
         <div className="ap-import">
           <p>
             Exported Studio themes include their wallpaper. Other compatible themes import their
-            name and colors.
+            name and colors. A VS Code color theme opens in the theme editor first.
           </p>
-          <label className="ap-file">
+          <label
+            className="ap-file"
+            data-over={over || undefined}
+            data-testid="theme-drop"
+            onDragEnter={dragOver}
+            onDragOver={dragOver}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
+            }}
+            onDrop={(event) => {
+              if (!carriesFiles(event)) return;
+              event.preventDefault();
+              setOver(false);
+              if (!busy) void run(() => readFiles(Array.from(event.dataTransfer.files)));
+            }}
+          >
             <UploadIcon />
-            Choose a JSON file
+            {over ? "Drop to import" : "Choose or drop a theme file"}
             <input
               disabled={busy}
               type="file"
-              accept=".json,application/json"
+              accept=".json,.jsonc,application/json"
               onChange={(event) => {
-                const file = event.currentTarget.files?.[0];
-                if (file) void run(() => readFile(file));
+                const files = Array.from(event.currentTarget.files ?? []);
+                event.currentTarget.value = "";
+                void run(() => readFiles(files));
               }}
             />
           </label>
-          <textarea
-            aria-label="Theme JSON"
-            placeholder="Or paste your theme JSON here"
-            spellCheck={false}
-            readOnly={busy}
-            value={json}
-            onChange={(event) => {
-              setJson(event.target.value);
-              setError("");
-            }}
-          />
+          {pairing ? (
+            <ul className="ap-files" aria-label="File to import">
+              {pairing.files.map((each, at) => (
+                <li key={at}>
+                  <span>
+                    <strong>{each.theme.name}</strong>
+                    <span className="ap-dim">{each.file}</span>
+                  </span>
+                  <Segments<Mode | "">
+                    label={`${each.file} is`}
+                    value={pairing.sides[at] ?? ""}
+                    choices={SIDES}
+                    onChoose={(side) => {
+                      if (!side) return;
+                      setPairing({
+                        ...pairing,
+                        sides: pairing.sides.map((was, i) => (i === at ? side : was)),
+                      });
+                    }}
+                  />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <textarea
+              aria-label="Theme JSON"
+              placeholder="Or paste your theme JSON here"
+              spellCheck={false}
+              readOnly={busy}
+              value={json}
+              onChange={(event) => {
+                setJson(event.target.value);
+                setError("");
+              }}
+            />
+          )}
         </div>
+        {lines.length > 0 && (
+          <div className="ap-lines" role="status">
+            {lines.map((line) => (
+              <p key={line} className="ap-dim">
+                {line}
+              </p>
+            ))}
+          </div>
+        )}
         {editor.message && (
           <p className="ap-dim" role="status">
             {editor.message}
@@ -137,7 +297,7 @@ export function ThemeDialog({
             Cancel
           </button>
           <button disabled={busy} type="submit" className="button" data-variant="primary">
-            Import and apply
+            {previewing ? "Preview" : "Import and apply"}
           </button>
         </footer>
       </form>

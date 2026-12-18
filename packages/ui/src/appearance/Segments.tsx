@@ -39,14 +39,19 @@ export function Segments<T extends string>({
       ref={ref}
       onKeyDown={onKey}
     >
-      {choices.map((choice) => (
+      {choices.map((choice, index) => (
         <button
           key={choice.id}
           type="button"
           role="radio"
           aria-checked={choice.id === value}
           aria-label={choice.name}
-          tabIndex={choice.id === value ? 0 : -1}
+          // With none chosen yet, the first is where the keyboard enters.
+          tabIndex={
+            choice.id === value || (index === 0 && !choices.some((each) => each.id === value))
+              ? 0
+              : -1
+          }
           onClick={() => onChoose(choice.id)}
         >
           {choice.mark}
