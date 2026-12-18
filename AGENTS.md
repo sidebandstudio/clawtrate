@@ -18,6 +18,8 @@ Public text describes Clawtrate on its own terms. It never describes Clawtrate o
 
 The engine runs on a machine the person chooses and drives the agent program installed there. The machine, the agent program and its sign-ins are the person's, and nothing in this repository may put them at risk. Clawtrate never handles a sign-in, a key, a token or a model call: the agent program does. The engine only starts the program and records what it reports. It never opens anything inside an agent program's home, and it asks no model anything itself, not even a task's name. Bringing bots over from OpenClaw changes nothing OpenClaw keeps, and leaves its sign-ins and keys behind. A device joins an engine only with a pairing code, good once for five minutes. Use the least authority each feature needs, and ask for no additional scope without a documented reason and explicit approval. [docs/engine-v2.md](docs/engine-v2.md) says how each of these holds.
 
+Speech is the one exception, and it stays on the person's device: speech becomes text, and text becomes speech, on that device only. A speech key, if the person adds one, stays in that device's keychain, never in the engine's record, and is never sent to a bot. The engine still receives only text and asks no model anything.
+
 ### A screen shows what the engine recorded
 
 A screen shows what the engine recorded and no more. Where the engine lacks something a flow needs, add it to the engine, with its tests, instead of making it up in the client.
