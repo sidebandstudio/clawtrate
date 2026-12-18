@@ -124,7 +124,7 @@ async function look(page: Page, mode: "dark" | "light") {
   const root = await page.evaluate(() => {
     const style = document.documentElement.style;
     return Object.fromEntries(
-      [...style]
+      Array.from({ length: style.length }, (_, at) => style.item(at))
         .filter((name) => name.startsWith("--"))
         .map((name) => [name, style.getPropertyValue(name)]),
     );

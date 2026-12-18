@@ -107,7 +107,7 @@ export const paintToken = (token: string): PaintToken | undefined =>
   BY_TOKEN.get(token as `--${string}`);
 
 /** Each code color and the interface color it borrows while a theme sets none of its own. */
-export const CODE_BORROWS: Readonly<Record<`--code-${string}`, `--${string}`>> = {
+export const CODE_BORROWS: Readonly<Record<string, `--${string}`>> = {
   "--code-comment": "--text-faint",
   "--code-keyword": "--accent",
   "--code-string": "--warn",
@@ -175,7 +175,7 @@ export function sourceLine(
   side: PaintSide,
   stored: Palette,
 ): SourceLine & { words: string } {
-  const borrowed = CODE_BORROWS[token.token as `--code-${string}`];
+  const borrowed = CODE_BORROWS[token.token];
   // A code color follows the row it borrows, whatever that row is made from.
   if (borrowed) {
     const rows = [paintToken(borrowed)!];
