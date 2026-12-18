@@ -1,0 +1,7 @@
+- dialog "Studio Mac":
+  - banner:
+    - button "Back"
+    - group "Control":
+      - button "Watching" [disabled] [pressed]
+      - button "Take control" [disabled]
+  - img "Mac desktop"

@@ -583,6 +583,7 @@ export const WorkPanel = memo(function WorkPanel({
               tab === "computer" && (
                 <MacComputer
                   name={mac}
+                  paired={connection.macComputer === true && !connection.scopes.includes("owner")}
                   key={`${connection.gatewayId}:${connection.hello}:${task.key}`}
                   taskKey={task.key}
                   stamp={{

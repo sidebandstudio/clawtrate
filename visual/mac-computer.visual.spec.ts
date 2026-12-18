@@ -57,9 +57,28 @@ async function computer(page: Page) {
     const jpeg = screen.toDataURL("image/jpeg").split(",")[1];
     const invoke = fixture.invoke.bind(fixture);
     let control = false;
+    let number = 0;
     fixture.invoke = async (command) => {
-      if (command.type === "viewMac") return { status: "frame", working: true, control, jpeg };
+      if (command.type === "viewMac") {
+        const occupied = document.body.hasAttribute("data-other-view");
+        return {
+          status: "frame",
+          working: true,
+          control: control || occupied,
+          jpeg,
+          occupied,
+          ...(control &&
+            command.full &&
+            command.view &&
+            !occupied && { frameId: String(++number) }),
+        };
+      }
+      if (command.type === "inputMac") {
+        fixture.sent.push(command);
+        return true;
+      }
       if (command.type === "controlMac") {
+        fixture.sent.push(command);
         control = command.take;
         return control;
       }
@@ -74,9 +93,111 @@ async function computer(page: Page) {
   await page.getByRole("tab", { name: "Computer" }).click();
 }
 
+const inputs = (page: Page) =>
+  page.evaluate(() => {
+    const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+    return fixture.sent
+      .filter((command) => command.type === "inputMac")
+      .map((command) => command.input);
+  });
+
 for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
   test.describe(`The Mac view at ${size.name}`, () => {
     test.use(contextFor(size));
+    test("#3348: hiding the paired view or leaving its task releases control", async ({ page }) => {
+      await computer(page);
+      await pairedMac(page);
+      await page.getByRole("button", { name: "Open Studio Mac, Working" }).click();
+      const panel = page.getByRole("dialog", { name: "Studio Mac", exact: true });
+      const take = panel.getByRole("button", { name: "Take control" });
+      const changes = () =>
+        page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          return clawtrateFixture.sent
+            .filter((command) => command.type === "controlMac")
+            .map((command) => command.take);
+        });
+      const hidden = (value: boolean) =>
+        page.evaluate((hide) => {
+          Object.defineProperty(document, "hidden", { configurable: true, value: hide });
+          document.dispatchEvent(new Event("visibilitychange"));
+        }, value);
+      await take.click();
+      await expect(panel.getByRole("img")).toBeFocused();
+      await hidden(true);
+      await expect.poll(changes).toEqual([true, false]);
+      await expect(panel.getByRole("img")).toHaveCount(0);
+      await hidden(false);
+      await expect(panel.getByRole("button", { name: "Watching" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await take.click();
+      await expect(panel.getByRole("img")).toBeFocused();
+      await pairedMac(page, "older");
+      await expect.poll(changes).toEqual([true, false, true, false]);
+      await expect(panel).not.toBeVisible();
+    });
+    test("#3348: paired input stays on the picture and ends with the open view", async ({
+      page,
+    }) => {
+      await computer(page);
+      await pairedMac(page);
+      const open = page.getByRole("button", { name: "Open Studio Mac, Working" });
+      await open.click();
+      const panel = page.getByRole("dialog", { name: "Studio Mac", exact: true });
+      const take = panel.getByRole("button", { name: "Take control" });
+      const watch = panel.getByRole("button", { name: "Watching" });
+      const pictureArea = panel.getByRole("img", { name: "Mac desktop" });
+      await pictureArea.click();
+      expect(await inputs(page)).toEqual([]);
+      await take.click();
+      await expect(pictureArea).toBeFocused();
+      await picture(panel, `mac-paired-held-dark-${size.name}.png`);
+      const box = (await pictureArea.boundingBox())!;
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      if (box.width / box.height > 1.62) await page.mouse.click(box.x + 1, y);
+      if (box.width / box.height < 1.58) await page.mouse.click(x, box.y + 1);
+      expect(await inputs(page)).toEqual([]);
+      await page.mouse.click(x, y);
+      await expect
+        .poll(() => inputs(page))
+        .toMatchObject([{ action: "click", x: expect.closeTo(0.5, 2), y: expect.closeTo(0.5, 2) }]);
+      await page.keyboard.press("a");
+      await page.keyboard.press("Meta+s");
+      await page.mouse.click(x, y, { button: "right" });
+      await page.mouse.move(x - 20, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 20, y);
+      await page.mouse.up();
+      await page.mouse.wheel(0, 72);
+      await expect
+        .poll(() => inputs(page))
+        .toMatchObject([
+          { action: "click" },
+          { action: "type", text: "a" },
+          { action: "key", keys: "cmd+s" },
+          { action: "right_click" },
+          { action: "drag" },
+          { action: "scroll", direction: "down", amount: 2 },
+        ]);
+      await watch.click();
+      await expect(watch).toHaveAttribute("aria-pressed", "true");
+      await pictureArea.click();
+      expect(await inputs(page)).toHaveLength(6);
+      await take.click();
+      await expect(pictureArea).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(open).toBeFocused();
+      await open.click();
+      await expect(watch).toHaveAttribute("aria-pressed", "true");
+      await page.evaluate(() => document.body.setAttribute("data-other-view", ""));
+      await expect(take).toBeDisabled();
+      await expect(watch).toHaveAttribute("aria-pressed", "true");
+      await expect(panel.getByRole("img")).not.toHaveAttribute("tabindex", "0");
+      await picture(panel, `mac-paired-occupied-dark-${size.name}.png`);
+    });
     test("#3348: only an invited manager sees the engine Mac and its live view", async ({
       page,
     }) => {

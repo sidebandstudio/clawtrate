@@ -1,0 +1,141 @@
+import { useEffect, useRef, type KeyboardEvent } from "react";
+import type { MacInput } from "@clawtrate/core";
+
+type Point = { x: number; y: number };
+type Press = Point & { id: number; button: number; startX: number; startY: number };
+
+// The picture is contained in the available space. A press on either black bar does nothing.
+function point(image: HTMLImageElement, x: number, y: number): Point | undefined {
+  const box = image.getBoundingClientRect();
+  if (!image.complete || !image.naturalWidth || !image.naturalHeight || !box.width || !box.height)
+    return;
+  const scale = Math.min(box.width / image.naturalWidth, box.height / image.naturalHeight);
+  const width = image.naturalWidth * scale;
+  const height = image.naturalHeight * scale;
+  const u = (x - box.left - (box.width - width) / 2) / width;
+  const v = (y - box.top - (box.height - height) / 2) / height;
+  if (u >= 0 && u < 1 && v >= 0 && v < 1) return { x: u, y: v };
+}
+
+function keyboard(event: KeyboardEvent): MacInput | undefined {
+  const { key, metaKey, ctrlKey, altKey, shiftKey } = event;
+  // Leave tab traversal and the dialog's escape key on this device.
+  if (key === "Escape" || key === "Tab" || event.nativeEvent.isComposing) return;
+  if (!metaKey && !ctrlKey && !altKey && [...key].length === 1)
+    return { action: "type", text: key };
+  const name = key === " " ? "space" : key.replace(/^Arrow/, "").toLowerCase();
+  if (
+    !/^(?:[a-z]|f(?:[1-9]|1[0-2])|enter|space|backspace|delete|home|end|pageup|pagedown|up|down|left|right)$/.test(
+      name,
+    )
+  )
+    return;
+  const parts = [metaKey && "cmd", ctrlKey && "ctrl", altKey && "alt", shiftKey && "shift", name];
+  return { action: "key", keys: parts.filter(Boolean).join("+") };
+}
+
+/** Render just the current picture. Only this focused surface can send keys to the other Mac. */
+export function MacDesktop({
+  jpeg,
+  frameId,
+  send,
+}: {
+  jpeg: string;
+  frameId: string | undefined;
+  send: (id: string, input: MacInput) => void;
+}) {
+  const desktop = useRef<HTMLImageElement>(null);
+  const press = useRef<Press | undefined>(undefined);
+  const last = useRef<(Point & { at: number }) | undefined>(undefined);
+  const active = !!frameId;
+  useEffect(() => {
+    if (active) desktop.current?.focus({ preventScroll: true });
+    else {
+      press.current = undefined;
+      last.current = undefined;
+    }
+  }, [active]);
+  const dispatch = (input: MacInput) => {
+    const image = desktop.current;
+    if (
+      frameId &&
+      image?.complete &&
+      image.naturalWidth &&
+      image.currentSrc === image.src &&
+      !document.hidden
+    )
+      send(frameId, input);
+  };
+  return (
+    <img
+      ref={desktop}
+      alt="Mac desktop"
+      draggable={false}
+      src={`data:image/jpeg;base64,${jpeg}`}
+      tabIndex={active ? 0 : undefined}
+      onPointerDown={(event) => {
+        if (!active || !event.isPrimary || (event.button !== 0 && event.button !== 2)) return;
+        const image = event.currentTarget;
+        const start = point(image, event.clientX, event.clientY);
+        if (!start) return;
+        event.preventDefault();
+        image.focus({ preventScroll: true });
+        image.setPointerCapture(event.pointerId);
+        press.current = {
+          ...start,
+          id: event.pointerId,
+          button: event.button,
+          startX: event.clientX,
+          startY: event.clientY,
+        };
+      }}
+      onLostPointerCapture={() => {
+        press.current = undefined;
+      }}
+      onPointerUp={(event) => {
+        const start = press.current;
+        if (!start || start.id !== event.pointerId) return;
+        press.current = undefined;
+        const end = point(event.currentTarget, event.clientX, event.clientY);
+        if (!end) return;
+        const previous = last.current;
+        last.current = undefined;
+        if (start.button === 2) dispatch({ action: "right_click", ...end });
+        else if (Math.hypot(event.clientX - start.startX, event.clientY - start.startY) > 4)
+          dispatch({ action: "drag", x: start.x, y: start.y, to_x: end.x, to_y: end.y });
+        else if (
+          previous &&
+          event.timeStamp - previous.at < 400 &&
+          Math.hypot(event.clientX - previous.x, event.clientY - previous.y) < 5
+        )
+          dispatch({ action: "double_click", ...end });
+        else {
+          last.current = { x: event.clientX, y: event.clientY, at: event.timeStamp };
+          dispatch({ action: "click", ...end });
+        }
+      }}
+      onContextMenu={(event) => {
+        if (active) event.preventDefault();
+      }}
+      onWheel={(event) => {
+        if (!active || event.ctrlKey) return;
+        const at = point(event.currentTarget, event.clientX, event.clientY);
+        if (!at) return;
+        const vertical = Math.abs(event.deltaY) >= Math.abs(event.deltaX);
+        const delta = vertical ? event.deltaY : event.deltaX;
+        if (!delta) return;
+        const direction = vertical ? (delta > 0 ? "down" : "up") : delta > 0 ? "right" : "left";
+        const amount = Math.min(20, Math.ceil(Math.abs(delta) / (event.deltaMode === 0 ? 36 : 1)));
+        dispatch({ action: "scroll", ...at, direction, amount });
+      }}
+      onKeyDown={(event) => {
+        if (!active) return;
+        const input = keyboard(event);
+        if (!input) return;
+        event.preventDefault();
+        event.stopPropagation();
+        dispatch(input);
+      }}
+    />
+  );
+}
