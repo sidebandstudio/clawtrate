@@ -21,6 +21,7 @@ import { haptic } from "../../haptics.ts";
 import { ArrowUpIcon, CheckIcon, ChevronIcon, ClockIcon, UndoIcon } from "../../icons.tsx";
 import { Menu, type MenuEntry } from "../../Menu.tsx";
 import { CloseSettings, OpenSettings } from "../../settings-close.ts";
+import { useUndoOffer } from "../../undo-shortcut.ts";
 import { AdjustTheme } from "../AdjustTheme.tsx";
 import {
   askableKey,
@@ -146,6 +147,9 @@ function usePicks(host: ThemeDesignerHost): readonly HostPick[] {
   return useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, picks, picks);
 }
 
+/** A theme the designer made, as its Undo names it: a refinement saved over one, or a new one. */
+const keptChange = (kept: { updated?: true }) => (kept.updated ? "theme edit" : "new theme");
+
 /** The subscriptions the engine says can be asked, read when the card is shown. */
 function useAskable() {
   const bridge = useBridge();
@@ -259,6 +263,8 @@ function LocalWallpaper({ host }: { host: ThemeDesignerHost }) {
   const studio = useSession(session);
   const refs = useReferences(session, studio, host);
   const last = usePicks(host).length ? undefined : undoable(studio).at(-1);
+  // Cmd/Ctrl+Z runs the Undo shown here (#3355).
+  useUndoOffer(last ? () => session.undo() : null, last);
   return (
     <div className="td-card">
       <form className="td-composer" ref={refs.anchor} onSubmit={(event) => event.preventDefault()}>
@@ -270,7 +276,8 @@ function LocalWallpaper({ host }: { host: ThemeDesignerHost }) {
             <button
               className="td-link"
               type="button"
-              title={"Undo " + last.name}
+              aria-label={`Undo ${keptChange(last)}`}
+              title={`Undo ${keptChange(last)}`}
               onClick={() => session.undo()}
             >
               Undo
@@ -298,6 +305,12 @@ function ExtendedSwitch({
   const on = useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, extended, extended);
   const picks = usePicks(host);
   const [line, setLine] = useState("");
+  // Standalone, the switch's own Undo of a layout pick, which Cmd/Ctrl+Z runs too (#3355).
+  const undoPick =
+    standalone && (picks.at(-1)?.kind === "extended" || picks.at(-1)?.kind === "adjust")
+      ? () => setLine(host.undoPick?.()?.line ?? "")
+      : null;
+  useUndoOffer(undoPick, picks.at(-1));
   const [adjusting, setAdjusting] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const studio = useSession(session);
@@ -344,12 +357,13 @@ function ExtendedSwitch({
             }}
           />
         )}
-        {standalone && (picks.at(-1)?.kind === "extended" || picks.at(-1)?.kind === "adjust") && (
+        {undoPick && (
           <button
             type="button"
             className="td-link"
-            title={`Undo ${host.backTo?.()}`}
-            onClick={() => setLine(host.undoPick?.()?.line ?? "")}
+            aria-label={`Undo ${host.undoes?.()}`}
+            title={`Undo ${host.undoes?.()}`}
+            onClick={undoPick}
           >
             <UndoIcon />
             Undo
@@ -436,18 +450,25 @@ export function DesignerCard({
   // Refining: the theme in use, by its name, which the next question changes.
   const refiningName = session.refining(host) ? host.current().name : undefined;
   // Undo steps back through the last thing done here: a pick made after a theme was made comes
-  // off first, since making a theme clears the picks before it. Its tooltip says what comes back.
+  // off first, since making a theme clears the picks before it. Its name says what it takes back.
   const lastPick = picks.at(-1);
   const lastKept = undoable(studio).at(-1);
   const undoTitle = lastPick
-    ? lastPick.kind === "extended" || lastPick.kind === "adjust"
-      ? `Undo ${host.backTo?.()}`
-      : `Back to ${host.backTo?.() ?? ""}`.trim()
+    ? `Undo ${host.undoes?.()}`
     : lastKept !== undefined
-      ? `Undo ${lastKept.name}`
+      ? `Undo ${keptChange(lastKept)}`
       : null;
+  /** The card's Undo: the last pick off first, else the last theme made here. */
+  const undoHere = () => {
+    if (!lastPick) return session.undo();
+    const done = host.undoPick?.();
+    haptic("return");
+    if (done) session.tell(done.line);
+  };
+  // Cmd/Ctrl+Z runs it while it is shown and can be pressed (#3355).
+  useUndoOffer(undoTitle !== null && !studio.asking ? undoHere : null, lastPick ?? lastKept);
   const shown = turns.at(-1);
-  const replaced = studio.fresh && studio.replaced;
+  const replaced = studio.fresh ? studio.replaced : null;
   /** Kept with its subscription's name, and the level only where its model lists it. */
   const keep = (next: Choice) => {
     const name = askable.find((each) => each.subscription === next.subscription)?.name;
@@ -498,6 +519,12 @@ export function DesignerCard({
     });
   const artwork = artworkChoice(painter ?? undefined, plan ?? undefined, picture?.id, target);
   const refs = useReferences(session, studio, host, choice?.recipient, !!artwork?.edit);
+  const undoDraft = () => {
+    session.undoReuse();
+    field.current?.focus({ preventScroll: true });
+  };
+  const draftBusy = studio.asking || refs.reading;
+  useUndoOffer(replaced && !draftBusy ? undoDraft : null, replaced ?? undefined);
   const asked = designer && artwork ? { ...designer, artwork } : designer;
   const ready = !refs.reading && !refs.unsupported && (count > 0 || studio.question.trim() !== "");
   const send = () => {
@@ -563,13 +590,9 @@ export function DesignerCard({
               type="button"
               className="td-link"
               disabled={studio.asking}
+              aria-label={undoTitle}
               title={undoTitle}
-              onClick={() => {
-                if (!lastPick) return session.undo();
-                const done = host.undoPick?.();
-                haptic("return");
-                if (done) session.tell(done.line);
-              }}
+              onClick={undoHere}
             >
               <UndoIcon />
               Undo
@@ -671,11 +694,8 @@ export function DesignerCard({
                     type="button"
                     className="td-link"
                     aria-label="Undo replacing your draft"
-                    disabled={studio.asking || refs.reading}
-                    onClick={() => {
-                      session.undoReuse();
-                      field.current?.focus({ preventScroll: true });
-                    }}
+                    disabled={draftBusy}
+                    onClick={undoDraft}
                   >
                     Undo
                   </button>

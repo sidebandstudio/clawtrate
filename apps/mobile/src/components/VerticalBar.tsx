@@ -1,12 +1,15 @@
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
 import type { ViewProps } from "react-native";
 import type { WindowShape } from "../presentation/panes.ts";
+import { useTheme } from "../theme/index.ts";
 import { barHoldsItems, type BarAction, type BarItem } from "../presentation/vertical-bar.ts";
 import type { ChatMenuChoice } from "../presentation/chat-menu.ts";
 
 export type BarProps = ViewProps & {
   items: BarItem[];
   focusItem?: string | undefined;
+  /** The chosen section's colour. */
+  tint: string;
   onItemPress: (event: { nativeEvent: { id: string; choice?: ChatMenuChoice } }) => void;
 };
 
@@ -65,6 +68,7 @@ export function VerticalBar({
 }) {
   const host = useContext(VerticalBarHost);
   const owns = useContext(BarOwner);
+  const { c } = useTheme();
   const actions = [...screenActions, ...useContext(BarSections)];
   if (!host || !owns) return null;
   return (
@@ -74,6 +78,7 @@ export function VerticalBar({
       collapsable={false}
       accessibilityElementsHidden
       focusItem={focusItem}
+      tint={c.accent}
       items={actions.map((action) => {
         const { choose: _choose, ...rest } = action;
         if (!("press" in rest)) return rest;
