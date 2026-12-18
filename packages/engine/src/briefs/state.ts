@@ -444,10 +444,19 @@ export function briefMaterial(
     );
   }
   if (reads.includes("routines")) {
+    // Once the turn has its list, refresh only those routines before taking the first 20.
+    // An earlier one added while the session opens must not push a handed one out.
+    params.turn = turnId;
     out.routines = all(
       `SELECT check_ins.id, check_ins.name, check_ins.bot_id, bots.name AS bot,
          check_ins.next_run_at
-       ${ROUTINES} ORDER BY check_ins.next_run_at, check_ins.id LIMIT :limit`,
+       ${ROUTINES}
+         AND (NOT EXISTS (SELECT 1 FROM brief_handoffs WHERE turn_id = :turn)
+           OR check_ins.id IN (
+             SELECT json_extract(source.value, '$.id')
+             FROM brief_handoffs AS h, json_each(h.sources_json) AS source
+             WHERE h.turn_id = :turn AND json_extract(source.value, '$.kind') = 'routine'))
+       ORDER BY check_ins.next_run_at, check_ins.id LIMIT :limit`,
     ).map((row) => ({
       checkInId: String(row.id),
       name: cut(row.name),

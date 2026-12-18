@@ -1521,6 +1521,37 @@ describe("what a brief's run reads, on the record", () => {
 });
 
 describe("a brief's run while its session opens", () => {
+  it("#3365: an earlier routine added while the session opens cannot displace the twentieth routine", async () => {
+    const e = await engine();
+    const make = (minute: number) =>
+      e.commit("checkin.create", {
+        botId: "bo",
+        name: `Routine ${minute}`,
+        text: "Go.",
+        schedule: { kind: "cron", expression: `${minute} 9 * * *`, timeZone: "UTC" },
+      }).receipt.made[0]!;
+    const original = Array.from({ length: MAX_BRIEF_LISTED }, (_, i) => make(i + 1));
+    const gate = e.holdNext();
+    const pending = e.brief([{ kind: "routines" }]);
+    await gate.opened;
+    let earlier: string;
+    try {
+      earlier = make(0);
+    } finally {
+      gate.release();
+    }
+    const run = await pending;
+    expect(run.listed.routines?.map((entry) => entry.source.id)).toEqual(original);
+    expect(run.listed.routines_total).toBe(original.length);
+    expect(await run.call(row({ kind: "routine", id: earlier }, "today"))).toEqual({
+      text: `The routine ${earlier} was not handed to this run.`,
+      error: true,
+    });
+    expect((await run.call(row({ kind: "routine", id: original.at(-1)! }, "today"))).error).toBe(
+      false,
+    );
+  });
+
   it("#3365: a plain run whose routine becomes a brief while its session opens is handed nothing and cannot publish", async () => {
     const e = await engine();
     const id = e.routine("plain");
