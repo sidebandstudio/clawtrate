@@ -35,6 +35,32 @@ async function addTheme(page: Page, modifier = "ControlOrMeta") {
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   test.describe(size.name, () => {
     test.use(contextFor(size));
+    const height = size.phone ? 640 : 720;
+    test(`#3377: the shortcut reveals Current at the end of the list at ${size.width}×${height}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: size.width, height });
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.addInitScript(() =>
+        localStorage.setItem(
+          "clawtrate.themes",
+          JSON.stringify({ light: "afterglow", dark: "afterglow" }),
+        ),
+      );
+      await openFixture(page, scene);
+      await shortcut(page);
+      const last = page.getByRole("option").last();
+      await expect(last).toHaveAccessibleName("Afterglow, Current");
+      await expect(last).toHaveAttribute("aria-selected", "true");
+      const { top, bottom, listTop, listBottom } = await last.evaluate((option) => {
+        const row = option.getBoundingClientRect();
+        const list = option.closest(".s-body")!.getBoundingClientRect();
+        return { top: row.top, bottom: row.bottom, listTop: list.top, listBottom: list.bottom };
+      });
+      expect(top).toBeGreaterThanOrEqual(listTop);
+      expect(bottom).toBeLessThanOrEqual(listBottom);
+    });
+
     test("#3377: Search shows Change theme, its shortcut, colors and Current", async ({ page }) => {
       await openFixture(page, scene);
       const before = await themeInUse(page);

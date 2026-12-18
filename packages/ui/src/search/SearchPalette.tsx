@@ -1490,11 +1490,6 @@ export function SearchPalette({
   }, [activeKey, active]);
   const activeId = active ? `s-opt-${cssId(active.key)}` : undefined;
 
-  useEffect(() => {
-    if (!activeId) return;
-    document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
-  }, [activeId]);
-
   // The live region says only what the screen says, once nothing in view is pending.
   useEffect(() => {
     if (!query || pending) {
@@ -1511,6 +1506,12 @@ export function SearchPalette({
     if (dialog && !dialog.open) dialog.showModal();
     fieldRef.current?.focus();
   }, []);
+
+  // A direct theme shortcut has an active row on mount. Only an open dialog can scroll it into view.
+  useEffect(() => {
+    if (!activeId) return;
+    document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
+  }, [activeId]);
 
   const move = (to: number) => {
     const next = options[Math.max(0, Math.min(options.length - 1, to))];

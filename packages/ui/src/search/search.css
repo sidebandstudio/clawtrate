@@ -421,6 +421,10 @@
   display: inline;
   color: var(--text-muted);
 }
+.s-row[data-kind="theme"] {
+  /* Leave the list's inset around the row even when scrolling rounds to a whole pixel. */
+  scroll-margin-block: 4px;
+}
 .s-row[data-kind="theme"] .s-lead {
   width: auto;
 }
