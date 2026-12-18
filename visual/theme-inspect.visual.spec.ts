@@ -5,6 +5,7 @@ import { THEMES } from "../packages/ui/src/appearance/themes.ts";
 import {
   contextFor,
   expect,
+  NOW,
   openFixture,
   OTTO_DISK,
   pressFileRow,
@@ -27,6 +28,16 @@ async function open(page: Page, scene = "main", theme: "dark" | "light" = "dark"
   await page.keyboard.press("ControlOrMeta+Shift+E");
   await expect(toggle(page)).toBeVisible();
   await editor(page).evaluate((e) => e.getAnimations({ subtree: true }).forEach((a) => a.finish()));
+}
+
+async function pauseBeforeOpening(page: Page) {
+  await page.clock.install({ time: new Date(NOW.getTime() - 60_000) });
+  await page.clock.pauseAt(NOW);
+}
+
+async function openForKeys(page: Page) {
+  await pauseBeforeOpening(page);
+  await open(page, "main&access=write&engine=on");
 }
 
 async function point(target: Locator) {
@@ -184,6 +195,223 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440")) {
 for (const size of SIZES.filter((s) => s.phone || s.name === "1440")) {
   test.describe("Inspect " + size.name, () => {
     test.use(contextFor(size));
+    test("#3481: Inspect keeps Tab out of a writable chat and Enter cannot send a message", async ({
+      page,
+    }) => {
+      await openForKeys(page);
+      const field = page.getByTestId("composer-input");
+      await expect(field).toBeEditable();
+      await toggle(page).click();
+      await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+      await toggle(page).focus();
+      const scope = ".theme-panel, .ti-bar, .ti-chip";
+      const outside: string[] = [];
+      const limit = await page.locator("button,input,textarea,select,a,[tabindex]").count();
+      let visited = false;
+      for (let i = 0; i <= limit; i++) {
+        await page.keyboard.press("Tab");
+        const at = await page.evaluate((selector) => {
+          const el = document.activeElement!;
+          return {
+            composer: el.matches('[data-testid="composer-input"]'),
+            start: el.matches(".tp-inspect"),
+            bar: el.matches(".ti-bar"),
+            outside: el.closest(selector) ? null : el.tagName,
+          };
+        }, scope);
+        if (at.outside) outside.push(at.outside);
+        visited ||= at.bar;
+        if (at.composer || at.start) break;
+      }
+      // Before the hold, Tab reaches the composer. Now it cycles back to Inspect.
+      // Also try to focus the composer from elsewhere, as a shortcut or redraw can do.
+      if (await toggle(page).evaluate((el) => el === document.activeElement)) {
+        await editor(page).getByRole("radio", { name: "Advanced" }).click();
+        await editor(page).getByRole("searchbox").focus();
+        await field.evaluate((el) => el.focus());
+      }
+      const note = "A message must not escape Inspect";
+      await page.keyboard.type(note);
+      await page.keyboard.press("Enter");
+      await page.clock.runFor(64);
+      await settle(page);
+      await expect(page.locator(".msg").filter({ hasText: note })).toHaveCount(0);
+      await expect(field).toHaveValue("");
+      await expect(editor(page).getByRole("searchbox")).toHaveValue(note);
+      expect(outside).toEqual([]);
+      expect(visited).toBe(true);
+      await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+    });
+
+    test("#3481: Inspect holds window and menu shortcuts but keeps editing and system keys", async ({
+      page,
+    }) => {
+      await openForKeys(page);
+      const field = page.getByTestId("composer-input");
+      await field.fill("Unsent");
+      await toggle(page).click();
+      await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+      const panel = editor(page);
+      const rail = page.locator("#bots-rail");
+      const width = await rail.evaluate((e) => e.getBoundingClientRect().width);
+      await page.keyboard.press("ControlOrMeta+b");
+      await settle(page);
+      expect(await rail.evaluate((e) => e.getBoundingClientRect().width)).toBe(width);
+      const name = panel.getByLabel("Theme name");
+      await name.focus();
+      await name.selectText();
+      await page.keyboard.type("Night sky");
+      await expect(name).toHaveValue("Night sky");
+      await panel.getByRole("radio", { name: "Simple" }).focus();
+      await page.keyboard.press("ArrowRight");
+      const filter = panel.getByLabel("Filter colors");
+      await filter.focus();
+      await page.keyboard.type("Accent");
+      await expect(filter).toHaveValue("Accent");
+      const failures = await filter.evaluate((input) => {
+        const escaped: string[] = [];
+        const heard = (e: KeyboardEvent) => escaped.push(e.key);
+        // Capture includes the sidebar, the screen and drag handlers. Desktop menu
+        // actions dispatch at window itself rather than bubbling from the field.
+        window.addEventListener("keydown", heard, true);
+        document.addEventListener("keydown", heard, true);
+        document.addEventListener("keydown", heard);
+        window.addEventListener("keydown", heard);
+        const press = (target: EventTarget, key: string, modifiers: KeyboardEventInit) => {
+          const event = new KeyboardEvent("keydown", {
+            key,
+            code: key === "t" ? "KeyT" : "",
+            cancelable: true,
+            bubbles: target !== window,
+            ...modifiers,
+          });
+          target.dispatchEvent(event);
+          return event.defaultPrevented;
+        };
+        for (const cmd of [{ metaKey: true }, { ctrlKey: true }]) {
+          for (const key of [",", "t", "n", "f", "k", "\\", "/", "Y"]) {
+            const mods = { ...cmd, shiftKey: key === "Y" };
+            press(window, key, mods);
+            press(input, key, mods);
+          }
+          for (const key of ["b", "[", "]", "j", "Enter", "i", "l", ".", "2", "z", "E", "F"])
+            press(input, key, { ...cmd, shiftKey: key === "E" || key === "F" });
+          for (const key of ["q", "h", "w"])
+            if (press(input, key, cmd)) escaped.push("prevented " + key);
+        }
+        for (const key of ["t", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"])
+          press(input, key, { altKey: true });
+        for (const shiftKey of [false, true]) press(input, "Tab", { ctrlKey: true, shiftKey });
+        window.removeEventListener("keydown", heard, true);
+        document.removeEventListener("keydown", heard, true);
+        document.removeEventListener("keydown", heard);
+        window.removeEventListener("keydown", heard);
+        return escaped;
+      });
+      expect(failures).toEqual([]);
+      await expect(field).toHaveValue("Unsent");
+      await expect(filter).toHaveValue("Accent");
+      await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+      await panel.getByRole("button", { name: "Show where Accent is used", exact: true }).click();
+      await expect(chip(page)).toBeVisible();
+      await filter.fill("Accent");
+      await toggle(page).focus();
+      await page.evaluate(() => {
+        const record = (event: KeyboardEvent) =>
+          (document.documentElement.dataset.escaped = event.key);
+        window.addEventListener(
+          "keydown",
+          (event) => {
+            if (event.key === "Tab" || event.key === "Escape") record(event);
+          },
+          true,
+        );
+      });
+      await page.keyboard.press("Shift+Tab");
+      await expect(chip(page)).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(toggle(page)).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+      await expect(filter).toHaveValue("Accent");
+      await page.keyboard.press("Escape");
+      await expect(root(page)).not.toHaveAttribute("data-inspect");
+      await expect(root(page)).not.toHaveAttribute("data-escaped");
+      await page.keyboard.press("ControlOrMeta+k");
+      await expect(page.locator("dialog:modal")).toBeVisible();
+    });
+
+    test("#3481: Inspect keeps the active run and dictation going through Stop, Done and Escape", async ({
+      page,
+    }) => {
+      await pauseBeforeOpening(page);
+      await openFixture(page, `scene=run-working&${OTTO_DISK}&panel=closed&speech=words`);
+      const bar = page.getByRole("group", { name: "Dictation" });
+      await expect(page.getByRole("button", { name: "Stop Otto" })).toBeVisible();
+      await page.getByRole("button", { name: "Dictate", exact: true }).click();
+      await page.clock.runFor(160);
+      await expect(bar).toHaveAttribute("data-phase", "listening");
+      await page.keyboard.press("ControlOrMeta+Shift+E");
+      await toggle(page).click();
+      await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+      await page.keyboard.press("ControlOrMeta+.");
+      await page.keyboard.press("ControlOrMeta+Enter");
+      await page.keyboard.press("Escape");
+      await expect(root(page)).not.toHaveAttribute("data-inspect");
+      const actions = await page.evaluate(() => {
+        const { clawtrateFixture, clawtrateSpeech } = window as unknown as {
+          clawtrateFixture: { sent: { type: string }[] };
+          clawtrateSpeech: { finishes: number; cancels: number };
+        };
+        return {
+          stops: clawtrateFixture.sent.filter((c) => c.type === "stopRun").length,
+          finishes: clawtrateSpeech.finishes,
+          cancels: clawtrateSpeech.cancels,
+        };
+      });
+      expect(actions).toEqual({ stops: 0, finishes: 0, cancels: 0 });
+      await expect(bar).toHaveAttribute("data-phase", "listening");
+      await bar.getByRole("button", { name: "Done", exact: true }).focus();
+      await page.keyboard.press("Escape");
+      await expect(bar).toBeHidden();
+    });
+
+    test("#3481: Inspect takes focus synchronously and lets a modal take it back", async ({
+      page,
+    }) => {
+      await openForKeys(page);
+      await toggle(page).click();
+      await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+      // focusin runs before focus() returns. A key sent back from the focus
+      // callback must already belong to Inspect, even on the first focus.
+      await toggle(page).focus();
+      const held = await toggle(page).evaluate((button) => {
+        let returned = false;
+        button.addEventListener(
+          "focus",
+          () => {
+            returned = true;
+            window.dispatchEvent(new KeyboardEvent("keydown", { ctrlKey: true, key: "i" }));
+          },
+          { once: true },
+        );
+        document.querySelector<HTMLElement>('[data-testid="composer-input"]')!.focus();
+        return returned && document.activeElement === button;
+      });
+      expect(held).toBe(true);
+      await page.evaluate(() => {
+        const dialog = document.createElement("dialog");
+        dialog.append(document.createElement("input"));
+        document.body.append(dialog);
+        dialog.showModal();
+      });
+      await page.clock.runFor(32);
+      await expect(root(page)).not.toHaveAttribute("data-inspect");
+      await expect(page.locator("dialog:modal input")).toBeFocused();
+      await page.keyboard.type("Ready");
+      await expect(page.locator("dialog:modal input")).toHaveValue("Ready");
+    });
+
     test("#3457: a part selects its row, rings hug visible text and the count agrees with the color record", async ({
       page,
     }) => {
