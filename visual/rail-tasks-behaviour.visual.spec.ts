@@ -528,6 +528,53 @@ async function settledWithUndo(page: Page) {
   return notice;
 }
 
+/**
+ * The window going behind another (or hidden) and coming back, as the page sees it: its document
+ * reports no keyboard focus (or hidden), then the event. Sent in the page, so nothing races (#3405).
+ */
+async function leaveWindow(page: Page, how: "behind" | "hidden") {
+  await page.evaluate((how) => {
+    if (how === "behind") {
+      Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false });
+      window.dispatchEvent(new Event("blur"));
+    } else {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "hidden",
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+  }, how);
+}
+async function returnToWindow(page: Page, how: "behind" | "hidden") {
+  await page.evaluate((how) => {
+    if (how === "behind") {
+      delete (document as { hasFocus?: unknown }).hasFocus;
+      window.dispatchEvent(new Event("focus"));
+    } else {
+      delete (document as { visibilityState?: unknown }).visibilityState;
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+  }, how);
+}
+
+for (const how of ["behind", "hidden"] as const)
+  test(`#3405: a notice with Undo waits while its window is ${how === "behind" ? "behind another" : "hidden"}, and starts its whole time again on return`, async ({
+    page,
+  }) => {
+    const notice = await settledWithUndo(page);
+    await page.mouse.move(0, 0);
+    await page.clock.runFor(RAIL_NOTICE_MS.action - 500);
+    await leaveWindow(page, how);
+    await page.clock.runFor(RAIL_NOTICE_MS.action * 4);
+    await expect(notice).toBeVisible();
+    await returnToWindow(page, how);
+    await page.clock.runFor(RAIL_NOTICE_MS.action - 100);
+    await expect(notice).toBeVisible();
+    await page.clock.runFor(100);
+    await expect(notice).toHaveCount(0);
+  });
+
 test("#3345: a notice with Undo outlasts a line alone, holds while hovered, and starts its time again when left", async ({
   page,
 }) => {
