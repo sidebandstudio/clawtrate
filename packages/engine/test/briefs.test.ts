@@ -403,7 +403,7 @@ describe("publish_brief", () => {
     );
   });
 
-  it("#3365: refuses a reference of each kind that does not check out, a bot closed to the brief's, and stores nothing", async () => {
+  it("#3365: refuses a reference of each kind that does not check out, a bot closed to the brief's or an archived task, and stores nothing", async () => {
     const e = await engine();
     const run = await e.brief();
     const row = (source: Frame) => ({
@@ -438,6 +438,11 @@ describe("publish_brief", () => {
     const cyReply = e.record.snapshot(e.ids.secret).messages.find((each) => each.role === "bot")!;
     expect(await refused({ kind: "message", id: cyReply.id })).toBe(
       `No message ${cyReply.id} is one this brief may read.`,
+    );
+    // A task archived since it was listed: refused as one that isn't.
+    expect(e.commit("task.archive", { taskId: e.ids.failed }).receipt.error).toBeNull();
+    expect(await refused({ kind: "task", id: e.ids.failed })).toBe(
+      `No task ${e.ids.failed} is one this brief may read.`,
     );
     expect(e.briefs(run.taskId)).toEqual([]);
   });

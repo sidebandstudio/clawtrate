@@ -67,7 +67,8 @@ function sourceOf(
   const open = (taskId: string | undefined): { taskId: string; botId: string } | undefined => {
     const task = taskId === undefined ? undefined : state.task(taskId);
     const bot = task === undefined ? undefined : state.bot(task.botId);
-    if (task === undefined || bot === undefined || bot.status === "removed") return undefined;
+    if (task === undefined || task.archivedAt !== null) return undefined;
+    if (bot === undefined || bot.status === "removed") return undefined;
     if (bot.id !== briefBot && isClosedTo(bot.closedTo, briefBot)) return undefined;
     return { taskId: task.id, botId: bot.id };
   };
@@ -211,8 +212,6 @@ export function briefText(state: StateView, brief: Brief): string {
   return parts.join("\n\n");
 }
 
-const NOTHING = { events: [], effects: [] };
-
 export const BRIEF_DECIDERS: Record<string, Decider> = {
   /**
    * `{ botId, taskId, title, sections, read }`: the brief of the brief routine's running turn of
@@ -263,6 +262,6 @@ export const BRIEF_DECIDERS: Record<string, Decider> = {
       callsBefore: state.callCount(turn.id),
       brief,
     };
-    return { events: [{ kind: "bot.message", taskId, payload }], effects: NOTHING.effects };
+    return { events: [{ kind: "bot.message", taskId, payload }], effects: [] };
   },
 };

@@ -832,7 +832,7 @@ A routine with `purpose: "brief"` is marked as one that is to write the person a
 A brief's run is told, beside its text, what the brief may read, as the record holds it as the turn starts (`brief.material`, the engine's own read, never in the scope table; `briefRunText` in `briefs/state.ts`): the kinds its routine reads, the rule that every row needs a source from the list, and the list itself, in its own marked block as data. It reads only bots that are not removed and not closed to the brief's bot (`closedTo`), and only since the routine's last run that was sent, or a day before this run when there is none (`BRIEF_FIRST_SINCE_MS`). Each kind lists at most `MAX_BRIEF_LISTED` (20) entries, each with its words cut to `BRIEF_LISTED_CHARS` (300), and says how many there are:
 
 - `overnight`: the tasks with a finished turn since then, newest first, the brief's own task left out, each with its last whole reply (a message) and up to three files sent in it since then.
-- `questions`: the questions and approvals still open, oldest first, each with its turn and id, its prompt and the labels of its options.
+- `questions`: the questions and approvals still open, oldest first, each with its turn and id, its prompt and the labels of its first `BRIEF_LISTED_OPTIONS` (8) options.
 - `tasks`: the tasks whose last turn failed, with why.
 - `routines`: nothing yet. No source names a routine, so a brief can't say one is due.
 
@@ -841,7 +841,7 @@ The bot's agent then calls `publish_brief` (`tools/publish-brief.ts`) once: a `t
 - the turn is not a run of a brief routine of this bot ("Only a run of a brief routine publishes a brief."), or the run has published one already ("This run has already published its brief.");
 - a row has no source ("Every row of a brief needs at least one source. “‹row›” has none.");
 - a source is of a kind its routine doesn't read: a task needs `overnight` or `tasks`, a message or a file `overnight`, a request `questions` ("This brief reads no tasks." and the like);
-- a source is not held, or is of a bot removed or closed to the brief's bot, with one refusal for both ("No task ‹id› is one this brief may read."; message, question and file alike). A file is held once a message carries it. A question must still be open ("The question ‹id› no longer waits on the person.");
+- a source is not held, is in an archived task, or is of a bot removed or closed to the brief's bot, with one refusal for all ("No task ‹id› is one this brief may read."; message, question and file alike). A file is held once a message carries it. A question must still be open ("The question ‹id› no longer waits on the person.");
 - an answer is outside `needs_you` ("Only a row of needs you answers a question."), or names a question its row doesn't name as a source ("A row answers only a question it names as a source.").
 
 Its input is bounded by its schema: a title of `MAX_BRIEF_TITLE_CHARS` (120), `MAX_BRIEF_SECTION_ITEMS` (8) rows a section, `MAX_BRIEF_ITEM_CHARS` (500) a row, `MAX_BRIEF_ITEM_SOURCES` (5) sources and `MAX_BRIEF_ITEM_ACTIONS` (2) answers a row (all in `briefs/state.ts`, exported with the engine's tool limits).
