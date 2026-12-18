@@ -303,7 +303,7 @@ describe("light and weather, beside the chat and never behind its text", () => {
     return Uint8ClampedArray.of(n >> 16, (n >> 8) & 255, n & 255, 255);
   };
 
-  it("never counts them: they are drawn only beside the column, the message box and the header", () => {
+  it("#3445: never counts them: they are drawn only beside the column, the message box and the header", () => {
     // White weather over black art once pushed this reply down a step. It sits behind none now.
     const colours = [
       "#000000",
@@ -397,7 +397,7 @@ describe("light and weather, beside the chat and never behind its text", () => {
     ],
   ];
   for (const [id, proposal, dark, light] of BUILT_INS)
-    it(`keeps ${id}'s step in dark and light, with ${Object.values(proposal).join("")} or without`, () => {
+    it(`#3445: keeps ${id}'s step in dark and light, with ${Object.values(proposal).join("")} or without`, () => {
       const theme = THEMES.find((each) => each.id === id)!;
       for (const [mode, [bound, ...steps]] of [
         ["dark", dark],

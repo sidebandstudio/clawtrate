@@ -760,7 +760,7 @@ test.describe("light and weather", () => {
   ] as const)
     test.describe(`at ${size.name}`, () => {
       test.use(contextFor(size));
-      test("moves only beside the column, the message box and the header's controls", async ({
+      test("#3445: moves only beside the column, the message box and the header's controls", async ({
         page,
       }) => {
         await lit(page);
@@ -781,7 +781,9 @@ test.describe("light and weather", () => {
   for (const rate of [6, 30])
     test.describe(`following the chat at ${rate}x`, () => {
       test.use(contextFor(SIZES.find((each) => each.name === "1440")!));
-      test(`the mask follows the sidebar, the work pane and the window`, async ({ page }) => {
+      test(`#3445: the mask follows the sidebar, the work pane and the window`, async ({
+        page,
+      }) => {
         if (rate === 30) test.slow();
         const frame = await lit(page);
         // Each change: wait in the page, with no limit but the test's own, for the chat to reach
