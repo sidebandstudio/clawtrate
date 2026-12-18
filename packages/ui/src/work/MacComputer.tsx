@@ -38,6 +38,7 @@ export function MacComputer({
   const [failed, setFailed] = useState(false);
   const modal = useRef<HTMLDialogElement>(null);
   const revision = useRef(0);
+  const pending = useRef<symbol | null>(null);
   const claimed = useRef<string | null>(null);
   const sending = useRef(false);
   const refresh = useRef<(() => void) | undefined>(undefined);
@@ -47,6 +48,10 @@ export function MacComputer({
     let gone = false;
     let reading = false;
     const leave = () => {
+      if (pending.current) {
+        pending.current = null;
+        setBusy(false);
+      }
       if (!windowId || claimed.current !== windowId) return;
       claimed.current = null;
       void bridge
@@ -59,7 +64,7 @@ export function MacComputer({
         .catch(() => {});
     };
     async function read() {
-      if (gone || document.hidden || reading) return;
+      if (gone || document.hidden || reading || pending.current) return;
       reading = true;
       const before = revision.current;
       const requested = performance.now();
@@ -76,7 +81,7 @@ export function MacComputer({
         // A frame from the previous connection must never stand in for this one.
       }
       reading = false;
-      if (gone || document.hidden) return;
+      if (gone || document.hidden || pending.current) return;
       if (before === revision.current) {
         setFull(expanded && frame?.status === "frame");
         if (frame) {
@@ -117,7 +122,12 @@ export function MacComputer({
     };
   }, [bridge, taskKey, gatewayId, target, hello, expanded, windowId, paired]);
   const control = async (take: boolean) => {
-    if (busy || !view || (view.control && !view.occupied) === take) return;
+    if (pending.current || !view || (view.control && !view.occupied) === take) return;
+    // A picture requested before this press may still report the previous handoff.
+    // Read again only after this request settles, unless the view has already left.
+    revision.current++;
+    const request = Symbol();
+    pending.current = request;
     setBusy(true);
     setFailed(false);
     if (remote && take) claimed.current = remote.view;
@@ -128,9 +138,8 @@ export function MacComputer({
         stamp,
         ...(remote && { remote }),
       });
-      if (remote && claimed.current !== remote.view) return;
+      if (pending.current !== request) return;
       if (!held) claimed.current = null;
-      revision.current++;
       setView((old) => {
         if (!old) return old;
         const next = { ...old, control: held };
@@ -140,10 +149,13 @@ export function MacComputer({
         return next;
       });
     } catch {
-      if (!remote || claimed.current === remote.view) setFailed(true);
+      if (pending.current === request) setFailed(true);
     } finally {
-      setBusy(false);
-      refresh.current?.();
+      if (pending.current === request) {
+        pending.current = null;
+        setBusy(false);
+        refresh.current?.();
+      }
     }
   };
   const send = async (frameId: string, input: MacInput) => {

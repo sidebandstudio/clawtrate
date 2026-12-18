@@ -113,22 +113,110 @@ const inputs = (page: Page) =>
       .map((command) => command.input);
   });
 
+const changes = (page: Page) =>
+  page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    return clawtrateFixture.sent
+      .filter((command) => command.type === "controlMac")
+      .map((command) => command.take);
+  });
+
+// Let the fixture act on the command now, but deliver its answer out of order.
+async function delayReply(page: Page, type: "viewMac" | "controlMac") {
+  const reply = await page.evaluateHandle((type) => {
+    const { clawtrateFixture: fixture } = window as unknown as {
+      clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
+    };
+    const invoke = fixture.invoke.bind(fixture);
+    const ready = Promise.withResolvers<void>();
+    const deliver = Promise.withResolvers<void>();
+    fixture.invoke = async (command) => {
+      if (command.type !== type) return invoke(command);
+      fixture.invoke = invoke;
+      const answer = await invoke(command);
+      ready.resolve();
+      await deliver.promise;
+      return answer;
+    };
+    return { ready: ready.promise, send: deliver.resolve };
+  }, type);
+  return {
+    ready: () => reply.evaluate((r) => r.ready),
+    send: () => reply.evaluate((r) => r.send()),
+  };
+}
+
 for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
   test.describe(`The Mac view at ${size.name}`, () => {
     test.use(contextFor(size));
+    test("#3348: a late picture cannot cancel taking control back", async ({ page }) => {
+      await computer(page);
+      await pairedMac(page);
+      const open = page.getByRole("button", { name: "Open Studio Mac, Working" });
+      await open.click();
+      const panel = page.getByRole("dialog", { name: "Studio Mac", exact: true });
+      const take = panel.getByRole("button", { name: "Take control" });
+      const image = panel.getByRole("img");
+      await take.click();
+      await expect(image).toBeFocused();
+      await page.keyboard.press("a");
+      await page.evaluate(() => document.body.setAttribute("data-other-view", ""));
+      await expect(panel.getByRole("alert")).toHaveText("Another device took control.");
+      const old = await delayReply(page, "viewMac");
+      await old.ready();
+      const claim = await delayReply(page, "controlMac");
+      await take.click();
+      await claim.ready();
+      await old.send();
+      await expect(take).toBeDisabled();
+      await claim.send();
+      await expect(image).toBeFocused();
+      await expect(panel.getByRole("alert")).toHaveCount(0);
+      await page.keyboard.press("b");
+      await panel.getByRole("button", { name: "Back" }).click();
+      await expect(panel).not.toBeVisible();
+      expect.soft(await inputs(page)).toEqual([
+        { action: "type", text: "a" },
+        { action: "type", text: "b" },
+      ]);
+      await expect.poll(() => changes(page)).toEqual([true, true, false]);
+      await expect(open).toBeFocused();
+    });
+    test("#3348: closing a pending claim cancels it and a later transfer still wins", async ({
+      page,
+    }) => {
+      await computer(page);
+      await pairedMac(page);
+      const open = page.getByRole("button", { name: "Open Studio Mac, Working" });
+      const panel = page.getByRole("dialog", { name: "Studio Mac", exact: true });
+      const take = panel.getByRole("button", { name: "Take control" });
+      const back = panel.getByRole("button", { name: "Back" });
+      await open.click();
+      const first = await delayReply(page, "controlMac");
+      await take.click();
+      await first.ready();
+      await back.click();
+      await expect.poll(() => changes(page)).toEqual([true, false]);
+      await open.click();
+      const second = await delayReply(page, "controlMac");
+      await take.click();
+      await second.ready();
+      await first.send();
+      await expect(take).toBeDisabled();
+      await page.evaluate(() => document.body.setAttribute("data-other-view", ""));
+      await second.send();
+      await expect(panel.getByRole("alert")).toHaveText("Another device took control.");
+      await expect(take).toHaveAttribute("aria-pressed", "false");
+      await back.click();
+      await expect(panel).not.toBeVisible();
+      expect(await changes(page)).toEqual([true, false, true]);
+    });
     test("#3348: hiding the paired view or leaving its task releases control", async ({ page }) => {
       await computer(page);
       await pairedMac(page);
       await page.getByRole("button", { name: "Open Studio Mac, Working" }).click();
       const panel = page.getByRole("dialog", { name: "Studio Mac", exact: true });
       const take = panel.getByRole("button", { name: "Take control" });
-      const changes = () =>
-        page.evaluate(() => {
-          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-          return clawtrateFixture.sent
-            .filter((command) => command.type === "controlMac")
-            .map((command) => command.take);
-        });
       const hidden = (value: boolean) =>
         page.evaluate((hide) => {
           Object.defineProperty(document, "hidden", { configurable: true, value: hide });
@@ -137,17 +225,26 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
       await take.click();
       await expect(panel.getByRole("img")).toBeFocused();
       await hidden(true);
-      await expect.poll(changes).toEqual([true, false]);
+      await expect.poll(() => changes(page)).toEqual([true, false]);
       await expect(panel.getByRole("img")).toHaveCount(0);
       await hidden(false);
       await expect(panel.getByRole("button", { name: "Watching" })).toHaveAttribute(
         "aria-pressed",
         "true",
       );
+      const pending = await delayReply(page, "controlMac");
+      await take.click();
+      await pending.ready();
+      await hidden(true);
+      await expect.poll(() => changes(page)).toEqual([true, false, true, false]);
+      await hidden(false);
+      await pending.send();
+      await expect(take).toBeEnabled();
+      await expect(take).toHaveAttribute("aria-pressed", "false");
       await take.click();
       await expect(panel.getByRole("img")).toBeFocused();
       await pairedMac(page, "older");
-      await expect.poll(changes).toEqual([true, false, true, false]);
+      await expect.poll(() => changes(page)).toEqual([true, false, true, false, true, false]);
       await expect(panel).not.toBeVisible();
     });
     test("#3348: paired input stays on the picture and ends with the open view", async ({
