@@ -1246,7 +1246,15 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `DELETE FROM turn_homes WHERE turn_id IN (SELECT id FROM turns WHERE task_id IN (${TASKS}))`,
     ).run(id);
-    for (const table of ["files", "task_changes", "requests", "items", "turns", "messages"]) {
+    for (const table of [
+      "files",
+      "task_changes",
+      "requests",
+      "items",
+      "turns",
+      "messages",
+      "calls",
+    ]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id IN (${TASKS})`).run(id);
     }
     // What its tasks' tools started goes with them, as a deleted task's does.
