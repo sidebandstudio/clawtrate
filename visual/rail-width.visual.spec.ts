@@ -20,6 +20,9 @@ const PHONE = SIZES.find((size) => size.name === "phone")!;
 const edge = (page: Page) => page.getByRole("separator", { name: "Sidebar width" });
 const rail = (page: Page) => page.getByRole("navigation", { name: "Bots" });
 const railWidth = async (page: Page) => Math.round((await rail(page).boundingBox())!.width);
+/** The rail's edge as drawn, moved by a fold held under the pointer or not. */
+const drawnEdge = (page: Page) =>
+  rail(page).evaluate((element) => Math.round(element.getBoundingClientRect().right));
 const kept = (page: Page) => page.evaluate(() => localStorage.getItem("clawtrate.railWidth"));
 const bot = (page: Page, name: string) =>
   page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
@@ -117,6 +120,8 @@ test.describe("the sidebar's width, desktop", () => {
   test("#792: dragged under halfway to the narrowest width with names, it is the rail of pictures; it never stops in between", async ({
     page,
   }) => {
+    // With motion the fold is held under the pointer (rail-drag spec); under reduced motion it snaps.
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await openFixture(page, `scene=main&${OTTO_DISK}`);
     await drag(page, 160, { release: false });
     await expect.poll(() => railWidth(page)).toBe(208);
@@ -269,10 +274,11 @@ test.describe("the sidebar's width, desktop", () => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
     const box = (await edge(page).boundingBox())!;
     const start = box.x + box.width / 2;
+    // The fold is held under the pointer, at 100 px and back at 208.
     await drag(page, 100, { release: false });
-    await expect.poll(() => railWidth(page)).toBe(72);
+    await expect.poll(() => drawnEdge(page)).toBe(100);
     await page.mouse.move(start - 72, 400, { steps: 4 });
-    await expect.poll(() => railWidth(page)).toBe(208);
+    await expect.poll(() => drawnEdge(page)).toBe(208);
     await page.mouse.move(start, 400, { steps: 4 });
     await page.mouse.up();
     await expect(page.locator(".shell")).not.toHaveAttribute("data-resizing");
