@@ -707,36 +707,40 @@ export function Composer({
   // until Done puts the words where the caret was, or Discard or Esc drops them. Nothing is sent.
   const speech = bridge.speech;
   const [dictating, setDictating] = useState<DictationView>(OFF);
-  // Its words go in through the latest `putWords`, which reads the draft as last drawn.
-  const putLatest = useRef((_words: string) => {});
-  const dictation = useMemo(
-    () =>
-      speech ? createDictation(speech, setDictating, (words) => putLatest.current(words)) : null,
-    [speech],
-  );
   const doneRef = useRef<HTMLButtonElement>(null);
-  /** Where the caret was in the field when the microphone was pressed. */
   const dictatedAt = useRef({ start: 0, end: 0 });
-  /** The draft as last drawn, for words that come in after Done's wait. */
-  const textNow = useRef(text);
-  useLayoutEffect(() => {
-    textNow.current = text;
-  });
-  /** Words dictated into this task's draft, where the caret was: nothing is sent. */
-  function putWords(words: string) {
-    const placed = placeWords(
-      textNow.current,
-      dictatedAt.current.start,
-      dictatedAt.current.end,
-      words,
-    );
-    textNow.current = placed.text;
-    setText(placed.text);
-    caretAt.current = placed.caret;
-  }
-  useLayoutEffect(() => {
-    putLatest.current = putWords;
-  });
+  // A queued Edit or a refused send can come back after listening starts. Move the selection
+  // with the draft it belongs to, before a speech result or a task switch can use it.
+  const restoreWords = useCallback(
+    (words: string, from: "engine edit" | "gateway edit" | "failed send") => {
+      const current = readDraft(draftKey);
+      if (!current.trim()) {
+        dictatedAt.current = { start: words.length, end: words.length };
+        setText(words);
+      } else if (from === "gateway edit") {
+        setText(`${current}\n${words}`);
+      } else {
+        const prefix = words + (from === "engine edit" ? "\n\n" : "\n");
+        const { start, end } = dictatedAt.current;
+        dictatedAt.current = { start: start + prefix.length, end: end + prefix.length };
+        setText(prefix + current);
+      }
+    },
+    [draftKey, setText],
+  );
+  const putWords = useCallback(
+    (words: string) => {
+      const { start, end } = dictatedAt.current;
+      const placed = placeWords(readDraft(draftKey), start, end, words);
+      setText(placed.text);
+      caretAt.current = placed.caret;
+    },
+    [draftKey, setText],
+  );
+  const dictation = useMemo(
+    () => (speech ? createDictation(speech, setDictating, putWords) : null),
+    [speech, putWords],
+  );
   // Another task or bot opened, or the conversation left: the words heard so far go into this
   // task's draft, written as the composer goes, and the microphone is let go.
   useEffect(() => {
@@ -753,26 +757,22 @@ export function Composer({
   }, [dictation, draftKey]);
   const listening = dictating.phase !== "off";
   // A window hidden or closed does the same, into the box; one only behind another keeps listening.
-  const leaveRef = useRef(() => {});
-  useLayoutEffect(() => {
-    leaveRef.current = () => {
-      const words = dictation?.leave();
+  useEffect(() => {
+    if (!listening || !dictation) return;
+    const closed = () => {
+      const words = dictation.leave();
       if (words) putWords(words);
     };
-  });
-  useEffect(() => {
-    if (!listening) return;
     const hidden = () => {
-      if (document.visibilityState === "hidden") leaveRef.current();
+      if (document.visibilityState === "hidden") closed();
     };
-    const closed = () => leaveRef.current();
     document.addEventListener("visibilitychange", hidden);
     window.addEventListener("pagehide", closed);
     return () => {
       document.removeEventListener("visibilitychange", hidden);
       window.removeEventListener("pagehide", closed);
     };
-  }, [listening]);
+  }, [listening, dictation, putWords]);
   // Focus is on Done while the bar is up, and back in the field after it.
   const wasListening = useRef(false);
   useLayoutEffect(() => {
@@ -793,7 +793,6 @@ export function Composer({
   };
   // Done, and every key that would send while the bar is up: the words land, and nothing is sent.
   const finishDictation = () => dictation?.done();
-  const dictationOpen = dictating.phase !== "off";
 
   const runId = transcript?.runs.find((run) => run.state !== "queued" && isLive(run))?.id ?? null;
   const view: ComposerView = composerFor(transcript, {
@@ -1058,11 +1057,7 @@ export function Composer({
       setRefusedLinks({});
       setPicker(null);
       const putBack = () => {
-        setTextState((current) => {
-          const back = current.trim() ? `${words}\n${current}` : words;
-          writeDraft(draftKey, back);
-          return back;
-        });
+        restoreWords(words, "failed send");
         setFiles((current) => [...taken, ...current]);
         if (missingFiles.length) setMissingFiles(missingFiles);
         setTokens((current) => [...chips, ...current]);
@@ -1189,6 +1184,7 @@ export function Composer({
       taskKey,
       draftKey,
       setText,
+      restoreWords,
       setPicker,
       onAnnounce,
       onNotice,
@@ -1202,10 +1198,23 @@ export function Composer({
   // that answers it, ⌘I focuses the field, ⌘L adds the selected text.
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (!command(event) || event.defaultPrevented) return;
+      if (event.defaultPrevented) return;
+      if (listening && dictation && event.key === "Escape") {
+        if (
+          event.isComposing ||
+          event.keyCode === 229 ||
+          event.repeat ||
+          !reachable(doneRef.current)
+        )
+          return;
+        event.preventDefault();
+        if (dictation.view().phase !== "finishing") dictation.discard();
+        return;
+      }
+      if (!command(event)) return;
       // While the bar is up, ⌘. still stops the run and leaves the dictation as it is, and ⌘↵ is
       // Done: the words land, and a second press sends.
-      if (dictationOpen) {
+      if (listening) {
         if (!reachable(doneRef.current)) return;
         if (event.key === "." && !event.shiftKey) {
           if (view.stoppable) {
@@ -1228,6 +1237,7 @@ export function Composer({
       } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
         if (target === focusRef.current) return;
         event.preventDefault();
+        if (dictation && event.repeat) return;
         void sendAs(view.mode);
       } else if (event.key.toLowerCase() === "i" && !event.shiftKey) {
         event.preventDefault();
@@ -1242,7 +1252,7 @@ export function Composer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, stop, sendAs, focusRef, setText, text, dictationOpen, dictation]);
+  }, [view, stop, sendAs, focusRef, setText, text, listening, dictation]);
 
   // The "/" and "@" menus (F-071, F-070): read when a menu opens, and again with the typed query
   // when an answer hit MAX_MENU_ROWS or was read for a narrower query. Only the latest read's
@@ -1671,6 +1681,8 @@ export function Composer({
     if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.shiftKey && !command(event)) return; // a new line
     event.preventDefault();
+    // A held Enter that pressed Done may still be repeating after focus returns here.
+    if (dictation && event.repeat) return;
     if (event.shiftKey && command(event)) void sendAs("new-task");
     else if (event.altKey) void sendAs("queue");
     else void sendAs(view.mode);
@@ -1823,15 +1835,7 @@ export function Composer({
           bringBack(place, taken.quotes, message.quotes);
           // Unsent words are never lost: an existing draft keeps its place, below them on the
           // engine, a blank line between, and the caret goes after them there.
-          setTextState((current) => {
-            const next = !current.trim()
-              ? taken.words
-              : engine
-                ? `${taken.words}\n\n${current}`
-                : `${current}\n${taken.words}`;
-            writeDraft(draftKey, next);
-            return next;
-          });
+          restoreWords(taken.words, engine ? "engine edit" : "gateway edit");
           if (engine) {
             const links = back.links ?? [];
             setTaskKeys((current) => [
@@ -2062,7 +2066,7 @@ export function Composer({
           bot={bot.name}
           empty={ready && !hasContent && !text && !missingFiles.length && !taskKeys.length}
           full={quotes.length >= MAX_QUOTES}
-          send={() => (dictationOpen ? finishDictation() : void sendAs(view.mode, true))}
+          send={() => (listening ? finishDictation() : void sendAs(view.mode, true))}
         />
       )}
       <div className="composer-inner">

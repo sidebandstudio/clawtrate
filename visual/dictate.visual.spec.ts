@@ -704,3 +704,161 @@ for (const theme of THEMES)
       });
     });
   }
+
+for (const modifier of [false, true]) {
+  test(`#3471: held ${modifier ? "⌘" : ""}Enter after Done needs a fresh press to send`, async ({
+    page,
+  }) => {
+    await open(page, "dark");
+    await dictating(page);
+    if (modifier) await page.keyboard.down("ControlOrMeta");
+    await page.keyboard.down("Enter");
+    await run(page, SETTLE_MS);
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    if (modifier) await page.keyboard.up("ControlOrMeta");
+    await run(page, 100);
+    expect(await sentMessages(page)).toEqual([]);
+    await expect(field(page)).toHaveValue(SAID);
+    await page.keyboard.press("Enter");
+    await expect.poll(() => sentMessages(page)).toEqual([SAID]);
+  });
+}
+
+test("#3471: inherited names do not select a speech fixture", async ({ page }) => {
+  await open(page, "dark", "constructor");
+  await expect(mic(page)).toHaveCount(0);
+});
+
+test("#3471: inherited names keep the ordinary wait for settled words", async ({ page }) => {
+  await open(page, "dark", "words", "&speechfinal=toString");
+  await dictating(page);
+  await done(page).click();
+  await run(page, SETTLE_MS - 1);
+  await expect(bar(page)).toHaveAttribute("data-phase", "finishing");
+  await run(page, 1);
+  await expect(field(page)).toHaveValue(SAID);
+});
+
+test("#3471: resizing the composer keeps the latest words in view without a new speech event", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, "dark");
+  await mic(page).click();
+  await run(page, 120 + 2 * 700 + 100);
+  const room = words(page);
+  await expect(room).not.toHaveAttribute("data-overflow", "");
+  await page.setViewportSize({ width: 820, height: 900 });
+  await expect(room).toBeVisible();
+  await expect.poll(() => room.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  await expect(room).toHaveAttribute("data-overflow", "");
+  await expect
+    .poll(() => room.evaluate((el) => el.scrollWidth - el.clientWidth - el.scrollLeft))
+    .toBeLessThanOrEqual(1);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(room).not.toHaveAttribute("data-overflow", "");
+  await expect(room).toHaveText("Clear the transcode cache");
+});
+
+test("#3471: unconsumed Escape on a chip discards dictation and leaves the chip", async ({
+  page,
+}) => {
+  await open(page, "dark");
+  await field(page).fill("/");
+  await page.getByRole("option", { name: /\/weather/ }).click();
+  await dictating(page);
+  const chip = page.getByTestId("token-chip").getByRole("button");
+  await chip.focus();
+  await chip.evaluate((el) =>
+    el.addEventListener("keydown", (e) => e.preventDefault(), { once: true }),
+  );
+  await page.keyboard.press("Escape");
+  await expect(bar(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(bar(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue("");
+  await expect(chip).toBeVisible();
+  expect(await scripted(page)).toMatchObject({ cancels: 1, finishes: 0 });
+});
+
+for (const how of ["Done", "leaving", "pending Edit"] as const) {
+  test(`#3471: restoring a queued message preserves the selected draft range on ${how}`, async ({
+    page,
+  }) => {
+    await holdClock(page);
+    await page.goto(`/?scene=run-queued&${OTTO_DISK}&panel=closed&speech=words&theme=dark`);
+    await expect(field(page)).toBeVisible();
+    await onEngine(page);
+    const edit = page.getByTestId("shelf-row").getByRole("button", { name: "Edit" });
+    await expect(edit).toBeVisible();
+    await field(page).fill("AAA BBB");
+    if (how === "pending Edit") {
+      await page.evaluate(() => {
+        const w = window as unknown as {
+          clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
+          releaseEdit: () => void;
+        };
+        const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+        w.clawtrateFixture.invoke = async (command) => {
+          const result = await invoke(command);
+          if (command.type === "takeBackMessage")
+            await new Promise<void>((resolve) => {
+              w.releaseEdit = resolve;
+            });
+          return result;
+        };
+      });
+      await edit.click();
+    }
+    await field(page).evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 3));
+    await dictating(page);
+    if (how === "pending Edit")
+      await page.evaluate(() => (window as unknown as { releaseEdit: () => void }).releaseEdit());
+    else await edit.click();
+    const prefix = "Then send me a summary.\n\n";
+    await expect(field(page)).toHaveValue(prefix + "AAA BBB");
+    if (how === "leaving") {
+      await toBackup(page);
+      await expect(field(page)).toHaveValue("");
+      await toDisk(page);
+    } else {
+      await done(page).click();
+      await run(page, SETTLE_MS);
+    }
+    await expect(field(page)).toHaveValue(prefix + (how === "leaving" ? HEARD : SAID) + " BBB");
+    expect(await sentMessages(page)).toEqual([]);
+  });
+}
+
+test("#3471: a refused send returned while Done waits stays ahead of the dictation", async ({
+  page,
+}) => {
+  await open(page, "dark");
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
+      refuseSend: () => void;
+    };
+    const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+    w.clawtrateFixture.invoke = (command) => {
+      if (command.type !== "sendMessage") return invoke(command);
+      return new Promise((_, reject) => {
+        w.refuseSend = () => reject(new Error("Message refused."));
+      });
+    };
+  });
+  await field(page).fill("Keep this");
+  await field(page).press("Enter");
+  await expect(field(page)).toHaveValue("");
+  await pressAt(page, "Next draft", 4);
+  await run(page, 120 + 700);
+  await done(page).click();
+  await page.evaluate(() => (window as unknown as { refuseSend: () => void }).refuseSend());
+  await expect(field(page)).toHaveValue("Keep this\nNext draft");
+  await page.keyboard.press("Escape");
+  await run(page, SETTLE_MS);
+  await expect(field(page)).toHaveValue("Keep this\nNext Clear the transcode cache draft");
+  expect(await scripted(page)).toMatchObject({ finishes: 1, cancels: 0 });
+});

@@ -38,10 +38,11 @@ const SCRIPTS: Record<string, () => SpeechStep[]> = {
 const SETTLE_MS: Record<string, number | null> = { never: null, late: 2_000 };
 
 export function fixtureSpeech(params: URLSearchParams): ScriptedSpeech | null {
-  const script = SCRIPTS[params.get("speech") ?? ""];
-  if (!script) return null;
+  const name = params.get("speech") ?? "";
+  if (!Object.hasOwn(SCRIPTS, name)) return null;
+  const script = SCRIPTS[name]!;
   const final = params.get("speechfinal") ?? "";
-  const settleMs = final in SETTLE_MS ? SETTLE_MS[final]! : 300;
+  const settleMs = Object.hasOwn(SETTLE_MS, final) ? SETTLE_MS[final]! : 300;
   return scriptedSpeech(script(), {
     stepped: params.get("speechstep") === "1",
     ...(settleMs === null ? {} : { onFinish: settledAfter(DICTATED, settleMs) }),

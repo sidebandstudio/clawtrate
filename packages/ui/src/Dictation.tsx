@@ -1,14 +1,7 @@
 // The composer's dictation bar and the line under the composer after one that couldn't go on.
 // Only the level moves with the voice, by transform alone; under reduced motion it is still.
 import type { SpeechAccess } from "@clawtrate/core";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type RefObject,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { CheckIcon, CloseIcon } from "./icons.tsx";
 import {
   DICTATION_WORDS,
@@ -72,8 +65,14 @@ export function DictationBar({
   useLayoutEffect(() => {
     const room = wordsRef.current;
     if (!room) return;
-    room.scrollLeft = room.scrollWidth;
-    room.toggleAttribute("data-overflow", room.scrollWidth > room.clientWidth);
+    const follow = () => {
+      room.scrollLeft = room.scrollWidth;
+      room.toggleAttribute("data-overflow", room.scrollWidth > room.clientWidth);
+    };
+    follow();
+    const size = new ResizeObserver(follow);
+    size.observe(room);
+    return () => size.disconnect();
   }, [view.words]);
   const still = stillMotion();
   const shown = still ? STILL : bars(finishing ? [] : view.levels);
@@ -84,12 +83,6 @@ export function DictationBar({
       aria-label={DICTATION_WORDS.bar}
       data-testid="dictation"
       data-phase={view.phase}
-      onKeyDown={(event: KeyboardEvent) => {
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (!finishing) onDiscard();
-      }}
     >
       <button
         type="button"
