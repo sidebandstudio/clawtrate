@@ -1415,8 +1415,12 @@ test("F-649: a task dragged into another bot's chat is given to that bot as a li
   await expect(read).toBeHidden();
   await fold.locator(":scope > summary").click();
   await expect(fold).toHaveAttribute("open", "");
+  // Its name is its status alone; its state is said after it, as its description (#3376).
   await expect(read.locator(":scope > summary")).toHaveAccessibleName(
-    /^Read task “Pond notes” · Clawtrate, (done|\S+ seconds)/,
+    "Read task “Pond notes” · Clawtrate",
+  );
+  await expect(read.locator(":scope > summary")).toHaveAccessibleDescription(
+    /(^|, )(done|\S+ seconds)$/,
   );
   expect(
     await recorded(key, (state) =>
