@@ -233,6 +233,9 @@ export const see = (selector: Selector | string): Step => ({ assertVisible: sele
 export const notSee = (selector: Selector | string): Step => ({ assertNotVisible: selector });
 export const tap = (selector: Selector | string): Step => ({ tapOn: selector });
 
+/** Put away an open context menu, as a tap outside it does: it has no Cancel. */
+export const closeMenu: Step = tap({ point: "5%,10%" });
+
 /** Open a secondary action from the chat's menu. */
 export const chatAction = (action: Selector | string): Step[] => [
   tap({ id: "chat-more" }),
@@ -586,6 +589,10 @@ async function hierarchy(
       [
         "--device",
         env.device,
+        // Without its own port, `hierarchy` asks Maestro's default one, where another check's
+        // device may answer, and reads that device's screen. `test` picks a free port itself.
+        "--driver-host-port",
+        need("CLAWTRATE_IOS_HIERARCHY_PORT"),
         "hierarchy",
         attempt === 1 ? "--no-reinstall-driver" : "--reinstall-driver",
       ],
