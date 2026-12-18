@@ -120,3 +120,89 @@ describe("#3384: where the panel sits", () => {
     });
   });
 });
+
+describe("#3454: a listener that fires inside a call to the panel", () => {
+  const draft = () => ({
+    name: "Harbour",
+    side: "dark" as const,
+    made: { light: "dark" as const },
+    palettes: { dark: THEMES[0]!.dark, light: THEMES[0]!.light },
+  });
+
+  it("inside open: reads the opened state, and what it does there stands after open returns", () => {
+    const seen: Array<{ kind: string | null; line: string }> = [];
+    const stop = themePanel.subscribe(() => {
+      const now = themePanel.get();
+      seen.push({ kind: now.open?.view.kind ?? null, line: now.line });
+      // The first time, inside open: an edit that reports a change and asks to be finished.
+      if (seen.length === 1) {
+        themePanel.report(true, "Harbour");
+        themePanel.finishFirst();
+      }
+    });
+    themePanel.open({ kind: "import", draft: draft() });
+    stop();
+    expect(seen[0]).toEqual({ kind: "import", line: "" });
+    expect(themePanel.get()).toMatchObject({
+      open: { view: { kind: "import" } },
+      changed: true,
+      line: "Finish editing Harbour first.",
+    });
+    themePanel.close();
+  });
+
+  it("inside open: a close there leaves the panel closed when open returns", () => {
+    const stop = themePanel.subscribe(() => {
+      if (themePanel.get().open) themePanel.close();
+    });
+    themePanel.open({ kind: "import", draft: draft() });
+    stop();
+    expect(themePanel.get().open).toBeNull();
+  });
+
+  it("inside finishFirst: reads its line, and a second open there is held, not lost", () => {
+    themePanel.open({ kind: "add" });
+    themePanel.report(true, "Tide");
+    const lines: string[] = [];
+    const stop = themePanel.subscribe(() => {
+      lines.push(themePanel.get().line);
+      // Inside finishFirst: another open with the edit still changed is held too.
+      if (lines.length === 1) themePanel.open({ kind: "import", draft: draft() });
+    });
+    themePanel.finishFirst();
+    stop();
+    expect(lines[0]).toBe("Finish editing Tide first.");
+    expect(themePanel.get()).toMatchObject({
+      open: { view: { kind: "add" } },
+      changed: true,
+      line: "Finish editing Tide first.",
+    });
+    themePanel.close();
+  });
+});
+
+describe("#3454: closing an import", () => {
+  it("says the theme wasn't imported, and Undo reopens it with the person's changes", () => {
+    const view = {
+      kind: "import" as const,
+      draft: {
+        name: "Harbour",
+        side: "dark" as const,
+        made: {},
+        palettes: { dark: OCEAN.dark, light: OCEAN.light },
+      },
+    };
+    themePanel.open(view);
+    const changed = draft("Harbour night");
+    themePanel.discard(view, changed);
+    expect(themePanel.get().open).toBeNull();
+    expect(themePanel.get().notice?.text).toBe("Harbour night wasn't imported.");
+    themePanel.get().notice!.undo!();
+    expect(themePanel.get().open).toMatchObject({ view: { kind: "import" }, draft: changed });
+    themePanel.close();
+    // An edit that isn't an import keeps its own sentence.
+    themePanel.open({ kind: "add" });
+    themePanel.discard({ kind: "add" }, draft("Tide"));
+    expect(themePanel.get().notice?.text).toBe("Discarded your changes to Tide.");
+  });
+});

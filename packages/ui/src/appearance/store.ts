@@ -1283,16 +1283,19 @@ export function createAppearanceStore(host: AppearanceHost) {
     },
     /**
      * Undo for an install, only while nothing has followed it: `live` turns false for good once any
-     * theme or mode is picked or any saved theme changes, in this window or another (each moves
-     * `themeRevision`, which takes in another window's saves first), so Undo never takes back later
-     * work. `undo` checks again just before it applies, and does nothing once it isn't live.
+     * theme or mode is picked or any saved theme changes (each moves `themeRevision`), or once
+     * anything else is written to the appearance on this device, in this window or another (each
+     * write makes a new stamp). Another window that switches away and back leaves the same choice
+     * but not the same stamp. So Undo never takes back later work. `undo` checks again, after
+     * taking in another window's saves, just before it applies, and does nothing once it isn't live.
      */
     installUndo(installed: KeptTheme): { live: () => boolean; undo: () => boolean } {
       follow(STAMP_KEY);
       const at = themeRevision;
+      const stamp = host.read(STAMP_KEY);
       const live = () => {
         follow(STAMP_KEY);
-        return themeRevision === at;
+        return themeRevision === at && host.read(STAMP_KEY) === stamp;
       };
       return { live, undo: () => live() && this.uninstallTheme(installed) };
     },
