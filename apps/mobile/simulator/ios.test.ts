@@ -85,6 +85,7 @@ import {
   appLog,
   backInFront,
   backWhereItWas,
+  closeMenu,
   containerHits,
   countAttempts,
   displays,
@@ -4561,7 +4562,8 @@ describe("the iOS app", () => {
       ]);
       await shoot("engine-task-held");
       await steps("engine-task-swiped", [
-        tap("Cancel"),
+        closeMenu,
+        waitGone("Rename", 10_000),
         { swipe: { from: row, direction: "LEFT" } },
         waitFor({ ...archive, text: "Archive" }, 10_000),
       ]);
@@ -4958,7 +4960,11 @@ describe("the iOS app", () => {
           see("Rename"),
         ]);
         await shoot("engine-duo-list-held");
-        await steps("engine-duo-list-held-cancel", [tap("Cancel"), waitFor(row)]);
+        await steps("engine-duo-list-held-cancel", [
+          closeMenu,
+          waitGone("Rename", 10_000),
+          waitFor(row),
+        ]);
       } finally {
         await duoPosture("folded");
       }
@@ -5929,18 +5935,17 @@ describe("the iOS app", () => {
         waitFor("Select Text", 10_000),
         see("React"),
         see("Copy"),
-        see("Cancel"),
       ]);
       await shoot("engine-held-menu");
 
       // Copy: the message's text, as it was written. A placeholder, read back first, makes a
       // Copy that did nothing fail the check.
-      await steps("engine-held-menu-close", [tap("Cancel"), waitGone("Select Text", 10_000)]);
+      await steps("engine-held-menu-close", [closeMenu, waitGone("Select Text", 10_000)]);
       await steps("engine-held-code", [
         ...scrollToChat({ text: lit(code) }, "DOWN", TRANSCRIPT_SCROLL_MS),
         { longPressOn: { text: lit(code) } },
         waitFor("Select Text", 10_000),
-        tap("Cancel"),
+        closeMenu,
         waitGone("Select Text", 10_000),
       ]);
       setPasteboard("engine-held-copy", "Clawtrate held message check: before Copy");
@@ -6359,7 +6364,7 @@ describe("the iOS app", () => {
         { longPressOn: { text: lit("Write to the team for a copy.") } },
         waitFor("Select Text", 10_000),
         notSee(lit(LINK_WORDS.outside)),
-        tap("Cancel"),
+        closeMenu,
         waitGone("Select Text", 10_000),
         see({ id: "transcript" }),
         scrollTo({ text: browserText }, "DOWN", TRANSCRIPT_SCROLL_MS),
@@ -6585,7 +6590,7 @@ describe("the iOS app", () => {
               see("Reply"),
               see("React"),
               see("Copy"),
-              tap("Cancel"),
+              closeMenu,
               waitGone("Select Text", 10_000),
             ]);
           await steps(`engine-hidden-task-${tag}`, [
@@ -8132,11 +8137,10 @@ describe("the iOS app", () => {
           see("Rename"),
           see("Archive"),
           see(lit("Delete…")),
-          see("Cancel"),
         ]);
         await shoot("engine-task-actions-menu", "dark");
         await steps("engine-task-actions-menu-close", [
-          tap("Cancel"),
+          closeMenu,
           waitGone("Mark as unread", 10_000),
         ]);
 
@@ -8157,7 +8161,7 @@ describe("the iOS app", () => {
         await steps("engine-task-actions-read-offered", [
           { longPressOn: row },
           waitFor("Mark as read", 10_000),
-          tap("Cancel"),
+          closeMenu,
           waitGone("Mark as read", 10_000),
         ]);
 
@@ -9586,7 +9590,7 @@ describe("the iOS app", () => {
         see("Copy link"),
       ]);
       await shoot("home-held", "dark");
-      await steps("home-close-menu", [tap({ point: "5%,10%" }), waitGone("Profile")]);
+      await steps("home-close-menu", [closeMenu, waitGone("Profile")]);
       if (shots) {
         textSize("accessibility-extra-extra-extra-large");
         try {
@@ -11225,7 +11229,6 @@ describe("the iOS app", () => {
           { longPressOn: olderRow },
           waitFor("Pin", 10_000),
           see("Rename"),
-          see("Cancel"),
         ]);
         await shoot("engine-task-pin-menu", "dark");
         await steps("engine-task-pin-pinned", [

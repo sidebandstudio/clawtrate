@@ -7,7 +7,7 @@ import {
 } from "@clawtrate/core";
 import { LIST_WORDS, listNote } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
-import { useCallback, useContext, useEffect, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import {
   LayoutAnimation,
   Pressable,
@@ -23,7 +23,7 @@ import type { FirstBotFlow } from "../presentation/first-bot.ts";
 import { FirstBot } from "./FirstBot.tsx";
 import { StarterCard } from "../components/StarterCard.tsx";
 import { Avatar } from "../components/Avatar.tsx";
-import { ChatMenuHost } from "../components/ChatMenuButton.tsx";
+import { HeldMenu } from "../components/ChatMenuButton.tsx";
 import { useBotActions, type HeldBot } from "../components/BotActions.tsx";
 import { ChevronIcon, HouseIcon } from "../components/icons.tsx";
 import Animated, {
@@ -129,122 +129,110 @@ function Row({
       {redact(row.preview)}
     </Txt>
   );
-  const host = useContext(ChatMenuHost);
-  const native = compact && host && context;
-  const content = (
-    <Pressable
-      testID={`${pinned ? "pin" : "bot"}-${redact(row.bot.id)}`}
-      accessibilityRole="button"
-      accessibilityLabel={redact(row.spoken)}
-      accessibilityState={{ selected }}
-      {...held}
-      {...(native && { onLongPress: undefined })}
-      onPress={() => onOpen()}
-      style={({ pressed }) => ({
-        minHeight: TOUCH.row,
-        flexDirection: "row",
-        alignItems: stack ? "flex-start" : "center",
-        gap: S["space-3"],
-        paddingHorizontal: compact ? S["space-3"] : 10,
-        paddingVertical: stack ? S["space-2"] : 0,
-        borderRadius: S["radius-lg"],
-        backgroundColor: pressed ? c["bg-hover"] : selected ? c["bg-selected"] : "transparent",
-      })}
-    >
-      {divided && (
-        <View
-          style={{
-            position: "absolute",
-            top: 0,
-            left: TOUCH.avatarRow + 2 * S["space-3"],
-            right: S["space-3"],
-            height: StyleSheet.hairlineWidth,
-            backgroundColor: c.border,
-          }}
-        />
-      )}
-      <Avatar
-        bot={row.bot}
-        size={TOUCH.avatarRow}
-        native
-        animate={animate}
-        primary={row.primary}
-        state={row.state === "done-with-failures" ? "done" : (row.state ?? "idle")}
-      />
-      {stack ? (
-        <View style={{ flex: 1, gap: 4 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
-            {name}
-            {pinned && <PinIcon color={c["text-muted"]} />}
-          </View>
-          {label && (
-            // A job that wraps sits in a rounded box: a round pill would cut its first and last lines.
-            <View
-              style={{
-                ...pill,
-                alignSelf: "flex-start",
-                paddingHorizontal: 8,
-                borderRadius: S["radius-sm"],
-              }}
-            >
-              {label}
-            </View>
-          )}
-          <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
-            {row.state && <StateMark state={row.state} />}
-            {preview}
-          </View>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
-            {time}
-            {row.unread && <UnreadDot />}
-          </View>
-        </View>
-      ) : (
-        <View style={{ flex: 1, gap: 2 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-            <View style={{ flex: 1 }}>
-              <PriorityRow
-                name={name}
-                nameKey={nameText}
-                pin={pinned ? <PinIcon color={c["text-muted"]} /> : null}
-                time={time}
-                {...(labelText && label
-                  ? { tag: { text: labelText, node: label, padding: 8, style: pill, whole: true } }
-                  : {})}
-                gap={S["space-2"]}
-                alignTimeRight
-              />
-            </View>
-            {compact && row.unread && <UnreadDot />}
-          </View>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
-            {row.state && <StateMark state={row.state} />}
-            {preview}
-            {!compact && row.unread && <UnreadDot />}
-          </View>
-        </View>
-      )}
-    </Pressable>
-  );
-  if (!native) return content;
   return (
-    <host.MenuButton
-      rowMenu
-      buttonLabel={nameText}
-      menu={context.menu}
-      tint={c.text}
-      focus={false}
-      onChoose={({ nativeEvent }) => context.choose(nativeEvent)}
-    >
-      {content}
-    </host.MenuButton>
+    <HeldMenu context={context}>
+      <Pressable
+        testID={`${pinned ? "pin" : "bot"}-${redact(row.bot.id)}`}
+        accessibilityRole="button"
+        accessibilityLabel={redact(row.spoken)}
+        accessibilityState={{ selected }}
+        {...held}
+        onPress={() => onOpen()}
+        style={({ pressed }) => ({
+          minHeight: TOUCH.row,
+          flexDirection: "row",
+          alignItems: stack ? "flex-start" : "center",
+          gap: S["space-3"],
+          paddingHorizontal: compact ? S["space-3"] : 10,
+          paddingVertical: stack ? S["space-2"] : 0,
+          borderRadius: S["radius-lg"],
+          backgroundColor: pressed ? c["bg-hover"] : selected ? c["bg-selected"] : "transparent",
+        })}
+      >
+        {divided && (
+          <View
+            style={{
+              position: "absolute",
+              top: 0,
+              left: TOUCH.avatarRow + 2 * S["space-3"],
+              right: S["space-3"],
+              height: StyleSheet.hairlineWidth,
+              backgroundColor: c.border,
+            }}
+          />
+        )}
+        <Avatar
+          bot={row.bot}
+          size={TOUCH.avatarRow}
+          native
+          animate={animate}
+          primary={row.primary}
+          state={row.state === "done-with-failures" ? "done" : (row.state ?? "idle")}
+        />
+        {stack ? (
+          <View style={{ flex: 1, gap: 4 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
+              {name}
+              {pinned && <PinIcon color={c["text-muted"]} />}
+            </View>
+            {label && (
+              // A job that wraps sits in a rounded box: a round pill would cut its first and last lines.
+              <View
+                style={{
+                  ...pill,
+                  alignSelf: "flex-start",
+                  paddingHorizontal: 8,
+                  borderRadius: S["radius-sm"],
+                }}
+              >
+                {label}
+              </View>
+            )}
+            <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
+              {row.state && <StateMark state={row.state} />}
+              {preview}
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
+              {time}
+              {row.unread && <UnreadDot />}
+            </View>
+          </View>
+        ) : (
+          <View style={{ flex: 1, gap: 2 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <View style={{ flex: 1 }}>
+                <PriorityRow
+                  name={name}
+                  nameKey={nameText}
+                  pin={pinned ? <PinIcon color={c["text-muted"]} /> : null}
+                  time={time}
+                  {...(labelText && label
+                    ? {
+                        tag: { text: labelText, node: label, padding: 8, style: pill, whole: true },
+                      }
+                    : {})}
+                  gap={S["space-2"]}
+                  alignTimeRight
+                />
+              </View>
+              {compact && row.unread && <UnreadDot />}
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
+              {row.state && <StateMark state={row.state} />}
+              {preview}
+              {!compact && row.unread && <UnreadDot />}
+            </View>
+          </View>
+        )}
+      </Pressable>
+    </HeldMenu>
   );
 }
 
 function Tile({
   row,
   onOpen,
-  held: { context: _context, ...held },
+  held: { context, ...held },
   animate,
   featured = false,
   pinned = true,
@@ -254,59 +242,60 @@ function Tile({
   // As in the rows: the name stays whole at the sizes where rows stack.
   const stack = stacked(useWindowDimensions().fontScale);
   return (
-    <Pressable
-      testID={`${pinned ? "pin" : "bot"}-${redact(row.bot.id)}`}
-      accessibilityRole="button"
-      accessibilityLabel={redact(row.spoken)}
-      {...held}
-      onPress={() => onOpen()}
-      style={({ pressed }) => ({
-        width: featured ? "100%" : "33.333%",
-        alignItems: "center",
-        gap: 6,
-        paddingVertical: 10,
-        borderRadius: S["radius-lg"],
-        backgroundColor: pressed ? c["bg-hover"] : "transparent",
-      })}
-    >
-      <View testID={featured ? "main-bot-face" : undefined} collapsable={false}>
-        <Avatar
-          bot={row.bot}
-          size={featured ? 84 : S["avatar-pin"]}
-          centred={featured}
-          native
-          animate={animate}
-          primary={row.primary}
-          state={row.state === "done-with-failures" ? "done" : (row.state ?? "idle")}
-        />
-        {row.state && (
-          <View
-            style={{
-              position: "absolute",
-              top: -2,
-              right: -2,
-              padding: 2,
-              borderRadius: 8,
-              backgroundColor: c.bg,
-            }}
+    <HeldMenu context={context} style={{ width: featured ? "100%" : "33.333%" }}>
+      <Pressable
+        testID={`${pinned ? "pin" : "bot"}-${redact(row.bot.id)}`}
+        accessibilityRole="button"
+        accessibilityLabel={redact(row.spoken)}
+        {...held}
+        onPress={() => onOpen()}
+        style={({ pressed }) => ({
+          alignItems: "center",
+          gap: 6,
+          paddingVertical: 10,
+          borderRadius: S["radius-lg"],
+          backgroundColor: pressed ? c["bg-hover"] : "transparent",
+        })}
+      >
+        <View testID={featured ? "main-bot-face" : undefined} collapsable={false}>
+          <Avatar
+            bot={row.bot}
+            size={featured ? 84 : S["avatar-pin"]}
+            centred={featured}
+            native
+            animate={animate}
+            primary={row.primary}
+            state={row.state === "done-with-failures" ? "done" : (row.state ?? "idle")}
+          />
+          {row.state && (
+            <View
+              style={{
+                position: "absolute",
+                top: -2,
+                right: -2,
+                padding: 2,
+                borderRadius: 8,
+                backgroundColor: c.bg,
+              }}
+            >
+              <StateMark state={row.state} />
+            </View>
+          )}
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, maxWidth: "90%" }}>
+          <Name
+            testID={`${pinned ? "pin" : "bot"}-name-${redact(row.bot.id)}`}
+            size={featured ? TOUCH.bodyText : S["text-sm"]}
+            weight={featured ? "medium" : "regular"}
+            numberOfLines={stack ? undefined : 1}
+            style={{ flexShrink: 1 }}
           >
-            <StateMark state={row.state} />
-          </View>
-        )}
-      </View>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 4, maxWidth: "90%" }}>
-        <Name
-          testID={`${pinned ? "pin" : "bot"}-name-${redact(row.bot.id)}`}
-          size={featured ? TOUCH.bodyText : S["text-sm"]}
-          weight={featured ? "medium" : "regular"}
-          numberOfLines={stack ? undefined : 1}
-          style={{ flexShrink: 1 }}
-        >
-          {redact(row.name)}
-        </Name>
-        {row.unread && <UnreadDot />}
-      </View>
-    </Pressable>
+            {redact(row.name)}
+          </Name>
+          {row.unread && <UnreadDot />}
+        </View>
+      </Pressable>
+    </HeldMenu>
   );
 }
 
@@ -541,101 +530,104 @@ function WorkItem({
       </Txt>
     </View>
   );
+  const { context, ...press } = held;
   return (
-    <Pressable
-      testID={`${group}-${redact(row.key)}`}
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      accessibilityLabel={[
-        title,
-        pinned ? "pinned" : null,
-        name,
-        when,
-        row.unread ? "Unread" : null,
-        row.draft !== undefined ? "Draft" : null,
-        preview,
-        call,
-      ]
-        .filter(Boolean)
-        .join(", ")}
-      {...held}
-      onPress={() => onOpen()}
-      style={({ pressed }) => ({
-        minHeight: TOUCH.taskRow,
-        justifyContent: "center",
-        paddingHorizontal: S["space-3"],
-        borderRadius: S["radius-sm"],
-        backgroundColor: pressed ? c["bg-hover"] : selected ? c["bg-selected"] : "transparent",
-      })}
-    >
-      <View
-        style={{
-          paddingVertical: S["space-1"],
-          gap: 2,
-          borderTopWidth: divided ? StyleSheet.hairlineWidth : 0,
-          borderTopColor: c.border,
-        }}
+    <HeldMenu context={context}>
+      <Pressable
+        testID={`${group}-${redact(row.key)}`}
+        accessibilityRole="button"
+        accessibilityState={{ selected }}
+        accessibilityLabel={[
+          title,
+          pinned ? "pinned" : null,
+          name,
+          when,
+          row.unread ? "Unread" : null,
+          row.draft !== undefined ? "Draft" : null,
+          preview,
+          call,
+        ]
+          .filter(Boolean)
+          .join(", ")}
+        {...press}
+        onPress={() => onOpen()}
+        style={({ pressed }) => ({
+          minHeight: TOUCH.taskRow,
+          justifyContent: "center",
+          paddingHorizontal: S["space-3"],
+          borderRadius: S["radius-sm"],
+          backgroundColor: pressed ? c["bg-hover"] : selected ? c["bg-selected"] : "transparent",
+        })}
       >
         <View
           style={{
-            flexDirection: stack ? "column" : "row",
-            alignItems: stack ? "flex-start" : "center",
-            gap: S["space-2"],
+            paddingVertical: S["space-1"],
+            gap: 2,
+            borderTopWidth: divided ? StyleSheet.hairlineWidth : 0,
+            borderTopColor: c.border,
           }}
         >
-          {pinned ? (
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: S["space-1"],
-                flexShrink: 1,
-              }}
-            >
-              <View testID={`${group}-pin-${redact(row.key)}`} collapsable={false}>
-                <PinIcon size={14} color={c["text-faint"]} />
-              </View>
-              {titleText}
-            </View>
-          ) : (
-            titleText
-          )}
-          {name && (
-            <Txt size={S["text-sm"]} color="text-muted" numberOfLines={stack ? undefined : 1}>
-              {name}
-            </Txt>
-          )}
-          {!stack && <View style={{ marginLeft: "auto" }}>{status}</View>}
-        </View>
-        {(preview || row.draft !== undefined) && (
-          <Txt
-            testID={`${group}-preview-${redact(row.key)}`}
-            size={S["text-md"]}
-            color="text-muted"
-            numberOfLines={stack ? 2 : 1}
+          <View
+            style={{
+              flexDirection: stack ? "column" : "row",
+              alignItems: stack ? "flex-start" : "center",
+              gap: S["space-2"],
+            }}
           >
-            {row.draft !== undefined && (
-              <Txt size={S["text-md"]} weight="medium">
-                Draft{" "}
+            {pinned ? (
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: S["space-1"],
+                  flexShrink: 1,
+                }}
+              >
+                <View testID={`${group}-pin-${redact(row.key)}`} collapsable={false}>
+                  <PinIcon size={14} color={c["text-faint"]} />
+                </View>
+                {titleText}
+              </View>
+            ) : (
+              titleText
+            )}
+            {name && (
+              <Txt size={S["text-sm"]} color="text-muted" numberOfLines={stack ? undefined : 1}>
+                {name}
               </Txt>
             )}
-            {preview}
-          </Txt>
-        )}
-        {call && (
-          <Txt
-            testID={`${group}-call-${redact(row.key)}`}
-            size={S["text-sm"]}
-            color="text-muted"
-            numberOfLines={stack ? 2 : 1}
-            style={{ fontFamily: FONTS.mono }}
-          >
-            {call}
-          </Txt>
-        )}
-        {stack && status}
-      </View>
-    </Pressable>
+            {!stack && <View style={{ marginLeft: "auto" }}>{status}</View>}
+          </View>
+          {(preview || row.draft !== undefined) && (
+            <Txt
+              testID={`${group}-preview-${redact(row.key)}`}
+              size={S["text-md"]}
+              color="text-muted"
+              numberOfLines={stack ? 2 : 1}
+            >
+              {row.draft !== undefined && (
+                <Txt size={S["text-md"]} weight="medium">
+                  Draft{" "}
+                </Txt>
+              )}
+              {preview}
+            </Txt>
+          )}
+          {call && (
+            <Txt
+              testID={`${group}-call-${redact(row.key)}`}
+              size={S["text-sm"]}
+              color="text-muted"
+              numberOfLines={stack ? 2 : 1}
+              style={{ fontFamily: FONTS.mono }}
+            >
+              {call}
+            </Txt>
+          )}
+          {stack && status}
+        </View>
+      </Pressable>
+    </HeldMenu>
   );
 }
 
@@ -1168,11 +1160,7 @@ export function Home({
         onScrollToIndexFailed={({ index, averageItemLength }) =>
           list.current?.scrollToOffset({ offset: index * averageItemLength })
         }
-        onScrollBeginDrag={() => {
-          actions.scrolled();
-          hosts.get().forEach((each) => each.scrolled());
-          setSwiped(null);
-        }}
+        onScrollBeginDrag={() => setSwiped(null)}
         contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }}
         {...refresh}
         ref={listRef}

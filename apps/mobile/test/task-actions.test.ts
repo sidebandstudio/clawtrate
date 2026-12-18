@@ -30,7 +30,7 @@ import {
   spokenTaskWords,
   stillGone,
   stillOn,
-  taskSheet,
+  taskMenu,
   type Renaming,
 } from "../src/presentation/task-actions.ts";
 
@@ -157,9 +157,11 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
     expect(heldTaskActions(unpinned, false, false, [unpinned], true)).toEqual(["copy"]);
     expect(heldTaskActions(main, true, true, [main], true)).toEqual(["copy"]);
 
-    expect(
-      taskSheet(unpinned, heldTaskActions(unpinned, true, true, [unpinned], true), false).options,
-    ).toEqual([
+    const titles = (shown: Task) =>
+      taskMenu(shown, heldTaskActions(shown, true, true, [shown], true), false).rows.map(
+        (row) => row.title,
+      );
+    expect(titles(unpinned)).toEqual([
       "Rename",
       "Regenerate name",
       "Pin",
@@ -167,11 +169,8 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
       "Copy link",
       "Archive",
       "Delete…",
-      "Cancel",
     ]);
-    expect(
-      taskSheet(pinned, heldTaskActions(pinned, true, true, [pinned], true), false).options,
-    ).toEqual([
+    expect(titles(pinned)).toEqual([
       "Rename",
       "Regenerate name",
       "Unpin",
@@ -179,55 +178,56 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
       "Copy link",
       "Archive",
       "Delete…",
-      "Cancel",
     ]);
     expect(spokenTaskWords("pin", unpinned, false)).toBe("Pin");
     expect(spokenTaskWords("pin", pinned, false)).toBe("Unpin");
   });
 
-  it("the sheet: the whole title, the choices and Cancel, Delete in red, and what Archive does when it doesn't ask", () => {
+  it("#3417: the menu: the whole title, each choice with its symbol, Delete destructive, and what Archive does when it doesn't ask", () => {
     const idle = dashboard({ title: "A long title that a row cuts short at the default size" });
-    expect(taskSheet(idle, listed(idle, true, true), false)).toEqual({
+    expect(taskMenu(idle, listed(idle, true, true), false)).toEqual({
       title: "A long title that a row cuts short at the default size",
-      message: "Archive: ends anything running in this task.",
-      options: [
-        "Rename",
-        "Regenerate name",
-        "Pin",
-        "Mark as unread",
-        "Copy link",
-        "Archive",
-        "Delete…",
-        "Cancel",
+      rows: [
+        { id: "task:rename", title: "Rename", symbol: "pencil" },
+        { id: "task:regenerate", title: "Regenerate name", symbol: "arrow.triangle.2.circlepath" },
+        { id: "task:pin", title: "Pin", symbol: "pin" },
+        { id: "task:mark", title: "Mark as unread", symbol: "message.badge" },
+        { id: "task:copy", title: "Copy link", symbol: "link" },
+        {
+          id: "task:archive",
+          title: "Archive",
+          symbol: "archivebox",
+          subtitle: "Ends anything running in this task.",
+        },
+        { id: "task:delete", title: "Delete…", symbol: "trash", destructive: true },
       ],
-      cancelButtonIndex: 7,
-      destructiveButtonIndex: 6,
     });
-    // Unread, it is Mark as read; working, Archive asks first and its note goes.
-    const working = dashboard({ status: "running", unread: true });
-    expect(taskSheet(working, listed(working, true, true), true)).toEqual({
-      title: "Disk space",
-      options: [
-        "Rename",
-        "Regenerate name",
-        "Pin",
-        "Mark as read",
-        "Copy link",
-        "Stop and archive…",
-        "Delete…",
-        "Cancel",
-      ],
-      cancelButtonIndex: 7,
-      destructiveButtonIndex: 6,
-    });
+    // Unread, it is Mark as read; working, Archive asks first and its note goes; a name on its
+    // way, Regenerate name is dimmed.
+    const working = dashboard({ status: "running", unread: true, pinned: true });
+    expect(taskMenu(working, listed(working, true, true), true, true).rows).toEqual([
+      { id: "task:rename", title: "Rename", symbol: "pencil" },
+      {
+        id: "task:regenerate",
+        title: "Regenerate name",
+        symbol: "arrow.triangle.2.circlepath",
+        disabled: true,
+      },
+      { id: "task:pin", title: "Unpin", symbol: "pin.slash" },
+      { id: "task:mark", title: "Mark as read", symbol: "message" },
+      { id: "task:copy", title: "Copy link", symbol: "link" },
+      { id: "task:archive", title: "Stop and archive…", symbol: "archivebox" },
+      { id: "task:delete", title: "Delete…", symbol: "trash", destructive: true },
+    ]);
     for (const status of ["waiting", "queued"] as const)
-      expect(taskSheet(task({ status }), ["archive"], false).options[0]).toBe("Stop and archive…");
-    // The main task's sheet has no Delete, so nothing in red.
+      expect(taskMenu(task({ status }), ["archive"], false).rows[0]!.title).toBe(
+        "Stop and archive…",
+      );
+    // The main task's menu has no Delete, so nothing destructive.
     const main = task({ key: "agent:otto:main", isMain: true });
-    expect(taskSheet(main, listed(main, true, true), false)).toEqual({
+    expect(taskMenu(main, listed(main, true, true), false)).toEqual({
       title: "Disk space",
-      options: ["Copy link", "Cancel"],
-      cancelButtonIndex: 1,
+      rows: [{ id: "task:copy", title: "Copy link", symbol: "link" }],
     });
   });
 

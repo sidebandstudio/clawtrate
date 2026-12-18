@@ -24,6 +24,7 @@ import {
   type ReactElement,
 } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, plainBot, plainClient } from "./fixtures/plain-state.ts";
 import { run, said, task, transcript } from "./fixtures/run-model.ts";
@@ -503,14 +504,13 @@ const one = (drawn: Drawn, id: string) => {
   return found[0]!;
 };
 const settle = (check: () => boolean) => act(() => until(check));
-/** Touch and hold, as iOS reports it: the press-in, then the long press. */
-const hold = (node: ReactTestInstance) =>
-  act(async () => {
-    node.props.onPressIn?.({ nativeEvent: {} });
-    node.props.onLongPress?.({ nativeEvent: {} });
-  });
-const choose = (sheet: Sheet, words: string) =>
-  act(async () => sheet.choose(sheet.options.options.indexOf(words)));
+/** Touch and hold: the system's context menu it opens. */
+const hold = async (node: ReactTestInstance) => {
+  const menu = heldMenu(node);
+  expect(menu).toBeDefined();
+  return menu!;
+};
+const choose = (menu: HeldMenuShown, words: string) => menu.choose(words);
 const answer = (words: string) =>
   act(async () => native.alerts.at(-1)!.buttons.find((each) => each.text === words)!.onPress!());
 /** The question card's answer so far, where the chat's draft is kept. */
@@ -992,18 +992,14 @@ describe("a task deleted while its chat is open beside the list", () => {
     const { client, sent } = await phone({ archived: () => step.promise });
     const drawn = await draw(client);
     // Delete from the list; while its first step is on its way, a message's sheet opens.
-    await hold(one(drawn, `task-${KEY}`));
-    await choose(native.sheets.at(-1)!, "Delete…");
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
     await answer("Delete");
     await settle(() => sent("deleteTask").length === 1);
-    await hold(one(drawn, "turn-bot"));
-    const messageSheet = native.sheets.at(-1)!;
-    expect(messageSheet.options.options).toContain("Copy");
-    expect(native.dismissed).toBe(0);
+    const messageSheet = await hold(one(drawn, "turn-bot"));
+    expect(messageSheet.titles).toContain("Copy");
     expect(all(drawn, "transcript")).toHaveLength(1);
     step.resolve();
     await settle(() => all(drawn, "transcript").length === 0);
-    expect(native.dismissed).toBe(1);
     await settle(() => native.announced.includes("Deleted Saturday."));
     await choose(messageSheet, "Copy");
     expect(native.copied).toEqual([]);
@@ -1017,8 +1013,7 @@ describe("a task deleted while its chat is open beside the list", () => {
       },
     });
     const drawn = await draw(client);
-    await hold(one(drawn, `task-${KEY}`));
-    await choose(native.sheets.at(-1)!, "Delete…");
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
     await answer("Delete");
     await settle(() => all(drawn, "task-notice-text").length === 1);
     expect(all(drawn, "transcript")).toHaveLength(1);
@@ -1038,15 +1033,13 @@ describe("a task deleted while its chat is open beside the list", () => {
     // Back to the list: the card is gone from the screen, its answer so far is kept.
     await drawn.closeChat();
     expect(entryOf(drawn, client).choices).not.toEqual({});
-    await hold(one(drawn, `task-${KEY}`));
-    await choose(native.sheets.at(-1)!, "Delete…");
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
     await answer("Delete");
     await settle(() => all(drawn, "task-notice-text").length === 1);
     expect(entryOf(drawn, client).choices).not.toEqual({});
     refuse = false;
     await act(async () => one(drawn, "task-notice-dismiss").props.onPress({ nativeEvent: {} }));
-    await hold(one(drawn, `task-${KEY}`));
-    await choose(native.sheets.at(-1)!, "Delete…");
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
     await answer("Delete");
     await settle(() => native.announced.includes("Deleted Saturday."));
     expect(entryOf(drawn, client).choices).toEqual({});
@@ -1057,20 +1050,14 @@ describe("a task deleted while its chat is open beside the list", () => {
   });
 });
 
-describe("the list's sheet and the chat's share the system's one sheet", () => {
-  it("a newer sheet takes the older one's place, and the chat putting its own away never closes the list's", async () => {
+describe("the list's menus and the chat's", () => {
+  it("#3417: a message's menu does nothing once its chat has gone, and the list's beside it still acts", async () => {
     const { client, sent } = await phone();
     const drawn = await draw(client);
-    // The chat's sheet, then the list's in its place.
-    await hold(one(drawn, "turn-bot"));
-    const messageSheet = native.sheets.at(-1)!;
-    await hold(one(drawn, `task-${BACKUPS}`));
-    const taskSheet = native.sheets.at(-1)!;
-    expect(taskSheet.options.title).toBe("Backups");
-    expect(native.dismissed).toBe(1);
-    // The chat goes, which puts its own sheet away: the list's stays, and still acts.
+    const messageSheet = await hold(one(drawn, "turn-bot"));
+    const taskSheet = await hold(one(drawn, `task-${BACKUPS}`));
+    expect(taskSheet.menu.title).toBe("Backups");
     await drawn.closeChat();
-    expect(native.dismissed).toBe(1);
     await choose(messageSheet, "Copy");
     expect(native.copied).toEqual([]);
     await choose(taskSheet, "Archive");
@@ -1107,12 +1094,10 @@ const file = (name: string) => ({
   bytes: 12,
 });
 const picked = (name: string): Picked => ({ status: "picked", files: [file(name)] });
-/** "+" in the chat's composer, then Files in its sheet. */
+/** "+" in the chat's composer, then Files in its menu. */
 async function attach(drawn: Drawn) {
-  await act(async () => one(drawn, "attach").props.onPress({ nativeEvent: {} }));
-  const sheet = native.sheets.at(-1)!;
   await act(async () => {
-    sheet.choose(2);
+    one(drawn, "attach").props.onChoose({ nativeEvent: { id: "attach:files", offer: 0 } });
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   });
 }
@@ -1133,8 +1118,7 @@ describe("a deleted task's chosen files (#53, #56)", () => {
     drawn.picks.wait = late.promise;
     drawn.picks.next = picked("late.txt");
     await attach(drawn);
-    await hold(one(drawn, `task-${KEY}`));
-    await choose(native.sheets.at(-1)!, "Delete…");
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
     await answer("Delete");
     await settle(() => native.announced.includes("Deleted Saturday."));
     expect(drawn.runtime.attached.get(place)).toEqual([]);
@@ -1157,30 +1141,11 @@ describe("a deleted task's chosen files (#53, #56)", () => {
     const place = draftKey(gatewayStamp(client.state.connection), KEY);
     drawn.picks.next = picked("route.txt");
     await attach(drawn);
-    await hold(one(drawn, `task-${KEY}`));
-    await choose(native.sheets.at(-1)!, "Delete…");
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
     await answer("Delete");
     await settle(() => all(drawn, "task-notice-text").length === 1);
     expect(drawn.runtime.attached.get(place).map((chip) => chip.name)).toEqual(["route.txt"]);
     expect(drawn.picks.removed).toEqual([]);
-    client.stop();
-  });
-
-  it("\"+\"'s sheet shares the one sheet: the list's takes its place, and leaving the chat doesn't close the list's", async () => {
-    const { client, sent } = await phone();
-    const drawn = await draw(client);
-    await act(async () => one(drawn, "attach").props.onPress({ nativeEvent: {} }));
-    const plus = native.sheets.at(-1)!;
-    await hold(one(drawn, `task-${BACKUPS}`));
-    const taskSheet = native.sheets.at(-1)!;
-    expect(native.dismissed).toBe(1);
-    await drawn.closeChat();
-    expect(native.dismissed).toBe(1);
-    // The sheet "+" opened was put away: its choice opens no picker.
-    await act(async () => plus.choose(2));
-    expect(drawn.picks.opened).toBe(0);
-    await choose(taskSheet, "Archive");
-    await settle(() => sent("archiveTask").length === 1);
     client.stop();
   });
 
