@@ -5,9 +5,14 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import type { ComputerHost } from "@clawtrate/engine";
 import { computerOnPort, serveComputer } from "../src/engine/computer.ts";
-import { screenPreview } from "../src/main/computer/preview.ts";
-import { macComputer } from "../src/main/computer/mac.ts";
-import { startDriver, type Driver } from "../src/main/computer/driver.ts";
+import {
+  appComputer,
+  screenPreview,
+  macComputer,
+  startDriver,
+  type Driver,
+} from "@clawtrate/engine/mac";
+import { APP_ID } from "../src/main/identity.ts";
 
 function channel(host: ComputerHost) {
   const a = new EventEmitter();
@@ -21,12 +26,9 @@ function channel(host: ComputerHost) {
 }
 
 describe("Mac computer", () => {
-  it.each([
-    ["accessibility", "Privacy_Accessibility"],
-    ["recording", "Privacy_ScreenCapture"],
-  ] as const)(
+  it.each(["accessibility", "recording"] as const)(
     "F-721 opens only the missing %s pane without starting input",
-    async (permission, pane) => {
+    async (permission) => {
       const open = vi.fn(async () => {});
       const start = vi.fn<() => Promise<Driver>>();
       const host = macComputer(async () => permission, start, open);
@@ -40,12 +42,34 @@ describe("Mac computer", () => {
       );
       expect(open).not.toHaveBeenCalled();
       await host.perform({ action: "settings", permission }, signal);
-      expect(open).toHaveBeenCalledWith(
-        `x-apple.systempreferences:com.apple.preference.security?${pane}`,
-      );
+      expect(open).toHaveBeenCalledWith(permission);
       expect(start).not.toHaveBeenCalled();
     },
   );
+  it.skipIf(process.platform === "win32")(
+    "#3348: the desktop app still opens each privacy pane on the local Mac",
+    async () => {
+      const folder = tempDir("app-check-");
+      writeFileSync(
+        join(folder, "ClawtrateConsole"),
+        `#!${process.execPath}\nconsole.log("recording");`,
+        { mode: 0o700 },
+      );
+      const open = vi.fn(async () => {});
+      let trusted = false;
+      const host = appComputer(APP_ID, folder, () => trusted, open);
+      const signal = new AbortController().signal;
+      await host.perform({ action: "settings", permission: "accessibility" }, signal);
+      trusted = true;
+      await host.perform({ action: "settings", permission: "recording" }, signal);
+      expect(open.mock.calls).toEqual([
+        ["x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"],
+        ["x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"],
+      ]);
+      host.close();
+    },
+  );
+
   it.each(["locked", "display", "recording", "accessibility"] as const)(
     "F-141 %s starts no driver",
     async (status) => {
@@ -193,7 +217,10 @@ process.stdin.on("data",()=>{
     const view = screenPreview(binary);
     try {
       expect(await view.read(false)).toEqual({ status: "frame", jpeg: "/9j/mini" });
-      expect(await view.read(true)).toEqual({ status: "frame", jpeg: "/9j/full" });
+      expect(await Promise.all([view.read(true), view.read(true)])).toEqual([
+        { status: "frame", jpeg: "/9j/full" },
+        { status: "frame", jpeg: "/9j/full" },
+      ]);
       expect(await view.read(true)).toEqual({ status: "locked" });
       const late = view.read(true);
       view.close();
@@ -217,9 +244,9 @@ process.stdin.resume();
 `,
       { mode: 0o700 },
     );
-    await expect(startDriver(binary, new AbortController().signal)).rejects.toThrow(
-      "Computer socket is not private.",
-    );
+    await expect(
+      startDriver(binary, new AbortController().signal, { appId: APP_ID }),
+    ).rejects.toThrow("Computer socket is not private.");
   },
 );
 
@@ -268,7 +295,7 @@ if (args[0] === "serve") {
       { mode: 0o700 },
     );
     const signal = new AbortController().signal;
-    const driver = await startDriver(binary, signal);
+    const driver = await startDriver(binary, signal, { appId: APP_ID });
     try {
       const { details } = await driver.call("get_screen_size", {}, signal);
       const socket = String(details.socket);

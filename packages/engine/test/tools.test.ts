@@ -28,6 +28,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { packagedMac } from "../src/mac/packaged.ts";
 import { pushKindOf } from "../src/devices/push.ts";
 import {
   BOT_MIN_EVERY_MS,
@@ -345,6 +346,95 @@ describe("tools for agents", () => {
       expect(perform).toHaveBeenCalledTimes(1);
       expect(perform.mock.calls[0]?.[0]).toEqual({ action: "check" });
     },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "#3348: a standalone Mac starts its packaged driver only after the task's approval",
+    async () => {
+      const lib = tempDir("packaged-engine-");
+      const node = join(lib, "node");
+      const entry = join(lib, "engine.mjs");
+      const bin = (name: string) => join(lib, name, "Clawtrate.app/Contents/MacOS");
+      const launched = join(lib, "launched");
+      const state = join(lib, "state");
+      const install = (name: string) => {
+        mkdirSync(bin(name), { recursive: true });
+        writeFileSync(
+          join(bin(name), "Clawtrate"),
+          `#!${process.execPath}
+const fs = require("node:fs");
+const [role, home] = process.argv.slice(2);
+if (role === "driver") {
+  fs.writeFileSync(${JSON.stringify(launched)}, home);
+  process.umask(0o177);
+  const server = require("node:net").createServer(socket => socket.end());
+  server.listen(home + "/driver.sock");
+  process.stdin.resume().once("end", () => server.close());
+} else {
+  process.stdin.on("data", command => {
+    const file = ${JSON.stringify(state)};
+    if (String(command) === "a") fs.writeFileSync(file, "ready");
+    console.log(role === "check" ? fs.readFileSync(file, "utf8") : "/9j/" + role);
+  });
+}`,
+          { mode: 0o700 },
+        );
+        writeFileSync(
+          join(bin(name), "cua-driver"),
+          `#!${process.execPath}
+if (process.argv[2] !== "mcp") process.exit(1);
+require("node:readline").createInterface({input:process.stdin}).on("line", line => {
+  const {id,method,params} = JSON.parse(line);
+  if (id === undefined) return;
+  const result = method === "tools/call" ? {
+    content:[{type:"image",mimeType:"image/png",data:"${PNG.toString("base64")}"}],
+    structuredContent:{screenshot_width:160,screenshot_height:90,screen_width:160,screen_height:90,scale_factor:1}
+  } : {protocolVersion:params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:"test",version:"1"}};
+  console.log(JSON.stringify({jsonrpc:"2.0",id,result}));
+});`,
+          { mode: 0o700 },
+        );
+      };
+      install("staged.noindex");
+      expect(packagedMac("darwin", node, entry)).toEqual({});
+      install("computer.noindex");
+      expect(packagedMac("linux", node, entry)).toEqual({});
+      expect(packagedMac("darwin", process.execPath, entry)).toEqual({});
+      const { computerHost: host } = packagedMac("darwin", node, entry);
+      const signal = new AbortController().signal;
+      writeFileSync(state, "accessibility");
+      expect(await host!.perform({ action: "check" }, signal)).toEqual({ status: "accessibility" });
+      await host!.perform({ action: "settings", permission: "recording" }, signal);
+      expect(readFileSync(state, "utf8")).toBe("accessibility");
+      await host!.perform({ action: "settings", permission: "accessibility" }, signal);
+      expect(await host!.preview!(true)).toEqual({ status: "frame", jpeg: "/9j/full" });
+      const e = await engine({ computerHost: host! });
+      const { token } = await e.working();
+      const { mcp, call } = await e.client(token);
+      const approval = until(e.record, (event) => event.kind === "request.changed");
+      const picture = mcp.callTool({ name: "computer", arguments: { action: "screenshot" } });
+      const { payload } = await approval;
+      expect(existsSync(launched)).toBe(false);
+      e.commit("request.answer", {
+        turnId: payload.turnId,
+        requestId: payload.requestId,
+        answer: { optionId: "allow_once" },
+      });
+      expect((await picture).content).toContainEqual({
+        type: "image",
+        mimeType: "image/png",
+        data: PNG.toString("base64"),
+      });
+      const home = readFileSync(launched, "utf8");
+      writeFileSync(state, "locked");
+      expect(await call("computer", { action: "key", keys: "enter" })).toEqual({
+        error: true,
+        text: "This Mac is locked.",
+      });
+      await vi.waitFor(() => expect(existsSync(home)).toBe(false), { timeout: 5000 });
+      host!.close();
+    },
+    15000,
   );
 
   it("F-143 one task's approval lets a bot see and use the desktop, until stopped", async () => {

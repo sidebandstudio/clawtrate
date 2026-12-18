@@ -3,7 +3,7 @@ export const COMPUTER_USE: boolean = true;
 
 export type Point = { x: number; y: number };
 
-/** The app accepts only these operations on its own primary display. */
+/** A Mac host accepts only these operations on its own primary display. */
 export type ComputerAction =
   | { action: "check" }
   | { action: "settings"; permission: "accessibility" | "recording" }
@@ -24,7 +24,7 @@ export type ComputerPreview =
   | { status: "frame"; jpeg: string }
   | { status: "locked" | "display" | "recording" | "failed" };
 
-/** Owned by the desktop app. Ending a run discards its picture and stops its driver. */
+/** Ending a run discards its picture and stops its driver. */
 export interface ComputerHost {
   preview?(full: boolean): Promise<ComputerPreview>;
   perform(action: ComputerAction, signal: AbortSignal): Promise<ComputerResult>;
