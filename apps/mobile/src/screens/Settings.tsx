@@ -528,7 +528,7 @@ function GatewayDetails({
           </Words>
         </LabeledContent>
         <LabeledContent label={<Words color="text-muted">{W.state}</Words>}>
-          <HStack spacing={6} testID="gateway-state">
+          <HStack spacing={6}>
             <UIImage
               systemName="circle.fill"
               size={8}

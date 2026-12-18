@@ -4088,7 +4088,10 @@ describe("the iOS app", () => {
         still,
       ]);
       await shoot("notifications-words-off");
-      await steps("notifications-words-on", [tap({ id: "notifications-words" }), still]);
+      await steps("notifications-words-on", [
+        tap({ childOf: { id: "notifications-words" } }),
+        still,
+      ]);
       await shoot("notifications-words-on");
     },
   );
@@ -5255,7 +5258,8 @@ describe("the iOS app", () => {
         tap({ id: "settings-button" }),
         waitFor({ id: "settings" }),
         scrollTo({ id: "recent-on-home" }, "DOWN", SETTINGS_SCROLL_MS),
-        tap({ id: "recent-on-home" }),
+        // The id names the whole row; a tap on the row's middle leaves a system switch as it was.
+        tap({ childOf: { id: "recent-on-home" } }),
       ];
       const close = [tap({ id: "settings-close" }), waitFor({ id: "home" })];
       launch({ fresh: true, engine: true, recent: false });
