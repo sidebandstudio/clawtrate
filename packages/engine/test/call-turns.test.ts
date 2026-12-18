@@ -269,3 +269,93 @@ describe("#3340: a call's subject", () => {
     expect(record.snapshot(taskId).calls[0]?.subject).toBeNull();
   });
 });
+
+describe("#3340: a reply still being written when the call ends", () => {
+  /**
+   * A call whose reply streams "Hello" when the person stops hearing it at 5 and the call ends (by
+   * `end`), the reply then finishing as `whole`. Each step committed as the engine commits it.
+   */
+  function streamed(
+    end: "call.end" | "call.drop",
+    whole: string,
+    before?: (callId: string) => void,
+  ) {
+    const path = recordPath();
+    let record = testRecord(path, { newId: randomUUID });
+    const taskId = taskIdOf(createTask(record));
+    const callId = startCall(record, taskId);
+    before?.(callId);
+    const sent = run(record, "message.send", { taskId, text: "Say hello", call: { id: callId } });
+    const turnId = String(
+      sent.events.find((each) => each.kind === "message.sent")?.payload.startsTurn,
+    );
+    run(record, "turn.begin", { turnId });
+    run(record, "turn.message", { turnId, messageId: "reply-streamed", text: "Hello" });
+    expect(
+      refusal(run(record, "call.heard", { callId, messageId: "reply-streamed", upTo: 5 })),
+    ).toBe("accepted");
+    record.commit({
+      id: end === "call.drop" ? `effect:call.drop:${callId}` : `person-${++n}`,
+      kind: end,
+      payload: { callId },
+      at: 6000,
+    });
+    run(record, "turn.message", { turnId, messageId: "reply-streamed", text: whole, whole: true });
+    run(record, "turn.end", { turnId, status: "finished" });
+    const live = record.snapshot(taskId);
+    record.close();
+    record = testRecord(path, { newId: randomUUID });
+    const restarted = record.snapshot(taskId);
+    return { live, restarted, record, taskId, callId };
+  }
+  const callOf = (snapshot: ReturnType<EngineRecord["snapshot"]>) => snapshot.calls[0]!;
+  const replyOf = (snapshot: ReturnType<EngineRecord["snapshot"]>) =>
+    snapshot.messages.find((message) => message.id === "reply-streamed")!;
+
+  for (const end of ["call.end", "call.drop"] as const)
+    it(`#3340: makes the call incomplete once it finishes longer than what was heard, after ${end}, live and after a restart`, () => {
+      const { live, restarted } = streamed(end, "Hello world.");
+      for (const snapshot of [live, restarted]) {
+        expect(replyOf(snapshot)).toMatchObject({ text: "Hello world.", heardUpTo: 5 });
+        expect(callOf(snapshot)).toMatchObject({
+          ended: end === "call.end" ? "hung-up" : "disconnected",
+          incomplete: true,
+        });
+      }
+    });
+
+  it("#3340: leaves the call complete when the reply finishes as it was heard, live and after a restart", () => {
+    const { live, restarted } = streamed("call.end", "Hello");
+    for (const snapshot of [live, restarted]) {
+      expect(replyOf(snapshot)).toMatchObject({ text: "Hello", heardUpTo: 5 });
+      expect(callOf(snapshot).incomplete).toBe(false);
+    }
+  });
+
+  it("#3340: leaves the call complete when an earlier reply was cut and the last was heard whole, live and after a restart", () => {
+    const path = recordPath();
+    let record = testRecord(path, { newId: randomUUID });
+    const taskId = taskIdOf(createTask(record));
+    const callId = startCall(record, taskId);
+    const reply = (words: string, id: string, text: string) => {
+      const sent = run(record, "message.send", { taskId, text: words, call: { id: callId } });
+      const turnId = String(
+        sent.events.find((each) => each.kind === "message.sent")?.payload.startsTurn,
+      );
+      run(record, "turn.begin", { turnId });
+      run(record, "turn.message", { turnId, messageId: id, text, whole: true });
+      run(record, "turn.end", { turnId, status: "finished" });
+    };
+    reply("One", "reply-early", "A long first answer.");
+    run(record, "call.heard", { callId, messageId: "reply-early", upTo: 4 });
+    reply("Two", "reply-last", "Done.");
+    run(record, "call.heard", { callId, messageId: "reply-last", upTo: 5 });
+    run(record, "call.end", { callId });
+    const live = record.snapshot(taskId).calls[0];
+    record.close();
+    record = testRecord(path, { newId: randomUUID });
+    const restarted = record.snapshot(taskId).calls[0];
+    expect(live?.incomplete).toBe(false);
+    expect(restarted?.incomplete).toBe(false);
+  });
+});
