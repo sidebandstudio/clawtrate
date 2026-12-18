@@ -55,7 +55,6 @@ import { liveRead } from "./TaskModel.tsx";
 import {
   Fragment,
   memo,
-  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -755,12 +754,13 @@ const TranscriptView = memo(function TranscriptView({
   const drawEarlier = useEffectEvent(() => {
     if (firstDrawn === null) return;
     const from = items.findIndex((item) => item.id === firstDrawn);
-    startTransition(() => setFirstDrawn(from < 0 ? null : drawnBefore(items, from)));
+    setFirstDrawn(from < 0 ? null : drawnBefore(items, from));
   });
   useEffect(() => {
     if (firstDrawn === null) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // After the frame is drawn; as a transition, so typing and scrolling go first.
+    // Wait for a paint between batches. Keep the update at normal priority
+    // so a stream of new words cannot interrupt every attempt to draw it.
     const frame = requestAnimationFrame(() => {
       timer = setTimeout(drawEarlier);
     });

@@ -498,6 +498,9 @@ test.describe("A task with hundreds of messages", () => {
     page,
   }) => {
     await openFixture(page, "scene=main&bot=otto&task=agent:otto:main&long=100&search=on", "light");
+    // Let a batch take longer than a frame so the next word can interrupt it.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 3 });
     const opened = await page.evaluate(async () => {
       type Fixture = { setState(change: (state: ClawtrateState) => ClawtrateState): void };
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
@@ -518,6 +521,7 @@ test.describe("A task with hundreds of messages", () => {
       }
       return false;
     });
+    await cdp.detach();
     expect(opened).toBe(true);
     await expect(page.getByTestId("transcript-turn")).toHaveCount(100);
     await expect(page.getByText(/Checking file \d+/)).toBeInViewport();
