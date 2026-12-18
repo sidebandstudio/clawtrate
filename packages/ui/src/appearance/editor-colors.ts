@@ -143,7 +143,12 @@ export function editorColors(palette: ThemePalette, side: PaintSide, underlying 
     };
   }
 
-  return { extraCount: stored.size, edit, describe, roleOf, paint };
+  // A person can pick the exact worked-out value over a theme choice.
+  // It still says “Set here” until Reset, even though the values now match.
+  let extraCount = stored.size;
+  for (const key of before.stored)
+    if (!stored.has(key) && describe(paintToken(key)!).reset) extraCount++;
+  return { extraCount, edit, describe, roleOf, paint };
 }
 
 export function paintColor(value: string) {

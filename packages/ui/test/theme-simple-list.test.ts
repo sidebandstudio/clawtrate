@@ -80,3 +80,21 @@ for (const mode of ["dark", "light"] as const) {
     });
   }
 }
+
+it("#3459: a Sidebar pick matching the worked-out color still counts until its two Resets", () => {
+  const palette = THEMES.find((theme) => theme.id === "clawtrate")!.dark;
+  const side = { mode: "dark", bubbles: "accent" } as const;
+  const sidebar = paintToken("--bg-rail")!;
+  const start = editorColors(palette, side);
+  const worked = start.describe(sidebar).reset!();
+  const pick = start.edit(sidebar.token, worked.palette.sidebar);
+  const editing = editorColors(pick, side, palette).describe(sidebar);
+  expect(editing.line).toBe("Set here · was set by this theme");
+  expect(simple(pick, side, palette)).toEqual(simple(palette, side));
+  const back = editing.reset!();
+  expect(simple(back.palette, side, back.underlying)).toEqual(simple(palette, side));
+  const reset = editorColors(back.palette, side, back.underlying).describe(sidebar).reset!();
+  const shown = simple(reset.palette, side, reset.underlying);
+  expect(shown.swatches).toContain("Sidebar");
+  expect(shown.count).toBe(1);
+});
