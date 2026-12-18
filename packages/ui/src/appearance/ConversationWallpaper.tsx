@@ -44,16 +44,19 @@ function LocalPicture({ theme }: { theme: Theme }) {
     if (theme.wallpaper) {
       void loadWallpaper(theme.wallpaper, theme)
         .then(async ({ url, wallpaperContrast }) => {
+          // A read that finished after its theme left starts nothing more.
+          if (!current) return;
           // Honour a saved adjustment, but never let a stale record weaken the check.
           const step = stronger(theme.wallpaperContrast ?? "original", wallpaperContrast);
           const id = theme.wallpaperMotion;
           const kept = id ? clips.current.get(id) : undefined;
           // A moving wallpaper (#3353) shows its still frame until its loop's own step is known,
           // and keeps it if its file can't be read. One already playing keeps playing meanwhile.
-          if (current && !kept) setShown({ url, step });
+          if (!kept) setShown({ url, step });
           if (!id) return;
           try {
-            const clip = kept ?? (await readClip(id, clips.current));
+            const clip = kept ?? (await readClip(id, clips.current, () => current));
+            if (!clip || !current) return;
             const loop = await loopContrast(id, clip.file, theme);
             if (current) setShown({ url, step: stronger(step, loop), clip });
           } catch {
@@ -125,9 +128,17 @@ function LocalPicture({ theme }: { theme: Theme }) {
   );
 }
 
-/** `id`'s stored file, and an address to play it from, kept in `clips` by its id. */
-async function readClip(id: string, clips: Map<string, Clip>): Promise<Clip> {
+/**
+ * `id`'s stored file, and an address to play it from, kept in `clips` by its id; nothing when the
+ * read is no longer `live` once the file is in, so no address is made for a wallpaper that left.
+ */
+async function readClip(
+  id: string,
+  clips: Map<string, Clip>,
+  live: () => boolean,
+): Promise<Clip | undefined> {
   const file = await storedClip(id);
+  if (!live()) return undefined;
   const clip = clips.get(id) ?? {
     id,
     file,
